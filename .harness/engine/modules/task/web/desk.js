@@ -1192,11 +1192,11 @@
     const close = win.close;
     settingsOpen = close;
     cancel.addEventListener("click", close);
-    const changes = () => {  // 1.9.5 (D13): `hold: false` on the two Open-to-the-agent calls: Apply is the decision (the window), the board does not hold it 10 s more
+    const changes = () => {  // 1.9.5 (D13): the two Open-to-the-agent calls are not held at the source (Apply is the decision, the window)
       const steps = [];
       const wanted = envs.wanted();
-      if (envs.changed()) steps.push(() => ACTIONS.call("/api/act", {action: "task allow", task: desk.name, env: wanted.join(","), runner: "set", step: "act", hold: false}, {act: "allow"}));
-      if (linkBox && linkBox.checked !== Boolean(links.open)) steps.push(() => ACTIONS.call("/api/act", {action: "task allow", task: desk.name, env: "links", runner: linkBox.checked ? "on" : "off", step: "act", hold: false}, {act: "allow"}));
+      if (envs.changed()) steps.push(() => ACTIONS.call("/api/act", {action: "task allow", task: desk.name, env: wanted.join(","), runner: "set", step: "act"}, {act: "allow"}));
+      if (linkBox && linkBox.checked !== Boolean(links.open)) steps.push(() => ACTIONS.call("/api/act", {action: "task allow", task: desk.name, env: "links", runner: linkBox.checked ? "on" : "off", step: "act"}, {act: "allow"}));
       if (slider && slider.changed()) steps.push(() => ACTIONS.call("/api/think", {task: desk.name, step: "set", level: slider.level()}, {act: "setting"}));  // API §2: kept on the task; the next message goes with it
       for (const ref of now.filter((one) => !keep.has(one))) steps.push(() => ACTIONS.call("/api/act", {action: "task link", task: desk.name, env: ref, runner: "off", step: "act"}, {act: "task link"}));
       for (const ref of added) steps.push(() => ACTIONS.call("/api/act", {action: "task link", task: desk.name, env: ref, runner: "on", step: "act"}, {act: "task link"}));

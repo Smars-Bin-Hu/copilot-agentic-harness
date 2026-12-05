@@ -62,7 +62,7 @@ const SUPERFEED = (function () {
   // Does a row at `ms` get a time line above it, when the row before it was at `before` (0: none before: the first row always does)? The rows are in time order; one a little out of order never does.
   const stampDue = (before, ms) => !before || ms - before >= STAMP_GAP_MS || new Date(ms).toDateString() !== new Date(before).toDateString();
 
-  const HOLD_S = 10;  // the board's hold in seconds (superrun.py): the bar of a held row starts full at this
+  const HOLD_S = 5;  // the board's hold in seconds (superrun.py): the bar of a held row starts full at this
   const calling = new Map();  // cid -> ms: an undo or redo call that runs (or just ended well and waits for the talk that shows it): its buttons are off
   const failedUndo = new Map();  // cid -> {why, at}: the short reason of a refused undo or redo, shown under the row for a while
   const REVERSE_OF = {pause: "resume", resume: "pause", close: "reopen", accept: "reopen", rename: "rename", "review set": "review set", "task link": "task link off"};  // what the board presses to take an action back (superundo.reverse)

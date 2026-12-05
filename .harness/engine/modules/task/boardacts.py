@@ -12,7 +12,7 @@ holds a `cid` no page has). Another tab draws the same intent from it. A refusal
 What is here is the board's own bookkeeping, in memory: nothing here decides whether a call is allowed (the endpoints do that, as before), and hooks, the gate and the command line never read it.
 A call that cannot be taken (too many at once, a repeat of a `cid` is no new work) is answered the old way, with the request held.
 
-1.9.2 (N5): a decision of the person (`HOLD_ACTS`, `HOLD_PATHS`, a `go` send) that carries `hold` is not worked out at once: the board keeps it for its hold time (`hold_for`: the page's `hold`, at most the policy `board.decision_hold_seconds`, default 10, 0 = off), tells every
+1.9.2 (N5): a decision of the person (`HOLD_ACTS`, `HOLD_PATHS`, a `go` send) that carries `hold` is not worked out at once: the board keeps it for its hold time (`hold_for`: the page's `hold`, at most the policy `board.decision_hold_seconds`, default 5, 0 = off), tells every
 page with an `acts` event `state: "held"` (`due`, `left`), and works it out at `due` with the same `cid` (`superrun.Runner`: the same journal, gate and release as the super agent's held presses). `cancelled` follows a cancel. `tell` builds those lines."""
 
 from __future__ import annotations
@@ -69,11 +69,11 @@ def describe(path: str, data: Dict[str, Any]) -> Tuple[str, int]:
 
 # 1.9.2 (N5): the decisions that are held before they are worked out (the table of N5-ARCH, "Which actions hold"). Reply, steer and queue have their own way back (Withdraw, Take back); a rename or a setting comes back with the control; Withdraw and
 # "Void them and close" keep their confirm dialogs and are never held. `task allow` is "Open to the agent"; `send` of kind `go` is "Send to agent / Go on"; `tell` is "Tell the agent".
-HOLD_ACTS = ("accept", "reopen", "pause", "resume", "confirm-req", "approve-plan", "approve-promote", "recover", "review extend", "review waive", "review dismiss", "approve-action", "dismiss action", "task allow", "offwork", "onwork")  # the `action` of `/api/act`
-HOLD_PATHS = ("/api/batch", "/api/confirm", "/api/answer", "/api/stop", "/api/close", "/api/archive", "/api/tell", "/api/autorun/answers")
+HOLD_ACTS = ("accept", "confirm-req", "approve-plan", "approve-promote", "recover", "review waive", "approve-action", "dismiss action")  # the `action` of `/api/act`
+HOLD_PATHS = ("/api/batch", "/api/confirm", "/api/answer", "/api/close", "/api/archive", "/api/tell", "/api/autorun/answers")
 HOLD_SEND_KINDS = ("go",)  # the `kind` of `/api/send` that is held: the others are messages (Withdraw)
 HOLD_KEY = "decision_hold_seconds"  # `board.decision_hold_seconds` in task.json
-HOLD_DEFAULT = 10
+HOLD_DEFAULT = 5
 HOLD_MAX = 60
 
 

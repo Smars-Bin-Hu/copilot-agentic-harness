@@ -44,7 +44,7 @@ WAIT_UNPAUSED = 15.0  # seconds a resumed task may take to show it is no longer 
 SAID_MAX = 300
 FILE_MAX = 300  # characters of a `file` of a result
 ENDS = ("done", "failed", "not-applied")
-HOLD = 10.0  # seconds a `send`, `steer`, `reopen` with text and `archive` wait before the board presses them: the person can take them back (design section 15)
+HOLD = 5.0  # seconds a `send`, `steer`, `reopen` with text and `archive` wait before the board presses them: the person can take them back (design section 15)
 TEXT_ACTS = ("send", "reopen", "steer")  # their calls carry the text the person's words made; the start line holds it
 MAX_HELD = 60  # 1.9.2 (N5): held calls of the person at most (one more is not held: it is pressed at once, as before the hold)
 LIFE = 120.0  # 1.9.2 (N5): the longest `extend` may keep one held call, seconds from the press (the page asks while the pointer rests on the card)
@@ -770,7 +770,7 @@ class Runner:
         can = superundo.can_of(info) if info is not None else {"can": "none", "via": ""}
         return {"ok": False, "why": "too-late", "cid": cid, "state": state, "reverse": can["can"] == "undo", "via": can.get("via", ""), "task": str(info.get("task") or "") if info else ""}
 
-    def extend_held(self, cid: Any, seconds: Any = None) -> Dict[str, Any]:
+    def extend_held(self, cid: Any, seconds: Any = None, exact: Any = False) -> Dict[str, Any]:
         """The pointer rests on the card: move the due time of a held call to `seconds` from now (at most EXTEND_MAX; the call's own hold time when missing), never earlier than it was and never later than LIFE seconds after the press. The calls queued behind it
         keep their order (their due is raised to this one's). `{ok: true, cid, due, left}`, or `{ok: false, why: "too-late"}` when it is not held (it ran, or was taken back), `cid` when the id is no id."""
         if not isinstance(cid, str) or not vslink_ok(cid):
@@ -784,7 +784,10 @@ class Runner:
             if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and 0 < seconds < float("inf"):
                 asked = float(seconds)
             wanted = min(moment + timedelta(seconds=min(asked, EXTEND_MAX)), held["at"] + timedelta(seconds=LIFE))
-            if wanted > held["due"]:
+            front = self.holds.get(held.get("behind") or "")
+            if front is not None:
+                wanted = max(wanted, front["due"])  # queued behind another call: never before it
+            if wanted > held["due"] or (exact is True and wanted < held["due"]):  # 1.9.5 (U-b): `exact`, the pointer left: the due time comes back to `seconds` from now (the margin kept while it rested is taken off); never before the call's own press
                 held["due"] = wanted
             moved = [held]  # this call, then the ones queued behind it (and behind those), each never earlier than the one it waits for
             for other in sorted(self.holds.values(), key=lambda one: one.get("n", 0)):

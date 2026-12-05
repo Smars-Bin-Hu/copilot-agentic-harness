@@ -67,7 +67,7 @@
     "terminal_any_command": true,
     "port": 8765,
     "refresh_seconds": 3,
-    "decision_hold_seconds": 10,
+    "decision_hold_seconds": 5,
     "closed_shown": 50,
     "active_seconds": 300,
     "doctor_seconds": 300,

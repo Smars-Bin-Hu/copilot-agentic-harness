@@ -46,9 +46,9 @@ const ACTIONS = (function () {
   const waiting = new Map(), early = new Map();  // cid -> the call that waits for its event; cid -> an event that came before the answer "accepted"
   // 1.9.2 (N5): the calls the board holds before it works them out. The same lists as boardacts.py `HOLD_ACTS`, `HOLD_PATHS`, `HOLD_SEND_KINDS` (a test compares them); a call of them that is the second yes of a window
   // (`void`: "Void them and close") is not held, its window was the decision.
-  const HOLD_ACTS = ["accept", "reopen", "pause", "resume", "confirm-req", "approve-plan", "approve-promote", "recover", "review extend", "review waive", "review dismiss", "approve-action", "dismiss action", "task allow", "offwork", "onwork"];
+  const HOLD_ACTS = ["accept", "confirm-req", "approve-plan", "approve-promote", "recover", "review waive", "approve-action", "dismiss action"];
   const API = ["", "api", ""].join("/");  // "/api/": the lists below are a table of kinds, not calls, so no path is spelled whole in them (the guard test, board_contract.json, counts the calls a page makes)
-  const HOLD_PATHS = ["batch", "confirm", "answer", "stop", "close", "archive", "tell", "autorun/answers"].map((name) => API + name);
+  const HOLD_PATHS = ["batch", "confirm", "answer", "close", "archive", "tell", "autorun/answers"].map((name) => API + name);
   const HOLD_SEND_KINDS = ["go"];
   const holdable = (path, body) => {
     const data = body || {};
@@ -129,7 +129,7 @@ const ACTIONS = (function () {
     const cid = "c-" + hex();
     const mark = Boolean(call.pending && call.pending.mark);
     const held = live && holdable(call.path, call.body);  // 1.9.2 (N5)
-    if (live && call.pending) STORE.pend(Object.assign({}, call.pending, {cid, class: classOf(call.pending.act, call.body), word: wordOf(call.pending.act)}, held && mark && holdOn ? {hold: {seconds: 10}} : {}));
+    if (live && call.pending) STORE.pend(Object.assign({}, call.pending, {cid, class: classOf(call.pending.act, call.body), word: wordOf(call.pending.act)}, held && mark && holdOn ? {hold: {seconds: 5}} : {}));
     let place = null;
     const placing = new Promise((resolve) => { place = resolve; });
     const ended = SERVE.post(call.path, live ? Object.assign({}, call.body, {cid}, held ? {hold: true} : {}) : call.body).then((answer) => {
@@ -176,7 +176,7 @@ const ACTIONS = (function () {
     }, (error) => { undone.delete(cid); if (item.hold && item.hold.due > STORE.clock()) STORE.restore(item); throw error; });
   }
   // The pointer rests on a card: the board waits at least `seconds` more (the call's own hold time when missing). The answer moves the page's own count too (the board's `held` event does the same).
-  const extend = (cid, seconds) => (typeof STORE === "undefined" || !STORE.on() ? Promise.resolve({ok: false}) : SERVE.post("/api/extend", seconds ? {cid, seconds} : {cid}));
+  const extend = (cid, seconds, exact) => (typeof STORE === "undefined" || !STORE.on() ? Promise.resolve({ok: false}) : SERVE.post("/api/extend", Object.assign({cid}, seconds ? {seconds} : {}, exact ? {exact: true} : {})));  // `exact` (1.9.5): the pointer left, so the board's due time comes back to this (a margin it kept while the pointer rested is taken off)
 
   // The call of a button of the task page: `mark` = {act, key?, ...}, the task is the body's. The mark says "this call is on its way" to every drawing meanwhile.
   const call = (path, body, mark) => run({path, body, pending: mark ? Object.assign({mark: true, task: body && body.task}, mark) : null});

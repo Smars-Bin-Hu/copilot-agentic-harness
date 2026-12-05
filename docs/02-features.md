@@ -304,7 +304,7 @@ The third button of the board's header. It is never the default and the board do
   - An error is red, with **Try again**.
   - A task whose chat runs but made no tool call for `board.stuck_seconds` (10 minutes by default) is **Stuck**, with Steer and Stop.
   - A question the board cannot answer shows its text and its options, and says it cannot be answered here.
-  - A delivery shows its summary. **Accept and close** counts down 10 seconds with **Undo**; the task closes only then.
+  - A delivery shows its summary. **Accept and close** counts down 5 seconds with **Undo**; the task closes only then.
   - The line left after you act says what you did: Allowed, Denied, Answered: …, Approved, Confirmed, Accepted.
 - **Avatars**: a round avatar for each task shows its state; a click filters the messages to that task.
 - **The pet**: a small robot in a headset rests in the top right corner of the view and flies out only when it has something to do, with one dot circling it for each task (red: stops work, amber: waits for you, green: works). Click it: it shows the next thing that waits; click again to open that task. Double-click: it sums up today. Drag it onto an avatar: only that task's messages. Right-click it to change its skin: Commander, Ninja, Pilot, Mecha or Neon (each with its own colours and gear; the super agent's avatars wear it too; this browser remembers it). A battery in the header shows the Credits the super agent has left today; point at it for the numbers. Its eyes follow the pointer. It stands still when the page is hidden or the system reduces motion.

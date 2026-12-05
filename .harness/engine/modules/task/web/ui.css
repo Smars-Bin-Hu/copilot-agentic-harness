@@ -292,3 +292,21 @@ html[data-theme="dark"] .badge.brain{background:rgba(240,138,230,.14);color:#f4a
 .sdw-stale,.tk-st-stale{display:inline-flex;align-items:center;color:var(--soft)}
 .sdw.is-stale,.tk-st.is-stale{opacity:.72}
 .sdw svg,.tk-st-mark svg,.tk-st-stale svg,.lt-mark svg{flex:none}
+
+/* 1.9.5 (start steps, variant B "Segments"): one look for the steps of a new chat (the Starting card, the Just made row) and, in desk.css, the requirement stage bar. Done grey, current ink and alive. lobby.js `stepsNode` */
+.stp{list-style:none;margin:0;padding:0;display:flex;gap:6px;--c-done:var(--soft);--c-cur:var(--ink)}
+.stp li{flex:1 1 0;min-width:0;display:grid;gap:7px;align-content:start;cursor:default}
+.stp .m{display:block;height:5px;border-radius:3px;background:var(--track);position:relative;overflow:hidden}
+.stp li.done .m{background:var(--c-done)}
+.stp li.cur .m{background:var(--c-cur);opacity:.9}
+.stp li.cur .m::after{content:"";position:absolute;inset:0;width:40%;background:linear-gradient(90deg,transparent,rgba(255,255,255,.7),transparent);animation:stp-sweep 1.5s ease-in-out infinite}
+html[data-theme="dark"] .stp li.cur .m::after{background:linear-gradient(90deg,transparent,rgba(0,0,0,.35),transparent)}
+.stp li.cur.slow{--c-cur:var(--hot-dot)}
+.stp .t{font-size:12.5px;line-height:1.3;color:var(--soft)}
+.stp li.cur .t{color:var(--ink);font-weight:600}
+.stp li.todo .t{opacity:.62}
+.stp li.done>span:not(.box),.stp li.done .t{text-decoration:none}
+.stp .stp-tick{display:inline-block;vertical-align:-2px;margin-right:4px}
+.stp.sm{gap:3px;flex:none}.stp.sm li{flex:none;width:16px;display:block}.stp.sm .m{height:4px}
+@keyframes stp-sweep{0%{transform:translateX(-100%)}100%{transform:translateX(220%)}}
+html.lite .stp li.cur .m::after{animation:none}@media (prefers-reduced-motion:reduce){.stp li.cur .m::after{animation:none}}

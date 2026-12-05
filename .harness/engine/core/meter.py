@@ -84,6 +84,15 @@ def add(name: str, seconds: float = 0.0, cpu: float = 0.0, n: int = 1, peak: Opt
         pass
 
 
+FS_PREFIX = "fs."  # 1.9.6 (D11): the rows `fs.<bucket>`: how many file looks (a read, a stat, a folder listing) a part of the board made, by who made them
+
+
+def look(bucket: str, n: int = 1) -> None:
+    """Count `n` file looks for `bucket` (`super`, `hoststale`, `version`, `request`, `tasks`, ...). Only a count: no time, no path. Off: returns at once."""
+    if _on and n > 0:
+        add(FS_PREFIX + bucket, 0.0, 0.0, n)
+
+
 class _Timed:
     __slots__ = ("name", "wall", "cpu")
 

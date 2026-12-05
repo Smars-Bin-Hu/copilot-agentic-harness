@@ -63,6 +63,7 @@ SLOW_LIMIT = 3  # 1.7.45: calls in a row the host did not answer in time before 
 SLOW_RETRY = 30.0  # seconds before a list the host did not answer in time is asked again
 RELAY_EVERY = 1.0  # 1.8: seconds between two looks at the bound chats of tasks in autorun (relay and pit stop)
 MAKING = ("asking", "sent", "judge", "opening", "lost")  # the stages of a chat the board is making for a task, until it is the task's chat (`made_stage`)
+STALE_RECHECK = 60.0  # 1.9.6 (D11): seconds a full check of `host_stale` (it reads the files of Local settings) is kept
 HEAD_EVERY = 60.0  # seconds a worked-out fixed start is kept
 UNPARK_RETRY = 30.0  # 1.9.6: seconds before a parked message whose send was refused is tried again
 RELAY_HOLD = 10.0  # 1.8: seconds a relay that was refused (the chat changed, was not idle) waits before it is tried again
@@ -320,6 +321,7 @@ class VsLink:
         self.expect: Dict[str, Dict[str, Any]] = {}  # session resource of a chat this board made that the host has not listed yet -> {stub, until}; memory only
         self.listed_at = 0.0
         self.stale_memo = hostmemo.Memo(root)
+        self.stale_checked: Optional[Tuple[float, bool]] = None  # (when, the answer) of the last full check of `host_stale` (1.9.6, D11)
         self.open_hint: Optional[Callable[[], Optional[List[str]]]] = None  # 1.9.x: the board gives the folders of the open tasks from the state hub's snapshot (None answer: there is none, read every task)
         self.open_view: Optional[Callable[[], Optional[List[Dict[str, Any]]]]] = None  # 1.9.x: the board gives, from the hub's rows, each open task as {task, name, session_id, mark} (`mark`: the hub's count of changes of that task, memory only); None: no hub yet, the files are read as before
         self.on_written: Optional[Callable[[str], None]] = None  # 1.9.x: told the task's folder after the look wrote its task.json (the binding), so the hub does not wait for its slow look at that file. Never raises into the thread
@@ -1116,7 +1118,13 @@ class VsLink:
             own = self.own
         if own is None or not own.stale(self.stale_memo.get):  # 1.9.x: the mark of Local's settings is worked out again only when a file it comes from moved (`hostmemo`)
             return False
-        return own.stale()  # a yes is checked against the files as they are: a host that just started with settings the kept mark does not know yet is not stale
+        now = time.monotonic()
+        seen = self.stale_checked
+        if seen is not None and 0 <= now - seen[0] < STALE_RECHECK:  # 1.9.6 (D11): the check below reads the files of Local's settings: once a minute is enough
+            return seen[1]
+        answer = own.stale()  # a yes is checked against the files as they are: a host that just started with settings the kept mark does not know yet is not stale
+        self.stale_checked = (now, answer)
+        return answer
 
     def stop_host(self) -> bool:
         """The board stops on purpose: its agent host stops too (the next start takes a few seconds; only a VS Code update makes it download again). False when there was none."""
@@ -1131,6 +1139,7 @@ class VsLink:
         """H6: the short command was just put on PATH: the running host does not have it until it starts again (the board restarts it once no chat works)."""
         with self.lock:
             own = self.own
+            self.stale_checked = None
         if own is not None:
             own.outdate()
 
@@ -1139,6 +1148,7 @@ class VsLink:
         A chat with a running turn stops: the caller asks only when none runs."""
         with self.lock:
             own = self.own
+            self.stale_checked = None
         return own.restart() if own is not None else {"state": "stopped"}
 
     def host_state(self) -> Dict[str, Any]:

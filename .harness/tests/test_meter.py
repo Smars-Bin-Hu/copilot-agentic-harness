@@ -49,6 +49,15 @@ class CountTests(MeterCase):
         self.assertEqual((found["n"], found["wall_ms"], found["cpu_ms"], found["max_ms"]), (3, 2000.0, 1000.0, 1500.0))
         self.assertEqual(found["min1"], {"n": 3, "wall_ms": 2000.0, "cpu_ms": 1000.0})
 
+    def test_a_file_look_counts_under_fs_and_only_what_is_asked(self) -> None:
+        meter.look("super")
+        meter.look("super", 3)
+        meter.look("version", 380)
+        meter.look("request", 0)  # nothing looked at: no row
+        self.assertEqual((self.row("fs.super")["n"], self.row("fs.version")["min1"]["n"]), (4, 380))
+        self.assertNotIn("fs.request", self.names())
+        self.assertEqual(self.row("fs.super")["wall_ms"], 0.0)  # a count, not a time
+
     def test_a_peak_is_the_longest_of_many_and_not_their_sum(self) -> None:
         meter.add("page.x", 0.5, n=5, peak=0.3)
         meter.add("page.x", 0.2, n=2, peak=0.1)
@@ -157,6 +166,7 @@ class OffTests(unittest.TestCase):
     def test_everything_is_a_no_op_while_off(self) -> None:
         self.assertFalse(meter.enabled())
         meter.add("a", 1.0)
+        meter.look("super", 5)
         meter.watch("w", lambda: 1)
         with meter.timed("t"):
             pass

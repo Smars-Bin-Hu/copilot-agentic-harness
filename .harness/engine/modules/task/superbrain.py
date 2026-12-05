@@ -24,6 +24,7 @@
 from __future__ import annotations
 
 import base64
+import copy
 import json
 import os
 import re
@@ -35,7 +36,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from core import ahp, config, copilot_events
+from core import ahp, config, copilot_events, meter
 from core import messages as core_messages
 from core.paths import runtime_dir, utc_now
 from core.state import atomic_write
@@ -109,6 +110,7 @@ DID_MAX = 40  # results kept on one exchange
 DID_SAID = 300
 DID_KEYS = ("n", "cid", "kind", "task", "action", "verdict", "why", "status", "said", "at", "file", "sent", "undo")  # `undo`: `{can, due, via}`, worked out from the journal when `talk` builds the exchange (never stored; see `superundo`)  # `sent`: the text a pressed send carried (at most superact.MAX_SEND)  # `file`: what a done `save report` wrote (a path of up to 300 characters, cut below)
 TICK = 1.5  # seconds between two `tick()` of the thread while something is pending
+TICK_WAIT_STEPS = ((60.0, TICK), (180.0, 5.0), (float("inf"), 15.0))  # 1.9.6 (D11): while the only thing pending is a turn that runs on, the pause between rounds: 1.5 s for its first minute, 5 s up to 3 minutes, then 15 s. Anything else pending (words, a held press, a stop, a learn turn) keeps TICK
 TICK_QUEUED = 0.1  # ... while words wait in the queue for the running turn to end: they go out within this of its end (GOAL item 9: handed to the host in 0.5 s at most)
 TOKENS_KEPT = 20  # turns whose pairing token is remembered
 
@@ -306,6 +308,10 @@ class Brain:
         self.wake = threading.Event()
         self.stopped = threading.Event()
         self.stops = superstops.Stops()  # stops waiting for their summary turn (memory only)
+        self.gen = 0  # counts the writes of `save`: a record read for a round is kept only when none came between (memory only)
+        self.round: Optional[Dict[str, Any]] = None  # 1.9.6 (D11): the record one `tick` reads once and shares (`load_round`); gone at the next write and at the end of the round (memory only)
+        self.only_wait = False  # the last round found nothing pending except a turn that runs on (memory only)
+        self.wait_since = 0.0  # time.monotonic() when the rounds began to find only that (memory only)
         self.learn_at = 0.0  # time.time() before which `superlearn.step` does not look again (memory only)
         self.sent: set = set()  # ids of queued words this process told the host already: never sent again, also when the write that drops them from the file failed (memory only)
 
@@ -316,6 +322,7 @@ class Brain:
 
     def load(self) -> Dict[str, Any]:
         """The record of today. A file of another day, or one that cannot be read, gives a new one (no chat: the next turn makes it)."""
+        meter.look("super")
         try:
             found = json.loads(file_of(self.root).read_text(encoding="utf-8-sig"))
         except (OSError, ValueError):
@@ -383,7 +390,15 @@ class Brain:
             return False
         return True
 
+    def load_round(self) -> Dict[str, Any]:
+        """1.9.6 (D11): inside one `tick`, the record the round read once (after `sync`) as a copy the caller may change; else (no round, or a write came since) the file. The parts of a round (stops, learn, the check for more) share one read instead of one each."""
+        with self.lock:
+            kept = self.round
+            return copy.deepcopy(kept) if kept is not None else self.load()
+
     def save(self, rec: Dict[str, Any]) -> None:
+        self.gen += 1
+        self.round = None
         self.rec_queued = len(rec.get("queued") or []) if isinstance(rec, dict) else 0
         try:
             atomic_write(file_of(self.root), rec)
@@ -1052,7 +1067,19 @@ class Brain:
 
     def pending(self, rec: Dict[str, Any]) -> bool:
         """Is there something `tick` has to look at again: a turn that runs, words that wait, or an ended turn that is not carried out yet."""
-        return bool(self.acting or rec.get("queued") or self.held_now() or self.stops.waiting() or superlearn.wants(self) or any(not item.get("end") for item in rec["exchanges"]) or self.owed(rec))
+        return bool(self.pending_but_running(rec) or any(not item.get("end") for item in rec["exchanges"]))
+
+    def pending_but_running(self, rec: Dict[str, Any]) -> bool:
+        """`pending` without the turn that only runs on: what needs a look soon whatever the turn does."""
+        return bool(self.acting or rec.get("queued") or self.held_now() or self.stops.waiting() or superlearn.wants(self) or self.owed(rec))
+
+    @staticmethod
+    def pause_for(waited: float) -> float:
+        """1.9.6 (D11): the pause between rounds when the only thing pending is a turn that has run on for `waited` seconds. The end of a turn is then seen at most 15 s late, and only after it ran for 3 minutes."""
+        for until, pause in TICK_WAIT_STEPS:
+            if waited < until:
+                return pause
+        return TICK
 
     def held_now(self) -> bool:
         try:
@@ -1078,9 +1105,11 @@ class Brain:
         True when something is still pending."""
         todo: List[Dict[str, Any]] = []
         with self.lock:
+            self.round = None
             rec = self.load()
             if self.sync(rec):
                 self.save(rec)
+            first, first_at = copy.deepcopy(rec), self.gen  # 1.9.6 (D11): used again below when no write came between (one read of the file a round, not two)
             todo = [dict(item) for item in self.owed(rec)]
             if todo:
                 self.acting = True
@@ -1097,13 +1126,21 @@ class Brain:
             except Exception:  # noqa: BLE001 - one bad round must not stop the thread
                 pass
         with self.lock:
-            rec = self.load()
+            before = self.gen
+            rec = copy.deepcopy(first) if before == first_at else self.load()
             self.sync(rec)  # again: a record that could not be written still shows its ended turn here
+            if self.gen == before:
+                self.round = copy.deepcopy(rec)  # 1.9.6 (D11): the stops, the learn turn and the check below take this one, not a file each (a write drops it)
         self.ended(rec, False)  # `launch` takes and releases the lock itself, so the host is told outside it. A turn that ended since (a) counts as running (`owed`): the next round carries it out first
         superstops.step(self)  # the summaries of stops that ended are read; a due one is sent (the person's queued words had their chance above)
         superlearn.step(self)  # the daily tidy, when it is due (the page is open, the chat idle, nothing queued)
+        try:
+            rec = self.load_round()
+        finally:
+            self.round = None
         with self.lock:
-            return self.pending(self.load())
+            self.only_wait = self.pending(rec) and not self.pending_but_running(rec)
+            return self.pending(rec)
 
     def carry(self, item: Dict[str, Any]) -> None:
         """Run one ended turn and keep what came back. `run` failing is an empty `did`; the turn is not run again by this process either way."""
@@ -1142,7 +1179,18 @@ class Brain:
                 busy = self.tick()
             except Exception:  # noqa: BLE001 - the thread must outlive one bad round
                 busy = True
-            self.wake.wait((RETRY_AFTER if self.held and not self.acting else TICK_QUEUED if self.queued_now() else TICK) if busy else None)  # words that cannot go out (asleep, the limit) are tried less often
+                self.round = None
+            self.wake.wait((RETRY_AFTER if self.held and not self.acting else TICK_QUEUED if self.queued_now() else self.pause_wait()) if busy else None)  # words that cannot go out (asleep, the limit) are tried less often
+
+    def pause_wait(self) -> float:
+        """The pause after a round that left something pending: TICK, or longer while a turn only runs on (1.9.6, D11)."""
+        if not self.only_wait:
+            self.wait_since = 0.0
+            return TICK
+        now = time.monotonic()
+        if not self.wait_since:
+            self.wait_since = now
+        return self.pause_for(now - self.wait_since)
 
     def queued_now(self) -> bool:
         """Words wait in the queue and nothing holds them (asleep, the limit, an error): the loop looks often, so they go out right after the turn ends. Read without the lock: a stale answer only changes the pause once."""

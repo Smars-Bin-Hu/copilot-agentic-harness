@@ -27,7 +27,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, NamedTuple, Optional, Tuple
 
-from core import messages, state
+from core import messages, meter, state
 from core.paths import runtime_dir
 
 HOME = ".workspace/super"
@@ -130,11 +130,13 @@ def path(root: Path, rel: Any) -> Optional[Path]:
     if name is None:
         return None
     base = home_dir(root)
+    meter.look("super")  # 1.9.6 (D11): one look for each link check below
     if base.is_symlink():
         return None
     found = base
     for part in name.split("/"):
         found = found / part
+        meter.look("super")
         if found.is_symlink():
             return None
     return found
@@ -172,6 +174,7 @@ def lock(root: Path) -> Iterator[None]:
 # --- home.json and the format ---------------------------------------------------------------------
 
 def _read_bytes(target: Path, limit: int) -> Tuple[Optional[bytes], str]:
+    meter.look("super")
     try:
         with open(str(target), "rb") as handle:
             data = handle.read(limit + 1)

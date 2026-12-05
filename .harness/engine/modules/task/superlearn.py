@@ -602,6 +602,8 @@ def _step(brain: Any) -> None:
     moment = time.time()
     if moment < getattr(brain, "learn_at", 0.0):
         return
+    if not page_open(brain):
+        return  # from memory: nothing to read while no page is open (1.9.6, D11)
     today = brain.now().date().isoformat()
     with brain.lock:
         state = load(brain.root)
@@ -612,12 +614,11 @@ def _step(brain: Any) -> None:
         if int(tries.get("n") or 0) >= TRIES or moment - float(tries.get("ts") or 0) < RETRY_AFTER:  # a turn was sent and has no answer yet: not again at once, and not more than TRIES in a day
             brain.learn_at = moment + RETRY_AFTER
             return
-        if not page_open(brain):
-            return
-        rec = brain.load()
+        rec = brain.load_round()
         if brain.sync(rec):
             brain.save(rec)
         if rec["queued"] or brain.running(rec) or not idle(rec, moment) or not brain.link.status().get("ready") or brain.spent(rec) >= superbrain.limit_of(brain.root) + brain.extra_of(rec):
+            brain.learn_at = moment + RETRY_AFTER  # 1.9.6 (D11): a busy chat, a queue, a sleeping host or the limit: look again in 5 minutes, not at every round (the tidy of the day is at most 5 minutes late)
             return
         cands = candidates(brain.root, today) if len(routines(brain.root)) < MAX_ROUTINES else []
         if not cands and changes_since(brain.root, state["mark"]) < SINCE_CHANGES:

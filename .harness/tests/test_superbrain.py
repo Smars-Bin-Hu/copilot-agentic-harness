@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional
 from unittest import mock
 
 import support  # noqa: F401 - puts the engine on the path
-from core import ahp, copilot_events, messages, schema
+from core import ahp, copilot_events, messages, meter, schema
 from modules.gate import superagent
 from modules.task import policy, superact, superbrain, superroute, superview, vslink
 from test_ahp import FakeHost, TOKEN
@@ -495,6 +495,60 @@ class QueueTests(BrainCase):
         self.assertEqual(self.brain.load()["queued"], [])
         kept = json.loads((self.root / ".harness" / "runtime" / "super-history" / "2026-11-17.json").read_text(encoding="utf-8"))
         self.assertEqual(kept["unsent"], ["two"])
+
+
+class RoundTests(BrainCase):
+    """1.9.6 (D11): a round reads `super.json` once, and a round that only waits on a turn that runs on backs off."""
+
+    def looks(self) -> int:
+        row = next((item for item in meter.snapshot()["rows"] if item["name"] == "fs.super"), None)
+        return row["n"] if row else 0
+
+    def setUp(self) -> None:
+        super().setUp()
+        meter.enable(True)
+        self.addCleanup(meter.enable, False)
+
+    def test_a_round_that_waits_on_a_running_turn_reads_the_file_once(self) -> None:
+        self.brain.ask("one")  # a turn that has no end
+        self.brain.tick()
+        meter.enable(True)
+        self.assertTrue(self.brain.tick())  # pending: the turn runs
+        self.assertEqual(self.looks(), 1)
+        self.assertTrue(self.brain.only_wait)
+
+    def test_the_record_of_a_round_is_dropped_by_a_write_and_at_the_end_of_the_round(self) -> None:
+        self.brain.ask("one")
+        self.brain.tick()
+        self.assertIsNone(self.brain.round)
+        self.brain.round = self.brain.load()
+        self.brain.round["day"] = "kept"
+        self.assertEqual(self.brain.load_round()["day"], "kept")  # a copy of what the round read
+        self.brain.save(self.brain.load())
+        self.assertIsNone(self.brain.round)
+        self.assertNotEqual(self.brain.load_round()["day"], "kept")
+
+    def test_a_copy_may_be_changed_without_changing_the_round(self) -> None:
+        self.brain.round = self.brain.load()
+        got = self.brain.load_round()
+        got["queued"].append({"id": "x", "text": "y", "at": ""})
+        self.assertEqual(self.brain.round["queued"], [])
+
+    def test_words_that_wait_are_not_only_a_turn_that_runs_on(self) -> None:
+        self.brain.ask("one")
+        self.brain.ask("two")  # queued behind the turn
+        self.brain.tick()
+        self.assertFalse(self.brain.only_wait)
+        self.assertEqual(self.brain.pause_wait(), superbrain.TICK)
+
+    def test_the_pause_grows_with_the_time_a_turn_has_run(self) -> None:
+        self.assertEqual([self.brain.pause_for(waited) for waited in (0, 59.9, 60, 179, 180, 3600)], [1.5, 1.5, 5.0, 5.0, 15.0, 15.0])
+        self.brain.ask("one")
+        self.brain.tick()
+        with mock.patch.object(superbrain.time, "monotonic", side_effect=[1000.0, 1100.0, 1300.0]):
+            self.assertEqual([self.brain.pause_wait() for _ in range(3)], [1.5, 5.0, 15.0])
+        self.brain.only_wait = False
+        self.assertEqual((self.brain.pause_wait(), self.brain.wait_since), (superbrain.TICK, 0.0))  # anything else pending: the old pause, and the clock starts again
 
 
 class RechargeTests(BrainCase):

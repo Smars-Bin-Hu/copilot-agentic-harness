@@ -414,4 +414,14 @@ html.tk-page:not(.embed) .tk>.tk-head{margin:0;padding-left:max(20px,calc(50% - 
 .tk-menu .tk-mi-n{margin-left:auto;display:inline-flex;align-items:center;gap:4px;padding:0 8px;border-radius:999px;background:var(--hot-bg);color:var(--hot);font-size:11.5px;font-weight:500;line-height:1.7}.tk-menu .tk-mi-n svg{width:11px;height:11px;margin:0}
 .tk-closecard .tk-need-go{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 @media (max-width:620px){.tk-sc .k{display:none}.tk-line2 .tk-info-l{justify-content:flex-start}}
-@media (max-width:640px){.tk-head>.tk-namebox{flex:0 1 auto;margin-right:0}.tk-head>.tk-warn{margin-right:var(--pill-room,0px)}.tk-head>.tk-warn[hidden]+.tk-sp{margin-right:var(--pill-room,0px)}}  /* the warning stays clear of the fixed search and account on the right */
+@media (max-width:640px){.tk-head>.tk-namebox{flex:1 1 0;min-width:0}}  /* the warning stays clear of the fixed search and account on the right */
+
+/* 1.9.5: layer one never wraps above 640 px: the name takes what is left and is cut with an ellipsis (its hover has the whole name); the state, model, ring, report and menu keep their place on the right.
+   Below 640 px the fixed search and account sit over the head's right end, so the right group keeps its own line under the name (as before) and the name is cut, never the warning. */
+@media (min-width:641px){
+.tk-head>.tk-namebox{flex:1 1 0;min-width:0;max-width:100%}
+.tk-head>.tk-namebox .tk-name{flex:0 1 auto;min-width:0}
+.tk-head>.tk-sp{display:none}
+.tk-head>.tk-right{flex:none;flex-wrap:nowrap;margin-left:auto}
+}
+@media (max-width:640px){.tk-head>.tk-namebox .tk-name{min-width:0}.tk-head>.tk-namebox{min-width:0}}

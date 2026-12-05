@@ -828,10 +828,10 @@
     ui.name = h("h1", {class: "tk-name"}, ui.nameText);
     ui.copyT = copyIcon(() => (view.chat && view.chat.title) || "", t("desk.chat.copy"), "tk-copyt");  // 1.9.5: the chat's title, copied by a small icon right of the name (it was an item of the ⋯ menu)
     ui.copyT.hidden = true;
-    ui.nameBox = h("span", {class: "tk-namebox"}, ui.name, ui.copyT, ui.nameEdit);
     ui.warn = slot("span", "tk-warn");  // 1.9.5: one red triangle right of the title for a task in an abnormal state; what is wrong is its hover (it was a red sentence under the head)
     ui.warn.node.setAttribute("tabindex", "0"); ui.warn.node.setAttribute("role", "img");
     Status.card(ui.warn.node, warnHover);
+    ui.nameBox = h("span", {class: "tk-namebox"}, ui.name, ui.copyT, ui.nameEdit, ui.warn.node);  // the warning is part of the name's box: the name is cut, the triangle never wraps away from it
     ui.state = slot("span", "tk-state");
     ui.ctx = slot("span", "tk-ctx");
     Status.card(ui.ctx.node, ctxHover);  // 1.9.2 (U1, N6): the ring: a hover card; a click opens the panel (Compact, New chat)
@@ -862,7 +862,7 @@
     ui.pill = slot("span", "tk-pill");
     ui.reopen = slot("span", "tk-rv");
     ui.info = h("div", {class: "tk-info tk-line2"}, ui.chips.node, ui.infoL.node, ui.rounds.node, ui.reopen.node, ui.pill.node);
-    ui.head = h("header", {class: "tk-head"}, ui.back, ui.nameBox, ui.warn.node, h("span", {class: "tk-sp"}), h("span", {class: "tk-right"}, ui.state.node, ui.model.node, ui.ctx.node, h("span", {class: "tk-tools"}, ui.report.node, ui.more)), ui.info);  // 1.9.5: two layers in one sticky head
+    ui.head = h("header", {class: "tk-head"}, ui.back, ui.nameBox, h("span", {class: "tk-sp"}), h("span", {class: "tk-right"}, ui.state.node, ui.model.node, ui.ctx.node, h("span", {class: "tk-tools"}, ui.report.node, ui.more)), ui.info);  // 1.9.5: two layers in one sticky head
     ui.forks = slot("div", "tk-forks sub");
     ui.wait = h("div", {class: "tk-wait"});
     ui.tabs = h("div", {class: "tk-tabs"});

@@ -32,13 +32,20 @@ When every dimension of the task is clear and there is only one way to do it, th
    - A recommendation is advice, not a decision. It does not count until the user confirms.
 5. **Update the ledger after every round of answers.** The ledger has three columns: confirmed, to be confirmed, things the user clearly lets me decide. Answers may raise new questions: add them to "to be confirmed".
 6. **Repeat steps 4 and 5 until "to be confirmed" is empty.** Do not stop because it is "about enough". When an answer is vague, keep asking; see Gotchas for how.
-7. **Hand over the requirement checklist.** Sum up everything confirmed with the [checklist template](#requirement-checklist) and ask the user to confirm or change it. It passes only when the user clearly answers "confirmed".
+7. **Hand over what was settled, where the user confirms it once.**
+   - **In a task with `REQ.md`** (not `qa`): write the answers into `REQ.md` (what to do, what not to do, done when; a decision goes into the part it settles, "Not clear yet" becomes `none`) and tell the user to read it and press *Confirm requirement* on the board. That card is the only confirmation: do not ask for "confirmed" in the chat as well.
+   - **In a `qa` task**: no checklist and no confirmation. When the questions are answered, do the work.
+   - **With no task**: sum it up with the [checklist template](#requirement-checklist) and ask the user to confirm or change it. It passes only when the user clearly answers "confirmed".
 8. **Start the work.** Follow the checklist strictly. When a new ambiguity comes up that the checklist does not cover, stop and go back to step 4. Do not decide it yourself.
 
 ## Requirement checklist
 
+Only when there is no task (step 7). In a task, `REQ.md` holds the same items.
+
 ```markdown
 ## Requirement checklist
+
+Only when there is no task (step 7). In a task, `REQ.md` holds the same items.
 
 - **Goal**: ...
 - **Scope (to do)**: ...
@@ -64,8 +71,9 @@ For an item with nothing in it write "none". Do not leave the item out.
 - **Do not ask for facts you can look up.** Asking "which test framework does the project use" wastes the user's time and shows you did not look at the repository first.
 - **Do not ask big open questions.** "What would you like?" is too empty. Make it "one of A, B, C; I recommend B, because ...".
 - **Do not work while you wait.** Do nothing while waiting for answers. What you did early may all have to be thrown away.
-- **Do not declare "there is enough information" before the checklist is confirmed.** Whether it is enough is decided by the user confirming the checklist, not by you.
+- **Do not declare "there is enough information" before the user confirmed.** Whether it is enough is decided by the user: the *Confirm requirement* card in a task, the checklist with no task, the answers themselves in a `qa` task. Not by you.
 - **Do not bury the user in questions about minor details.** Ask the big questions that change the result first, then the details. Several details that one answer covers become one question.
+- **One confirmation, not two.** In a task the board's *Confirm requirement* card is the confirmation; a chat "confirmed" first makes the user confirm the same thing twice and costs one more turn. A `qa` task has nothing to confirm.
 - **This skill changes no permission.** It only decides "ask first, then act". It loosens no right to do anything.
 
 ## Troubleshooting

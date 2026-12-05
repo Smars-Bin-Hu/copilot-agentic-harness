@@ -111,6 +111,16 @@ class RequirementConfirmedTests(unittest.TestCase):
         self.assertIn("the review package tells the reviewer to treat the requirement as \"to be confirmed\"", text(REPO / "AGENTS.md"))
 
 
+    def test_grill_me_asks_for_one_confirmation_in_a_task_and_none_in_qa(self) -> None:
+        """1.9.8 (the person): a chat "confirmed" before REQ.md made the person confirm twice (chat, then the card) and cost one more turn; a QA task asked for it with nothing to confirm."""
+        skill = text(REPO / ".github" / "skills" / "generic-grill-me" / "SKILL.md")
+        step = skill[skill.index("7. **"):skill.index("8. **")]
+        self.assertIn("That card is the only confirmation: do not ask for \"confirmed\" in the chat as well.", step)
+        self.assertIn("**In a `qa` task**: no checklist and no confirmation.", step)
+        self.assertIn("**With no task**", step)  # only there the chat checklist stays
+        self.assertNotIn("do not ask for \"confirmed\"", step.split("**With no task**")[1])
+
+
 class ReadmeStructureTests(unittest.TestCase):
     def test_the_readme_introduces_gets_the_reader_started_and_points_at_the_docs(self) -> None:
         readme = text(REPO / "README.md")

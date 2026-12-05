@@ -35,15 +35,28 @@ class PlaceTests(unittest.TestCase):
 
     def test_the_lines(self) -> None:
         found = self.at()
-        self.assertEqual((found["compact_line"], found["new_line"], found["history"]), (100000.0, 60000.0, 70000.0))  # R 18k: compact at 2.5R + 55k, new chat at max(2R, 60k)
+        self.assertEqual((found["compact_line"], found["new_line"], found["history"]), (100000.0, 55000.0, 70000.0))  # R 18k, F 55k: compact at 2.5R + F, new chat at max(2R, F) (1.9.6: F, this chat's own start, stands where 55,000 and 60,000 stood)
         self.assertEqual(thinkroute.lines(40000, {})["new"], 80000.0)  # a task that reads much back: the line goes up with it
-        self.assertEqual(thinkroute.lines(40000, {})["compact"], 155000.0)
+        self.assertEqual(thinkroute.lines(40000, {})["compact"], 158000.0)  # F not measured: the default of a main chat, 58k
+
+    def test_the_lines_follow_the_fixed_start_of_the_chat_and_a_number_of_the_person_still_wins(self) -> None:
+        for kind, head in (("main", 58000), ("worker", 8000), ("reviewer", 7500)):  # step 0: what each kind of chat holds before its first message
+            got = thinkroute.lines(18000, {}, float(head))
+            self.assertEqual((got["compact"], got["new"]), (45000.0 + head, max(36000.0, head)), kind)
+        self.assertEqual(thinkroute.lines(18000, {"compact_plus": 20000, "new_floor": 90000}, 58000.0), {"compact": 65000.0, "new": 90000.0})  # the policy's own numbers win
+
+    def test_a_wake_of_autorun_may_go_to_a_new_chat_a_message_of_the_person_may_not(self) -> None:
+        self.assertEqual((self.at(autorun=True, wake=True)["chat"], self.at(autorun=True, wake=True)["reason"]), ("new", "cold_long"))
+        self.assertEqual(self.at(autorun=True, wake=True, handoff="stale")["reason"], "cold_stale")  # the hand-over is still needed
+        self.assertEqual(self.at(autorun=True, wake=True, cache="warm")["chat"], "keep")  # a warm chat is not moved
+        self.assertEqual(self.at(autorun=True, wake=True, history=55000 + 20000)["reason"], "small")  # a small message part stays
+        self.assertEqual(self.at(autorun=True, wake=True, state="busy")["reason"], "not_idle")
 
     def test_cold_and_long_goes_to_a_new_chat_when_the_handover_is_fresh(self) -> None:
         self.assertEqual((self.at()["chat"], self.at()["reason"]), ("new", "cold_long"))
         self.assertEqual((self.at(handoff="stale")["chat"], self.at(handoff="stale")["reason"]), ("keep", "cold_stale"))  # memory is never traded for tokens
         self.assertEqual(self.at(handoff=None)["reason"], "cold_stale")
-        self.assertEqual(self.at(history=55000 + 60000)["chat"], "keep")  # on the line itself: kept
+        self.assertEqual(self.at(history=55000 + 55000)["chat"], "keep")  # on the line itself (max(2R, F) = 55k): kept
         self.assertEqual((self.at(autorun=True)["chat"], self.at(autorun=True)["reason"]), ("keep", "autorun"))
 
     def test_warm_and_full_is_compacted_first(self) -> None:

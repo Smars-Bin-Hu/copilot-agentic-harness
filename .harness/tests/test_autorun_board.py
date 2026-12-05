@@ -33,7 +33,8 @@ class BoardCase(SendCase):
     """The board with a bound idle chat, a task ready for autorun, and a paired browser."""
 
     def setUp(self) -> None:
-        for patch in (mock.patch.object(test_chatsend, "ROOT_STATE", MODELS), mock.patch.object(vslink, "RELAY_EVERY", 0.05), mock.patch.object(autorun_start, "COMPACT_SETTLE", 0.2)):
+        for patch in (mock.patch.object(test_chatsend, "ROOT_STATE", MODELS), mock.patch.object(vslink, "RELAY_EVERY", 0.05), mock.patch.object(autorun_start, "COMPACT_SETTLE", 0.2),
+                      mock.patch.object(vslink.VsLink, "_place_wake", lambda self, task: {"chat": "compact", "reason": "warm_full"})):  # 1.9.6: the Start order compacts only when the routing line says so; here it does (the other way is tested in test_barrier)
             patch.start()
             self.addCleanup(patch.stop)
         super().setUp()

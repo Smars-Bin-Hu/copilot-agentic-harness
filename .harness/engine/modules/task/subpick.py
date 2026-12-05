@@ -9,8 +9,8 @@ board's own routing (`thinklevel.decide`) takes the chat back to the model of it
   for_step    the model of one worker call: a step that names `(model: x)` keeps it when it is not above the strongest model the level allows; a step with no files only reads
               (`reader`); any other step is a `worker`.
   reviewer    the model a reviewer call must run on at least: the pick, raised to the strongest model a worker of this run ran on.
-  percent     when the main chat is compacted: the point where layer 2 would compact a warm chat (`thinkroute`: H > compact_times x R + compact_plus, on top of the fixed start),
-              as a percent of the chat's window.
+  percent     when the main chat is compacted: the point where layer 2 would compact a warm chat (`thinkroute`: H > compact_times x R + F), as a percent of the MESSAGE part of the chat's window
+              (the window less the fixed start F; 1.9.6).
 
 A model is named by its id (`claude-sonnet-5.5`); a name as the host shows it (`Claude Sonnet 5.5 (copilot)`) is read as the same id. Its rank is the tier its id fits
 (`light` 0, `normal` 1, `strong` 2; -1: no tier), so a check compares tiers, not versions.
@@ -21,7 +21,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional
 
-from . import thinklevel
+from . import thinklevel, thinkroute
 
 TIERS = ("light", "normal", "strong")
 ROLES = ("main", "worker", "reader", "reviewer")
@@ -58,10 +58,10 @@ def _one(model: Optional[Dict[str, Any]], effort: str, reason: str) -> Dict[str,
     return {"model": str((model or {}).get("id") or ""), "effort": effort or "", "reason": reason if model else "none"}
 
 
-def picks(level: Any, facts: Dict[str, Any], rules: Dict[str, Any], review_n: Any, window: Any = None, reread: Any = None) -> Dict[str, Any]:
+def picks(level: Any, facts: Dict[str, Any], rules: Dict[str, Any], review_n: Any, window: Any = None, reread: Any = None, fixed: Any = None) -> Dict[str, Any]:
     """`{level, chat, main, worker, reader, reviewer, top, compact_percent, compact_reason}` (`chat`: the model the chat ran on before the run, "" when not known); each role `{model, effort, reason}` (model "" and reason `none` when the host's list is not known).
     `facts`: as `thinklevel.decide` takes them (`thinkfacts.collect`); `rules`: `thinkfacts.rules` (the layer 2 lines in it); `window`: the main chat's window, tokens, when known;
-    `reread`: R, what a new chat of the task reads back beyond the fixed start (`thinkfacts.reread_r`), or None for the rules' `reread_tokens`."""
+    `reread`: R, what a new chat of the task reads back beyond the fixed start (`thinkfacts.reread_r`), or None for the rules' `reread_tokens`. `fixed`: F of the main chat (`thinkfacts.head_of`), or None for the default."""
     listed = list((facts.get("models") or {}).values())
     tiers = rules.get("tiers") if isinstance(rules.get("tiers"), dict) else {}
     light, normal = thinklevel.tier_model(listed, tiers.get("light")), thinklevel.tier_model(listed, tiers.get("normal"))
@@ -86,18 +86,20 @@ def picks(level: Any, facts: Dict[str, Any], rules: Dict[str, Any], review_n: An
     review = worker if rank(worker["model"], rules) > rank((flow or {}).get("id"), rules) else _one(flow, worker["effort"] or plain, "review")
     reviewer = dict(review, reason="floor" if review is worker and worker["model"] else review["reason"])
     top = (facts.get("strong") if thinklevel.top(facts)[0] >= thinklevel.SMART else facts.get("base")) or {}
-    percent, why = percent_of(window, reread, rules)
+    percent, why = percent_of(window, reread, rules, fixed)
     return {"level": used, "chat": current, "main": main, "worker": worker, "reader": reader, "reviewer": reviewer, "top": str(top.get("id") or ""), "compact_percent": percent, "compact_reason": why}
 
 
-def percent_of(window: Any, reread: Any, rules: Dict[str, Any]) -> Any:
-    """`(percent, reason)`: where layer 2 would compact a warm chat (the fixed start + compact_times x R + compact_plus), as a percent of the chat's window, 1 to 95.
-    `(None, window_unknown)` with no window: the policy's percent holds."""
-    if not isinstance(window, (int, float)) or isinstance(window, bool) or window <= 0:
+def percent_of(window: Any, reread: Any, rules: Dict[str, Any], fixed: Any = None) -> Any:
+    """`(percent, reason)`: where layer 2 would compact a warm chat, as a percent of the MESSAGE part of the window (the window less the fixed start F), 1 to 95 (1.9.6, Q13): the line on the message part
+    is compact_times x R + F (`thinkroute.lines`), and the percent says how far through the message part that is. The pit stop and the Subagents window read it the same way: a cap on the message part, the fixed start is
+    never counted in. `(None, window_unknown)` with no window (or one no larger than F): the policy's percent holds."""
+    head = fixed if isinstance(fixed, (int, float)) and not isinstance(fixed, bool) and fixed > 0 else rules.get("main_head_tokens") or thinkroute.DEFAULTS["main_head_tokens"]
+    if not isinstance(window, (int, float)) or isinstance(window, bool) or window <= head:
         return None, "window_unknown"
     held = reread if isinstance(reread, (int, float)) and not isinstance(reread, bool) and reread >= 0 else rules.get("reread_tokens", 18000)
-    line = (rules.get("fresh_tokens") or 0) + rules.get("compact_times", 2.5) * held + rules.get("compact_plus", 55000)
-    return max(PERCENT_LOW, min(PERCENT_HIGH, int(round(100.0 * line / window)))), "route"
+    line = thinkroute.lines(float(held), rules, float(head))["compact"]
+    return max(PERCENT_LOW, min(PERCENT_HIGH, int(round(100.0 * line / (window - head))))), "route"
 
 
 def step_model(step: Optional[Dict[str, Any]]) -> str:

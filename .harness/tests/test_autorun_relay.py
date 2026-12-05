@@ -403,6 +403,51 @@ class StallTests(RelayCase):
         self.assertEqual(self.run_state()["state"], "on")
 
 
+class MessagePartTests(RelayCase):
+    """1.9.6 (Q13, Q7): the pit's percent is of the message part (the chat's fixed start is not counted in); a cold wake on a long chat goes to a new chat."""
+
+    def look_with(self, state: Dict[str, Any], status: str = "idle", after: float = 0, **more: Any) -> str:
+        return autorun_relay.step(self.root, TASK, state, status, WINDOWS, self.send, self.t0 + timedelta(seconds=after), **more)
+
+    def test_the_percent_counts_the_message_part_only(self) -> None:
+        self.assertEqual(autorun_relay.percent_of(chat(percent=60), WINDOWS), 60.0)  # no start given: the whole window, as before
+        self.assertEqual(autorun_relay.percent_of(chat(percent=60), WINDOWS, "", 50), 20.0)  # (60 - 50) of (100 - 50)
+        self.assertEqual(autorun_relay.percent_of(chat(percent=40), WINDOWS, "", 50), 0.0)  # under the start: nothing in the message part
+        self.assertEqual(autorun_relay.percent_of(chat(percent=60), WINDOWS, "", 100), 60.0, "a start as large as the window: not used")
+
+    def test_a_chat_that_is_full_only_by_its_start_is_not_compacted_and_one_full_by_its_messages_is(self) -> None:
+        self.look_with(chat(percent=75, running=True), "busy", head=60)  # 75 of 100 used, 60 of them the start: 15 of 40 = 37 %, under the 70 % limit
+        self.assertIsNone(self.run_state()["pit"])
+        self.look_with(chat(percent=95, running=True), "busy", after=3, head=60)  # 35 of 40 = 87 %
+        self.assertEqual(self.run_state()["pit"]["why"], "compact")
+
+    def test_a_cold_wake_on_a_long_chat_goes_to_a_new_chat_and_the_chat_is_not_woken(self) -> None:
+        moved: List[str] = []
+        grace = autorun.settings(self.root)["relay"]["grace_seconds"]
+        self.look_with(chat())
+        asked: List[int] = []
+        place = lambda: asked.append(1) or {"chat": "new", "reason": "cold_long"}  # noqa: E731
+        self.assertEqual(self.look_with(chat(), after=grace + 1, place=place, move=lambda why: moved.append(why)), "moved")
+        run = self.run_state()
+        self.assertEqual((moved, self.sent, asked, run["state"], "moved-cold" in run["warnings"], run["steps"]), (["cold"], [], [1], "on", True, 0))
+
+    def test_the_wake_goes_to_the_chat_when_the_place_says_keep_or_the_move_cannot_be_made(self) -> None:
+        grace = autorun.settings(self.root)["relay"]["grace_seconds"]
+        self.look_with(chat())
+        self.assertEqual(self.look_with(chat(), after=grace + 1, place=lambda: {"chat": "keep", "reason": "small"}, move=lambda why: "never"), "relayed")
+        self.look_with(chat(turn="t2"), after=100)
+        self.assertEqual(self.look_with(chat(turn="t2"), after=100 + grace + 1, place=lambda: {"chat": "new"}, move=lambda why: "unguarded"), "relayed")
+        self.assertEqual(len(self.sent), 2)
+
+    def test_place_is_asked_only_when_a_relay_is_about_to_go(self) -> None:
+        asked: List[int] = []
+        place = lambda: asked.append(1) or {"chat": "keep"}  # noqa: E731
+        self.look_with(chat(percent=10, running=True), "busy", place=place)
+        self.look_with(chat(), after=1, place=place)  # the grace has not run out
+        self.look_with(chat("cancelled"), after=2, place=place)
+        self.assertEqual(asked, [])
+
+
 class LinkRelayTests(RelayCase):
     """The link thread against a fake host: a chat of this folder bound to the task."""
 

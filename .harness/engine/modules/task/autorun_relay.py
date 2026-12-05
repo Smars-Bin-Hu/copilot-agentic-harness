@@ -142,22 +142,27 @@ def model_of(state: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return {"id": found} if found else None
 
 
-def percent_of(state: Dict[str, Any], windows: Dict[str, Dict[str, int]], skip: str = "") -> Optional[float]:
-    """How full the context is (`chatctx.meter`). The turns up to the one named `skip` are not read: after a compaction their usage is the old one."""
+def percent_of(state: Dict[str, Any], windows: Dict[str, Dict[str, int]], skip: str = "", head: int = 0) -> Optional[float]:
+    """How full the context is (`chatctx.meter`). The turns up to the one named `skip` are not read: after a compaction their usage is the old one. `head` (1.9.6, Q13): the chat's fixed start; the percent is then of the
+    MESSAGE part only: (used - head) of (window - head). 0: of the whole window, as before."""
     if skip:
         turns = [turn for turn in state.get("turns") or [] if isinstance(turn, dict)]
         ids = [str(turn.get("id") or "") for turn in turns]
         if skip in ids:
             state = dict(state, turns=turns[ids.index(skip) + 1:])
     found = chatctx.meter(state, windows)
-    return found["percent"] if found else None
+    if not found:
+        return None
+    if head and found["window"] > head:
+        return round(max(0, found["used"] - head) * 100.0 / (found["window"] - head), 1)
+    return found["percent"]
 
 
-def facts_of(state: Dict[str, Any], status: str, windows: Dict[str, Dict[str, int]], skip: str = "") -> Dict[str, Any]:
+def facts_of(state: Dict[str, Any], status: str, windows: Dict[str, Dict[str, int]], skip: str = "", head: int = 0) -> Dict[str, Any]:
     turn = last_turn(state)
     return {
         "status": status, "turn": str((turn or {}).get("id") or ""), "result": RESULTS.get((turn or {}).get("state"), "none"), "started": (turn or {}).get("startedAt"),
-        "error": error_text(turn), "model": model_of(state), "percent": percent_of(state, windows, skip),
+        "error": error_text(turn), "model": model_of(state), "percent": percent_of(state, windows, skip, head),
     }
 
 
@@ -219,9 +224,9 @@ def count_idle_round(root: Path, task: str, data: Dict[str, Any], info: Dict[str
 
 
 def decide(root: Path, task: str, data: Dict[str, Any], state: Dict[str, Any], status: str, windows: Dict[str, Dict[str, int]], now: datetime, dry: bool = False,
-           guard: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+           guard: Optional[Dict[str, Any]] = None, head: int = 0) -> Dict[str, Any]:
     """Look at the chat and change the run state in `data` (the caller saves it). Returns `{"did": <what happened>}`, plus `send` (`{kind: relay | compact, text, model, turn}`) when the thread is to send a message.
-    `dry`: `data` is a copy that is only compared (`step`): nothing is written to a file. `guard`: what the board's guard says of this chat (`vslink.guard_of`): a turn it stopped because no extension judged the chat is not a person's stop (1.9.6)."""
+    `dry`: `data` is a copy that is only compared (`step`): nothing is written to a file. `guard`: what the board's guard says of this chat (`vslink.guard_of`): a turn it stopped because no extension judged the chat is not a person's stop (1.9.6). `head`: the chat's fixed start: the pit's percent is a percent of the message part (1.9.6, Q13)."""
     run = autorun.state_of(data)
     if run.get("state") != "on":
         return {"did": "off"}
@@ -244,7 +249,7 @@ def decide(root: Path, task: str, data: Dict[str, Any], state: Dict[str, Any], s
         elif seen == "failed":
             compact_note(run, False)  # asked again at the next idle moment (the queue first), twice in all
         # unseen: the turn is not held any more (it came and went between two looks): the chat is given back, nothing is counted
-    found = facts_of(state, status, windows, str(relay.get("pit_turn") or ""))
+    found = facts_of(state, status, windows, str(relay.get("pit_turn") or ""), head)
     percent_limit = percent_of_run(root, task)
     if status == "busy":
         if relay.get("next_at"):
@@ -353,7 +358,7 @@ def record(root: Path, task: str, action: Dict[str, Any], error: Optional[BaseEx
         return count_error(root, task, data, now, str(error))
 
 
-def record_move(root: Path, task: str, error: Any, now: datetime) -> str:
+def record_move(root: Path, task: str, error: Any, now: datetime, why: str = "gate") -> str:
     """The thread tried to move the task to a new chat because the gate of its chat is down (`move`): `error` None: done (one line on the card: `moved-chat`; the new chat gets the Start order). Else the run waits for the gate
     and the move is tried again at the next time of `GATE_BACKOFF`."""
     with task_ops.locked(root, task) as data:
@@ -362,6 +367,11 @@ def record_move(root: Path, task: str, error: Any, now: datetime) -> str:
             return "off"
         gate = dict(run["gate"]) if isinstance(run.get("gate"), dict) else {}
         relay = fresh_relay(run)
+        if error is None and why == "cold":  # 1.9.6 (Q7): the chat was cold and long, not broken: nothing about the gate changes
+            warn_set(run, "moved-cold", True)
+            relay["next_at"] = ""
+            task_ops.note(data, "autorun-moved", messages.text("autorun.note.moved.cold"))
+            return "moved"
         if error is None:
             run["gate"] = {"moves": int(gate.get("moves", 1))}
             warn_set(run, "moved-chat", True)
@@ -381,25 +391,35 @@ def say_moved() -> str:
 
 
 def step(root: Path, task: str, state: Dict[str, Any], status: str, windows: Dict[str, Dict[str, int]], send: Callable[[str, Optional[Dict[str, Any]]], Optional[BaseException]],
-         now: Optional[datetime] = None, guard: Optional[Dict[str, Any]] = None, move: Optional[Callable[[str], Any]] = None) -> str:
+         now: Optional[datetime] = None, guard: Optional[Dict[str, Any]] = None, move: Optional[Callable[[str], Any]] = None, head: int = 0,
+         place: Optional[Callable[[], Dict[str, Any]]] = None) -> str:
     """One look at a bound chat of a task. `state` is a copy of the chat as the board holds it, `status` its status name, `windows` the context windows of the models (`vslink.limits`), `send(text, model)` sends a message to the chat and returns None, or the error.
     The run state is read fresh; the lock is held to change it, never while the message is sent. Returns what was done (for the tests and the log).
-    `guard`: what the board's guard says of this chat (`vslink.guard_of`); `move(why)`: moves the task to a new chat that has a gate (returns None when it is being made, else the reason it cannot): 1.9.6, Q4."""
+    `guard`: what the board's guard says of this chat (`vslink.guard_of`); `move(why)`: moves the task to a new chat that has a gate (returns None when it is being made, else the reason it cannot): 1.9.6, Q4.
+    `head`: the chat's fixed start (the pit's line is on the message part). `place()`: where a wake of autorun should go now (`thinkfacts.place_of` with `wake`): a cold chat with a long message part and a fresh hand-over goes to a new
+    chat (`move("cold")`), 1.9.6, Q7."""
     now = now or datetime.now(timezone.utc)
     seen = tasks.read(root, task)
     if seen is None or not autorun.is_on(seen):
         return "off"
     probe = copy.deepcopy(seen)
-    outcome = decide(root, task, probe, state, status, windows, now, dry=True, guard=guard)
+    outcome = decide(root, task, probe, state, status, windows, now, dry=True, guard=guard, head=head)
     if probe == seen and "send" not in outcome and "move" not in outcome:
         return outcome["did"]  # nothing to write: no lock, no churn
     with task_ops.locked(root, task) as data:
-        outcome = decide(root, task, data, state, status, windows, now, guard=guard)
+        outcome = decide(root, task, data, state, status, windows, now, guard=guard, head=head)
     if "move" in outcome:
         reason = move(outcome["move"]["why"]) if move is not None else "no-move"
         return record_move(root, task, reason, now)
     action = outcome.get("send")
     if action is None:
         return outcome["did"]
+    if action["kind"] == "relay" and place is not None and move is not None:  # 1.9.6 (Q7): a cold wake on a chat whose message part is long: a new chat with the hand-over, not a whole rewrite of this one
+        try:
+            decided = place()
+        except Exception:  # noqa: BLE001 - a helper: the wake goes to the chat as it is
+            decided = {}
+        if decided.get("chat") == "new" and move("cold") is None:
+            return record_move(root, task, None, now, "cold")
     error = send(action["text"], action["model"])
     return record(root, task, action, error, now)

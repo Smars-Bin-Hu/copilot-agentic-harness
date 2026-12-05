@@ -250,6 +250,28 @@ def fixed_of(held: Dict[str, Any]) -> int:
     return found if isinstance(found, int) and not isinstance(found, bool) else 0
 
 
+HEADS = {"taskmain": 31000, "worker": 40000, "reviewer": 7500}  # the fixed start of the other kinds of chat, tokens (step 0 of 1.9.6; a worker's is 8,000 once its tool list is short, step 6)
+_heads: Dict[str, int] = {}
+HEAD_PLAUSIBLE = (5000, 150000)  # a first call outside this is not a fixed start (a very long first message, a failed read)
+
+
+def head_of(root: Path, data: Optional[Dict[str, Any]], held: Dict[str, Any], kind: str = "main") -> int:
+    """1.9.6 (Q13): the fixed start F of a chat: what THIS chat read at its first model call (the main chat of the task: the newest session of the task), else the default of its kind (`HEADS`; main: the rules'
+    `main_head_tokens`, 58,000 by step 0). Every line of the board (compact, new chat, the autorun pit) is this plus a line on the message part."""
+    default = HEADS.get(kind) or held.get("main_head_tokens") or thinkroute.DEFAULTS["main_head_tokens"]
+    if kind == "main" and data:
+        try:
+            for session in reversed(sessions_of(data)):
+                path = copilot_events.events_path(session)
+                measured = _heads.get(str(path)) or first_call(path)
+                if measured:
+                    _heads[str(path)] = measured  # the first call of a record never changes: read once
+                    return int(measured) if HEAD_PLAUSIBLE[0] <= measured <= HEAD_PLAUSIBLE[1] else int(default)
+        except Exception:  # noqa: BLE001 - not known: the default of its kind
+            pass
+    return int(default)
+
+
 def reread(root: Path, data: Dict[str, Any], held: Dict[str, Any]) -> Optional[int]:
     """What a new chat of this task holds once it can work (design: F + R): what the newest chat of the task measured at its first call; never less than a floor, the fixed start of the
     rules and the task's own files."""
@@ -359,7 +381,7 @@ def subagent_picks(root: Path, link: Any, task: str, data: Dict[str, Any]) -> Op
             again: Optional[int] = reread_r(root, dict(data, task=task), held)
         except Exception:  # noqa: BLE001 - the rules' default
             again = None
-        found = subpick.picks(level(data), facts, held, taskreview.state_of(data)["n"], window, again)
+        found = subpick.picks(level(data), facts, held, taskreview.state_of(data)["n"], window, again, head_of(root, dict(data, task=task), held))
         main = (facts.get("models") or {}).get(found["main"]["model"]) if found["main"]["reason"] == "flow" and found["main"]["model"] != found["chat"] else None  # the chat already runs it: nothing to name
         found["main_message"] = ahp.model_choice(main, found["main"]["effort"]) if main else None  # `message.model` of the Start order; None: the chat keeps its own
         return found
@@ -377,16 +399,17 @@ def handoff(root: Path, task: str, started: Optional[float]) -> Optional[str]:
         return "stale"
 
 
-def place_of(root: Path, task: str, data: Dict[str, Any], facts: Dict[str, Any], held: Dict[str, Any], making: bool) -> Dict[str, Any]:
-    """Where a message of the board goes (`thinkroute.place`), from the facts `collect_live` gave. R: the reread of the newest chat less the fixed start, never less than the task's files."""
+def place_of(root: Path, task: str, data: Dict[str, Any], facts: Dict[str, Any], held: Dict[str, Any], making: bool, wake: bool = False) -> Dict[str, Any]:
+    """Where a message of the board goes (`thinkroute.place`), from the facts `collect_live` gave. R: the reread of the newest chat less the fixed start, never less than the task's files. F: this chat's own
+    (`head_of`). `wake`: the message is autorun's own wake (1.9.6, Q7): a cold, long chat may go to a new chat then."""
     from . import autorun  # it imports much of the task module: loaded when a message goes
 
     try:
         reread: Optional[int] = reread_r(root, dict(data, task=task), held)
     except Exception:  # noqa: BLE001 - the rules' default
         reread = None
-    route = {"bound": facts.get("bound"), "state": facts.get("state"), "cache": facts.get("cache"), "history": facts.get("history"), "fixed": fixed_of(held), "reread": reread,
-             "handoff": handoff(root, task, facts.get("turn_started")), "autorun": autorun.is_on(data), "making": making}
+    route = {"bound": facts.get("bound"), "state": facts.get("state"), "cache": facts.get("cache"), "history": facts.get("history"), "fixed": head_of(root, dict(data, task=task), held), "reread": reread,
+             "handoff": handoff(root, task, facts.get("turn_started")), "autorun": autorun.is_on(data), "making": making, "wake": wake}
     return thinkroute.place(route, held)
 
 

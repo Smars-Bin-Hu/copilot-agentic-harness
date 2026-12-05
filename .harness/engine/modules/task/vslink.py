@@ -63,6 +63,7 @@ SLOW_LIMIT = 3  # 1.7.45: calls in a row the host did not answer in time before 
 SLOW_RETRY = 30.0  # seconds before a list the host did not answer in time is asked again
 RELAY_EVERY = 1.0  # 1.8: seconds between two looks at the bound chats of tasks in autorun (relay and pit stop)
 MAKING = ("asking", "sent", "judge", "opening", "lost")  # the stages of a chat the board is making for a task, until it is the task's chat (`made_stage`)
+HEAD_EVERY = 60.0  # seconds a worked-out fixed start is kept
 UNPARK_RETRY = 30.0  # 1.9.6: seconds before a parked message whose send was refused is tried again
 RELAY_HOLD = 10.0  # 1.8: seconds a relay that was refused (the chat changed, was not idle) waits before it is tried again
 BACKGROUND_TIMEOUT = 120.0  # 1.8.7: seconds a read of the background lane waits (a busy computer); a read that runs out is made again on the next look, and its late answer is only noted
@@ -331,6 +332,7 @@ class VsLink:
         self.relay_hold: Dict[str, float] = {}  # task -> monotonic time before which its relay is not tried again
         self.starts: Dict[str, Dict[str, Any]] = {}  # 1.8 step 9: task -> the Start order of the board (`autorun_start`), done here on the thread; memory only
         self.start_at = 0.0  # monotonic time of the last look at the Start orders
+        self.heads: Dict[str, Tuple[float, int]] = {}  # task -> (when, the fixed start of its main chat) for the pit's percent (`_head`)
         self.unpark_at = 0.0  # monotonic time of the last look for a queue the host left parked after a `/compact` that did not finish (1.9.6)
         self.unparked: Dict[str, Tuple[str, Optional[float]]] = {}  # chat -> (the id of the `/compact` turn whose parked queue the board started, when): once; a send that was refused is tried again after UNPARK_RETRY
         self.super_chat: Optional[Dict[str, str]] = None  # 1.8.1: the super agent chat the board owns ({session, chat}); it is kept subscribed while set; memory only (`superbrain` keeps it in a file)
@@ -2004,7 +2006,13 @@ class VsLink:
                     self._do(link, job)  # on this thread: it looks at the binding and the chat again, and refuses rather than guess
                     return job.error
 
-                autorun_start.step(self.root, task, order, state, status, do)
+                def place(task: str = task) -> Dict[str, Any]:
+                    return self._place_wake(task)
+
+                def move(why: str, task: str = task) -> Optional[str]:
+                    return self._move_chat(link, task, why)
+
+                autorun_start.step(self.root, task, order, state, status, do, place=place, move=move)
             except ahp.ConnectionClosed:
                 raise
             except Exception:  # noqa: BLE001 - a helper: the order is tried again at the next look
@@ -2098,13 +2106,41 @@ class VsLink:
                 def move(why: str, task: str = task, data: Dict[str, Any] = data) -> Optional[str]:
                     return self._move_chat(link, task, why)
 
-                autorun_relay.step(self.root, task, state, status, windows, send, guard=self.guard_of(task), move=move)
+                def place(task: str = task) -> Dict[str, Any]:
+                    return self._place_wake(task)
+
+                autorun_relay.step(self.root, task, state, status, windows, send, guard=self.guard_of(task), move=move, head=self._head(task, data), place=place)
                 if sent and sent[0] is not None:
                     self.relay_hold[task] = time.monotonic() + RELAY_HOLD
             except ahp.ConnectionClosed:
                 raise
             except Exception:  # noqa: BLE001 - a helper: the run waits for the next look
                 self.relay_hold[task] = time.monotonic() + RELAY_HOLD
+
+    def _head(self, task: str, data: Dict[str, Any]) -> int:
+        """The fixed start of the task's main chat (`thinkfacts.head_of`: its own first call, else the default); 0 when it cannot be worked out (the pit's percent is then of the whole window, as before). A helper."""
+        kept = self.heads.get(task)
+        if kept and time.monotonic() - kept[0] < HEAD_EVERY:
+            return kept[1]  # looked at once a second for every run: a file is not read for it that often
+        try:
+            from . import thinkfacts
+
+            found = thinkfacts.head_of(self.root, dict(data, task=task), thinkfacts.rules(self.root))
+        except Exception:  # noqa: BLE001
+            found = 0
+        self.heads[task] = (time.monotonic(), found)
+        return found
+
+    def _place_wake(self, task: str) -> Dict[str, Any]:
+        """1.9.6 (Q1, Q7): where autorun's own wake of this task should go now (`thinkroute.place` with `wake`): `chat` keep, compact or new. Done on the thread from the board's cache and the task's files. Raises on a failure:
+        the callers treat it as not known."""
+        from . import thinkfacts
+
+        data = tasks.read(self.root, task) or {}
+        held = thinkfacts.rules(self.root)
+        facts = thinkfacts.collect_live(self.root, self, task, data, False, held)
+        name = str(data.get("name") or task_ops.name_of(task))
+        return thinkfacts.place_of(self.root, task, data, facts, held, self.made_stage(name) in MAKING, wake=True)
 
     def _move_chat(self, link: ahp.Connection, task: str, why: str) -> Optional[str]:
         """1.9.6 (Q4, Q7): the task goes on in a NEW chat of the board, with the hand-over, and its run goes on there: the same path as "Go on in a new chat" (`skillsend.plan` with the task's name: the board binds the

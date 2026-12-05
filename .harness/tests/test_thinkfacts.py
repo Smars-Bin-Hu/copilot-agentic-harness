@@ -323,6 +323,22 @@ class WindowFactsTests(ThinkCase):
         self.assertEqual(seen["reread"], 140000)
         self.assertEqual(thinkfacts.reread(self.root, {"task": TASK}, held), held["fresh_tokens"] + sum((self.root / TASK / name).stat().st_size for name in thinkfacts.STATE_FILES if (self.root / TASK / name).exists()) // 4)
 
+    def test_the_fixed_start_is_what_this_chat_measured_else_the_default_of_its_kind(self) -> None:
+        """1.9.6 (Q13): every line is this chat's own F plus a line on the message part."""
+        held = thinkfacts.rules(self.root)
+        thinkfacts._heads.clear()
+        self.assertEqual(thinkfacts.head_of(self.root, None, held), 58000, "a main chat that measured none: step 0's 52-61k")
+        self.assertEqual([thinkfacts.head_of(self.root, None, held, kind) for kind in ("taskmain", "worker", "reviewer")], [31000, 40000, 7500])
+        first = json.dumps({"type": "session.usage_record", "timestamp": "2026-11-30T10:00:00.000Z", "data": {"usage": {"model": SONNET, "interactionType": "conversation-agent", "inputTokens": 52300}}})
+        with self.with_records([first]):
+            self.assertEqual(thinkfacts.head_of(self.root, dict(self.data(), task=TASK), held), 52300)  # its own first call
+            self.assertEqual(thinkfacts.head_of(self.root, dict(self.data(), task=TASK), held, "worker"), 40000, "another kind: its default, not this chat's")
+        thinkfacts._heads.clear()
+        silly = json.dumps({"type": "session.usage_record", "timestamp": "2026-11-30T10:00:00.000Z", "data": {"usage": {"model": SONNET, "interactionType": "conversation-agent", "inputTokens": 900}}})
+        with self.with_records([silly]):
+            self.assertEqual(thinkfacts.head_of(self.root, dict(self.data(), task=TASK), held), 58000, "a first call that is no fixed start (900 tokens): the default")
+        thinkfacts._heads.clear()
+
     def test_only_the_compactions_copilot_made_in_this_stage_count(self) -> None:
         def start(at: str, **data: Any) -> str:
             return json.dumps({"type": "session.compaction_start", "timestamp": at, "data": data})

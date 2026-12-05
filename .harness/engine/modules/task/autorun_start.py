@@ -119,7 +119,8 @@ def seconds_since(text: str, now: datetime) -> float:
     return autorun_relay.age(text, now)
 
 
-def step(root: Path, task: str, order: Dict[str, Any], state: Dict[str, Any], status: str, do: Do, now: Optional[datetime] = None) -> str:
+def step(root: Path, task: str, order: Dict[str, Any], state: Dict[str, Any], status: str, do: Do, now: Optional[datetime] = None, place: Optional[Callable[[], Dict[str, Any]]] = None,
+         move: Optional[Callable[[str], Any]] = None) -> str:
     """One look at the chat for the order of `task`. Changes `order`. Returns what happened: `off` (the run is not on any more: the order is over), `done` (over), `failed`, or the stage it is in."""
     now = now or datetime.now(timezone.utc)
     seen = tasks.read(root, task)
@@ -131,7 +132,18 @@ def step(root: Path, task: str, order: Dict[str, Any], state: Dict[str, Any], st
         return "wait-gate"
     waited = seconds_since(order["stage_at"], now)
     if stage == "config":
-        order.update(stage="compact" if state.get("turns") else "send", stage_at=now.isoformat())
+        # 1.9.6 (Q1, Q7): the chat is compacted only when the routing line says it is worth it (warm and over the line); a cold chat with a long message part and a fresh hand-over goes to a new chat; any other chat,
+        # small or cold, is left as it is. Not known (no place): not compacted.
+        decided: Dict[str, Any] = {}
+        if place is not None and state.get("turns"):
+            try:
+                decided = place() or {}
+            except Exception:  # noqa: BLE001 - a helper: not known, not compacted
+                decided = {}
+        if decided.get("chat") == "new" and move is not None and move("cold") is None:
+            order["stage"] = "over"  # the new chat has its own order (`vslink._move_chat`)
+            return autorun_relay.record_move(root, task, None, now, "cold")
+        order.update(stage="compact" if decided.get("chat") == "compact" else "send", stage_at=now.isoformat())
         return "config"
     if stage == "compact":
         if not order["sent"]:

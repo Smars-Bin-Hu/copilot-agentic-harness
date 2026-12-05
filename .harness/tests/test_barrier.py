@@ -183,5 +183,47 @@ class StartOrderTests(AutorunCase):
         self.assertEqual(self.look(order, state, "idle", 2), "sent")
 
 
+class StartWorthTests(StartOrderTests):  # noqa: the parent's tests run again here: cheap
+    """1.9.6 (Q1, Q7): the Start order compacts only when the routing line says it is worth it; a cold, long chat goes to a new chat; the rest is left as it is."""
+
+    HISTORY = {"turns": [{"id": "t1", "state": "complete", "message": {"text": "go"}, "usage": {"inputTokens": 62000, "outputTokens": 0}}], "activeTurn": None}
+
+    def config(self, place: Any, move: Any = None, expect: str = "config") -> Any:
+        order = self.order()
+        self.assertEqual(autorun_start.step(self.root, TASK, order, self.HISTORY, "idle", self.do, self.now, place=place, move=move), expect)
+        return order
+
+    def test_a_small_or_cold_or_unknown_chat_is_not_compacted(self) -> None:
+        for decided in ({"chat": "keep", "reason": "small"}, {"chat": "keep", "reason": "cold"}, {"chat": "keep", "reason": "unknown"}, {}):
+            self.assertEqual(self.config(lambda decided=decided: decided)["stage"], "send", decided)
+        self.assertEqual(self.config(None)["stage"], "send", "no way to ask: not compacted")
+
+        def broken() -> Dict[str, Any]:
+            raise OSError("no file")
+
+        self.assertEqual(self.config(broken)["stage"], "send", "a helper that fails does not compact")
+
+    def test_a_warm_chat_over_the_line_is_compacted_first(self) -> None:
+        self.assertEqual(self.config(lambda: {"chat": "compact", "reason": "warm_full"})["stage"], "compact")
+
+    def test_a_chat_with_no_history_is_never_asked(self) -> None:
+        asked: List[Any] = []
+        order = self.order()
+        autorun_start.step(self.root, TASK, order, {"turns": []}, "idle", self.do, self.now, place=lambda: asked.append(1) or {"chat": "compact"})
+        self.assertEqual((order["stage"], asked), ("send", []))
+
+    def test_a_cold_long_chat_goes_to_a_new_chat_and_the_order_is_over_for_the_old_one(self) -> None:
+        moved: List[str] = []
+        order = self.config(lambda: {"chat": "new", "reason": "cold_long"}, lambda why: moved.append(why), "moved")  # a move that works returns None
+        self.assertEqual((moved, order["stage"]), (["cold"], "over"))
+        self.assertEqual(self.sent, [], "nothing goes to the old chat")
+        run = self.data()["autorun"]
+        self.assertEqual((run["state"], "moved-cold" in run["warnings"]), ("on", True))
+
+    def test_when_the_new_chat_cannot_be_made_the_chat_is_left_as_it_is_not_compacted(self) -> None:
+        order = self.config(lambda: {"chat": "new", "reason": "cold_long"}, lambda why: "unguarded")
+        self.assertEqual(order["stage"], "send")
+
+
 if __name__ == "__main__":
     unittest.main()

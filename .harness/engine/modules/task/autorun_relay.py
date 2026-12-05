@@ -281,8 +281,9 @@ def decide(root: Path, task: str, data: Dict[str, Any], state: Dict[str, Any], s
     if result == "complete" and run.get("gate"):  # a turn ended well after a gate was down: the chat has its gate again
         run["gate"] = None
         warn_set(run, "waiting-gate", False)
-    if result == "cancelled" and not gate_down(guard) and gate_noted(data, found["turn"]):
-        guard = {"state": gate_noted(data, found["turn"])}  # the board restarted after the guard stopped this turn
+    noted = gate_noted(data, found["turn"]) if result == "cancelled" and not gate_down(guard) else ""
+    if noted:
+        guard = {"state": noted}  # the board restarted after the guard stopped this turn
     if result == "cancelled" and gate_down(guard):
         # 1.9.6 (Q4): the board stopped this turn, not a person: the chat has no gate. The run stays on. First a new chat that has one, with the hand-over (once); when that is not possible or did not help, wait and try again on a timer
         gate = dict(run["gate"]) if isinstance(run.get("gate"), dict) else {}

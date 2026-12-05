@@ -103,26 +103,26 @@ const SUBAGENTS = (function () {
     const chipsOf = (values, label, fmt) => h("span", {class: "chips", role: "radiogroup", "aria-label": label}, values.map((v) => h("button", {type: "button", class: "chip", role: "radio", "data-v": String(v)}, fmt ? fmt(v) : String(v))));
     // cards
     const card = (id, title, words, sw, opt) => {
-      const fig = h("div", {class: "sa-fig"});
-      const node = h("article", {class: "sa-card", "data-k": id}, fig, h("div", {class: "sa-row"}, h("h3", null, title), sw), h("p", {class: "sa-words"}, words), opt);
+      const fig = h("div", {class: "sgd-fig"});
+      const node = h("article", {class: "sgd-card", "data-k": id}, fig, h("div", {class: "sgd-row"}, h("h3", null, title), sw), h("p", {class: "sgd-words"}, words), opt);
       return {node, fig};
     };
     const swRv = switchOf(t("desk.sa.rv")), swWk = switchOf(t("desk.sa.wk")), swAr = switchOf(t("desk.sa.ar"));
     // every number the server allows (`review.max_n`, default 5; the person, 2026-12-01: offer them all), and a task's own number when it is set higher
     const rvMax = Math.max(1, Number(ctx.review.max) || 5), rvChoices = Array.from({length: rvMax}, (_, i) => i + 1);
     const nRv = chipsOf(rvChoices.concat(ctx.review.n > rvMax ? [ctx.review.n] : []), t("desk.sa.rv.n")), nWk = chipsOf([2, 3], t("desk.sa.wk.n"));
-    const optRv = h("div", {class: "sa-opt"}, h("span", {class: "sub", title: t("desk.sa.rv.n.tip") + "\n\n" + t("desk.rv.cost"), tabindex: "0"}, t("desk.sa.rv.n")), nRv);
-    const optWk = h("div", {class: "sa-opt"}, h("span", {class: "sub", title: t("desk.sa.wk.n.tip"), tabindex: "0"}, t("desk.sa.wk.n")), nWk);
+    const optRv = h("div", {class: "sgd-opt"}, h("span", {class: "sub", title: t("desk.sa.rv.n.tip") + "\n\n" + t("desk.rv.cost"), tabindex: "0"}, t("desk.sa.rv.n")), nRv);
+    const optWk = h("div", {class: "sgd-opt"}, h("span", {class: "sub", title: t("desk.sa.wk.n.tip"), tabindex: "0"}, t("desk.sa.wk.n")), nWk);
     const sel = (key) => h("select", {required: "", "aria-label": t("desk.sa.ar." + key), title: t("desk.sa.ar." + key + ".tip")}, h("option", {value: ""}, t("desk.sa.ar.choose")));
     const selMain = sel("main"), selWork = sel("work"), selComp = sel("comp");
-    const pick = (key, select) => h("label", {class: "sa-sel"}, h("span", {class: "sub"}, t("desk.sa.ar." + key)), select);
-    const needNote = h("p", {class: "sub sa-picknote", hidden: ""});
-    const optAr = h("div", {class: "sa-opt sa-need"}, pick("main", selMain), pick("work", selWork), pick("comp", selComp), needNote);
+    const pick = (key, select) => h("label", {class: "sgd-sel"}, h("span", {class: "sub"}, t("desk.sa.ar." + key)), select);
+    const needNote = h("p", {class: "sub sgd-picknote", hidden: ""});
+    const optAr = h("div", {class: "sgd-opt sgd-need"}, pick("main", selMain), pick("work", selWork), pick("comp", selComp), needNote);
     const coMain = h("b", {tabindex: "0"});
     const coComp = h("b", {tabindex: "0", title: t("desk.sa.co.comp.tip")});
     const coWork = h("b", {tabindex: "0", title: t("desk.sa.co.work.tip")}, t("desk.sa.co.work"));
     const modelLabelOf = (id) => { const all = [...((view.preview && view.preview.models) || []), ...((view.preview && view.preview.manager_models) || []), ...(ctx.models || [])]; const one = all.find((item) => item.id === id); return modelLabel(id, one && one.name); };
-    const optCo = h("div", {class: "sa-opt sa-co"}, h("span", {class: "sa-cobadge", title: t("desk.sa.co.tip"), tabindex: "0"}, t("desk.sa.co")),
+    const optCo = h("div", {class: "sgd-opt sgd-co"}, h("span", {class: "sgd-cobadge", title: t("desk.sa.co.tip"), tabindex: "0"}, t("desk.sa.co")),
       h("span", {class: "sub"}, t("desk.sa.ar.main"), " ", coMain), h("span", {class: "sub"}, t("desk.sa.ar.work"), " ", coWork),
       h("span", {class: "sub"}, t("desk.sa.ar.comp"), " ", coComp));
     const cRv = card("rv", t("desk.sa.rv"), t(ctx.closed ? "desk.sa.rv.words.closed" : "desk.sa.rv.words"), swRv, optRv);
@@ -130,20 +130,20 @@ const SUBAGENTS = (function () {
     const cAr = card("ar", t("desk.sa.ar"), t("desk.sa.ar.words"), swAr, h("div", null, optAr, optCo));
     // the example
     const sayLine = h("span", {class: "sub"});
-    const laneBox = h("div", {class: "sa-lane"});
-    const legend = h("div", {class: "sa-leg sub"}, [["m", "main"], ["a", "worker"], ["r", "reviewer"], ["p", "check"]].map(([cls, key]) => h("span", null, h("i", {class: "lg " + cls}), t("desk.sa.leg." + key))));
-    const example = h("section", {class: "sa-now", "aria-live": "polite"}, h("div", {class: "sa-nowh"}, h("b", null, t("desk.sa.example")), sayLine), laneBox, legend);
+    const laneBox = h("div", {class: "sgd-lane"});
+    const legend = h("div", {class: "sgd-leg sub"}, [["m", "main"], ["a", "worker"], ["r", "reviewer"], ["p", "check"]].map(([cls, key]) => h("span", null, h("i", {class: "lg " + cls}), t("desk.sa.leg." + key))));
+    const example = h("section", {class: "sgd-now", "aria-live": "polite"}, h("div", {class: "sgd-nowh"}, h("b", null, t("desk.sa.example")), sayLine), laneBox, legend);
     // the credits limit
-    const num = h("input", {type: "text", inputmode: "numeric", class: "sa-num", "aria-label": t("desk.sa.limit"), title: t("desk.sa.limit.num.tip"), placeholder: t("desk.sa.limit.none"), maxlength: 9});
+    const num = h("input", {type: "text", inputmode: "numeric", class: "sgd-num", "aria-label": t("desk.sa.limit"), title: t("desk.sa.limit.num.tip"), placeholder: t("desk.sa.limit.none"), maxlength: 9});
     const quick = h("span", {class: "chips", role: "group", "aria-label": t("desk.sa.limit.quick")}, QUICK.map((v) => h("button", {type: "button", class: "chip", "data-v": String(v)}, amount(v))),
       h("button", {type: "button", class: "chip", "data-v": "", title: t("desk.sa.limit.none.tip")}, t("desk.sa.limit.none")));
-    const usedBar = h("span", {class: "sa-used"}, h("i"));
+    const usedBar = h("span", {class: "sgd-used"}, h("i"));
     const usedWords = h("span", {class: "sub"});
-    const limitBox = h("div", {class: "sa-lim"}, h("span", {class: "sub", title: t("desk.sa.limit.tip"), tabindex: "0"}, t("desk.sa.limit")), num, quick, usedBar, usedWords);
-    const note = h("p", {class: "sub sa-avail", hidden: ""});
-    const body = h("div", {class: "sa-body"}, h("div", {class: "sa-cards"}, cRv.node, cWk.node, cAr.node), example, note);
+    const limitBox = h("div", {class: "sgd-lim"}, h("span", {class: "sub", title: t("desk.sa.limit.tip"), tabindex: "0"}, t("desk.sa.limit")), num, quick, usedBar, usedWords);
+    const note = h("p", {class: "sub sgd-avail", hidden: ""});
+    const body = h("div", {class: "sgd-body"}, h("div", {class: "sgd-cards"}, cRv.node, cWk.node, cAr.node), example, note);
     const foot = SERVE.foot(said, [cancel, apply], limitBox);
-    const win = SERVE.dialog([top.node, body, foot], false, {cls: "fm big sa-dlg", focus: swRv});
+    const win = SERVE.dialog([top.node, body, foot], false, {cls: "fm big sgd-dlg", focus: swRv});
     win.holds = () => false;  // nothing typed is lost by Esc: every value is read again when the window opens
     if (top.x) top.x.addEventListener("click", win.close);
     cancel.addEventListener("click", win.close);
@@ -211,8 +211,8 @@ const SUBAGENTS = (function () {
     // `found`: {words: [..], ask: "text for the agent" or ""} (the status's `autorun_needs`, or the `refused` of an Apply). The switch goes back to off; the other switches stay as they are.
     function showNeeds(found) {
       const words = (found && found.words) || (found && found.autorun ? [found.autorun] : []);
-      const ask = h("button", {type: "button", class: "act primary sa-ask", hidden: found && found.ask ? null : "hidden", title: t("desk.sa.ask.tip")}, t("desk.sa.ask"));
-      const line = h("p", {class: "sa-needs"}, ...SERVE.reasons(words.join("\n")));
+      const ask = h("button", {type: "button", class: "act primary sgd-ask", hidden: found && found.ask ? null : "hidden", title: t("desk.sa.ask.tip")}, t("desk.sa.ask"));
+      const line = h("p", {class: "sgd-needs"}, ...SERVE.reasons(words.join("\n")));
       ask.addEventListener("click", () => {
         ask.disabled = true; ask.textContent = t("board.serve.working");
         ACTIONS.call("/api/send", {task: ctx.task, kind: "answer", body: found.ask, lang: "", note: ""}, {act: "ask"}).then(() => { ask.textContent = t("desk.sa.ask.sent"); SERVE.done(); },

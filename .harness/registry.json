@@ -234,6 +234,7 @@
         ".harness/tests/test_v195_area_fixes.py",
         ".harness/tests/test_v195_head_rows.py",
         ".harness/tests/test_framemeter.py",
+        ".harness/tests/test_css_collisions.py",
         ".harness/tests/test_offwork_line.py",
         ".harness/tests/test_autorun_questions.py",
         ".harness/tests/test_board_status.py",

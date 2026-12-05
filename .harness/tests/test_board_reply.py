@@ -807,7 +807,7 @@ class PageTests(unittest.TestCase):
         self.assertIn('can: live && Boolean(info) && SERVE.runs("review set") && (full.status === "open" || (closed && !desk.past))', button)  # the task's setting: an earlier round is no reason to hide it (1.8.18: a closed task sets its checks after the close, not in an earlier round)
         self.assertIn("const info = full.settings", button)  # an earlier round is drawn as closed; the task is not
         self.assertIn('desk.past ? t("desk.rv.current", {round: full.round})', desk)  # the section's hover says it sets the current round
-        self.assertIn('ui.chips = slot("div", "tk-chips");', desk)  # the window opens from the head, on an earlier round too
+        self.assertIn('ui.chips = slot("div", "tk-hchips");', desk)  # the window opens from the head, on an earlier round too
         self.assertIn("{round: number, review: found.marks || null, steps:", desk)  # the pill beside the ribbon: the checks of that round, as it ended
         self.assertIn('review.stamp ? t("desk.checks.done", {passes, n: review.n})', source("status.js"))  # passed often enough: the hover says done
         for language in ("en", "zh"):

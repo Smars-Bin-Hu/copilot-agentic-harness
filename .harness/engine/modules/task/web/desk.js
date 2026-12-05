@@ -1855,7 +1855,7 @@
     const ready_ = () => can && !working() && viewedCalls.has(item.code) && input.value.trim().length > 0;  // the window was opened and a code was typed (the one the agent gave, in the draft's name)
     const yes = h("button", {type: "button", class: "act hot big", disabled: "disabled", title: t("desk.outbox.view_first")}, t("desk.outbox.approve"));
     // Why Approve is grey is shown by motion, not words: View pulses until it was opened, then the code box until a code is typed (hand test: the tip alone was not seen).
-    const gone = Boolean(item.moved_on);  // the agent ran other commands after this call: it does not wait for it, so nothing pulses and Dismiss is the main button
+    const gone = Boolean(item.moved_on);  // the agent ran other commands after this call: it does not wait for it, so nothing pulses and Approve keeps its look in every state and Dismiss is never the solid button (1.9.7, A2)
     const opens = gone ? [] : (item.offers || []).map((offer) => {  // 1.7.38: one button for each connection of the line that the card may open for the task; it needs the same code as Approve
       const tip = t(offer.scope === "items" ? "desk.outbox.open.tip.items" : "desk.outbox.open.tip.all", {name: offer.system, refs: (offer.refs || []).join(", ")});
       const open = h("button", {type: "button", class: "act tk-open", "data-conn": offer.system, disabled: "disabled", title: tip}, t(offer.scope === "items" ? "desk.outbox.open.items" : "desk.outbox.open", {name: offer.system}));  // ado opens only the items the task is linked to: the button says so
@@ -1872,7 +1872,7 @@
       input.classList.toggle("pulse", can && !gone && viewedCalls.has(item.code) && !input.value.trim());
     };
     input.addEventListener("input", () => { input.classList.remove("wrong"); input.removeAttribute("aria-invalid"); arm(); });
-    const no = h("button", {type: "button", class: "act" + (gone ? " hot big" : ""), disabled: can && !ACTIONS.marked(desk.name, "dismiss", item.code) ? null : "disabled", "aria-expanded": reasonRows.has(item.code) ? "true" : "false"}, t("desk.outbox.dismiss"));
+    const no = h("button", {type: "button", class: "act", disabled: can && !ACTIONS.marked(desk.name, "dismiss", item.code) ? null : "disabled", "aria-expanded": reasonRows.has(item.code) ? "true" : "false"}, t("desk.outbox.dismiss"));
     const view = h("button", {type: "button", class: "act big tk-view"}, t("desk.outbox.view"));
     const said = h("div", {class: "bad"}, !viewedCalls.has(item.code) && changedCalls.has(item.code) ? changedCalls.get(item.code) : null);
     view.addEventListener("click", () => { callWindow(item, (code) => { input.value = code; enteredCodes.set(item.code, code); arm(); yes.focus(); }); arm(); });  // the code is not filled in by opening View: the person types it, or clicks it in View (1.7.29)

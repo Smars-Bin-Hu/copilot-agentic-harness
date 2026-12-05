@@ -449,7 +449,7 @@
   "board.action.dismiss-action": "Do not approve a call",
   "board.action.resume": "Resume",
   "board.action.autorun-on": "Autorun on",
-  "board.subtitle.served": "Made {as_of} by `harness task board`; the page loads again every {seconds} s.",
+  "board.subtitle.served": "Made {as_of} by `harness task board`; the board pushes changes to this page as they happen.",
   "board.copied": "Copied ✓",
   "board.copy.manual": "Copy this command and run it in a terminal:",
   "board.copy.hint": "A button in the Do column copies its command: paste it in a terminal to run it.",

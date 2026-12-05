@@ -9,6 +9,39 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.7 (2026-12-05)
+
+### Added
+
+- **Help answers questions about the harness** (1.9.7): the Help box and the knowledge base's "How a knowledge base works" start the new skill `harness-help`. It answers from the copy's own docs and source, short, with the file it read, and says so when it found nothing. Any agent may use it when asked how the harness works.
+- **Held calls in a window of their own** (1.9.7): on the Live tab, calls that wait for your approval show one at a time in a small window with Prev and Next (the same window as Answers). The other tabs say one line, "n calls wait for your approval", with a link to Live.
+- **Today has its own way back** (1.9.7): ← Back on Super's Today page, or Esc.
+
+### Changed
+
+- **No worker runs below Claude Sonnet at medium effort** (1.9.7): also in a question-and-answer task, and also for a step whose plan says `(model: claude-haiku-5.5)`; a step may still name a stronger model. Haiku stays for the super agent, Help and question-and-answer chats. One more review round costs more than Haiku saves on a step.
+- **A step with no `(files: ...)` gets the brain level's worker model** (1.9.7): it is no longer taken for a step that only reads (a plan of an older version has no such note, and a step that writes ran on Haiku).
+- **A `Later:` item never turns a PASS into a FAIL** (1.9.7): every item of a middle checkpoint's `Later:` block is carried to the last checkpoint as written, and the last checkpoint judges the whole result.
+- **A Credits limit set on the task counts for a run started before it** (1.9.7): raising it lets the run go on; lowering it under the spend stops the run at the next worker call.
+- **The task report counts each call's credits under the model that made it** (1.9.7), a subagent's too (it put them all under the chat's model).
+- **The context ring says "No chat yet" only when the task has no chat**; a chat that has used nothing yet says so. A row with no chat has no ring, and gets Go on in a new chat.
+- **Robots out of view stand still** (1.9.7), and Super keeps its robots between drawings.
+
+### Fixed
+
+- **A new task's model named with no size opened Haiku on the largest window** (1.9.7); it now goes through with the size of its kind.
+- **A call the agent stopped on stopped being a wait for you after the grace time** (1.9.7); it now stays, with "The agent stopped on this call. Your answer wakes it."
+- **A run that was switched off after it ran threw away the answers sent to it** (1.9.7); it keeps them.
+- **The autorun stop named no file when the requirement changed after the plan was approved** (1.9.7); it names `REQ.md`.
+- **A task page inside the board's window showed a second top bar** after it moved on to another address, and a copyright line (1.9.7).
+- **Hover cards came back under the pointer after a click**, and Approve lost its look when the agent went on (1.9.7). Smaller fixes: the Close seal covered "Paused" on a row; the Runtime rows at 600 px; the models line said refused before the host was read; the review package header counted checks as rounds; the answers window's Prev and Next followed the list order; Sending… stays until the Undo ring is over.
+
+### Retired
+
+- **Six skills** (1.9.7): `generic-goal-driven` (a long job is one task with a plan, run by autorun; `.workspace/goals/` stays), `harness-task-report` (the board says which task waits; the report page says why), `harness-task-archive` (the board's Archive window does it), `harness-vscode-updates` (the maintainer's own tool, no longer shipped), and the two lessons `harness-rookie-quick-start` and `harness-rookie-wondering` (ask Help instead). Nothing to do after upgrading: the new copy does not have them, and `harness reinstall` carries only your own skills.
+- **The example task on an empty board** and the New task preset that made it (1.9.7).
+- **Help's "Everything you can ask for" list** and its palette entry (1.9.7): ask in your own words; the agent picks the skill.
+
 ## 1.9.6 (2026-12-05)
 
 ### Added

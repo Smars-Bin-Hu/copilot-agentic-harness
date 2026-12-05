@@ -56,6 +56,8 @@ HOOK_TESTS = (
 # Not run by default, and why. `HOOKEQUIV_FILES=all` runs the routed ones of these too (about two hours with 5 at once).
 EXCLUDED: Dict[str, str] = {
     "test_gate_security": "1.9.4: 400+ calls (both security tables); run it with HOOKEQUIV_FILES=test_gate_security when the gate changes",
+    "test_autorun_gate": "1.9.6 (step 2): the relay and the Start order with a fake link and a fake guard; it inherits the autorun test class, but no hook judgement is tested",
+    "test_barrier": "1.9.6 (step 1): the order of a compaction and the messages behind it on a fake link; no hook judgement is tested",
     "test_offwork_line": "1.9.5 (step 12b): it opens tasks only to pause and take them back (tasklife.offwork / onwork); the agent hooks it sends are the task-creation prompt, nothing it tests is a judgement",
     "test_boardnumbers": "1.9.2 (U6): it writes Copilot session records and hook logs as fixtures for the numbers window; no call is judged, so there is nothing to compare",
     # time: minutes alone, with the service and the hook process both judging every call

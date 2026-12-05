@@ -1064,6 +1064,7 @@
   "event.close": "closed",
   "event.autorun-on": "the person switched autorun on",
   "event.autorun-off": "autorun stopped",
+  "event.autorun-moved": "autorun moved the task to a new chat",
   "autorun.note.questions": "no step can move and questions are open: autorun waits for the answers",
   "autorun.note.answers": "the person answered {ids}; {left} questions still open",
   "autorun.note.needs": "checked: the `needs` note is cleared from steps {steps}",

@@ -1064,6 +1064,7 @@
   "event.close": "关闭",
   "event.autorun-on": "你开启了 autorun",
   "event.autorun-off": "autorun 已停止",
+  "event.autorun-moved": "autorun 把任务换到了一个新 chat",
   "autorun.note.questions": "没有步骤能动，还有问题没答：autorun 等待回答",
   "autorun.note.answers": "用户答了 {ids}；还有 {left} 个问题没答",
   "autorun.note.needs": "已检查：步骤 {steps} 的 `needs` 注记已清除",

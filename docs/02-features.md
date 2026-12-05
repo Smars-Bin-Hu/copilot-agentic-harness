@@ -257,7 +257,7 @@ Ask in your own words; the agent picks the skill (it asks first for the ones mar
 | See the task board, or where a task's time went | the board, the task's report page and its **Agent Performance Review** |
 | Test in DEV, IST and UAT after the PR: a guide you read on the board, the results you bring back | `generic-test-guide` (asks first; the write-back message offers it) |
 | Carry your tasks, runtime and knowledge base to a new copy of the harness | `/harness-reinstall` (you run the copy in your terminal) |
-| Learn the harness | `/harness-rookie-quick-start`, `/harness-rookie-wondering`; setup: the wizard on the board, then Settings (the account menu at the top right) |
+| Learn the harness | ask Help on the board (`/harness-help`); setup: the wizard on the board, then Settings (the account menu at the top right) |
 
 ## The task page in the browser
 

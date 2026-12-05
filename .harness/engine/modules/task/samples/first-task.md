@@ -1,6 +1,6 @@
-# The scenario of the practice task
+# The example task of the empty board
 
-The scenario used in part 3. To use your own team's scenario, do not change this file: create `scenario.override.md` in the same folder with the same items. When an override exists, only it is used and this file is not read. That way an upstream update of this file does not conflict.
+The board offers this task when it has none yet. To use your own team's example, do not change this file: create `first-task.override.md` in the same folder with the same items. When an override exists, only it is used and this file is not read. That way an upstream update of this file does not conflict.
 
 The scenario must be a task that **changes no repository** (kind `design`, `rca` or `other`), so practising cannot go wrong.
 

@@ -124,7 +124,7 @@ class EngineDetectionTests(unittest.TestCase):
         body = 'End your reply with: "For an independent check, write `[review]=1` in your next message." [ZH] [EN]'
         cases = {
             slash("harness-my-task", "Go on with the task probe.", body): "/harness-my-task Go on with the task probe.",
-            slash("harness-rookie-quick-start", "", body): "/harness-rookie-quick-start",
+            slash("harness-help", "", body): "/harness-help",
             slash("harness-my-task", "go on\n[review]=2 [ZH]", body): "/harness-my-task go on\n[review]=2 [ZH]",
             "[review]=1 a prompt as typed": "[review]=1 a prompt as typed",
             '<skill-context name="x">a block that does not end [review]=1': "",  # a shape not seen: nothing from inside it counts

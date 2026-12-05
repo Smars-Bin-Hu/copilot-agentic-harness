@@ -55,3 +55,5 @@ node_modules/
 # Local Claude Code development notes (not shipped to Copilot users)
 /CLAUDE.md
 /.claude/
+
+.harness/engine/modules/task/samples/first-task.override.md

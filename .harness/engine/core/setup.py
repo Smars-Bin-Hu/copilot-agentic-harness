@@ -434,9 +434,9 @@ def no_such(root: Path) -> List[str]:
 
 
 def sample(root: Path) -> Dict[str, str]:
-    """The example task of the empty board: `scenario.override.md` of the lesson if a team wrote one, else `scenario.md`. {} when the table cannot be read; the page then has no sample."""
-    folder = root / ".github" / "skills" / "harness-rookie-quick-start" / "references"
-    for name in ("scenario.override.md", "scenario.md"):
+    """The example task of the empty board: `first-task.override.md` if a team wrote one, else `first-task.md` (1.9.7: they were the lesson's `scenario*.md`, retired with it). {} when the table cannot be read; the page then has no sample."""
+    folder = root / ".harness" / "engine" / "modules" / "task" / "samples"
+    for name in ("first-task.override.md", "first-task.md"):
         try:
             text = (folder / name).read_text(encoding="utf-8")
         except OSError:

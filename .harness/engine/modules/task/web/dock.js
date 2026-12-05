@@ -109,7 +109,7 @@ const DOCK = (function () {
     search.addEventListener("input", paint);
     const extra = [  // two that are not a skill of their own
       {name: "book", label: t("dock.book"), about: t("dock.book.about"), href: BOOK, opens: "link", place: ["ask"], group: "harness", order: 2},
-      {name: "harness-rookie-wondering", label: t("dock.kbwhy"), about: t("dock.kbwhy.about"), words: "Topic 16: the knowledge base from code", opens: "chat", place: ["kb"], group: "kb", order: 1, step: "start"}];
+      {name: "harness-help", label: t("dock.kbwhy"), about: t("dock.kbwhy.about"), words: "How does building the knowledge base from code work, and why is it done this way?", opens: "chat", place: ["kb"], group: "kb", order: 1, step: "start"}];
     ask("list", {}).then((data) => { found = [...data.skills, ...extra].sort((one, two) => one.order - two.order); paint(); list.scrollTop = memory.top; }, (error) => list.replaceChildren(h("p", {class: "bad"}, error.message || String(error))));
   }
 
@@ -500,20 +500,16 @@ const DOCK = (function () {
     const panel = h("section", {class: "dock-panel", hidden: ""});
     const box = h("input", {type: "text", class: "su-in", maxlength: 2000, placeholder: t("dock.ask.ph"), "aria-label": t("dock.ask")});
     const send = h("button", {type: "button", class: "act hot"}, t("dock.ask"));
-    const deep = h("button", {type: "button", class: "act"}, t("dock.deep"));
-    const first = h("button", {type: "button", class: "act"}, t("dock.first"));
     const showPanel = () => { panel.hidden = false; box.focus(); };
-    const askIt = () => { if (!box.value.trim()) return; panel.hidden = true; start("harness-rookie-wondering", box.value, showPanel); };
+    const askIt = () => { if (!box.value.trim()) return; panel.hidden = true; start("harness-help", box.value, showPanel); };
     const fit = () => { send.disabled = !box.value.trim(); };
     fit();
     box.addEventListener("input", fit);
     send.addEventListener("click", askIt);
     box.addEventListener("keydown", (event) => { if (isEnter(event)) askIt(); });
-    deep.addEventListener("click", () => { panel.hidden = true; start("harness-rookie-wondering", "", showPanel); });
-    first.addEventListener("click", () => { panel.hidden = true; start("harness-rookie-quick-start", "", showPanel); });
     const every = h("button", {type: "button", class: "first-link"}, t("dock.skills"));
     every.addEventListener("click", () => { panel.hidden = true; allSkills("", showPanel); });
-    panel.append(h("h3", null, t("dock.help")), h("div", {class: "dock-line"}, box, send), h("div", {class: "dock-line"}, deep, first), every);
+    panel.append(h("h3", null, t("dock.help")), h("div", {class: "dock-line"}, box, send), every);
     const button = h("button", {type: "button", class: "dock-btn dock-ask", "aria-label": t("dock.help"), title: t("dock.help")}, "?");
     button.addEventListener("click", () => { if (panel.hidden) showPanel(); else panel.hidden = true; });
     document.addEventListener("keydown", (event) => { if (event.key === "Escape") panel.hidden = true; });

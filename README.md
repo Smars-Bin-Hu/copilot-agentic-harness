@@ -122,14 +122,13 @@ Clone this repository, or download the zip from GitHub and extract it (git is op
 
 1. **Start.** Double-click `Start Harness.command` (macOS) or `Start Harness.cmd` (Windows) and keep the window open. If the double-click is blocked, run `sh .harness/bin/harness task board` (Windows: `.harness\bin\harness.cmd task board`) in a terminal.
 2. **Set up.** A new copy opens the **setup wizard**. It looks for the programs, sets up the short command `harness`, signs in to Copilot, and takes your knowledge base and your code repositories, one page each, with a bar on top. Most of it is filled in already. No agent runs. A copy that is set up opens the **Enter** screen: one button, which turns into the fix when something blocks the work. To change anything later, press the **gear** at the bottom right of the board: **Settings**.
-3. **Learn.** Press the question mark at the bottom right of the board, **How can I help?**. Ask how the harness works, or start a lesson; the board opens the chat for you. **Everything you can ask for** lists every skill, with the knowledge base ones in the order you build it.
+3. **Ask.** Press the question mark at the bottom right of the board, **How can I help?**, and ask anything about using the harness: an agent answers from its docs and source. **Everything you can ask for** lists every skill, with the knowledge base ones in the order you build it.
 4. **Build your knowledge base.** Press the book button to see the steps and the next one. The agent leads you, you give a few facts only you know and approve each step.
 
 | Start from the board, or type it in Copilot Chat | What it walks you through |
 | --- | --- |
-| `/harness-rookie-quick-start` | **Introductory lesson**: a story from a request to a branch, what the harness gives you, the two places you work in (the Chat window and the board), and one practice task. About 20 minutes |
+| `/harness-help` | **Ask anything about using the harness**: what a button does, why a task stopped, how to change a setting. It reads the docs and the source of your copy |
 | `/harness-rookie-new-knowledgebase` | **Build your knowledge base from your code**, step by step. Come back any time with "continue the knowledge base" |
-| `/harness-rookie-wondering` | **Understand it first**: an interactive explanation of the principles and implementation, 16 topics, ask anything |
 
 You don't need to read the docs first. To do it by hand, see the [quickstart](docs/01-quickstart.md).
 

@@ -2,7 +2,7 @@
 
 On a first visit, read the [Overview](00-overview.md) first: what this is, and what each of the four parts does.
 
-From cloning the repository to a first finished task. To have the agent take you through it: type `/harness-rookie-quick-start` in a Copilot conversation.
+From cloning the repository to a first finished task. Stuck at any point: press **?** on the board and ask, or type `/harness-help <question>` in a Copilot conversation.
 
 ## Requirements
 

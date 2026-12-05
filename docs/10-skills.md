@@ -32,8 +32,7 @@ You type these. They are lessons and setup.
 
 | Skill | What it is for |
 |---|---|
-| `/harness-rookie-quick-start` | The first lesson (about 15 minutes): one true story from a request to a branch, the two places you work in, and one practice task |
-| `/harness-rookie-wondering` | The deep course: how coding agents and this harness work inside. Take it when you want to know why |
+| `/harness-help` | Answers any question about using the harness from its docs, release notes and source (the board's Help). Read only |
 | `/harness-reinstall` | After you got a new copy of the harness: carries your tasks, reports, runtime state, overrides and knowledge base over from the old copy, then runs `doctor` |
 
 ## 2. Daily work: the ones you will meet most
@@ -119,7 +118,7 @@ With a knowledge base that has a `company/` folder, write these skills in `compa
 | You want to... | Use |
 |---|---|
 | Set up for the first time | Double-click `Start Harness`, follow the setup wizard |
-| Learn the harness | `/harness-rookie-quick-start`, then `/harness-rookie-wondering` |
+| Learn the harness | ask Help on the board, or `/harness-help <question>` |
 | Get a piece of work done | Just say it. `harness-my-task` opens the task |
 | See the board or the cost of a task | the board in the browser: the task's report page and its Agent Performance Review |
 | Work through a long checklist unattended | `/harness-autorun` |

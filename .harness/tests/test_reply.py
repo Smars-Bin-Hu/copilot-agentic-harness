@@ -24,5 +24,5 @@ class ReplyLanguageTests(TaskCase):
 
         other = "en" if messages.language() == "zh" else "zh"
         line = messages.text(f"rules.reply.{other}")
-        self.assertNotIn(line, self.context(self.prompt(slash("harness-rookie-quick-start", body=f"The user writes `[{other.upper()}]` in a prompt."))))
+        self.assertNotIn(line, self.context(self.prompt(slash("harness-help", body=f"The user writes `[{other.upper()}]` in a prompt."))))
         self.assertIn(line, self.context(self.prompt(slash("harness-my-task", f"go on [{other.upper()}]", body="Nothing here."))))  # the board puts it after the words

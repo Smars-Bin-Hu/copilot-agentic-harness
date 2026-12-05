@@ -150,7 +150,7 @@ const live = true;
 const whenCalls = [];
 const clock = (s) => "clock" + Math.round(s), when = (x) => String(x), timeWords = (x) => String(x), timeSpan = (x) => String(x);
 const waitText = (row) => "wait:" + row.waiting_why, waitTip = () => "", errorWords = () => "error words";
-const heldCall = (row) => Boolean(row && row.status === "open" && row.state === "waiting" && row.waiting_why === "confirm" && !row.promoted_wait);  // common.js (1.9.5, step 12b)
+const heldCall = (row) => Boolean(row && row.status === "open" && row.state === "waiting" && ["confirm", "outbox"].includes(row.waiting_why) && !row.promoted_wait);  // common.js (1.9.5, step 12b)
 """ + board + "\n" + body
         done = run_node(script)
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)

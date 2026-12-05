@@ -453,3 +453,6 @@ html.tk-page:not(.embed) .tk-hdr>.tk-bar{margin:0}
  .tk-pane{padding:14px 0}
 }
 html.embed .tk-hdr{position:sticky;top:0}
+
+/* the head is drawn in the UI face as the prototype draws it (the page body is serif) */
+.tk-head .tk-st,.tk-head .tk-mark,.tk-head .tk-tab,.tk-head .tk-info,.tk-head .tk-ctx{font-family:var(--ui)}

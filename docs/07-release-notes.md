@@ -9,18 +9,18 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
-## 1.9.4 (2026-12-04)
+## 1.9.4 (2026-12-05)
 
 ### Added
 
 - **A held call is a card, for every kind** (1.9.4): an outside call, a git change and a terminal command that an `ask` rule holds all wait as a card on the task page and in the super agent. **View** shows the command and its code; you type the code and press **Approve**, or **Do not approve**. The agent gets a handle (`W-...`), runs `harness wait --approval <handle>` in the foreground and, after your yes, the same command once. The run is recorded in `.task/calls.jsonl` with how it was approved.
 - **Git in three tiers** (1.9.4): reads and `git fetch` pass; `pull`, `merge`, `rebase`, `checkout`, `commit` and a push of a named branch that is not protected are a card (a push card lists the commits); a force push, a push to a protected branch, tags, deletes, `--mirror`, `--all`, a push with no branch named, `clean` and `reset --hard` are refused. The git guard is always on.
 - **`protected_branches`** (1.9.4): a setting in `target.json`, git-style globs, case does not matter; default `main`, `master`, `develop`, `release/*`; `repos.<name>.protected_branches` replaces it for one repository.
-- **A promote commits and pushes** (1.9.4): it commits with `COMMIT-MESSAGE.md` and pushes the task's branch to its remote (never a protected branch, never forced, not when the secret scan finds something; push errors are shown). A knowledge base with a remote does the same; without a remote it commits locally. The task is not closed by it: it shows **Pushed**, **Committed** or **Not pushed** and waits for your **Accept**.
+- **A promote commits and pushes** (1.9.4): it commits with `COMMIT-MESSAGE.md` and pushes the task's branch to its remote (never a protected branch, never forced, not when the secret scan finds something, in files of any text encoding; push errors are shown, and a push held by the scan says so in its hover and in the summary instead of "push failed"). A knowledge base with a remote does the same; without a remote it commits locally. The task is not closed by it: it shows **Pushed**, **Committed** or **Not pushed** and waits for your **Accept**.
 - **Pull requests in `ado`** (pack 0.4.17): `ado pr list`, `show`, `reviewers` and `defaults` read; `create`, `update`, `comment`, `link` and `complete` are cards, with no way to skip a branch policy. Approvers are in the knowledge base file `company/tools/ado/pr-reviewers.json` (Azure DevOps field names `displayName`, `uniqueName`, `isRequired`; a default and one list per repository); every reviewer must be on the command (`--reviewer`, `--required-reviewer`) and the card shows them. The merge card says that merging runs the target branch's pipeline.
 - **The gate security test** (1.9.4): `.harness/tests/test_gate_security.py` sends the rows of `gate_security/pass.tsv` (must run) and `stop.tsv` (must be held or refused) through the real hook. Run it after every change to the gate.
 - **The gate list** (1.9.4): [15 The gate list](15-gate-list.md) says what the gate passes, holds for a card and refuses, by kind of command, with examples from the security tables, and what it cannot see or stop. A test keeps it true: every command on the page is a row of the tables with the same result, and every row marked for the page is on it.
-- **The sensitive-file list** (1.9.4): a terminal command that names a private key, a cloud credential, a `.env` file, a password file of the computer and the like waits for your approval; every other read outside the task folder passes as before. The list is `SENSITIVE_FILES` in `modules/gate/listrules.py`.
+- **The sensitive-file list** (1.9.4): a terminal command that names a private key, a cloud credential, a `.env` file, a password file of the computer and the like waits for your approval; every other read outside the task folder passes as before. The editor's own read and edit tools refuse a file of the list and tell the agent to read it in the terminal, where it becomes a card. Example files (`.env.example`, `.sample`, `.template`, `.dist`, `.defaults`) are not on the list. The list is `SENSITIVE_FILES` in `modules/gate/listrules.py`.
 
 ### Changed
 

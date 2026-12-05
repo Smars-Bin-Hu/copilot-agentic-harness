@@ -528,13 +528,24 @@ def on_review_done(event: HookEvent, ctx: Context) -> Optional[Decision]:
     return Decision(facts={"judge": "reviewer", "verdict": info["verdict"], "kind": "task-review"})
 
 
+def delivered_then_taken(data: Dict[str, Any]) -> bool:
+    """The task was delivered in this round and the person has spoken since (that took the delivery away): what follows is question and answer, not the work."""
+    if isinstance(data.get("deliver"), dict):
+        return False
+    last = next((item for item in reversed(data.get("events") or []) if item.get("what") == "deliver"), None)
+    return last is not None and last.get("round") == data.get("round")
+
+
 def review_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
-    """The result has not passed its checks: say so once per prompt. Past the limit the agent is to stop and ask the person."""
+    """The result has not passed its checks: say so once per prompt. Past the limit the agent is to stop and ask the person.
+    Not in the turns after a delivery (1.9.6): the person asks, the agent answers; a question that makes it touch a result file is not a reason for a paid check round."""
     from . import taskreview
 
     name = data["task"]
     if taskreview.state_of(data)["n"] == 0 or data.get("handoff"):
         return None  # off, or the person's run is not back: a check cannot start yet
+    if delivered_then_taken(data):
+        return None
     info = taskreview.summary(ctx.root, name, data)
     if info["waived"] or info["passes"] >= info["n"] or not taskreview.has_something(ctx.root, name, data):
         return None
@@ -571,9 +582,7 @@ def redeliver_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
         return None
     if (data.get("waiting") or {}).get("why") == "asking":
         return None
-    events = data.get("events") or []
-    last = next((item for item in reversed(events) if item.get("what") == "deliver"), None)
-    if last is None or last.get("round") != data.get("round"):
+    if not delivered_then_taken(data):
         return None
     state = relay(ctx)
     if state.get("redelivered"):

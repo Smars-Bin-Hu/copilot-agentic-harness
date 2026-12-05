@@ -1,0 +1,7 @@
+/* The frame check panel (framemeter.js, only with ?perf=1): bottom left, above every page, flat. */
+.fm{position:fixed;left:16px;bottom:16px;z-index:300;display:flex;flex-direction:column;align-items:flex-start;gap:4px;box-sizing:border-box;max-width:min(300px,calc(100vw - 32px));padding:12px 14px;border:1px solid var(--line2);border-radius:12px;background:var(--bg);color:var(--ink);font-size:12.5px;line-height:1.45}
+.fm b{font-weight:600}
+.fm .fm-n{font-variant-numeric:tabular-nums}
+.fm .fm-note{color:var(--soft)}
+.fm .fm-go{margin-top:4px;padding:5px 12px;border:1px solid var(--line2);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit;cursor:pointer}
+.fm .fm-go:hover,.fm .fm-go:focus-visible{background:var(--track)}

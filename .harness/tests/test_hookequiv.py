@@ -51,10 +51,11 @@ HOOK_TESTS = (
     "test_breaker", "test_observe", "test_admin", "test_outbox", "test_language", "test_accept", "test_c13_d5",
     "test_autorun_hooks", "test_taskrules", "test_connections", "test_connection_find",
     "test_mapreduce", "test_taskagents", "test_rewind", "test_health", "test_wait", "test_evidence", "test_taskfork", "test_evalcheck", "test_kbstatus", "test_c12_fc", "test_autorun_spend", "test_subagents", "test_testdefects", "test_taskinbox",
-    "test_jobwatch",
+    "test_jobwatch", "test_ado_pr", "test_git_card", "test_terminal_card", "test_waitforeground", "test_wrongcode",
 )
 # Not run by default, and why. `HOOKEQUIV_FILES=all` runs the routed ones of these too (about two hours with 5 at once).
 EXCLUDED: Dict[str, str] = {
+    "test_gate_security": "1.9.4: 400+ calls (both security tables); run it with HOOKEQUIV_FILES=test_gate_security when the gate changes",
     "test_boardnumbers": "1.9.2 (U6): it writes Copilot session records and hook logs as fixtures for the numbers window; no call is judged, so there is nothing to compare",
     # time: minutes alone, with the service and the hook process both judging every call
     "test_c13_fr2": "30 minutes (850 calls); some of its tests send the call by a `hook` method of their own, with a language",

@@ -1,0 +1,183 @@
+"""1.9.4 (step 4): a terminal command that a rule of the gate holds (a delete, the network, an install, `harness logs prune`) is the same card as a git change or an outside call: the agent is told a handle (never the code),
+waits for it in the foreground, the person approves on the board, the agent runs the same command once, and the run is recorded. The entry is in `action-approvals.json` with `system: "terminal"`.
+With no task open there is no page to draw the card on: the host asks as before. A call the rules give to a person (an exec) is an outbox card too."""
+
+from __future__ import annotations
+
+import io
+import json
+import re
+import unittest
+from typing import Any, Dict, List
+
+from support import GIT, pre_tool, run_git
+from taskcase import SESSION, TASK, TaskCase
+
+from core import calls, messages, outbox, tasks, termcard
+from modules.gate import approvals, wait
+from modules.task import common, superfacts, taskdesk, tasklife
+
+
+def handle_of(reason: str) -> str:
+    return re.search(r"\b(W-[0-9A-F]{8})\b", reason).group(1)
+
+
+class TerminalCardCase(TaskCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.new()
+
+    def term(self, command: str, session: str = SESSION, cwd: Any = None) -> Dict[str, Any]:
+        data = pre_tool(session, "run_in_terminal", {"command": command, "explanation": "t", "isBackground": False})
+        data["cwd"] = str(cwd or self.repo_b)
+        return self.hook(data)
+
+    def entries(self) -> List[Dict[str, Any]]:
+        return outbox.pending_for(self.root, TASK)
+
+    def entry(self) -> Dict[str, Any]:
+        (found,) = self.entries()
+        return found
+
+    def approve(self, code: str) -> Dict[str, Any]:
+        return outbox.approve_action(self.root, reader=lambda _prompt: code, interactive=True, out=io.StringIO())
+
+
+class HoldTests(TerminalCardCase):
+    def test_a_delete_is_held_with_a_handle_and_no_code_and_a_card_is_made(self) -> None:
+        refused = self.term("rm -r build")
+        self.assertEqual(refused["permissionDecision"], "deny", "no host dialog: the call is held for the board")
+        reason = refused["permissionDecisionReason"]
+        handle = handle_of(reason)
+        self.assertIn(f"wait --approval {handle}", reason)
+        self.assertIn("rm -r build", reason)
+        found = self.entry()
+        self.assertNotIn(found["code"], reason, "the code is the person's: the agent never reads it")
+        for text in ("approve-command", "approve-action", "终端"):
+            self.assertNotIn(text, reason)
+        self.assertEqual((found["system"], found["verb"], found["task"], found["folder"]), ("terminal", "rm", TASK, "repo_b"))
+        self.assertEqual(found["why"], "删除文件", "the rule's reason, in the language of the hook that held it")
+        self.assertEqual(found["handle"], handle)
+
+    def test_every_rule_that_asked_is_a_card(self) -> None:
+        for command, why in (("curl https://example.com/x", "it goes on the network"), ("pip install requests", "it installs packages"), ("harness logs prune", "it deletes session logs"), ("Remove-Item x.txt", "it deletes files")):
+            refused = self.term(command)
+            self.assertEqual(refused["permissionDecision"], "deny", command)
+            handle_of(refused["permissionDecisionReason"])
+        self.assertEqual(sorted(one["why"] for one in self.entries()), sorted(["会联网", "会安装软件包", "会删除会话日志", "删除文件"]))
+
+    def test_the_card_says_what_it_does_and_where(self) -> None:
+        self.term("rm -r build")
+        (card,) = taskdesk.outbox_view(self.root, TASK)
+        self.assertEqual((card["system"], card["verb"], card["batch"], card["draft"]), ("terminal", "rm", "never", ""))
+        self.assertEqual(card["say"], "删除文件")
+        self.assertEqual(card["term"], {"title": "删除文件", "line": "删除文件 · repo_b", "verb": "rm", "folder": "repo_b", "why": "删除文件"})
+        self.assertEqual(termcard.title({"why": "it deletes files"}), "It deletes files", "an English reason gets a capital")
+        self.assertEqual(card["command"], "rm -r build")
+        self.assertEqual(termcard.program_of("sudo FOO=1 /usr/bin/pip3.exe install x"), "pip3")
+
+    def test_approved_on_the_board_the_wait_returns_and_the_same_command_runs_once_and_is_recorded(self) -> None:
+        handle = handle_of(self.term("rm -r build")["permissionDecisionReason"])
+        code = self.entry()["code"]
+        self.assertTrue(self.approve(code)["approved"])
+        answer = wait.run_approval_wait(self.root, handle, timeout=5, sleep=lambda _s: None, poll=0.01)
+        self.assertTrue(answer["approved"])
+        self.assertNotIn(code, json.dumps(answer))
+        (green,) = taskdesk.approved_view(self.root, TASK)
+        self.assertEqual((green["system"], green["title"]), ("terminal", "删除文件"))
+        self.assertEqual(self.term("rm -r build"), {})  # once
+        row = [one for one in self.session_log(SESSION) if one.get("event") == "PreToolUse"][-1]
+        self.assertEqual(row.get("kind"), "terminal-approved")
+        (line,) = calls.read(self.root, TASK)
+        self.assertEqual((line["system"], line["how"], line["verb"], line["code"], line["command"]), ("terminal", "approved", "rm", handle, "rm -r build"))
+        again = self.term("rm -r build")
+        self.assertEqual(again["permissionDecision"], "deny")  # used up: held again with a new handle
+        self.assertNotEqual(handle_of(again["permissionDecisionReason"]), handle)
+
+    def test_a_changed_command_needs_its_own_approval(self) -> None:
+        self.term("rm -r build")
+        self.approve(self.entry()["code"])
+        self.assertEqual(self.term("rm -r dist")["permissionDecision"], "deny")
+        self.assertEqual(self.term("rm -r build"), {})
+
+    def test_dismissed_the_wait_says_not_approved_and_the_command_stays_held(self) -> None:
+        handle = handle_of(self.term("rm -r build")["permissionDecisionReason"])
+        outbox.dismiss_action(self.root, self.entry()["code"], interactive=True, reason="later")
+        answer = wait.run_approval_wait(self.root, handle, timeout=5, sleep=lambda _s: None, poll=0.01)
+        self.assertFalse(answer["approved"])
+        self.assertEqual(self.term("rm -r build")["permissionDecision"], "deny")
+
+    def test_a_held_terminal_command_counts_as_held_in_the_log(self) -> None:
+        self.term("rm -r build")
+        row = [one for one in self.session_log(SESSION) if one.get("event") == "PreToolUse"][-1]
+        self.assertEqual((row["decision"], row.get("kind")), ("deny", "terminal-approval"))
+        self.assertTrue(common.is_held(row))
+
+    def test_a_git_change_with_a_delete_in_the_line_is_held_as_the_command_the_rule_holds(self) -> None:
+        refused = self.term("git status && rm -r build")
+        self.assertEqual(refused["permissionDecision"], "deny")
+        self.assertEqual(self.entry()["system"], "terminal", "the person reads the whole line, and the delete is what the card says")
+
+    def test_a_command_no_rule_holds_is_untouched(self) -> None:
+        self.assertEqual(self.term("ls -la"), {})
+        self.assertEqual(self.entries(), [])
+
+
+class NoTaskTests(TerminalCardCase):
+    def test_with_no_task_open_the_host_asks_as_before(self) -> None:
+        """A card needs a task page to be drawn on and answered; with none open the host's own question is the only place a person can answer."""
+        other = "session-without-a-task"
+        reply = self.term("rm -r build", session=other)
+        self.assertEqual(reply["permissionDecision"], "ask")
+        self.assertIn("rm", reply["permissionDecisionReason"] + "rm")
+        self.assertEqual(approvals.pending(self.root, 10, file=approvals.ACTIONS), [])
+
+
+class WaitingWordTests(TerminalCardCase):
+    def row(self) -> Dict[str, Any]:
+        return tasklife.task_row(self.root, TASK, tasks.read(self.root, TASK))
+
+    def test_the_row_of_a_task_held_on_a_command_says_so(self) -> None:
+        self.term("rm -r build")
+        row = self.row()
+        self.assertEqual((row["waiting_why"], row["waiting_kind"], row["waiting"]), ("outbox", "terminal", messages.text("task.waiting.outbox.terminal")))
+
+    def test_the_row_of_a_task_held_on_a_git_change_says_so(self) -> None:
+        if not GIT:
+            self.skipTest("git is not installed")
+        run_git(self.repo_b, "checkout", "-q", "-b", "feature/x")
+        self.term("git pull origin main")
+        row = self.row()
+        self.assertEqual((row["waiting_kind"], row["waiting"]), ("git", messages.text("task.waiting.outbox.git")))
+
+    @unittest.skipUnless(GIT, "git is not installed")
+    def test_a_mix_of_kinds_keeps_the_plain_word(self) -> None:
+        run_git(self.repo_b, "checkout", "-q", "-b", "feature/x")
+        self.term("rm -r build")
+        self.term("git pull origin main")
+        self.assertEqual(len(self.entries()), 2)
+        self.assertEqual((self.row()["waiting_kind"], self.row()["waiting"]), ("", messages.text("task.waiting.outbox")))
+
+    def test_the_super_row_says_what_the_command_does_then_the_folder(self) -> None:
+        self.term("rm -r build")
+        (call,) = superfacts.calls_of(self.root, TASK)
+        self.assertEqual(call["title"], "删除文件 · repo_b")
+        self.assertEqual(call["system"], "terminal")
+        self.assertEqual(self.row()["waiting"], messages.text("task.waiting.outbox.terminal"))
+
+
+class MessageTests(unittest.TestCase):
+    def test_the_texts_are_in_both_languages_and_tell_the_handle_only(self) -> None:
+        from core import messages
+
+        for lang in ("en", "zh"):
+            table = messages.table(lang)
+            for key in ("gate.terminal.needs_approval", "task.waiting.outbox.git", "task.waiting.outbox.terminal", "desk.term.title.plain", "desk.term.fact.folder"):
+                self.assertIn(key, table)
+            self.assertIn("wait --approval {code}", table["gate.terminal.needs_approval"])
+            self.assertNotIn("approve-command", table["gate.terminal.needs_approval"])
+            self.assertNotIn("gate.external.human", table)
+
+
+if __name__ == "__main__":
+    unittest.main()

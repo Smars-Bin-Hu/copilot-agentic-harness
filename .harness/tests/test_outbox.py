@@ -214,11 +214,15 @@ class OutboxTests(OutboxCase):
         self.assertEqual(approvals.pending(self.root, 10, file=approvals.ACTIONS), [])
         self.assertEqual(self.drafts(), [])
 
-    def test_a_call_handed_to_the_person_is_not_put_in_the_outbox(self) -> None:
+    def test_a_call_the_rules_give_to_a_person_is_a_card_of_the_outbox(self) -> None:
+        """1.9.4 (step 4): an exec that the rules give to a person is a held call like a write: a handle, a wait, no `task handoff run`."""
         self.new()
         refused = self.term("cloudctl run nightly")
-        self.assertIn("task handoff run", refused["permissionDecisionReason"])
-        self.assertEqual(approvals.pending(self.root, 10, file=approvals.ACTIONS), [])
+        reason = refused["permissionDecisionReason"]
+        self.assertIn("wait --approval W-", reason)
+        self.assertNotIn("handoff", reason)
+        (found,) = approvals.pending(self.root, 10, file=approvals.ACTIONS)
+        self.assertEqual((found["system"], found["verb"]), ("cloud", "exec"))
 
 
 class OutboxWithoutTaskTests(HarnessTestCase):
@@ -637,7 +641,7 @@ class ExecAsOutboxTests(OutboxCase):
         reason = self.term("tk queue 12")["permissionDecisionReason"]
         self.assertNotIn("<ENV>", reason)
         self.assertNotIn("(none)", reason)
-        self.assertIn("task handoff run --what", reason)
+        self.assertIn("wait --approval W-", reason)
         from core.systems import place
 
         self.assertEqual((place("cloud", "dev"), place("tickets", "none")), ("cloud (dev)", "tickets"))

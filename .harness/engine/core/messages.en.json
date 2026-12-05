@@ -560,7 +560,6 @@
   "gate.external.denied_file": "This call to {place} is refused: the file `{file}` that it reads holds a statement of the kind {verb}, which is not allowed there. Command: {call}\nStop here. Tell the user what was refused and why you need it, then wait: the user decides. Do not retry it, and do not look for another way to the same result (another file, a smaller statement, another program).",
   "gate.external.input_unread": "The gate could not read `{file}` (it is missing, over 200 KB, or not text), a file this command gives the program to run, so it judges the call as a write.",
   "gate.external.input_twice": "The line names `{file}` in more than one place, and may change it before it runs, so the gate judges the call as a write.",
-  "gate.external.human": "An agent cannot run this call to {place} directly: its kind is {verb}, and the rules say a person does it. Command: {call}\nGive the user the whole command and what it is for. In a task, `{command} task handoff run{handoff_env} --what \"<what to run>\"` hands it over and keeps the result. Do not run it another way.",
   "gate.external.task": "This call to {place} is of kind {verb}. It is allowed only in a task whose plan the user approved. Command: {call}\nOpen or continue a task with the skill `harness-my-task`, get `PLAN.md` approved, then run it.",
   "gate.external.outbox": "{what} Command: {call}\n{where} Tell the user in one or two sentences what the command does and why. Then run `{command} wait --approval {code}`: it waits here with no model call, a few minutes at a time (run it in the foreground; do not start it in the background), and returns at once when the user decides on the task page (the card of this call shows the command; the user reads it, types the code shown there and presses {@desk.outbox.approve}). When it says approved, run exactly the same command once more within {minutes} minutes. When it says not approved, read the reason in it and do what it says. If it ends with no answer, do what it says: run the same wait once more, or, after the last one, write where the work stands into TASK.md and end your turn (the board wakes you when the user decides). A changed command needs a new approval. Do not run approve-action yourself, and do not reach the same result another way (another program, a script, the service's web address).",
   "gate.external.outbox_draft": "The draft is in {draft}.",
@@ -6791,5 +6790,10 @@
   "gate.person.where.list": "the board's task list",
   "gate.person.where.setup": "the setup part of the board",
   "gate.person.button.offwork": "Off work",
-  "gate.person.button.onwork": "Back to work"
+  "gate.person.button.onwork": "Back to work",
+  "gate.terminal.needs_approval": "This command waits for the user's approval ({why}).\nCommand: {command_line}\nThe call waits on the task page under the handle {code}. Tell the user in one or two sentences what the command does and why. Then run `{command} wait --approval {code}`: it waits here with no model call, a few minutes at a time (run it in the foreground; do not start it in the background), and returns at once when the user decides. When it says approved, run exactly the same command once more within {minutes} minutes (once only, spelled exactly the same). When it says not approved, read the reason in it and do what it says. If it ends with no answer, do what it says: run the same wait once more, or, after the last one, write where the work stands into TASK.md and end your turn (the board wakes you when the user decides). Do not change the spelling, and do not reach the same result another way (another program, a script, a different command).",
+  "task.waiting.outbox.git": "a git change waits for your approval",
+  "task.waiting.outbox.terminal": "a command waits for your approval",
+  "desk.term.title.plain": "A terminal command",
+  "desk.term.fact.folder": "folder"
 }

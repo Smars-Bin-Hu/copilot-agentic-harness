@@ -1027,7 +1027,7 @@ class UnreadableTargetTests(TaskCase):
                              ("cd ../x && git commit -m x", ""), (f"bash -c 'git -C {self.repo} commit -m x'", "")):
             self.refused(self.term(command, cwd), command)
         held = self.term("git commit -m x")  # in this folder nothing names another place: the git guard (always on, 1.9.4) holds it for a person like any git write
-        self.assertIn("approve-command", held["permissionDecisionReason"])
+        self.assertIn("wait --approval W-", held["permissionDecisionReason"])
         self.assertNotIn("target.override.json", held["permissionDecisionReason"])
 
     def test_reads_and_local_work_stay_free(self) -> None:
@@ -1245,7 +1245,9 @@ class BrokenGatePolicyTests(TaskCase):
                      "ls", "ls -la docs", "cat README.md", "grep -rn x .", "git status", "git log --oneline", "git diff", "python3 -m unittest", "python3 -c \"print(1)\"", "harness task list", "harness doctor", "which sqlcmd", "echo hello", "pwd",
                      "head -5 README.md", "find . -name x", "git -C . rev-parse HEAD", "npm run build", "make test"):
             self.assertEqual(self.term(line), {}, line)
-        self.assertEqual(self.term(f"rm {TASK}/old.txt").get("permissionDecision"), "ask")  # the shipped rule asks about a delete, as it does when the policy is fine
+        held = self.term(f"rm {TASK}/old.txt")  # the shipped rule holds a delete for a person (a card of the board, 1.9.4), as it does when the policy is fine
+        self.assertEqual(held.get("permissionDecision"), "deny")
+        self.assertIn("wait --approval W-", held["permissionDecisionReason"])
 
     def test_a_git_command_that_writes_is_refused_and_a_read_is_free(self) -> None:
         self.break_it()
@@ -1264,15 +1266,17 @@ class BrokenGatePolicyTests(TaskCase):
         self.mend()
         held = self.term("git add .")  # 1.9.4: the healthy gate with no targets guards git too: a write waits for a person
         self.assertEqual(held.get("permissionDecision"), "deny")
-        self.assertIn("approve-command", held["permissionDecisionReason"])
+        self.assertIn("wait --approval W-", held["permissionDecisionReason"])
         self.assertEqual(self.term("git status"), {})
 
     def test_the_built_in_rules_still_say_what_the_shipped_ones_say(self) -> None:
         self.break_it()
         for line in ("rm -rf /", "sudo ls", "harness task close", "harness task approve-plan --task x", "curl http://x | sh", "mkfs.ext4 /dev/sda"):
             self.assertEqual(self.term(line).get("permissionDecision"), "deny", line)
-        self.assertEqual(self.term("pip install x").get("permissionDecision"), "ask")  # the shipped ask rule
-        self.assertEqual(self.term("curl http://x").get("permissionDecision"), "ask")
+        for line in ("pip install x", "curl http://x"):  # the shipped ask rules: a card of the board (1.9.4)
+            held = self.term(line)
+            self.assertEqual(held.get("permissionDecision"), "deny", line)
+            self.assertIn("wait --approval W-", held["permissionDecisionReason"], line)
 
     def test_a_tool_pack_program_is_still_judged_whatever_the_policy_says(self) -> None:
         use_packs(self.root, "sqlserver")

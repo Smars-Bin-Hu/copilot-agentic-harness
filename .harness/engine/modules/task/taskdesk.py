@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from core import systems as outside
-from core import approval, calls, config, gitcard, messages, outbox, pinfiles, tasks
+from core import approval, calls, config, gitcard, messages, outbox, pinfiles, tasks, termcard
 from core.paths import cli_command, utc_now
 
 from . import accept, autorun, callrecord, cmdview, common, evidence, health, mdtree, stmtview, task as task_ops, taskboard, taskinsight, taskreopen, commitmsg, tasklife, taskfiles, taskreview, tasksnap, taskstages, testdefects, testrecord, tasktrace
@@ -226,6 +226,12 @@ def git_words(item: Dict[str, Any]) -> Dict[str, Any]:
     return {"say": shown["title"], "why": shown["why"], "note": "", "says": [shown["title"]], "writes": 1, "facts": {}, "body": None, "git": shown}
 
 
+def term_words(item: Dict[str, Any]) -> Dict[str, Any]:
+    """The same for a held terminal command (1.9.4, step 4): the title is the rule's reason, `term` has the program, the folder and why (`core.termcard`)."""
+    shown = termcard.view(item)
+    return {"say": shown["title"], "why": shown["why"], "note": "", "says": [shown["title"]], "writes": 1, "facts": {}, "body": None, "term": shown}
+
+
 def outbox_view(root: Path, task: str, systems: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
     """The calls of this task that wait for the person (1.7.7), oldest first, each with its facts (the pack's `show` patterns), the layout of its command and the file it reads, if any.
     The page draws a card for each; the code is in the draft's name too."""
@@ -251,7 +257,7 @@ def outbox_view(root: Path, task: str, systems: Optional[Dict[str, Any]] = None)
                 "layout": cmdview.layout(item["command"], folder, root, str(item.get("cwd") or "")),
                 "reaches": there if len(there) > 1 else [],  # 1.7.38: a line on more than one system names each (the head of the card shows them all)
                 "seen": pinned, "stmts": listing if listing and listing["total"] > 1 else None,  # the files the line names, as they are as this card is drawn: what View shows and Approve is held to (RB-N5)
-                **(git_words(item) if gitcard.is_git(item) else call_words(item["command"], system, folder, root, systems)),
+                **(git_words(item) if gitcard.is_git(item) else term_words(item) if termcard.is_terminal(item) else call_words(item["command"], system, folder, root, systems)),
             })
         return out
     except Exception:  # noqa: BLE001 - a page must not fail over the outbox of one task
@@ -279,7 +285,7 @@ def approved_view(root: Path, task: str, systems: Optional[Dict[str, Any]] = Non
         for item in outbox.approved_for(root, task):
             said = ""
             try:
-                said = gitcard.title(item) if gitcard.is_git(item) else " \u00b7 ".join(call_words(item["command"], systems.get(item.get("system", "")) or {}, tasks.task_dir(root, task), root)["says"])
+                said = gitcard.title(item) if gitcard.is_git(item) else termcard.title(item) if termcard.is_terminal(item) else " \u00b7 ".join(call_words(item["command"], systems.get(item.get("system", "")) or {}, tasks.task_dir(root, task), root)["says"])
             except Exception:  # noqa: BLE001 - a title is a help; the card has the command anyway
                 said = ""
             out.append({"code": item["code"], "system": item.get("system", ""), "env": item.get("env", ""), "verb": item.get("verb", ""), "target": item.get("target", ""), "command": item["command"],

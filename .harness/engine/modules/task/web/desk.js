@@ -1930,18 +1930,18 @@
     const peek = item.command.length > 110 ? item.command.slice(0, 110) + "…" : item.command;
     const words = Boolean(item.say || item.body);  // the type says it in words: the card shows that and folds the command
     const card = h("section", {class: "tk-need tk-call" + (gone ? " moved" : " strong"), "data-action": "approve-action", "data-code": item.code},
-      h("div", {class: "tk-need-h"}, tag(t(gone ? "desk.outbox.moved" : item.git ? (item.git.push ? "desk.git.tag.push" : "desk.git.tag") : "task.waiting.outbox"), gone ? "" : "hot"), h("span", {class: "sub", title: [item.draft ? t("desk.outbox.draft.tip", {file: item.draft}) : "", timeFull(item.created_at)].filter(Boolean).join("\n") || null}, t("desk.outbox.since", {at: timeWords(item.created_at)}))),  // the draft's file name is on hover, not on the card (1.7.26)
+      h("div", {class: "tk-need-h"}, tag(t(gone ? "desk.outbox.moved" : item.git ? (item.git.push ? "desk.git.tag.push" : "desk.git.tag") : item.term ? "task.waiting.outbox.terminal" : "task.waiting.outbox"), gone ? "" : "hot"), h("span", {class: "sub", title: [item.draft ? t("desk.outbox.draft.tip", {file: item.draft}) : "", timeFull(item.created_at)].filter(Boolean).join("\n") || null}, t("desk.outbox.since", {at: timeWords(item.created_at)}))),  // the draft's file name is on hover, not on the card (1.7.26)
       sayLine(item),
       callFacts(item),
       noteLine(item),  // 1.9.4: the warning a type puts under the facts (a merge runs its target's pipeline)
       gitBody(item),  // 1.9.4: a git change: why it waits, the commits a push sends
       manyWrites(item) ? null : bodyBlock(item),
       typeof STMTS !== "undefined" ? STMTS.block(item.stmts) : null,  // F3 AP: the statements of a call that carries many, each judged by its type's lists
-      item.git ? gitCommand(item) : words ? rawFold(item) : item.command.includes("\n") ? h("div", {class: "tk-cmd-peek multi"}, h("pre", {class: "tk-cmd-lines", tabindex: "0"}, item.command)) : h("div", {class: "tk-cmd-peek"}, h("code", null, peek)),  // 1.9.2 (F1b): a command of several lines is shown with its line breaks, scrolling, never cut: a line break is not a space in a shell, and what the person reads is what runs
+      item.git || item.term ? gitCommand(item) : words ? rawFold(item) : item.command.includes("\n") ? h("div", {class: "tk-cmd-peek multi"}, h("pre", {class: "tk-cmd-lines", tabindex: "0"}, item.command)) : h("div", {class: "tk-cmd-peek"}, h("code", null, peek)),  // 1.9.2 (F1b): a command of several lines is shown with its line breaks, scrolling, never cut: a line break is not a space in a shell, and what the person reads is what runs
       gone ? h("p", {class: "hint"}, t("desk.outbox.moved.note")) : item.agent === "wait" || item.agent === "ended" ? h("p", {class: "sub tk-agent", "data-agent": item.agent}, t("desk.outbox.agent." + item.agent)) : null,  // 1.7.38: where the agent stands: it waits here, or it stopped on this call
       stuckNote(item),
       notes,
-      h("div", {class: "tk-need-go tk-call-go dz-slot"}, view, h("span", {class: "tk-code-in"}, h("span", {class: "sub"}, t("board.serve.code")), input, yes), ...opens, no, h("span", {class: "sub"}, item.git ? t("desk.git.once", {minutes: TELL_MINUTES}) : t("desk.outbox.same_as")), reasonBox, said));  // View first in the row: the eye goes View, code, Approve
+      h("div", {class: "tk-need-go tk-call-go dz-slot"}, view, h("span", {class: "tk-code-in"}, h("span", {class: "sub"}, t("board.serve.code")), input, yes), ...opens, no, h("span", {class: "sub"}, item.git || item.term ? t("desk.git.once", {minutes: TELL_MINUTES}) : t("desk.outbox.same_as")), reasonBox, said));  // View first in the row: the eye goes View, code, Approve
     if (can) {  // a saved copy has no store and no intent.js
       INTENT.collapse(card, desk.name, "approve", item.code);  // a decision on its way (this page's press, or a drawing made meanwhile): the card is one line, "Sent: Approve" (intent.js)
       INTENT.collapse(card, desk.name, "dismiss", item.code);
@@ -3378,7 +3378,7 @@
   draw(false);
   // 1.9.x views: begin
   // The state in the header, drawn from the store's row of this task in the frame the row changes, before /api/desk answers. The next drawing of the page puts the server's own state back.
-  const STATE_KEYS = ["state", "state_why", "state_v", "working_since", "idle_s", "waiting", "waiting_why", "waiting_from", "waiting_tip", "promoted_wait", "ask", "waited_s", "starting", "unheld_s", "paused_since"];  // 1.9.2 (U8): the server's one state travels with its version and its clock
+  const STATE_KEYS = ["state", "state_why", "state_v", "working_since", "idle_s", "waiting", "waiting_why", "waiting_kind", "waiting_from", "waiting_tip", "promoted_wait", "ask", "waited_s", "starting", "unheld_s", "paused_since"];  // 1.9.2 (U8): the server's one state travels with its version and its clock
   function paintStoreState(row) {
     if (desk.past || !ui.state) return;
     const over = {};

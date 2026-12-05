@@ -278,7 +278,7 @@ class GateExternalTests(HarnessTestCase):
             self.assertIn(text, held["permissionDecisionReason"])
         handed = self.term("cloudctl --sub dev run job")  # exec: the person runs it
         self.assertEqual(handed["permissionDecision"], "deny")
-        for text in ("cloud", "task handoff run", "cloudctl --sub dev run job"):
+        for text in ("cloud", "wait --approval W-", "cloudctl --sub dev run job"):
             self.assertIn(text, handed["permissionDecisionReason"])
 
     def test_a_powershell_assignment_before_a_harness_read_is_not_held(self) -> None:

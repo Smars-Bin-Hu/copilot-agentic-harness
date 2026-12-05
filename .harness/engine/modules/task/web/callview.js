@@ -49,12 +49,17 @@ const CALLVIEW = (function () {
       git.branch ? h("span", {class: "tk-fact"}, h("span", {class: "k"}, t("desk.git.fact.branch")), h("code", {title: git.branch}, git.branch), safe) : null,
       git.push ? factSpan(t("desk.git.fact.to"), git.remote) : factSpan(t("desk.git.fact.from"), git.from));
   }
+  // A terminal command a rule holds (1.9.4, step 4): what it starts with, the folder it runs in.
+  function termFacts(item) {
+    const term = item.term;
+    return h("div", {class: "tk-call-facts tk-git-facts"}, factSpan(t("desk.outbox.what"), term.verb, false, term.verb), factSpan(t("desk.term.fact.folder"), term.folder));
+  }
   // The line a type puts under the facts when something must be seen before the person approves (the `note` of its `say` rule: a merge runs the pipeline of its target): highlighted, not part of the title.
   const noteLine = (item) => (item.note && !manyWrites(item) ? h("p", {class: "tk-call-note", role: "note"}, item.note) : null);
   // What a git change shows beside its facts (1.9.4): why it waits, the commits a push sends (at most five; the rest folded), and that a push does not merge.
   function gitBody(item) {
     const git = item.git;
-    if (!git) return null;
+    if (!git) return null;  // a terminal command's title is its reason: nothing to add
     const commit = (one) => h("li", null, h("code", {class: "sha"}, one.sha), " ", h("span", {class: "subject", title: one.subject}, one.subject));
     const goes = git.push ? h("div", {class: "tk-call-body tk-goes"},
       h("div", {class: "tk-body-h"}, h("b", null, t("desk.git.goes")), " ", h("span", {class: "sub"}, git.commits.length ? t(git.total === 1 ? "desk.git.goes.one" : "desk.git.goes.n", {n: git.total}) + (git.capped ? "+" : "") : "")),
@@ -66,10 +71,11 @@ const CALLVIEW = (function () {
       git.push ? h("p", {class: "sub tk-git-note"}, git.base ? t("desk.git.push.note", {base: git.base}) : t("desk.git.push.note.nobase")) : null];
   }
   // The command that will run: shown in a box for a change (it is short and the person reads it), folded under "Raw command" for a push, whose card is about the commits.
-  const gitCommand = (item) => (item.git.push ? h("details", {class: "tk-raw"}, h("summary", null, t("desk.outbox.raw")), h("pre", {class: "cmd-script one"}, item.command)) :
+  const gitCommand = (item) => (item.git && item.git.push ? h("details", {class: "tk-raw"}, h("summary", null, t("desk.outbox.raw")), h("pre", {class: "cmd-script one"}, item.command)) :
     h("div", {class: "tk-call-body tk-git-cmd"}, h("div", {class: "tk-body-h"}, h("b", null, t("desk.git.cmd"))), h("pre", {class: "tk-body-text", tabindex: "0"}, item.command)));
   function callFacts(item) {
     if (item.git) return gitFacts(item);
+    if (item.term) return termFacts(item);
     const verb = known("desk.outbox.verb." + item.verb, item.verb);
     const many = manyWrites(item);
     const reaches = item.reaches && item.reaches.length > 1 ? item.reaches : null;  // a line on more than one system names each of them (1.7.38)

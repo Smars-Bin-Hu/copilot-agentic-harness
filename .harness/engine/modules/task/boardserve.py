@@ -2198,7 +2198,7 @@ class Board:
                 refusal.wrong = bool(getattr(error, "wrong", False))
                 raise refusal from None
 
-    def act(self, action: str, task: str, step: str, code: str = "", n: Any = None, env_name: str = "", who: str = "", reason: str = "", note: str = "", seen: Any = None, void: bool = False, voids: Any = None, no_wake: bool = False, words: str = "", think: Any = None) -> Dict[str, Any]:
+    def act(self, action: str, task: str, step: str, code: str = "", n: Any = None, env_name: str = "", who: str = "", reason: str = "", note: str = "", seen: Any = None, void: bool = False, voids: Any = None, no_wake: bool = False, words: str = "", think: Any = None, only: Any = None) -> Dict[str, Any]:
         """Run one action. `no_wake` (approve-plan only, 1.8): the person will switch autorun on next, so the board sends the agent nothing. `words` and `think` (1.9, an approval that wakes the agent): what the person
         adds for the agent, sent with the go-on message, and the thinking level to keep on the task from now. Both are checked before the approval is made, and neither is used with `no_wake`. `step`: `preview` or `act` for an approval; pause and resume act at once. `env_name` and `who` (agent or person) are for `test runner` only; `reason` and `note` for `dismiss action`;
         `seen` for `approve-action` only: what the person saw when they pressed View (`outbox.approve_action`)."""
@@ -2216,7 +2216,7 @@ class Board:
                 waits, works = self.off_work_sets()
                 result = tasklife.offwork(self.root, interactive=True, waiting=waits, working=works)
             else:
-                result = tasklife.onwork(self.root, interactive=True)
+                result = tasklife.onwork(self.root, interactive=True, only=[str(item) for item in only[:500]] if isinstance(only, list) else None)  # 1.9.5: the Undo of Off work takes back just the tasks that Off work put aside
             for name in result.get("paused") or result.get("resumed") or []:
                 noted(self.root, name, action)
             return dict(result, board=tasklife.board_said(action, result))  # 1.8.25: the board's answer has no command in it
@@ -4621,7 +4621,7 @@ def handler_for(board: Board) -> type:
             if action not in FREE and not board.paired(self.token()):
                 return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
             try:
-                result = board.act(action, task, step, str(data.get("code", "")), data.get("n"), str(data.get("env", "")), str(data.get("runner", "")), str(data.get("reason", "")), str(data.get("note", "")), data.get("seen"), bool(data.get("void")), data.get("voids"), bool(data.get("no_wake")), str(data.get("words") or ""), data.get("think"))
+                result = board.act(action, task, step, str(data.get("code", "")), data.get("n"), str(data.get("env", "")), str(data.get("runner", "")), str(data.get("reason", "")), str(data.get("note", "")), data.get("seen"), bool(data.get("void")), data.get("voids"), bool(data.get("no_wake")), str(data.get("words") or ""), data.get("think"), data.get("only"))
             except Exception as error:  # noqa: BLE001 - a refusal is shown on the page, as the terminal shows it
                 return self.answer(409, {"error": str(error), **({"changed": error.changed} if getattr(error, "changed", None) else {}), **({"wrong": True} if getattr(error, "wrong", False) else {})})
             print(say("serve.did", action=action, task=task_ops.name_of(task) if task else "-"), flush=True)

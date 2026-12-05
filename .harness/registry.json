@@ -232,6 +232,7 @@
         ".harness/tests/test_record_words.py",
         ".harness/tests/test_small_fixes_195.py",
         ".harness/tests/test_v195_head_rows.py",
+        ".harness/tests/test_offwork_line.py",
         ".harness/tests/test_autorun_questions.py",
         ".harness/tests/test_board_status.py",
         ".harness/tests/test_board_enter.py",

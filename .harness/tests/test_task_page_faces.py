@@ -217,9 +217,8 @@ class PageTests(unittest.TestCase):
 
     def test_the_model_is_a_name_people_read_never_a_raw_id(self) -> None:
         desk = source("desk.js")
-        self.assertIn("function readableModel(id, name, short)", desk)
-        self.assertIn('replace(/^claude\\s+/i, "")', desk)
-        self.assertIn("(\\d)[-_](\\d)", desk)  # claude-sonnet-5-5 -> Sonnet 5.5
+        self.assertNotIn("function readableModel(", desk)  # 1.9.5 (U-f): one writer, `modelLabel` in common.js (test_modelwords)
+        self.assertIn("modelLabel(chat.model, chat.model_name)", desk)
 
     def test_the_panel_of_the_ring_has_the_two_actions_and_follows_the_optimization(self) -> None:
         desk = source("desk.js")

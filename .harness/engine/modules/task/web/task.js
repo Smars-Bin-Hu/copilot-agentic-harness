@@ -75,10 +75,6 @@
   // 1.9.2 (U1; R8): "Ran on": the model mark the task page's head has (a brain and its level when the board's Brain chose the model, else a person), the context peak as a ring with "peak 72%", and "2 models" when it switched (hover:
   // the prompts and the credits of each). `info.ran` is taskinsight.ran_of; a figure the record does not give is not drawn. The words of a hover are a `title`: a saved copy of this page has no cards.
   const bigK = (value) => (value >= 1e6 ? (Math.round(value / 1e5) / 10).toString().replace(/\.0$/, "") + "M" : value >= 1000 ? Math.round(value / 1000) + "K" : String(Math.round(value)));
-  const modelName = (id, short) => {
-    const words = String(id || "").replace(/^claude[-_ ]?/i, "").replace(/(\d)[-_](\d)/g, "$1.$2").replace(/[-_]+/g, " ").trim().replace(/(^|\s)([a-z])/g, (all, gap, letter) => gap + letter.toUpperCase());
-    return words && !short && /^claude/i.test(String(id)) ? "Claude " + words : words;
-  };
   function ringIcon(percentNow) {
     const radius = 6.2, length = 2 * Math.PI * radius, shown = Math.max(0, Math.min(100, percentNow || 0)), ns = "http://www.w3.org/2000/svg";
     const node = document.createElementNS(ns, "svg");
@@ -102,10 +98,10 @@
     const thought = [...info.prompts].reverse().find((entry) => entry.think);
     const brain = Boolean(thought && thought.think.level > 0);
     const level = brain ? t("desk.rw.brain." + (["off", "deep", "smart", "max"][thought.think.level] || "off")) : "";
-    const parts = [main ? modelName(main, true) : "", ran.latest && ran.latest.effort ? ran.latest.effort : "", ran.window ? bigK(ran.window) : ""].filter(Boolean);
+    const parts = [main ? modelLabel(main, true) : "", ran.latest && ran.latest.effort ? ran.latest.effort : "", ran.window ? bigK(ran.window) : ""].filter(Boolean);
     const nodes = [h("span", {class: "k"}, t("report.ran"))];
     if (parts.length) {
-      const tip = [modelName(main), ran.latest && ran.latest.effort ? t("desk.set.thinking") + ": " + ran.latest.effort : "", ran.window ? t("desk.fact.window") + ": " + bigK(ran.window) : "",
+      const tip = [modelLabel(main), ran.latest && ran.latest.effort ? t("desk.set.thinking") + ": " + ran.latest.effort : "", ran.window ? t("desk.fact.window") + ": " + bigK(ran.window) : "",
         brain ? t("desk.mark.by") + ": " + t("desk.mark.by.brain", {level}) : ""].filter(Boolean).join("\n");
       nodes.push(h("span", {class: "ran-mark", title: tip}, brain ? [uiIcon("brain", 13), h("b", {class: "ran-lv"}, level)] : personIcon(), " " + parts.join(" \u00b7 ")));
     }
@@ -116,7 +112,7 @@
       nodes.push(h("span", {class: "ran-peak" + (line && peak.percent > 70 ? " bad" : line && peak.percent >= 50 ? " warn" : ""), title: tip}, ringIcon(line ? peak.percent : 0), h("b", null, line ? t("report.ran.peak", {percent: Math.round(peak.percent)}) : t("report.ran.peak.tokens", {tokens: bigK(peak.tokens)}))));
     }
     if (models.length > 1) {
-      const lines = models.map((entry) => modelName(entry.model, true) + " \u00b7 " + t(entry.prompts === 1 ? "desk.mark.prompt" : "desk.mark.prompts", {n: entry.prompts}) + (typeof entry.aiu === "number" ? " \u00b7 " + t("desk.mark.credits", {n: amount(entry.aiu)}) : ""));
+      const lines = models.map((entry) => modelLabel(entry.model, true) + " \u00b7 " + t(entry.prompts === 1 ? "desk.mark.prompt" : "desk.mark.prompts", {n: entry.prompts}) + (typeof entry.aiu === "number" ? " \u00b7 " + t("desk.mark.credits", {n: amount(entry.aiu)}) : ""));
       nodes.push(h("span", {class: "ran-n tag", title: lines.join("\n")}, t("report.ran.models", {n: models.length})));
     }
     return h("div", {class: "ran"}, nodes);

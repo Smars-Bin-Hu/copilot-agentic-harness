@@ -607,12 +607,6 @@
   // hover card and a click); what it holds is drawn again only when its data changed. A click opens a small panel (`togglePop`) that follows the data while it is open.
   const bigK = (value) => (value >= 1e6 ? (Math.round(value / 1e5) / 10).toString().replace(/\.0$/, "") + "M" : value >= 1000 ? Math.round(value / 1000) + "K" : String(Math.round(value)));
   const optimizing = () => Boolean(desk.think && desk.think.mode === "harness");  // "Harness cost optimization" is on: the Brain picks the model; off: the person does
-  // A model id as a person reads it ("claude-sonnet-5-5" -> "Claude Sonnet 5.5"); the name the host lists is used when there is one. `short`: without the vendor word.
-  function readableModel(id, name, short) {
-    let words = String(name || "").trim();
-    if (!words) words = String(id || "").replace(/^claude[-_ ]?/i, "").replace(/(\d)[-_](\d)/g, "$1.$2").replace(/[-_]+/g, " ").trim().replace(/(^|\s)([a-z])/g, (all, gap, letter) => gap + letter.toUpperCase()), words = words && /^claude/i.test(String(id || "")) ? "Claude " + words : words;
-    return short ? words.replace(/^claude\s+/i, "") : words;
-  }
   // The ring: grey under 50 %, amber from 50 % (the number shows), red over 70 %. An empty one (no figure yet) is the track only.
   function ringOf(percentNow) {
     const radius = 6.2, length = 2 * Math.PI * radius, shown = Math.max(0, Math.min(100, percentNow || 0));
@@ -710,7 +704,7 @@
     const bound = Boolean(chat && chat.bound && chat.model);
     const id = bound ? chat.model : info && info.model || "";
     const found = listed.find((item) => item.id === id) || null;
-    const name = bound ? readableModel(chat.model, chat.model_name) : found ? readableModel(found.id, found.name) : "";
+    const name = bound ? modelLabel(chat.model, chat.model_name) : found ? modelLabel(found.id, found.name) : "";
     const effort = bound ? chat.effort || "" : info && info.thinking || "";
     const level = effort ? (found && found.thinking && found.thinking.labels && found.thinking.labels[effort]) || effort : "";
     const windowSize = bound && room ? room : 0;
@@ -719,7 +713,7 @@
   const ranOn = () => (desk.brief && Array.isArray(desk.brief.models) ? desk.brief.models : []);
   function modelWordsOf(entry) {
     const listed = ((desk.settings && desk.settings.models) || []).find((item) => item.id === entry.model);
-    return readableModel(entry.model, listed && listed.name) + " · " + t(entry.prompts === 1 ? "desk.mark.prompt" : "desk.mark.prompts", {n: entry.prompts}) + (typeof entry.aiu === "number" ? " · " + t("desk.mark.credits", {n: amount(entry.aiu)}) : "");
+    return modelLabel(entry.model, listed && listed.name) + " · " + t(entry.prompts === 1 ? "desk.mark.prompt" : "desk.mark.prompts", {n: entry.prompts}) + (typeof entry.aiu === "number" ? " · " + t("desk.mark.credits", {n: amount(entry.aiu)}) : "");
   }
   function modelHover() {
     const chat = view.chat, think = brainOf(), on = optimizing(), room = chat && chat.bound && chat.window ? chat.window : (meterOf(chat) || {}).window || 0, now = modelFacts(chat, room), ran = ranOn();
@@ -739,7 +733,7 @@
     ui.model.set(sig, () => {
       if (!open) return null;
       const lead = on ? [icon(BRAIN, 13), think && think.level ? h("b", {class: "tk-mlv"}, brainName(think.level)) : null] : [icon(PERSON, 13)];  // the brain alone when its level is Off
-      const text = now.name ? [h("span", {class: "tk-mname"}, modelWords(now.fusion ? chat : null, readableModel(now.id, now.name, true))),
+      const text = now.name ? [h("span", {class: "tk-mname"}, modelWords(now.fusion ? chat : null, modelLabel(now.id, now.name, true))),
         now.level ? [h("span", {class: "tk-msep"}, "·"), h("span", {class: "tk-mef"}, now.level)] : null, now.windowSize ? [h("span", {class: "tk-msep tk-mwin"}, "·"), h("span", {class: "tk-mwin"}, bigK(now.windowSize))] : null] : h("span", {class: "tk-mname"}, "—");
       return [lead, text];
     });

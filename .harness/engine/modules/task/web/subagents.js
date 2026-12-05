@@ -121,7 +121,7 @@ const SUBAGENTS = (function () {
     const coMain = h("b", {tabindex: "0"});
     const coComp = h("b", {tabindex: "0", title: t("desk.sa.co.comp.tip")});
     const coWork = h("b", {tabindex: "0", title: t("desk.sa.co.work.tip")}, t("desk.sa.co.work"));
-    const modelName = (id) => { const all = [...((view.preview && view.preview.models) || []), ...((view.preview && view.preview.manager_models) || []), ...(ctx.models || [])]; const one = all.find((item) => item.id === id); return one && one.name ? one.name : String(id); };
+    const modelLabelOf = (id) => { const all = [...((view.preview && view.preview.models) || []), ...((view.preview && view.preview.manager_models) || []), ...(ctx.models || [])]; const one = all.find((item) => item.id === id); return modelLabel(id, one && one.name); };
     const optCo = h("div", {class: "sa-opt sa-co"}, h("span", {class: "sa-cobadge", title: t("desk.sa.co.tip"), tabindex: "0"}, t("desk.sa.co")),
       h("span", {class: "sub"}, t("desk.sa.ar.main"), " ", coMain), h("span", {class: "sub"}, t("desk.sa.ar.work"), " ", coWork),
       h("span", {class: "sub"}, t("desk.sa.ar.comp"), " ", coComp));
@@ -174,7 +174,7 @@ const SUBAGENTS = (function () {
       // status.picked (AUTORUN-API, from the model routing): what the harness chose for the "auto" picks of the last run, each role {model, effort, reason}; null when not known.
       // Named when known; else the plain words (a flow model / this chat's model / by the harness). Nothing is guessed.
       const picked = (view.team && view.team.picked) || null, role = (key) => (picked && picked[key] && picked[key].model ? picked[key] : null);
-      const named = (one) => modelName(one.model) + (one.effort ? " · " + one.effort : "");
+      const named = (one) => modelLabelOf(one.model) + (one.effort ? " · " + one.effort : "");
       coMain.textContent = role("main") ? named(role("main")) : S.rv ? t("desk.sa.co.flow") : t("desk.sa.co.asnow", {model: ctx.chatModel || t("desk.sa.co.chat")});
       coMain.title = S.rv ? t("desk.sa.co.flow.tip") : t("desk.sa.co.asnow.tip");
       coWork.textContent = role("worker") ? named(role("worker")) : t("desk.sa.co.work");

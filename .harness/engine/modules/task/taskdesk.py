@@ -451,6 +451,10 @@ def history(data: Dict[str, Any]) -> List[Dict[str, Any]]:
             facts = event.get("facts") if isinstance(event.get("facts"), dict) else {}
             key, detail = common.plain_event(what, detail, facts)
             values = {"n": int(facts.get("batch") or 0)}
+        else:
+            key, detail = common.plain_detail(what, detail)
+            if key == f"event.{what}" and what.startswith("board-"):
+                key = "event.board-place" if key not in messages.table(messages.language()) else key
         label = say(key, **values) if key in messages.table(messages.language()) else what
         out.append({"at": event.get("at", ""), "round": event.get("round", 1), "what": what, "label": label, "detail": detail, "via": "", "mark": mark})
     out.reverse()

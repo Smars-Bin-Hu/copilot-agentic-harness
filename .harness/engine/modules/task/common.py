@@ -446,6 +446,24 @@ def log_section(root: Path, data: Dict[str, Any]) -> List[str]:
 PAIRED_EVENTS = re.compile(r"^(.+): (on|off|agent|person)$")  # the notes `allow-env`, `link` and `test-runner` write: a name, a colon and a state
 
 
+SKILL_TEXT = re.compile(r"^(?P<title>.{0,80}?: )?(?:/harness-[a-z-]+\b|This task is made from the board\. Use the skill harness-)", re.S)
+BOARD_PLACE = re.compile(r"^([a-z_]+): history \d+, reread \d+, lines \d+/\d+$")
+
+
+def plain_detail(what: str, detail: str) -> Tuple[str, str]:
+    """(1.9.5, U-f) The key of a Task Record row (when it is not the plain `event.<what>`) and its detail with no engine words and no command text: the pause of Off work says so instead of
+    `offwork`, a message that opened a chat with a skill says what it did ("went on in a new chat") instead of the command, and the board's own pick of a chat says its reason in words."""
+    if what == "pause" and detail == "offwork":
+        return "event.pause.offwork", ""
+    if what in ("new-chat", "send", "go", "create", "say") and SKILL_TEXT.match(detail):
+        title = (SKILL_TEXT.match(detail).group("title") or "").rstrip(": ").strip()
+        words = say("event.detail.newchat" if what in ("new-chat", "create") else "event.detail.goon")
+        return f"event.{what}", (title + " · " if title and title != "-" else "") + words
+    if what.startswith("board-") and BOARD_PLACE.match(detail):
+        return f"event.{what}", say("event.detail.reason", reason=BOARD_PLACE.match(detail).group(1).replace("_", " "), numbers=detail.split(": ", 1)[1])
+    return f"event.{what}", detail
+
+
 def plain_event(what: str, detail: str, facts: Optional[Dict[str, Any]] = None) -> Tuple[str, str]:
     """The key of the line of the Task Record and its detail in words a person reads (1.7.38, F3 U5): `allow-env`, `link` and `test-runner` wrote `name: state`, and the page showed that with the internal word as its label.
     Now the state is in the label and only the name stays in the detail; the linked items, which are not a connection, have their own label. `approve-call` says in its label whether the call was approved alone or in

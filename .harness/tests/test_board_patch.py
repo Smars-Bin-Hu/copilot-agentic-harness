@@ -628,7 +628,7 @@ class WalkThroughTests(unittest.TestCase):
         self.assertIn("SHELL.vsPill(desk.vscode, chat)", (WEB / "desk.js").read_text(encoding="utf-8"))
 
     def test_the_line_under_the_name_is_two_short_marks_and_the_cards_say_the_rest(self) -> None:
-        self.assertIn("chat.model_name || shortModel(chat.model)", (WEB / "status.js").read_text(encoding="utf-8"))
+        self.assertIn("modelLabel(chat.model, chat.model_name, true)", (WEB / "status.js").read_text(encoding="utf-8"))
         desk = (WEB / "desk.js").read_text(encoding="utf-8")
         # front-end rework (F2): the line under the name is the stages, the TODO, the time and the credits; the model, thinking and window are the credits' card, the kind, tier, round and last change the name's card
         self.assertIn("return [found ? stageBar(found) : null, desk.todo && desk.todo.total ? todoBar(desk.todo) : null, timeMark(brief), creditsMark(brief, chat, room),", desk)

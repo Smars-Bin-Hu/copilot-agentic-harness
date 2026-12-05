@@ -73,7 +73,7 @@ from core import company, programs as core_programs, reinstall, setup as core_se
 from . import chatrounds, testrecord
 from . import boardlook, boardstream, boardtopics, hookserve, judgeguard, taskparts
 from . import boardnumbers, kbview
-from . import thinkfacts, thinklevel
+from . import thinkfacts, thinklevel, modelwords
 from . import bundlejob, setupjob
 from . import taskfileedit
 from . import skillsend
@@ -3022,7 +3022,7 @@ class Board:
         if not found:
             return ""
         level = next(iter(((model.get("config") or {}).values())), "")
-        return " \u00b7 ".join(part for part in (found["name"], str(((found.get("thinking") or {}).get("labels") or {}).get(level, level))) if part)
+        return " \u00b7 ".join(part for part in (modelwords.words(found["id"], found.get("name")), str(((found.get("thinking") or {}).get("labels") or {}).get(level, level))) if part)
 
     def run(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """The Run button (`taskrun.py`). `op`: start, read, stop or latest (the run of a task under way, for a page opened meanwhile). A paired browser only."""

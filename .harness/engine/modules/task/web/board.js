@@ -267,7 +267,7 @@ function homeMark() {
       mute(t("br.card.kind", {kind: kindText(row), round: (row.stages && row.stages.round) || 1})),
       tableOf([
         [t("br.card.state"), word[1] + (word[2] ? ": " + word[2].split("\n")[0] : "")],
-        [t("br.card.model"), chat.model ? modelWords(chat, chat.model_name || Status.shortModel(chat.model)) : ""],
+        [t("br.card.model"), chat.model ? modelWords(chat, modelLabel(chat.model, chat.model_name, true)) : ""],
         [t("br.card.context"), ctx],
         [t("br.card.stages"), found ? found.steps.map((step) => step.label + " " + step.text).join(", ") : ""],
         [t("br.card.checks"), row.checks && row.checks.n ? t("board.checks.tip", {n: row.checks.n, passes: row.checks.passes, total: row.checks.total, fails: row.checks.fails}) : ""],
@@ -744,14 +744,6 @@ function homeMark() {
   // The board in numbers as a window (U6): Today / 7 days / This month / Open tasks. The first three come from the server (`/api/numbers`, asked when the window opens or the period changes: the records and events of the
   // tasks touched in the period, closed ones too); "Open tasks" is the card's own five numbers, drawn from the rows the board holds. The account's month is the avatar menu's own (ACCT).
   const NUM_PERIODS = ["today", "week", "month", "open"];
-  // 1.9.2 (U6): a model id as a person reads it: `sonnet-5.5` and `claude-sonnet-5-5` are "Sonnet 5.5", `gpt-5.1-codex` is "GPT 5.1 Codex". The id stays in the hover.
-  const MODEL_CAPS = {gpt: "GPT", o1: "o1", o3: "o3", o4: "o4"};
-  function modelRead(id) {
-    const raw = String(id || "").trim();
-    if (!raw) return "";
-    const words = raw.replace(/^.*\//, "").replace(/-\d{8}$/, "").replace(/^claude[-_ ]/i, "").replace(/(\d)[-_](\d)/g, "$1.$2").split(/[-_\s]+/).filter(Boolean);
-    return words.map((word) => MODEL_CAPS[word.toLowerCase()] || (/^[a-z]/.test(word) ? word[0].toUpperCase() + word.slice(1) : word)).join(" ") || raw;
-  }
   function numbersWindow(start) {
     if (typeof SERVE === "undefined") return;
     let period = NUM_PERIODS.includes(start) ? start : "today", token = 0;
@@ -787,7 +779,7 @@ function homeMark() {
         const name = item.super ? h("span", {class: "nw-tn", title: t("br.num.top.super")}, "(" + t("br.num.top.super") + ")")
           : h("a", {class: "nw-tn", href: "/task/" + encodeURIComponent(item.task), title: item.name}, item.name);
         if (!item.super) name.addEventListener("click", (event) => { if (event.ctrlKey || event.metaKey || event.shiftKey) return; event.preventDefault(); box.close(); if (typeof TASKWIN !== "undefined" && TASKWIN.open) TASKWIN.open(item.task); else location.assign("/task/" + encodeURIComponent(item.task)); });
-        return h("div", {class: "nw-row"}, name, h("span", {class: "nw-tm", title: item.model || null}, modelRead(item.model)), h("b", null, amount(item.credits)));
+        return h("div", {class: "nw-row"}, name, h("span", {class: "nw-tm", title: item.model || null}, modelLabel(item.model, "", true)), h("b", null, amount(item.credits)));
       });
       const none = t("br.num.top.none." + period);
       body.replaceChildren(

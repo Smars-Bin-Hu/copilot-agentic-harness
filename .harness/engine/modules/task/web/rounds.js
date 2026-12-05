@@ -43,7 +43,7 @@ const ROUNDS = (function () {
   // calls and results in order (the stream's, drawn as the Live feed draws them), else the last thing it said, as Copilot's record kept it.
   function subCard(sub, key) {
     const inner = h("div", {class: "rd-subin"});
-    const model = sub.model ? (Status.shortModel ? Status.shortModel(sub.model) : sub.model) + (sub.effort ? " \u00b7 " + sub.effort : "") : "";
+    const model = sub.model ? modelLabel(sub.model, "", true) + (sub.effort ? " \u00b7 " + sub.effort : "") : "";
     const head = h("span", {class: "rd-subtx"}, model ? h("span", {class: "rd-mod"}, model) : null, sub.name ? h("span", {class: "rd-subname"}, sub.name) : null, sub.head || t("desk.rounds.empty"));
     const stat = h("span", {class: "sub rd-stats"}, ...stats({n: key, seconds: sub.seconds, aiu: sub.aiu, tools: sub.calls, at: sub.at}, false));
     const node = h("details", {class: "rd-sub", "data-call": sub.call || ""}, h("summary", null, FACES.agentFace("sm"), head, stat), inner);

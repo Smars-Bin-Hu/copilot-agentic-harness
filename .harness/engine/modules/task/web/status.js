@@ -104,13 +104,6 @@ const Status = (function () {
   document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
 
   // --- model, context, run time, TODO ---------------------------------------------------------------------------------
-  // `claude-sonnet-5-5` -> `sonnet 5.5`; a date at the end and a provider in front are dropped. The whole name is in the tip.
-  function shortModel(id) {
-    const raw = String(id || "").trim();
-    const name = raw.replace(/^.*\//, "").replace(/-\d{8}$/, "").replace(/^claude-/i, "").replace(/(\d)-(\d)/g, "$1.$2").replace(/[-_]+/g, " ").trim().toLowerCase();
-    return name || raw;
-  }
-
   // A mark with a tip. `focusable`: the keyboard can reach it (the lobby card; in a list of 100 rows only the ribbon is a tab stop, the others have a label for a screen reader).
   function marked(node, key, build, label, focusable) {
     node._tip = build;
@@ -123,7 +116,7 @@ const Status = (function () {
   function modelMark(chat, key, focusable) {
     if (!chat || !chat.model) return null;
     const full = modelTip(chat, t("board.status.model", {model: chat.model}));
-    return marked(h("span", {class: "st-chip"}, modelWords(chat, chat.model_name || shortModel(chat.model))), key, () => full, full, focusable);
+    return marked(h("span", {class: "st-chip"}, modelWords(chat, modelLabel(chat.model, chat.model_name, true))), key, () => full, full, focusable);
   }
 
   // What the person opened for the task (`task allow`, 1.7.6; since 1.7.38 the connections, and the linked items): "orders-dev open"; the tip lists them.
@@ -420,5 +413,5 @@ const Status = (function () {
     return box;
   }
 
-  return {row: build, links: linkMark, stages, ribbon, stageList, stageCard, checks, card, refresh, dot, place, phase, shortModel, tick, clock: ensureTimer, every};
+  return {row: build, links: linkMark, stages, ribbon, stageList, stageCard, checks, card, refresh, dot, place, phase, tick, clock: ensureTimer, every};
 })();

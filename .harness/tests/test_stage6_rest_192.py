@@ -219,18 +219,11 @@ class RowMarksTests(unittest.TestCase):
                 self.assertTrue("restMark" in line or "function restMark" in line or "if (row.status" in line or "const at = row.dormant_since" in line, line)
 
 
-# --- U6: the model as people read it ---------------------------------------------------------------------------------------------------
+# --- U6: the model as people read it (1.9.5, U-f: one writer, `modelLabel`; its words are tested in test_modelwords) ----------------------------------------
 
-@unittest.skipUnless(NODE, "node is not installed")
 class ModelWordsTests(unittest.TestCase):
-    def test_ids_are_written_as_people_read_them(self) -> None:
-        board = source("board.js")
-        piece = board[board.index("  const MODEL_CAPS"):board.index("  function numbersWindow(start)")]
-        script = piece + "\nconsole.log(JSON.stringify(%s.map(modelRead)));" % json.dumps(["sonnet-5.5", "claude-sonnet-5-5", "claude-haiku-4-5", "gpt-5.1-codex", "claude-opus-4-1-20250805", "anthropic/claude-sonnet-5.5", "auto", "", None, "fusion"])
-        self.assertEqual(json.loads(node(script)), ["Sonnet 5.5", "Sonnet 5.5", "Haiku 4.5", "GPT 5.1 Codex", "Opus 4.1", "Sonnet 5.5", "Auto", "", "", "Fusion"])
-
     def test_the_window_uses_it_and_keeps_the_id_in_the_hover(self) -> None:
-        self.assertIn('h("span", {class: "nw-tm", title: item.model || null}, modelRead(item.model))', source("board.js"))
+        self.assertIn('h("span", {class: "nw-tm", title: item.model || null}, modelLabel(item.model, "", true))', source("board.js"))
 
 
 # --- Super's earlier days (R1, R4) -----------------------------------------------------------------------------------------------------

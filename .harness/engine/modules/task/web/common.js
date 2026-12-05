@@ -24,6 +24,19 @@ function modelWords(chat, name) {
 function modelTip(chat, tip) {
   return fusionChat(chat) ? t("board.model.fusion.tip", {model: chat.model_name || chat.model}) : tip;
 }
+// 1.9.5 (U-f): the one writer of a model's name, for the board, the task page, the subagents, the rounds and the report. The host's own name when it gives one; else the id as words
+// ("claude-sonnet-5-5" -> "Claude Sonnet 5.5", "gpt-6-luna" -> "GPT 6 Luna"; GPT and GLM stay in capitals, o1, o3 stay as the vendor writes them; a provider in front and a date at the end are dropped).
+// `short`: without the word Claude. The Python twin is `modelwords.words`; a test keeps the two the same.
+function modelLabel(id, name, short) {
+  const raw = String(id || "").trim().replace(/^.*\//, "");
+  let words = String(name || "").trim();
+  if (!words) {
+    const kept = raw.replace(/-\d{8}$/, "").replace(/^claude[-_ ]?/i, "").replace(/(\d)[-_](\d)/g, "$1.$2").split(/[-_\s]+/).filter(Boolean);
+    words = kept.map((word) => (/^(gpt|glm)$/i.test(word) ? word.toUpperCase() : /^[a-z]/.test(word) && !/^o\d/.test(word) ? word[0].toUpperCase() + word.slice(1) : word)).join(" ") || raw;
+    if (words && kept.length && /^claude/i.test(raw)) words = "Claude " + words;
+  }
+  return short ? words.replace(/^claude\s+/i, "") : words;
+}
 const plainWords = (text) => String(text).replace(/`/g, "");  // words of the engine, written for a terminal
 
 // h("td", {class: "num", title: "x"}, child, "text", [more])

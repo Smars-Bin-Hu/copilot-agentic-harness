@@ -57,5 +57,35 @@ class NameWhyTests(unittest.TestCase):
         self.assertIn(".fm-used.err{color:var(--bad)}", source("forms.css"))
 
 
+class FooterTimeTests(unittest.TestCase):
+    def test_the_footer_has_the_full_time_in_its_hover(self) -> None:
+        desk = source("desk.js")
+        self.assertIn("FACES.stampFull(Date.parse(stamp || desk.as_of))", desk)
+        self.assertIn('h("footer", {title: footTip(checkedAt) || null}, footText(checkedAt), copyright())', desk)
+        self.assertIn("foot.title = footTip(checkedAt)", desk)
+
+    @unittest.skipUnless(NODE, "node is not installed")
+    def test_the_words_say_the_day_when_it_is_not_today(self) -> None:
+        live = source("live.js")
+        piece = live[live.index("  const two"):live.index("  // The full stamp for a hover")]
+        script = ("const TEXT = {\"ui.stamp.yesterday\": \"Yesterday\"}; const t = (key) => TEXT[key] || key; const document = {documentElement: {lang: \"en\"}};\n" + piece
+                  + "\nconst now = new Date(2026, 11, 5, 15, 0, 0).getTime(), at = (d, h) => new Date(2026, 11, d, h, 5, 8).getTime();"
+                  + "\nconsole.log(JSON.stringify([stampWords(at(5, 10), now, true), stampWords(at(4, 21), now, true), stampWords(at(1, 9), now, true), stampWords(new Date(2025, 10, 24, 9, 10, 0).getTime(), now, true)]));")
+        got = json.loads(node(script))
+        self.assertEqual(got[0], "10:05:08")
+        self.assertEqual(got[1], "Yesterday 21:05:08")
+        self.assertEqual(got[2], "Tuesday 09:05:08")
+        self.assertEqual(got[3], "24 Nov 2025 09:10:00")
+
+    def test_a_lost_guard_older_than_today_names_its_day(self) -> None:
+        import datetime
+
+        from modules.task import vslink
+        now = datetime.datetime.now().astimezone()
+        old = (now - datetime.timedelta(days=2)).astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.assertRegex(vslink._clock_of(old), r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$")
+        self.assertRegex(vslink._clock_of(now.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")), r"^\d\d:\d\d:\d\d$")
+
+
 if __name__ == "__main__":
     unittest.main()

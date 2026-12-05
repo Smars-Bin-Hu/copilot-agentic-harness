@@ -190,9 +190,10 @@ GONE_WHY = {"end": "guard.gone.end", "error": "guard.gone.error", "timeout": "gu
 
 
 def _clock_of(stamp: Any) -> str:
-    """The local clock time (HH:MM:SS) of an ISO time, or "-"."""
+    """The local clock time (HH:MM:SS) of an ISO time, with the day (YYYY-MM-DD) when it is not today (1.9.5, U-j), or "-"."""
     try:
-        return datetime.datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).astimezone().strftime("%H:%M:%S")
+        at = datetime.datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).astimezone()
+        return at.strftime("%H:%M:%S") if at.date() == datetime.datetime.now().astimezone().date() else at.strftime("%Y-%m-%d %H:%M:%S")
     except (TypeError, ValueError):
         return "-"
 

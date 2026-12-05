@@ -52,6 +52,7 @@
   const hubWait = (tab) => (loader && !desk.past && PARTS.hinted(tab) && !loader.ready(PARTS.strip(tab)) ? Boolean((full.hints || {})[tab]) : undefined);
   // 1.9.2 (U9; R4, R10): the footer says what it is: "Last refreshed at 12:41:25 by Harness Board" (the day when it is not today). A saved copy keeps the full stamp: it is a record.
   const footText = (stamp) => t(saved ? "desk.snapshot.footer" : checking ? "desk.footer.checking" : "desk.footer", {as_of: saved ? when(stamp || desk.as_of, 0, 19) : FACES.stampWords(Date.parse(stamp || desk.as_of), undefined, true) || when(stamp || desk.as_of, 0, 19)});
+  const footTip = (stamp) => (saved || typeof FACES === "undefined" ? "" : FACES.stampFull(Date.parse(stamp || desk.as_of)));  // 1.9.5 (U-j): the full time (day, seconds, how long ago) in the hover
   const loadingBody = () => {  // not here yet; or its ask failed: said, with the reason, not a spinner for ever
     const failed = !routeWait && loader.failed(current, false);
     return failed ? h("p", {class: "hint bad tk-part-failed", role: "alert"}, t("desk.part.failed", {why: failed.why})) : h("p", {class: "tk-loading", role: "status"}, spinner(), t("desk.loading"));
@@ -65,7 +66,7 @@
   }
   function setFoot() {
     const foot = ui.foot && ui.foot.querySelector("footer");
-    if (foot && foot.firstChild) foot.firstChild.textContent = footText(checkedAt);
+    if (foot && foot.firstChild) { foot.firstChild.textContent = footText(checkedAt); foot.title = footTip(checkedAt); }
   }
   // A part came and was merged: draw the header, the strip and the open tab again; the body only when the tab reads the part. Not while a dialog is open or the person types, unless a pull asked for it (as the poll
   // always did): then the drawing waits for the next round of the timer (flushLate).
@@ -3332,7 +3333,7 @@
     }
     fill(ui.foot, [typeof SERVE === "undefined" && !saved ? h("p", {class: "sub"}, t("board.copy.hint")) : saved ? null : SERVE.banner(true),  // quiet: the mark beside the VS Code pill says it is paired
 
-      h("footer", null, footText(checkedAt), copyright())]);  // a null would be drawn as the word "null"
+      h("footer", {title: footTip(checkedAt) || null}, footText(checkedAt), copyright())]);  // a null would be drawn as the word "null"
     if (focusKey) { const again = ui.tabs.querySelector('[data-key="' + focusKey + '"]'); if (again) again.focus({preventScroll: true}); }
     if (typing) {
       const again = [...app.querySelectorAll("[data-keep]")].find((node) => node.dataset.keep === typing.key);

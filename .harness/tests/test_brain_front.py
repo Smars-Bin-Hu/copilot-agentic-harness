@@ -257,12 +257,14 @@ class SetupStepTest(unittest.TestCase):
 
 
 class MenuTest(unittest.TestCase):
-    def test_steer_and_answer_are_one_tell_the_agent(self) -> None:
-        menu = BOARD.split("  function rowMenu(row, got, button, byKey) {")[1].split("\n  }\n")[0]
-        self.assertIn('["steer", "answer"].includes(item.action)', menu)
-        self.assertIn('t("br.tell")', menu)
-        self.assertEqual(TEXTS["en"]["br.tell"], "Tell the agent…")
-        self.assertTrue(TEXTS["zh"]["br.tell"])
+    def test_the_row_menu_holds_pause_rename_and_close_only(self) -> None:
+        menu = BOARD.split("  function rowMenu(row, got, button, byKey) {")[1].split("\n  }\n")[0]  # 1.9.5: Tell the agent left the menu (Say something on the task page); Open is a click on the row
+        self.assertNotIn("br.tell", menu)
+        self.assertNotIn("br.open", menu)
+        self.assertIn('["pause", "resume"].includes(item.action)', menu)
+        self.assertIn('t("desk.menu.rename")', menu)
+        self.assertIn("got.danger", menu)
+        self.assertNotIn("br.tell", TEXTS["en"])
 
 
 ROUTE_FAKE = r"""

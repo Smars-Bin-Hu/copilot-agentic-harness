@@ -1927,7 +1927,17 @@ class Board:
         data = tasks.read(self.root, task) or {}
         model = chatsend.model_of(data) or {}
         return {"n": taskreview.state_of(data)["n"], "after_n": taskreview.after_n(data), "max_n": taskreview.settings(self.root)["max_n"], "model": model.get("id", ""), "thinking": (model.get("config") or {}).get("thinkingLevel") or (model.get("config") or {}).get("tier", ""), "context": (model.get("config") or {}).get("contextSize", 0), "options": self.link.chat_options(task),
-                "models": self.link.model_list(), "ready": bool(self.link.status()["ready"])}
+                "models": self.link.model_list(), "ready": bool(self.link.status()["ready"]), "sub": self.sub_chip(data)}
+
+    @staticmethod
+    def sub_chip(data: Dict[str, Any]) -> Dict[str, Any]:
+        """1.9.5: what the Subagents chip of the task head needs beyond the checks: how many workers at once, the Credits limit and what was spent (`subagents.status_of` without reading a file). A helper: nothing known gives 1 worker and no limit."""
+        try:
+            found = subagents_state.status_of(data, read=False)
+            state = subagents_state.state_of(data)
+            return {"workers": int(found.get("workers") or 1), "credits": state.get("credits"), "spent": found.get("spent")}
+        except Exception:  # noqa: BLE001 - the chip then says nothing of workers or the limit
+            return {"workers": 1, "credits": None, "spent": None}
 
     def keep_override(self, key: str, value: Any) -> None:
         """One key of `user.override.json`, the person's own file, next to what is already there (nothing else in it changes). `value` None removes the key."""

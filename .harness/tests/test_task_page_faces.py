@@ -206,14 +206,15 @@ class RanTests(unittest.TestCase):
 class PageTests(unittest.TestCase):
     def test_the_head_has_the_three_marks_right_of_the_state_word(self) -> None:
         desk = source("desk.js")
-        self.assertIn("ui.state.node, ui.conn.node, ui.model.node, ui.ctx.node, h(\"span\", {class: \"tk-tools\"}", desk)
-        for name in ("function paintModel(", "function paintCtx(", "function paintConn(", "function ctxPanel(", "function ctxHover(", "function modelHover(", "function togglePop("):
+        self.assertIn("ui.state.node, ui.model.node, ui.ctx.node, h(\"span\", {class: \"tk-tools\"}", desk)  # 1.9.5: the open-connections mark is a chip of the second layer
+        for name in ("function paintModel(", "function paintCtx(", "function paintChips(", "function paintWarn(", "const ctxPanel = ", "function ctxHover(", "function modelHover(", "function togglePop("):
             self.assertIn(name, desk)
         self.assertNotIn("function ctxMark(", desk)  # the context is not on the head only when it fills any more
         self.assertNotIn("function brainMark(", desk)
         # the colours: grey under 50 %, amber from 50 %, red over 70 %
-        self.assertIn('const ctxClass = (percentNow) => (percentNow > 70 ? "hot" : percentNow >= 50 ? "warm" : "");', desk)
-        self.assertIn('class: "st-ring" + (percentNow > 70 ? " bad" : percentNow >= 50 ? " warn" : "")', desk)
+        common = source("common.js")  # 1.9.5: the ring and its colours are one drawing (common.js), the head's and every list row's
+        self.assertIn('const ctxClass = (percentNow) => (percentNow > 70 ? "hot" : percentNow >= 50 ? "warm" : "");', common)
+        self.assertIn('class: "st-ring" + (percentNow > 70 ? " bad" : percentNow >= 50 ? " warn" : "")', common)
 
     def test_the_model_is_a_name_people_read_never_a_raw_id(self) -> None:
         desk = source("desk.js")
@@ -223,25 +224,29 @@ class PageTests(unittest.TestCase):
 
     def test_the_panel_of_the_ring_has_the_two_actions_and_follows_the_optimization(self) -> None:
         desk = source("desk.js")
-        body = desk[desk.index("function ctxPanel() {"):desk.index("// One panel at a time")]
-        self.assertIn("compactButton(on ? \"\" : \"hot live\")", body)  # primary when Harness cost optimization is off
-        self.assertIn("newChatButton(chat, on ? \"\" : \"hot live\")", body)
+        self.assertIn("const ctxPanel = () => ctxPanelOf({task: desk.name, chat: view.chat, on: optimizing(), can: canCompact(view.chat)});", desk)  # 1.9.5: the panel is common.js's, the list rows' ring opens the same
+        common = source("common.js")
+        body = common[common.index("function ctxPanelOf(opts) {"):common.index("// A state is one dot and one word")]
+        self.assertIn("compactButtonFor(opts.task, chat, on ? \"\" : \"hot live\")", body)  # primary when Harness cost optimization is off
+        self.assertIn("newChatButtonFor(opts.task, chat, on ? \"\" : \"hot live\")", body)
         self.assertIn('t("desk.ctx.auto")', body)  # the one line when it is on
-        self.assertIn("tuneCompact(first, chat);", body)  # greyed while the chat runs
-        self.assertIn("aria-disabled", desk[desk.index("function newChatButton"):desk.index("const canCompact")])  # a disabled button shows no hover
-        self.assertIn("items.push(compact, newChatButton(chat));", desk)  # also in the menu of the three dots
+        self.assertIn("aria-disabled", common[common.index("function newChatButtonFor"):common.index("function ctxPanelOf")])  # a disabled button shows no hover; greyed while the chat runs
+        self.assertNotIn("items.push(compact, newChatButton(chat));", desk)  # 1.9.5: no longer in the menu of the three dots (Pause, Rename, Close only)
 
-    def test_the_open_connections_mark_opens_this_task(self) -> None:
-        desk = source("desk.js")
-        self.assertIn('ui.conn.node.addEventListener("click", () => openTaskSettings());', desk)
-        self.assertIn('slot("span", "tk-mark tk-conn")', desk)
-        self.assertIn(".tk-conn{border-color:var(--hot-line);background:var(--hot-bg);color:var(--hot)", source("desk.css"))
+    def test_the_settings_chips_open_this_task_and_on_is_green(self) -> None:
+        desk = source("desk.js")  # 1.9.5: the orange open-connections mark and the sliders button became the chips of the head's second layer
+        self.assertIn('ui.chips = slot("div", "tk-chips");', desk)
+        self.assertIn('const click = () => openTaskSettings();', desk)
+        self.assertIn("const click = () => openSubagents();", desk)
+        self.assertIn('{action: "task link", task: desk.name, env: item.ref, runner: "off", step: "act"}', desk)  # the cross of a ticket chip: the route of This task's unlink
+        self.assertNotIn("tk-conn", source("desk.css"))
+        self.assertIn(".tk-sc.on{border-color:var(--good-line);background:var(--good-bg);color:var(--good)}", source("desk.css"))
 
     def test_a_working_task_keeps_its_heading_only(self) -> None:
         desk = source("desk.js")
-        self.assertIn("const bare = Boolean(idle.tip);", desk)
-        self.assertIn('h("h2", {title: idle.tip || null}, idle.title), bare ? null : h("p", {class: "hint"}, idle.hint)', desk)
-        self.assertIn("waitNotes(bare)", desk)
+        self.assertIn("if (idle.none) return h(\"div\", null, waitNotes(true));", desk)  # 1.9.5: a task with nothing waiting says nothing: no "Nothing waits for you" heading
+        self.assertIn("return {none: true};", desk)
+        self.assertNotIn("desk.actions.none", desk)
 
     def test_back_on_a_first_page_goes_to_the_list(self) -> None:
         desk = source("desk.js")

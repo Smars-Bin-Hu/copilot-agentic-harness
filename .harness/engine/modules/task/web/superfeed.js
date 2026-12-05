@@ -199,8 +199,6 @@ const SUPERFEED = (function () {
       mark = "…"; cls = "wait";
       out = h("span", {class: "sf-out"}, t("super.feed.did.progress"));
     } else return null;
-    const open = status === "unknown" && str(one.task) ? h("button", {type: "button", class: "sf-open"}, t("super.feed.did.open")) : null;
-    if (open) open.addEventListener("click", () => { if (ctx && typeof ctx.front === "function") ctx.front(str(one.task)); });
     const whatNode = str(one.task) ? h("a", {class: "sf-what sf-link", href: "#", title: t("super.feed.did.opentask", {task: str(one.task)})}, what) : h("span", {class: "sf-what"}, what);
     if (str(one.task)) whatNode.addEventListener("click", (event) => { event.preventDefault(); if (ctx && typeof ctx.front === "function") ctx.front(str(one.task)); });  // the task of each row opens (GOAL item 1: "with the task's link")
     const tail = [];
@@ -214,7 +212,7 @@ const SUPERFEED = (function () {
       } else tail.push(undoButton(cid, "undo", t("super.feed.undo"), t("super.feed.undo.tip", {via}), false));
     } else if (status === "done" && did.undo && can === "none") tail.push(h("span", {class: "sf-cant", title: t(cantWhy(act, str(undo.why)))}, t("super.feed.cant")));
     else if (status === "undone" && cid && can === "redo") tail.push(undoButton(cid, "redo", t("super.feed.redo"), t("super.feed.redo.tip"), false));
-    const line = h("div", {class: "sf-row " + cls, title}, h("span", {class: "sf-mk", "aria-hidden": "true"}, mark), whatNode, out, open, ...tail);
+    const line = h("div", {class: "sf-row " + cls, title}, h("span", {class: "sf-mk", "aria-hidden": "true"}, mark), whatNode, out, ...tail);  // 1.9.5: the "Open" button that only did what the task's link in this row does is gone
     const sorry = cid ? failedUndo.get(cid) : null;
     const extra = [bar, sorry ? h("div", {class: "sf-err", role: "status"}, t("super.feed.undo.failed", {why: sorry.why})) : null].filter(Boolean);
     const text = (one.kind === "send" || one.kind === "reopen" || one.action === "steer") && status === "done" ? str(one.text).trim() : "";

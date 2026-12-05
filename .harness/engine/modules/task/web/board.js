@@ -142,8 +142,9 @@ function homeMark() {
   let openMenu = null, menuButton = null, later = null;
   const closeMenu = (flush) => {
     if (openMenu) { openMenu.remove(); openMenu = null; if (menuButton) menuButton.setAttribute("aria-expanded", "false"); menuButton = null; }
-    if (flush !== false && later) { const data = later; later = null; apply(data); }
+    if (flush !== false && later && !ringPop && !renaming) { const data = later; later = null; apply(data); }
   };
+  const flushLater = () => { if (later && !openMenu && !ringPop && !renaming) { const data = later; later = null; apply(data); } };
   document.addEventListener("click", (event) => { if (openMenu && !openMenu.contains(event.target) && !(menuButton && menuButton.contains(event.target))) closeMenu(); });
   document.addEventListener("keydown", (event) => {
     if (!openMenu) return;
@@ -193,12 +194,20 @@ function homeMark() {
   // One main button (RULES 2): what the task waits for (Confirm, Approve plan, Answer, Accept...), else Go on (no chat), Resume (paused), Reopen (closed). The rest is in ⋯, in the
   // order of RULES 14: the common ones, the rare ones, a rule, the dangerous ones in red (Close, Archive).
   const DANGER = ["close", "archive"];
+  // 1.9.5: the main button of a row that waits (Answer, Approve, Accept, Confirm requirement...) opens the task page at the end of Live, at the card that needs the person. It decides nothing itself: a click on the row does the
+  // same, the button only says what the person will find there.
+  function needButton(row, item) {
+    const label = t("board.action." + item.action.replace(" ", "-"));
+    const node = h("button", {type: "button", class: "act hot live br-main", "data-label": label, title: [waitText(row), waitTip(row)].filter(Boolean).join("\n")}, label);
+    node.addEventListener("click", (event) => { event.stopPropagation(); openTask(row, "end"); });
+    return node;
+  }
   function parts(row) {
     const items = row.actions || [];
     const hot = items.find((item) => isHot(row, item) && !TALK.includes(item.action));
     let main = null, used = new Set();
     const goOn = items.some((item) => ["send", "answer"].includes(item.action)) && chatNew(row);
-    if (hot) { main = actionButton(row, hot, "br-main"); used.add(hot); }
+    if (hot) { main = DATA.serve ? needButton(row, hot) : actionButton(row, hot, "br-main"); used.add(hot); }  // 1.9.5: on a served board the button opens the task page at the card that needs the person (the card has the decision)
     else if (goOn) main = goOnButton(row.name, "br-main");
     else if (row.status === "closed" && !handedOff(row) && row.reopen && typeof SERVE !== "undefined" && typeof REOPEN !== "undefined" && DATA.serve && SERVE.runs("reopen")) main = REOPEN.rowButton(row);
     else {
@@ -216,7 +225,6 @@ function homeMark() {
         });
       }
       else if (row.waiting_why === "asking") { main = h("button", {type: "button", class: "act hot br-main is-off", "aria-disabled": "true", title: [waitTip(row), t("desk.wait.asking")].filter(Boolean).filter((line, at, all) => all.indexOf(line) === at).join("\n")}, t("board.action.answer")); }
-      else if (DATA.serve && row.status !== "new") { main = h("button", {type: "button", class: "act hot live br-main", title: [waitText(row), waitTip(row)].filter(Boolean).join("\n")}, t("br.open")); main.addEventListener("click", () => openTask(row)); }
     }
     if (main && hot && !main.getAttribute("title") && !main.disabled) main.title = [waitText(row), waitTip(row)].filter(Boolean).join("\n");  // what the button answers, on hover and on a long press
     const own = typeof INTENT !== "undefined" && INTENT.decided ? INTENT.decided(row.name) : null;  // 1.9.2 (N5): a decision of this task is held: the row's one place for it is the stamp, whichever button (or ⋯ item) it was pressed on
@@ -227,28 +235,27 @@ function homeMark() {
     const danger = rest.filter((item) => DANGER.includes(item.action));
     return {main, common, controls, danger, goOn: hot && goOn};
   }
+  // 1.9.5: the ⋯ menu holds Pause (Resume), Rename, and Close under a line, in red (Archive stays on a closed row). Open is a click on the row; Tell the agent is Say something on the task page; Copy name is the icon
+  // after the name; Compact and New chat are in the panel of the ring; Copy chat title is on the task page.
   function rowMenu(row, got, button, byKey) {
     const nodes = [];
-    if (DATA.serve && row.status !== "new") nodes.push(menuItem(t("br.open"), () => openTask(row)));
-    // Steer and Answer (the person's own words) open the same window (serve.js `speak`): one item, "Tell the agent…" (forms.md §2.3), first of the common ones
-    const talk = got.common.filter((item) => ["steer", "answer"].includes(item.action));
-    if (talk.length) {
-      const node = actionButton(row, talk.find((item) => item.action === "steer") || talk[0], "item");
-      node.textContent = t("br.tell"); node.dataset.label = t("br.tell");
-      nodes.push(node);
-    }
-    nodes.push(...got.common.filter((item) => !talk.includes(item)).map((item) => actionButton(row, item, "item")));
-    if (got.goOn) nodes.push(goOnButton(row.name, "item"));
-    nodes.push(...got.controls.map((item) => actionButton(row, item, "item")));
-    nodes.push(menuItem(t("br.copyname"), (event) => { event.stopPropagation(); copyText(row.name, event.currentTarget); }, {cls: "br-copy"}));
-    if (got.danger.length) nodes.push(rule(), ...got.danger.map((item) => { const node = actionButton(row, item, "item danger"); return node; }));
+    const icon_ = (node, name) => { if (node.matches && node.matches("button")) node.prepend(uiIcon(name, 14)); return node; };
+    nodes.push(...got.controls.filter((item) => ["pause", "resume"].includes(item.action)).map((item) => icon_(actionButton(row, item, "item"), item.action === "resume" ? "play" : "pause")));
+    if (DATA.serve && row.status !== "new") nodes.push(icon_(menuItem(t("desk.menu.rename"), () => setTimeout(() => renameRow(row), 0)), "pencil"));
+    if (got.danger.length) nodes.push(rule(), ...got.danger.map((item) => {
+      const node = icon_(actionButton(row, item, "item danger"), item.action === "close" ? "ban" : "x");
+      if (item.action === "close" && row.todo_left && !node.querySelector(".br-mi-n")) node.append(h("span", {class: "br-mi-n", title: t("desk.close.todo", {left: row.todo_left, total: (row.todo && row.todo.total) || row.todo_left})}, uiIcon("warn", 11), t("br.menu.todo", {n: row.todo_left})));  // amber: the steps left in TODO
+      return node;
+    }));
     for (const node of nodes) if (node.classList && node.classList.contains("act")) node.setAttribute("role", "menuitem");
+    if (!nodes.some((node) => node.classList && node.classList.contains("act"))) return;
     showMenu(button, nodes, byKey);
   }
-  function openTask(row) {
-    if (inWindow(row)) { win.open(row.name); return; }
+  // `at` "end": the task page opens at the end of Live, at the card that needs the person (the page reads the hash `live/end`)
+  function openTask(row, at) {
+    if (inWindow(row)) { win.open(row.name, at === "end" ? "live/end" : undefined); return; }
     const href = hrefOf(row);
-    if (href) location.assign(href);
+    if (href) location.assign(at === "end" && DATA.serve && row.status !== "new" ? href + "#live/end" : href);
   }
   const hrefOf = (row) => (DATA.serve && row.status !== "new" ? "/task/" + encodeURIComponent(row.name) : row.report ? row.report.split("/").map(encodeURIComponent).join("/") : "");
 
@@ -260,7 +267,8 @@ function homeMark() {
   function taskCard(row) {
     const found = Status.stages(row, live), brief = figures(row), word = wordOf(row);
     const chat = row.chat || {};
-    const ctx = chat.context && typeof chat.context.percent === "number" ? t("board.status.context", {percent: Math.round(chat.context.percent * 10) / 10, used: amount(chat.context.used), window: amount(chat.context.window)}) : "";
+    const meter = meterOf(chat);
+    const ctx = meter ? h("span", {class: "br-ringv " + ctxClass(meter.percent), title: t("board.status.context", {percent: Math.round(meter.percent * 10) / 10, used: amount(meter.used), window: amount(meter.window)})}, ctxRing(meter.percent, 16), h("b", null, Math.round(meter.percent) + "%"), h("span", {class: "mute"}, t("desk.ctx.of", {used: bigK(meter.used), window: bigK(meter.window)}))) : "";  // 1.9.5: the ring, not a text line
     return h("div", null,
       h("div", null, h("b", {"data-copy": row.name}, shownName(row))),
       row.title ? mute(row.name) : null,
@@ -377,14 +385,14 @@ function homeMark() {
     const bell = (row.warn && row.warn.length) || late ? tipped(h("span", {class: "badge hot", tabindex: "0", role: "img", "aria-label": t("board.warn.label")}, uiIcon("bell", 12)), () => warnCard(row)) : null;
     const tick = view.select && row.status === "closed" && canArchive ? h("input", {type: "checkbox", class: "tick", "aria-label": row.name}) : null;
     if (tick) { tick.checked = selected.has(row.name); tick.addEventListener("change", () => { tick.checked ? selected.add(row.name) : selected.delete(row.name); drawSelection(); }); }
-    return h("div", {class: "nmw"}, tick, link, bell, openMark(row), restMark(row));
+    return h("div", {class: "nmw"}, tick, link, copyIcon(() => row.name, t("br.copyname"), "br-copyi"), bell, openMark(row), restMark(row));  // 1.9.5: the copy icon after the name (it was ⋯ > Copy task name)
   }
-  // 1.9.2 (U2): a small orange triangle after the name while a connection (or the task's items) is open to the agent: writes and runs there go through without asking. The hover lists them. No number: the task page head has it.
+  // 1.9.2 (U2), 1.9.5: a small green connection mark (the one colour of "on"; the triangle is for warnings only) after the name while a connection (or the task's items) is open to the agent: writes and runs there go through without asking. The hover lists them. No number: the task page head has it.
   function openMark(row) {
     const names = [...(row.open_conn || []), ...(row.open_links ? [t("desk.set.open.links")] : [])];
     if (row.status !== "open" || !names.length) return null;
     const tip = t("ts.env.strip", {names: names.join(", ")}) + "\n" + t("ts.env.risk.tip");
-    return h("span", {class: "mk-open", tabindex: "0", role: "img", title: tip, "aria-label": tip.split("\n")[0]}, uiIcon("warn", 14));
+    return h("span", {class: "mk-open", tabindex: "0", role: "img", title: tip, "aria-label": tip.split("\n")[0]}, uiIcon("db", 14));
   }
   // 1.9.2 (P3): a small moon after the name while the board rests from looking at the task (no turn, no hook call, nothing touched for 30 minutes). The state word and the wait count do not change: it is the board's own looking that rests.
   function restMark(row) {
@@ -393,6 +401,82 @@ function homeMark() {
     const tip = at ? t("br.rest.tip", {at}) : t("br.rest.tip.none");
     return h("span", {class: "mk-rest", tabindex: "0", role: "img", title: tip, "aria-label": tip}, uiIcon("moon", 13));
   }
+  // 1.9.5: the context ring of a row that has a chat (before ⋯): the same ring and the same panel as the task head's. A task still making its chat, and a closed one, have none; a paused one keeps it. The percent
+  // shows from 50 % (as in the head); at 560 px the ring stands alone and its hover says the figures. A click opens the panel with Compact and New chat; the list waits while it is open.
+  let ringPop = null;
+  function closeRing() {
+    if (!ringPop) return;
+    ringPop.node.remove();
+    ringPop.anchor.setAttribute("aria-expanded", "false");
+    ringPop = null;
+    flushLater();
+  }
+  function placeRing() {
+    if (!ringPop) return;
+    const at = ringPop.anchor.getBoundingClientRect(), width = ringPop.node.offsetWidth, height = ringPop.node.offsetHeight;
+    ringPop.node.style.left = Math.max(8, Math.min(window.innerWidth - width - 8, at.right - width)) + "px";
+    ringPop.node.style.top = Math.max(8, at.bottom + 8 + height <= window.innerHeight - 8 ? at.bottom + 8 : at.top - 8 - height) + "px";
+  }
+  document.addEventListener("click", (event) => { if (ringPop && !ringPop.node.contains(event.target) && !ringPop.anchor.contains(event.target) && !event.target.closest(".shade,.tk-dlg-scrim")) closeRing(); });
+  document.addEventListener("keydown", (event) => { if (event.key === "Escape" && ringPop) { const back = ringPop.anchor; closeRing(); HOVER.quietly(() => back.focus()); } });
+  document.addEventListener("scroll", () => { if (ringPop) placeRing(); }, {capture: true, passive: true});
+  window.addEventListener("resize", placeRing);
+  function ringCell(row) {
+    const chat = row.chat;
+    if (row.status !== "open" || !chat || !chat.bound) return null;
+    const meter = meterOf(chat), percent = meter ? meter.percent : -1;
+    const node = h("span", {class: "br-ring " + (meter ? ctxClass(percent) : "none"), tabindex: "0", role: "button", "aria-haspopup": "dialog", "aria-expanded": "false",
+      "aria-label": meter ? t("board.status.context", {percent: Math.round(meter.percent * 10) / 10, used: amount(meter.used), window: amount(meter.window)}) : t("desk.ctx.label") + ": " + t("desk.ctx.none")},
+      ctxRing(Math.max(0, percent)), meter && percent >= 50 ? h("b", {class: "br-rpct"}, Math.round(percent) + "%") : null);
+    tipped(node, () => h("div", null, cardHead(meter ? t("desk.ctx.big", {percent: Math.round(meter.percent)}) : t("desk.ctx.label")),
+      meter ? tableOf([[t("desk.ctx.used"), t("desk.ctx.of", {used: bigK(meter.used), window: bigK(meter.window)})], [t("br.card.model"), chat.model ? modelWords(chat, chat.model_name || Status.shortModel(chat.model)) : ""]]) : mute(t("desk.ctx.none")),
+      mute(t("desk.ctx.click"))));
+    const open = (event) => {
+      event.stopPropagation();
+      if (ringPop && ringPop.anchor === node) { closeRing(); return; }
+      closeRing(); closeMenu(false);
+      document.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}));  // the hover card of the ring goes (status.js closes its card on Esc) before the panel takes its place — the Esc above must not close the panel itself
+      const think = row.think, panel = h("div", {class: "tk-pop br-ringpop", role: "dialog", "aria-label": node.getAttribute("aria-label")}, ctxPanelOf({task: row.name, chat, on: Boolean(think && think.mode === "harness"), can: canCompactChat(chat)}));
+      document.body.append(panel);
+      ringPop = {node: panel, anchor: node};
+      node.setAttribute("aria-expanded", "true");
+      placeRing();
+    };
+    node.addEventListener("click", open);
+    node.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(event); } });
+    return node;
+  }
+  // 1.9.5: Rename (⋯): the name of the row turns into a box with the display name, here in the row. Enter saves, Esc cancels, empty takes the display name away: the rules and the route of the task page's edit
+  // (`/api/title`, one line, at most 80 characters). A refusal is said under the box and the typed text stays. The list is not drawn again meanwhile (`renaming`), the rows that came are drawn when it ends.
+  let renaming = null;
+  function renameRow(row) {
+    if (renaming) return;
+    const node = listBox.querySelector(".br-row[data-name=\"" + (window.CSS && CSS.escape ? CSS.escape(row.name) : row.name) + "\"]");
+    const holder = node && node.querySelector(".nmw"), main = node && node.querySelector(".main");
+    if (!holder || !main) return;
+    renaming = {name: row.name};
+    const input = h("input", {type: "text", class: "br-name-in", value: row.title || "", maxlength: 80, placeholder: t("waits.title.ph"), "aria-label": t("desk.waits.name.edit")});
+    const hint = h("div", {class: "br-name-hint sub"}, t("br.rename.hint"));
+    const said = h("div", {class: "bad br-name-err", role: "alert", hidden: ""});
+    let busy = false;
+    const end = () => { if (!renaming) return; renaming = null; holder.classList.remove("editing"); input.remove(); hint.remove(); said.remove(); flushLater(); };
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); end(); return; }
+      if (event.key !== "Enter" || busy || event.isComposing) return;
+      event.preventDefault();
+      busy = true; input.disabled = true; said.hidden = true;
+      const saving = ACTIONS.call("/api/title", {task: row.name, title: input.value.trim()}, {act: "title"});
+      INTENT.saving(input, saving, null);  // the typed name stays in the box on a refusal
+      saving.then(() => { end(); SERVE.done(); },
+        (error) => { busy = false; input.disabled = false; said.textContent = t("desk.waits.name.fail", {why: String((error && error.message) || error)}); said.hidden = false; input.focus(); });
+    });
+    input.addEventListener("blur", () => { if (!busy && said.hidden) end(); });
+    holder.classList.add("editing");
+    holder.append(input);
+    holder.after(said, hint);
+    input.focus(); input.select();
+  }
+
   function line(row) {
     const zone = zoneOf(row), hot = zone === "needs";
     const got = parts(row);
@@ -405,7 +489,7 @@ function homeMark() {
       h("span", {class: "st"}, stateCell(row, hot)),
       waitCell(row),
       h("span", {class: "slot"}, got.main),
-      more);
+      h("span", {class: "tl"}, ringCell(row), more));
   }
   // A row of the Just made group: the same line, a green edge, a small sliders mark when settings were changed in New task (the hover lists them), and an Open button when the row has no button of its own.
   function justLine(row) {
@@ -419,12 +503,7 @@ function homeMark() {
       const side = node.querySelector(".nmw");  // by the name: the detail line below it shows only on hover
       if (side) side.append(mark);
     }
-    const slot = node.querySelector(".slot");
-    if (slot && !slot.firstChild) {
-      const go = h("button", {type: "button", class: "act"}, t("br.just.open"));
-      go.addEventListener("click", (event) => { event.stopPropagation(); open(); openTask(row); });
-      slot.append(go);
-    }
+    node.addEventListener("click", (event) => { if (!event.target.closest("a,button,input")) open(); });  // 1.9.5: a click on the row opens it (it had an Open button that only did this)
     return node;
   }
   // The one short toast when a task made here has just come into the list: "Created <name>: it is under Just made", with Open. It stays eight seconds, at the bottom left, away from the buttons of the list.
@@ -460,7 +539,7 @@ function homeMark() {
       h("span", {class: "st"}, h("span", {class: "sdw " + (refused ? "failed" : "running"), title: makingTip(item)}, refused ? t("br.word.refused") : t("br.word.starting"))),
       h("span", {class: "wt"}),
       h("span", {class: "slot"}, slot),
-      x ? h("span", {class: "more"}, x) : h("span"));
+      h("span", {class: "tl"}, x));
   }
 
   // --- groups and the empty states ------------------------------------------------------------------------------------------
@@ -553,7 +632,7 @@ function homeMark() {
   }
   function follow() {
     const data = storeData();
-    if (openMenu || shifting) { later = data; return; }
+    if (openMenu || shifting || ringPop || renaming) { later = data; return; }
     later = null;
     apply(data);
   }

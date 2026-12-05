@@ -720,7 +720,7 @@ def desk(root: Path, name: str, served: Any = (), trace_tree: bool = True) -> Di
         "name": name, "task": task, "title": row.get("title") or "", "as_of": utc_now(),
         "kind": data.get("kind", ""), "tier": data.get("tier", ""), "status": row.get("status", ""), "state": row.get("state", ""), "round": data.get("round", 1), "branch": str((data.get("promote") or {}).get("branch") or data.get("branch") or ""),
         "promote_direct": bool((data.get("promote") or {}).get("direct")), "domains": list(data.get("domains") or []), "autorun": bool(row.get("autorun")), "autorun_run": bool(autorun.state_of(data).get("started_at")), "paused_since": row.get("paused_since") or "",
-        "waiting": row.get("waiting") or "", "waiting_why": row.get("waiting_why") or "", "waiting_tip": row.get("waiting_tip") or "", "waited_s": row.get("waited_s"), "waiting_from": row.get("waiting_from") or "",
+        "waiting": row.get("waiting") or "", "waiting_why": row.get("waiting_why") or "", "waiting_tip": row.get("waiting_tip") or "", "promoted_wait": row.get("promoted_wait") or "", "waited_s": row.get("waited_s"), "waiting_from": row.get("waiting_from") or "",
         "handoff": {key: str((data.get("handoff") or {}).get(key) or "") for key in ("what", "env", "detail")} if isinstance(data.get("handoff"), dict) else None,
         "created_at": data.get("created_at", ""), "updated_at": data.get("updated_at", ""),
         "reopen": taskreopen.plan_of(root, task) if row.get("status") == "closed" else None,  # 1.8.21: what Reopen would do (same round, a new round, or why not)

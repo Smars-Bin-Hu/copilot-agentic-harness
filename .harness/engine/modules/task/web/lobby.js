@@ -128,6 +128,46 @@ const Lobby = (function () {
     return group;
   }
 
+  // --- robots out of view do not move (1.9.7) ------------------------------------------------------------------------------------------
+  // Every robot is an SVG whose parts are animated by transform on the main thread (lobby.css): 50 of them cost most of a slow computer's page. One IntersectionObserver marks a robot
+  // that is out of the window with data-lb-off (lobby.css pauses its animations; a pause keeps the pose, so it goes on from where it stopped). The window is taller by 240 px above and
+  // below, so a robot moves again before it comes into sight. An attribute, not a class: update() writes the class of a robot again when its pose changes.
+  // A robot is watched once it is in the page: `robot` hands it over, and when the drawing code that made it has finished (a microtask) the ones in the page are observed. A drawing that is not
+  // in the page then is looked at once more 1.5 s later and forgotten if it still is not (the super view draws many that it throws away). A robot that left the page is let go (the observer
+  // says so when one goes out of view; also on each look). Where there is no IntersectionObserver nothing is changed: every robot moves.
+  const OFFSCREEN_MARGIN = "240px 0px";
+  const watched = new Set();  // the robots in the page that are observed
+  let watcher = null, fresh = new Set(), second = new Set(), looking = false, retry = 0;
+  function letGo() { for (const node of Array.from(watched)) if (!node.isConnected) { watcher.unobserve(node); watched.delete(node); } }
+  function adopt(node) { if (!watched.has(node)) { watched.add(node); watcher.observe(node); } }
+  function watchChange(entries) {
+    for (const entry of entries) {
+      const node = entry.target;
+      if (!node.isConnected) continue;
+      if (entry.isIntersecting) node.removeAttribute("data-lb-off"); else node.setAttribute("data-lb-off", "");
+    }
+    letGo();
+  }
+  function lookAtFresh() {
+    looking = false;
+    for (const node of fresh) { if (node.isConnected) adopt(node); else second.add(node); }
+    fresh = new Set();
+    letGo();
+    if (second.size && !retry) retry = setTimeout(lookAtSecond, 1500);
+  }
+  function lookAtSecond() {
+    retry = 0;
+    for (const node of second) if (node.isConnected) adopt(node);
+    second = new Set();
+  }
+  function watch(node) {
+    if (typeof IntersectionObserver === "undefined") return;
+    if (!watcher) watcher = new IntersectionObserver(watchChange, {rootMargin: OFFSCREEN_MARGIN});
+    fresh.add(node);
+    if (!looking) { looking = true; Promise.resolve().then(lookAtFresh); }
+  }
+  // --- end of: robots out of view -----------------------------------------------------------------------------------------------------
+
   function robot(pose, kind, delay) {
     const root = svg("svg", {viewBox: "0 0 100 130", class: "lb-bot lb-pose-" + pose, style: "--d:" + delay + "s", "aria-hidden": "true"});
     root.append(svg("g", {class: "lb-shadow"}, svg("ellipse", {cx: 50, cy: 123, rx: 22, ry: 4})));
@@ -150,6 +190,7 @@ const Lobby = (function () {
     body.append(svg("g", {class: "lb-spin"}, svg("circle", {cx: 80, cy: 14, r: 9})));  // 1.8.5: shown while the agent is starting (lobby.css)
     root.append(body);
     root._mark = mark;
+    watch(root);
     return root;
   }
 
@@ -533,5 +574,5 @@ const Lobby = (function () {
     return {node: scene, update, hide};
   }
 
-  return {create, robot};  // `robot`: the flat robot, for the pet of the super agent view (pet.js) and its avatars (super.js)
+  return {create, robot, watching: () => watched.size};  // `watching`: how many drawings are watched for being out of view (the lab and the tests read it); `robot`: the flat robot, for the pet of the super agent view (pet.js) and its avatars (super.js)
 })();

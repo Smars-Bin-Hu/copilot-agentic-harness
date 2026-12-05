@@ -226,7 +226,9 @@ html.lite .wbp-intro,html.lite .wbp-in .wb-main{animation:none}
 .wbp-bossring{fill:none;stroke:var(--ink);stroke-width:2}
 @media (max-width:640px){
   .wbp-rtot{grid-template-columns:repeat(3,minmax(0,1fr))}
-  .wbp-rrow{grid-template-columns:repeat(4,minmax(0,auto));grid-template-areas:"n n m a" "w k r c";row-gap:4px;justify-content:space-between}
+  .wbp-rrow{grid-template-columns:repeat(4,minmax(0,1fr));grid-template-areas:"n n m a" "w k r c";row-gap:4px}  /* 1.9.7 (B8): four equal columns, so Waited, Worked, Credits and Context stand at the same x in every row (they followed the length of the name) */
+  .wbp-rrow>[data-l]{display:flex;flex-wrap:wrap;align-items:center;gap:1px 4px;min-width:0}.wbp-rrow>[data-l]::before{content:attr(data-l);flex:0 0 100%;font-size:10.5px;color:var(--soft);font-weight:400}.wbp-rrow>[data-l]:empty::before{content:none}
+  .wbp-rrow>.wbp-rc[data-l] .wbp-rcb{flex:1 1 24px}
   .wbp-rrow>:nth-child(1){grid-area:n}.wbp-rrow>:nth-child(2){grid-area:w}.wbp-rrow>:nth-child(3){grid-area:k}.wbp-rrow>:nth-child(4){grid-area:r}.wbp-rrow>:nth-child(5){grid-area:c}.wbp-rrow>:nth-child(6){grid-area:m}.wbp-rrow>:nth-child(7){grid-area:a}
   .wbp-rhead{display:none}
 }

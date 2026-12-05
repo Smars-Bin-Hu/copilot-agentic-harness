@@ -489,11 +489,13 @@ class Ready:
             return {"state": "fail", "why": state, "download": VSCODE_PAGE}
         if not self.link.status().get("ready"):
             return {"state": "wait", "why": "connecting", **about}
-        models = int(self.link.copilot().get("models") or 0)
+        listed = self.link.copilot()
+        models = int(listed.get("models") or 0)
         if models:
             return {"state": "ok", "why": "ok", "n": models, **about}
         handed = self.link.signin_state()
-        if handed.get("state") == "refused" or (handed.get("state") == "handed" and (handed.get("ago") or 0) >= MODELS_GRACE):
+        # 1.9.7 (C4): "Copilot lists no model" is what the host said, not what the board has not asked yet: after a lost connection the cache is empty until the host is read again (no page in front, no read)
+        if handed.get("state") == "refused" or (handed.get("state") == "handed" and (handed.get("ago") or 0) >= MODELS_GRACE and listed.get("read", True)):
             return {"state": "fail", "why": "refused", **about}
         if handed.get("state") in ("no-gh", "not-signed-in", "cannot-run", "slow"):  # gh is signed in now, but was not when the host was opened: hand it now
             self.link.sign_in_again()

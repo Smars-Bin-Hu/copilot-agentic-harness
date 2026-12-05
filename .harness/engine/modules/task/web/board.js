@@ -212,6 +212,8 @@
         });
       }
       else if (row.waiting_why === "asking") { main = h("button", {type: "button", class: "act hot br-main is-off", "aria-disabled": "true", title: [waitTip(row), t("desk.wait.asking")].filter(Boolean).filter((line, at, all) => all.indexOf(line) === at).join("\n")}, t("board.action.answer")); }
+      else if (chatNew(row)) main = goOnButton(row.name, "br-main");  // 1.9.7: it waits (stopped, ...) with no chat to talk to and the list has no send or answer for it: the one thing that goes on is a new chat, as on the task page
+      else if (chatGone(row) && row.chat.why) { main = goOnButton(row.name, "br-main is-off"); main.disabled = true; main.title = t("board.vs.why." + row.chat.why); }  // the chat is out of reach for another reason (the host is down): the same button, grey, with the reason
     }
     if (main && hot && !main.getAttribute("title") && !main.disabled) main.title = [waitText(row), waitTip(row)].filter(Boolean).join("\n");  // what the button answers, on hover and on a long press
     const own = typeof INTENT !== "undefined" && INTENT.decided ? INTENT.decided(row.name) : null;  // 1.9.2 (N5): a decision of this task is held: the row's one place for it is the stamp, whichever button (or ⋯ item) it was pressed on
@@ -682,10 +684,10 @@
   let lineState = null, ringTimer = 0, fadeTimer = 0, shiftCount = 0;
   const RING_MS = 5000, DONE_MS = 8000;
   const clearLineTimers = () => { clearTimeout(ringTimer); ringTimer = 0; clearTimeout(fadeTimer); fadeTimer = 0; };
-  function lineOff() { clearLineTimers(); lineState = null; shiftLine.className = "shift-line"; shiftLine.replaceChildren(); dimRows(null); }
+  function lineOff(redraw) { const was = lineState; clearLineTimers(); lineState = null; shiftLine.className = "shift-line"; shiftLine.replaceChildren(); dimRows(null); if (redraw && was && was.kind === "off") drawShift(); }  // 1.9.7 (B6): the sun that waited for the Undo ring is drawn again, ready
   function lineFade(wait) {
     clearLineTimers();
-    fadeTimer = setTimeout(() => { shiftLine.classList.add("fade"); fadeTimer = setTimeout(lineOff, 450); }, wait || 0);
+    fadeTimer = setTimeout(() => { shiftLine.classList.add("fade"); fadeTimer = setTimeout(() => lineOff(true), 450); }, wait || 0);
   }
   function lineShow(kind, tip, ...parts) { if (typeof HOVER !== "undefined" && HOVER.close) HOVER.close(); clearLineTimers();  // the hover card of the pressed button would cover a line that sits under the bar (narrow)
     lineState = {kind}; shiftLine.className = "shift-line " + kind; shiftLine.title = tip || ""; shiftLine.replaceChildren(...parts.filter(Boolean)); }
@@ -778,9 +780,11 @@
       const words = t(label, {count});
       const node = h("button", {type: "button", class: "ibtn shift-btn" + (count ? "" : " zero"), title: words + "\n" + t(hint), "aria-label": words}, uiIcon(iconName, 17), count ? h("span", {class: "cnt"}, String(count)) : null);
       if (!count || (typeof STORE !== "undefined" && STORE.on() && STORE.marks("", action).some((item) => STORE.live(item) && item.state !== "done"))) node.disabled = true;
+      if (action === "onwork" && lineState && lineState.kind === "off") { node.disabled = true; node.title = words + "\n" + t("board.onwork.wait"); }  // 1.9.7 (B6): Off work has just been pressed and this button stands where the moon was, under the pointer: it does not act (a second click would take every task back at once); the Undo ring on the line is the way back for five seconds
       node.addEventListener("click", () => {
         if (!canShift) { copyCommand(node, cli + " task " + action); return; }
         node.disabled = true;
+        if (typeof HOVER !== "undefined" && HOVER.hush) HOVER.hush();  // the button that comes to stand under the pointer shows no card by itself
         lineOff();
         runShift(action, {count});  // 1.9.2 (U16): the counts and the rows keep what they show until the whole action is done; they change once, then
       });

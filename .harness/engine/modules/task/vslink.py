@@ -404,7 +404,7 @@ class VsLink:
         """For the Enter screen, from the cache: how many models the host lists (those the policy allows)."""
         with self.lock:
             self.models_wanted_at = time.monotonic()
-            return {"models": len(self.models) if self.ready else 0}
+            return {"models": len(self.models) if self.ready else 0, "read": bool(self.models_read)}  # `read`: the host's list was read on this connection (an empty cache before that says nothing)
 
     def chat_of(self, task: str, name: str = "") -> Dict[str, Any]:
         """What a row or a task page shows of the chat: `{bound, why, state, title, model, how}` and, when the chat said something, `sub` and `recent`.
@@ -1337,6 +1337,7 @@ class VsLink:
                     self.sdk.clear()
                     self.models = []
                     self.models_off = []
+                    self.models_read = False  # 1.9.7 (C4): the empty list is "not read yet", not "the host lists none": the first read after the next connection is made whoever looks, and the Enter line waits for it
                     self.scanned.clear()
                     self.read_at.clear()
                     self.listed_at = 0.0

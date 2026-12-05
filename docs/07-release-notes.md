@@ -9,6 +9,36 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.5 (2026-12-05)
+
+### Added
+
+- **The task head in three layers** (1.9.5): the name with a copy icon and a red ⚠ for a task in an abnormal state (the reason in its hover); chips for connections (n/m, green when one is open), subagents (only the modes that are on) and tickets (× unlinks); the tabs under them. The three layers stay at the top while the page scrolls.
+- **Autorun questions, one at a time** (1.9.5): the run card shows one line (how many questions, how many filled in) and **Answer…**; the window lists the questions by step (a filter for the unfilled ones) and shows one at a time with a large box; **Send n answers** sends what is filled in and keeps the rest; drafts stay when the window closes; answers keep their line breaks.
+- **A context ring on every list row with a chat** (1.9.5): the use in its hover, Compact and New chat on a click; paused tasks keep it.
+- **Off work and On work say so in the top bar** (1.9.5): a line beside ☀/☾ with a 5 s Undo ring; On work shows "Taking back n tasks…" at once, then how many came back, with **Try again** for those that did not.
+- **A call held for your approval is amber with a shield** (1.9.5) in the list, the lobby, the task head, Super and the task window's rail.
+- **One subagent card** (1.9.5) in Live and in earlier rounds: model and thinking effort, a red edge when it failed, its own steps in place on a click.
+- **Start steps as segments** (1.9.5): the Starting card of a new chat, the Just made row and the requirement's stage bar share one look; the long text and the time are in the hover.
+
+### Changed
+
+- **No wallpaper, no blur; the pages fill the window** (1.9.5): the Background setting and its picture are gone; every page has the same top bar; the list rows are lines, not cards; the Enter screen keeps its space look.
+- **Only what cannot be taken back waits, for 5 seconds** (1.9.5): Approve, Do not approve, Answer, Tell the agent, Approve plan, Accept, Close, Archive and the like keep their Undo; Stop, Pause, Resume, Off work, On work, Reopen without a message, Review extend and dismiss, and Open to the agent act at once. The wait is 5 s (was 10).
+- **The ⋯ menu holds Pause, Rename and Close** (1.9.5), in the list row and the task head; Rename edits the display name in place. The main button of a row opens the task at the card that needs you; working rows have no Open button.
+- **Model names are written by one function** (1.9.5), the same on the board, the task page, the subagents and the report.
+- **Fewer sentences that say what is on screen** (1.9.5); explanations moved into hovers.
+
+### Fixed
+
+- **The countdown of a held decision no longer jumps back up** (1.9.5) when the pointer rests on the card.
+- **The reply bar no longer hides the last card's buttons** (1.9.5); the page ends with room for it.
+- **Esc and a click beside the window close New task** (1.9.5); the draft is kept.
+- **A task name that cannot be used says why at once** (1.9.5).
+- **The tool packs page and the knowledge base page agree** (1.9.5) on whether there is a knowledge base.
+- **The dark theme's two-way switches show their selected side** (1.9.5).
+- **This task's Apply no longer waits 10 s more** (1.9.5).
+
 ## 1.9.4 (2026-12-05)
 
 ### Added

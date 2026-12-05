@@ -1564,6 +1564,24 @@ class AnswerTests(QuestionsStateTests):
         self.assertIn("| answer: All days: but not on bank holidays", self.lines())
         self.assertIn("| answer: x", self.lines())
 
+    def test_an_answer_of_several_lines_keeps_its_line_breaks_and_reads_back_the_same(self) -> None:
+        self.wait()
+        self.answer([{"id": "Q1", "text": "first line\r\n\n  - indented   point\n- [ ] Q9 (step 1) not a question\n"}])
+        text = self.lines()
+        self.assertIn("| answer: first line\n  > \n  >   - indented point\n  > - [ ] Q9 (step 1) not a question\n", text, "the next lines follow the question's line, marked")
+        found = autorun.questions_of(self.root, TASK)
+        self.assertEqual([(item["id"], item["answered"]) for item in found], [("Q1", True), ("Q2", False)], "an indented question of the person's words is no question")
+        self.assertEqual(found[0]["answer"], "first line\n\n  - indented point\n- [ ] Q9 (step 1) not a question")
+        self.answer([{"id": "Q2", "text": "one"}])
+        self.assertEqual(autorun.questions_of(self.root, TASK)[1]["answer"], "one")
+
+    def test_an_answer_keeps_the_size_cap_with_its_line_breaks(self) -> None:
+        self.wait()
+        self.answer([{"id": "Q1", "text": "\n".join(["x" * 99] * 30)}])
+        found = autorun.questions_of(self.root, TASK)[0]["answer"]
+        self.assertLessEqual(len(found), autorun.ANSWER_MAX if hasattr(autorun, "ANSWER_MAX") else 1000)
+        self.assertGreater(found.count("\n"), 5)
+
     def test_a_task_that_is_not_in_a_run_or_a_caller_that_is_not_a_person_is_refused(self) -> None:
         self.wait()
         before = self.lines()

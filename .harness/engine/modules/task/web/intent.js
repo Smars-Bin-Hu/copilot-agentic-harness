@@ -223,8 +223,8 @@ const INTENT = (function () {
   }
 
   // ---- the one timer of the stamps: the counts, the pause under the pointer, the card around a stamp, the Today tray ----------------------------------------------------------------
-  const BOX = ".br-row, .lb-card, .tk-need, .sa-call, .sa-bub.fwd, .tk-act";  // the places a stamp can stand in: a row of the List or Lobby (no edge), the cards of a task page and of the Super view
-  const CARD = ".tk-need, .sa-call, .sa-bub.fwd";  // the boxes that fold at the end (a row of the List stays: its state changes)
+  const BOX = ".br-row, .lb-card, .tk-need, .sa-call, .sa-bub.fwd, .tk-act, .ar-sent";  // the places a stamp can stand in: a row of the List or Lobby (no edge), the cards of a task page and of the Super view
+  const CARD = ".tk-need, .sa-call, .sa-bub.fwd, .ar-sent";  // the boxes that fold at the end (a row of the List stays: its state changes)
   const NO_EDGE = ".br-row, .lb-card";
   let dzTimer = 0;
   const pointer = new Map();  // cid -> {at, sent}: when the pointer came onto its card, and when the board was last asked to wait

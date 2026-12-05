@@ -1,11 +1,11 @@
 // Autorun on the board: the run card on Live (front-end rework, F50-F55; AUTORUN-API draft 1): steps, credits, the questions kept for the end, the running workers, the next checkpoint, Stop, and at
-// the end the questions with one Send answers. Switching autorun on is the Subagents window's (subagents.js): no code is typed (F47). Only in a served page. The server computes everything
+// the end one line for the questions and a window that asks them one at a time (1.9.5). Switching autorun on is the Subagents window's (subagents.js): no code is typed (F47). Only in a served page. The server computes everything
 // (`autorun_board.py`, `subagents.py`); this file draws it with DOM nodes and textContent, and talks to `/api/autorun`, `/api/subagents` (a read), `/api/autorun/stop` and `/api/autorun/answers`.
 "use strict";
 
 const AUTORUN = (function () {
   const node = h("section", {class: "ar-card", hidden: ""});
-  const watching = {task: "", run: false, on: null, onTrace: null, timer: false, shown: "", card: null, steps: false, asking: false, answers: {}};
+  const watching = {task: "", run: false, on: null, onTrace: null, timer: false, shown: "", card: null, steps: false, asking: false};
   const COIN = ["M3 4.6v6.8c0 1.1 2.2 2 5 2s5-.9 5-2V4.6", "M8 2.6c2.8 0 5 .9 5 2s-2.2 2-5 2-5-.9-5-2 2.2-2 5-2z"];
   const CLOCK = ["M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2z", "M8 5v3.2l2 1.3"];
   const icon = (paths, size) => { const node = typeof lineSvg === "function" ? lineSvg(paths.map((d) => ["path", {d}])) : null; if (node) { node.setAttribute("width", size); node.setAttribute("height", size); node.style.cssText = "width:" + size + "px;height:" + size + "px;flex:none"; } return node; };
@@ -16,6 +16,58 @@ const AUTORUN = (function () {
   function start(row, preset) {
     return Promise.resolve(typeof SUBAGENTS !== "undefined" ? SUBAGENTS.openRow(row, Object.assign({}, preset || {}, {autorun: true})) : null);
   }
+
+  // ---- model:start (no DOM: tests/test_autorun_questions.py runs this part in node) ----------------------------------------------------------------------------------------
+  // The questions window (1.9.5): what the person has filled in, which question is shown, what the list on the left shows, and what a send carries. One state per window; `drafts` is `{id: {option, text}}`.
+  const QMAX = 1000;  // the longest answer; the back end (`autorunfiles.ANSWER_MAX`) cuts at the same number, line breaks counted
+  const AUTOQ = {
+    MAX: QMAX,
+    has: (draft) => Boolean(draft) && ((draft.option !== undefined && draft.option !== null) || (typeof draft.text === "string" && draft.text.trim() !== "")),
+    create(list, drafts, cur) {
+      const items = (Array.isArray(list) ? list : []).filter((item) => item && item.id && !item.answered);
+      const kept = {};
+      for (const item of items) if (drafts && drafts[item.id] && AUTOQ.has(drafts[item.id])) kept[item.id] = {option: drafts[item.id].option, text: String(drafts[item.id].text || "").slice(0, QMAX)};
+      const state = {items, drafts: kept, filter: "all", cur: ""};
+      state.cur = cur && items.some((item) => item.id === cur) ? cur : (items.find((item) => !AUTOQ.has(kept[item.id])) || items[0] || {}).id || "";
+      return state;
+    },
+    draft: (state, id) => state.drafts[id] || {},
+    filled: (state) => state.items.filter((item) => AUTOQ.has(state.drafts[item.id])),
+    counts(state) { const n = AUTOQ.filled(state).length; return {open: state.items.length, filled: n, left: state.items.length - n}; },
+    setOption(state, id, index) {  // the same option again takes it back
+      const draft = state.drafts[id] || (state.drafts[id] = {});
+      draft.option = draft.option === index ? undefined : index;
+      if (!AUTOQ.has(draft)) delete state.drafts[id];
+    },
+    setText(state, id, text) {
+      const draft = state.drafts[id] || (state.drafts[id] = {});
+      draft.text = String(text).slice(0, QMAX);
+      if (!AUTOQ.has(draft)) delete state.drafts[id];
+    },
+    // The list on the left: all, or only those not filled in. The one shown stays in it while it is typed in (it would leave the list at its first letter).
+    visible: (state) => state.items.filter((item) => state.filter === "all" || item.id === state.cur || !AUTOQ.has(state.drafts[item.id])),
+    groupKey: (item) => (item.checkpoint ? "check:" + item.checkpoint : item.step ? "step:" + item.step : "task"),
+    groups(state) {
+      const order = [], by = {};
+      for (const item of AUTOQ.visible(state)) { const key = AUTOQ.groupKey(item); if (!by[key]) { by[key] = []; order.push(key); } by[key].push(item); }
+      return order.map((key) => ({key, items: by[key]}));
+    },
+    move(state, delta) {  // Prev / Next: through the list as it is shown; false at an end
+      const list = AUTOQ.visible(state), at = list.findIndex((item) => item.id === state.cur), to = at + delta;
+      if (at < 0 || to < 0 || to >= list.length) return false;
+      state.cur = list[to].id;
+      return true;
+    },
+    // What a send carries: only what is filled in; an option and a note both (the back end joins them as `<label>: <note>`); a note alone.
+    body(state, task) {
+      return {task, answers: AUTOQ.filled(state).map((item) => { const draft = state.drafts[item.id], out = {id: item.id}; if (draft.option !== undefined && draft.option !== null) out.option = draft.option; if (typeof draft.text === "string" && draft.text.trim()) out.text = draft.text; return out; })};
+    },
+    // The board's list changed (another page answered one, a partial send went through): the same state over the new list, drafts of what is gone dropped.
+    sync(state, list) { const next = AUTOQ.create(list, state.drafts, state.cur); next.filter = state.filter; return next; },
+    without: (list, ids) => (Array.isArray(list) ? list : []).filter((item) => !(ids || []).includes(item.id)),  // the questions of a send that is held (Undo may bring them back)
+    export: (state) => JSON.parse(JSON.stringify(state.drafts)),
+  };
+  // ---- model:end ---------------------------------------------------------------------------------------------------------------------------------------------------------------
 
   // --- the run card -----------------------------------------------------------------------------------------------
 
@@ -116,7 +168,7 @@ const AUTORUN = (function () {
     const list = Array.isArray(card.questions) ? card.questions : [];
     const n = list.length ? list.filter((item) => !item.answered).length : card.questions_open || 0;
     if (!n || (!open && list.length)) return null;  // at the end the questions are listed under the head: their count is said there, once (RULES 6)
-    const tip = [t("desk.sa.run.q.tip"), ...list.filter((item) => !item.answered).map((item, i) => (i + 1) + " · " + whereOf(item) + ": " + item.text)].join("\n");
+    const asked = list.filter((item) => !item.answered), tip = [t("desk.sa.run.q.tip"), ...asked.slice(0, 8).map((item, i) => (i + 1) + " · " + whereOf(item) + ": " + oneLine(item.text, 90)), asked.length > 8 ? t("desk.aq.more", {n: asked.length - 8}) : ""].filter(Boolean).join("\n");  // 50 questions are not 50 lines of a hover
     return h("span", {class: "ar-qm", tabindex: "0", title: tip}, h("i", {class: "qd"}), t(n === 1 ? "desk.sa.run.q.one" : "desk.sa.run.q", {n}));
   }
   const whereOf = (item) => (item.checkpoint ? t("desk.sa.run.q.check", {n: item.checkpoint}) : item.step ? t("desk.sa.run.step.short", {n: item.step}) : t("desk.sa.run.q.task"));
@@ -143,47 +195,152 @@ const AUTORUN = (function () {
     return h("div", {class: "ar-row chk", tabindex: "0", title: [t("desk.sa.run.check.tip", {n: c.after}), who, typeof c.checks_max === "number" ? t("desk.sa.run.check.max", {n: c.checks_max}) : ""].filter(Boolean).join(" · ")},
       h("span", {class: "dia"}), h("span", {class: "t sub"}, t("desk.sa.run.check", {n: c.after})));
   }
-  // the questions at the end: options as chips, "Something else…" opens a line to type; Send answers is grey until each one has an answer
-  function questionsNode(card) {
-    const list = (Array.isArray(card.questions) ? card.questions : []).filter((item) => !item.answered);
-    if (card.autorun === "on" || !list.length) return [];
-    const answers = watching.answers;
-    const send = h("button", {type: "button", class: "act primary ar-send"}, t("desk.sa.run.send"));
-    const said = h("span", {class: "bad ar-said", role: "alert"});
-    const ready = () => list.every((item) => { const a = answers[item.id]; return a && (a.option !== undefined ? true : Boolean(a.text && a.text.trim())); });
-    const refreshSend = () => { const ok = ready(); send.classList.toggle("is-off", !ok); send.setAttribute("aria-disabled", String(!ok)); send.title = ok ? t("desk.sa.run.send.tip") : t("desk.sa.run.send.need", {n: list.length}); };
-    const items = list.map((item) => {
-      const got = answers[item.id] || {};
-      const other = h("input", {type: "text", class: "ar-other", maxlength: 2000, placeholder: t("desk.sa.run.other.ph"), "aria-label": t("desk.sa.run.other"), value: got.text || "", hidden: got.option === undefined && got.text !== undefined ? null : ""});
-      const opts = (item.options || []).map((option, index) => h("button", {type: "button", class: "chip" + (got.option === index ? " on" : ""), role: "radio", "aria-checked": String(got.option === index), title: option.tip || null, "data-i": String(index)}, option.label || String(option)));
-      const otherChip = h("button", {type: "button", class: "chip" + (got.option === undefined && got.text !== undefined ? " on" : ""), role: "radio", "data-i": "other"}, t("desk.sa.run.other"));
-      const group = h("div", {class: "chips", role: "radiogroup", "aria-label": t("desk.sa.run.answer")}, opts, otherChip);
-      group.addEventListener("click", (event) => {
-        const b = event.target.closest(".chip");
-        if (!b) return;
-        for (const c of group.children) { c.classList.toggle("on", c === b); c.setAttribute("aria-checked", String(c === b)); }
-        answers[item.id] = b.dataset.i === "other" ? {text: other.value} : {option: Number(b.dataset.i)};
-        other.hidden = b.dataset.i !== "other";
-        if (!other.hidden) other.focus();
-        refreshSend();
+  // --- the questions at the end (1.9.5): one line on the card, and a window that asks one at a time ------------------------------------------------------------------------
+  // The card says how many questions wait for the person, how many are filled in and has Answer…; the window (`openAnswers`) lists them on the left and shows one on the right with a big box. A send carries only what is
+  // filled in (the rest stay open) and is a held decision (the green card with Undo, as every decision of the board); a draft is kept per task, in this page and in this browser, until it is sent.
+  const draftStore = {};  // task -> {id: {option, text}}
+  const draftKey = (task) => "harness.board.autorun.answers." + task;
+  function draftsOf(task) {
+    if (!draftStore[task]) { try { draftStore[task] = JSON.parse(localStorage.getItem(draftKey(task)) || "{}") || {}; } catch (error) { draftStore[task] = {}; } }
+    return draftStore[task];
+  }
+  function keepDrafts(task, value) {
+    draftStore[task] = value;
+    try { if (Object.keys(value).length) localStorage.setItem(draftKey(task), JSON.stringify(value)); else localStorage.removeItem(draftKey(task)); } catch (error) { /* kept in this page only */ }
+  }
+  const openOnes = (card) => (Array.isArray(card && card.questions) ? card.questions : []).filter((item) => !item.answered);
+  const heldIds = (task) => { const item = typeof INTENT !== "undefined" ? INTENT.decision(task, "autorun answers") : null; return item && Array.isArray(item.ids) ? item.ids : []; };
+  const groupLabel = (key) => (key.startsWith("check:") ? t("desk.sa.run.q.check", {n: key.slice(6)}) : key.startsWith("step:") ? t("desk.sa.run.step.short", {n: key.slice(5)}) : t("desk.sa.run.q.task"));
+  const oneLine = (text, n) => { const flat = String(text || "").replace(/\s+/g, " ").trim(); return flat.length > n ? flat.slice(0, n - 1) + "…" : flat; };
+
+  function openAnswers(task) {
+    const card = watching.card || {};
+    let state = AUTOQ.create(AUTOQ.without(openOnes(card), heldIds(task)), draftsOf(task));
+    const said = h("span", {class: "bad qa-said", role: "alert"});
+    const sub = h("span", {class: "sub qa-sub"});
+    const pick = h("select", {class: "qa-pick", "aria-label": t("desk.aq.pick")});
+    const x = h("button", {type: "button", class: "ibtn fm-x", "aria-label": t("board.serve.cancel"), title: t("ui.form.close")}, typeof uiIcon === "function" ? uiIcon("x", 16) : "×");
+    const rail = h("nav", {class: "qa-rail", "aria-label": t("desk.aq.title")}), pane = h("section", {class: "qa-main"});
+    const prev = h("button", {type: "button", class: "act qa-prev"}, "← " + t("desk.aq.prev")), next = h("button", {type: "button", class: "act qa-next"}, t("desk.aq.next") + " →");
+    const later = h("span", {class: "sub qa-later"});
+    const send = h("button", {type: "button", class: "act primary qa-send"});
+    const body = h("div", {class: "qa-body"}, rail, pane);
+    const box = [h("header", {class: "qa-head"}, h("h2", null, t("desk.aq.title")), sub, pick, h("span", {class: "qa-grow"}), x), body, h("footer", {class: "qa-foot"}, prev, next, h("span", {class: "qa-grow"}), later, said, send)];
+    const view = SERVE.dialog(box, false, {cls: "fm big qa", focus: null});
+    view.holds = () => false;  // what is typed is kept as a draft: Esc and a click beside the window always close it
+    x.addEventListener("click", view.close);
+    const save = () => keepDrafts(task, AUTOQ.export(state));
+    const current = () => state.items.find((item) => item.id === state.cur);
+
+    function paintCounts() {
+      const c = AUTOQ.counts(state);
+      sub.textContent = c.open ? t("desk.aq.head", {open: c.open, n: c.filled}) : "";
+      later.textContent = c.open && c.left ? t("desk.aq.later", {n: c.left}) : "";
+      send.textContent = t(c.filled === 0 ? "desk.aq.send.zero" : c.filled === 1 ? "desk.aq.send.one" : "desk.aq.send", {n: c.filled});
+      send.setAttribute("aria-disabled", String(!c.filled));
+      send.classList.toggle("is-off", !c.filled);
+      send.title = c.filled ? t("desk.sa.run.send.tip") : t("desk.aq.send.none");
+      const list = AUTOQ.visible(state), at = list.findIndex((item) => item.id === state.cur);
+      prev.disabled = at <= 0; next.disabled = at < 0 || at >= list.length - 1;
+      for (const row of rail.querySelectorAll(".qa-i")) { const item = state.items.find((one) => one.id === row.dataset.id); row.classList.toggle("done", Boolean(item) && AUTOQ.has(state.drafts[item.id])); }
+      for (const option of pick.options) { const item = state.items.find((one) => one.id === option.value); if (item) option.textContent = item.id + (AUTOQ.has(state.drafts[item.id]) ? " ✓" : "") + " · " + oneLine(item.text, 36); }
+    }
+    function paintRail() {
+      const c = AUTOQ.counts(state);
+      const seg = h("div", {class: "qa-flt", role: "group"},
+        ...[["all", t("desk.aq.all", {n: c.open})], ["open", t("desk.aq.notfilled", {n: c.left})]].map(([id, label]) => {
+          const b = h("button", {type: "button", class: "chip" + (state.filter === id ? " on" : ""), "aria-pressed": String(state.filter === id)}, label);
+          b.addEventListener("click", () => { state.filter = id; paintRail(); });
+          return b;
+        }));
+      const out = [seg];
+      for (const group of AUTOQ.groups(state)) {
+        out.push(h("div", {class: "qa-grp"}, groupLabel(group.key)));
+        for (const item of group.items) {
+          const row = h("button", {type: "button", class: "qa-i" + (item.id === state.cur ? " cur" : "") + (AUTOQ.has(state.drafts[item.id]) ? " done" : ""), "data-id": item.id, title: item.text, "aria-current": item.id === state.cur ? "true" : null},
+            h("span", {class: "qa-dot", "aria-hidden": "true"}), h("span", {class: "qa-tx"}, h("span", {class: "qa-id"}, item.id), item.text));
+          row.addEventListener("click", () => go(item.id));
+          out.push(row);
+        }
+      }
+      if (!AUTOQ.visible(state).length) out.push(h("p", {class: "sub qa-none"}, t("desk.aq.none")));
+      rail.replaceChildren(...out);
+      pick.replaceChildren(...state.items.map((item) => h("option", {value: item.id, selected: item.id === state.cur ? "" : null}, item.id)));
+      pick.value = state.cur;
+      paintCounts();
+      const here = rail.querySelector(".qa-i.cur");
+      if (here && here.scrollIntoView) here.scrollIntoView({block: "nearest"});
+    }
+    function paintPane(focus) {
+      const item = current();
+      if (!item) { pane.replaceChildren(h("p", {class: "sub qa-empty"}, t("desk.aq.empty"))); return; }
+      const draft = AUTOQ.draft(state, item.id), list = state.items, at = list.findIndex((one) => one.id === item.id);
+      const where = h("div", {class: "qa-where"}, h("span", {class: "tag hot", tabindex: "0", title: [whereOf(item), item.leaning && item.leaning.length ? t("desk.sa.run.leaning", {n: item.leaning.join(", ")}) : ""].filter(Boolean).join("\n")}, whereOf(item)), h("span", null, t("desk.aq.of", {id: item.id, i: at + 1, n: list.length})));
+      const options = (item.options || []).map((option, index) => {
+        const chip = h("button", {type: "button", class: "chip" + (draft.option === index ? " on" : ""), role: "radio", "aria-checked": String(draft.option === index), title: option.tip || null}, option.label || String(option));
+        chip.addEventListener("click", () => { AUTOQ.setOption(state, item.id, index); save(); for (const c of chips.children) { const on = c === chip && c.getAttribute("aria-checked") !== "true"; c.classList.toggle("on", on); c.setAttribute("aria-checked", String(on)); } paintCounts(); });
+        return chip;
       });
-      other.addEventListener("input", () => { answers[item.id] = {text: other.value}; refreshSend(); });
-      const badgeTip = [whereOf(item), item.why || "", item.leaning && item.leaning.length ? t("desk.sa.run.leaning", {n: item.leaning.join(", ")}) : ""].filter(Boolean).join("\n");
-      return h("li", {class: "ar-qi"}, h("div", {class: "ar-ql"}, h("span", {class: "tag hot", tabindex: "0", title: badgeTip}, whereOf(item)), h("span", {class: "q"}, item.text)), group, other);
-    });
+      const chips = h("div", {class: "qa-opts", role: "radiogroup", "aria-label": t("desk.sa.run.answer")}, options);
+      const area = h("textarea", {class: "qa-big", maxlength: String(AUTOQ.MAX), rows: "6", placeholder: t(options.length ? "desk.aq.ph.opt" : "desk.aq.ph"), "aria-label": t("desk.sa.run.answer")});
+      area.value = draft.text || "";
+      const used = h("span", {class: "qa-used"}, "");
+      const paintUsed = () => { used.textContent = area.value.length >= AUTOQ.MAX * 0.8 ? area.value.length + " / " + AUTOQ.MAX : ""; };
+      paintUsed();
+      area.addEventListener("input", () => { AUTOQ.setText(state, item.id, area.value); save(); paintUsed(); paintCounts(); });
+      area.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+        event.preventDefault();
+        if (AUTOQ.move(state, 1)) { paintRail(); paintPane(true); } else send.focus();
+      });
+      pane.replaceChildren(...[where, h("div", {class: "qa-q"}, item.text), item.why ? h("div", {class: "qa-why"}, t("desk.aq.why", {why: item.why})) : null, options.length ? chips : null, area,
+        h("div", {class: "qa-hint"}, h("span", {title: t("desk.aq.box.tip")}, h("kbd", null, "⌘/Ctrl"), "+", h("kbd", null, "↵"), " " + t("desk.aq.next.key")), used)].filter(Boolean));
+      pane.scrollTop = 0;
+      if (focus) { try { area.focus({preventScroll: true}); } catch (error) { /* a node that is not on screen */ } }
+    }
+    function go(id) { state.cur = id; paintRail(); paintPane(true); }
+    prev.addEventListener("click", () => { if (AUTOQ.move(state, -1)) { paintRail(); paintPane(true); } });
+    next.addEventListener("click", () => { if (AUTOQ.move(state, 1)) { paintRail(); paintPane(true); } });
+    pick.addEventListener("change", () => go(pick.value));
     send.addEventListener("click", () => {
       if (send.getAttribute("aria-disabled") === "true" || send.disabled) { said.textContent = send.title; return; }
+      const wanted = AUTOQ.body(state, task), ids = wanted.answers.map((one) => one.id);
       send.disabled = true; said.textContent = "";
       send.replaceChildren(spinner(), " " + t("desk.sa.run.sending"));
-      const body = {task: card.task, answers: list.map((item) => Object.assign({id: item.id}, answers[item.id]))};
-      ACTIONS.call("/api/autorun/answers", body, {act: "autorun answers"}).then(() => { watching.answers = {}; refresh(); SERVE.done(); },
-        (error) => { send.disabled = false; send.textContent = t("desk.sa.run.send"); said.textContent = error && error.status === 404 ? t("desk.sa.run.send.notyet") : (error && error.message) || String(error); });
+      // The send is a held decision: the window closes when the board has taken it (`placed`), the card shows the green stamp with Undo. The drafts go when the call has ended (an Undo never ends it: they stay).
+      const call = ACTIONS.call("/api/autorun/answers", wanted, {act: "autorun answers", key: "answers", ids});
+      call.then(() => { const rest = Object.assign({}, draftsOf(task)); for (const id of ids) delete rest[id]; keepDrafts(task, rest); refresh(); SERVE.done(); }, () => {});
+      ACTIONS.placed(call, (error) => { SERVE.failed(error); }).then(() => { view.close(); watching.shown = ""; paintAgain(); SERVE.done(); },
+        (error) => { send.disabled = false; paintCounts(); said.textContent = error && error.status === 404 ? t("desk.sa.run.send.notyet") : (error && error.message) || String(error); if (error && error.notApplied) refresh(); });
     });
-    refreshSend();
+    paintRail();
+    paintPane(true);
+    return view;
+  }
+  function paintAgain() { if (watching.card) paint(watching.card); }
+
+  function questionsNode(card) {
+    const all = openOnes(card);
+    if (card.autorun === "on" || !all.length) return [];
+    const held = heldIds(card.task), list = AUTOQ.without(all, held);
+    const saved = draftsOf(card.task), mine = Object.keys(saved).filter((id) => all.some((item) => item.id === id));
+    if (mine.length !== Object.keys(saved).length) keepDrafts(card.task, Object.fromEntries(mine.map((id) => [id, saved[id]])));  // an answer sent from elsewhere: its draft goes
+    const out = [];
     const notVerified = Array.isArray(card.steps) ? card.steps.filter((step) => step.state === "not_verified") : [];
-    return [h("h3", {class: "ar-h"}, t(list.length === 1 ? "desk.sa.run.qs.one" : "desk.sa.run.qs", {n: list.length})), h("ol", {class: "ar-qs"}, items),
-      h("div", {class: "ar-foot"}, notVerified.length ? h("span", {class: "sub ar-nv", tabindex: "0", title: notVerified.map((step) => t("desk.sa.run.nv.one", {n: step.n, text: step.text || "", needs: (step.needs || []).join(", ")})).join("\n")}, t(notVerified.length === 1 ? "desk.sa.run.nv.single" : "desk.sa.run.nv", {n: notVerified.length})) : null,
-        h("span", {class: "ar-sp"}), said, send)];
+    if (list.length) {
+      const c = AUTOQ.counts(AUTOQ.create(list, draftsOf(card.task)));
+      const open = h("button", {type: "button", class: "act primary ar-answer"}, t("desk.aq.open"));
+      open.addEventListener("click", () => openAnswers(card.task));
+      out.push(h("div", {class: "ar-qbar"}, h("b", {class: "ar-qn"}, t(list.length === 1 ? "desk.sa.run.qs.one" : "desk.sa.run.qs", {n: list.length})), c.filled ? h("span", {class: "sub ar-qf"}, t("desk.aq.filled", {n: c.filled})) : null,
+        h("span", {class: "ar-prog", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": String(c.open), "aria-valuenow": String(c.filled), tabindex: "0", title: t("desk.aq.bar.tip", {n: c.filled, total: c.open})}, h("i", {style: "width:" + (c.open ? (100 * c.filled / c.open).toFixed(1) : 0) + "%"})),
+        notVerified.length ? h("span", {class: "sub ar-nv", tabindex: "0", title: notVerified.map((step) => t("desk.sa.run.nv.one", {n: step.n, text: step.text || "", needs: (step.needs || []).join(", ")})).join("\n")}, t(notVerified.length === 1 ? "desk.sa.run.nv.single" : "desk.sa.run.nv", {n: notVerified.length})) : null, open));
+    }
+    if (held.length) {
+      const sent = h("div", {class: "ar-sent", "data-action": "autorun answers"}, h("span", {class: "ar-sent-t"}, t(held.length === 1 ? "desk.aq.held.one" : "desk.aq.held", {n: held.length})), h("span", {class: "ar-sp"}), h("div", {class: "dz-slot"}));
+      if (typeof INTENT !== "undefined" && INTENT.collapse) INTENT.collapse(sent, card.task, "autorun answers");
+      out.push(sent);
+    }
+    return out;
   }
 
   function cardNodes(card) {
@@ -211,7 +368,7 @@ const AUTORUN = (function () {
 
   function paint(card) {
     watching.card = card;
-    const sig = JSON.stringify(Object.assign({}, card, {as_of: ""}));
+    const sig = JSON.stringify(Object.assign({}, card, {as_of: ""})) + (typeof INTENT !== "undefined" && card.task ? INTENT.sigOf(card.task) : "");  // a held send of the answers is drawn beside the card's own facts
     node.hidden = !card.show;
     if (sig === watching.shown) return;
     watching.shown = sig;

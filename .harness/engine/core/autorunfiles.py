@@ -169,8 +169,13 @@ def questions_of(root: Path, task: str, data: Optional[Dict[str, Any]] = None) -
         data = tasks.read(root, task) or {}
     found = []
     for line in text.splitlines():
+        if found and (line.startswith(ANSWER_MARK) or line.rstrip() == ANSWER_MARK.rstrip()) and found[-1].get("_more"):
+            found[-1]["answer"] += "\n" + line[len(ANSWER_MARK):]
+            continue
         match = QUESTION.match(line)
         if not match:
+            if found:
+                found[-1]["_more"] = False
             continue
         body, sep_answer, answer = match.group(5).partition(" | answer:")
         done = counts_answered(match.group(1) != " ", bool(sep_answer), f"Q{match.group(2)}", data)
@@ -188,8 +193,11 @@ def questions_of(root: Path, task: str, data: Optional[Dict[str, Any]] = None) -
         found.append({
             "id": f"Q{match.group(2)}", "n": int(match.group(2)), "step": int(match.group(4)), "checkpoint": int(match.group(4)) if match.group(3) == "check" else None, "text": asked,
             "options": [{"label": label} for label in options], "why": why, "leaning": [], "took": took.strip(), "answer": answer.strip(), "answered": done,
-            "open": not done, "held": asked.startswith("[held:"),
+            "open": not done, "held": asked.startswith("[held:"), "_more": bool(sep_answer),
         })
+    for item in found:
+        item.pop("_more", None)
+        item["answer"] = item["answer"].strip()
     if found:
         needs = [(step["n"], step["needs"]) for step in steps_of(root, task) if step["needs"]]
         for item in found:
@@ -342,6 +350,17 @@ def one_line(text: str, limit: int = HELD_SHOWN) -> str:
     return " ".join(str(text).split())[:limit]
 
 
+ANSWER_MARK = "  > "  # an answer of several lines: the first line is after `| answer:`, each next line follows the question's line as `  > <text>` (an indented `- [ ] Q9` of the person's words can never read as a question)
+
+
+def answer_lines(text: str, limit: int = ANSWER_MAX) -> List[str]:
+    """The person's answer for QUESTIONS.md: its line breaks kept (`\r\n` is one), trailing spaces of a line cut, at most `limit` characters in all (the line breaks count), no empty lines at either end, runs of spaces inside a line made one (indentation kept). At least one line."""
+    lines = [(line[: len(line) - len(line.lstrip(" \t"))] + " ".join(line.split())).rstrip() for line in str(text).replace("\r\n", "\n").replace("\r", "\n")[:limit].strip("\n").split("\n")]
+    while lines and not lines[-1]:
+        lines.pop()
+    return lines or [""]
+
+
 def field_safe(text: str, limit: int = HELD_SHOWN) -> str:
     """One line for a QUESTIONS.md line the harness writes from words it did not make (model output, a held call): the field mark ` | ` is turned into ` / `, so the text cannot open `| answer:`, `| took:` or `| options:` of its own."""
     return one_line(text, limit).replace(" | ", " / ")
@@ -465,7 +484,13 @@ def set_answers(root: Path, task: str, picked: List[Tuple[str, str]], data: Opti
                 bare = line.rstrip("\r\n")
                 head = bare.partition(" | answer:")[0]
                 start = head.index("[")
-                lines[rows[name]] = f"{head[:start]}[x]{head[start + 3:]} | answer: {one_line(text, ANSWER_MAX)}" + line[len(bare):]
+                end = line[len(bare):]
+                said = answer_lines(text)
+                after = rows[name] + 1
+                while after < len(lines) and lines[after].rstrip("\r\n").startswith(ANSWER_MARK.rstrip()):  # old continuation lines of this question go
+                    lines[after] = ""
+                    after += 1
+                lines[rows[name]] = f"{head[:start]}[x]{head[start + 3:]} | answer: {said[0]}".rstrip() + "".join((end or "\n") + ANSWER_MARK + more for more in said[1:]) + end
             path.write_bytes("".join(lines).encode("utf-8"))
     except Exception:  # noqa: BLE001
         return {name: "unknown" for name, _text in picked}

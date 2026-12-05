@@ -48,7 +48,7 @@ const ACTIONS = (function () {
   // (`void`: "Void them and close") is not held, its window was the decision.
   const HOLD_ACTS = ["accept", "reopen", "pause", "resume", "confirm-req", "approve-plan", "approve-promote", "recover", "review extend", "review waive", "review dismiss", "approve-action", "dismiss action", "task allow", "offwork", "onwork"];
   const API = ["", "api", ""].join("/");  // "/api/": the lists below are a table of kinds, not calls, so no path is spelled whole in them (the guard test, board_contract.json, counts the calls a page makes)
-  const HOLD_PATHS = ["batch", "confirm", "answer", "stop", "close", "archive", "tell"].map((name) => API + name);
+  const HOLD_PATHS = ["batch", "confirm", "answer", "stop", "close", "archive", "tell", "autorun/answers"].map((name) => API + name);
   const HOLD_SEND_KINDS = ["go"];
   const holdable = (path, body) => {
     const data = body || {};

@@ -206,6 +206,20 @@ def agent_left(root: Path, task: str) -> int:
     return count
 
 
+def agent_ended(root: Path, task: str) -> int:
+    """1.9.7 (walk B1): the agent stopped its turn (the Stop hook) without delivering, with a call still held that it never started a wait on: it ended its turn on the card, so the call stays a wait of the person's
+    (`agent_place` says `ended` from then on, not `away` after START_GRACE_S). A call it already waits on or has a wait mark on is left as it is. How many calls were marked."""
+    count = 0
+    try:
+        minutes = approvals.minutes(config.policy_or_empty(root, GATE_POLICY))
+        for item in pending_for(root, task):
+            if not isinstance(item.get("wait"), dict) and approvals.wait_mark(root, str(item.get("code")), "timeout", minutes, file=approvals.ACTIONS):
+                count += 1
+    except Exception:  # noqa: BLE001 - a mark that cannot be written must not stop a Stop
+        pass
+    return count
+
+
 def agent_waits(item: Dict[str, Any], now: Optional[float] = None) -> bool:
     return agent_place(item, now) != "away"
 

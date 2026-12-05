@@ -9,6 +9,40 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.6 (2026-12-05)
+
+### Added
+
+- **A busy chat is waited for, with no time limit** (1.9.6): when you press Start and the chat is running something (a message of yours, a queued one), the run card says "Waiting for the chat to be free" and the run begins the moment the chat is free. Nothing ends the wait.
+- **A message you send during a compaction runs after it, in the order you sent it** (1.9.6): a steer sent then waits in the queue like any other message.
+- **A compaction that did not work is tried again** (1.9.6): at the next idle moment, twice in all; the messages that were queued run first. After two failures the card says so in one line ("The chat could not be compacted twice. The run goes on") and the run goes on. The Compact you press yourself is not tried again: the context card says "Did not compact: the last /compact left the chat as it was."
+- **Autorun never runs a call on a chat with no gate** (1.9.6): when the harness extension of the chat does not come up, the run is not stopped and not let loose. After the wait of 1.9.3 it moves to a new chat that has a gate, with the hand-over, and the card says "Moved to a new chat: the old one's gate did not start". When no chat has a gate, the run stays on, the card says "Waiting for the gate", no call is made, and the board tries again by itself (after 1, 2 and 4 minutes, then every 10 minutes).
+- **A cold chat with a long history moves to a new chat** (1.9.6): when autorun wakes a chat whose cache has gone cold, whose message part is over the new-chat line and whose `TASK.md` is up to date, the run goes on in a new chat with the hand-over (card: "Moved to a new chat: the old one was cold and its history long"). A cold chat is never compacted.
+- **Every new chat has a model** (1.9.6): a chat made for a task, a one-click chat, a reply of the super agent to a task with no chat, Go on in a new chat and a reopen all name a model (your pick, else the task's level, else its own model, else the default of its kind). A reply of the super agent that the host answered with its own choice says so on its card.
+- **New task starts on the model you last picked, else the default of the kind** (1.9.6): Claude Sonnet at medium effort and 200K for development, Claude Haiku for questions and answers. Copilot Fusion is no longer the default; the default follows the kind until you pick a model. A plan with no Fusion tier does not list it.
+- **A red ⚠ with two names when the model that ran is not the one asked for** (1.9.6): in the task head, for every chat of the task: "A message asked for X, but Y ran it".
+- **Workers get the pick of the routing on every call** (1.9.6), with autorun off too, as long as the workers switch is on: a call that names no model, or another one, is refused with the model to use and why (the brain level, a step that only reads, or the step's own `(model: x)`). The model of the main chat no longer limits a worker. The board keeps the host's model list in `.harness/runtime/host-models.json` for this.
+- **Workers start with a short tool list** (1.9.6): read, search, edit and execute, plus the tool packs the task has open. In the lab the first call of a worker fell from 40,311 to 8,023 tokens (51 tools to 9).
+- **A stopped run says why in the refusal** (1.9.6): when the agent calls a worker after a run ended and workers is 1, the refusal gives the reason the run card gives, not only that workers are off.
+
+### Changed
+
+- **The compaction and new-chat lines count only the message part** (1.9.6): what a chat holds beyond its fixed start, which cannot be compacted away. Each chat has its own fixed start, measured at its first call (58,000 tokens for a main chat when none is measured; taskmain 31,000, worker 40,000, reviewer 7,500). The percent of the Subagents window and the pit stop are percents of the message part too (on 200,000 with the default R: 73, was 78; on 1,000,000: 11, was 16). The policy keys `compact_plus` (55,000) and `new_floor` (60,000) are gone from the shipped rules; a number you write there still wins.
+- **Start compacts only when it is worth it** (1.9.6): a chat that is warm and over the line is compacted before `/harness-autorun`; a small chat or a cold one is not.
+- **The reviewer always runs on the strong model** (1.9.6), at every brain level and with autorun on or off; the routing does not lower it. Its agent file lists Claude Opus first, then Claude Sonnet.
+- **Claude Haiku opens on 100,000 tokens** (1.9.6): it goes to the large window only after Copilot compacted the task's chats twice in the same stage, and a message that names no size no longer opens it on 1,000,000 (five times the price over 100,000 tokens). A warm Haiku chat on a larger window with no such reason is compacted at 80,000 tokens.
+- **The price table follows the records** (1.9.6): Claude Sonnet output is 1,000 credits per million tokens (it said 500; checked on 332 calls), Claude Opus output 2,000 (twice Sonnet, as its other prices are; no record to check it). The price shown on the slider and in the report moves with it; no decision changes.
+- **The window in the task head is the prompt limit** (1.9.6): the size Copilot itself works with, such as 200,000 for a 200K chat, and it does not change at Compact.
+- **A middle checkpoint's reviewer judges only its own steps** (1.9.6): the review package says which checkpoint it is and which steps it covers. A problem of the whole task or of a later step goes into a closing `Later:` block, which is not a FAIL, and it is carried to the last checkpoint, which judges the whole result. A bullet that names no requirement item or step outside the checkpoint is counted as a finding. While steps of `TODO.md` are open, `harness task review start` without `--checkpoint` is refused and names the checkpoints.
+- **After a delivery, a question and its answer are not stopped for independent checks** (1.9.6): a turn after the delivery that touches a result file no longer gets the "Independent checks are on" round.
+- **The board reads far fewer files when it is idle or something hangs** (1.9.6): about 150 file looks a minute with every page open and nothing running; with a Super turn that does not end and a host that needs a restart it was 923 and is now 157. The prices: a Super turn that runs on is seen to end up to 15 seconds late (only after it ran for 3 minutes), the banner "this board runs older code" up to 60 seconds late, and a language switch up to 2 seconds late.
+
+### Fixed
+
+- **Autorun was switched off five minutes after Start when the chat stayed busy** (1.9.6): the Start order and the compaction waited at most 5 minutes for the chat, and a message queued behind `/compact` kept it busy. The run was ended with "the chat stayed busy" (lab: 300 seconds after the `/compact`). The order now follows the turn of its own `/compact`, not a clock, and waits for a busy chat with no limit.
+- **The window after Compact read 1M** (1.9.6): a `/compact` named no window, so the board showed the host's largest; the number now stays the same before and after.
+- **The model of Start's first turn is checked for every chat** (1.9.6): the check that used to belong to the Start order alone (`model-not-switched`) now covers every message that names a model.
+
 ## 1.9.5 (2026-12-05)
 
 ### Added

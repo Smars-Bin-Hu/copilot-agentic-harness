@@ -220,7 +220,6 @@
   "autorun.deny.model": "worker 不能用模型 {model}。可以用：{allowed}。",
   "autorun.deny.model_default": "调 worker 时要传模型 \"{default}\"（或另一个允许的模型）。",
   "workers.pick.why.level": "这类任务在当前 Brain 档位的默认 model",
-  "workers.pick.why.reader": "只读的步骤",
   "workers.pick.why.step": "步骤里写了 model",
   "workers.deny.model_default": "调用 worker 时把 `model` 设成 \"{model}\"（{why}）。worker 的 model 由任务的 Brain 档位挑，不受主 chat 自己的 model 限制。",
   "workers.deny.model": "worker 要用 \"{wanted}\"（{why}），不是 \"{model}\"。请用 \"{wanted}\" 再调用一次。",

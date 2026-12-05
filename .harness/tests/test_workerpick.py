@@ -55,7 +55,7 @@ class ModelListTests(PickCase):
     def test_a_task_gets_its_pick_from_the_saved_list_and_mode_me_or_no_list_gets_none(self) -> None:
         self.start()
         picks = thinkfacts.live_picks(self.root, self.data())
-        self.assertEqual((picks["worker"]["model"], picks["reader"]["model"], picks["reviewer"]["model"]), ("claude-sonnet-5.5", "claude-haiku-5.5", "claude-opus-5.5"))
+        self.assertEqual((picks["worker"]["model"], picks["reviewer"]["model"]), ("claude-sonnet-5.5", "claude-opus-5.5"))
         modellist.path_of(self.root).unlink()
         self.assertIsNone(thinkfacts.live_picks(self.root, self.data()))
         self.start("me")
@@ -78,11 +78,12 @@ class WorkerCallTests(PickCase):
         self.assertEqual(self.call_tool(0, model="claude-sonnet-5.5"), {})
         self.assertEqual([row["model"] for row in self.ledger() if row["event"] == "start"], ["claude-sonnet-5.5"])
 
-    def test_a_step_that_only_reads_gets_the_light_model(self) -> None:
+    def test_a_step_with_no_files_gets_the_worker_pick_and_haiku_is_refused(self) -> None:
+        """1.9.7 (the person's real task: a plan of an older version, no `(files: ...)`; Sonnet was refused and the step ran on Haiku)."""
         self.start()
-        out = self.call_tool(1)
-        self.assertEqual(self.reason(out), autorun.say("workers.deny.model_default", model="claude-haiku-5.5", why=autorun.say("workers.pick.why.reader")))
-        self.assertEqual(self.call_tool(1, model="claude-haiku-5.5"), {})
+        out = self.call_tool(1, model="claude-haiku-5.5")
+        self.assertEqual(self.reason(out), autorun.say("workers.deny.model", model="claude-haiku-5.5", wanted="claude-sonnet-5.5", why=autorun.say("workers.pick.why.level")))
+        self.assertEqual(self.call_tool(1, model="claude-sonnet-5.5"), {})
 
     def test_the_model_a_step_names_wins(self) -> None:
         self.start()

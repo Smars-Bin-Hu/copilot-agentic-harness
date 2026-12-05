@@ -1049,8 +1049,9 @@ class WorkerCallTests(AutorunCase):
         self.assertEqual(self.call(prompt="改 a.sql"), autorun.say("autorun.deny.model_default", default="claude-sonnet-5.5"))  # the refusal names the model: the agent calls again with it
         self.assertEqual(self.call(prompt="改 a.sql", model="claude-opus-5.5"), autorun.say("autorun.deny.model", model="claude-opus-5.5", allowed="claude-sonnet-5.5"))
         self.assertIsNone(self.call(prompt="改 a.sql", model="Claude Sonnet 5.5 (copilot)"))
-        self.assertEqual(self.call(prompt="读日志", model="claude-sonnet-5.5"), autorun.say("autorun.deny.model", model="claude-sonnet-5.5", allowed="claude-haiku-5.5"))  # a step with no files only reads
-        self.assertIsNone(self.call(prompt="读日志", model="claude-haiku-5.5"))
+        # 1.9.7 (the person's real task): a step with no `(files: ...)` is not taken for one that only reads; it runs on the worker pick, and the light model is refused
+        self.assertEqual(self.call(prompt="读日志", model="claude-haiku-5.5"), autorun.say("autorun.deny.model", model="claude-haiku-5.5", allowed="claude-sonnet-5.5"))
+        self.assertIsNone(self.call(prompt="读日志", model="claude-sonnet-5.5"))
         self.assertIsNone(self.call(prompt="难的一步", model="claude-opus-5.5"))  # the plan marked it hard, within the highest level
 
     def test_a_reviewer_of_a_picked_run_is_never_below_its_workers(self) -> None:
@@ -1082,8 +1083,8 @@ class WorkerCallTests(AutorunCase):
         self.assertTrue(self.push_text().endswith(autorun.say("autorun.next.model", model=wanted)))
         self.assertIsNone(self.call(prompt="改 a.sql", model=wanted), "the model the push named is the one the call passes")
         (self.task / "TODO.md").write_text(self.PICKED_TODO.replace("- [ ] 改", "- [x] 改"), encoding="utf-8")
-        reads = subpick.for_step(found, autorun.steps_of(self.root, TASK)[1], held)["model"]  # a step with no files only reads
-        self.assertEqual(reads, "claude-haiku-5.5")
+        reads = subpick.for_step(found, autorun.steps_of(self.root, TASK)[1], held)["model"]  # 1.9.7: a step with no files gets the worker pick too
+        self.assertEqual(reads, "claude-sonnet-5.5")
         self.assertIn(autorun.say("autorun.next.model", model=reads), self.push_text())
         self.assertIsNone(self.call(prompt="读日志", model=reads))
 

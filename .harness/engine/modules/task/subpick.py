@@ -6,7 +6,7 @@ A reviewer never below the model of the worker whose step it checks. The change 
 board's own routing (`thinklevel.decide`) takes the chat back to the model of its level at the next cheap moment, as for any message.
 
   picks       `picks(level, facts, rules, review_n, window, reread)`: everything at once, when the board starts a run. Pure: no file, no clock, no host.
-  for_step    the model of one worker call: a step that names `(model: x)` keeps it when it is not above the strongest model the level allows; a step with no files only reads
+  for_step    the model of one worker call: a step that names `(model: x)` keeps it when it is not above the strongest model the level allows; otherwise the level's worker pick (1.9.7: a step with no `(files: ...)` is no longer read as a step that only reads)
               (`reader`); any other step is a `worker`.
   reviewer    the model a reviewer call must run on at least: the pick, raised to the strongest model a worker of this run ran on.
   percent     when the main chat is compacted: the point where layer 2 would compact a warm chat (`thinkroute`: H > compact_times x R + F), as a percent of the MESSAGE part of the chat's window
@@ -24,12 +24,11 @@ from typing import Any, Dict, List, Optional
 from . import thinklevel, thinkroute
 
 TIERS = ("light", "normal", "strong")
-ROLES = ("main", "worker", "reader", "reviewer")
+ROLES = ("main", "worker", "reviewer")
 REASONS = (
     "flow",        # main: autorun and independent review are on: the flow model hands out steps and counts passes
     "chat",        # main: the chat's own model (review off, or the chat already runs below the flow model)
     "level",       # worker: what the brain level gives a new chat of this kind of task
-    "reader",      # a step with no files only reads: the light tier at the two lower levels
     "step",        # the step names its own model, and it is within the level
     "floor",       # reviewer: raised to the model of the worker it checks
     "review",      # reviewer: the flow model, at least (no strong model listed)
@@ -61,21 +60,18 @@ def _one(model: Optional[Dict[str, Any]], effort: str, reason: str) -> Dict[str,
 
 
 def picks(level: Any, facts: Dict[str, Any], rules: Dict[str, Any], review_n: Any, window: Any = None, reread: Any = None, fixed: Any = None) -> Dict[str, Any]:
-    """`{level, chat, main, worker, reader, reviewer, top, compact_percent, compact_reason}` (`chat`: the model the chat ran on before the run, "" when not known); each role `{model, effort, reason}` (model "" and reason `none` when the host's list is not known).
+    """`{level, chat, main, worker, reviewer, top, compact_percent, compact_reason}` (`chat`: the model the chat ran on before the run, "" when not known); each role `{model, effort, reason}` (model "" and reason `none` when the host's list is not known).
     `facts`: as `thinklevel.decide` takes them (`thinkfacts.collect`); `rules`: `thinkfacts.rules` (the layer 2 lines in it); `window`: the main chat's window, tokens, when known;
     `reread`: R, what a new chat of the task reads back beyond the fixed start (`thinkfacts.reread_r`), or None for the rules' `reread_tokens`. `fixed`: F of the main chat (`thinkfacts.head_of`), or None for the default."""
     listed = list((facts.get("models") or {}).values())
     tiers = rules.get("tiers") if isinstance(rules.get("tiers"), dict) else {}
-    light, normal = thinklevel.tier_model(listed, tiers.get("light")), thinklevel.tier_model(listed, tiers.get("normal"))
+    normal = thinklevel.tier_model(listed, tiers.get("normal"))
     efforts = rules.get("effort") if isinstance(rules.get("effort"), dict) else {}
-    plain, deep = str(efforts.get("default") or ""), str(efforts.get("deep") or "")
+    plain = str(efforts.get("default") or "")
     fresh = dict(facts, fresh=True, current="")  # a worker is a new chat: no cache to wait for
     found = thinklevel.decide(level, fresh, rules)
     used = found["level"]
     worker = {"model": (found.get("model") or {}).get("id", ""), "effort": (found.get("effort") or {}).get("id", ""), "reason": "level" if found.get("model") else "none"}
-    reader = dict(worker)
-    if light and used <= thinklevel.DEEP and rank(light["id"], rules) < rank(worker["model"], rules):
-        reader = _one(light, thinklevel.effort_for(light, deep if used == thinklevel.DEEP else plain, used == thinklevel.DEEP), "reader")
     current = str(facts.get("current") or "")
     on_review = isinstance(review_n, int) and not isinstance(review_n, bool) and review_n > 0
     flow = normal or facts.get("base")
@@ -93,7 +89,7 @@ def picks(level: Any, facts: Dict[str, Any], rules: Dict[str, Any], review_n: An
         reviewer = dict(review, reason="floor" if review is worker and worker["model"] else review["reason"])
     top = (facts.get("strong") if thinklevel.top(facts)[0] >= thinklevel.SMART else facts.get("base")) or {}
     percent, why = percent_of(window, reread, rules, fixed)
-    return {"level": used, "chat": current, "main": main, "worker": worker, "reader": reader, "reviewer": reviewer, "top": str(top.get("id") or ""), "compact_percent": percent, "compact_reason": why}
+    return {"level": used, "chat": current, "main": main, "worker": worker, "reviewer": reviewer, "top": str(top.get("id") or ""), "compact_percent": percent, "compact_reason": why}
 
 
 def percent_of(window: Any, reread: Any, rules: Dict[str, Any], fixed: Any = None) -> Any:
@@ -117,8 +113,9 @@ def for_step(picked: Dict[str, Any], step: Optional[Dict[str, Any]], rules: Dict
     named = step_model(step)
     if named and 0 <= rank(named, rules) <= rank(picked.get("top"), rules):
         return {"model": named, "effort": "", "reason": "step"}
-    role = "reader" if step is not None and not (step.get("files") or []) else "worker"
-    return dict(picked.get(role) or {"model": "", "effort": "", "reason": "none"})
+    # 1.9.7 (the person): a step with no `(files: ...)` is not taken for one that only reads. The note is the agent's to write and may be left out (a plan of an older version has
+    # none), and a step that writes on the light model does poor work nobody sees. Every step gets the level's worker pick; a step the plan wants cheaper says `(model: x)`.
+    return dict(picked.get("worker") or {"model": "", "effort": "", "reason": "none"})
 
 
 def reviewer(picked: Dict[str, Any], ran: List[Any], rules: Dict[str, Any]) -> Dict[str, Any]:

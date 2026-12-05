@@ -37,7 +37,7 @@ class MainAgentTests(unittest.TestCase):
 
     def test_no_model_list_picks_nothing(self) -> None:
         found = subpick.picks(2, facts(base=None, strong=None, models={}, current=""), RULES, 1, 200000, None)
-        self.assertEqual([found[name]["reason"] for name in ("main", "worker", "reader", "reviewer")], ["none"] * 4)
+        self.assertEqual([found[name]["reason"] for name in ("main", "worker", "reviewer")], ["none"] * 3)
 
 
 class WorkerTests(unittest.TestCase):
@@ -50,17 +50,18 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(role(picked(3, cap=1), "worker"), "claude-sonnet-5.5 high level")
         self.assertEqual(picked(3, cap=1)["level"], 1)
 
-    def test_a_step_that_only_reads_runs_light_at_the_two_lower_levels(self) -> None:
-        self.assertEqual([role(picked(level), "reader") for level in range(4)],
-                         ["claude-haiku-5.5 medium reader", "claude-haiku-5.5 high reader", "claude-opus-5.5 medium level", "claude-opus-5.5 high level"])
-        listed = {key: value for key, value in LISTED.items() if key != HAIKU["id"]}
-        self.assertEqual(role(subpick.picks(0, facts(models=listed), RULES, 1, None, None), "reader"), "claude-sonnet-5.5 medium level")  # no light model listed
+    def test_a_step_with_no_files_gets_the_level_worker_pick_not_the_light_model(self) -> None:
+        """1.9.7 (the person): a plan of an older version has no `(files: ...)`, and an agent may leave the note out; a step that writes must not run on the light model for that."""
+        self.assertNotIn("reader", picked(0))
+        for level in range(4):
+            self.assertEqual(subpick.for_step(picked(level), {"files": [], "model": ""}, RULES), picked(level)["worker"])
+        self.assertEqual(subpick.for_step(picked(0), {"files": [], "model": HAIKU["id"]}, RULES)["model"], HAIKU["id"], "a step that says it is cheap keeps it")
 
     def test_each_step_gets_its_model(self) -> None:
         found = picked(0)
         self.assertEqual(found["top"], OPUS["id"])  # no highest level set: a step may ask for the strongest model
         self.assertEqual(subpick.for_step(found, {"files": ["a.sql"], "model": ""}, RULES)["model"], SONNET["id"])
-        self.assertEqual(subpick.for_step(found, {"files": [], "model": ""}, RULES)["model"], HAIKU["id"])
+        self.assertEqual(subpick.for_step(found, {"files": [], "model": ""}, RULES)["model"], SONNET["id"])  # 1.9.7: no files is not "only reads"
         self.assertEqual(subpick.for_step(found, {"files": ["a.sql"], "model": "Claude Opus 5.5 (copilot)"}, RULES), {"model": OPUS["id"], "effort": "", "reason": "step"})  # the plan marked it hard
         self.assertEqual(subpick.for_step(found, {"files": ["a.sql"], "model": "gpt-6-luna"}, RULES)["model"], SONNET["id"])  # no tier: the level's pick
         self.assertEqual(subpick.for_step(found, None, RULES)["model"], SONNET["id"])  # a call that names no step of the plan

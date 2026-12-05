@@ -520,7 +520,7 @@ const CHAT = (function () {
   // "New task" (forms d1-d22, F34): one column. The name (from the first words until typed), the big box, a paperclip and the kind as chips; the Model / Thinking effort / Context window
   // fields (hidden while "Harness cost optimization" is on: the brain slider is there instead, round 3); More holds Fork, Knowledge base, Tickets, Reply language and Ask me first,
   // with a count of what is set; the first message is behind the eye. Every sentence of help is a hover card. Create is the one button; Cancel is the ✕ and Esc.
-  function create(preset) {  // preset: `true` for the sample of the lesson, or {name, kind, domains, text, skill, note, thinking, back} for a skill; `back` opens the place the person came from; `text` is then only the words for the skill
+  function create(preset) {  // preset: {name, kind, domains, text, skill, note, thinking, back} for a skill; `back` opens the place the person came from; `text` is then only the words for the skill
     const state = {skill: "", lang: "en", busy: false, ready: false, pending: false, seq: 0, closed: false, touched: {model: false, thinking: false}, tries: 0, retry: null, timer: null, models: [], options: null, domainList: null, domains: new Set(), linkTypes: [], named: false, problem: "", blocked: "", plain: !preset, placing: false, saved: "", draftTimer: null, movedTitle: false, lastAuto: "", run: false, runBase: "", runTimer: 0, composing: false};
     const errLine = () => h("p", {class: "fm-ferr", hidden: ""});
     const field = (label, control, err, extra) => h("label", {class: "fm-field" + (extra && extra.cls ? " " + extra.cls : "")}, h("span", {class: "fm-label", title: extra && extra.tip ? extra.tip : null}, label, extra && extra.req ? h("span", {class: "fm-req", "aria-hidden": "true"}, "*") : null), control, err || null);  // 1.9.2 (U1): `req` marks the label with a red star (the hover of the label says it is required)
@@ -629,9 +629,9 @@ const CHAT = (function () {
     const modelRow = h("div", {class: "fm-grid3", hidden: ""},  // shown once the read says "Harness cost optimization" is off (or the board has no brain back end); on: the brain slider takes its place
       field(t("board.new.model"), model, errs.model, {cls: "new-model", req: true, tip: t("ui.form.model.tip") + "\n" + t("ui.form.required")}), field(t("ui.form.thinking"), thinking, errs.thinking, {req: true, tip: t("ui.form.thinking.tip") + "\n" + t("ui.form.required")}), field(t("board.new.context"), room, errs.context, {req: true, tip: t("desk.set.context.tip") + "\n" + t("ui.form.required")}));
     // The brain slider (Harness cost optimization on): read for the kind, before the task exists (API §2); its level goes with Create as `think` (API §4) and the three fields are not sent.
-    const slider = brain({kind: kind.value, think: preset && preset !== true && typeof preset.think === "number" ? {level: preset.think} : null});
+    const slider = brain({kind: kind.value, think: preset && typeof preset.think === "number" ? {level: preset.think} : null});
     const brainRow = h("div", {class: "fm-field fm-brainrow", hidden: ""}, h("span", {class: "fm-label", title: t("ui.brain.tip")}, t("ui.brain.label")), slider.node);
-    if (preset && preset !== true && typeof preset.think === "number") slider.restore(preset.think);  // Retry: the level the person had set, read again with it
+    if (preset && typeof preset.think === "number") slider.restore(preset.think);  // Retry: the level the person had set, read again with it
     const harness = () => slider.mode() === "harness";
     slider.loaded.then(() => { brainRow.hidden = !harness(); modelRow.hidden = harness(); if (state.options) { empties(); sync(); } });
     const back = preset && preset.back ? h("button", {type: "button", class: "act"}, t("dock.back")) : null;
@@ -644,7 +644,7 @@ const CHAT = (function () {
           h("div", {class: "fm-line"}, files.attach, files.picker, files.tray, h("span", {class: "fm-grow"}), h("div", {class: "chips fm-kinds", role: "group", "aria-label": t("board.new.kind")}, kindChips)),
           modelRow, brainRow, moreBtn, more),
         side),
-      SERVE.foot(said, [problem, back, go], h("span", {class: "fm-lead"}, eye, setBtn, setSum))], false, {cls: "fm big new-wide", focus: preset && preset !== true && preset.text ? name : text});
+      SERVE.foot(said, [problem, back, go], h("span", {class: "fm-lead"}, eye, setBtn, setSum))], false, {cls: "fm big new-wide", focus: preset && preset.text ? name : text});
     files.zone(view.box);
     const body = (step) => ({step, name: name.value.trim(), kind: kind.value, source: source.value, text: grill.checked ? text.value.trimEnd() + "\n\nFirst use the skill generic-grill-me: ask me what is unclear." : text.value,
       ...(harness() ? {think: slider.level()} : {model: model.value, thinking: thinking.value, context: sizes.chosen()}), lang: state.lang, domains: Array.from(state.domains), links: linksOf(), settings: settingsBody(), title: display.value.trim(), skill: state.skill});
@@ -936,7 +936,7 @@ const CHAT = (function () {
         state.linkTypes = Array.isArray(found.link_types) ? found.link_types : [];
         drawKb();
         const stored = state.plain ? draftStore.read() : null;  // 1.9.2 (N3): a plain New task opens with the draft of this browser, when there is one
-        const filled = preset === true ? (found.sample && found.sample.name ? {...found.sample, note: t("board.new.sample")} : null) : stored || preset;
+        const filled = stored || preset;
         if (filled) {
           if (filled.name) { name.value = filled.name; state.named = stored && typeof filled.named === "boolean" ? filled.named : true; }
           if (filled.display) display.value = filled.display;

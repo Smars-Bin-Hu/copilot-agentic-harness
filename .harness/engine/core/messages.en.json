@@ -4026,7 +4026,6 @@
   "skill.refused.name": "This skill is not in this copy.",
   "skill.refused.words": "The words are one line, {limit} characters at most.",
   "skill.refused.lang": "The language is en or zh.",
-  "board.new.sample": "This is an example. You can change anything.",
   "setup.kb.package.done": "package {version} applied",
   "setup.kb.none": "Not yet",
   "setup.kb.none.hint": "New to the harness, and nobody gave you a knowledge base? Set your code repositories first, then you can build one yourself.",

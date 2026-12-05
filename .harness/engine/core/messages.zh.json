@@ -4026,7 +4026,6 @@
   "skill.refused.name": "这份副本里没有这个 skill。",
   "skill.refused.words": "内容只能一行，最多 {limit} 个字符。",
   "skill.refused.lang": "语言只能是 en 或 zh。",
-  "board.new.sample": "这是示例，你可以改任何内容。",
   "setup.kb.package.done": "已应用压缩包 {version}",
   "setup.kb.none": "暂时没有",
   "setup.kb.none.hint": "刚接触 harness，也没有人给你知识库？先配好代码仓库，然后可以自己打造。",

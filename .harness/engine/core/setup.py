@@ -433,18 +433,3 @@ def no_such(root: Path) -> List[str]:
     return found if isinstance(found, list) else []
 
 
-def sample(root: Path) -> Dict[str, str]:
-    """The example task of the empty board: `first-task.override.md` if a team wrote one, else `first-task.md` (1.9.7: they were the lesson's `scenario*.md`, retired with it). {} when the table cannot be read; the page then has no sample."""
-    folder = root / ".harness" / "engine" / "modules" / "task" / "samples"
-    for name in ("first-task.override.md", "first-task.md"):
-        try:
-            text = (folder / name).read_text(encoding="utf-8")
-        except OSError:
-            continue
-        rows = {cells[0].strip(): cells[1].strip() for cells in (line.strip().strip("|").split("|") for line in text.splitlines() if line.startswith("|")) if len(cells) >= 2}
-        kind = rows.get("Kind", "").split("`")
-        label = next((key for key in rows if key.startswith("Example prompt")), "")
-        found = {"name": rows.get("Task name", "").strip("`"), "kind": kind[1] if len(kind) > 1 else "", "text": rows.get(label, "")}
-        if all(found.values()):
-            return found
-    return {}

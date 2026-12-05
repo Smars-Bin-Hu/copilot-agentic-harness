@@ -459,14 +459,6 @@ class JobTests(unittest.TestCase):
         self.assertIn("no network", last["lines"][1]["detail"])
 
 
-class SampleTests(unittest.TestCase):
-    def test_the_sample_comes_from_the_table_of_the_lesson(self) -> None:
-        found = setup.sample(support.REPO)
-        self.assertEqual((found["name"], found["kind"]), ("order-monitor", "design"))
-        self.assertIn("orders", found["text"])
-        self.assertEqual(setup.sample(Path("/no/such/root")), {})
-
-
 class CompanyFactsTests(unittest.TestCase):
     """The read-only checklist of the section From the company (1.7.36)."""
 

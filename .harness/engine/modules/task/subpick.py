@@ -32,9 +32,11 @@ REASONS = (
     "reader",      # a step with no files only reads: the light tier at the two lower levels
     "step",        # the step names its own model, and it is within the level
     "floor",       # reviewer: raised to the model of the worker it checks
-    "review",      # reviewer: the flow model, at least
+    "review",      # reviewer: the flow model, at least (no strong model listed)
+    "strong",      # reviewer: the strong tier, always
     "none",        # the host's model list is not known: nothing is picked
 )
+REVIEWER_TIER = "strong"  # 1.9.6 (Q10): the reviewer always runs on the strong tier (the smart model), whatever the brain level; the one place that says so
 PERCENT_REASONS = ("route", "window_unknown")
 PERCENT_LOW, PERCENT_HIGH = 1, 95  # autorun.COMPACT_LOW / COMPACT_HIGH
 
@@ -83,8 +85,12 @@ def picks(level: Any, facts: Dict[str, Any], rules: Dict[str, Any], review_n: An
         main = {"model": current, "effort": "", "reason": "chat"}  # the chat keeps its model and its thinking: nothing is named
     else:
         main = dict(worker, reason="chat" if worker["model"] else "none")
-    review = worker if rank(worker["model"], rules) > rank((flow or {}).get("id"), rules) else _one(flow, worker["effort"] or plain, "review")
-    reviewer = dict(review, reason="floor" if review is worker and worker["model"] else review["reason"])
+    smart = thinklevel.tier_model(listed, tiers.get(REVIEWER_TIER))
+    if smart:  # 1.9.6 (Q10): never lowered by the routing
+        reviewer = _one(smart, plain, "strong")
+    else:  # no strong model listed: as before
+        review = worker if rank(worker["model"], rules) > rank((flow or {}).get("id"), rules) else _one(flow, worker["effort"] or plain, "review")
+        reviewer = dict(review, reason="floor" if review is worker and worker["model"] else review["reason"])
     top = (facts.get("strong") if thinklevel.top(facts)[0] >= thinklevel.SMART else facts.get("base")) or {}
     percent, why = percent_of(window, reread, rules)
     return {"level": used, "chat": current, "main": main, "worker": worker, "reader": reader, "reviewer": reviewer, "top": str(top.get("id") or ""), "compact_percent": percent, "compact_reason": why}

@@ -39,7 +39,7 @@ from core import agenthost, ahp, config, ghauth, launchenv, messages, meter, pac
 from core.paths import utc_now
 from core import connections as conn_core
 
-from . import autorun, autorun_relay, autorun_start, chatask, chatctx, chatlink, chatlive, chatnew, chatsend, chatstream, common, hostmemo, judgeguard, modelcheck, rewind, task as task_ops, tasklife, tasksub
+from . import autorun, autorun_relay, autorun_start, chatask, chatctx, chatlink, chatlive, chatnew, chatsend, chatstream, common, hostmemo, judgeguard, modelcheck, modellist, rewind, task as task_ops, tasklife, tasksub
 
 TASKS_EVERY = 3.0  # seconds between two looks at the tasks and their chats
 RELIST_EVERY = 180.0  # a whole new list of chats, in case a notification was missed
@@ -1367,6 +1367,7 @@ class VsLink:
         with self.lock:
             self.models, self.limits, self.models_off = found, limits, off
             self.models_read = True
+        modellist.save(self.root, found)  # 1.9.6 (step 6): a hook with no link to the host reads the list from this file to work out the pick of a worker call
         return True
 
     def _list(self, link: ahp.Connection) -> None:

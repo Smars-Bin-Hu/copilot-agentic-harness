@@ -245,16 +245,21 @@ def with_model(text: str, model: str, key: str) -> str:
 
 
 def reviewer_refusal(root: Path, task: str, data: Dict[str, Any], given: Dict[str, Any]) -> Optional[str]:
-    """A reviewer called while a run whose picks the routing made is on: it names a model at least as strong as the pick and as every worker of the run (`subpick.reviewer`). None: let it through
-    (autorun off, the person picked the models, or nothing was picked)."""
-    if not is_on(data):
-        return None
-    made = config_of(root, task)
-    picked = made.get("picked")
-    if not isinstance(picked, dict) or str((made.get("worker") or {}).get("default") or "") != AUTO:
-        return None
+    """A reviewer is called: it names the strong model (`subpick.REVIEWER_TIER`) or a stronger one, and at least the model of every worker of the run (`subpick.reviewer`). 1.9.6 (Q10): this holds
+    with autorun off too, and routing never lowers it (the person's own models, mode `me`, are not looked at). None: let it through."""
+    if is_on(data):
+        made = config_of(root, task)
+        picked = made.get("picked")
+        if not isinstance(picked, dict) or str((made.get("worker") or {}).get("default") or "") != AUTO:
+            return None
+    else:
+        from . import thinkfacts  # it needs this module
+
+        picked = thinkfacts.live_picks(root, data)
+        if not isinstance(picked, dict):
+            return None
     held = subpick_rules(root)
-    wanted = subpick.reviewer(picked, workers_ran(root, task, data), held)
+    wanted = subpick.reviewer(picked, workers_ran(root, task, data) if is_on(data) else [], held)
     model = str((given or {}).get("model") or "")
     if wanted["model"] and not model:
         return say("autorun.deny.model_default", default=wanted["model"])
@@ -881,6 +886,31 @@ def hold(run: Dict[str, Any], number: Any, paths: List[str]) -> None:
         claims[path.lower()] = number
 
 
+PICK_WHY = {"level": "workers.pick.why.level", "reader": "workers.pick.why.reader", "step": "workers.pick.why.step"}  # the reasons of `subpick.for_step` that have words
+
+
+def live_refusal(root: Path, task: str, data: Dict[str, Any], tool_input: Dict[str, Any]) -> Optional[str]:
+    """1.9.6 (step 6, Q10): the model a worker call must name when the routing picks (mode `harness`), worked out now from the task's brain level, its kind and the host's list the board saved
+    (`thinkfacts.live_picks`): no model, or another model than the pick, is refused with the pick and the reason in the words. None: let it through (mode `me`, no list known, no pick, or the model is the pick).
+    A step's own `(model: x)` wins (`subpick.for_step`). The worker is never capped by the model of the main chat."""
+    from . import thinkfacts  # it needs this module
+
+    picks = thinkfacts.live_picks(root, data)
+    if not picks:
+        return None
+    held = subpick_rules(root)
+    wanted = subpick.for_step(picks, step_for(root, task, str((tool_input or {}).get("prompt") or "")), held)
+    if not wanted.get("model"):
+        return None
+    model = str((tool_input or {}).get("model") or "")
+    why = say(PICK_WHY[wanted["reason"]]) if wanted.get("reason") in PICK_WHY else ""
+    if not model:
+        return say("workers.deny.model_default", model=wanted["model"], why=why)
+    if not subpick.fits(model, wanted, held, False):
+        return say("workers.deny.model", model=model, wanted=wanted["model"], why=why)
+    return None
+
+
 def admit(root: Path, task: str, tool_input: Dict[str, Any], tool_use_id: str, placed: Optional[Dict[str, Any]], lost: List[Dict[str, Any]]) -> Optional[str]:
     seen = tasks.read(root, task)
     if seen is None or not (is_on(seen) or workers_for(seen) >= 2):
@@ -919,11 +949,19 @@ def admit(root: Path, task: str, tool_input: Dict[str, Any], tool_use_id: str, p
                     return say("autorun.deny.model_default", default=wanted["model"])
                 if not subpick.fits(model, wanted, subpick_rules(root), False):
                     return say("autorun.deny.model", model=model, allowed=wanted["model"])
-            if default != AUTO:  # `auto` with nothing picked (a run started from the terminal): nothing is checked here
+            if default != AUTO:
                 if model and allowed and model not in allowed:
                     return say("autorun.deny.model", model=model, allowed=", ".join(allowed))
                 if default and not model:
                     return say("autorun.deny.model_default", default=default)
+            elif not isinstance(picked, dict):  # `auto` with nothing stored (a run started from the terminal): the routing's pick for the task as it is now (1.9.6, Q10)
+                refused = live_refusal(root, task, data, tool_input)
+                if refused:
+                    return refused
+        else:  # 1.9.6 (Q10): workers on, autorun off: the routing's pick reaches this call too
+            refused = live_refusal(root, task, data, tool_input)
+            if refused:
+                return refused
         running = subcalls.open_calls(calls, WORKER, limits["stale_minutes"])
         if len(running) >= cap:  # the workers that run now, counted from the calls that are open; only the end of a worker lets the next one in (the main chat's Stop and the return of a background call do not)
             return say("autorun.deny.busy") if cap == 1 else say("autorun.deny.busy_parallel", open=len(running), max=cap)

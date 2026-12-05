@@ -230,6 +230,7 @@
         ".harness/tests/test_board_newtask.py",
         ".harness/tests/test_modelwords.py",
         ".harness/tests/test_newchatmodel.py",
+        ".harness/tests/test_workerpick.py",
         ".harness/tests/test_record_words.py",
         ".harness/tests/test_small_fixes_195.py",
         ".harness/tests/test_v195_head_rows.py",

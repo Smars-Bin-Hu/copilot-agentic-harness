@@ -367,6 +367,24 @@ def subagent_picks(root: Path, link: Any, task: str, data: Dict[str, Any]) -> Op
         return None
 
 
+def live_picks(root: Path, data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """1.9.6 (step 6, Q10): the routing's picks for a task now (`subpick.picks`), for a hook that has no link to the host: the host's list is the file the board saved (`modellist`). Mode `harness` only.
+    None: mode `me`, no list yet, or any failure (nothing is picked and the call goes as before). The main chat's own model is not looked at: a worker is a new chat and is not capped by it."""
+    from . import modellist, subpick, taskreview
+
+    try:
+        if mode(root) != "harness":
+            return None
+        listed = modellist.load(root)
+        if not listed:
+            return None
+        held = rules(root)
+        facts = collect(root, data, None, listed, 0.0, True, None, held, None)
+        return subpick.picks(level(data), facts, held, taskreview.state_of(data)["n"], None, None)
+    except Exception:  # noqa: BLE001 - a helper: no pick, and the call goes as it did
+        return None
+
+
 def handoff(root: Path, task: str, started: Optional[float]) -> Optional[str]:
     """`fresh` when TASK.md was written at or after the last turn began (the agent handed over what it did), `stale` when not or when there is no TASK.md; None when the turn's time is not known."""
     if started is None or not task:

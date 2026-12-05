@@ -239,6 +239,7 @@
         ".harness/tests/test_page_fixes_197.py",
         ".harness/tests/test_v195_area_fixes.py",
         ".harness/tests/test_v197_be.py",
+        ".harness/tests/test_v197_board.py",
         ".harness/tests/test_v195_head_rows.py",
         ".harness/tests/test_framemeter.py",
         ".harness/tests/test_css_collisions.py",

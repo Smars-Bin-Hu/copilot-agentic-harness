@@ -91,7 +91,7 @@ function homeMark() {
     if (guard && ["off", "nostart"].includes(guard.state)) return ["waits", t("waits.notsent"), guard.reason || ""];
     if (guard && ["lost", "unjudged"].includes(guard.state)) return ["failed", stateWord("error"), guard.reason || ""];
     if (state === "error") return ["failed", info.word, errorWords(row)];
-    if (state === "waiting") return ["waits", info.word, [whyWord(row.waiting_why, row.promoted_wait), waitText(row), waitTip(row)].filter(Boolean).join("\n")];
+    if (state === "waiting") return ["waits", info.word, [info.promoted ? info.long : whyWord(row.waiting_why, row.promoted_wait), info.promoted ? "" : waitText(row), waitTip(row)].filter(Boolean).join("\n")];
     if (row.status === "closed") return ["done", stateWord("closed"), t("board.state.closed")];
     if (state === "working") {  // the one clock of the work (`working_since`) is in this card; it does not start again with a new turn of the same task
       return ["working", info.word, (info.stuck ? stuckTip(info) : t("board.state.working")) + (isNaN(info.since) ? "" : "\n" + t("board.status.run", {time: clock(Math.max(0, (Date.now() - info.since) / 1000))})), info.stuck ? "stuck" : ""];

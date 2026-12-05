@@ -1428,7 +1428,7 @@ const LIVE = (function () {
     const taken = rows.map((row) => STATEV.take(row, name));
     return taken[taken.length - 1];
   }
-  const rowOfAnswer = (task, one) => ({name: task, state: one.state, state_why: one.why, state_v: one.v, working_since: one.since});
+  const rowOfAnswer = (task, one) => ({name: task, state: one.state, state_why: one.why, state_v: one.v, working_since: one.since, promoted_wait: one.promoted || ""});
   function paintLife(data) {
     const bound = Boolean(data && data.bound);
     const row = bound ? stateNow() : null, info = row ? stateInfo(row, true) : null;
@@ -1437,9 +1437,9 @@ const LIVE = (function () {
     if (info) {  // the row's own state: Working (its first second included), Waits, Error, Paused, Quiet, No session
       asked = info.state === "waiting" && st.answer;
       kind = info.working ? "run" : info.state === "waiting" ? "paused" : info.state === "error" ? "err" : "calm";
-      label = info.word;
+      label = info.promoted ? info.long : info.word;
       when = info.working && !isNaN(info.since) ? info.since + st.skew : NaN;  // the one clock: `working_since`, not the turn that began last (running() takes the server's clock to this page's)
-      doing = info.working ? (info.starting ? t("waits.starting") : data.activity || doingNow()) : info.state === "waiting" ? whyWord(info.why, info.promoted) : "";
+      doing = info.working ? (info.starting ? t("waits.starting") : data.activity || doingNow()) : info.state === "waiting" && !info.promoted ? whyWord(info.why, info.promoted) : "";
       root.classList.toggle("is-busy", info.working && !st.answer);
       lifeMark.hidden = !info.stuck;
       lifeLabel.title = info.stuck ? stuckTip(info) : "";

@@ -151,7 +151,8 @@ function stateInfo(row, live) {
   const since = working && row.working_since ? Date.parse(row.working_since) : NaN;  // the one clock of the work: from the server, never from a redraw
   const starting = working && (why === "starting" || (!why && Boolean(row.starting && !row.starting.late)));
   const stuck = working && why === "stuck";
-  return {state, why, promoted: String((row && row.promoted_wait) || ""), word: stateWord(state), working, starting, stuck, since, idle_s: Number(row && row.idle_s) || 0};
+  const promoted = state === "waiting" ? String((row && row.promoted_wait) || "") : "";  // 1.9.4 (prototype H): a promoted task that waits for the Accept: its word says where the work is
+  return {state, why, promoted, word: promoted ? t("super.why.accept." + promoted) : stateWord(state), long: promoted ? t("task.waiting.accept." + promoted) : "", working, starting, stuck, since, idle_s: Number(row && row.idle_s) || 0};
 }
 // Stuck is a mark on Working: its hover says for how long the agent has been quiet.
 const stuckTip = (info) => t("board.state.stuck.tip", {n: Math.max(1, Math.floor(info.idle_s / 60))});

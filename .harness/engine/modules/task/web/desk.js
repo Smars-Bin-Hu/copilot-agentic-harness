@@ -920,7 +920,7 @@
     let kind = row.status === "closed" ? "done" : row.status === "new" ? "new" : row.paused_since || info.state === "paused" ? "paused" : "";
     if (!kind) { const hit = STATE_KINDS.find(([cls]) => plain.classList.contains(cls)); kind = hit ? hit[1] : "quiet"; }
     if (info.state === "broken" && kind === "quiet") kind = "failed";
-    const word = info.state === "broken" && kind === "failed" ? info.word : stateWord(KIND_STATE[kind]);
+    const word = info.promoted && kind === "waits" ? info.long : info.state === "broken" && kind === "failed" ? info.word : stateWord(KIND_STATE[kind]);  // 1.9.4: "Pushed · waits for your Accept"
     const stale = STALE.age();
     const node = h("span", {class: "tk-st k-" + kind + (stale ? " is-stale" : ""), tabindex: "0", title: [word === long ? "" : long, why, info.stuck ? stuckTip(info) : "", stale ? t("board.state.stale", {n: stale}) : ""].filter(Boolean).join("\n") || word},
       kind === "done" ? icon(CHECK, 13) : kind === "starting" ? spinner() : h("i", {class: "tk-st-d"}), h("span", {class: "tk-st-w"}, word),

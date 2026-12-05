@@ -114,3 +114,5 @@
   .qa-foot{padding:10px 12px}
 }
 @media (max-width:560px){.ar-head{gap:6px 10px}.ar-segs:not(.many) i{width:14px}.ar-answer{flex:1}}
+/* 1.9.7 (B11): the card under the sticky head had no gap above it (the other blocks of the page have 14 to 18 px): its top edge was cut by the head's line */
+.tk-surface>.ar-card{margin-top:14px}

@@ -47,13 +47,15 @@ const AUTORUN = (function () {
     // The list on the left: all, or only those not filled in. The one shown stays in it while it is typed in (it would leave the list at its first letter).
     visible: (state) => state.items.filter((item) => state.filter === "all" || item.id === state.cur || !AUTOQ.has(state.drafts[item.id])),
     groupKey: (item) => (item.checkpoint ? "check:" + item.checkpoint : item.step ? "step:" + item.step : "task"),
-    groups(state) {
+    groups(state, every) {
       const order = [], by = {};
-      for (const item of AUTOQ.visible(state)) { const key = AUTOQ.groupKey(item); if (!by[key]) { by[key] = []; order.push(key); } by[key].push(item); }
+      for (const item of (every ? state.items : AUTOQ.visible(state))) { const key = AUTOQ.groupKey(item); if (!by[key]) { by[key] = []; order.push(key); } by[key].push(item); }
       return order.map((key) => ({key, items: by[key]}));
     },
-    move(state, delta) {  // Prev / Next: through the list as it is shown; false at an end
-      const list = AUTOQ.visible(state), at = list.findIndex((item) => item.id === state.cur), to = at + delta;
+    // The questions in the order the list on the left shows them (grouped by step: Q1, Q9, Q17 under Step 1); `every`: the filter left out (1.9.7, B3)
+    ordered: (state, every) => [].concat(...AUTOQ.groups(state, every).map((group) => group.items)),
+    move(state, delta) {  // Prev / Next: through the list as it is shown, the groups in a row; false at an end
+      const list = AUTOQ.ordered(state), at = list.findIndex((item) => item.id === state.cur), to = at + delta;
       if (at < 0 || to < 0 || to >= list.length) return false;
       state.cur = list[to].id;
       return true;
@@ -240,7 +242,7 @@ const AUTORUN = (function () {
       send.setAttribute("aria-disabled", String(!c.filled));
       send.classList.toggle("is-off", !c.filled);
       send.title = c.filled ? t("desk.sa.run.send.tip") : t("desk.aq.send.none");
-      const list = AUTOQ.visible(state), at = list.findIndex((item) => item.id === state.cur);
+      const list = AUTOQ.ordered(state), at = list.findIndex((item) => item.id === state.cur);
       prev.disabled = at <= 0; next.disabled = at < 0 || at >= list.length - 1;
       for (const row of rail.querySelectorAll(".qa-i")) { const item = state.items.find((one) => one.id === row.dataset.id); row.classList.toggle("done", Boolean(item) && AUTOQ.has(state.drafts[item.id])); }
       for (const option of pick.options) { const item = state.items.find((one) => one.id === option.value); if (item) option.textContent = item.id + (AUTOQ.has(state.drafts[item.id]) ? " ✓" : "") + " · " + oneLine(item.text, 36); }
@@ -274,7 +276,7 @@ const AUTORUN = (function () {
     function paintPane(focus) {
       const item = current();
       if (!item) { pane.replaceChildren(h("p", {class: "sub qa-empty"}, t("desk.aq.empty"))); return; }
-      const draft = AUTOQ.draft(state, item.id), list = state.items, at = list.findIndex((one) => one.id === item.id);
+      const draft = AUTOQ.draft(state, item.id), list = AUTOQ.ordered(state, true), at = list.findIndex((one) => one.id === item.id);
       const where = h("div", {class: "qa-where"}, h("span", {class: "tag hot", tabindex: "0", title: [whereOf(item), item.leaning && item.leaning.length ? t("desk.sa.run.leaning", {n: item.leaning.join(", ")}) : ""].filter(Boolean).join("\n")}, whereOf(item)), h("span", null, t("desk.aq.of", {id: item.id, i: at + 1, n: list.length})));
       const options = (item.options || []).map((option, index) => {
         const chip = h("button", {type: "button", class: "chip" + (draft.option === index ? " on" : ""), role: "radio", "aria-checked": String(draft.option === index), title: option.tip || null}, option.label || String(option));

@@ -44,7 +44,7 @@ const SUBAGENTS = (function () {
     const k = S.wk, ys = spread(k, 46, 30), on = k > 1;
     return svgBox(240, 104, [ys.map((y) => [line("M50 46 C80 46 84 " + y + " 108 " + y, on ? "fg-go" : ""), line("M132 " + y + " C160 " + y + " 164 46 190 46", on ? "fg-go" : "")]),
       ring(36, 46, 14), ring(204, 46, 14), ys.map((y) => dot(120, y, 12)),
-      text(36, 98, t("desk.sa.fig.wk.out"), "middle"), text(204, 98, t("desk.sa.fig.wk.back"), "middle")], !on);
+      text(4, 98, t("desk.sa.fig.wk.out"), "start"), text(236, 98, t("desk.sa.fig.wk.back"), "end")], !on);
   }
   // 3. autorun: off = one chat carries every step; on = the main agent gives every step to a fresh worker
   function figAr(S) {

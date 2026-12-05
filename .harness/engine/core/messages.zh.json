@@ -4650,6 +4650,7 @@
   "waits.decide.word.tell": "已告知",
   "waits.decide.word.go": "已发送",
   "waits.decide.word.send": "已发送",
+  "waits.decide.word.autorun-answers.held": "发送中…",
   "waits.decide.word.sent": "已发送",
   "waits.decide.undo": "撤销",
   "waits.decide.undo.tip": "撤销（{key}）。圆环走完之前都不算数。鼠标停在卡片上就暂停。",

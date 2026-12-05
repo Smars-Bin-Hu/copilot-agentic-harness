@@ -4650,6 +4650,7 @@
   "waits.decide.word.tell": "Told",
   "waits.decide.word.go": "Sent",
   "waits.decide.word.send": "Sent",
+  "waits.decide.word.autorun-answers.held": "Sending…",
   "waits.decide.word.sent": "Sent",
   "waits.decide.undo": "Undo",
   "waits.decide.undo.tip": "Undo ({key}). Nothing is final until the ring ends. Rest the pointer on the card to pause it.",

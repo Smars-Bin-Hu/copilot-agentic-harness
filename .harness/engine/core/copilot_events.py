@@ -348,7 +348,8 @@ def _read(path: Path, text_chars: int, commands: bool = False) -> Optional[Dict[
             added = credits.row(kind, data)  # every model call's credits, a subagent's too, and a checkpoint's rest (CREDITS)
             if added is not None and current is not None:
                 current["aiu"] = (current["aiu"] or 0.0) + added[0]
-                current["spends"].append({"at": at, "aiu": added[0], **({"rest": True} if added[1] == "rest" else {})})
+                called = str((data.get("usage") or {}).get("model") or "") if kind == "session.usage_record" and isinstance(data.get("usage"), dict) else ""  # 1.9.7 (C7): the model that made this call (a subagent's too)
+                current["spends"].append({"at": at, "aiu": added[0], **({"rest": True} if added[1] == "rest" else {}), **({"model": called} if called else {})})
             if row.get("agentId"):
                 continue  # a subagent's own work
             if kind == "user.message":

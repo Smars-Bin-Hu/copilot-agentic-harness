@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -262,12 +263,15 @@ class RefreshSettingTests(HarnessTestCase):
     def test_the_user_name_is_asked_once_while_the_user_files_do_not_change(self) -> None:
         """1.6.109: every page has the name, and git takes seconds to start on a slow computer. Before, a page waited on git once a minute."""
         board = boardserve.Board(self.root, False, 0, ["pause"])
-        with mock.patch.object(boardserve.user, "who", return_value={"name": "Ann"}) as asked:
+        with mock.patch.object(boardserve.Board, "USER_EVERY", 0.3), mock.patch.object(boardserve.user, "who", return_value={"name": "Ann"}) as asked:  # 1.9.6 (D11): the user files are looked at once in USER_EVERY seconds
             self.assertEqual([board.user_name() for _ in range(3)], ["Ann"] * 3)
             self.assertEqual(asked.call_count, 1)
             mine = config.override_path(self.root, "user")
             mine.write_text(json.dumps({"name": "Bo"}), encoding="utf-8")  # the person set a name
             os.utime(mine, (1_900_000_000, 1_900_000_000))
+            board.user_name()
+            self.assertEqual(asked.call_count, 1)  # inside the window: not looked at yet
+            time.sleep(0.35)
             board.user_name()
             self.assertEqual(asked.call_count, 2)
 

@@ -440,7 +440,7 @@ class FailureTests(FailureBase):
         message = str(raised.exception)
         self.assertIn("出错的仓库：repo_b", message)
         self.assertIn("disk full (test)", message)
-        self.assertIn("已经写好的仓库（在新分支 " + BRANCH + " 上，文件没有提交）：repo_a", message)
+        self.assertIn("已经写好的仓库（在新分支 " + BRANCH + " 上，已提交）：repo_a", message)
         self.assertIn("没有动过的仓库：（没有）", message)
         record = self.request(request_id)["promote"]
         self.assertEqual((record["state"], record["repos_done"], record["repo_failed"], record["repos_untouched"]), ("partial", ["repo_a"], "repo_b", []))

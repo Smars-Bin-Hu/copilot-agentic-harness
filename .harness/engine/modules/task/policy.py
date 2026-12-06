@@ -1,4 +1,4 @@
-"""task.json: how many files a fetch may copy, the contributor line of the commit message, the TASK.md reminder, the checks of `[review]=n`, the snapshots, what the report reads, how many mappers `/generic-mapreduce` may call, the most workers at once a task may allow, the daily Credits of the super agent chat."""
+"""task.json: how many files a fetch may copy, the contributor line of the commit message, the TASK.md reminder, the checks of `[review]=n`, the snapshots, what the report reads, the most readers and workers at once a task may allow, the daily Credits of the super agent chat."""
 
 from __future__ import annotations
 
@@ -49,10 +49,6 @@ POLICY_SCHEMA = {
                 "compact_plus": {"type": "integer", "minimum": 0}, "new_times": {"type": "number", "minimum": 0}, "new_floor": {"type": "integer", "minimum": 0}, "switch_tokens": {"type": "integer", "minimum": 0}, "down_payback_calls": {"type": "integer", "minimum": 0}, "fresh_tokens": {"type": "integer", "minimum": 0},
                 "cache_seconds": {"type": "object"}, "cache_margin_seconds": {"type": "number", "minimum": 0}, "output_tokens": {"type": "object"}, "prices": {"type": "object"}, "price_steps": {"type": "object"}, "price_step_margin": {"type": "integer", "minimum": 0},
             },
-        },
-        "mapreduce": {
-            "type": "object",
-            "properties": {"max_agents": {"type": "integer", "minimum": 0}, "minutes": {"type": "integer", "minimum": 1}},
         },
         "board": {
             "type": "object",

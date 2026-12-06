@@ -137,13 +137,12 @@ class AgentsCase(TaskCase):
         self.edit_task(lambda data: data["review"]["rounds"][1].update(verdict="PASS"))
         self.assertIsNone(self.agents()["review"])
 
-    def test_the_mapper_grant_counts_only_while_it_is_good(self) -> None:
-        def grant(until: datetime) -> None:
-            update_state(self.root, "vscode", SESSION, lambda state: state["modules"].setdefault("task", {}).__setitem__("mapreduce", {"limit": 5, "used": 2, "until": until.isoformat()}))
-        grant(datetime.now(timezone.utc) + timedelta(minutes=10))
-        self.assertEqual(self.agents()["mapper"], {"started": 2, "limit": 5})
-        grant(datetime.now(timezone.utc) - timedelta(minutes=1))
+    def test_the_readers_running_now_show_with_the_switch_s_number(self) -> None:
+        from modules.task import readers, subcalls
+
         self.assertIsNone(self.agents()["mapper"])
+        self.edit_task(lambda data: (data.setdefault("subagents", {}).update(workers=3), data.setdefault("readers", {"calls": {}})["calls"].update({"t1": {"kind": readers.AGENT, "n": 1, "at": subcalls.stamp()}})))
+        self.assertEqual(self.agents()["mapper"], {"started": 1, "limit": 3})
 
     def test_a_broken_state_file_gives_empty_values(self) -> None:
         self.state_file(SESSION).write_text("{not json", encoding="utf-8")

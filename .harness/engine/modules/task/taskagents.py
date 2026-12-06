@@ -1,6 +1,6 @@
-"""What an open task runs right now, for the Agents running screen (1.8.25): the subagents of its session, the autorun worker step, an independent check, the mapper grant.
+"""What an open task runs right now, for the Agents running screen (1.8.25): the subagents of its session, the autorun worker step, an independent check, the readers (mappers) running.
 
-Only files the engine already writes are read: the session state (`subagents.active`, `modules.task.mapreduce`), the autorun ledger (only while the run is on) and task.json (`review`, already loaded).
+Only files the engine already writes are read: the session state (`subagents.active`), task.json `readers`, the autorun ledger (only while the run is on) and task.json (`review`, already loaded).
 Never raises: a file that is gone or broken gives empty values.
 """
 
@@ -16,7 +16,7 @@ from core.autorunfiles import LEDGER_FILE, STEP_SHOWN, state_dir, steps_of
 from core.logs import read_tail, reading_path
 from core.state import SUBAGENT_ACTIVE_TTL_SECONDS
 
-from . import autorun, common, mapreduce, subagents, tasklife
+from . import autorun, common, readers, subagents, tasklife
 from .tasksub import TAIL_BYTES
 from .autorun_board import parse
 
@@ -38,14 +38,12 @@ def subs_of(state: Dict[str, Any], now: float) -> List[Dict[str, Any]]:
     return [{"type": name, "n": len(times), "since": iso(min(times))} for name, times in sorted(groups.items())]
 
 
-def mapper_of(state: Dict[str, Any]) -> Optional[Dict[str, int]]:
-    """The mapreduce grant of the session while it is good (`mapreduce.current`'s rule)."""
+def mapper_of(data: Dict[str, Any]) -> Optional[Dict[str, int]]:
+    """The readers (mappers) running now and the most that may run at once (1.9.10: readers and workers share the Parallel subagents switch); None when none runs."""
     try:
-        found = state["modules"]["task"][mapreduce.STATE_KEY]
-        if datetime.now(timezone.utc) > datetime.fromisoformat(str(found["until"])):
-            return None
-        return {"started": int(found["used"]), "limit": int(found["limit"])}
-    except (KeyError, TypeError, ValueError, AttributeError):
+        running = readers.open_count(data)
+        return {"started": running, "limit": autorun.cap_of(data)} if running else None
+    except Exception:  # noqa: BLE001
         return None
 
 
@@ -139,10 +137,9 @@ def of(root: Any, task: str, data: Optional[Dict[str, Any]]) -> Optional[Dict[st
     try:
         state = tasklife.session_state(root, data)
         found["subs"] = subs_of(state, time.time())
-        found["mapper"] = mapper_of(state)
     except Exception:  # noqa: BLE001 - a broken state file: empty values
         pass
-    for key, make in (("gate", lambda: gate_of(root, data)), ("review", lambda: review_of(data)), ("subagents", lambda: subagents.row_of(data, root, task)), ("workers", lambda: workers_of(data)), ("autorun", lambda: autorun_of(root, task, data))):
+    for key, make in (("gate", lambda: gate_of(root, data)), ("mapper", lambda: mapper_of(data)), ("review", lambda: review_of(data)), ("subagents", lambda: subagents.row_of(data, root, task)), ("workers", lambda: workers_of(data)), ("autorun", lambda: autorun_of(root, task, data))):
         try:
             found[key] = make()
         except Exception:  # noqa: BLE001

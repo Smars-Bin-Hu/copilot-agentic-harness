@@ -3,12 +3,11 @@
   SessionStart, UserPromptSubmit   the session id; a session that holds a task: where the task stands, its checks;
                                    a session that holds none: which tasks are open and when to open one.
                                    `[review]=n` in the user's prompt, or the task page, sets the n of the task. Admin mode: the admin rules
-  PreToolUse(subagent)             a session that holds a task: only the reviewer, and only with a check open
-                                   (`task review start`). A session that holds none, or is in admin mode: no subagent.
-                                   The one other subagent is the read-only `mapper`, and only after the user typed
-                                   `/generic-mapreduce`: that prompt gives the session a number of calls (mapreduce.py)
+  PreToolUse(subagent)             a session that holds a task: the reviewer, only with a check open (`task review start`); the worker and the
+                                   read-only `mapper` (a reader), only with the task's Parallel subagents switch on or autorun: at most the switch's
+                                   number of them at once, counted together (autorun.py, readers.py). A session that holds none, or is in admin mode: no subagent.
   SubagentStart                    the reviewer is told where its package is; a mapper is told it only reads; the worker of a task in autorun, its task and its rule
-  SubagentStop                     the worker's call ends: the `end` line of the run ledger (autorun.py)
+  SubagentStop                     the worker's call ends: the `end` line of the run ledger (autorun.py); a reader's call ends (readers.py)
   PreToolUse(ask)                  a task in autorun: the question tool is refused while TODO.md has an open step, and always for the worker; the time a person
                                    takes to answer is added back to the run
   UserPromptSubmit (rewind)        a message of the person: a restore point of the task folder (rewind.py)
@@ -37,7 +36,7 @@ from core.events import Decision, HookEvent
 from core.paths import cli_command, utc_now
 from core.state import atomic_write, state_lock
 
-from . import commitmsg, mapreduce
+from . import commitmsg, readers
 from .policy import POLICY_NAME, validate_policy
 
 NAME = "task"
@@ -275,6 +274,8 @@ def worker_child_prompt(ctx: Context, event: HookEvent) -> None:
         from . import autorun
 
         autorun.on_child_prompt(ctx.root, data["task"], event.session_id, event.prompt)
+    if data is not None and readers.open_count(data):
+        readers.on_child_prompt(ctx.root, data["task"], event.session_id, event.prompt)
 
 
 def on_user_prompt(event: HookEvent, ctx: Context) -> Optional[Decision]:
@@ -298,8 +299,6 @@ def on_user_prompt(event: HookEvent, ctx: Context) -> Optional[Decision]:
     reply = reply_marker(event.words)
     if reply:
         state["reply"] = reply  # `[ZH]` or `[EN]`: the replies of this session; the files keep the language setting
-    if not ctx.admin and mapreduce.asked(event.prompt):
-        mapreduce.grant(ctx)  # the user typed /generic-mapreduce: this session may call mappers, up to the limit
     data = open_task(ctx) if not ctx.admin else None
     if data is not None and data.get("paused"):
         try:
@@ -349,8 +348,11 @@ def on_subagent_call(event: HookEvent, ctx: Context) -> Optional[Decision]:
 
             autorun.stop_at_limit(ctx.root, data["task"])  # a run that is on ends here, with the reason `budget`: the limit is the task's
             return Decision(permission="deny", reason=full, facts={"kind": "task-subagent"})
-    if called.lower() == mapreduce.AGENT:
-        return mapreduce.on_call(ctx)
+    if called.lower() == readers.AGENT:
+        if data is None:
+            return Decision(permission="deny", reason=say("readers.deny.no_task", agent=readers.AGENT), facts={"kind": "subagent"})
+        refused = readers.admit(ctx.root, data["task"], tool_input_of(event), subcalls_id(event))
+        return Decision(permission="deny", reason=refused, facts={"kind": "task-subagent"}) if refused else None
     if data is None:
         checked = after_task(ctx) if called.lower() == taskreview.AGENT else None
         if checked is None:
@@ -398,6 +400,19 @@ def worker_call_return(event: HookEvent, ctx: Context, failed: bool = False) -> 
     autorun.on_call_return(ctx.root, data["task"], subcalls.tool_use_id_of(event.raw), event.subagent_prompt, event.tool_response, failed)
 
 
+def subcalls_id(event: HookEvent) -> str:
+    from . import subcalls
+
+    return subcalls.tool_use_id_of(event.raw)
+
+
+def reader_call_return(event: HookEvent, ctx: Context, failed: bool = False) -> None:
+    """The `Agent` tool call of a reader came back in the main chat (readers.on_return says what that ends)."""
+    data = open_task(ctx)
+    if data is not None and readers.open_count(data):
+        readers.on_return(ctx.root, data["task"], subcalls_id(event), event.subagent_prompt, event.tool_response, failed)
+
+
 def reply_of(raw: Dict[str, Any]) -> Any:
     """What a subagent's end says: its reply, and why it ended. Copilot (recorded 2026-11-17): the reply is `response` and the end is `stopReason`/`stop_reason`; `last_assistant_message` is the Claude Code name."""
     message = next((str(raw[key]) for key in ("response", "last_assistant_message", "lastAssistantMessage") if raw.get(key)), "")
@@ -424,8 +439,11 @@ def worker_call(event: HookEvent, ctx: Context, data: Dict[str, Any]) -> Optiona
 def on_subagent_start(event: HookEvent, ctx: Context) -> Optional[Decision]:
     from . import taskreview
 
-    if event.agent_type.strip().lower() == mapreduce.AGENT:
-        return Decision(context=say("mapreduce.start.context") + "\n" + say("rules.language"))
+    if event.agent_type.strip().lower() == readers.AGENT:
+        found = open_task(ctx)
+        if found is not None and event.agent_id:
+            readers.on_agent_start(ctx.root, found["task"], event.agent_id)  # the reader has a name now
+        return Decision(context=say("readers.start.context") + "\n" + say("rules.language"))
     data = open_task(ctx)
     if data is not None and event.agent_type.strip().lower() == WORKER:
         from . import autorun
@@ -839,7 +857,12 @@ def on_ask_call(event: HookEvent, ctx: Context) -> Optional[Decision]:
 
 
 def on_subagent_stop(event: HookEvent, ctx: Context) -> Optional[Decision]:
-    """The worker's call ended: the `end` line of the run ledger."""
+    """The worker's call ended: the `end` line of the run ledger. A reader's call ended: one less is counted."""
+    if event.agent_type.strip().lower() == readers.AGENT:
+        found = open_task(ctx)
+        if found is not None:
+            readers.on_stop(ctx.root, found["task"], event.agent_id, "subagent_stop")
+        return None
     if event.agent_type.strip().lower() != WORKER:
         return None
     data = open_task(ctx)
@@ -854,6 +877,8 @@ def on_subagent_stop(event: HookEvent, ctx: Context) -> Optional[Decision]:
 
 def worker_child_stop(ctx: Context, event: HookEvent) -> None:
     data = open_task(ctx)
+    if data is not None and readers.open_count(data):
+        readers.on_stop(ctx.root, data["task"], event.session_id, "stop")  # a reader's own Stop (a session that is no reader's ends nothing)
     if data is not None and isinstance(data.get("autorun"), dict):
         from . import autorun
 
@@ -898,6 +923,8 @@ def handle(event: HookEvent, ctx: Context) -> Optional[Decision]:
         if event.tool_kind == "subagent" and not is_subagent_session(ctx) and not ctx.admin:
             if event.subagent_target.strip().lower() == WORKER:
                 worker_call_return(event, ctx, failed=True)
+            elif event.subagent_target.strip().lower() == readers.AGENT:
+                reader_call_return(event, ctx, failed=True)
         return None
     if event.event == "PreToolUse" and event.tool_kind == "ask":
         refused = on_ask_call(event, ctx)
@@ -919,6 +946,8 @@ def handle(event: HookEvent, ctx: Context) -> Optional[Decision]:
         return on_subagent_start(event, ctx)
     if event.event == "PostToolUse" and event.tool_kind == "subagent" and event.subagent_target.strip().lower() == WORKER and not is_subagent_session(ctx):
         worker_call_return(event, ctx)  # the worker's tool call came back: it ends the call (VS Code) or only names the subagent (Copilot CLI: the subagent runs on)
+    if event.event == "PostToolUse" and event.tool_kind == "subagent" and event.subagent_target.strip().lower() == readers.AGENT and not is_subagent_session(ctx):
+        reader_call_return(event, ctx)
     if event.event == "PostToolUse":
         on_task_write(event, ctx)
         return on_review_done(event, ctx)

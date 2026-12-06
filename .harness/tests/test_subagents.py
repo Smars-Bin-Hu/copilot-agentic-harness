@@ -349,7 +349,7 @@ class LimitTests(SubCase):
         refusal = subagents.say("subagents.deny.limit", spent="5", limit=5, command=cli_command())
         for given in (READER, MAPPER):
             below = self.hook(pre_tool(SESSION, "Agent", given))
-            self.assertNotEqual(self.reason(below) if self.decision(below) else "", refusal, given)  # under the limit the call meets its own rules (a mapper is refused for lack of a typed command), not the limit
+            self.assertNotEqual(self.reason(below) if self.decision(below) else "", refusal, given)  # under the limit the call meets its own rules (a mapper is refused while Parallel subagents is off), not the limit
         self.spend(main=5.0)
         for given in (READER, MAPPER):
             self.assertEqual(self.refusal_of(self.hook(pre_tool(SESSION, "Agent", given))), refusal, given)

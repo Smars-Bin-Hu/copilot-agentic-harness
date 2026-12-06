@@ -198,14 +198,10 @@ const HELP = (function () {
     mark();
   }
   const earlier = () => (store ? store.read().filter((conv) => conv.id !== cur.id || listing) : []);
-  function when(ms) {
-    const d = new Date(ms), same = new Date().toDateString() === d.toDateString();
-    return same ? d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) : d.toLocaleDateString([], {month: "short", day: "numeric"}) + " " + d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
-  }
   function setEmpty() {  // a new conversation: three fixed questions; and the earlier conversations of this browser, newest first
     const list = earlier();
     const rows = list.map((conv) => {
-      const row = h("button", {type: "button", class: "hp-row hp-old" + (conv.id === cur.id ? " here" : ""), title: conv.title}, h("span", {class: "t"}, conv.title || conv.ex[0].q), h("span", {class: "m"}, when(conv.at)));
+      const row = h("button", {type: "button", class: "hp-row hp-old" + (conv.id === cur.id ? " here" : ""), title: conv.title}, h("span", {class: "t"}, conv.title || conv.ex[0].q), timeSpan(conv.at, "m"));
       row.addEventListener("click", () => { persist(); adopt(conv); paint(); });
       return h("li", null, row);
     });

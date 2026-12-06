@@ -24,7 +24,7 @@ def source(name: str) -> str:
 class PiecesTests(unittest.TestCase):
     def test_the_bottom_right_keeps_help_and_the_knowledge_base_only(self) -> None:
         dock, shell = source("dock.js"), source("shell.js")
-        self.assertIn("document.body.append(panel, button, kb);", dock)
+        self.assertIn("document.body.append(button, kb);", dock)  # 1.9.8: the help panel is the Help window of help.js
         for gone in ('"dock-setup"', '"dock-home"', "function notesDot"):
             self.assertNotIn(gone, dock)
         self.assertNotIn("sh-gear", shell + source("shell.css"))

@@ -1537,7 +1537,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     function notesOf() {
       const found = data && data.notes && typeof data.notes === "object" && Array.isArray(data.notes.items) ? data.notes.items : [];
       return found.filter((one) => one && typeof one === "object" && typeof one.id === "string" && typeof one.task === "string" && NOTE_KINDS.includes(one.kind))
-        .map((one) => ({id: one.id, task: one.task, kind: one.kind, said: typeof one.said === "string" ? one.said : "", at: typeof one.at === "string" ? one.at : "", handled: one.handled === true, summary: typeof one.summary === "string" ? one.summary : ""}));
+        .map((one) => ({id: one.id, task: one.task, kind: one.kind, said: typeof one.said === "string" ? one.said : "", at: typeof one.at === "string" ? one.at : "", handled: one.handled === true, summary: typeof one.summary === "string" ? one.summary : "", since: typeof one.since === "string" ? one.since : ""}));  // since: a proposal's, to pair it with its own card
     }
     const noteMore = () => { const more = data && data.notes && Number(data.notes.more); return Number.isFinite(more) && more > 0 ? Math.floor(more) : 0; };
     const agoOf = (ms) => (ms ? t("super.center.ago", {time: clock(Math.max(0, (Date.now() - ms) / 1000))}) : "");

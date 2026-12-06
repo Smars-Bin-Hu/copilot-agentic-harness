@@ -4,10 +4,19 @@
 
 This branch holds the monitor and the checks that are open now. It has no harness code.
 
+The open checks cover 1.9.2 to 1.9.10 on one install of **1.9.10**, by aspect (installing and doctor are not part of this round):
+
+| File | Aspect | Cost |
+| --- | --- | --- |
+| `checks/1-board-looks.md` | The board's look and speed | None |
+| `checks/2-chats.md` | Chats and extension processes | Small (Haiku) |
+| `checks/3-gate.md` | Gate and approvals; pushes a test branch and opens a draft PR | Small (Haiku) |
+| `checks/4-subagents.md` | Workers, readers, the requirement check, proposed tasks | Medium (Sonnet workers) |
+| `checks/5-overnight.md` | Overnight autorun, run with the next real long task | Real task |
+
 How to use a check:
 
-1. Open the checks in `checks/` in number order: `1-v1.9.7.md` first (it installs 1.9.7), then `2-`, `3-`, `4-`. Steps 0 of 2–4 are skipped once 1.9.7 is installed.
-2. Run each step in PowerShell, in the harness folder, in order.
-3. Take a photo or screenshot of each output and send it back.
+1. Any order; 1 and 2 can run side by side (2's idle step waits 35 min).
+2. Run each step in order; take a photo or screenshot of each output and send it back. Photo `3-1c` is check 3, step 1, photo c.
 
-When a check is done, its file is deleted from this branch. `checks/older/` holds the earlier checks; most were covered again by the numbered ones, so they need not be run.
+When a check is done, its file is deleted from this branch. `checks/older/` holds the earlier checks; the numbered ones replace them, so they need not be run.

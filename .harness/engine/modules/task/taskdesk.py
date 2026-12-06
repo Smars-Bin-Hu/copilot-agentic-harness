@@ -15,7 +15,7 @@ from core import systems as outside
 from core import approval, calls, config, gitcard, messages, outbox, pinfiles, tasks, termcard
 from core.paths import cli_command, utc_now
 
-from . import accept, autorun, callrecord, cmdview, common, evidence, health, mdtree, stmtview, task as task_ops, taskboard, taskinsight, taskreopen, commitmsg, tasklife, taskfiles, taskreview, tasksnap, taskstages, testdefects, testrecord, tasktrace
+from . import accept, autorun, callrecord, cmdview, common, evidence, health, mdtree, stmtview, task as task_ops, taskboard, taskinsight, taskreopen, commitmsg, tasklife, taskfiles, taskpropose, taskreview, tasksnap, taskstages, testdefects, testrecord, tasktrace
 from . import steps as step_parts
 
 FIRST = (tasks.TASK_FILE, tasks.REQ_FILE, tasks.PLAN_NAME, "TEST-GUIDE.md", tasks.TODO_FILE, tasks.LOG_FILE)  # the order of the tabs
@@ -756,7 +756,7 @@ def desk(root: Path, name: str, served: Any = (), trace_tree: bool = True) -> Di
         "forked_from": task_ops.name_of(str(data.get("forked_from"))) if data.get("forked_from") else "",
         "links": links_view(root, data), "link_types": link_types(root),
         "forked_to": [task_ops.name_of(str(event.get("detail", ""))) for event in data.get("events") or [] if event.get("what") == "fork" and event.get("detail")],
-        "todo": {"done": done, "total": total},
+        "todo": {"done": done, "total": total}, "proposals": taskpropose.view(data) if is_open else [],  # 1.9.10: the tasks the agent proposed, to Start or Dismiss
         "docs": docs, "files": listed, "scripts": scripts(listed, changes_view, server_runs(call_rows, [item["path"] for item in listed if item["path"].startswith(tasks.DEV_NAME + "/") and tasks.is_manual(item["path"].split("/", 1)[-1])])), "evidence": saved_runs, "calls": [item for item in call_rows if item["listed"]], "allow": allow_view(root, data, task, systems), "outbox": outbox_view(root, task, systems) if is_open else [], "batch_max": outbox.BATCH_MAX, "approved": approved_view(root, task, systems) if is_open else [], "opened": opened_view(root, task, systems) if is_open else [], "ran": ran_view(root, task) if is_open else [], "accept": accept.view(data), "intake": intake_view(root, task, data, row), "history": events, "changes": changes_view, "rounds": past_rounds(root, task, data, review, events),
         "plan_approval": plan_approval(root, task, data), "req_approval": req_approval(root, task, data), "promote_stamp": promote_stamp(data), "review": review, "test": testing(root, task, data), "commit": commitmsg.view(root, task, data), "todo_left": len(task_ops.todo_left(root, task)), "req_placeholders": task_ops.req_placeholders(root, task) if row.get("status") == "open" else 0, "req_sections": task_ops.req_unfilled(root, task) if row.get("status") == "open" else [], "req_unconfirmed": needs_req(data) and row.get("status") == "open" and task_ops.req_state(root, task) in ("open", "changed"),
         "plan_after_req": row.get("waiting_why") == "req" and bool(tasks.plan_digest(root, task)) and not tasks.plan_approved(root, task, data), "stages": taskstages.of(root, task, data, timing=True), "active": bool(row.get("active")),  # plan_after_req (1.8.49): the plan is written and comes after the requirement

@@ -4,6 +4,7 @@
   outbox  `calls`: `[{code, command, system, env, verb, title, draft}]`, the held calls of the task, oldest first. `command` is one line, with the values of passwords and tokens replaced (`core/redact.py`), cut to `COMMAND_CHARS`; the page of the task shows the whole command, and so does `/api/super/preview` `kind: call`.
   asking  `question`: `{message, options}`, from the `asking` mark the hook left (`handler.ask_mark`); a mark of an older version has none.
   accept  `deliver`: `{summary, at, todo_open}` from the delivery, the summary cut to `SUMMARY_CHARS`.
+  proposals  `[{id, name, kind, from, text, why, at, waited_s}]` (1.9.10): the open proposals of the task (`task propose`); `superview.build` makes one item of the kind `propose` of each.
   a chat that failed or runs: `idle_s` and `idle_at`, the seconds and the time since the session log was last written (the same clock `tasklife.active_now` reads); `error` `{message, resumable}` from the link; `kind` `error` or `stuck` with its `title` and `detail` when the chat says so.
 Error: the chat's last turn ended in an error and the row waits for the person (`stopped`) or for nothing. Stuck: the chat runs a turn (`busy`), the agent has been quiet for `board.stuck_seconds` (default 600), the row waits for nothing, and the quiet is not a good one:
 the agent sits in `harness wait`, a subagent runs, or the task is paused. 1.9.2 (U8, S1): the quiet is counted from the later of the last log write and the start of the turn, so a task resumed after hours is not stuck in its first minutes; a row the board built says so itself
@@ -12,12 +13,13 @@ the agent sits in `harness wait`, a subagent runs, or the task is paused. 1.9.2 
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List
 
 from core import config, gitcard, messages, outbox, redact, tasks, termcard
 
-from . import tasklife, taskdesk
+from . import tasklife, taskdesk, taskpropose
 
 COMMAND_CHARS = 400
 SUMMARY_CHARS = 600
@@ -118,6 +120,15 @@ def put(root: Path, rows: List[Dict[str, Any]], stuck_seconds: int = 0) -> None:
                 found["question"] = question_of(data)
             elif why == "accept":
                 found["deliver"] = deliver_of(data)
+            asked = taskpropose.view(data)  # 1.9.10: the tasks this one proposed: one item each, whatever the task waits for
+            if asked:
+                now = datetime.now(timezone.utc)
+                for one in asked:
+                    try:
+                        one["waited_s"] = max(0, int((now - datetime.fromisoformat(one["at"].replace("Z", "+00:00"))).total_seconds()))
+                    except ValueError:
+                        one["waited_s"] = None
+                found["proposals"] = asked
             if found:
                 row["super"] = found
         except Exception:  # noqa: BLE001 - a look at the tasks must not fail over one task

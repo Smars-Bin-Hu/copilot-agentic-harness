@@ -2239,7 +2239,6 @@
   "super.wb.sub.other": "subagent",
   "super.wb.sub.round": "round {n}",
   "super.wb.sub.step": "step {n} of {total}",
-  "super.wb.sub.started": "started {n} of {total}",
   "super.wb.sub.at_once": "{n} of {total} at once",
   "super.wb.hv.waits": "waits for you · {time}",
   "super.wb.hv.stage": "Stage",

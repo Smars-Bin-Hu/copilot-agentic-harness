@@ -2239,7 +2239,6 @@
   "super.wb.sub.other": "子 agent",
   "super.wb.sub.round": "第 {n} 轮",
   "super.wb.sub.step": "第 {n} 步，共 {total} 步",
-  "super.wb.sub.started": "已启动 {n}，上限 {total}",
   "super.wb.sub.at_once": "同时 {n} 个，上限 {total}",
   "super.wb.hv.waits": "在等你 · {time}",
   "super.wb.hv.stage": "阶段",

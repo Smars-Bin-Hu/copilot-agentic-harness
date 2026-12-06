@@ -1,6 +1,7 @@
 ---
 name: harness-who-does-it
 description: 'Before a larger piece of work, decide who does it: you, a read-only reader subagent (mapper) for a lot of reading, a worker subagent for plan steps, or a new task you propose for the person to start. Use when you are about to read many files or logs for a conclusion, do several independent plan steps, or the work is really another task (own requirement, other repository, next stage). Keywords: parallel, subagent, mapper, worker, split the work, propose a task, new task, delegate.'
+user-invocable: false
 type: workflow
 specificTo: generic
 ---

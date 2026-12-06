@@ -57,5 +57,5 @@ board-step: domains
 |-------|----------|
 | "There is no map yet" | Run `harness kb map` first |
 | "No toolkit" | The knowledge base has no `toolkit/`: `/generic-kb-toolkit-design` |
-| Many objects of a known kind are missing | The toolkit does not know that form of file. Note three examples (path, what is missing) and fix the toolkit with `/generic-kb-toolkit-build`; do not work around it by hand |
+| Many objects of a known kind are missing | The toolkit does not know that form of file. Note three examples (path, what is missing) and fix the toolkit with `generic-kb-toolkit-build`; do not work around it by hand |
 | The map is slow the first time | It reads every file once; later runs read only changed files |

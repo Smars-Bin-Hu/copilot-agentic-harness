@@ -1,8 +1,8 @@
 ---
 name: generic-kb-toolkit-build
-description: 'Build the toolkit of an approved TOOLKIT-DESIGN.md: the extractors, toolkit.json and facts.jsonl, tried on the real repositories with harness kb map --toolkit until every known fact is found, then written back into the knowledge base. Use only when the user types /generic-kb-toolkit-build after approving the design; an agent must not start it. Keywords: build toolkit, extractor, kb map, facts, repository map.'
+description: 'Build the toolkit of an approved TOOLKIT-DESIGN.md: the extractors, toolkit.json and facts.jsonl, tried on the real repositories with harness kb map --toolkit until every known fact is found, then written back into the knowledge base. Use inside a knowledge base task when the design is approved and says the toolkit is needed, or when the toolkit misses facts or files after the code changed; you start it yourself, the person does not type it. Keywords: build toolkit, extractor, kb map, facts, repository map.'
 argument-hint: 'The task that holds the approved TOOLKIT-DESIGN.md (the open task by default)'
-disable-model-invocation: true
+user-invocable: false
 type: workflow
 specificTo: generic
 board-opens: chat
@@ -20,10 +20,10 @@ Turn the approved design into `<knowledge base>/toolkit/`: `toolkit.json`, the e
 
 ## When to Use This Skill
 
-- The user approved `TOOLKIT-DESIGN.md` and typed `/generic-kb-toolkit-build`.
+- The user approved `TOOLKIT-DESIGN.md`, and the design says the toolkit is needed (inside a knowledge base task).
 - The toolkit misses facts or files after the code changed, and the user asks to fix it.
 
-**Who starts it: user-only.** It writes code that `kb map` runs.
+**Who starts it: auto.** Run it yourself when the design is approved and says the toolkit is needed. It writes code that `kb map` runs, and the writes go through the gate as usual.
 
 ## Prerequisites
 

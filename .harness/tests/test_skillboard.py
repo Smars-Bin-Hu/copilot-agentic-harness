@@ -17,7 +17,6 @@ class BoardTests(unittest.TestCase):
         names = {item["name"]: item for item in skillboard.skills(support.REPO)}
         self.assertEqual(names["generic-kb-refresh"]["opens"], "task")
         self.assertEqual(names["generic-kb-refresh"]["kind"], "kb")
-        self.assertTrue(names["generic-mapreduce"]["costly"])
         self.assertTrue(names["generic-kb-learn-batch"]["costly"])
         self.assertFalse(names["generic-kb-refresh"]["costly"])
         for name in ("harness-admin",):

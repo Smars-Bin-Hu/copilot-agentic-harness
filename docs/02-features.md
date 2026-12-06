@@ -115,23 +115,23 @@ Nothing is checked by default. When you pick a number under **Independent review
 There are three, all switched on by you; the agent cannot switch them on.
 
 - **reviewer**: the independent check. It needs a task, a `[review]=n` you wrote, and `task review start` first.
-- **mapper**: reading in parallel chunks, read only. It needs you to type `/generic-mapreduce`; see below.
+- **reader (mapper)**: reading in parallel chunks, read only. The agent calls it by itself when the task's Parallel subagents switch is on; see below.
 - **worker**: does one step of `TODO.md`. The default agent of a task calls it when you have set workers to 2 or 3, or when autorun is on; see [Workers](#workers-changing-files-in-parallel).
 - Every other subagent is refused. The board's `super` chat is not a subagent: see [the super agent view](#the-super-agent-view). A session in admin mode cannot call a subagent.
 - The platform's own semantic search is a tool and is not under this limit.
 
 The switches of a task are set in one place: `harness task subagents set` (terminal only, no code). `harness task subagents status` shows them: the independent checks, the workers, the Credits limit, the Credits spent, and whether the limit is reached. On a served board the same switches are in the **Subagents** window of the task page (This task › Subagents): Independent review, Parallel workers, Autorun and the Credits limit, each with a small figure of what it does.
 
-### Reading in parallel chunks: `/generic-mapreduce`
+### Reading in parallel chunks: the reader (mapper)
 
 For a job that needs a lot of reading and can be split into parts that have nothing to do with each other. For example: the three possible causes of a failure, each looked into; the knowledge bases of five domains, each summed up on one page.
 
-- **Only you can switch it on**: type `/generic-mapreduce <question>`. A hook lets it through by reading this prompt of yours; the agent writing the command itself does not count.
-- **It asks you first**: the agent first judges whether it is worth it, and advises against it when it is not. When it is, it tells you which parts it splits the job into and roughly how many times the usage it takes, and sends the mappers only after you agree.
-- **Read only**: the subagent `mapper` has no edit tools and no terminal. Each reads its own part and hands in a summary with sources (path and line number). The main agent puts them together.
-- **There is a limit**: 4 at most in one run, valid for 60 minutes (`mapreduce.max_agents` and `minutes` in `task.json`). A hook counts the calls and refuses beyond the limit. Typing it once more starts the count again.
-- **What it does not do**: changing files in parallel. The reason: a target repository cannot be run, so nothing can judge whether the merged result is right.
-- No task has to be open first. The skill is in [.github/skills/generic-mapreduce/](../.github/skills/generic-mapreduce/).
+- **You switch it on with the Parallel subagents switch** of the task, not with a command. The agent decides when a job is worth splitting, using the skill `harness-who-does-it`; you never type its name.
+- **Read only**: the subagent `mapper` (the reader) has no edit tools and no terminal. Each reads its own part and hands in a summary with sources (path and line number). The main agent puts them together. A reader can work before a plan is approved.
+- **There is one limit**: the switch is a number, 2 or 3. At most that many readers and workers run at the same time, in any mix. The task's Credits limit still stops every subagent call when it is reached.
+- **With the switch off** the agent reads everything itself. When it thinks parallel reading would clearly help, it says so in one line and that it costs roughly several times the usage. It cannot switch it on.
+- **What it does not do**: changing files. That is a worker's job, on the steps of an approved plan.
+- The skill is in [.github/skills/harness-who-does-it/](../.github/skills/harness-who-does-it/). The same skill decides when a piece of work is really a new task: the agent proposes it with `harness task propose` and you press Start on the card.
 
 ### Workers: changing files in parallel
 
@@ -221,7 +221,7 @@ The git guard is always on, with or without a target repository. A git command i
 Reading the knowledge base must cost less than reading the code, and give a better answer. Three things keep it that way:
 
 - **A fixed form** (`.harness/contracts/kb/README.md`): every domain has the same files, each object is listed once with the git sha of the file it was learned from. `kb check` checks the form; `kb stale` asks git which cards are out of date, and `/generic-kb-refresh` fixes them from the diff.
-- **A map made by script, not by reading**: `kb map` lists every object and every use of your repositories with a small toolkit made for your stack (`/generic-kb-toolkit-design`, then `/generic-kb-toolkit-build`; samples in `.harness/examples/kb-toolkits/`). How right it is, is measured: `kb audit` scores it per type against a sample read blind (`generic-kb-toolkit-audit`). From the map: `kb near` (who uses what, across domains), `kb split` (a first cut of the domains, `/generic-kb-domains`), `kb gaps` (what runs but has no code in any repository). Work started by a name in a string, or by the rows of a configuration table, is taught to the toolkit or declared with its line of code; the map checks that line on every run.
+- **A map made by script, not by reading**: `kb map` lists every object and every use of your repositories with a small toolkit made for your stack (`/generic-kb-toolkit-design`, then `generic-kb-toolkit-build`; samples in `.harness/examples/kb-toolkits/`). How right it is, is measured: `kb audit` scores it per type against a sample read blind (`generic-kb-toolkit-audit`). From the map: `kb near` (who uses what, across domains), `kb split` (a first cut of the domains, `/generic-kb-domains`), `kb gaps` (what runs but has no code in any repository). Work started by a name in a string, or by the rows of a configuration table, is taught to the toolkit or declared with its line of code; the map checks that line on every run.
 - **A domain learned from zero, in steps you can check**: `generic-kb-learn-plan` names the entry points and lets `kb order` work out every object they reach, bottom up, in batches of one type; the whole domain is one task, with one step per batch in its `TODO.md`, and you approve its plan once. Each batch (`generic-kb-learn-batch`) writes a card per object, read from its code, with the commit it was read at, and `kb cardcheck` refuses a relation the map does not have. Last, `generic-kb-learn-synthesize` writes `architecture.md` from the paths `kb flows` takes through the map, and the domain is written back once. You can change chats as often as you like: "continue learn-<domain>" picks the task up. What the code cannot tell (values known only at run time, code in no repository) goes into the domain's `requests.md`, for a person to give.
 - **The agent keeps it true while it works**: `task fetch` names the cards of the files it fetched and marks the stale ones; knowledge the code shows to be wrong or missing is noted and, at the next stop, offered as a `kb` task.
 
@@ -241,12 +241,12 @@ Ask in your own words; the agent picks the skill (it asks first for the ones mar
 | Be asked every question first, until nothing is unclear | `generic-grill-me` |
 | Keep what a task taught for the next time | `generic-capture-knowledge` (asks first) |
 | Check code against your company's standards | `generic-code-standards` (asks first) |
-| Read a lot in parallel | `/generic-mapreduce` (you start it) |
+| Read a lot in parallel | The Parallel subagents switch; the agent starts the readers |
 | Change files in parallel | `harness task subagents set --workers 2` |
 | Let the agent work down a list unattended (beta) | `/harness-autorun`; start it on the task page |
-| Turn a routine you repeat into skills | `generic-workflow-design` (asks first), then `/generic-workflow-build` (you start it) |
+| Turn a routine you repeat into skills | `generic-workflow-design` (asks first), then `generic-workflow-build` (the agent runs it after you approve the design) |
 | Make, check or repair a skill | `generic-build-new-skill` |
-| Make the toolkit for the repository map | `generic-kb-toolkit-design` (asks first), then `/generic-kb-toolkit-build` (you start it) |
+| Make the toolkit for the repository map | `generic-kb-toolkit-design` (asks first), then `generic-kb-toolkit-build` (the agent runs it after you approve the design) |
 | Build a knowledge base from your code, led step by step | `/harness-rookie-new-knowledgebase` |
 | Know how far the map can be trusted | `generic-kb-toolkit-audit` (asks first) |
 | Cut a code base into knowledge base domains | `generic-kb-domains` (asks first) |

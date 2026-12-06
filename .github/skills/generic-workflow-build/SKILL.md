@@ -1,8 +1,8 @@
 ---
 name: generic-workflow-build
-description: 'Build the skills of an approved WORKFLOW-DESIGN.md: unit skills and one orchestration skill, scripts for the deterministic steps with tests against real examples, a replay test, and a check of the form. Use only when the user types /generic-workflow-build after approving the design; an agent must not start it. Keywords: build workflow, orchestration skill, unit skill, scripts, replay test, golden test.'
+description: 'Build the skills of an approved WORKFLOW-DESIGN.md: unit skills and one orchestration skill, scripts for the deterministic steps with tests against real examples, a replay test, and a check of the form. Use when the person has approved the design (the confirmation line of the file is filled in); you start it yourself, the person does not type it. Keywords: build workflow, orchestration skill, unit skill, scripts, replay test, golden test.'
 argument-hint: 'The task that holds the approved WORKFLOW-DESIGN.md (the open task by default)'
-disable-model-invocation: true
+user-invocable: false
 type: workflow
 specificTo: generic
 board-opens: chat
@@ -16,7 +16,7 @@ board-order: 9
 
 Turn `WORKFLOW-DESIGN.md` into skills: one unit skill for each group of steps, one orchestration skill that arranges them. Deterministic steps become scripts with tests; steps that need judgment stay as text for the model. The skills are built in the task folder; installing them is a step for the user.
 
-**Who starts it: user-only.** It writes many files and runs scripts. The user types `/generic-workflow-build` after reading and approving the design.
+**Who starts it: auto**, when its precondition holds: the person approved the design. It writes many files and runs scripts; the writes and runs go through the gate as usual. Do not run it before the approval.
 
 ## When to Use This Skill
 

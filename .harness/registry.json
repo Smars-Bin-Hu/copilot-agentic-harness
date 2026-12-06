@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "version": "1.9.7",
-  "released": "2026-12-05",
+  "version": "1.9.8",
+  "released": "2026-12-06",
   "copyright": "Smars Hu",
   "contributors": [
     "Claude Code"
@@ -357,6 +357,7 @@
         ".harness/tests/test_basesync.py",
         ".harness/tests/test_taskstages.py",
         ".harness/tests/test_tasksize.py",
+        ".harness/tests/test_runtimeclean.py",
         ".harness/tests/test_rewind.py",
         ".harness/tests/test_testdefects.py",
         ".harness/tests/test_testrecord.py",

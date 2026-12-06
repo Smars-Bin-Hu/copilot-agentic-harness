@@ -9,6 +9,36 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.8 (2026-12-06)
+
+### Added
+
+- **Old records go by themselves** (1.9.8): the board deletes runtime records older than 30 days, at its start and once a day: session logs, Super history days, debug captures, the board's own older log and the agent host's logs. **Settings › This computer › Storage** turns it off or changes the days and says what the last clean freed. Task state, settings, approvals, sign-ins, today's Super day and everything of an open task stay. A task keeps a copy of its sessions' hook logs in its own folder when it is closed or archived, so its Agent actions, report and review still read.
+- **A Help chat on the board** (1.9.8): the Help window answers questions about the harness in a chat of its own, keeps the last ten conversations in the browser (resume one, or it says the chat is gone), and shows the real start steps of a new chat.
+- **A subagent's credits on its Live card** (1.9.8), between its time and its tool calls, from Copilot's own record; nothing when the record says nothing.
+- **File links in the agent's words** (1.9.8): a file of the task named in Live, an earlier round or Super's 1:1 view is a link that opens it on the Files tab.
+
+### Changed
+
+- **The programs a tool pack needs are under the pack** (1.9.8): on the Tool packs page, each pack that is on lists its programs with their place, or a field for the folder; the folders you added are there too. **This computer › Programs** keeps only the harness's own programs. The setup wizard's page for the packs' programs has one row per pack.
+- **Every Brain slider of a task moves together** (1.9.8), and the model mark names what the next message runs on at once, in its own colour until the chat runs on it.
+- **Super's 1:1 view shows the agent's whole reply**, drawn as Live draws it (1.9.8).
+- **The task page's footer stays at the bottom-left of the window** (1.9.8).
+- **Grill-me asks for one confirmation in a task, none in a question-and-answer task** (1.9.8).
+
+### Fixed
+
+- **The Live tab of a chat the board let go said "Reading the chat…" for good** (1.9.8); it shows the copy kept at the let-go, or says the chat rests.
+- **Super's 1:1 view showed none of the agent's words** (1.9.8).
+- **The task window lost its context ring** (1.9.8).
+- **A fresh agent host left every chat waiting**, and a turn that showed nothing was not stopped (1.9.8).
+- **A refused new chat showed a bare message key** (1.9.8); it says why in words.
+- **The Enter screen gave no way on when doctor counted changed guardrail files as an error** (1.9.8); it offers Accept.
+
+### Retired
+
+- Nothing.
+
 ## 1.9.7 (2026-12-05)
 
 ### Added

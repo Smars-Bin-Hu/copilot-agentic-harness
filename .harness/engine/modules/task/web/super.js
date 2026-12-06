@@ -92,7 +92,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     for (const entry of entries) if (entry.noteId && byId.has(entry.noteId)) taken.add(entry.noteId);
     for (const entry of entries) {
       if (entry.done || (entry.noteId && byId.has(entry.noteId))) continue;
-      const kind = noteKindOf(entry.item), hit = [...notes].reverse().find((one) => !one.handled && !taken.has(one.id) && one.task === entry.item.task && one.kind === kind);
+      const kind = noteKindOf(entry.item), hit = [...notes].reverse().find((one) => !one.handled && !taken.has(one.id) && one.task === entry.item.task && one.kind === kind && (kind !== "propose" || one.since === entry.item.since));  // 1.9.10: a task may propose several: each note pairs with the card of its own time
       entry.noteId = hit ? hit.id : "";
       if (hit) taken.add(hit.id);
     }

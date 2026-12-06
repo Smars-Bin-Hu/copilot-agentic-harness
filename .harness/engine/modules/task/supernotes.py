@@ -301,7 +301,7 @@ class Notes:
     # --- the topic -----------------------------------------------------------------------------------
 
     def topic(self, view: Dict[str, Any]) -> Dict[str, Any]:
-        """`{items: [{id, task, kind, said, at, handled}], more, memory_only}`: today's notes, oldest first, the newest MAX_NOTES of them (`more`: how many older ones are left out)."""
+        """`{items: [{id, task, kind, said, at, handled, since (proposals only)}], more, memory_only}`: today's notes, oldest first, the newest MAX_NOTES of them (`more`: how many older ones are left out)."""
         with self.lock:
             items = [item for item in view.get("items") or [] if isinstance(item, dict)]
             waits = {(str(item.get("task")), str(item.get("why")), str(item.get("since") or "")) for item in items}
@@ -309,6 +309,6 @@ class Notes:
             waiting = {str(item.get("task")) for item in items}  # an answer is open while its task still waits for the person
             notes = list(self.notes.values())
             out = [{"id": note["id"], "task": note["task"], "kind": kind_of(note["why"]), "said": note["said"], "at": note["at"],
-                    "handled": self._handled(note, waits, open_tasks, waiting)}
-                   for note in notes[-MAX_NOTES:]]
+                    "handled": self._handled(note, waits, open_tasks, waiting), **({"since": note["since"]} if note["why"] == "propose" else {})}
+                   for note in notes[-MAX_NOTES:]]  # 1.9.10: a proposal's note says when it was made: a task may have several, and the page pairs each with its own card
             return {"items": out, "more": max(0, len(notes) - MAX_NOTES), "memory_only": self.lost > 0}

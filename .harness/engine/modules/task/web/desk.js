@@ -637,8 +637,22 @@
     const effort = bound ? chat.effort || "" : info && info.thinking || "";
     const level = effort ? (found && found.thinking && found.thinking.labels && found.thinking.labels[effort]) || effort : "";
     const windowSize = bound && room ? room : 0;
-    return {id, name, level, windowSize, bound, fusion: bound && fusionChat(chat)};
+    return {id, name, effort, level, windowSize, bound, fusion: bound && fusionChat(chat)};
   }
+  // 1.9.8 (the person): the Brain level shown on the sliders (moved, maybe not sent yet) and what it will run on. `next`: the model, thinking and window of that level when they differ from what
+  // the chat runs on now: the mark shows them at once in the colour of "from the next message", its hover says what the chat is still on. Back to the plain colour once the chat runs on them.
+  function planOf(now) {
+    const plan = optimizing() && typeof CHAT !== "undefined" && CHAT.brainPlan ? CHAT.brainPlan(desk.name) : null;
+    const item = plan && plan.facts, idOf = (one) => (one && typeof one === "object" ? one.id || "" : one || "");  // a `levels` item names a model and an effort as {id, name}
+    const id = idOf(item && item.model), effort = idOf(item && item.effort);
+    if (!id) return {level: plan ? plan.level : null, next: null};
+    if (id === now.id && !(effort && now.effort && effort !== now.effort)) return {level: plan.level, next: null};  // the chat runs on it already (or the level waits for the cache: it keeps the chat's model)
+    const listed = ((desk.settings && desk.settings.models) || []).find((one) => one.id === id) || null;
+    const level = effort ? (listed && listed.thinking && listed.thinking.labels && listed.thinking.labels[effort]) || (item.effort && item.effort.name) || effort : "";
+    const size = item.context;
+    return {level: plan.level, next: {id, name: modelLabel(id, (item.model && item.model.name) || (listed && listed.name)), level, windowSize: typeof size === "number" ? (size ? bigK(size) : "") : String(size || "")}};
+  }
+
   const ranOn = () => (desk.brief && Array.isArray(desk.brief.models) ? desk.brief.models : []);
   function modelWordsOf(entry) {
     const listed = ((desk.settings && desk.settings.models) || []).find((item) => item.id === entry.model);
@@ -646,10 +660,14 @@
   }
   function modelHover() {
     const chat = view.chat, think = brainOf(), on = optimizing(), room = chat && chat.bound && chat.window ? chat.window : (meterOf(chat) || {}).window || 0, now = modelFacts(chat, room), ran = ranOn();
-    return {sig: JSON.stringify([now, think, on, room, ran]), build: () => h("div", {class: "tk-facts"},
+    const plan = planOf(now), next = plan.next, nowWords = [now.name, now.level].filter(Boolean).join(" · ");
+    return {sig: JSON.stringify([now, think, on, room, ran, plan]), build: () => h("div", {class: "tk-facts"},
+      next ? h("div", {class: "st-head tk-mnext-h"}, [next.name, next.level, next.windowSize].filter(Boolean).join(" · ")) : null,
+      next ? h("p", {class: "set-tip"}, now.bound && nowWords ? t("desk.mark.next.still", {now: nowWords}) : t("desk.mark.next")) : null,
+      next ? h("div", {class: "st-head tk-cx-h"}, t("desk.mark.now")) : null,
       h("div", {class: "st-head"}, now.name ? modelWords(chat && chat.bound ? chat : null, now.name) : t("desk.mark.nomodel")),
       now.level ? fact(t("desk.set.thinking"), now.level) : null, room ? fact(t("desk.fact.window"), bigK(room) + " · " + room.toLocaleString("en-US")) : null,
-      fact(t("desk.mark.by"), on ? t("desk.mark.by.brain", {level: think ? brainName(think.level) : t("desk.rw.brain.off")}) : t("desk.mark.by.me")),
+      fact(t("desk.mark.by"), on ? t("desk.mark.by.brain", {level: think ? brainName(typeof plan.level === "number" ? plan.level : think.level) : t("desk.rw.brain.off")}) : t("desk.mark.by.me")),
       ran.length ? [h("div", {class: "st-head tk-cx-h"}, t("desk.mark.ran", {n: ran.length})), ...ran.map((entry) => h("div", {class: "tk-part"}, h("span", {class: "tk-pn"}, modelWordsOf(entry))))] : null,
       now.fusion ? h("p", {class: "set-tip"}, modelTip(chat, "")) : null,
       pickable() ? h("p", {class: "set-tip"}, t(on ? "desk.mark.click.on" : "desk.mark.click.off")) : null)};
@@ -657,11 +675,14 @@
   const pickable = () => Boolean(served() && !desk.past && !saved && desk.status === "open" && desk.settings);
   function paintModel(chat, room) {
     const open = served() && !desk.past && !saved && desk.status === "open";
-    const now = modelFacts(chat, room), think = brainOf(), on = optimizing();
-    const sig = open ? JSON.stringify([now, think && think.level, on, pickable()]) : "";
+    const now = modelFacts(chat, room), think = brainOf(), on = optimizing(), plan = planOf(now), next = plan.next;
+    const lv = think ? (typeof plan.level === "number" ? plan.level : think.level) : 0;
+    const sig = open ? JSON.stringify([now, think && lv, on, pickable(), next]) : "";
     ui.model.set(sig, () => {
       if (!open) return null;
-      const lead = on ? [icon(BRAIN, 13), think && think.level ? h("b", {class: "tk-mlv"}, brainName(think.level)) : null] : [icon(PERSON, 13)];  // the brain alone when its level is Off
+      const lead = on ? [icon(BRAIN, 13), think && lv ? h("b", {class: "tk-mlv"}, brainName(lv)) : null] : [icon(PERSON, 13)];  // the brain alone when its level is Off
+      if (next) return [lead, h("span", {class: "tk-mname"}, modelLabel(next.id, next.name, true)), next.level ? [h("span", {class: "tk-msep"}, "·"), h("span", {class: "tk-mef"}, next.level)] : null,
+        next.windowSize ? [h("span", {class: "tk-msep tk-mwin"}, "·"), h("span", {class: "tk-mwin"}, next.windowSize)] : null];
       const text = now.name ? [h("span", {class: "tk-mname"}, modelWords(now.fusion ? chat : null, modelLabel(now.id, now.name, true))),
         now.level ? [h("span", {class: "tk-msep"}, "·"), h("span", {class: "tk-mef"}, now.level)] : null, now.windowSize ? [h("span", {class: "tk-msep tk-mwin"}, "·"), h("span", {class: "tk-mwin"}, bigK(now.windowSize))] : null] : h("span", {class: "tk-mname"}, "—");
       return [lead, text];
@@ -669,9 +690,15 @@
     ui.model.node.hidden = !open;
     ui.model.node.classList.toggle("is-click", pickable());
     ui.model.node.classList.toggle("me", !on);
+    ui.model.node.classList.toggle("is-next", Boolean(open && next));
     ui.model.node.setAttribute("role", pickable() ? "button" : "img");
-    ui.model.node.setAttribute("aria-label", t("desk.mark.label") + ": " + (now.name || "—"));
+    ui.model.node.setAttribute("aria-label", t("desk.mark.label") + ": " + (next ? next.name + " (" + t("desk.mark.next") + ")" : now.name || "—"));
   }
+  document.addEventListener("harness:brain", (event) => {  // a Brain slider of this task moved (here or in another window): the mark names what the next message runs on, at once
+    if (!event.detail || event.detail.task !== desk.name || !ui.model) return;
+    const chat = view.chat, bound = Boolean(chat && chat.bound), meter = bound && chat.context && typeof chat.context.percent === "number" ? chat.context : null;
+    paintModel(chat, bound && chat.window ? chat.window : meter ? meter.window : 0);
+  });
   // The panel a click on the model mark opens: the Brain slider (optimization on) or the three pickers (off), the ones Say something has.
   function modelPanel() {
     return () => h("div", {class: "tk-pop-set"}, h("div", {class: "st-head"}, t(optimizing() ? "desk.mark.pop.on" : "desk.mark.pop.off")), settingsRow(true) || h("p", {class: "sub"}, t("desk.mark.nomodel")));
@@ -1211,7 +1238,7 @@
       const wanted = envs.wanted();
       if (envs.changed()) steps.push(() => ACTIONS.call("/api/act", {action: "task allow", task: desk.name, env: wanted.join(","), runner: "set", step: "act"}, {act: "allow"}));
       if (linkBox && linkBox.checked !== Boolean(links.open)) steps.push(() => ACTIONS.call("/api/act", {action: "task allow", task: desk.name, env: "links", runner: linkBox.checked ? "on" : "off", step: "act"}, {act: "allow"}));
-      if (slider && slider.changed()) steps.push(() => ACTIONS.call("/api/think", {task: desk.name, step: "set", level: slider.level()}, {act: "setting"}));  // API §2: kept on the task; the next message goes with it
+      if (slider && slider.changed()) steps.push(() => ACTIONS.call("/api/think", {task: desk.name, step: "set", level: slider.level()}, {act: "setting"}).then(() => slider.applied()));  // API §2: kept on the task; the next message goes with it
       for (const ref of now.filter((one) => !keep.has(one))) steps.push(() => ACTIONS.call("/api/act", {action: "task link", task: desk.name, env: ref, runner: "off", step: "act"}, {act: "task link"}));
       for (const ref of added) steps.push(() => ACTIONS.call("/api/act", {action: "task link", task: desk.name, env: ref, runner: "on", step: "act"}, {act: "task link"}));
       return steps;

@@ -40,6 +40,7 @@ function node(tag) {
 }
 const h = (tag, attrs, ...kids) => { const n = node(tag); for (const [k, v] of Object.entries(attrs || {})) { if (v === null || v === undefined) continue; if (k === "class") String(v).split(" ").forEach((c) => c && n.classList.add(c)); else if (k === "hidden") n.hidden = true; else if (k === "title") n.title = v; else n.attrs[k] = String(v); } n.children = kids.flat().filter((k) => k !== null && k !== undefined); return n; };
 globalThis.document = {createElementNS: (ns, tag) => node(tag)};
+delete globalThis.BroadcastChannel;  // node has one, and an open channel keeps node running: the sync tests bring their own
 const POSTS = [];
 let ANSWER = null;  // what the fake server says to a read: a result, or an Error
 globalThis.SERVE = {post: (path, body) => { POSTS.push([path, body, "post"]); return ANSWER instanceof Error ? Promise.reject(ANSWER) : Promise.resolve({result: ANSWER}); }};
@@ -364,6 +365,110 @@ assert.strictEqual(find(rows[6], cls("off")).length, 1);                        
 assert.strictEqual(find(rows[6], cls("model")).length, 0);
 assert.ok(find(rows[0], cls("rt-ctx"))[0].props.title.includes('"pct":"25%"'));
 """)
+
+
+CHANNEL = r"""
+const SENT = [];
+globalThis.BroadcastChannel = class { constructor(name) { this.name = name; globalThis.CHANNEL = this; } postMessage(m) { SENT.push(m); } };
+globalThis.MutationObserver = class { constructor(fn) { globalThis.WATCH = fn; } observe() {} disconnect() { globalThis.WATCH = null; } };
+document.body = {};
+"""
+
+
+def run_synced(body: str) -> dict:
+    """`run` with a fake BroadcastChannel and MutationObserver, made before chat.js's code runs (the slider sync is set up when the file loads)."""
+    script = FAKE % {"texts": json.dumps(TEXTS["en"]), "code": CHANNEL + cut(), "body": body}
+    done = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=60)
+    found = json.loads(done.stdout.strip().splitlines()[-1]) if done.stdout.strip() else {"error": done.stderr}
+    if "error" in found:
+        raise AssertionError(found["error"])
+    return found
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class SyncTest(unittest.TestCase):
+    """1.9.8 (the person): every Brain slider of a task moves together, in the page and across windows; only the one moved keeps the level, by its own rule."""
+
+    START = """
+      ANSWER = {mode: "harness", level: 1, set_level: 1, max_level: 3, max_reason: "", levels: LEVELS};
+      const think = {mode: "harness", level: 1, max_level: 3, max_reason: ""};
+      const say = brain({task: "fix-the-tests", think, save: true});
+      const answer = brain({task: "fix-the-tests", think, save: false});
+      const other = brain({task: "another-task", think, save: true});
+      await tick(); await tick();
+      const now = (s) => find(s.node, "brain-slide").attrs["aria-valuenow"];
+      const key = (s, k) => find(s.node, "brain-slide").listeners.keydown[0]({key: k, preventDefault() {}});
+    """
+
+    def test_a_draft_moves_the_others_at_once_and_a_closed_draft_puts_them_back(self) -> None:
+        found = run_synced(self.START + """
+          answer.node.isConnected = true;
+          key(answer, "End");
+          out.say = now(say); out.other = now(other);
+          const plan = brainPlan("fix-the-tests");
+          out.plan = [plan.level, plan.kept, plan.facts.model.id];
+          out.sent = SENT.map((m) => [m.task, m.level, m.kept]);
+          out.posts = POSTS.filter((p) => p[1].step === "set").length;
+          WATCH(); answer.node.isConnected = false; WATCH();
+          out.back = now(say);
+          const after = brainPlan("fix-the-tests");
+          out.after = [after.level, after.kept];
+        """)
+        self.assertEqual((found["say"], found["other"]), ("3", "1"))  # the same task follows; another task does not
+        self.assertEqual(found["plan"], [3, False, "m-big"])  # the model mark can name what the next message runs on
+        self.assertEqual(found["sent"], [["fix-the-tests", 3, False]])  # and the board's other windows hear it
+        self.assertEqual(found["posts"], 0)  # a draft keeps nothing by moving
+        self.assertEqual(found["back"], "1")
+        self.assertEqual(found["after"], [1, True])
+
+    def test_a_kept_move_is_kept_once_and_the_draft_takes_it_as_kept(self) -> None:
+        found = run_synced(self.START + """
+          ANSWER = {mode: "harness", level: 2, set_level: 2, max_level: 3, max_reason: "", levels: LEVELS};
+          key(say, "ArrowRight");
+          out.answer = now(answer);
+          await new Promise((go) => setTimeout(go, 450)); await say.settled();
+          out.sets = POSTS.filter((p) => p[1].step === "set").map((p) => p[1].level);
+          out.changed = answer.changed();
+          out.kept = SENT.map((m) => [m.level, m.kept]);
+        """)
+        self.assertEqual(found["answer"], "2")
+        self.assertEqual(found["sets"], [2])  # only the slider that was moved keeps it
+        self.assertFalse(found["changed"])  # the draft would not send it again
+        self.assertEqual(found["kept"], [[2, False], [2, True]])
+
+    def test_another_window_moves_this_pages_sliders_without_sending_it_back(self) -> None:
+        found = run_synced(self.START + """
+          CHANNEL.onmessage({data: {task: "fix-the-tests", level: 0, kept: true, facts: null}});
+          out.say = now(say); out.answer = now(answer); out.sent = SENT.length;
+          out.changed = answer.changed();
+        """)
+        self.assertEqual((found["say"], found["answer"]), ("0", "0"))
+        self.assertEqual(found["sent"], 0)
+        self.assertFalse(found["changed"])
+
+    def test_an_approval_or_answer_that_went_marks_its_level_kept(self) -> None:
+        found = run_synced(self.START + """
+          const pick = modelPick("fix-the-tests", {button: true, act: true, think});
+          await tick(); await tick();
+          find(pick.node, "brain-slide").listeners.keydown[0]({key: "End", preventDefault() {}});
+          out.went = await pick.apply();
+          const plan = brainPlan("fix-the-tests");
+          out.plan = [plan.level, plan.kept];
+          out.say = now(say);
+        """)
+        self.assertEqual(found["went"], {"think": 3})
+        self.assertEqual(found["plan"], [3, True])
+        self.assertEqual(found["say"], "3")
+
+    def test_the_model_mark_shows_the_next_model_in_its_own_colour(self) -> None:
+        self.assertIn("CHAT.brainPlan(desk.name)", DESK)
+        self.assertIn('classList.toggle("is-next"', DESK)
+        self.assertIn('addEventListener("harness:brain"', DESK)
+        self.assertIn(".then(() => slider.applied())", DESK)  # This task's Apply
+        css = (WEB / "desk.css").read_text(encoding="utf-8")
+        self.assertIn(".tk-model-slot.is-next{color:var(--run)", css)
+        for code in ("en", "zh"):
+            self.assertIn("{now}", TEXTS[code]["desk.mark.next.still"])
 
 
 if __name__ == "__main__":

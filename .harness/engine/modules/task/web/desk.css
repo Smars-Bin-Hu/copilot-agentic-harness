@@ -329,6 +329,8 @@ html.embed pre{overflow-x:auto}
 .tk-mlv{font-weight:600;color:#7a3fb0}html[data-theme="dark"] .tk-mlv{color:#d9a6f5}
 .tk-msep{color:var(--soft)}
 .tk-mname{min-width:0;max-width:14em;overflow:hidden;text-overflow:ellipsis}
+.tk-model-slot.is-next{color:var(--run);border-color:var(--run-line);border-style:dashed}  /* 1.9.8: the model the Brain level moved to, from the next message on */
+.tk-mnext-h{color:var(--run)}
 .tk-ctx{flex:none;display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 6px;border-radius:8px;cursor:pointer;font-size:12.5px;font-variant-numeric:tabular-nums}
 .tk-ctx:hover,.tk-ctx:focus-visible,.tk-ctx[aria-expanded="true"]{background:var(--hover)}.tk-ctx[hidden]{display:none}
 .tk-ctx .st-ring{width:18px;height:18px}

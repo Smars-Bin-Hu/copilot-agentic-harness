@@ -69,6 +69,44 @@ const CHAT = (function () {
     lines.push(t("ui.brain.card.read"));
     return lines.filter(Boolean).join("\n");
   }
+  // 1.9.8 (the person): every Brain slider of one task moves together: Say something, the model mark's panel, Answer and approval cards, This task; in this page and in the board's
+  // other windows and tabs (BroadcastChannel). Only the slider the person moved keeps the level, by its own rule (Say something and the mark's panel at once; Answer, an approval and
+  // This task with what they go with). A draft that closes unsent puts the others back on the kept level. A read from the board is the truth again for the sliders not being moved.
+  // `brainPlan(task)`: the level shown now and what it does (`levels` item: model, effort, context), for the model mark; the event "harness:brain" says it changed.
+  const SYNC = {peers: new Map(), shown: new Map(), drafts: new Set(), channel: null, watch: null};
+  try { SYNC.channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("harness.brain") : null; } catch (error) { SYNC.channel = null; }
+  if (SYNC.channel && typeof SYNC.channel.unref === "function") SYNC.channel.unref();  // node (the tests run this file there) would otherwise wait on the channel for ever
+  function peersOf(task) {  // the live sliders of a task (weak: a panel's slider that was thrown away goes)
+    const refs = SYNC.peers.get(task) || [], live = [];
+    for (const ref of refs) { const one = typeof ref.deref === "function" ? ref.deref() : ref; if (one) live.push(one); }
+    SYNC.peers.set(task, refs.filter((ref) => (typeof ref.deref === "function" ? ref.deref() : ref)));
+    return live;
+  }
+  function join(task, one) { if (!task) return; const refs = SYNC.peers.get(task) || []; refs.push(typeof WeakRef === "function" ? new WeakRef(one) : one); SYNC.peers.set(task, refs); }
+  const said = (task, level, kept) => { if (typeof document.dispatchEvent === "function" && typeof CustomEvent === "function") document.dispatchEvent(new CustomEvent("harness:brain", {detail: {task, level, kept}})); };
+  function tell(task, level, kept, from, facts, far) {
+    if (!task) return;
+    SYNC.shown.set(task, {level, kept, facts: facts || null});
+    for (const one of peersOf(task)) if (one !== from) one.follow(level, kept);
+    if (!far && SYNC.channel) { try { SYNC.channel.postMessage({task, level, kept, facts: facts || null}); } catch (error) { /* another window misses one move; its next read puts it right */ } }
+    said(task, level, kept);
+  }
+  if (SYNC.channel) SYNC.channel.onmessage = (event) => { const m = event && event.data; if (m && typeof m.task === "string" && typeof m.level === "number") tell(m.task, m.level, Boolean(m.kept), null, m.facts, true); };
+  function watchDrafts() {  // a draft's window or card closed without sending: the others go back to the kept level
+    if (SYNC.watch || typeof MutationObserver !== "function") return;
+    SYNC.watch = new MutationObserver(() => {
+      for (const one of [...SYNC.drafts]) if (one.left()) { SYNC.drafts.delete(one); tell(one.task, one.kept(), true, one); }
+      if (!SYNC.drafts.size) { SYNC.watch.disconnect(); SYNC.watch = null; }
+    });
+    SYNC.watch.observe(document.body, {childList: true, subtree: true});
+  }
+  function brainPlan(task) {
+    const live = peersOf(task), shown = SYNC.shown.get(task);
+    const level = shown ? shown.level : live.length ? live[0].kept() : null;
+    if (typeof level !== "number") return null;
+    for (const one of live) { const item = one.item(level); if (item) return {level, kept: shown ? shown.kept : true, facts: item}; }
+    return {level, kept: shown ? shown.kept : true, facts: shown && shown.facts && shown.facts.level === level ? shown.facts : null};
+  }
   function brain(opts) {
     opts = opts || {};
     const seed = opts.think || {};
@@ -80,8 +118,8 @@ const CHAT = (function () {
     const slide = h("div", {class: "brain-slide", role: "slider", tabindex: "0", "aria-label": t("ui.brain.label"), "aria-valuemin": "0"}, h("div", {class: "track"}, fill, ...stops), thumb);
     const name = h("span", {class: "brain-name"}), cost = h("span", {class: "brain-cost"});
     const words = h("span", {class: "brain-txt", tabindex: "0"}, name, cost);
-    const said = h("span", {class: "brain-err", role: "alert", hidden: ""});
-    const node = h("div", {class: "brain", "data-level": "0"}, slide, words, said);
+    const sayErr = h("span", {class: "brain-err", role: "alert", hidden: ""});
+    const node = h("div", {class: "brain", "data-level": "0"}, slide, words, sayErr);
     const itemOf = (level) => (s.levels || []).find((one) => one && one.level === level) || null;
     function paint() {
       const lv = Math.min(s.level, s.max), item = itemOf(lv);
@@ -108,6 +146,7 @@ const CHAT = (function () {
       s.set = typeof result.set_level === "number" ? result.set_level : typeof result.level === "number" ? result.level : s.set;
       if (!s.touched) s.level = typeof result.level === "number" ? result.level : s.level;
       paint();
+      if (opts.task) said(opts.task, Math.min(s.level, s.max), !s.touched);  // the levels came: the model mark can name what the level does
       return result;
     }
     const body = () => (opts.task ? {task: opts.task, step: "read"} : {kind: s.kind, step: "read", ...(s.touched ? {level: s.level} : {})});
@@ -120,8 +159,9 @@ const CHAT = (function () {
       clearTimeout(s.timer);
       s.timer = setTimeout(() => {
         const level = s.level;
-        keepRun = ACTIONS.call("/api/think", {task: opts.task, step: "set", level}, {act: "setting"}).then((data) => { s.error = ""; s.touched = false; take(data && data.result); }, (error) => {
-          s.error = shown(error); s.touched = false; s.level = s.set; said.textContent = s.error; said.hidden = false; paint();  // refused: the slider goes back to the level the task keeps, with the reason
+        keepRun = ACTIONS.call("/api/think", {task: opts.task, step: "set", level}, {act: "setting"}).then((data) => { s.error = ""; s.touched = false; take(data && data.result); tell(opts.task, s.set, true, me, itemOf(s.set)); }, (error) => {
+          s.error = shown(error); s.touched = false; s.level = s.set; sayErr.textContent = s.error; sayErr.hidden = false; paint();  // refused: the slider goes back to the level the task keeps, with the reason
+          tell(opts.task, s.set, true, me, itemOf(s.set));
         });
       }, 400);
     }
@@ -129,10 +169,14 @@ const CHAT = (function () {
       if (s.off) return;
       const next = Math.max(0, Math.min(s.max, n));
       if (next === Math.min(s.level, s.max)) return;
-      s.level = next; s.touched = true; s.error = ""; said.hidden = true;
+      s.level = next; s.touched = true; s.error = ""; sayErr.hidden = true;
       paint();
       if (opts.changed) opts.changed(next);
-      if (opts.save && opts.task) keep();
+      if (opts.task) {
+        tell(opts.task, next, false, me, itemOf(next));  // every other slider of the task and the model mark show it at once
+        if (opts.save) keep();
+        else { if (next !== s.set) SYNC.drafts.add(me); else SYNC.drafts.delete(me); watchDrafts(); }
+      }
     }
     const at = (event) => { const rect = slide.getBoundingClientRect(); return Math.round((event.clientX - rect.left - 13) / Math.max(1, rect.width - 26) * 3); };
     slide.addEventListener("pointerdown", (event) => { if (s.off) return; slide.setPointerCapture(event.pointerId); slide.classList.add("drag"); set(at(event)); });
@@ -145,6 +189,22 @@ const CHAT = (function () {
       if (to !== undefined) { event.preventDefault(); set(to); }
     });
     paint();
+    let wasIn = false;
+    const me = {
+      task: opts.task || "",
+      kept: () => s.set,
+      item: (level) => itemOf(level),
+      left: () => { if (node.isConnected) { wasIn = true; return false; } return wasIn; },  // was on the page and is no more
+      follow(level, kept) {  // another slider of the task moved (kept: the board keeps it now)
+        if (kept) s.set = level;
+        if (s.off && !kept) return;
+        clearTimeout(s.timer);
+        s.level = Math.max(0, Math.min(s.max, level)); s.touched = s.level !== s.set; s.error = ""; sayErr.hidden = true;
+        if (kept) SYNC.drafts.delete(me);
+        paint();
+      },
+    };
+    join(opts.task, me);
     const loaded = opts.read === false ? Promise.resolve(null) : read().catch(() => null);
     return {
       node, loaded, read,
@@ -156,6 +216,8 @@ const CHAT = (function () {
       restore(level) { const next = Math.max(0, Math.min(s.max, Number(level) || 0)); s.level = next; s.touched = true; paint(); return read().catch(() => null); },  // 1.9.2 (N3): a draft's level comes back as the person's pick
       enable(on) { s.off = !on; slide.tabIndex = on ? 0 : -1; paint(); },  // Don't wake the agent: nothing is sent, the slider is grey and says so (B13)
       settled: () => keepRun,
+      applied() { SYNC.drafts.delete(me); if (opts.task) tell(opts.task, Math.min(s.level, s.max), true, me, itemOf(Math.min(s.level, s.max))); s.set = Math.min(s.level, s.max); s.touched = false; },  // a draft went with its message, approval or Apply
+      dropped() { SYNC.drafts.delete(me); if (opts.task && s.touched) tell(opts.task, s.set, true, me); },  // a draft's window was cancelled
     };
   }
   // Is the slider the way to pick for this task? `mode` from the row (`think.mode`) when the page has it; else a read says it (and a board without the brain-route back end: no).
@@ -186,8 +248,8 @@ const CHAT = (function () {
         return ready.then((now) => {
           if (!now.slider) return now.apply();
           if (!now.slider.changed()) return {};
-          if (opts.act) return {think: now.slider.level()};  // checked with the approval: a refusal approves nothing and keeps nothing
-          return ACTIONS.call("/api/think", {task, step: "set", level: now.slider.level()}, {act: "setting"}).then(() => ({}));
+          if (opts.act) { now.slider.applied(); return {think: now.slider.level()}; }  // checked with the approval: a refusal approves nothing and keeps nothing
+          return ACTIONS.call("/api/think", {task, step: "set", level: now.slider.level()}, {act: "setting"}).then(() => { now.slider.applied(); return {}; });
         });
       },
     };
@@ -1195,5 +1257,5 @@ const CHAT = (function () {
     return card;
   }
 
-  return {panel, stop, withdraw, create, seen, confirm, question, card, fileTray, modelPick, brain, brainName, just, decided: () => decided};
+  return {panel, stop, withdraw, create, seen, confirm, question, card, fileTray, modelPick, brain, brainPlan, brainName, just, decided: () => decided};
 })();

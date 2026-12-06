@@ -228,12 +228,10 @@ The defaults are in `.harness/policies/<file>`; overrides go in the `.override.j
 | task.json | `autorun.relay.grace_seconds` | How long an idle chat waits before the board sends the next message |
 | task.json | `autorun.relay.backoff` | Seconds to wait after the first, second and third relay error |
 | task.json | `autorun.relay.max_errors` | After how many relay errors in a row the run stops (`error`) |
-| task.json | `mapreduce.max_agents` | After the user types `/generic-mapreduce` once, how many times the mapper can be called at most. `0` switches it off |
-| task.json | `mapreduce.minutes` | Within how many minutes these calls are valid |
 | task.json | `subagents.max_workers` | The most workers a task's workers switch may allow at once (3 if missing; `task subagents set --workers` takes 1 up to this) |
 | task.json | `autorun.stale_minutes` | A worker call still open after that long is taken as lost: it gets an end row with result `lost` and holds no later call back |
 
-There is no key for the autorun spend limit and none for parallel autorun (`autorun.max_parallel`): the Credits limit is the task's, and parallel workers are the task's workers switch. The mapper has no task switch; its keys `mapreduce.max_agents` and `mapreduce.minutes` are as they were.
+There is no key for the autorun spend limit and none for parallel autorun (`autorun.max_parallel`): the Credits limit is the task's, and parallel workers are the task's workers switch. The reader (mapper) has no switch of its own: the task's Parallel subagents switch counts readers and workers together.
 
 **The step note `(files: ...)`.** A step of `TODO.md` that changes files may end with `(files: a, b)`: paths relative to the task folder, comma-separated, at the end of the step line, with or without `(model: x)` in any order; a step that only reads has none. The agent writes it with the plan; you can edit it like any step. The paths are the step's scope, held for its worker from the call on: two steps that list the same file never run at the same time. A step without it runs alone.
 
@@ -294,7 +292,7 @@ They are answered by [the Copilot extension](../.github/extensions/harness/) (no
 | --- | --- |
 | `SessionStart`, `UserPromptSubmit` | task (injects the session id, the rules and the language; with a task, injects how far the task is; reads `[review]=n`, and `[ZH]` or `[EN]` for the language of the replies of the session) |
 | `userPromptTransformed` | No module handles it; the core puts back what `UserPromptSubmit` told the prompt when it is missing from the text the model gets. VS Code's own reminders (to rename the chat) take the one place of `additionalContext`, and ours is lost there. Its key is camelCase: it has no VS Code name |
-| `PreToolUse` | task (subagents: with a task and checks on, lets the reviewer through; in a task with autorun on, lets the worker through; after the user types `/generic-mapreduce`, lets the mapper through and counts the calls), gate (guardrails, the write scope of a task, target repositories, dangerous commands) |
+| `PreToolUse` | task (subagents: with a task and checks on, lets the reviewer through; in a task with autorun on, lets the worker through; with the task's Parallel subagents switch on, lets the mapper through), gate (guardrails, the write scope of a task, target repositories, dangerous commands) |
 | `PostToolUse` | task (notes the writes in a task; after the reviewer answers, writes the verdict to disk; the return of the question tool), gate (what a command printed, for the reach of a listed system), and the call log (the commands and paths of a finished call, the knowledge base files it read). Started only for the tools it does something for, see below |
 | `PostToolUseFailure` | observe (when a tool call fails there is only this event, no `PostToolUse`; the log records the tool name and the error the platform gives) |
 | `SubagentStart` | task (tells the reviewer where the review package is; tells the mapper it is read only and hands in a summary only) |

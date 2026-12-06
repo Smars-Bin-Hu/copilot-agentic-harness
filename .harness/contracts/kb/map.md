@@ -1,6 +1,6 @@
 # The repository map and the toolkit, v1
 
-The map lists every object of the target repositories and every use between them, made by script. `harness kb map` builds it; `kb near`, `kb split` and `kb gaps` read it. The harness does the generic part (git, the cache, resolving names, the questions). What depends on the stack (how a procedure, a job or a class looks in a file) is the **toolkit**: a few extractors a team makes for its own code with `/generic-kb-toolkit-design` and `/generic-kb-toolkit-build`, kept in the knowledge base. Nothing here reaches a database or a production system.
+The map lists every object of the target repositories and every use between them, made by script. `harness kb map` builds it; `kb near`, `kb split` and `kb gaps` read it. The harness does the generic part (git, the cache, resolving names, the questions). What depends on the stack (how a procedure, a job or a class looks in a file) is the **toolkit**: a few extractors a team makes for its own code with `/generic-kb-toolkit-design` and `generic-kb-toolkit-build`, kept in the knowledge base. Nothing here reaches a database or a production system.
 
 ## The toolkit
 

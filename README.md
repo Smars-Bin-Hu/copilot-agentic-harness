@@ -149,7 +149,7 @@ After that, daily use takes one sentence: press **New task** on the board, or te
 | **"Done" comes without evidence.** What changed and who checked it are hard to trace afterwards | **Visible and reviewable.** Every session has a log and every task has a report. `harness task list` shows which tasks are waiting for you |
 | **Cost is hard to control.** Small tasks go through the same heavy process | **Saves time and money.** Commands do the deterministic work instead of the model, the agent reads only what it needs, and small tasks skip the heavy process |
 
-There is more: queued write-back when several tasks target the same repository, tasks that update the knowledge base, parallel chunked reading (`/generic-mapreduce`), and autorun, where a scheduler and a worker for each step work through a checklist unattended (beta). See [features](docs/02-features.md) for the full list.
+There is more: queued write-back when several tasks target the same repository, tasks that update the knowledge base, parallel chunked reading by read-only reader subagents (the agent decides, with the Parallel subagents switch on), and autorun, where a scheduler and a worker for each step work through a checklist unattended (beta). See [features](docs/02-features.md) for the full list.
 
 > The gate checks the text of a command. It **prevents mistakes; it does not stop someone who is trying to get around it**. Do not treat it as a sandbox.
 

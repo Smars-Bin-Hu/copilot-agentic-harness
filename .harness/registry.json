@@ -142,7 +142,7 @@
         ".github/agents/worker.agent.md",
         ".github/agents/super.agent.md",
         ".github/agents/taskmain.agent.md",
-        ".github/skills/generic-mapreduce/",
+        ".github/skills/harness-who-does-it/",
         ".github/skills/harness-autorun/",
         ".harness/tests/test_autorun.py",
         ".harness/tests/test_autorun_hooks.py",

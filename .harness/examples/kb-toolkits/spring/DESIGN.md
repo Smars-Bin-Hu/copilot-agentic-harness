@@ -1,6 +1,6 @@
 # Toolkit design: spring (sample)
 
-Built by following `/generic-kb-toolkit-design` and `/generic-kb-toolkit-build` on [spring-petclinic](https://github.com/spring-projects/spring-petclinic) (commit `500158f`), to check that the method works outside data engineering. The facts are about that repository; a team replaces them with its own.
+Built by following `/generic-kb-toolkit-design` and `generic-kb-toolkit-build` on [spring-petclinic](https://github.com/spring-projects/spring-petclinic) (commit `500158f`), to check that the method works outside data engineering. The facts are about that repository; a team replaces them with its own.
 
 ## Objects
 

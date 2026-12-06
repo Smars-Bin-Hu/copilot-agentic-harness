@@ -38,7 +38,7 @@ The harness does the generic part of the map (git, the cache, resolving names, `
 4. **Ask the user** for 5 to 10 uses they know to be true, at least one per kind of file ("job X runs procedure Y", "service A calls endpoint B of service C"). These become `facts.jsonl`. Ask also: which folders hold retired code, and whether any of it still runs; which wrappers start a job or a package by name; which loops run the rows of a configuration table, and whether those rows are in a script; which things run that are not in any file (scheduler settings); how production objects could be listed (for `kb gaps`).
 5. **Compare with the samples** in `.harness/examples/kb-toolkits/`: `sqlserver/` (data engineering: procedures, jobs, packages) and `spring/` (a backend service: endpoints, controllers, entities; its `DESIGN.md` shows the rounds). A simple stack may need no Python at all: the built-in `regex` extractor takes rules in `toolkit.json`.
 6. **Write `TOOLKIT-DESIGN.md`** at the root of the task folder from [toolkit-design.md](./templates/toolkit-design.md). Every decision cites a sample file (`<repo>/<path>`).
-7. **Hand over**: tell the user the kinds of object, the facts, and the blind spots in a few lines, and that `/generic-kb-toolkit-build` builds it after they approve. Change the design until they do.
+7. **Hand over**: tell the user the kinds of object, the facts, and the blind spots in a few lines, and that you will build it with `generic-kb-toolkit-build` after they approve. Change the design until they do.
 
 ## Gotchas
 

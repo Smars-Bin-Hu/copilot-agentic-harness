@@ -1,6 +1,6 @@
 ---
 name: mapper
-description: The read-only chunk reader. After the user types /generic-mapreduce, the default agent calls several in parallel. Each reads the part it is given and hands in only a summary with sources. It changes no file and runs no command.
+description: The read-only reader. The default agent calls it by itself when the task's Parallel subagents switch is on, several in parallel for a job that needs a lot of reading. Each reads the part it is given and hands in only a summary with sources. It changes no file and runs no command.
 user-invocable: false
 agents: []
 model: ['Claude Sonnet 5.5 (copilot)', 'Claude Sonnet 5.5', 'Claude Haiku 5.5 (copilot)', 'Claude Haiku 5.5', 'Claude Haiku 4.5 (copilot)', 'Claude Haiku 4.5']

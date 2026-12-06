@@ -120,13 +120,13 @@ There are three, all switched on by you; the agent cannot switch them on.
 - Every other subagent is refused. The board's `super` chat is not a subagent: see [the super agent view](#the-super-agent-view). A session in admin mode cannot call a subagent.
 - The platform's own semantic search is a tool and is not under this limit.
 
-The switches of a task are set in one place: `harness task subagents set` (terminal only, no code). `harness task subagents status` shows them: the independent checks, the workers, the Credits limit, the Credits spent, and whether the limit is reached. On a served board the same switches are in the **Subagents** window of the task page (This task › Subagents): Independent review, Parallel workers, Autorun and the Credits limit, each with a small figure of what it does.
+The switches of a task are set in one place: `harness task subagents set` (terminal only, no code). `harness task subagents status` shows them: the independent checks, the workers, the Credits limit, the Credits spent, and whether the limit is reached. On a served board the same switches are in the **Subagents** window of the task page (This task › Subagents): Independent review, Parallel subagents (readers and workers), Autorun and the Credits limit, each with a small figure of what it does.
 
 ### Reading in parallel chunks: the reader (mapper)
 
 For a job that needs a lot of reading and can be split into parts that have nothing to do with each other. For example: the three possible causes of a failure, each looked into; the knowledge bases of five domains, each summed up on one page.
 
-- **You switch it on with the Parallel subagents switch** of the task, not with a command. The agent decides when a job is worth splitting, using the skill `harness-who-does-it`; you never type its name.
+- **You switch it on with the Parallel subagents switch** of the task, not with a command; a reader is called only inside a task. The agent decides when a job is worth splitting, using the skill `harness-who-does-it`; you never type its name.
 - **Read only**: the subagent `mapper` (the reader) has no edit tools and no terminal. Each reads its own part and hands in a summary with sources (path and line number). The main agent puts them together. A reader can work before a plan is approved.
 - **There is one limit**: the switch is a number, 2 or 3. At most that many readers and workers run at the same time, in any mix. The task's Credits limit still stops every subagent call when it is reached.
 - **With the switch off** the agent reads everything itself. When it thinks parallel reading would clearly help, it says so in one line and that it costs roughly several times the usage. It cannot switch it on.
@@ -144,6 +144,15 @@ Workers are the way files are changed in parallel. They do not need autorun.
 - **What is kept for each call**: the files the worker wrote, its own Credits and its summary line (its `DONE:` line). The main agent reads only that line. With several workers at once the files are the ones the hooks saw, so a write through the terminal is not counted.
 - **What it does not do**: it does not judge the merged result. A target repository cannot be run, so each step's check stands alone.
 
+### A new task the agent proposes
+
+Sometimes a piece of work found inside a task is not part of it: a second bug found during an RCA, the test task after development, a knowledge-base change worth its own approval. The agent does not start it, and you do not copy a prompt into a new chat.
+
+- **The agent proposes it**: `harness task propose <name> --kind <kind> --text "<first message>" [--why "<why a new task>"] [--from]`. The skill `harness-who-does-it` says when.
+- **You get a card**, on the task's Live tab and in the super agent's list: "New task?", the name, the kind, "takes this task's conclusions" when `--from` was given, the first message, and why. **Start** opens it as **New task** does, with those words as your first message (your face in Live); with `--from` the task's conclusions are copied into the new task's `REF/from-<task>/`, as `task fork` does. **Dismiss** removes the card, and the agent is told once at its next message not to propose it again.
+- **Even when you asked for it in chat**, the agent proposes and you press Start: the board cannot tell who asked, a click can.
+- At most 5 open proposals per task. Without a running board the command prints the command and the first message for you to run.
+
 ### Credits limit: one limit for the whole task
 
 - **Set it**: `harness task subagents set --credits N` (a whole number from 1); `--credits none` takes the limit away. Only you can set it. **Default: no limit until you set one.** `harness task subagents status` shows the workers and the limit.
@@ -153,7 +162,7 @@ Workers are the way files are changed in parallel. They do not need autorun.
 
 ### The three switches together
 
-A task has three switches that mix freely, and one Credits limit for the whole task: independent review (off, or `[review]=n`), workers at once (1, 2 or 3), and autorun (on or off). The main agent runs the flow; workers and reviewers are its subagents. A subagent does its part and hands back a summary; the main agent reads only the summary.
+A task has three switches that mix freely, and one Credits limit for the whole task: independent review (off, or `[review]=n`), parallel subagents at once (1 is off, 2 or 3: readers and workers together), and autorun (on or off). The main agent runs the flow; readers, workers and reviewers are its subagents. A subagent does its part and hands back a summary; the main agent reads only the summary.
 
 **The plan does not know the switches.** A plan always holds the steps, the files of each step, and the checkpoints: the steps after which the work is checked, marked `[check]` by the agent that writes the plan, by the size of the work. There is always a checkpoint after the last step; an older plan with none has only that one. The switches are read when work is handed out, so a switch you change in the middle counts from the next step.
 

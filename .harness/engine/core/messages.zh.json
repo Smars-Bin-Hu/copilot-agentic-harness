@@ -3953,7 +3953,7 @@
   "dock.help": "需要什么帮助？",
   "dock.ask": "提问",
   "dock.ask.ph": "关于 harness 的用法，随便问",
-  "dock.help.title": "Help desk",
+  "dock.help.title": "帮助台",
   "dock.help.empty": "问问怎么用 harness。agent 会读它的文档，在这里回答。它不会改任何文件。",
   "dock.help.ex.1": "这个调用为什么被 held？",
   "dock.help.ex.2": "怎么让一个 task 自己跑下去？",

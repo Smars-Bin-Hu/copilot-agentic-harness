@@ -807,7 +807,8 @@ def models_of(root_state: Dict[str, Any]) -> List[Dict[str, Any]]:
             size = properties.get("contextSize") or {}
             sizes = named(size)
             out.append({"id": str(model["id"]), "name": str(model.get("name") or model["id"]), "price": str((model.get("_meta") or {}).get("priceCategory") or ""),
-                        "thinking": {"levels": levels, "default": level.get("default"), "key": key, "labels": {str(item["id"]): item["label"] for item in choices}} if levels else None, "context": {"sizes": sizes, "default": size.get("default")} if sizes else None})
+                        "thinking": {"levels": levels, "default": level.get("default"), "key": key, "labels": {str(item["id"]): item["label"] for item in choices}} if levels else None, "context": {"sizes": sizes, "default": size.get("default")} if sizes else None,
+                        **({"source": str(model["_meta"]["source"])} if isinstance(model.get("_meta"), dict) and model["_meta"].get("source") else {})})  # 1.10: `byok` or `copilot` on the CLI way; the host gives none
     return out
 
 

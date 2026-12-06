@@ -30,11 +30,14 @@ def until(check: Any, seconds: float = 10.0) -> bool:
     return False
 
 
-class WayTests(TaskCase):
+class Picks(TaskCase):
     def pick(self, value: Any) -> None:
         path = config.override_path(self.root, "user")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({cliway.WAY_KEY: value}))
+
+
+class WayTests(Picks):
 
     def test_the_host_way_is_the_default_and_anything_else_is_the_host_way(self) -> None:
         self.assertEqual(cliway.way(self.root, FOUND), {"way": "host", "chosen": "host", "why": ""})
@@ -117,6 +120,7 @@ class LinkTests(TaskCase):
             self.addCleanup(patcher.stop)
         self.link = vslink.VsLink(self.root, turn=0.05, backoff=ahp.Backoff(0.05, 0.2))
         self.addCleanup(self.link.stop)
+        self.addCleanup(self.link.stop_host)  # runs first: the board stops its own host apart from the link, and so does this test
 
     def test_the_link_connects_through_copilot_cli_reads_no_token_and_lists_its_models(self) -> None:
         with mock.patch.object(vslink.ghauth, "token", side_effect=AssertionError("no token of gh is read on the CLI way")):
@@ -150,6 +154,147 @@ class LinkTests(TaskCase):
             self.link.own_host()
         self.assertFalse(cli.alive(), "Copilot CLI ended")
         self.assertIs(self.link.own, made.return_value)
+
+
+class CliStub:
+    """What `Ready` reads of the link on the CLI way."""
+
+    def __init__(self, host: Dict[str, Any], models: Any = (), ready: bool = True) -> None:
+        self.host, self.models, self.up = host, list(models), ready
+        self.waiting_for: list = []
+
+    def host_state(self) -> Dict[str, Any]:
+        return dict(self.host)
+
+    def status(self) -> Dict[str, Any]:
+        return {"ready": self.up}
+
+    def model_list(self) -> list:
+        return list(self.models)
+
+    def installed(self) -> Dict[str, Any]:
+        raise AssertionError("the CLI way needs no VS Code")
+
+    def login_state(self) -> Dict[str, Any]:
+        raise AssertionError("the CLI way needs no sign-in of the board's")
+
+
+class ReadyLineTests(Picks):
+    """Settings, You, Copilot and the Enter screen read the copilot line of `/api/ready`."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        patcher = mock.patch.object(cliway, "copilot", return_value=dict(FOUND, providers={"path": "/k/providers.json", "found": True, "private": True}))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def line(self, link: Any) -> Dict[str, Any]:
+        from modules.task import ready  # noqa: PLC0415
+
+        check = ready.Ready(self.root, link, lambda _root: {"errors": 0, "first": "", "failed": ""})
+        return check.copilot({"state": "ok"})
+
+    def test_a_ready_cli_way_counts_the_models_of_each_source_and_needs_neither_vs_code_nor_gh(self) -> None:
+        self.pick("cli")
+        found = self.line(CliStub({"state": "ready", "version": "1.0.121"}, [{"id": "anthropic/x", "source": "byok"}, {"id": "a", "source": "copilot"}, {"id": "b", "source": "copilot"}]))
+        self.assertEqual((found["state"], found["way"], found["byok"], found["copilot"], found["n"]), ("ok", "cli", 1, 2, 3))
+        self.assertEqual(found["providers"], {"path": "/k/providers.json", "found": True, "private": True})
+        self.assertEqual(found["cliway"]["chosen"], "cli")
+
+    def test_a_chat_with_no_extension_stops_the_way_and_a_stopped_cli_says_why(self) -> None:
+        self.pick("cli")
+        found = self.line(CliStub({"state": "ready", "unguarded": 1}, [{"id": "a", "source": "copilot"}]))
+        self.assertEqual((found["state"], found["why"]), ("fail", "cli-unguarded"))
+        found = self.line(CliStub({"state": "failed", "why": "Closed: ended"}))
+        self.assertEqual((found["state"], found["why"], found["detail"]), ("fail", "cli-failed", "Closed: ended"))
+        self.assertEqual(self.line(CliStub({"state": "stopped"}))["why"], "cli-starting")
+
+    def test_on_the_host_way_the_switch_is_offered_only_where_copilot_cli_is(self) -> None:
+        from test_board_enter import StubLink  # noqa: PLC0415
+
+        link = StubLink({"ready": True, "bound": 0, "unbound": 0, "why": "ok"})
+        link.waiting_for = ["fix-it"]
+        with mock.patch.object(cliway, "copilot", return_value=dict(FOUND)):
+            found = self.line(link)
+        self.assertEqual(found["cliway"]["way"], "host")
+        self.assertEqual(found["cliway"]["min"], "1.0.121")
+        self.assertEqual(found["cliway"]["waiting"], ["fix-it"])
+        with mock.patch.object(cliway, "copilot", return_value=dict(FOUND, found=False, path="", version="")):
+            self.assertNotIn("cliway", self.line(link), "a computer with no Copilot CLI shows today's card")
+
+    def test_a_cli_way_that_cannot_run_here_runs_the_host_way_and_says_why(self) -> None:
+        from test_board_enter import StubLink  # noqa: PLC0415
+
+        self.pick("cli")
+        with mock.patch.object(cliway, "copilot", return_value=dict(FOUND, too_old=True, version="1.0.98")):
+            found = self.line(StubLink({"ready": True, "bound": 0, "unbound": 0, "why": "ok"}))
+        self.assertNotEqual(found.get("way"), "cli")
+        self.assertEqual((found["cliway"]["chosen"], found["cliway"]["way"], found["cliway"]["why"]), ("cli", "host", "too-old"))
+
+
+class EnterButtonTests(TaskCase):
+    """The Enter screen's one button on the CLI way (prototype F)."""
+
+    def button(self, copilot: Dict[str, Any]) -> Dict[str, Any]:
+        from modules.task import ready  # noqa: PLC0415
+
+        check = ready.Ready(self.root, CliStub({"state": "ready"}), lambda _root: {"errors": 0, "first": "", "failed": ""})
+        checks = [{"id": "setup", "state": "ok"}, {"id": "paired", "state": "ok"}, {"id": "doctor", "state": "ok"}, dict(copilot, id="copilot")]
+        return check.button(checks, all(line["state"] == "ok" for line in checks))
+
+    def test_starting_stopped_no_extension_and_ready(self) -> None:
+        from core import messages  # noqa: PLC0415
+
+        starting = self.button({"state": "wait", "why": "cli-starting"})
+        self.assertEqual((starting["kind"], starting["off"], starting["label"]), ("wait", True, messages.text("ready.btn.cli.starting")))
+        stopped = self.button({"state": "fail", "why": "cli-failed", "detail": "Closed: ended"})
+        self.assertEqual((stopped["kind"], stopped["detail"]), ("restart-host", "Closed: ended"))
+        unguarded = self.button({"state": "fail", "why": "cli-unguarded"})
+        self.assertEqual((unguarded["kind"], unguarded["detail"]), ("restart-host", messages.text("board.enter.m.copilot.cli-unguarded")))
+        self.assertEqual(self.button({"state": "ok", "why": "ok", "n": 3})["kind"], "enter")
+
+
+class SwitchTests(TaskCase):
+    """The person picks the other way: the board switches once no chat works (the sweep of `boardserve`)."""
+
+    def test_a_running_host_of_the_other_way_is_stale_and_its_restart_stops_it(self) -> None:
+        link = vslink.VsLink(self.root, enabled=False)
+        old = mock.Mock()
+        link.own, link.own_way = old, "host"
+        with mock.patch.object(cliway, "way", return_value={"way": "cli", "chosen": "cli", "why": ""}):
+            self.assertTrue(link.host_stale())
+            self.assertEqual(link.restart_host(), {"state": "switched"})
+        old.stop.assert_called_once()
+        old.restart.assert_not_called()
+
+    def test_the_board_keeps_the_pick_in_the_persons_own_file_and_says_whom_it_waits_for(self) -> None:
+        from modules.task import boardserve  # noqa: PLC0415
+
+        board = boardserve.Board(self.root, False, 0, [])
+        self.addCleanup(board.link.stop)
+        with mock.patch.object(board, "apply_local", return_value={"state": "waiting", "busy": ["fix-it"]}):
+            answer = board.set_language({"copilot_way": "cli"})
+        self.assertEqual(answer, {"copilot_way": "cli", "switch": {"state": "waiting", "busy": ["fix-it"]}})
+        self.assertEqual(json.loads(config.override_path(self.root, "user").read_text())[cliway.WAY_KEY], "cli")
+        with self.assertRaises(Exception):
+            board.set_language({"copilot_way": "elsewhere"})
+
+
+class NotOnThisWayTests(TaskCase):
+    def test_withdraw_and_rewind_refuse_on_the_cli_way_and_touch_nothing(self) -> None:
+        link = vslink.VsLink(self.root, enabled=False)
+        link.own_way = "cli"
+        host = mock.Mock()
+        restore = mock.Mock()
+        job = vslink.Job("undo", "t")
+        with self.assertRaises(vslink.Refused) as caught:
+            link._undo(host, job, "ahp-chat:/x", {"state": {"activeTurn": {"id": "turn-1"}}})
+        self.assertEqual(caught.exception.why, "cli")
+        job = vslink.Job("rewind", "t", plan={"at": "2026-12-06T10:00:00Z", "restore": restore})
+        with self.assertRaises(vslink.Refused):
+            link._rewind(host, job, "ahp-chat:/x", {"state": {}})
+        self.assertEqual(host.mock_calls, [], "no stop, no read, no cut")
+        restore.assert_not_called()
 
 
 if __name__ == "__main__":

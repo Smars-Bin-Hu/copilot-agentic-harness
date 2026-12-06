@@ -74,6 +74,7 @@ from . import chatrounds, testrecord
 from . import boardlook, boardstream, boardtopics, hookserve, judgeguard, taskparts
 from . import boardnumbers, kbview
 from . import thinkfacts, thinklevel, modelwords
+from . import cliway
 from . import bundlejob, setupjob
 from . import taskfileedit
 from . import skillsend
@@ -1528,17 +1529,22 @@ class Board:
         turn and a question that waits for the person): else say which work, and the sweep restarts it once they are done. `{state: same | restarted | waiting, busy}`."""
         with meter.looking("hoststale"):  # 1.9.6 (D11): the file looks of this check are counted as the host's
             if not self.link.host_stale():
+                self.link.waiting_for = []
                 return {"state": "same"}
             busy = self.other_chats([])  # what the agent host says runs, from memory: no file of any task is read while a chat works
             if busy:
+                self.link.waiting_for = list(busy)
                 return {"state": "waiting", "busy": busy}
             names = self.working_tasks()
             busy = names + self.other_chats(names)
         if busy:
+            self.link.waiting_for = list(busy)  # 1.10: Settings shows whom a switch of the way waits for
             return {"state": "waiting", "busy": busy}
-        self.link.restart_host()
-        print(say("serve.did", action="agent host restart (Local settings)", task="-"), flush=True)
-        return {"state": "restarted"}
+        self.link.waiting_for = []
+        done = self.link.restart_host()
+        switched = (done or {}).get("state") == "switched"  # 1.10: the person picked the other way (`cliway`)
+        print(say("serve.did", action="switch of the way to the model" if switched else "agent host restart (Local settings)", task="-"), flush=True)
+        return {"state": "switched" if switched else "restarted"}
 
     def start_sweeper(self) -> None:
         threading.Thread(target=self.sweep_loop, daemon=True, name="board-sweep").start()
@@ -1985,6 +1991,15 @@ class Board:
     def set_language(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """The `language` setting of the harness (`en` or `zh`), written to `user.override.json` next to what the person already keeps there, as `task archive --remember` does. A paired browser only.
         The board reads it again at once (`sync_language`), so the answer already carries the new language and an open page loads its texts again."""
+        if "copilot_way" in data:  # 1.10: the way to the model on this computer: `host` (the board's own agent host) or `cli` (Copilot CLI); switched at once when no chat works, else once they are done (the sweep)
+            way = str(data.get("copilot_way") or "").strip().lower()
+            if way not in cliway.WAYS:
+                raise CommandError(say("serve.refused.request"))
+            self.keep_override(cliway.WAY_KEY, way)
+            cliway.forget()
+            switch = self.apply_local()
+            self.ready.dirty = True
+            return {"copilot_way": cliway.chosen(self.root), "switch": switch}
         if "models" in data:  # (1.9) who picks the model: `harness` (the default; the person has the brain slider) or `me`. Kept in the same file as the language; alone, or with a language
             who = str(data.get("models") or "").strip().lower()
             if who not in thinkfacts.MODES:

@@ -231,7 +231,7 @@ def guard_view(guard: Dict[str, Any]) -> Dict[str, Any]:
 
 
 class Refused(Exception):
-    """A send, steer or stop that was not done, and why (`why` is a key of `send.refused.*`): off, not-ready, unbound, unsure, changed, not-idle, not-busy, no-turn, timeout."""
+    """A send, steer or stop that was not done, and why (`why` is a key of `send.refused.*`): off, not-ready, unbound, unsure, changed, not-idle, not-busy, no-turn, timeout, cli (1.10: not on the CLI way)."""
 
     STATE_WHY = ("not-busy", "no-turn", "not-idle", "changed")  # 1.9.x: the refusals that say the state had already changed: the page is told "not applied", not "failed" (common.StateRefused)
 
@@ -349,6 +349,7 @@ class VsLink:
         self.follow_at = 0.0
         self.own: Any = None  # 1.8.x: the board's own agent host (made at the first open); 1.10: a `cliway.CliHost` on the CLI way
         self.own_way = ""  # 1.10: the way `own` was made for (`cliway.way`)
+        self.waiting_for: List[str] = []  # 1.10: the chats a switch of the way waits for (`boardserve.apply_local`), for Settings
         self.extension_told = False  # 1.9.8: the log line "the host does not hold the extension's answer" is written once per board
         self.trust = ""  # 1.8.x: declared / refused: did the board's own host take the workspace as trusted (VS Code 1.148 runs the hooks only then)
         self.signin: Dict[str, Any] = {"state": "", "login": "", "at": 0.0}  # 1.8.x: the last hand-over of gh's token: handed, no-gh, not-signed-in, cannot-run, slow, refused
@@ -512,7 +513,8 @@ class VsLink:
             # `queued`: the messages that go after the running turn; `retry`: the last turn ended in an error that Try again can run again (1.6.99)
             return {"rev": rev, "n": number, "bound": True, "state": state, "now": int(time.time() * 1000), **found, **({"resting": True} if resting else {}), "queued": ahp.queued(cached["state"]), "steering": self._steering(cached["state"], state), "retry": bool(ahp.resumable_turn(cached["state"])),
                     "round": chatlive.round_facts(cached["state"]),  # B9: the live numbers of the title of the round
-                    "activity": cached["state"].get("activity") or "", "background": list(cached["state"].get("backgroundWork") or [])}  # B15, B16
+                    "activity": cached["state"].get("activity") or "", "background": list(cached["state"].get("backgroundWork") or []),  # B15, B16
+                    **({"way": "cli"} if self.own_way == "cli" else {})}  # 1.10: the page greys Withdraw and says how a steer goes on the CLI way
 
     @staticmethod
     def _steering(held: Dict[str, Any], state: str) -> List[Dict[str, str]]:
@@ -862,7 +864,8 @@ class VsLink:
             self.models_wanted_at = time.monotonic()
             if not self.ready:
                 return {"on": [], "off": []}
-            on = [{"name": item.get("name") or item.get("id"), "price": item.get("price") or "", "window": (self.limits.get(item.get("id")) or {}).get("window")} for item in self.models]
+            on = [{"name": item.get("name") or item.get("id"), "price": item.get("price") or "", "window": (self.limits.get(item.get("id")) or {}).get("window"),
+                   **({"source": item["source"]} if item.get("source") else {})} for item in self.models]  # 1.10: the CLI way says where each model comes from
             return {"on": on, "off": [{"name": item["name"], "price": item["price"]} for item in self.models_off]}
 
     def running_chats(self) -> List[Dict[str, str]]:
@@ -1224,9 +1227,12 @@ class VsLink:
             return self.own
 
     def host_stale(self) -> bool:
-        """H5: the board's own agent host runs with older Local settings (tool folders, CA bundle, proxy) than `launchenv.extra` gives now."""
+        """H5: the board's own agent host runs with older Local settings (tool folders, CA bundle, proxy) than `launchenv.extra` gives now.
+        1.10: or the person picked the other way (`cliway`): the sweep switches once no chat works, as for Local's settings."""
         with self.lock:
-            own = self.own
+            own, made_for = self.own, self.own_way
+        if own is not None and self.way_changed(made_for):
+            return True
         if own is None or not own.stale(self.stale_memo.get):  # 1.9.x: the mark of Local's settings is worked out again only when a file it comes from moved (`hostmemo`)
             return False
         now = time.monotonic()
@@ -1254,12 +1260,23 @@ class VsLink:
         if own is not None:
             own.outdate()
 
+    def way_changed(self, made_for: str) -> bool:
+        """1.10: the way picked now is not the one the running host was made for."""
+        try:
+            return bool(made_for) and cliway.way(self.root)["way"] != made_for
+        except Exception:  # noqa: BLE001 - a choice that cannot be read changes nothing
+            return False
+
     def restart_host(self) -> Dict[str, Any]:
         """H5: stop the board's own agent host and start it again with the Local settings of now. The connection drops and the link opens it again (and hands gh's token).
-        A chat with a running turn stops: the caller asks only when none runs."""
+        A chat with a running turn stops: the caller asks only when none runs. 1.10: when the person picked the other way, the old one stops and the link opens the new one (`own_host`)."""
         with self.lock:
             own = self.own
             self.stale_checked = None
+            switch = own is not None and self.way_changed(self.own_way)
+        if switch:
+            own.stop()
+            return {"state": "switched"}
         return own.restart() if own is not None else {"state": "stopped"}
 
     def host_state(self) -> Dict[str, Any]:
@@ -1270,6 +1287,8 @@ class VsLink:
 
     def _open(self) -> ahp.Connection:
         """1.8.x: start (or adopt) the board's own agent host, connect over its TCP port, and hand it gh's token. No VS Code window is needed."""
+        if cliway.way(self.root)["way"] != "cli" and ahp.switched_off():  # the host way switched off: no host is made
+            raise ahp.NotReady("off")
         host = self.own_host()
         if isinstance(host, cliway.CliHost):  # 1.10: Copilot CLI signs in itself: no token of gh is read or handed
             host.start()
@@ -2879,6 +2898,8 @@ class VsLink:
         """Take the last turn out of the chat: the message of the person and all that answered it. The host cuts Copilot's own history too (the model forgets it: checked on a real chat), but files
         the agent changed stay changed. A turn that runs is stopped first (1.6.99: a message sent by mistake is taken back in one step). The chat is read again first, for the whole text and the
         last turn as it is now."""
+        if self.own_way == "cli":  # 1.10: Copilot CLI cannot cut a chat back (the bridge would drop the cut): nothing is stopped or changed
+            raise Refused("cli")
         active = held["state"].get("activeTurn") if isinstance(held["state"].get("activeTurn"), dict) else None
         if active and active.get("id"):
             link.dispatch(chat, {"type": "chat/turnCancelled", "turnId": active["id"], "duration": elapsed_ms(active.get("startedAt"))})
@@ -2906,6 +2927,8 @@ class VsLink:
         """Go back to before a message of the person (1.6.109). `plan.at`: when its restore point was taken; its turn is the one the person started nearest before it. `plan.dry`: only
         say how many turns would go. Else `plan.restore()` puts the files back (given by the board), and then the chat is cut before that turn; the turn not found, nothing is done.
         Read again in full first: the board keeps only the last turns."""
+        if self.own_way == "cli":  # 1.10: as Withdraw: Copilot CLI cannot cut the chat, so neither the files nor the chat go back
+            raise Refused("cli")
         plan = job.plan or {}
         link.unsubscribe(chat)
         full = link.subscribe(chat)

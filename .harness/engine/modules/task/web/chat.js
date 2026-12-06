@@ -18,6 +18,15 @@ const CHAT = (function () {
   function remember(choice) { try { localStorage.setItem(LAST, JSON.stringify(choice)); } catch (error) { /* kept for this dialog only */ } }
   // The context sizes a model offers (1.6.109), for every dialog that picks a model: a select that shows only when the model has more than one size, at its default unless `keep` names
   // another. `chosen()`: the size picked, as text, or "" when the model has none to pick. `fill(found, keep)` fills it for a model of the host's list.
+  // 1.10: the models a menu lists. On the CLI way each model says where it comes from (`source`: byok or copilot): the menu groups them, the API key's first. Elsewhere: the plain list.
+  function modelOptions(models, label) {
+    const option = (item) => h("option", {value: item.id}, label ? label(item) : modelLabel(item.id, item.name, true));
+    if (!models.some((item) => item.source)) return models.map(option);
+    return ["byok", "copilot"].map((kind) => [kind, models.filter((item) => (item.source || "copilot") === kind)]).filter(([, list]) => list.length)
+      .map(([kind, list]) => h("optgroup", {label: t(kind === "byok" ? "ui.form.model.byok" : "ui.form.model.copilot")}, list.map(option)));
+  }
+  // 1.10: an API-key model on the CLI way takes no thinking effort: the control is grey and says why on hover.
+  const effortWhy = (found) => (found && found.source === "byok" ? t("ui.form.thinking.byok") : null);
   function sizePick(select, holder) {
     const sizes = (found) => (found && found.context && found.context.sizes) || [];
     return {
@@ -279,6 +288,7 @@ const CHAT = (function () {
       const found = of(model.value);
       const list = (found && found.thinking && found.thinking.levels) || [];
       level.replaceChildren(h("option", {value: ""}, t("board.new.thinking.default")), ...list.map((one) => h("option", {value: one}, thinkingLabel(one, found))));
+      level.title = effortWhy(found) || "";
       level.value = list.includes(keep) ? keep : "";
       level.disabled = !list.length;
     };
@@ -299,7 +309,7 @@ const CHAT = (function () {
       state.models = found.models || [];
       state.current = found.task || {};
       const pick = (task ? (state.current.id ? state.current : remembered()) : found.small) || {};
-      model.replaceChildren(h("option", {value: ""}, t("board.new.model.chat")), ...state.models.map((item) => h("option", {value: item.id}, modelLabel(item.id, item.name, true))));
+      model.replaceChildren(h("option", {value: ""}, t("board.new.model.chat")), ...modelOptions(state.models));
       model.value = state.models.some((item) => item.id === pick.id) ? pick.id : "";
       levels(pick.thinking || "");
       fillRoom(of(model.value), pick.context);
@@ -824,6 +834,7 @@ const CHAT = (function () {
     function levels() {
       const found = state.models.find((item) => item.id === model.value);
       const list = (found && found.thinking && found.thinking.levels) || [];
+      thinking.title = effortWhy(found) || "";
       if (!list.length) { thinking.replaceChildren(h("option", {value: ""}, t("board.new.thinking.default"))); thinking.disabled = true; return; }
       const own = found.thinking.default;
       thinking.replaceChildren(...list.map((level) => h("option", {value: level}, thinkingLabel(level, found))));
@@ -981,7 +992,7 @@ const CHAT = (function () {
       source.replaceChildren(h("option", {value: ""}, t("board.new.source.none")), ...found.sources.map((item) => h("option", {value: item.name}, item.name + (item.kind ? " · " + t("task.kind." + item.kind) : "") + (item.status === "closed" ? " · " + t("board.filter.closed") : ""))));
       if (had.source && [...source.options].some((option) => option.value === had.source)) source.value = had.source;
       // 1.9.2 (U1): the model is never empty once the host lists some: the entry "the agent host's own choice" is gone and the field starts on the model last picked for a task, else Copilot Fusion, else the first listed.
-      model.replaceChildren(...(state.models.length ? [] : [h("option", {value: ""}, t("board.new.model.chat"))]), ...state.models.map((item) => h("option", {value: item.id}, modelLabel(item.id, item.name, true))));
+      model.replaceChildren(...(state.models.length ? [] : [h("option", {value: ""}, t("board.new.model.chat"))]), ...modelOptions(state.models));
       const last = remembered();  // a task's chat starts on the model last picked for a task, not on Copilot Fusion (1.6.101)
       const listed = (id) => state.models.some((item) => item.id === id);
       if (state.touched.model && listed(had.model)) model.value = had.model;
@@ -1257,5 +1268,5 @@ const CHAT = (function () {
     return card;
   }
 
-  return {panel, stop, withdraw, create, seen, confirm, question, card, fileTray, modelPick, brain, brainPlan, brainName, just, decided: () => decided};
+  return {panel, stop, withdraw, create, seen, confirm, question, card, fileTray, modelPick, modelOptions, brain, brainPlan, brainName, just, decided: () => decided};
 })();

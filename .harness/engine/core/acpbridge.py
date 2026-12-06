@@ -647,7 +647,9 @@ class Bridge:
         with self.lock:
             one = self.by_chat.get(channel) or self.sessions.get(channel)
         if one is None:
-            return
+            one = self._sub_owner(channel)  # a subagent's chat: the board answers its held calls and questions there (the session's handlers find them by id)
+            if one is None or kind not in ("chat/toolCallConfirmed", "chat/toolCallResultConfirmed", "chat/inputAnswerChanged", "chat/inputCompleted"):
+                return
         if kind == "chat/turnStarted":
             threading.Thread(target=self._start_turn, args=(one, action), daemon=True).start()
         elif kind == "chat/turnCancelled":

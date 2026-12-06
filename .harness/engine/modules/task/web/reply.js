@@ -239,11 +239,12 @@ const REPLY = (function () {
     return live && live.bound && live.state ? live.state : info.state;
   };
 
+  const steerWords = () => (liveNow() && liveNow().way === "cli" ? t("desk.reply.steer.cli") : t("desk.reply.steer.hint"));  // 1.10: on the CLI way a steer stops what runs and goes on with the words
   // What the button does now: send when idle, steer while it works; nothing while the chat waits for a person's yes or when it cannot be reached.
   function mode() {
     const state = stateNow();
     if (document.documentElement.classList.contains("vs-down")) return {kind: "off", hint: t("desk.reply.off")};
-    if (state === "busy") return {kind: "steer", hint: t("desk.reply.steer.hint")};
+    if (state === "busy") return {kind: "steer", hint: steerWords()};
     if (state === "idle") return {kind: "send", hint: ""};
     if (state === "input") return info.ask === "question" ? {kind: "send", hint: t("desk.reply.say")} : {kind: "off", hint: t("desk.reply.input")};  // 1.8.4: a question the agent asked: the words skip it (the server decides); a command to allow, or not known: off
     return {kind: "off", hint: t("desk.reply.state", {state: t("desk.chat." + (state || "unknown"))})};
@@ -254,7 +255,7 @@ const REPLY = (function () {
     const text = t("desk.reply.send");  // front-end rework (F7): the key always says Send; while the agent works its hover says the words reach it at its next step (a steer, as before)
     const label = mine.busy && mine.by === "go" ? t("board.serve.working") : text;  // "Working…" is on the key that was pressed (Send, Save draft, Queue), the others only go grey
     if (go.textContent !== label) go.textContent = label;
-    const goTip = (now.kind === "steer" ? t("desk.reply.steer.hint") : now.hint) + " (" + (MAC ? "\u2318" : "Ctrl") + " \u21b5)";
+    const goTip = (now.kind === "steer" ? steerWords() : now.hint) + " (" + (MAC ? "\u2318" : "Ctrl") + " \u21b5)";
     if (go.title !== goTip) go.title = goTip;
     const saved = mine.busy && mine.by === "save" ? t("board.serve.working") : t("desk.reply.draft"), queued = mine.busy && mine.by === "later" ? t("board.serve.working") : t("desk.reply.queue");
     if (save.textContent !== saved) save.textContent = saved;
@@ -268,6 +269,9 @@ const REPLY = (function () {
     // After a finished answer the message stays: the person says the next thing instead.
     const items = live ? live.items || [] : [], last = items.length ? items[items.length - 1] : null;
     back.hidden = !info.show || !live || !["busy", "idle", "input", "error"].includes(state) || !items.some((item) => item.k === "me") || (state === "idle" && !(last && last.k === "me"));
+    const cli = Boolean(live && live.way === "cli");  // 1.10: Copilot CLI cannot cut a chat back: the button stays, grey, and says why
+    back.disabled = cli;
+    back.title = cli ? t("desk.reply.back.cli") : t("desk.reply.back.tip");
     again.hidden = !info.show || !live || !live.retry;
     if (info.starting) again.hidden = true;  // 1.8.5: not while the board waits for the agent to start
     later.hidden = now.kind !== "steer";

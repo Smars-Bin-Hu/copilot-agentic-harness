@@ -95,7 +95,8 @@ class CliHost:
         with self.lock:
             if self.state == "ready" and (self.bridge is None or not self.bridge.alive()):
                 self.state, self.why = "failed", "Copilot CLI ended"
-            out: Dict[str, Any] = {"state": self.state, "why": self.why, "version": self.version, "way": "cli", "starts": self.starts, "adopted": False}
+            out: Dict[str, Any] = {"state": self.state, "why": self.why, "version": self.version, "way": "cli", "starts": self.starts, "adopted": False,
+                                   "unguarded": int(getattr(self.bridge, "ext_refused", 0) or 0) if self.bridge is not None else 0}  # chats whose harness extension asked to load and was refused
             if self.started_at:
                 out["seconds"] = round((self.ready_at or time.monotonic()) - self.started_at, 1)
         return out

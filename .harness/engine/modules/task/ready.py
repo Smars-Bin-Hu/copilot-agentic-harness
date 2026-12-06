@@ -30,11 +30,11 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from core import config, ghauth, launchenv, messages, meter, pace, readyitems, shortcmd, targets, tasks, treewatch
+from core import acp, config, ghauth, launchenv, messages, meter, pace, readyitems, shortcmd, targets, tasks, treewatch
 from core import connections as conn_core
 from core import reach, setup as setup_core, systems as outside
 
-from . import bundlejob, reachcheck
+from . import bundlejob, cliway, reachcheck
 from core import procrun
 
 LINES = 6  # errors of doctor shown at the end of the setup
@@ -63,8 +63,8 @@ EFFECTS = {"kb": "ready.effect.kb", "instructions": "ready.effect.instructions",
 NOTES = {"kb": "ready.note.kb", "instructions": "ready.note.instructions", "skills": "ready.note.skills", "standards": "ready.note.standards", "packs": "ready.note.packs", "connections": "ready.note.connections", "repos": "ready.note.repos"}  # the words of its dot on the gear
 BUTTONS = {"pair": "ready.btn.pair", "setup": "ready.btn.setup", "program": "ready.btn.program", "doctor": "ready.btn.doctor", "signin": "ready.btn.signin", "signing": "ready.btn.signing", "preparing": "ready.btn.preparing", "restart-host": "ready.btn.restart-host",
            "wait": "ready.btn.wait", "check": "ready.btn.check", "enter": "ready.btn.enter"}  # the label of each kind of the middle button
-RED_FIX = {"signin": "signin", "refused": "signin", "no-gh": "get-gh", "no-code": "get-vscode"}  # the board's red block (readybar.js): the fix button of a Copilot line, by its reason
-KNOWN_FAIL = {"setup": ("new",), "paired": ("unpaired",), "doctor": ("failed", "errors", "stale"), "copilot": ("no-code", "off", "no-gh", "gh-broken", "signin", "refused", "host-failed")}  # the reasons a failed required line can have that the button and the red block know; any other (`error`: the check itself broke) is shown, never left as "Checking…"
+RED_FIX = {"signin": "signin", "refused": "signin", "no-gh": "get-gh", "no-code": "get-vscode", "cli-failed": "restart", "cli-unguarded": "restart"}  # the board's red block (readybar.js): the fix button of a Copilot line, by its reason
+KNOWN_FAIL = {"setup": ("new",), "paired": ("unpaired",), "doctor": ("failed", "errors", "stale"), "copilot": ("no-code", "off", "no-gh", "gh-broken", "signin", "refused", "host-failed", "cli-failed", "cli-unguarded")}  # the reasons a failed required line can have that the button and the red block know; any other (`error`: the check itself broke) is shown, never left as "Checking…"
 WHAT = {"setup": "ready.what.setup", "paired": "ready.what.paired", "doctor": "ready.what.doctor", "copilot": "ready.what.copilot"}  # the name of a required line, for the text of one that could not be checked
 PROGRAM_PAGES = {"vscode": "https://code.visualstudio.com/download", "gh": ghauth.DOWNLOAD_PAGE}
 
@@ -451,8 +451,20 @@ class Ready:
             self.dirty = True
 
     def copilot(self, vscode: Dict[str, Any]) -> Dict[str, Any]:
+        line = self.copilot_of(vscode)
+        found = cliway.copilot(self.root)
+        way = cliway.way(self.root, found)
+        if found.get("found") or way["chosen"] == "cli":  # 1.10: the switch of Settings, You, Copilot shows only where Copilot CLI is (or was picked)
+            line["cliway"] = {**way, "found": bool(found.get("found")), "version": found.get("version", ""), "path": found.get("path", ""),
+                              "min": ".".join(str(part) for part in acp.MIN_VERSION), "waiting": list(getattr(self.link, "waiting_for", []) or [])}
+        return line
+
+    def copilot_of(self, vscode: Dict[str, Any]) -> Dict[str, Any]:
         """1.8.x: "Copilot signed in (gh)". Three things: gh is found, gh is signed in, the host has models once it got gh's token. `host` rides along while the agent host
         is being prepared (the download of a first start), whatever the rest says, so the page can show its progress beside a sign-in."""
+        way = cliway.way(self.root)
+        if way["way"] == "cli":  # 1.10: Copilot CLI needs neither VS Code nor gh
+            return self.cli_line()
         if vscode["state"] == "fail":  # 1.8.34: VS Code missing or switched off (`no-code`, `off`) is the Copilot line failing; its button is the VS Code download
             return {"state": "fail", "why": vscode["why"], "download": vscode.get("download") or VSCODE_PAGE}
         if vscode["state"] != "ok":
@@ -463,6 +475,27 @@ class Ready:
         if host.get("state") in ("starting", "preparing"):
             line["host"] = {key: host.get(key) for key in ("state", "seconds", "downloaded_mb", "total_mb", "percent") if host.get(key) is not None}
         return line
+
+    def cli_line(self) -> Dict[str, Any]:
+        """1.10, the CLI way: Copilot CLI runs behind the board's bridge. `byok` and `copilot`: how many models each source gives (an API key, Copilot's quota);
+        `providers`: the file of the API key seen from outside (found, private, path), never its contents; `unguarded`: chats whose harness extension did not load."""
+        found = cliway.copilot(self.root)
+        host = self.link.host_state()
+        about: Dict[str, Any] = {"way": "cli", "cli_version": host.get("version") or found.get("version", ""), "cli_path": found.get("path", ""), "providers": found.get("providers") or {},
+                                 "host_seconds": host.get("seconds"), "host_starts": host.get("starts")}
+        state = host.get("state")
+        if state == "failed":
+            return {"state": "fail", "why": "cli-failed", "detail": short(host.get("why", "")), **about}
+        if state != "ready" or not self.link.status().get("ready"):
+            return {"state": "wait", "why": "cli-starting", **about}
+        models = self.link.model_list()
+        byok = sum(1 for item in models if item.get("source") == "byok")
+        about.update(byok=byok, copilot=len(models) - byok, unguarded=int(host.get("unguarded") or 0))
+        if about["unguarded"]:  # a chat whose harness extension did not load has no gate: nothing goes on until Copilot CLI starts again
+            return {"state": "fail", "why": "cli-unguarded", **about}
+        if models:
+            return {"state": "ok", "why": "ok", "n": len(models), **about}
+        return {"state": "wait", "why": "models", **about}
 
     def copilot_line(self, host: Dict[str, Any], login: Dict[str, Any]) -> Dict[str, Any]:
         if login.get("state") in ("starting", "waiting"):
@@ -796,7 +829,9 @@ class Ready:
             kind, out["percent"] = "preparing", (copilot.get("host") or {}).get("percent")
         elif copilot.get("state") == "fail" and why == "host-failed":
             kind, out["detail"] = "restart-host", str(copilot.get("detail") or "")
-        elif copilot.get("state") == "wait" and why in ("host-starting", "connecting", "models", "vscode"):
+        elif copilot.get("state") == "fail" and why in ("cli-failed", "cli-unguarded"):  # 1.10: Copilot CLI stopped, or a chat has no harness extension (no gate): the same red button
+            kind, out["detail"] = "restart-host", str(copilot.get("detail") or "") if why == "cli-failed" else say("board.enter.m.copilot.cli-unguarded")
+        elif copilot.get("state") == "wait" and why in ("host-starting", "connecting", "models", "vscode", "cli-starting"):
             kind = "wait"
         elif any(entry.get("state") == "check" for entry in checks):
             kind = "check"
@@ -805,7 +840,8 @@ class Ready:
         elif any(entry.get("state") == "wait" for entry in checks):
             kind = "wait"
         out["kind"], out["off"] = kind, kind in ("signing", "preparing", "wait", "check")
-        words = {"doctor": "ready.btn.doctor.one" if out["n"] == 1 else "ready.btn.doctor", "preparing": "ready.btn.preparing" if isinstance(out["percent"], (int, float)) else "ready.btn.preparing.plain"}
+        words = {"doctor": "ready.btn.doctor.one" if out["n"] == 1 else "ready.btn.doctor", "preparing": "ready.btn.preparing" if isinstance(out["percent"], (int, float)) else "ready.btn.preparing.plain",
+                 **({"wait": "ready.btn.cli.starting"} if why == "cli-starting" else {})}
         out["label"] = say(words.get(kind) or BUTTONS[kind], program=out["program"], n=out["n"], percent=out["percent"])
         return out
 

@@ -28,7 +28,7 @@ const READYBAR = (function () {
 
   // 1.9.2 (F7): the agent host restarts after a connection is saved, and starts again after an update; for its first minute that is not an error. When every line that is not ok is Copilot's own and says the host is starting,
   // connecting, listing the models or starting again, the block is a neutral note with a turning circle ("restarting"), no alarm and no button; after SOFT_FOR ms of the same, it is the red block it was.
-  const SOFT = ["host-starting", "connecting", "models", "host-failed"], SOFT_FOR = 60000;
+  const SOFT = ["host-starting", "connecting", "models", "host-failed", "cli-starting"], SOFT_FOR = 60000;
   let softSince = 0, softTimer = 0;
   const soft = (required) => required.length > 0 && required.every((problem) => problem.key === "copilot" && SOFT.includes(problem.code));
   function restarting() {

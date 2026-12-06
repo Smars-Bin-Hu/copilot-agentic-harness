@@ -286,7 +286,14 @@ def recorded(name: str) -> List[Dict[str, Any]]:
 
 
 class RealTurnTests(BridgeCase):
-    script = {"turns": {REAL["subagent"]["prompt"]: recorded("subagent"), REAL["held"]["prompt"]: recorded("held")}}
+    script = {"turns": {REAL["subagent"]["prompt"]: recorded("subagent"), REAL["held"]["prompt"]: recorded("held"), "sub held": [
+        *[step for step in recorded("subagent") if (step.get("update") or {}).get("toolCallId") == "toolu_014kHEzskD4WM4N7DoBiyMYW" and step["update"]["sessionUpdate"] == "tool_call"],
+        {"update": {"sessionUpdate": "tool_call", "toolCallId": "inner-1", "title": "curl -sI https://example.com", "kind": "execute", "status": "pending", "rawInput": {"command": "curl -sI https://example.com"},
+                    "_meta": {"github.com/copilot": {"agentId": "0bb061d9-9644-4f89-9fb9-c6bd067eff18"}}}},
+        {"ask": "session/request_permission", "echo": False, "params": {"toolCall": {"toolCallId": "inner-1", "title": "bash: The user must confirm this terminal command: it goes on the network.", "kind": "execute"},
+                                                                        "options": [{"optionId": "allow_once", "kind": "allow_once"}, {"optionId": "reject_once", "kind": "reject_once"}]}},
+        {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "toolu_014kHEzskD4WM4N7DoBiyMYW", "status": "completed", "content": [{"type": "content", "content": {"type": "text", "text": "done"}}]}},
+        {"stop": "end_turn"}]}}
 
     def test_a_subagents_words_and_calls_go_to_its_own_chat_and_its_result_to_the_main_one(self) -> None:
         made = self.new_chat()
@@ -308,6 +315,18 @@ class RealTurnTests(BridgeCase):
         self.assertEqual(" ".join(part.get("content", "") for part in words if part["kind"] == "markdown").count("# Plain test folder"), 1, "its result is not said twice")
         self.assertEqual((self.bridge.sessions[made["session"]].size, self.bridge.sessions[made["session"]].compactions), (100000, 0),
                          "the subagent's own context size is not the main chat's, nor a compaction of it")
+
+    def test_a_held_call_inside_a_subagent_is_answered_from_the_subagents_chat(self) -> None:
+        made = self.new_chat()
+        self.send(made["chat"], "sub held")
+        self.pump(lambda: bool(self.sessions[made["session"]].get("inputNeeded")))
+        item = self.sessions[made["session"]]["inputNeeded"][0]
+        self.assertTrue(item["chat"].startswith(made["chat"] + "/sub/"), "the card names the subagent's chat, as the host does")
+        from modules.task import chatask  # noqa: PLC0415
+        self.link.dispatch(item["chat"], chatask.confirm_action(item, True))  # where vslink sends it (`item["chat"]`)
+        self.pump(self.ended(made["chat"]))
+        answers = [entry for entry in self.sent() if "method" not in entry and "result" in entry]
+        self.assertEqual(answers[-1]["result"]["outcome"]["optionId"], "allow_once")
 
     def test_a_held_command_waits_for_the_person_and_a_no_fails_the_call(self) -> None:
         made = self.new_chat()

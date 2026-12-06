@@ -136,7 +136,7 @@ const SUPERDIRECT = (function () {
     function fill() {
       if (own) { fillOwn(); return; }
       const model = h("select", {"aria-label": t("board.new.model")});
-      model.append(h("option", {value: ""}, t("super.direct.model.own")), h("option", {value: HOST}, t("board.new.model.chat")), ...(models || []).map((item) => h("option", {value: item.id}, item.name)));
+      model.append(h("option", {value: ""}, t("super.direct.model.own")), h("option", {value: HOST}, t("board.new.model.chat")), ...CHAT.modelOptions(models || [], (item) => item.name));  // 1.10: grouped by source on the CLI way
       if (state.model !== HOST && !(models || []).some((item) => item.id === state.model)) state.model = models ? "" : state.model;
       model.value = state.model;
       const found = modelOf(effective(task));

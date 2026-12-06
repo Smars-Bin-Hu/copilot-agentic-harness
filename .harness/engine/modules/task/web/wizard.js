@@ -60,7 +60,9 @@ const WIZARD = (function () {
       : kind === "out" ? {unlimited: false, total: 300, used: 300, left: 0, over: 0, over_ok: false} : kind === "low" ? {unlimited: false, total: 1500, used: 1380, left: 120, over: 0, over_ok: false}
       : {unlimited: false, total: 1500, used: 697, left: 802.1, over: 0, over_ok: false};
     const org = kind === "org" || kind === "over" || kind === "policy";
-    const on = [["Copilot Fusion", "", 200000], ["Example Model Large", "high", 1000000], ["Example Model Small", "low", 128000], ["Example Model Medium", "medium", 400000]].map(([name, price, window]) => ({name, price, window}));
+    const cli = q("way", "") !== "" && q("way", "") !== "host";  // 1.10: on the CLI way the list says where each model comes from
+    const on = (cli ? [["Example Model Small", "", 100000, "byok"], ["Example Model Medium", "", 200000, "byok"], ["Example Model Large", "", 200000, "byok"], ["Example Model Medium", "medium", 200000, "copilot"], ["Example Model Small", "low", 200000, "copilot"]]
+      : [["Copilot Fusion", "", 200000], ["Example Model Large", "high", 1000000], ["Example Model Small", "low", 128000], ["Example Model Medium", "medium", 400000]]).map(([name, price, window, source]) => ({name, price, window, ...(source ? {source} : {})}));
     return {state: "ok", read_at: Date.now() / 1000 - 130, reading: false, account: {plan: org ? "business" : "individual", since: "2026-03-03T10:00:00-05:00", resets: "2026-12-01T00:00:00.000Z",
       orgs: org ? ["example-data-platform-engineering-and-analytics-organization"] : [], enterprises: org ? ["example-enterprise"] : [], credits,
       switches: {cli_enabled: true, is_mcp_enabled: kind !== "policy", chat_enabled: true, cloud_sessions_enabled: kind !== "policy"}},
@@ -81,7 +83,8 @@ const WIZARD = (function () {
       account: (fresh) => call("/api/copilot-account", fresh ? {fresh: true} : {}, 8),  // (1.8.38) Settings > Copilot: credits, seat, switches, models
       ready: () => (typeof READY !== "undefined" && READY.fetch ? READY.fetch(true, 8) : call("/api/ready", {live: true}, 8)),  // 1.9.x: from the stream's `ready:live` topic when the board has one
       language: (language) => SERVE.post("/api/language", {language}, true),
-      models: (who) => send("/api/language", {models: who}),  // (round 3) the same endpoint as the language, which waits for its answer (a picker): no ACTIONS. Harness cost optimization: `harness` (on) or `me` (off), API §7
+      models: (who) => send("/api/language", {models: who}),
+      way: (way) => send("/api/language", {copilot_way: way}),  // 1.10: the way to the model on this computer (`host` or `cli`); switched once no chat works  // (round 3) the same endpoint as the language, which waits for its answer (a picker): no ACTIONS. Harness cost optimization: `harness` (on) or `me` (off), API §7
       cap: (body) => (body && "cap" in body ? ACTIONS.call("/api/think", {step: "cap", cap: body.cap}, {act: "setup"}).then((data) => data.result)  // 0-3 sets, null clears (API §12); not 0-3: 409, nothing written
         : send("/api/think", {step: "cap"})),  // a read
     };
@@ -132,8 +135,22 @@ const WIZARD = (function () {
       if (q("cop", "") === "error") return {id: "copilot", state: "fail", why: "error", detail: "OSError: the check could not read its state"};
       return {id: "copilot", state: "fail", why: F.ghFound ? "signin" : "no-gh", gh: "/opt/homebrew/bin/gh"};
     };
+    const wayFake = (line) => {  // 1.10, ?way= host | cli | wait | noext | old | nokey | failed | starting: the CLI way's states (no `way`: a computer with no Copilot CLI, today's card)
+      const way = F.way || q("way", "");
+      if (!way) return line;
+      const keys = {path: "~/.config/harness-byok/providers.json", found: way !== "nokey", private: true};
+      const info = {chosen: way === "host" ? "host" : "cli", way: way === "host" || way === "old" || way === "wait" ? "host" : "cli", why: way === "old" ? "too-old" : "", found: true,
+        version: way === "old" ? "1.0.98" : "1.0.121", path: "/opt/homebrew/bin/copilot", min: "1.0.121", waiting: way === "wait" ? [q("long", "") === "1" ? "fix-orders-load-with-a-very-long-name-that-does-not-fit" : "fix-orders-load"] : []};
+      if (info.way === "host") return Object.assign(line, {cliway: info});
+      const cli = {id: "copilot", way: "cli", cli_version: "1.0.121", cli_path: "/opt/homebrew/bin/copilot", providers: keys, host_seconds: 1.4, host_starts: 1, cliway: info};
+      if (way === "starting") return Object.assign(cli, {state: "wait", why: "cli-starting"});
+      if (way === "failed") return Object.assign(cli, {state: "fail", why: "cli-failed", detail: "Closed: Copilot CLI ended"});
+      const n = way === "nokey" ? {byok: 0, copilot: 17} : {byok: 3, copilot: 17};
+      if (way === "noext") return Object.assign(cli, n, {state: "fail", why: "cli-unguarded", unguarded: 1});
+      return Object.assign(cli, n, {state: "ok", why: "ok", n: n.byok + n.copilot, unguarded: 0});
+    };
     const ready = () => {
-      const line = copilot();
+      const line = wayFake(copilot());
       if (q("job", "1") === "1" && M.page >= 3) {  // the fake download moves (about 6 MB a second from 312, and stops before the end), so a picture taken later does not look frozen (1.8.32)
         F.jobAt = F.jobAt || Date.now();
         const lapse = (Date.now() - F.jobAt) / 1000, mb = Math.min(600, 312 + Math.floor(lapse * 6));
@@ -207,6 +224,7 @@ const WIZARD = (function () {
       account: () => done(fakeAccount(q("acct", "ok")), 20),  // ?acct=ok | unlimited | over | out | low | policy | org | none | reading
       language: (language) => { F.lang = language; return done({language}); },
       models: (who) => { F.models = who; return done({language: F.lang, models: who}); },
+      way: (way) => { F.way = way === "host" ? "host" : "cli"; return done({copilot_way: way, switch: {state: "switched"}}); },
       cap: (body) => {
         if (body && "cap" in body) { if (F.cap === 9 || !(body.cap === null || [0, 1, 2, 3].includes(body.cap))) return fail("The request is not valid."); F.cap = body.cap; }
         return done({cap: F.cap === 9 ? null : F.cap});
@@ -249,7 +267,7 @@ const WIZARD = (function () {
 
   // ------------------------------------------------------------------------------------------------ copilot's line of /api/ready
   const copilotLine = () => ((M.ready && M.ready.checks) || []).find((line) => line.id === "copilot") || null;
-  const copilotSignedIn = (line) => Boolean(line) && (line.state === "ok" || ["host-starting", "host-preparing", "connecting", "models"].includes(line.why));
+  const copilotSignedIn = (line) => Boolean(line) && (line.state === "ok" || ["host-starting", "host-preparing", "connecting", "models", "cli-starting"].includes(line.why));  // 1.10: the CLI way needs no sign-in of the board's
   // (1.8.34) The room under the page is the lines that show (none, one or two; two sit side by side when they fit): the page above gives or takes it with the foot gliding (200 ms), never a jump
   function fitLines() {
     if (!shell || !shell.lines) return;
@@ -487,11 +505,45 @@ const WIZARD = (function () {
     const hover = (node, sig, build, label) => { if (typeof Status !== "undefined" && Status.card) Status.card(node, () => ({sig, build}), label); return node; };
     const window_ = (value) => (!(value > 0) ? "" : value >= 1000000 ? Math.round(value / 100000) / 10 + " M" : Math.round(value / 1000) + " K");
     function modelTable(table) {  // (1.8.38) "N models" opened: what the host lists, then what the organization switched off
-      const rows = (list, off) => list.map((item) => h("tr", off ? {class: "off"} : null, h("td", null, item.name), h("td", null, item.price || "-"), h("td", null, off ? "" : window_(item.window) || "-")));
+      const sourced = typeof CLIWAY !== "undefined" && table.on.some((item) => item.source);  // 1.10: the CLI way says where each model comes from (an API key, or Copilot)
+      const rows = (list, off) => list.map((item) => h("tr", off ? {class: "off"} : null, h("td", null, item.name), sourced ? h("td", null, item.source ? CLIWAY.source(item.source) : "") : null, h("td", null, item.price || "-"), h("td", null, off ? "" : window_(item.window) || "-")));
       return el("div", "acct-models",
-        h("table", null, h("thead", null, h("tr", null, h("th", null, t("acct.m.name")), h("th", null, t("acct.m.price")), h("th", null, t("acct.m.window")))), h("tbody", null, rows(table.on, false))),
+        h("table", null, h("thead", null, h("tr", null, h("th", null, t("acct.m.name")), sourced ? h("th", null, "") : null, h("th", null, t("acct.m.price")), h("th", null, t("acct.m.window")))), h("tbody", null, rows(table.on, false))),
         table.off.length ? el("div", "acct-offh", t("acct.m.off", {n: table.off.length})) : null,
         table.off.length ? h("table", {class: "off"}, h("tbody", null, rows(table.off, true))) : null);
+    }
+    function creditsBlock(found) {  // (1.8.38) the Premium credits of the month, when the account was read
+      const credits = found && found.account.credits;
+      const nums = credits ? hover(el("div", "acct-n", ...ACCT.line(found.account)), String(found.read_at) + String(found.reading), () => ACCT.details(found, () => loadAcct(true)), ACCT.short(found.account)) : null;
+      return credits ? el("div", "acct-q", el("div", "acct-cap", h("b", null, t("acct.title")), h("span", null, t("acct.month"))), ACCT.bar(credits), nums) : null;
+    }
+    function pickWay(way) {  // 1.10: Settings, You, Copilot: the way to the model; the board switches once no chat works (the dot says whom it waits for)
+      said.hidden = true;
+      return api.way(way).then(() => tick(), (error) => { said.textContent = errorText(error); said.hidden = false; });
+    }
+    function paintWay(line) {  // the switch shows only where Copilot CLI is (or was picked); a CLI way that cannot run here says why, with the way back
+      const info = line.cliway;
+      if (!opts.bare || ONLY || !info || typeof CLIWAY === "undefined") { put(wayBox); return; }
+      const back = CLIWAY.fallback(info);
+      let use = null;
+      if (back) use = btn(t("wizard.cw.use.host"), "sm", () => { use.disabled = true; pickWay("host").then(() => { use.disabled = false; }); });
+      put(wayBox, CLIWAY.switchRow(info, pickWay), back ? el("div", "wz-signed acct cw-back", el("span", "wz-big-ok warn", "!"),
+        el("div", "acct-who", el("div", "t1", t("wizard.cw.way.cli")), el("div", "t2 wz-st", dot("bad"), CLIWAY.hover(el("span", null, back.text), [back.tip], back.text))), el("div", "wz-sacts", use)) : null);
+    }
+    function cliCard(line, signed) {  // 1.10: the CLI way: no sign-in of the board's, the card of cliway.js; the wizard's step goes on as for a signed-in host
+      const table = acct && acct.models && (acct.models.on || []).length ? acct.models : null;
+      let toggle = null;
+      if (line.state === "ok") {
+        toggle = table ? h("button", {type: "button", class: "wz-link acct-mlink", "aria-expanded": String(openModels)}, t("wizard.cw.models") + (openModels ? " \u25b4" : " \u25be")) : null;
+        if (toggle) toggle.addEventListener("click", () => { openModels = !openModels; shown = ""; paint(); });
+      }
+      let again = null;
+      if (line.state === "fail") again = btn(t("wizard.c.st.restart"), "sm primary", () => restartHost(again));
+      const found = acct && acct.state === "ok" && acct.account ? acct : null;
+      put(body, CLIWAY.card(line, toggle, again, [opts.bare && !ONLY ? creditsBlock(found) : null, openModels && table ? modelTable(table) : null]));
+      if (signed && sawOut && !ONLY && !opts.bare && !advance) hopHead();
+      if (signed && line.state === "ok" && sawOut && !ONLY && !opts.bare && q("hold", "") !== "1" && !advance) advance = setTimeout(() => { if (!stopped) opts.next(); }, HOLD);
+      opts.changed();
     }
     function statusCard(line) {  // (1.8.35) Settings > Copilot: the name, one status line (details on hover), Sign out, and Start Copilot again only when the host is stuck or failed
       const st = copilotStatus(line);
@@ -508,9 +560,7 @@ const WIZARD = (function () {
       }
       const rules = found ? ACCT.policy(found.account) : null;
       if (rules) lineBox.append(el("span", "acct-sep", "\u00b7"), hover(el("span", "acct-pol", t("acct.sw.short"), h("i", {class: "acct-pd " + rules.kind})), JSON.stringify(found.account.switches), () => ACCT.policy(found.account).node, t("acct.sw.title") + (rules.off.length ? ": " + rules.off.map((key) => t("acct.sw." + key)).join(", ") : "")));
-      const credits = found && found.account.credits;
-      const nums = credits ? hover(el("div", "acct-n", ...ACCT.line(found.account)), String(found.read_at) + String(found.reading), () => ACCT.details(found, () => loadAcct(true)), ACCT.short(found.account)) : null;
-      const block = credits ? el("div", "acct-q", el("div", "acct-cap", h("b", null, t("acct.title")), h("span", null, t("acct.month"))), ACCT.bar(credits), nums) : null;
+      const block = creditsBlock(found);
       const acts = el("div", "wz-sacts");
       if (typeof SETTINGS !== "undefined" && SETTINGS.signOut) acts.append(link(t("settings.who.signout"), () => SETTINGS.signOut(tick)));
       let again = null;
@@ -527,11 +577,14 @@ const WIZARD = (function () {
       if (!signed) sawOut = true;
       if (!signed && acctAsked) { acctAsked = false; acct = null; clearTimeout(acctTimer); }  // signed out: what was read was about that account
       if (opts.bare && !ONLY && signed && !acctAsked) { acctAsked = true; loadAcct(false); }  // (1.8.38) the account is read once the card shows a person
-      const sign = JSON.stringify([line.state, line.why, line.code, line.url, line.login, line.detail, line.last, starting, opts.bare && copilotStatus(line), opts.bare && line.host && line.host.percent, opts.bare && acct, openModels]);
+      const sign = JSON.stringify([line.state, line.why, line.code, line.url, line.login, line.detail, line.last, starting, opts.bare && copilotStatus(line), opts.bare && line.host && line.host.percent, opts.bare && acct, openModels,
+        line.cliway, line.way, line.byok, line.copilot, line.unguarded, line.providers]);
       base = line.why === "signing-in" ? {left: line.left || 0, at: Date.now()} : null;  // (1.8.32) the count runs down by itself between two answers
       if (waitText) waitText.textContent = t("wizard.c.wait", {t: clock(line.left || 0)});
       if (sign === shown) { opts.changed(); return; }
       shown = sign;
+      paintWay(line);
+      if (line.way === "cli" && typeof CLIWAY !== "undefined") { cliCard(line, signed); return; }
       const bareHost = opts.bare && line.why === "host-failed" && line.login;  // (1.8.35) Settings: a stopped host keeps the account card, with Start Copilot again
       if (signed || bareHost) {
         if (opts.bare && !ONLY) { statusCard(line); opts.changed(); return; }
@@ -566,7 +619,8 @@ const WIZARD = (function () {
     }
     function tick() { return pollReady().then(() => { if (!stopped) { starting = false; paint(); } }); }
     function loop() { if (!stopped) tick().then(() => { if (!stopped) timer = inFront(loop, 2000); }); }
-    put(box, ...head(opts, "wizard.s.cop", t("wizard.c.title"), t("wizard.c.sub")), body, said);
+    const wayBox = el("div", "cw-box");  // 1.10: the switch of the way, above the card
+    put(box, ...head(opts, "wizard.s.cop", t("wizard.c.title"), t("wizard.c.sub")), wayBox, body, said);
     paint();
     timer = inFront(loop, 2000);
     ticker = setInterval(() => { if (waitText && base) waitText.textContent = t("wizard.c.wait", {t: clock(Math.max(0, base.left - Math.round((Date.now() - base.at) / 1000)))}); }, 1000);

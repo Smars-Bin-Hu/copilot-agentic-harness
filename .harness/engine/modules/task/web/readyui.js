@@ -5,7 +5,7 @@
 //   kb      the knowledge base window:             DOCK.kbWindow(tab)
 //   term    a command the Terminal window runs:    TERM.run(line)
 //   sync    the company's copies: `company sync`, or with op prefix the company's word first (DOCK.syncCompany); the answer is a promise
-//   copilot 1.8.x, the board's own agent host:     signin (gh's web sign-in, POST /api/gh), or a download page (`url`)
+//   copilot 1.8.x, the board's own agent host:     signin (gh's web sign-in, POST /api/gh), restart (1.10, Copilot CLI: POST /api/host), or a download page (`url`)
 //   identities the main Windows account of the agent host, when several are saved (H6): the picker of servers.js
 // Needs common.js (h, t), serve.js (SERVE). The other windows are used when the page has them.
 "use strict";
@@ -20,6 +20,7 @@ const READY = (function () {
     else if (fix.to === "term" && typeof TERM !== "undefined") TERM.run(fix.run);
     else if (fix.to === "sync" && typeof DOCK !== "undefined") return DOCK.syncCompany(fix.op).then(() => { if (given.done) given.done(); });  // an error goes to the caller: the button says it
     else if (fix.to === "copilot" && fix.kind === "signin") return SERVE.post("/api/gh", {do: "login"}).then(() => { if (given.done) given.done(); });  // 1.8.x: gh's web sign-in; the Enter screen shows its code
+    else if (fix.to === "copilot" && fix.kind === "restart") return SERVE.post("/api/host", {do: "restart"}).then(() => { if (given.done) given.done(); });  // 1.10: Copilot CLI stopped: start it again (only while no chat works; the answer says who it waits for)
     else if (fix.to === "copilot" && fix.url) window.open(fix.url, "_blank", "noopener");  // GitHub's or VS Code's own download page: the board downloads nothing
     else if (fix.to === "identities" && typeof SERVERS !== "undefined") SERVERS.choose(() => { if (given.done) given.done(); });
     else if (fix.to === "hookack") return ACTIONS.call("/api/hook-ack", {events: fix.events}, {act: "hook-ack"}).then(() => { if (given.done) given.done(); });  // F13: the person has seen the timed-out hook; an error (a timeout the page did not show) is said on the button

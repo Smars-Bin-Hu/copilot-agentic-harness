@@ -184,6 +184,7 @@ If you'd rather not read docs, the board and the lessons above are enough.
 | [13 Tool packs and MCP servers](docs/13-tool-packs-and-mcp.md) | [**Why a tool pack and not only an MCP server.**](docs/13-tool-packs-and-mcp.md) Whether the company can use it, who holds "a write waits for the person", the skills, and the cost |
 | [14 What is not supported](docs/14-not-supported.md) | [**Before you rely on it.**](docs/14-not-supported.md) What the harness does not cover or no longer does, since which version, and what to do instead |
 | [15 The gate list](docs/15-gate-list.md) | [**What the gate passes, holds and refuses.**](docs/15-gate-list.md) Every kind of terminal command with examples, the sensitive-file list, and what the gate cannot see or stop |
+| [16 Features and pain points](docs/16-features-and-pain-points.md) | [**Why each feature exists, and what the vendors do today.**](docs/16-features-and-pain-points.md) Every feature, the enterprise pain it answers, how it is guaranteed, what GitHub Copilot, Claude Code and Codex do with evidence, and a proposed verdict |
 
 ## Directory layout
 

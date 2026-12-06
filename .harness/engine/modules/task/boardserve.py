@@ -2671,7 +2671,15 @@ class Board:
         return task, found
 
     def refusal(self, why: str) -> str:
-        return say(f"send.refused.{why}")
+        """The words of a refused send; a reason with no words of its own gets the general ones, never the bare key (patrol P1, 1.9.8)."""
+        key = f"send.refused.{why}"
+        return say(key if key in messages.table("en") else "send.refused.other")
+
+    @staticmethod
+    def create_refusal(why: str) -> str:
+        """The words of a chat the board did not make (a new task, a one-click skill, Help); a reason with no words of its own gets the general ones (patrol P1, 1.9.8)."""
+        key = f"create.refused.{why}"
+        return say(key if key in messages.table("en") else "create.refused.other")
 
     def message(self, task: str, found: Dict[str, Any], data: Dict[str, Any]) -> Dict[str, Any]:
         """The whole message of a send as the page asked for it (`kind` go or answer, `lang`, `note`, `body`). Python makes the text: the page only shows it."""
@@ -3005,11 +3013,11 @@ class Board:
         why = self.link.create_blocked()
         model = self.click_model(data)
         if step == "preview":
-            return {"text": text, "blocked": say(f"create.refused.{why}") if why else "", "model": self.model_words(model)}
+            return {"text": text, "blocked": self.create_refusal(why) if why else "", "model": self.model_words(model)}
         if step != "act":
             raise CommandError(say("serve.refused.request"))
         if why:
-            raise CommandError(say(f"create.refused.{why}"))
+            raise CommandError(self.create_refusal(why))
         name, task, pre = "", "", {}
         if data.get("task"):  # the chat goes on with this task: bound to it at once, not when its agent has answered
             task, found = self.target(data)
@@ -3018,7 +3026,7 @@ class Board:
         try:
             done = self.link.create(dict(skillsend.plan(str(data.get("lang") or "en"), name), model=model), text)
         except vslink.Refused as error:
-            raise CommandError(say(f"create.refused.{error.why}")) from None
+            raise CommandError(self.create_refusal(error.why)) from None
         except Exception as error:  # noqa: BLE001 - what kind of error, and the host's own words (not those of another error: they may hold a path)
             raise CommandError(say("create.refused.host", why=host_words(error))) from None
         skillsend.record(self.root, str(data.get("skill")), "chat", done)
@@ -3663,9 +3671,9 @@ class Board:
         why = self.link.create_blocked()
         if step == "preview":  # the message grows while the person types: it is made without VS Code, by the same code as the real one; `blocked` is why it cannot go now, `problem` what is not right in the fields
             made = chatnew.preview(self.root, data, [] if why else self.link.model_list(), self.link.waiting_names())
-            return {**made, "blocked": say(f"create.refused.{why}") if why else ""}
+            return {**made, "blocked": self.create_refusal(why) if why else ""}
         if why:
-            raise CommandError(say(f"create.refused.{why}"))
+            raise CommandError(self.create_refusal(why))
         plan = chatnew.validate(self.root, data, self.link.model_list(), self.link.waiting_names())
         thinkfacts.plan_new(self.root, self.link, plan, data.get("think"))  # (1.9) the harness picks the model of the first message from the level, unless the person picks models
         text = chatnew.first_message(plan)
@@ -3675,7 +3683,7 @@ class Board:
             done = self.link.create(plan, text, files, cid=str(data.get("cid") or ""))  # 1.9.x: the page's cid goes into `making` and the row, a malformed one is dropped there
         except vslink.Refused as error:
             tasklife.stash_start(self.root, plan["name"], None)
-            raise CommandError(say(f"create.refused.{error.why}")) from None
+            raise CommandError(self.create_refusal(error.why)) from None
         except Exception as error:  # noqa: BLE001 - the host said no: what kind of error, and the host's own words (not those of another error: they may hold a path)
             tasklife.stash_start(self.root, plan["name"], None)
             raise CommandError(say("create.refused.host", why=host_words(error))) from None

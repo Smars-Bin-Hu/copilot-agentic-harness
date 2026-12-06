@@ -612,7 +612,7 @@ class VsLinkHostTest(unittest.TestCase):
         fake = self.RootLink()
         self.link._declare_trust(fake)
         self.assertEqual(self.link.trust_state(), "declared")
-        (channel, action), = fake.sent
+        (channel, action), = [sent for sent in fake.sent if "workspaceTrust" in sent[1]["config"]]
         self.assertEqual((channel, action["type"]), ("ahp-root:/", "root/configChanged"))
         held = action["config"]["workspaceTrust"]
         self.assertIs(held["enabled"], True)
@@ -625,10 +625,10 @@ class VsLinkHostTest(unittest.TestCase):
         self.link._declare_trust(fake)
         self.assertEqual(fake.sent[0][1]["config"]["workspaceTrust"]["trustedUris"][0], "file:///other/place")
         self.link._declare_trust(fake)
-        self.assertEqual(len(fake.sent), 1)
+        self.assertEqual(len(fake.sent), 2)  # the trust and the extension's answer, each once
         off = self.RootLink({"enabled": False, "trustedUris": []})  # trust switched off in the host: every folder is trusted
         self.link._declare_trust(off)
-        self.assertEqual((off.sent, self.link.trust_state()), ([], "declared"))
+        self.assertEqual(([sent for sent in off.sent if "workspaceTrust" in sent[1]["config"]], self.link.trust_state()), ([], "declared"))
 
     def test_a_host_that_does_not_hold_the_declaration_is_refused_not_declared(self) -> None:
         for fake in (self.RootLink(deaf=True), self.RootLink(error=ahp.AhpError("subscribe failed")), self.RootLink("not a dict", deaf=True)):
@@ -636,6 +636,36 @@ class VsLinkHostTest(unittest.TestCase):
                 self.link._declare_trust(fake)
             self.assertEqual(self.link.trust_state(), "refused")
             self.assertEqual(agenthost.read_trust(self.link.root)["state"], "refused")
+        with self.assertRaises(ahp.ConnectionClosed):
+            self.link._declare_trust(self.RootLink(error=ahp.ConnectionClosed("gone")))
+
+    def test_a_fresh_host_gets_the_extensions_load_answer_before_the_first_chat(self) -> None:
+        """1.9.8: a fresh agent host asked "may the harness extension register hooks?" without showing it in the chat, and every chat waited with no answer (Mac, 2026-12-05)."""
+        fake = self.RootLink()
+        fake.values[ahp.EXTENSION_KEY] = {"project:other (register hooks)": "deny"}
+        self.link._declare_trust(fake)
+        held = fake.values[ahp.EXTENSION_KEY]
+        self.assertEqual(held[ahp.HARNESS_EXTENSION], "allow")
+        self.assertEqual(held["project:other (register hooks)"], "deny")  # what the host holds for other extensions is kept
+        sent = len(fake.sent)
+        self.link._declare_trust(fake)
+        self.assertEqual(len(fake.sent), sent)  # held: nothing is sent again
+
+    def test_a_stored_deny_is_the_persons_and_is_kept(self) -> None:
+        fake = self.RootLink({"enabled": True, "trustedUris": ahp.trust_uris(self.link.root)})
+        fake.values[ahp.EXTENSION_KEY] = {ahp.HARNESS_EXTENSION: "deny"}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.link._declare_trust(fake)
+            self.link._declare_trust(fake)
+        self.assertEqual((fake.sent, fake.values[ahp.EXTENSION_KEY][ahp.HARNESS_EXTENSION]), ([], "deny"))
+        self.assertEqual(out.getvalue().count(messages.text("host.extension_not_allowed")), 1)  # said once, not at every connection
+
+    def test_a_host_that_ignores_the_extensions_answer_is_said_once_and_the_connection_goes_on(self) -> None:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.link._declare_trust(self.RootLink(deaf=True))
+        self.assertIn(messages.text("host.extension_not_allowed"), out.getvalue())
         with self.assertRaises(ahp.ConnectionClosed):
             self.link._declare_trust(self.RootLink(error=ahp.ConnectionClosed("gone")))
 

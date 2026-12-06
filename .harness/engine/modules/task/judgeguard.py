@@ -16,6 +16,7 @@ from core import ahp
 
 from . import chatask
 
+SILENT_S = 180.0  # (1.9.8) seconds a running turn may show nothing at all (no text, no call, no question) while no extension is connected, before it counts as stuck (`silent`)
 ARM_S = 30.0  # seconds after a turn began in which the extension may still connect (it starts with the first turn of a chat); after that, no connection stops the turn
 CONSENT_TOOL = "extension_permission_consent"  # the host's own question: may this extension load? Answered once, for this one load
 ALLOW_ONCE = "allow-once"
@@ -92,6 +93,16 @@ def called(state: Any) -> bool:
     session id (and so its extension's presence) is known only from its first model call. 1.9.2 (hotfix): the work PC, 2026-12-03: a reopened task's `/harness-my-task` message made the synthetic call at once, ARM_S
     counted while the host still prepared the new session, and the board stopped the turn "The extension did not start" 0.1 s after the extension connected."""
     return any(call.get("toolName") != CONSENT_TOOL and not synthetic(call) for call in _calls(state))
+
+
+def silent(state: Any) -> bool:
+    """(1.9.8) The running turn has shown nothing yet: no part of the answer, no tool call, no question. On a fresh agent host (2026-12-05) the extension waited for a load answer the host
+    never showed, and the turn stayed like this with no end: no call ever came, so the `nostart` rule below never fired."""
+    active = state.get("activeTurn") if isinstance(state, dict) else None
+    if not isinstance(active, dict) or not active.get("id"):
+        return False
+    parts = active.get("responseParts") if isinstance(active.get("responseParts"), list) else []
+    return all(isinstance(part, dict) and part.get("kind") == "toolCall" and synthetic(part.get("toolCall") or {}) for part in parts)  # the host's note of a `/skill` message is no sign of life
 
 
 def loading(state: Any) -> bool:
@@ -171,6 +182,8 @@ def look(state: Any, presence: Dict[str, Any], now: float, turn_started: Optiona
             # session: it stops that extension and starts a new one, which joins within Copilot's 30 s. Before a tool call came, ARM_S is left for it; a call, or no new one by then, stops the turn
         elif presence.get("state") != "connected" and began is not None and now - began > ARM_S and called(state) and not loading(state) and not preparing:
             stop = {"why": "nostart", "reason": str(presence.get("why") or presence.get("state") or "never")}  # a tool call came and no extension judges it (`unknown`: no Copilot session id of the chat is known)
+        elif presence.get("state") != "connected" and began is not None and now - max(began, since if gone else 0.0) > SILENT_S and silent(state) and not preparing:  # an extension that went in this turn: counted from then
+            stop = {"why": "nostart", "reason": "silent"}  # 1.9.8: nothing at all came, and no extension: the turn would wait forever
         elif any(act["do"] == "deny" for act in acts) and presence.get("state") in ("never", "gone") and not loading(state) and not preparing:
             stop = {"why": "nostart", "reason": "absent", "command": next(act["command"] for act in acts if act["do"] == "deny")}  # ext-startup: no extension in this chat at all (Copilot gave up on it, 30 s): the cause is that, not the call
         elif any(act["do"] == "deny" for act in acts):

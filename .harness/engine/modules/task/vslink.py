@@ -341,6 +341,7 @@ class VsLink:
         self.follow: Dict[str, Dict[str, Any]] = {}  # 1.8.2: task -> the second message of a chat made for a skill only a person starts (`chatnew.follow_up`), sent when the first turn is over; memory only
         self.follow_at = 0.0
         self.own: Optional[agenthost.Host] = None  # 1.8.x: the board's own agent host (made at the first open)
+        self.extension_told = False  # 1.9.8: the log line "the host does not hold the extension's answer" is written once per board
         self.trust = ""  # 1.8.x: declared / refused: did the board's own host take the workspace as trusted (VS Code 1.148 runs the hooks only then)
         self.signin: Dict[str, Any] = {"state": "", "login": "", "at": 0.0}  # 1.8.x: the last hand-over of gh's token: handed, no-gh, not-signed-in, cannot-run, slow, refused
         self.models_quick_until = 0.0
@@ -1189,6 +1190,15 @@ class VsLink:
         agenthost.write_trust(self.root, state)
         if state != "declared" and was != state:
             print(messages.text("host.trust_refused"), flush=True)
+        try:  # (1.9.8) the extension's load answer, stored before the first chat: a fresh host otherwise waits for a question nobody sees (`ahp.declare_extension`)
+            allowed = ahp.declare_extension(link)
+        except ahp.ConnectionClosed:
+            raise
+        except ahp.AhpError:
+            allowed = False
+        if not allowed and not self.extension_told:
+            self.extension_told = True
+            print(messages.text("host.extension_not_allowed"), flush=True)
 
     def trust_state(self) -> str:
         """(1.8.x) "" before the first connection, `declared`, or `refused` (the host does not hold the workspace as trusted)."""

@@ -267,6 +267,7 @@ const SUPERFEED = (function () {
   }
   function markParts(message) {  // `{title, nodes}` or null (not an answer of the super agent)
     if (message.layer !== "super") return null;
+    if (!String(message.text || "").trim() && !list(message.proposals).length) return null;  // 1.9.8: no answer, so no "it answered this" and no judgment mark
     const cost = typeof message.credits === "number" && isFinite(message.credits) && message.credits >= 0 ? message.credits : null;
     const judgment = h("span", {class: "sf-judg", title: t("super.judgment.tip"), "aria-label": t("super.judgment.tip")}, "\u25c7");
     return {title: markTip(message, cost), nodes: [judgment, ...(cost === null ? [] : [h("span", {class: "sf-cost"}, uiIcon("credits", 12), String(amount(cost)))])]};

@@ -41,3 +41,23 @@ class RefusalWordsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+WEB = TASK_DIR / "web"
+
+
+class SuperEmptyAnswerTests(unittest.TestCase):
+    """1.9.8 (real test, 2026-12-05): a Super turn stopped before any text showed an empty bubble with "The super agent answered this" and the judgment mark."""
+
+    def test_an_answer_with_no_text_says_why_in_words(self) -> None:
+        source = (WEB / "super.js").read_text(encoding="utf-8")
+        self.assertIn('answerText(message), actCard(message)', source)
+        for key in ("super.answer.stopped", "super.answer.error", "super.hist.noanswer"):
+            self.assertIn(f'"{key}"', source)
+            for language in ("en", "zh"):
+                self.assertIn(key, messages.table(language), (key, language))
+
+    def test_no_text_means_no_answered_mark(self) -> None:
+        source = (WEB / "superfeed.js").read_text(encoding="utf-8")
+        body = source[source.index("function markParts(message)"):source.index("function stepRows(")]
+        self.assertIn('if (!String(message.text || "").trim() && !list(message.proposals).length) return null;', body)

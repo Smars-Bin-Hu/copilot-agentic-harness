@@ -36,7 +36,7 @@ from core import filecache, messages, procenv, tasks
 from core import state as state_module
 from core.state import state_lock, update_state
 from core.logs import safe_name
-from modules.task import hookserve, tasklife
+from modules.task import hookserve, readers, subagents, tasklife
 from test_hookserve import needs_procenv
 
 SESSIONS = 8  # K: sessions that run at once
@@ -516,18 +516,20 @@ class SharedTaskTests(unittest.TestCase):
 BATCH, MAP, FRESH, FLIP = "cc-batch", "cc-map", "cc-fresh", "cc-flip"
 BATCH_ROUNDS = 4
 STOP_TEXT = "Stop retrying"  # the breaker's text (`breaker.stop` in the English messages)
-from test_mapreduce import MAPPER, TYPED  # noqa: E402 - the prompt that opens the grant of the mapper, as `test_mapreduce` sends it
+MAPPER = {"agent_type": "mapper", "prompt": "read part 1"}  # 1.9.10: a reader, called by the agent itself when the task's Parallel subagents switch is on
 
 
 def batch_root() -> Path:
-    """A root where the sessions of this part have had a prompt (so a state file exists); BATCH holds a task of its own, MAP has typed the skill that grants four mapper calls."""
+    """A root where the sessions of this part have had a prompt (so a state file exists); BATCH and MAP hold a task each with Parallel subagents at 3 (readers at once)."""
     base = new_root()
     make_root(base)
     integrity.accept(base)
     for session in (BATCH, MAP, FLIP):
-        judge(payload("UserPromptSubmit", session, prompt=TYPED if session == MAP else "start", cwd=str(base)), base, "en")
+        judge(payload("UserPromptSubmit", session, prompt="start", cwd=str(base)), base, "en")
     tasklife.new(base, "job-batch", "rca", "", BATCH)
-    judge(payload("UserPromptSubmit", BATCH, prompt=TYPED, cwd=str(base)), base, "en")  # the person typed the skill: four calls of the mapper (a subagent call) are allowed
+    tasklife.new(base, "job-map", "rca", "", MAP)
+    for name in ("job-batch", "job-map"):
+        subagents.set_by_person(base, name, interactive=True, workers=3)  # three readers at once
     tasklife.new(base, "job-flip", "rca", "", FLIP)
     return base
 
@@ -754,21 +756,21 @@ class OneSessionBatchTests(unittest.TestCase):
             self.assertEqual(sorted(item["prompt"] for item in state["subagents"]["pending_prompts"]), sorted(prompts), round_)
             self.assertEqual(out.watch.most[(BATCH, "subagent")], 1, f"round {round_}: subagent calls kept the session lock, their judgments never overlap")
 
-    def test_ten_parallel_mapper_calls_are_four_allowed_and_six_refused(self) -> None:
+    def test_ten_parallel_reader_calls_are_three_allowed_and_seven_refused(self) -> None:
         for round_ in range(BATCH_ROUNDS):
             out = self.run_batch(lambda root: [tool(MAP, root, "Agent", **MAPPER) for _ in range(10)])
             decisions = [answer.get("permissionDecision", "") for answer in out.answers]
-            self.assertEqual((decisions.count(""), decisions.count("deny")), (4, 6), round_)
-            self.assertEqual(state_of(out.root, MAP)["modules"]["task"]["mapreduce"]["used"], 4, round_)
+            self.assertEqual((decisions.count(""), decisions.count("deny")), (3, 7), round_)
+            self.assertEqual(readers.open_count(tasks.read(out.root, f"{tasks.TASKS_DIR}/job-map")), 3, round_)
 
     def test_slow_mapper_calls_wait_for_their_turn_and_none_passes_unjudged(self) -> None:
         """Calls that keep the session lock wait in the service for the window of their session (review 2026-11-27: with no window they met on the file lock, and after its 20 s the call of a subagent was let through
-        unjudged, over the limit). Here the lock gives up after 1 s and each judgment takes half a second: six calls one after another need three."""
+        unjudged, over the limit). Here the lock gives up after 1 s and each judgment takes half a second: six calls one after another need three. 1.9.10: three readers at once."""
         with mock.patch.object(state_module, "SESSION_LOCK_SECONDS", 1.0):
             out = self.run_batch(lambda root: [tool(MAP, root, "Agent", **MAPPER) for _ in range(6)], pause=0.5)
         decisions = [answer.get("permissionDecision", "") for answer in out.answers]
-        self.assertEqual((decisions.count(""), decisions.count("deny")), (4, 2))
-        self.assertEqual(state_of(out.root, MAP)["modules"]["task"]["mapreduce"]["used"], 4)
+        self.assertEqual((decisions.count(""), decisions.count("deny")), (3, 3))
+        self.assertEqual(readers.open_count(tasks.read(out.root, f"{tasks.TASKS_DIR}/job-map")), 3)
         self.assertEqual(out.watch.most[(MAP, "subagent")], 1)
 
     def test_a_mixed_batch_ends_as_the_same_calls_one_after_another(self) -> None:

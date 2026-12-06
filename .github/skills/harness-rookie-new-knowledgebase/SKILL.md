@@ -46,7 +46,7 @@ Follow the row of `stage` in [the road](./references/road.md):
 
 1. Say in two sentences what the step is for and what the user will give or approve.
 2. Ask for what only the user knows, before the work starts: known uses for the toolkit, the domain and its entry points, a research note or runbook, what is out of scope. Never fill these in yourself.
-3. Do the step with its skill, in a task of kind `kb` of its own (`harness-my-task`). The map is the exception: run `harness kb map` yourself, with no task (nothing is written back). The skill that only the user may start (`/generic-kb-toolkit-build`) you do not start: tell the user to open a new chat and type the command there, word for word. A domain is learned in one task, from its plan to one write-back: its batches go on in that task, and the user says "continue learn-<domain>" in a new chat every two or three batches.
+3. Do the step with its skill, in a task of kind `kb` of its own (`harness-my-task`). The map is the exception: run `harness kb map` yourself, with no task (nothing is written back). The toolkit build (`generic-kb-toolkit-build`) you start yourself, after the user approves the design. A domain is learned in one task, from its plan to one write-back: its batches go on in that task, and the user says "continue learn-<domain>" in a new chat every two or three batches.
 4. After the write-back: stop. The promote is the acceptance, and the board closes the task (an open task would make the next step ask which task to use). Then `harness kb status` again, even when you think you know the answer: the user may have run something in between. Say what changed in one line, and offer the next step. The user may stop here.
 
 ### The end
@@ -72,5 +72,5 @@ When `stage` is `maintain`, or the user stops after a first domain is learned:
 |-------|----------|
 | `kb status` says `kb_repo` | The knowledge base is not a target repository: Settings on the board (the gear), Knowledge base |
 | The user has no known uses to give | Ask them to open two or three files they know and say what each runs or reads; you check each in the code before it goes into `facts.jsonl` |
-| A step keeps failing (the map misses facts, the audit is below the bar) | Show the examples; the fix is `/generic-kb-toolkit-build` with them. Do not lower the bar to pass |
+| A step keeps failing (the map misses facts, the audit is below the bar) | Show the examples; the fix is `generic-kb-toolkit-build` with them. Do not lower the bar to pass |
 | The user wants several domains at once | One learn plan per domain; they can run in parallel tasks, but finish one first to see the whole road |

@@ -1665,8 +1665,15 @@
     let cards = bandCards();
     if (lateNow()) cards = [lateCard(), ...(cards || [])];
     if (errorNow() && cards) cards.forEach(cool);
+    const asked = proposalCards();
+    if (asked.length) cards = [...(cards || []), ...asked];  // 1.9.10: a task the agent proposes waits beside the other cards: Start or Dismiss
     const close = closeCard();
     return close ? [...(cards || []), close] : cards;
+  }
+  // 1.9.10: the cards of the tasks the agent proposed (`harness task propose`, propose.js); only a page that can act shows them
+  function proposalCards() {
+    if (typeof PROPOSE === "undefined" || !served() || !canAct() || desk.status !== "open" || !Array.isArray(desk.proposals)) return [];
+    return desk.proposals.map((one) => PROPOSE.card(one, {task: desk.name, done: () => SERVE.done()}));
   }
 
   // 1.9.5: Close from the head is a card at the end of Live ("Close this task", the TODO steps not ticked), grey all over. Its Close is the held decision as everywhere (the stamp, 5 s to take it back are the shared

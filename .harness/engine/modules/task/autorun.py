@@ -41,7 +41,7 @@ from core.autorunfiles import (  # noqa: F401 - the file-level helpers live in c
 from core.paths import cli_command, utc_now
 from core.state import atomic_write
 
-from . import autorun_spend, subagents, subcalls, subpick, task as task_ops, taskreview, tasksnap
+from . import autorun_spend, readers, subagents, subcalls, subpick, task as task_ops, taskreview, tasksnap
 from .common import CommandError, StateRefused
 
 RELAY_DEFAULTS = {"grace_seconds": 15, "backoff": [60, 300, 900], "max_errors": 3}
@@ -986,8 +986,9 @@ def admit(root: Path, task: str, tool_input: Dict[str, Any], tool_use_id: str, p
             if refused:
                 return refused
         running = subcalls.open_calls(calls, WORKER, limits["stale_minutes"])
-        if len(running) >= cap:  # the workers that run now, counted from the calls that are open; only the end of a worker lets the next one in (the main chat's Stop and the return of a background call do not)
-            return say("autorun.deny.busy") if cap == 1 else say("autorun.deny.busy_parallel", open=len(running), max=cap)
+        reading = readers.open_count(data)  # 1.9.10: readers (mappers) and workers share the one limit
+        if len(running) + reading >= cap:  # the workers that run now, counted from the calls that are open; only the end of a worker lets the next one in (the main chat's Stop and the return of a background call do not)
+            return say("autorun.deny.busy") if cap == 1 else say("autorun.deny.busy_parallel", open=len(running) + reading, max=cap)
         prompt = str((tool_input or {}).get("prompt") or "")
         step = step_for(root, task, prompt)
         if on and step:  # a checkpoint is a barrier: no step after a checkpoint that has not passed (or is not parked) is handed out

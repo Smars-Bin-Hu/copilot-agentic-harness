@@ -133,13 +133,13 @@ const WBPANELS = (function () {
     const list = row.agents && Array.isArray(row.agents.subs) ? row.agents.subs : [];
     return list.filter((one) => one && finite(Number(one.n)) && Number(one.n) > 0).map((one) => ({type: String(one.type || ""), n: Math.min(999, Math.floor(Number(one.n))), since: Date.parse(one.since)}));
   }
-  function subLabel(one, row) {  // "reviewer x2 · round 1", "worker · step 3 of 5", "mapper x4 · started 6 of 8"
+  function subLabel(one, row) {  // "reviewer x2 · round 1", "worker · step 3 of 5", "reader x2 · 2 of 3 at once"
     const agents = row.agents || {};
     const name = KNOWN[one.type] ? t(KNOWN[one.type]) : one.type || t("super.wb.sub.other");
     let text = name + (one.n > 1 ? " ×" + one.n : "");
     if (one.type === "reviewer" && agents.review && finite(Number(agents.review.round))) text += " · " + t("super.wb.sub.round", {n: agents.review.round});
     else if (one.type === "worker" && agents.autorun && finite(Number(agents.autorun.step)) && finite(Number(agents.autorun.total))) text += " · " + t("super.wb.sub.step", {n: agents.autorun.step, total: agents.autorun.total});
-    else if (one.type === "mapper" && agents.mapper && finite(Number(agents.mapper.started)) && finite(Number(agents.mapper.limit))) text += " · " + t("super.wb.sub.started", {n: agents.mapper.started, total: agents.mapper.limit});
+    else if (one.type === "mapper" && agents.mapper && finite(Number(agents.mapper.started)) && finite(Number(agents.mapper.limit))) text += " · " + t("super.wb.sub.at_once", {n: agents.mapper.started, total: agents.mapper.limit});
     return text;
   }
   const startingOf = (row) => (row && row.starting && !row.starting.late ? row.starting : null);  // 1.8.50: the board sent something and has not seen the agent start (`Board.settle`)

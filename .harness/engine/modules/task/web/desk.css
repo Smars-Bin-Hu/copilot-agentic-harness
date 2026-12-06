@@ -91,6 +91,12 @@
 .tk-quiet h2{margin:0 0 4px}
 .tk-foot{margin-top:6px}
 .tk-foot footer{margin-top:14px}
+/* 1.9.8 (the person): "Last refreshed at … by Harness Board" stays at the bottom-left of the window, where the board's notice is, and does not move with the Live page; the notice under it.
+   A plate of the page's colour so text scrolling past does not show through; the page ends with room for it. Narrow: back in the page's flow (the bottom bar takes the width). */
+.tk-foot footer{position:fixed;left:16px;bottom:12px;z-index:40;margin:0;max-width:min(420px,calc(50vw - 150px));padding:4px 8px;border-radius:8px;background:var(--bg);line-height:1.5}
+.tk-foot footer .copyright{position:static;margin:0;max-width:none}
+.tk{padding-bottom:64px}
+@media (max-width:900px){.tk-foot footer{position:static;max-width:none;margin-top:14px;padding:0;background:none}}
 
 /* ---------- the cards over the stage strip and the context bar ---------- */
 .st-card .st-head{display:flex;align-items:center;gap:8px;margin-bottom:6px}

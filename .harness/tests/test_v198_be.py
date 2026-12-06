@@ -59,6 +59,48 @@ class RestingLiveTests(unittest.TestCase):
             self.assertIn('"desk.live.resting.why"', text)
 
 
+class SuperWordsAndFileLinksTests(unittest.TestCase):
+    """1.9.8 (the person): Super's 1:1 view shows the agent's words whole, drawn as Live draws them; a file of the task in the agent's words is a link to it on the Files tab."""
+
+    def test_the_1_1_view_reads_the_items_as_chatlive_writes_them(self) -> None:
+        source = (TASK_DIR / "chatlive.py").read_text(encoding="utf-8")
+        self.assertIn('"k": "text"', source)  # what the items say
+        sup = (WEB / "super.js").read_text(encoding="utf-8")
+        self.assertIn('(one.k || one.kind) === "text"', sup)
+        self.assertIn("MDLITE.blocks(one.blocks, place)", sup)
+        self.assertIn('TASKWIN.open(task, "files/" + path)', sup)
+
+    def test_mdlite_links_only_the_places_the_caller_takes(self) -> None:
+        import json as _json
+        import shutil
+        import subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        common = (WEB / "common.js").read_text(encoding="utf-8")
+        part = common[common.index("const MDLITE = "):]
+        script = """
+const h = (tag, attrs, ...kids) => ({tag, attrs: attrs || {}, kids: kids.flat(Infinity).filter((k) => k !== null && k !== undefined && k !== "")});
+%s
+const place = (text, label) => (/^(DEV|REQ)\\//.test(text) || text.includes("tasks/t1/") ? {tag: "a", href: text, kids: [label]} : null);
+const blocks = [{t: "p", spans: [{t: "text", v: "Wrote DEV/a.sql and docs/x.md, see "}, {t: "code", v: "REQ/b.md"}, {t: "text", v: "."}]},
+  {t: "p", spans: [{t: "a", href: ".workspace/sandbox/tasks/t1/PLAN.md", c: [{t: "text", v: "the plan"}]}, {t: "text", v: " "}, {t: "a", href: "https://x.test", c: [{t: "text", v: "x"}]}]}];
+const out = MDLITE.blocks(blocks, place);
+const links = []; const walk = (n) => { if (n && typeof n === "object") { if (n.tag === "a") links.push(n.href || n.attrs.href); (n.kids || []).forEach(walk); } }; out.forEach(walk);
+console.log(JSON.stringify(links));
+""" % part
+        done = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(_json.loads(done.stdout.strip()), ["DEV/a.sql", "REQ/b.md", ".workspace/sandbox/tasks/t1/PLAN.md", "https://x.test"])  # docs/x.md stays words
+
+    def test_the_task_page_takes_files_routes_and_links_places_in_live(self) -> None:
+        desk = (WEB / "desk.js").read_text(encoding="utf-8")
+        self.assertIn("const routeFile = fileRoute(wanted0);", desk)
+        self.assertIn("let fileOpen = routeFile;", desk)
+        self.assertIn("LIVE.drawing(withPlaces)", desk)
+        self.assertIn("ROUNDS.drawing(withPlaces)", desk)
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -12,7 +12,7 @@
 
 | `stage` of `kb status` | What it is, in plain words | The user gives | Do it with | Done when |
 | --- | --- | --- | --- | --- |
-| `toolkit` | Teach a script to read your kind of code (what a job, a procedure, a table looks like) | 5 to 10 uses they know ("job X runs procedure Y"); folders that are old or to be ignored | `generic-kb-toolkit-design`, then the user types `/generic-kb-toolkit-build` | `toolkit/` is in the knowledge base |
+| `toolkit` | Teach a script to read your kind of code (what a job, a procedure, a table looks like) | 5 to 10 uses they know ("job X runs procedure Y"); folders that are old or to be ignored | `generic-kb-toolkit-design`, then `generic-kb-toolkit-build` (you start it yourself after the user approves the design) | `toolkit/` is in the knowledge base |
 | `map` | The script lists everything in the code and who uses what | nothing | `harness kb map`, no task (fix the toolkit if `facts` are missing; a repository in `empty` holds code of another kind: say so) | every repository mapped, all facts found |
 | `audit` | Measure how right that list is, on a sample | approve the result | `generic-kb-toolkit-audit` | `toolkit/audit.md` says pass |
 | `domains` | Cut the code into areas a team works on | confirm the cut, the names | `generic-kb-domains`, or straight to a learn plan when they know the domain | a domain folder exists |

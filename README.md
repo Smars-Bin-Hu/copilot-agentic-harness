@@ -1,7 +1,7 @@
 # GitHub Copilot Agentic Harness on VS Code
 
-<p>
-  <img alt="version" src="https://img.shields.io/badge/version-1.9.9-blue">
+<p align="center">
+  <img alt="version" src="https://img.shields.io/badge/version-1.9.10-blue">
   <img alt="GitHub Copilot" src="https://img.shields.io/badge/GitHub%20Copilot-VS%20Code-24292f?logo=githubcopilot">
   <img alt="license" src="https://img.shields.io/badge/license-Apache%202.0-blue">
   <img alt="python" src="https://img.shields.io/badge/python-3.9%2B-3776ab?logo=python&logoColor=white">
@@ -9,101 +9,132 @@
   <img alt="platform" src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey">
 </p>
 
-**Make GitHub Copilot carry a task from start to finish the way your team works: it follows the rules, stays inside its boundaries, and leaves a record you can review.**
-
-[Talk to the agent on the board](#talk-to-the-agent-on-the-board) · [See it](#see-it) · [What you get](#what-you-get) · [Get started](#get-started) · [What you must plug in](#what-you-must-plug-in) · [Docs](#docs) · [Release notes](docs/07-release-notes.md)
+<p align="center"><b>Give GitHub Copilot a whole task, not a chat.<br>It follows your team's rules, asks before it writes, and leaves a record you can check.</b></p>
 
 <p align="center">
-  <img alt="The task board as a lobby: each open task is a small agent on the floor, at work, waiting for you, or resting. Point at one for its stages and buttons" src="docs/images/board.png" width="760">
+  <a href="#copilot-alone-vs-with-the-harness">Why</a> ·
+  <a href="#see-it">See it</a> ·
+  <a href="#get-started">Get started</a> ·
+  <a href="#ask-dont-read">Ask</a> ·
+  <a href="#docs">Docs</a> ·
+  <a href="docs/07-release-notes.md">Release notes</a>
 </p>
 
-**New here? Read the [overview](docs/00-overview.md) first**: the problem, the way of working, what you see in the browser, and how it is built, with pictures.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/hero-dark.gif">
+  <img alt="The board: every task, what it waits for and since when. A task opens beside the list, then the Super page shows everything that needs you in one feed." src="docs/images/readme/hero-light.gif" width="100%">
+</picture>
 
----
+## Copilot alone vs. with the harness
 
-## Talk to the agent on the board
+Copilot in VS Code is a strong agent. Out of the box it is a chat window: good for a change you watch, less so for work a team hands off. You can build the rest yourself with instruction files, hooks and skills; the harness is that rest, ready made. It adds two things.
 
-**You no longer have to work in the chat window.** The board is linked to VS Code: every task has its chat on the page, and you talk to the agent from there.
+### 1. The agent can take on more of a team's work
 
-<table>
-<tr>
-<td width="50%"><a href="docs/images/talk-live.png"><img alt="The Live tab of a task: what you said, each tool call and the agent's answer, as they happen" src="docs/images/talk-live.png"></a><br><sub><b>Watch it work.</b> The agent's words, tool calls and times, as they happen.</sub></td>
-<td width="50%"><a href="docs/images/talk-to-agent.png"><img alt="The reply panel over the Live tab: a message, skills, files, the reply language, the model and the thinking level" src="docs/images/talk-to-agent.png"></a><br><sub><b>Talk to it.</b> Press <code>R</code> on any tab. Text, files, skills, the model and the thinking level.</sub></td>
-</tr>
-</table>
+| | Copilot in VS Code, out of the box | With the harness |
+| --- | --- | --- |
+| **Work that takes days** | A chat. After a compaction or in a new chat, you tell it again where things stood | A **task folder**: requirement, plan, steps, log. A new chat reads `TASK.md` and goes on |
+| **Rules** | Instruction files the model reads and may not follow. Hooks can enforce rules; you write and keep them yourself | A **gate** checks every tool call in code. Out-of-scope writes, `.git` changes and dangerous commands never run |
+| **Approvals** | Allow buttons in the chat. You can allow a tool for the whole session, or let Autopilot approve every call | The requirement, the plan and the write-back **wait for a code you type** on the task page. The agent cannot approve for you |
+| **Databases and tickets** | A terminal or an MCP server: a write runs once allowed | **Tool packs**: reads pass, a write is held with the system, the environment and the exact statement until you approve |
+| **"Is it right?"** | The same agent checks its own work, unless you set up another one | `[review]=2`: a **fresh reviewer** that never saw the author's reasoning must pass it twice in a row. Code counts the passes |
+| **Company repositories** | It edits the files in your workspace as it goes | The agent works on copies in the task folder. **Write-back** only after you approve: the changed files go to a new branch, with a patch, a snapshot and a restore command. Never to a protected branch (`main`, `release/*`, …), never forced |
+| **Long, parallel work** | Subagents; to run unattended, Autopilot approves every call | **Workers** on steps whose files do not overlap, **autorun** down the plan, one limit on the task's **Credits** (Copilot's usage count). The gate still holds |
+| **Business documents** | You attach or paste them into the chat | **Intake** turns Word, Excel and PDF into Markdown and CSV by code, not by the model. You trim them; the agent reads the small files |
+| **Your team's know-how** | You write instruction files by hand | A **knowledge base** built from your code, step by step, with a map of what depends on what |
 
-- **Start** a task and its chat with **New task**, and see the first message before it is sent.
-- **Reply** with text, screenshots and files. While the agent works, your words join the same turn.
-- **Stop** it at any time, or **take back** your last message: the agent forgets it.
-- **Answer** what it asks, and **allow or deny** a command, without leaving the page.
-- **Read back** every earlier prompt and answer, also what the chat window folds away.
+### 2. The agent is easier to use
 
-The rules still hold: the gate checks every call, and approvals stay yours.
+| | Copilot in VS Code, out of the box | With the harness |
+| --- | --- | --- |
+| **Where you work** | A chat panel in the editor | A **board** in the browser: every task, what it waits for, since when |
+| **Many tasks at once** | Switch between chats | **Super**: one feed of everything that needs you. Say it in words and it presses the button, with Undo |
+| **Watching and steering** | The chat panel | **Live**: words, tool calls and times as they happen. Reply, steer, stop or take back a message from the page |
+| **Starting** | Write a good prompt with paths | **One sentence.** The agent asks until it is clear, then opens a task and picks the skills |
+| **Model and effort** | Pick a model in each chat | **The brain slider**: one level. The harness times compaction, a new chat and model switches |
+| **Setup** | Write instructions, skills and hooks yourself | Double-click **Start Harness**. A wizard, one thing per page, no file to edit |
+| **Help** | Docs on the web | **How can I help?** answers from the docs and code of your own copy |
+| **Time and cost** | Usage per account | **A report per task**: working and waiting time, each prompt's Credits, failed, held and retried calls |
+
+The harness carries no business knowledge. You plug in your knowledge base and your code repositories. Nothing to `pip install`.
+
+> The gate reads the text of a command. It **prevents mistakes; it does not stop someone who is trying to get around it**. It is not a sandbox.
 
 ## See it
 
-All pictures are from a made-up team's tasks, on the real board.
+All pictures are from a made-up team on the real board.
 
 <table>
 <tr>
-<td width="50%"><a href="docs/images/enter.png"><img alt="The Enter screen: the robot over the word HARNESS, one Enter button, and a dot on the gear whose hover says what is not set up yet" src="docs/images/enter.png"></a><br><sub><b>Start.</b> Double-click Start Harness. The screen has one button: Enter, or the fix when something blocks the work. A dot on the gear lists what you skipped.</sub></td>
-<td width="50%"><a href="docs/images/setup.png"><img alt="The setup wizard on its Programs page, with the board logo top left and a terminal button top right: a progress bar of six parts with the robot's head over the current one, each program with its own logo, Python, Git and VS Code found, the GitHub CLI not found with a download link and a box for its folder, and at the bottom a line that says the certificate bundle is being made" src="docs/images/setup.png"></a><br><sub><b>Set up.</b> A wizard in the browser: one thing on each page. No agent runs.</sub></td>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/super-dark.png"><img alt="Super: a row of faces, one per task, and a feed of cards, each with the button that answers it" src="docs/images/readme/super-light.png"></picture><br><sub><b>Super.</b> Everything that needs you, in one feed. Answer from the card.</sub></td>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/held-call-dark.png"><img alt="A task's Live tab: the agent's words, then a held write to a ticket system with the exact command, a code box, Approve and Do not approve" src="docs/images/readme/held-call-light.png"></picture><br><sub><b>A write waits for you.</b> The system, the environment, the exact command. The agent waits.</sub></td>
 </tr>
 <tr>
-<td width="50%"><a href="docs/images/how-can-i-help.png"><img alt="The question mark panel on the board: ask, the course, the first lesson, everything you can ask for" src="docs/images/how-can-i-help.png"></a><br><sub><b>How can I help?</b> Ask, start a lesson, or see every skill.</sub></td>
-<td width="50%"><a href="docs/images/kb-overview.png"><img alt="The knowledge base window: the steps, the next one, five numbers and a table of domains" src="docs/images/kb-overview.png"></a><br><sub><b>The knowledge base.</b> The steps, the next one, and each domain with its cards. A <a href="docs/images/kb-map.png">map</a> shows how domains hang together.</sub></td>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/review-dark.png"><img alt="The Review tab: two passes in a row on the current version, each with what the reviewer checked" src="docs/images/readme/review-light.png"></picture><br><sub><b>Independent checks.</b> Each round: what the reviewer was given, what it found, its verdict.</sub></td>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/changes-dark.png"><img alt="The Changes tab: a side-by-side diff of one SQL file, and Approve promote" src="docs/images/readme/changes-light.png"></picture><br><sub><b>Write-back.</b> The diff, and exactly what goes into the repository when you approve.</sub></td>
 </tr>
 <tr>
-<td width="50%"><a href="docs/images/task-overview.png"><img alt="A task page: the stages, the reviewer's checks, what waits for you and the buttons to answer it" src="docs/images/task-overview.png"></a><br><sub><b>A task page.</b> Stages, the reviewer's checks, and what waits for you with a button for each answer.</sub></td>
-<td width="50%"><a href="docs/images/task-intake.png"><img alt="The Intake tab: drop Word and Excel files, paste a table, pick the files to keep" src="docs/images/task-intake.png"></a><br><sub><b>Intake.</b> Drop Word, Excel and PDF files; paste a table; trim, pick and delete files before the agent reads them.</sub></td>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/subagents-dark.png"><img alt="The Subagents window: three switches (independent review, parallel workers, autorun), a figure of the flow, and a Credits limit" src="docs/images/readme/subagents-light.png"></picture><br><sub><b>Subagents.</b> Review, parallel workers and autorun: three switches and one Credits limit.</sub></td>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/test-dark.png"><img alt="The Test tab: one sub-tab per environment, the steps to run and the results by environment" src="docs/images/readme/test-light.png"></picture><br><sub><b>Testing.</b> One guide, a tab per environment. You bring the results; the agent judges them.</sub></td>
 </tr>
 <tr>
-<td width="50%"><a href="docs/images/task-review.png"><img alt="The Review tab: one failed check with its findings, then two passes" src="docs/images/task-review.png"></a><br><sub><b>Independent checks.</b> Each round: what the reviewer was given, what it found, its verdict.</sub></td>
-<td width="50%"><a href="docs/images/task-test.png"><img alt="The Test tab: one sub-tab per environment, runs with the commands, the words you gave and screenshots" src="docs/images/task-test.png"></a><br><sub><b>Testing.</b> One sub-tab per environment, each run with its commands, your words, screenshots and the verdict.</sub></td>
-</tr>
-<tr>
-<td width="50%"><a href="docs/images/task-changes.png"><img alt="The Changes tab: the diff and the write-back the last dry run prepared" src="docs/images/task-changes.png"></a><br><sub><b>Write-back.</b> The diff, and exactly what goes into the repository when you approve.</sub></td>
-<td width="50%"><a href="docs/images/report.png"><img alt="The task analysis: working time, waiting time, prompts, Credits, key points and the Agent Performance Review" src="docs/images/report.png"></a><br><sub><b>Where the time went.</b> Working and waiting, every prompt, Credits, the checks.</sub></td>
-</tr>
-<tr>
-<td width="50%"><a href="docs/images/tools.png"><img alt="Settings on Tool packs: the list on the left in two groups, Harness and Company, then Advanced, and at the bottom left the GitHub account with Sign out, Walk the setup guide again and Restart board; on the right ado and sqlserver, both used by the company, each with its connection type, skills and the program it needs; the sample pack is not listed" src="docs/images/tools.png"></a><br><sub><b>Settings: Tool packs.</b> The outside systems the agent can work with, and what each brings.</sub></td>
-<td width="50%"><a href="docs/images/held-write.png"><img alt="A task page with an outside call waiting for approval: a write to orders-dev on DEV, the statement that will run, a code to type, Approve and Do not approve" src="docs/images/held-write.png"></a><br><sub><b>A write waits for you.</b> The system, the environment and the exact statement. The agent waits for your answer.</sub></td>
-</tr>
-<tr>
-<td width="50%"><a href="docs/images/performance.png"><img alt="The Agent Performance Review page: Credits, agent time, failed, refused and held calls, retries, each prompt with its cost and origin, every call in time" src="docs/images/performance.png"></a><br><sub><b>Agent Performance Review.</b> What each prompt cost, where it came from, what failed or was tried again.</sub></td>
-<td width="50%"></td>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/report-dark.png"><img alt="The task analysis: agent working time, waiting for you, prompts, Credits, key points and the Agent Performance Review" src="docs/images/readme/report-light.png"></picture><br><sub><b>Where the time went.</b> Working and waiting, every prompt, the checks, the retries.</sub></td>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/kb-map-dark.png"><img alt="The knowledge base map: three domains and the arrows of what uses what" src="docs/images/readme/kb-map-light.png"></picture><br><sub><b>Knowledge base.</b> Built from your code. Domains, cards, and what a change can reach.</sub></td>
 </tr>
 </table>
 
-More pictures, in the order of a task's life, are in the [overview](docs/00-overview.md#4-follow-and-steer-it-in-the-browser).
+<details>
+<summary>More pictures: the board, a new task, intake, root cause, the knowledge base</summary>
 
-## What you get
+<table>
+<tr>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/board-dark.png"><img alt="The board: tasks grouped as Needs you, Working and Resting, each with how long it has waited and the one button that answers it" src="docs/images/readme/board-light.png"></picture><br><sub><b>The board.</b> Needs you, working, resting. One button per task.</sub></td>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/new-task-dark.png"><img alt="The New task dialog: a name, what the agent should do in your own words, the kind of task and the brain slider" src="docs/images/readme/new-task-light.png"></picture><br><sub><b>New task.</b> A sentence in your own words, the kind, the brain level.</sub></td>
+</tr>
+<tr>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/intake-dark.png"><img alt="The Intake tab: drop Word, Excel and PDF files, or paste a table" src="docs/images/readme/intake-light.png"></picture><br><sub><b>Intake.</b> Drop business documents; code turns them into files the agent can read.</sub></td>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/rca-dark.png"><img alt="A root cause analysis: what was seen, the chain of evidence, the root cause and what is not checked yet" src="docs/images/readme/rca-light.png"></picture><br><sub><b>Root cause.</b> What was seen, the evidence, the cause, and what is not checked yet.</sub></td>
+</tr>
+<tr>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/kb-dark.png"><img alt="The knowledge base window: each domain with its state, cards, what is stale and when a task last read it" src="docs/images/readme/kb-light.png"></picture><br><sub><b>Knowledge base, overview.</b> Each domain: learned, stale, last read.</sub></td>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/help-dark.png"><img alt="The Help desk window over the board, with three example questions" src="docs/images/readme/help-light.png"></picture><br><sub><b>How can I help?</b> Ask about the harness; the answer comes from your own copy.</sub></td>
+</tr>
+</table>
 
-- **Set up in the browser.** Double-click **Start Harness** and a wizard leads you through one thing on each page: you, the programs, Copilot, your knowledge base, your code repositories. No agent runs and you edit no file. What you skip shows as a dot on the gear; **Settings** has it all later.
-- **Ask, don't learn.** **How can I help?** on the board answers any question about using the harness; the agent picks the skills a task needs.
-- **A task, not a chat.** Every piece of work is a folder: the requirement, the plan, the steps, the log and the changes are files. A new chat reads `TASK.md` and goes on. Kinds: question, root cause analysis, design, development, testing, knowledge base update.
-- **A board you follow in the browser.** Every open task, what it waits for you for, and since when. The lobby shows each one as a small agent: at work, waiting for you, resting. A click opens the task as pages: stages, requirement, plan, TODO, changes, checks, test results, history.
-- **A knowledge base you can see.** Lessons lead you through building it from your code. The **Knowledge base** window shows the steps, the domains, how they hang together, and what a change can reach.
-- **Approvals only you can give.** The requirement, the plan and the write-back to a repository each wait for a code you type on the task page. The agent cannot approve for you. A call that needs approval is a card on the page: you read it, type the code and press Approve, and the agent goes on. A push to a protected branch (`main`, `release/*`...) or a force push is refused and never becomes a card.
-- **Business documents in, no tokens spent.** Drop Word or Excel files on the **Intake** tab (old Excel and PDF need one Python package): a program turns them into Markdown and CSV, and reports what it left out (hidden sheets, comments, pictures). You trim them; the agent reads the small files and asks only what does not fit.
-- **Independent checks, counted by code.** Write `[review]=2` and the work must pass two checks in a row by a reviewer that never saw the author's reasoning. Every round, its findings and its verdict are on the **Review** tab.
-- **Tests that leave evidence.** A test task has one guide with a section per environment (DEV, IST, UAT). You run it, paste the output and screenshots on the page, and the agent judges each criterion against what you brought. Run 1, Run 2: all kept.
-- **Safe write-back.** The harness writes only the files to change, to a new branch, uncommitted. It keeps a patch, a snapshot and a restore command.
-- **Outside systems through tool packs.** A tool pack brings a program, the rules the gate judges it by, and skills: SQL Server and Azure DevOps ship with the harness, and your knowledge base turns them on. The connections (DEV, IST, a ticket project) are listed once for the team; passwords and tokens stay on your computer.
-- **A write outside waits for you.** The agent reads a database or a ticket by itself. A write or a procedure is held: the task page shows the system, the environment and the exact statement, and runs it only after you type the code. The agent waits for your answer instead of going around it.
-- **Agent Performance Review.** The report of every task shows, at no cost, the calls that failed, were refused or held, the same try made again, and where you stepped in. One button starts a review that says why the agent spent its time and Credits where it did, with evidence, and what to change.
-- **Time and cost in view.** Where the time went (working, waiting for you), every prompt, every tool, the usage Copilot records. Per task, from the hook log, not from the agent's word.
-- **Moves with you.** `/harness-reinstall` carries tasks, runtime settings and the knowledge base to a new copy of the harness.
+More pictures, in the order of a task's life, are in the [overview](docs/00-overview.md).
 
-## What it is
+</details>
 
-Teams that get Copilot often use it only to complete code or change a few lines. There are three reasons:
+## Get started
 
-- **It doesn't know your work.** How tables are named, how a metric is defined, where to look first when a job fails: it knows none of this.
-- **It has no workflow.** A task that takes several days is forgotten as soon as you open a new chat.
-- **It has no boundaries.** Nobody dares to let it change a repository that feeds production.
+You need VS Code with GitHub Copilot, Python 3.9 or later, and git. Nothing to `pip install` (old `.xls` and PDF files need one small package each: see [Python packages](docs/03-configure.md#python-packages)).
 
-This repository is a framework (a harness) that wraps Copilot and fixes the second and third problems. The first is fixed by the knowledge base and skills you plug in.
+1. **Get it.** Clone this repository, or download the zip and extract it (on Windows to a short path such as `C:\dev\harness`).
+2. **Start.** Double-click `Start Harness.command` (macOS) or `Start Harness.cmd` (Windows) and keep the window open. Blocked? Run `sh .harness/bin/harness task board` (Windows: `.harness\bin\harness.cmd task board`).
+3. **Set up.** The browser opens a wizard: you, the programs, Copilot, your knowledge base, your code repositories, one page each. Most of it is filled in. Change anything later in **Settings**.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/setup-dark.png"><img alt="The setup wizard's first page: what is already done and what needs you" src="docs/images/readme/setup-light.png" width="640"></picture>
+
+Then press **New task** and say what you want done in one sentence. Two skills lead you the first time; start them from the board or type them in Copilot Chat:
+
+| Skill | What it walks you through |
+| --- | --- |
+| `/harness-help` | **Ask anything about using the harness**: what a button does, why a task stopped, how to change a setting. It reads the docs and the source of your copy |
+| `/harness-rookie-new-knowledgebase` | **Build your knowledge base from your code**, step by step. Come back any time with "continue the knowledge base" |
+
+By hand, step by step: [quick start](docs/01-quickstart.md). Moving to a newer copy later: **Settings › Advanced › Coming from an older copy?**, or `/harness-reinstall` in the new copy.
+
+## Ask, don't read
+
+The deep docs are a guide written for agents: **[copilot-agentic-harness-guide](https://github.com/Smars-Bin-Hu/copilot-agentic-harness-guide)**. About 40 pages on what each part does, how it is built and why, with a link to the code behind every fact. It describes 1.9.0-beta for now; newer versions are being added. Ask your own agent about it. It runs on your own agent and your own plan; nothing runs on a server of ours.
+
+1. **In the browser.** Open the guide on GitHub, open Copilot Chat, and ask about the repository.
+2. **In your editor.** Clone the guide and open it in VS Code with GitHub Copilot, in Claude Code or in Codex. Each one reads the guide's agent file by itself. Then ask.
+3. **Already installed the harness?** Press **?** on the board, or type `/harness-help` in Copilot Chat. It answers from your own copy.
+
+Try: *"What does the gate refuse, and where is that in the code?"* · *"Why does a write-back go to a new branch?"* · *"What can the agent do without me in autorun?"*
+
+## How it fits
 
 ```text
 1. Copilot agent                  thinks and calls tools                    provided by GitHub
@@ -112,79 +143,81 @@ This repository is a framework (a harness) that wraps Copilot and fixes the seco
 4. Targets                        code repositories, databases and so on    your environment
 ```
 
-The harness carries no business knowledge. It makes the agent safe to use and possible to manage; the knowledge base and skills make it do the work correctly. See the [overview](docs/00-overview.md).
-
-## Get started
-
-You need VS Code with GitHub Copilot Chat, Python 3.9 or later, and git. Nothing is required to `pip install`: Word and Excel (`.xlsx`) files are read with the standard library. Old Excel (`.xls`) and PDF files need one small package each (`xlrd`, `pypdf`). **Settings**, under **Advanced**, has a row for the install command, and if the install fails you ask your administrator: see [Python packages](docs/03-configure.md#python-packages).
-
-Clone this repository, or download the zip from GitHub and extract it (git is optional; on Windows extract to a short path such as `C:\dev\harness`). Open the folder in VS Code. Then:
-
-1. **Start.** Double-click `Start Harness.command` (macOS) or `Start Harness.cmd` (Windows) and keep the window open. If the double-click is blocked, run `sh .harness/bin/harness task board` (Windows: `.harness\bin\harness.cmd task board`) in a terminal.
-2. **Set up.** A new copy opens the **setup wizard**. It looks for the programs, sets up the short command `harness`, signs in to Copilot, and takes your knowledge base and your code repositories, one page each, with a bar on top. Most of it is filled in already. No agent runs. A copy that is set up opens the **Enter** screen: one button, which turns into the fix when something blocks the work. To change anything later, press the **gear** at the bottom right of the board: **Settings**.
-3. **Ask.** Press the question mark at the bottom right of the board, **How can I help?**, and ask anything about using the harness: an agent answers from its docs and source.
-4. **Build your knowledge base.** Press the book button to see the steps and the next one. The agent leads you, you give a few facts only you know and approve each step.
-
-| Start from the board, or type it in Copilot Chat | What it walks you through |
-| --- | --- |
-| `/harness-help` | **Ask anything about using the harness**: what a button does, why a task stopped, how to change a setting. It reads the docs and the source of your copy |
-| `/harness-rookie-new-knowledgebase` | **Build your knowledge base from your code**, step by step. Come back any time with "continue the knowledge base" |
-
-You don't need to read the docs first. To do it by hand, see the [quickstart](docs/01-quickstart.md).
-
-To move to a newer copy of the harness later, press **Coming from an older copy?** in **Settings**, under **Advanced**, or type `/harness-reinstall` in the new copy: it carries your tasks, settings and knowledge base over.
-
-After that, daily use takes one sentence: press **New task** on the board, or tell Copilot what you want done. It asks until the request is clear, then opens a task. You don't write long prompts or paths. See [what to say day to day](docs/01-quickstart.md#7-what-to-say-day-to-day).
-
-## What it does
-
-| The problem with Copilot | What the harness does |
-| --- | --- |
-| **Rules are only requests.** A model can ignore a rule written in a prompt, edit files it shouldn't, and run dangerous commands | **Rules are enforced by code.** A hook checks every tool call before it runs. Out-of-scope writes, changes to `.git` and dangerous commands are rejected |
-| **Progress lives only in the chat.** Once the context is compacted or you start a new session, nobody knows where the task stood | **One directory per task.** The requirement, plan, progress and results are files. A new session reads `TASK.md` and continues |
-| **It grades its own work.** Ask it to check its own output and it always says everything is fine | **Independent checks, counted by code.** You write `[review]=n` and the result must pass n checks in a row. The reviewer never sees the author's reasoning |
-| **Confirmation pop-ups can't be trusted.** One click on "Allow in this Session" and there is no confirmation any more | **A person approves the key actions.** The plan, the write-back to a repository and git write commands are cards you approve on the task page. A push to a protected branch or a force push can never be approved |
-| **It reaches databases and tickets unchecked.** Once it has a terminal, it can run any write on any server it can sign in to | **Outside calls are judged by code.** Each system is listed with its environments. Reads pass; a write or a procedure waits for your code; what the gate cannot judge does not pass |
-| **Changing a company repository is risky.** It may commit or push by mistake | **Safe write-back.** The harness takes only the files to be changed and commits to a new branch with the agent's message and pushes that branch (never a protected one, never forced), then waits for your Accept. It keeps a patch, a snapshot and a restore command |
-| **"Done" comes without evidence.** What changed and who checked it are hard to trace afterwards | **Visible and reviewable.** Every session has a log and every task has a report. `harness task list` shows which tasks are waiting for you |
-| **Cost is hard to control.** Small tasks go through the same heavy process | **Saves time and money.** Commands do the deterministic work instead of the model, the agent reads only what it needs, and small tasks skip the heavy process |
-
-There is more: queued write-back when several tasks target the same repository, tasks that update the knowledge base, parallel chunked reading (`/generic-mapreduce`), and autorun, where a scheduler and a worker for each step work through a checklist unattended (beta). See [features](docs/02-features.md) for the full list.
-
-> The gate checks the text of a command. It **prevents mistakes; it does not stop someone who is trying to get around it**. Do not treat it as a sandbox.
+The harness makes the agent safe to use and possible to manage; the knowledge base and skills make it do the work correctly. It is built for data engineering teams: SQL, pipelines and jobs that cannot be run on a laptop. The agent cannot check its work by running it, so it leans on the knowledge base. See the [overview](docs/00-overview.md).
 
 ## What you must plug in
 
-The harness is generic and carries no business content. **Without the two items below it cannot do your daily work.** The **setup wizard** and **Settings** set up both.
+The harness is generic. **Without these two it cannot do your daily work.** The setup wizard and **Settings** set up both.
 
-- **Company knowledge base.** Bring it in on the wizard's Knowledge base page (or in Settings), as a package or a folder, or build one from your code. It goes in `knowledge-base/`, and the **instructions that come with it** go in [.github/instructions/knowledgebase.instructions.md](.github/instructions/knowledgebase.instructions.md). This file ships empty. Without it the agent doesn't know how to read the knowledge base through its index. `doctor` reminds you.
-- **Target repositories.** On the wizard's Code repositories page (or in Settings), add the folder that holds your code repositories, or single repositories. They go in `target.override.json`. Until this is set, the agent cannot change your code. Once it is set, a target repository can be written only through a promote that you approve.
+- **Your knowledge base.** Import it as a package or a folder, or build one from your code. It goes in `knowledge-base/`, and the instructions that come with it go in [.github/instructions/knowledgebase.instructions.md](.github/instructions/knowledgebase.instructions.md), which ships empty and must be plugged in. `doctor` reminds you.
+- **Your code repositories.** Add the folder that holds them, or single repositories. They go in `target.override.json`. A target repository is written only through a write-back you approve.
 
-The harness is designed for the git repositories of data engineering teams: no entry point, cannot be run on a laptop, and a large number of Python, SQL, `.json`, `.sh` and PowerShell files organised by domain. The agent cannot verify its work by running it, so it depends more on the knowledge base. See [configuration](docs/03-configure.md).
+Details: [configuration](docs/03-configure.md).
+
+## All features
+
+<details>
+<summary>Every feature, one line each</summary>
+
+| Feature | What it does |
+| --- | --- |
+| **Tasks** | One folder per piece of work: `TASK.md`, `REQ.md`, `PLAN.md`, `TODO.md`, the log and the results. Kinds: question, root cause, design, development, testing, knowledge base update |
+| **The gate** | A Copilot extension asks the board to judge every tool call before it runs. Writes outside the task, `.git` changes and dangerous commands are refused; what the gate cannot judge does not pass |
+| **Approvals by code** | Confirming the requirement, approving the plan and the write-back each need a code you type on the task page. A git write is a card; a push to a protected branch or a force push is never approved |
+| **Independent checks** | `[review]=n`: n passes in a row from reviewers that never saw the author's reasoning, counted by code against the current version of the work |
+| **Write-back** | Only the changed files, to a new branch, after your approval. A patch, a snapshot and a restore command are kept. Queued when several tasks target one repository |
+| **Tool packs** | SQL Server and Azure DevOps ship with the harness; your knowledge base turns them on. Connections are listed once for the team; passwords stay on your computer. Reads pass, writes wait for you |
+| **Intake** | Word and Excel to Markdown and CSV with the standard library; it reports what it left out (hidden sheets, comments, pictures). You trim before the agent reads |
+| **Testing** | One guide with a section per environment. You run it and paste the output and screenshots; the agent judges each criterion. Every run is kept |
+| **Subagents** | Reviewer, and with the Parallel subagents switch on, readers (read only) and workers (steps whose files do not overlap): 2 or 3 at once, called by the agent. The agent cannot switch any of them on; it can propose a new task, which you start with one click |
+| **Autorun** (beta) | A scheduler and a worker per step work down `TODO.md` to the end. What cannot be settled is parked and asked at the end, all at once. Stops at the Credits limit |
+| **Credits limit** | One limit for the main agent and every subagent of a task |
+| **The board** | Every task, its state, what it waits for and since when, one button to answer. Light and dark, search with `Cmd/Ctrl+K` |
+| **Live** | The agent's words, tool calls and times as they happen. Reply with text and files, steer, stop, take back your last message, answer questions and allow or deny commands |
+| **Super** | One feed of what needs you across tasks. Tell it in words and the board presses the button, with Undo; what needs your code stays a button for you |
+| **The brain slider** | One level per task; the harness picks the model and effort and times compaction and new chats |
+| **Knowledge base** | Lessons build it from your code; the window shows the steps, the domains, the map and its health |
+| **Reports** | Per task: working and waiting time, every prompt with its Credits, failed, refused, held and retried calls. The Agent Performance Review says why |
+| **Help** | **How can I help?** answers from the docs and code of your copy |
+| **Setup and upgrade** | A wizard in the browser; `doctor` checks the copy; `/harness-reinstall` carries tasks, settings and the knowledge base to a new copy |
+
+All of it, with the limits: [features](docs/02-features.md).
+
+</details>
 
 ## Docs
 
-If you'd rather not read docs, the board and the lessons above are enough.
+If you would rather not read docs, the board, `/harness-help` and the [guide](https://github.com/Smars-Bin-Hu/copilot-agentic-harness-guide) are enough.
+
+| Start here | |
+| --- | --- |
+| [00 Overview](docs/00-overview.md) | The problem, the task way of working, the board in pictures. **Read this first** |
+| [01 Quick start](docs/01-quickstart.md) | Set it up by hand, a first task, what to say day to day |
+| [02 Features](docs/02-features.md) | Everything it can do, with the limits |
+| [07 Release notes](docs/07-release-notes.md) | What changed in each version |
+
+<details>
+<summary>All docs</summary>
 
 | Doc | What you will find |
 | --- | --- |
-| [00 Overview](docs/00-overview.md) | [**Read this first.**](docs/00-overview.md) The problem, the task way of working, the board, the Intake, Test and Review pages in pictures, how it is built, and what is not solved yet |
-| [01 Quickstart](docs/01-quickstart.md) | [**Run it by hand.**](docs/01-quickstart.md) Requirements, setting up the `harness` short command, the `doctor` self-check, a first task, and what to say day to day |
-| [02 Features](docs/02-features.md) | [**What it can do.**](docs/02-features.md) Tasks, the gate, the two approvals, independent checks with `[review]=n`, logs and reports |
-| [03 Configuration](docs/03-configure.md) | [**Plug in your own material.**](docs/03-configure.md) Overrides, target repositories, the knowledge base, domain skills, choosing a model |
-| [04 Reference](docs/04-reference.md) | [**For lookup.**](docs/04-reference.md) All commands, policy fields, task file templates and hook events |
-| [05 Design](docs/05-design.md) | [**Why it is built this way.**](docs/05-design.md) The layers, and which work goes to code and which to the model |
-| [06 Cost](docs/06-cost-optimization.md) | [**How it saves time and money**](docs/06-cost-optimization.md), and where it is still expensive |
-| [07 Release notes](docs/07-release-notes.md) | [**What changed in each minor version.**](docs/07-release-notes.md) Additions, fixes and retirements |
-| [08 Knowledge base](docs/08-knowledge-base.md) | [**Build it from your code and keep it true.**](docs/08-knowledge-base.md) The idea, the steps, how you know the map is right, what you can change |
-| [09 Preparing an intake](docs/09-intake.md) | [**Business documents as files the agent can read.**](docs/09-intake.md) Word and Excel to Markdown and CSV without AI, `INTAKE.md`, trimming, pasting a table, the review of the requirement |
-| [10 Skills](docs/10-skills.md) | [**Which skill is for what.**](docs/10-skills.md) Every skill sorted by who uses them: the ones you start, the ones the agent picks, the knowledge base ones |
-| [11 Tool calling check](docs/11-tool-calling-check.md) | [**Before the agent reaches outside systems.**](docs/11-tool-calling-check.md) A probe folder and a list of checks for your work computer: do hooks run, can an MCP server start, do MCP, extension and terminal calls reach a hook, can a hook refuse them |
-| [12 Guardrails and the gate](docs/12-guardrails-and-gate.md) | [**What the agent may do outside, and why.**](docs/12-guardrails-and-gate.md) A guardrail, not a sandbox: what passes, what waits for you, who answers (code, not the model), the two checkpoints and what comes next |
-| [13 Tool packs and MCP servers](docs/13-tool-packs-and-mcp.md) | [**Why a tool pack and not only an MCP server.**](docs/13-tool-packs-and-mcp.md) Whether the company can use it, who holds "a write waits for the person", the skills, and the cost |
-| [14 What is not supported](docs/14-not-supported.md) | [**Before you rely on it.**](docs/14-not-supported.md) What the harness does not cover or no longer does, since which version, and what to do instead |
-| [15 The gate list](docs/15-gate-list.md) | [**What the gate passes, holds and refuses.**](docs/15-gate-list.md) Every kind of terminal command with examples, the sensitive-file list, and what the gate cannot see or stop |
-| [16 Features and pain points](docs/16-features-and-pain-points.md) | [**Why each feature exists, and what the vendors do today.**](docs/16-features-and-pain-points.md) Every feature, the enterprise pain it answers, how it is guaranteed, what GitHub Copilot, Claude Code and Codex do with evidence, and a proposed verdict |
+| [03 Configuration](docs/03-configure.md) | Overrides, target repositories, the knowledge base, domain skills, models |
+| [04 Reference](docs/04-reference.md) | All commands, policy fields, task file templates and hook events |
+| [05 Design](docs/05-design.md) | The layers, and which work goes to code and which to the model |
+| [06 Cost](docs/06-cost-optimization.md) | How it saves time and money, and where it is still expensive |
+| [08 Knowledge base](docs/08-knowledge-base.md) | Build it from your code and keep it true |
+| [09 Preparing an intake](docs/09-intake.md) | Business documents as files the agent can read |
+| [10 Skills](docs/10-skills.md) | Every skill, sorted by who uses it |
+| [11 Tool calling check](docs/11-tool-calling-check.md) | Checks for your work computer before the agent reaches outside systems |
+| [12 Guardrails and the gate](docs/12-guardrails-and-gate.md) | What the agent may do outside, and why |
+| [13 Tool packs and MCP servers](docs/13-tool-packs-and-mcp.md) | Why a tool pack and not only an MCP server |
+| [14 What is not supported](docs/14-not-supported.md) | What the harness does not cover, since which version, and what to do instead |
+| [15 The gate list](docs/15-gate-list.md) | What the gate passes, holds and refuses, with examples |
+| [16 Features and pain points](docs/16-features-and-pain-points.md) | Why each feature exists, the enterprise pain it answers, and what GitHub Copilot, Claude Code and Codex do today |
+
+</details>
+
+For agents working on this repository: [AGENTS.md](AGENTS.md) and the path index [.harness/INDEX.md](.harness/INDEX.md).
 
 ## Directory layout
 
@@ -202,7 +235,7 @@ This repository (the harness)
 │   ├── instructions/              rules by category; knowledgebase.instructions.md belongs to the company
 │   │                              knowledge base and must be plugged in (ships empty)
 │   ├── skills/                    skills: harness-*, generic-* (companies add their own domain-*)
-│   ├── agents/                    reviewer, mapper
+│   ├── agents/                    reviewer, worker, mapper, the super agent
 │   └── extensions/harness/        the Copilot extension that answers the hooks
 ├── .harness/
 │   ├── INDEX.md                   path index (for the agent)
@@ -227,14 +260,10 @@ Outside the harness: target repositories (the company's code)
 
 </details>
 
-For what each path is for, see [.harness/INDEX.md](.harness/INDEX.md). That index is written mainly for the agent.
-
----
-
 ## License
 
 Copyright 2026 Smars Hu. Licensed under the [Apache License, Version 2.0](LICENSE). The copyright notice in [NOTICE](NOTICE) must be kept in every copy and every derived work.
 
 ---
 
-Version 1.9.9 · [Release notes](docs/07-release-notes.md) · Check your installed version with `harness --version`
+Version 1.9.10 · [Release notes](docs/07-release-notes.md) · Check your installed version with `harness --version`

@@ -48,6 +48,7 @@ The agent loads these from what you say. You rarely type them.
 | `generic-code-standards` | Checks the task's code against your company's code standards and fixes what does not comply | "Check the code style" |
 | `generic-evidence-run` | Gets a fact from DEV, IST or another environment by running the command itself: a read runs, a write or a procedure waits for you. The output is saved whole in the task as numbered evidence (`E1`, `E2`) and cited where the fact is used | "Check the row count in DEV" |
 | `generic-test-guide` | After write-back and a PR: opens a test task, writes `TEST-GUIDE.md` for DEV, IST and UAT, then judges the results you bring back | "Make the test guide", "here are the IST results" |
+| `harness-who-does-it` | Before a larger piece of work, decides who does it: the agent itself, read-only readers (mapper) for a lot of reading, workers for plan steps, or a new task it proposes and you start with a button. Readers and workers need the Parallel subagents switch | "This needs a lot of reading" (the agent decides; you set the switch) |
 | `harness-task-fork` | Starts the next task from a finished one (RCA to development, development to test, defects to development). The old conclusions are copied, the old state is not | "The RCA is done, now develop it" |
 | `generic-capture-knowledge` | After a task: drafts what a future agent would get wrong as knowledge base entries or skill gotchas. It only drafts; you approve | "Write down what we learned" |
 
@@ -57,9 +58,6 @@ The agent loads these from what you say. You rarely type them.
 |---|---|---|
 | `/harness-agent-performance-review` | Says why the agent of one task spent its time and Credits where it did, how much was waste and whose (your words, the harness, the model, the environment, Copilot, the knowledge), critiques the prompts that caused waste and suggests changes. Also the button on a task's report page | It reads only the prompts the code picked; the dialog says about how much. Pick the model; high thinking is set |
 | `/harness-autorun` | Autorun (beta): a scheduler and a worker do `TODO.md` step by step without you watching, checked at checkpoints; questions are asked once, at the end | It changes how a task runs; only you may switch it on |
-| `/generic-mapreduce` | Splits a big reading job into parts for read-only mappers, then puts the answers together | Expensive: several subagents run at once |
-| `/generic-workflow-build` | Builds the skills of an approved workflow design | It writes many files; you approve the design first |
-| `/generic-kb-toolkit-build` | Builds the approved toolkit that lets `kb map` read your code | Same: only after you approve the design |
 
 ## 4. The knowledge base: build it, keep it true
 
@@ -74,7 +72,7 @@ The agent uses these in `kb` tasks, one step at a time, and asks you first. A be
 | Step | Skill | What it does |
 |---|---|---|
 | 1 | `generic-kb-toolkit-design` | Looks at your repositories and designs the extractors that let `kb map` read your own code; writes `TOOLKIT-DESIGN.md` for you to approve |
-| 2 | `generic-kb-toolkit-build` | Builds the approved toolkit (you type it, see above) |
+| 2 | `generic-kb-toolkit-build` | Builds the approved toolkit (the agent runs it when the design is approved) |
 | 3 | `generic-kb-toolkit-audit` | Measures how right the map is (recall and precision) before anything is learned from it |
 | 4 | `generic-kb-domains` | Maps the repositories and proposes how to cut them into domains; you confirm once |
 | 5 | `generic-kb-learn-plan` | Plans the learning of one domain from zero: the objects, their batches, a `TODO.md` |
@@ -94,7 +92,7 @@ The agent uses these in `kb` tasks, one step at a time, and asks you first. A be
 | Skill | What it is for |
 |---|---|
 | `generic-workflow-design` | You do the same routine every time ("every new pipeline we do these steps"). It turns 2-3 finished examples into `WORKFLOW-DESIGN.md` for you to approve. It builds nothing |
-| `/generic-workflow-build` | Builds the approved design into skills and scripts, with tests (you type it) |
+| `generic-workflow-build` | Builds the approved design into skills and scripts, with tests (the agent runs it after you approve the design) |
 | `generic-build-new-skill` | Makes a new skill from the template, checks and tests it; or repairs the form of an old one. **Every new skill is made with this one** |
 | `harness-admin` | Extends or debugs the harness itself (hooks, policies, engine). Works only in admin mode, which you switch on in the terminal with `harness admin on` |
 

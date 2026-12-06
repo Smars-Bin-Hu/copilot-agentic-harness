@@ -9,6 +9,22 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.10 (2026-12-06)
+
+### Added
+
+- **The agent proposes a new task** (1.9.10): when work found inside a task is a task of its own (a second bug, the test task after development), the agent runs `harness task propose` and you get a "New task?" card on the task's Live tab and in the Super view. **Start** opens it as New task does, with those words as your first message (with `--from`, the task's conclusions are copied into `REF/from-<task>/`); **Dismiss** tells the agent once. Without a running board the card waits until the board runs.
+- **Who does this piece of work** (1.9.10): the skill `harness-who-does-it` tells the agent when to do work itself, send readers or workers, or propose a new task. The agent loads it by itself.
+
+### Changed
+
+- **Readers (mappers) are called by the agent** (1.9.10) while the task's **Parallel subagents** switch is on (2 or 3): no typed command any more. Readers and workers share the switch's number at once. A reader is called only inside a task. The Subagents window's switch is named Parallel subagents; the Super graph names a mapper "reader".
+- **`generic-workflow-build` and `generic-kb-toolkit-build` are started by the agent** (1.9.10) once their design is approved, not by a typed `/` command; skills meant only for the agent are left out of the board's `/ Skill` menu.
+
+### Retired
+
+- **`/generic-mapreduce`** (1.9.10) and its grant (`mapreduce.max_agents`, `mapreduce.minutes` in `task.json`): switch Parallel subagents on in the task's Subagents window instead. A leftover `mapreduce` key in a `task.override.json` does nothing.
+
 ## 1.9.9 (2026-12-06)
 
 ### Added

@@ -10,7 +10,7 @@
              line is still on the base branch
 
 The harness ships no toolkit: what a procedure or a class looks like in a file depends on the stack and is made by each
-team with /generic-kb-toolkit-design and /generic-kb-toolkit-build. No model reads anything here. The questions on the
+team with the skills generic-kb-toolkit-design and generic-kb-toolkit-build. No model reads anything here. The questions on the
 map (`kb near`, `kb split`, `kb gaps`) are in core/kbgraph.py.
 """
 

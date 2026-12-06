@@ -13,6 +13,7 @@ specificTo: generic
 
 - The user wants the next piece of work to start from a task that is done, and keep what it found.
 - Not for going on with the same task (that is `harness-my-task`: `task open`), and not for raising its tier (`task upgrade`).
+- Not for a new task you think of yourself while working: propose it (`harness-who-does-it`, `task propose ... --from`), and the person starts it from the card.
 
 **Who starts it: auto**, when the user asks for it.
 

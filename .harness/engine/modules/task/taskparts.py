@@ -19,7 +19,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from core import calls, outbox, tasks
 from core.paths import utc_now
 
-from . import accept, autorun, callrecord, chatstream, commitmsg, common, evidence, health, task as task_ops, taskdesk, taskfiles, taskreopen, taskreview, taskstages, tasktrace
+from . import accept, autorun, callrecord, chatstream, commitmsg, common, evidence, health, task as task_ops, taskdesk, taskfiles, taskpropose, taskreopen, taskreview, taskstages, tasktrace
 from .statehub import TIME_FIELDS
 
 CORE = "core"
@@ -82,7 +82,7 @@ def core(root: Path, name: str, served: Any = ()) -> Dict[str, Any]:
         "reopen": taskreopen.plan_of(root, task) if row.get("status") == "closed" else None,
         "forked_from": task_ops.name_of(str(data.get("forked_from"))) if data.get("forked_from") else "",
         "forked_to": [task_ops.name_of(str(event.get("detail", ""))) for event in data.get("events") or [] if event.get("what") == "fork" and event.get("detail")],
-        "todo": {"done": done, "total": total},
+        "todo": {"done": done, "total": total}, "proposals": taskpropose.view(data) if is_open else [],
         "outbox": taskdesk.outbox_view(root, task, systems) if is_open else [], "batch_max": outbox.BATCH_MAX, "approved": taskdesk.approved_view(root, task, systems) if is_open else [], "opened": taskdesk.opened_view(root, task, systems) if is_open else [],
         "ran": taskdesk.ran_view(root, task) if is_open else [], "accept": accept.view(data), "history": events,
         "plan_approval": taskdesk.plan_approval(root, task, data), "req_approval": taskdesk.req_approval(root, task, data), "promote_stamp": taskdesk.promote_stamp(data),

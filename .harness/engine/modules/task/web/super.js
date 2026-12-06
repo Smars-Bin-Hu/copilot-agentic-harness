@@ -21,7 +21,7 @@ const SUPER = (function () {
   // The names of the messages are written out, so a search for a key finds its place.
   const WHY = {confirm: "super.why.confirm", question: "super.why.question", asking: "super.why.asking", outbox: "super.why.outbox", autorun: "super.why.autorun", req: "super.why.req", plan: "super.why.plan",
     promote: "super.why.promote", review: "super.why.review", recover: "super.why.recover", accept: "super.why.accept", commit: "super.why.commit", stopped: "super.why.stopped", cancelled: "super.why.cancelled", error: "super.why.error",
-    "go-req": "super.why.go", "go-plan": "super.why.go", "go-promote": "super.why.go", "go-recover": "super.why.go", "go-review": "super.why.go"};  // 1.9.2 (U8): a go-* mark is a wait of the list too: its card has its word and its `send` button
+    propose: "super.why.propose", "go-req": "super.why.go", "go-plan": "super.why.go", "go-promote": "super.why.go", "go-recover": "super.why.go", "go-review": "super.why.go"};  // 1.9.2 (U8): a go-* mark is a wait of the list too: its card has its word and its `send` button
   // What the person did, as a receipt says it (the action of the button that was pressed); an action not here is said with the name of its button.
   const RECEIPT = {"approve-action": "super.done.approved", "approve-plan": "super.done.approved", "approve-promote": "super.done.approved", "confirm-req": "super.done.confirmed", accept: "super.done.accepted", send: "super.done.sent",
     recover: "super.done.recovered", "review extend": "super.done.extended", "review waive": "super.done.waived", "review dismiss": "super.done.dismissed", "autorun on": "super.done.autorun", steer: "super.done.steered", stop: "super.done.stopped"};
@@ -80,9 +80,9 @@ const SUPER = (function () {
 const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href: taskUrl(task), target: "_blank", rel: "noopener", title: (cls ? t("super.open.tip") : task) + (row && nameTip(row) ? "\n" + nameTip(row) : "")}, text === undefined ? (row ? shownName(row) : task) : text);
 
   // ---------- the notes in the centre: the pure part (the page draws what these say) ----------
-  const NOTE_MAX = 50, NOTE_KINDS = ["wait", "error", "stuck", "delivery", "answered"];
-  const KIND_WORD = {wait: "super.center.kind.wait", error: "super.center.kind.error", stuck: "super.center.kind.stuck", delivery: "super.center.kind.delivery", answered: "super.center.kind.answered"};
-  const noteKindOf = (item) => (item.why === "error" ? "error" : item.why === "stuck" ? "stuck" : item.why === "accept" ? "delivery" : "wait");  // as supernotes.kind_of
+  const NOTE_MAX = 50, NOTE_KINDS = ["wait", "error", "stuck", "delivery", "answered", "propose"];
+  const KIND_WORD = {wait: "super.center.kind.wait", error: "super.center.kind.error", stuck: "super.center.kind.stuck", delivery: "super.center.kind.delivery", answered: "super.center.kind.answered", propose: "super.center.kind.propose"};
+  const noteKindOf = (item) => (item.why === "propose" ? "propose" : item.why === "error" ? "error" : item.why === "stuck" ? "stuck" : item.why === "accept" ? "delivery" : "wait");  // as supernotes.kind_of
   const atMs = (text) => { const ms = Date.parse(String(text || "")); return Number.isFinite(ms) ? ms : 0; };
   // The rows of the centre, oldest first: `notes` are the checked notes of the server, `entries` the wait cards `{item, noteId, done}` (`noteId` is set here), `seen` item id -> the time it was first seen.
   // A card keeps the note it has; else it takes the newest open note of the same task and kind. A note with no card, and a card with no note, are rows too: nothing that waits is lost.
@@ -92,7 +92,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     for (const entry of entries) if (entry.noteId && byId.has(entry.noteId)) taken.add(entry.noteId);
     for (const entry of entries) {
       if (entry.done || (entry.noteId && byId.has(entry.noteId))) continue;
-      const kind = noteKindOf(entry.item), hit = [...notes].reverse().find((one) => !one.handled && !taken.has(one.id) && one.task === entry.item.task && one.kind === kind);
+      const kind = noteKindOf(entry.item), hit = [...notes].reverse().find((one) => !one.handled && !taken.has(one.id) && one.task === entry.item.task && one.kind === kind && (kind !== "propose" || one.since === entry.item.since));  // 1.9.10: a task may propose several: each note pairs with the card of its own time
       entry.noteId = hit ? hit.id : "";
       if (hit) taken.add(hit.id);
     }
@@ -1150,7 +1150,15 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       return button;
     }
     // The buttons of one item (also the pop-out window's): the board's own, so every action goes through SERVE.act / CHAT as in the board; the held call, an error, a stuck chat and Accept have their own (above).
+    // 1.9.10: a task the agent proposed (`harness task propose`): Start makes it by the board's New task flow, Dismiss tells the agent; the buttons are propose.js's
+    const proposed = (item) => item.why === "propose" && Boolean(item.propose) && typeof PROPOSE !== "undefined";
+    function proposeButtons(item) {
+      const said = h("div", {class: "bad pr-bad"});
+      const [start, dismiss] = PROPOSE.buttons(item.task, item.propose, (kind) => { const entry = known.get(item.id); if (entry) entry.clicked = t(kind === "start" ? "super.done.proposed" : "super.done.dismissed"); SERVE.done(); poll(); emit(); }, said);
+      return [start, dismiss, said];
+    }
     function buttonsFor(item) {
+      if (proposed(item)) return proposeButtons(item);
       if (item.why === "error") return errorButtons(item);
       if (item.why === "stuck") return stuckButtons(item);
       const row = rowFor(item.task), calls = callsOf(item), nodes = [];
@@ -1316,11 +1324,12 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         if (options.length) out.push(h("div", {class: "sa-opts"}, h("span", {class: "sa-optk"}, t("super.ask.opts") + ":"), ...options.map((option) => h("span", {class: "sa-optc"}, String(option)))));
         out.push(h("div", {class: "sa-vs"}, h("i", {"aria-hidden": "true"}, "⇢"), t("super.ask.vs")));
       }
+      if (proposed(item) && item.propose.why) out.push(h("div", {class: "sa-pwhy"}, t("desk.propose.why", {why: item.propose.why})));  // the reason is on the card here (the task page keeps it under Details)
       if (item.why === "accept" && item.deliver && item.deliver.todo_open) out.push(h("div", {class: "sa-todo"}, h("i", {"aria-hidden": "true"}, "⚠"), t("super.accept.todo", {why: String(item.deliver.todo_open)})));
       return out;
     }
     function drawExtra(entry) {
-      const sig = JSON.stringify([entry.item.why, entry.item.question, entry.item.deliver && entry.item.deliver.todo_open]);
+      const sig = JSON.stringify([entry.item.why, entry.item.question, entry.item.deliver && entry.item.deliver.todo_open, entry.item.propose && entry.item.propose.why]);
       if (sig === entry.xsig) return;
       entry.xsig = sig;
       entry.xtra.replaceChildren(...extraNodes(entry.item));
@@ -1335,11 +1344,11 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const openIcon = taskLink(item.task, "\u2197", "sa-openic");
       openIcon.title = t("super.open.tip");
       openIcon.setAttribute("aria-label", t("super.open"));
-      const what = h("div", {class: "sa-what"}, mainOf(item));
+      const what = h("div", {class: "sa-what"}, ...(proposed(item) ? PROPOSE.words(item.propose, "super") : [mainOf(item)]));  // 1.9.10: a task the agent proposes: its name, kind and first message
       what.title = fullOf(item) || (item.why === "accept" && item.deliver && item.deliver.at ? t("super.accept.at", {at: timeWords(item.deliver.at)}) : "");
       if (callsOf(item).length) what.hidden = true;  // the held calls under it show the command, with its code
       if (prose(item)) what.classList.add("prose");
-      if (said(item)) {  // two lines; a click shows the whole words in the task's thread
+      if (said(item) && !proposed(item)) {  // two lines; a click shows the whole words in the task's thread (a proposal keeps its own words: the task's last words are its wait's)
         what.textContent = sumOf(said(item));
         what.classList.add("sa-sum");
         what.tabIndex = 0;
@@ -1488,8 +1497,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         entry.item = item;
         entry.why.replaceChildren(...whyNodes(item));  // 1.9.7 (B7): textContent wiped the dot and would wipe the shield
         drawExtra(entry);
-        const text = said(item) ? sumOf(said(item)) : mainOf(item);
-        if (entry.what.textContent !== text) { entry.what.textContent = text; if (!said(item)) entry.what.title = fullOf(item); }
+        const text = proposed(item) ? "" : said(item) ? sumOf(said(item)) : mainOf(item);  // 1.9.10: a proposal's words (name, kind, first message) are drawn once, by propose.js
+        if (text && entry.what.textContent !== text) { entry.what.textContent = text; if (!said(item)) entry.what.title = fullOf(item); }
         drawWaited(entry);
         if (entry.sig !== sigOf(entry)) drawActs(entry);
       }
@@ -1528,7 +1537,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     function notesOf() {
       const found = data && data.notes && typeof data.notes === "object" && Array.isArray(data.notes.items) ? data.notes.items : [];
       return found.filter((one) => one && typeof one === "object" && typeof one.id === "string" && typeof one.task === "string" && NOTE_KINDS.includes(one.kind))
-        .map((one) => ({id: one.id, task: one.task, kind: one.kind, said: typeof one.said === "string" ? one.said : "", at: typeof one.at === "string" ? one.at : "", handled: one.handled === true, summary: typeof one.summary === "string" ? one.summary : ""}));
+        .map((one) => ({id: one.id, task: one.task, kind: one.kind, said: typeof one.said === "string" ? one.said : "", at: typeof one.at === "string" ? one.at : "", handled: one.handled === true, summary: typeof one.summary === "string" ? one.summary : "", since: typeof one.since === "string" ? one.since : ""}));  // since: a proposal's, to pair it with its own card
     }
     const noteMore = () => { const more = data && data.notes && Number(data.notes.more); return Number.isFinite(more) && more > 0 ? Math.floor(more) : 0; };
     const agoOf = (ms) => (ms ? t("super.center.ago", {time: clock(Math.max(0, (Date.now() - ms) / 1000))}) : "");

@@ -55,7 +55,7 @@ flowchart LR
 | 7. Architecture and write-back | "continue learn-X" | `kb flows`, `kb cardcheck` | puts the paths into words | the write-back of the whole domain, once | the domain in the knowledge base |
 | 8. Keep it true | none: the agent offers it (and, while the knowledge base is not built, the next step once per session at a stop of a task) | `kb stale`, `kb gaps` | fixes the cards a change touched; drafts what a task taught | each write-back | cards in line with the code |
 
-The skills behind the steps: `generic-kb-toolkit-design`, `/generic-kb-toolkit-build`, `generic-kb-toolkit-audit`, `generic-kb-domains`, `generic-kb-learn-plan`, `generic-kb-learn-batch`, `generic-kb-learn-synthesize`, `generic-kb-refresh`, `generic-capture-knowledge`. You do not need their names; say what you want, and the agent offers the right one. The one with a `/` runs only when you type it.
+The skills behind the steps: `generic-kb-toolkit-design`, `generic-kb-toolkit-build`, `generic-kb-toolkit-audit`, `generic-kb-domains`, `generic-kb-learn-plan`, `generic-kb-learn-batch`, `generic-kb-learn-synthesize`, `generic-kb-refresh`, `generic-capture-knowledge`. You do not need their names; say what you want, and the agent offers the right one. The one with a `/` runs only when you type it.
 
 **Already have a knowledge base?** `generic-kb-migrate` moves a domain into the standard form (`kb migrate`). The shas are set at the commit the old index was written at, so `kb stale` then lists honestly what changed since. From there, step 8.
 
@@ -161,7 +161,7 @@ Each instructions file is copied to `.github/instructions/` as `<prefix>-<name>.
 
 | What | Where | Notes |
 | --- | --- | --- |
-| What a code object is, what a use is, which types are entry points, which folders are retired, words to ignore in names | `toolkit/toolkit.json` and the extractors, in the knowledge base | The main thing a team changes. Through `/generic-kb-toolkit-build` and a write-back; then audit again |
+| What a code object is, what a use is, which types are entry points, which folders are retired, words to ignore in names | `toolkit/toolkit.json` and the extractors, in the knowledge base | The main thing a team changes. Through `generic-kb-toolkit-build` and a write-back; then audit again |
 | The uses everyone knows | `toolkit/facts.jsonl` | Add one whenever a map misses something a person knew |
 | How many entry points make an object shared | `shared_min` in `toolkit.json`, or `--shared-min` | Lower it when one domain swallows everything |
 | Batch size | `--batch`, `--lines` of `kb order` | Defaults 20 objects, 1500 lines |
@@ -194,7 +194,7 @@ The tables are learned before the entities that map them, and the controllers la
 
 ## Questions
 
-**The map misses uses I can see in the code.** Note three examples (file, line, the use). `/generic-kb-toolkit-build` fixes the extractor with them, and `kb audit` measures again. Never add a use to a card by hand: `kb cardcheck` refuses it, and the next object of that form would be missed too.
+**The map misses uses I can see in the code.** Note three examples (file, line, the use). `generic-kb-toolkit-build` fixes the extractor with them, and `kb audit` measures again. Never add a use to a card by hand: `kb cardcheck` refuses it, and the next object of that form would be missed too.
 
 **We have a research note (from a search over our runbooks).** Give it to `generic-kb-learn-plan`. It is kept as it came, in `discovery/`, and used for leads: entry points to check, claims to look for in the map. Only the code makes a card `verified`.
 

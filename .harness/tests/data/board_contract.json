@@ -103,6 +103,10 @@
   "perfpage.js": {},
   "pet.js": {},
   "programicons.js": {},
+  "propose.js": {
+   "/api/propose/dismiss": 1,
+   "/api/propose/start": 1
+  },
   "readybar.js": {},
   "readyui.js": {
    "/api/doctor-again": 1,
@@ -341,6 +345,16 @@
    "/api/skill": {
     "count": 1,
     "reason": "ask, view, stop and reset of the Help window are reads of one chat or its start; the answer is drawn at once and the person waits for it (rows: dock.help.send, dock.help.stop, dock.help.new)"
+   }
+  },
+  "propose.js": {
+   "/api/propose/dismiss": {
+    "count": 1,
+    "reason": "the answer is the result: Start waits for the board to make the chat and a refusal shows under the card; Dismiss ends the card (rows: propose.card.start, propose.card.dismiss, propose.super.start, propose.super.dismiss)"
+   },
+   "/api/propose/start": {
+    "count": 1,
+    "reason": "the answer is the result: Start waits for the board to make the chat and a refusal shows under the card; Dismiss ends the card (rows: propose.card.start, propose.card.dismiss, propose.super.start, propose.super.dismiss)"
    }
   },
   "readyui.js": {
@@ -907,6 +921,16 @@
      "parts.js"
     ]
    },
+   "/api/propose/dismiss": {
+    "callers": [
+     "propose.js"
+    ]
+   },
+   "/api/propose/start": {
+    "callers": [
+     "propose.js"
+    ]
+   },
    "/api/queue": {
     "callers": [
      "reply.js"
@@ -1263,6 +1287,7 @@
   "perfpage.js": {},
   "pet.js": {},
   "programicons.js": {},
+  "propose.js": {},
   "readybar.js": {
    "setInterval": {
     "count": 1,

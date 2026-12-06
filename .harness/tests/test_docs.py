@@ -125,12 +125,22 @@ class ReadmeStructureTests(unittest.TestCase):
     def test_the_readme_introduces_gets_the_reader_started_and_points_at_the_docs(self) -> None:
         readme = text(REPO / "README.md")
         self.assertTrue(readme.startswith("# GitHub Copilot Agentic Harness on VS Code\n"))
-        self.assertEqual(re.findall(r"^## (.+)$", readme, re.M), ["Talk to the agent on the board", "See it", "What you get", "What it is", "Get started", "What it does", "What you must plug in", "Docs", "Directory layout", "License"])
+        self.assertEqual(re.findall(r"^## (.+)$", readme, re.M), ["Copilot alone vs. with the harness", "See it", "Get started", "Ask, don't read", "How it fits", "What you must plug in", "All features", "Docs", "Directory layout", "License"])
         start = section(readme, "Get started")
         for skill in ("harness-help", "harness-rookie-new-knowledgebase"):
             self.assertIn(f"`/{skill}`", start, skill)
             self.assertTrue((REPO / ".github" / "skills" / skill / "SKILL.md").is_file(), skill)
-        self.assertIn("What the harness does", section(readme, "What it does"))
+        compare = section(readme, "Copilot alone vs. with the harness")  # 1.9.9 (the person): one table per side, more work and easier to use
+        self.assertEqual(compare.count("| | Copilot in VS Code, out of the box | With the harness |"), 2)
+
+    def test_every_readme_picture_exists_in_both_themes(self) -> None:
+        readme = text(REPO / "README.md")
+        pictures = set(re.findall(r'(?:src|srcset)="(docs/images/[^"]+)"', readme))
+        self.assertGreater(len(pictures), 10)
+        self.assertEqual(sorted(path for path in pictures if not (REPO / path).is_file()), [])
+        for path in pictures:
+            if "-light." in path:
+                self.assertIn(path.replace("-light.", "-dark."), pictures, path)
 
     def test_the_readme_shows_the_version_of_the_registry(self) -> None:
         readme = text(REPO / "README.md")

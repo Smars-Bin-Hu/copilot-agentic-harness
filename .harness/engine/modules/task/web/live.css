@@ -547,4 +547,3 @@ button.lt-back{background:none;font:12px var(--sans);cursor:pointer}
 .fc-bot{border-radius:8px;border:1px solid var(--line2);background:var(--robot-visor)}
 .fc-bot svg{width:20px;height:auto;display:block}.fc svg{display:block}
 .fc.sm{width:20px;height:20px;font-size:9px}.fc-bot.sm svg{width:15px}.fc-hx.sm{border-radius:6px}
-.tx.md a.md-place code{text-decoration:underline;text-underline-offset:2px}  /* 1.9.8: a file of the task named in code is a link (desk.js placeLink) */

@@ -467,3 +467,5 @@ html.embed .tk-hdr{position:sticky;top:0}
 /* 1.9.7 (A1): the line on the tabs that are not Live: the calls that wait, and the button of their window */
 .tk-callsline{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 14px}
 .tk-callsline-t{font-weight:600;color:var(--hot);min-width:0;overflow-wrap:anywhere}
+/* 1.9.8 (the person): a file of the task named in the agent's words, a review answer or an earlier round is a link to it (desk.js placeLink): blue and underlined, as in Super (.sa-place) */
+a.md-place{color:var(--run);text-decoration:underline;text-decoration-color:var(--run-line);text-underline-offset:2px}a.md-place:hover{text-decoration-color:var(--run)}a.md-place code{color:var(--run)}

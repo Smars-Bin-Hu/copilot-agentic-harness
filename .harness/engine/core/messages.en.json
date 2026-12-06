@@ -2347,6 +2347,7 @@
   "super.head.waitfor": "{n} wait for you",
   "super.head.longest": "longest {time}",
   "super.center.kind.wait": "Waits for you",
+  "super.center.kind.propose": "New task?",
   "super.center.kind.error": "Error",
   "super.center.kind.stuck": "Stuck",
   "super.center.kind.delivery": "Delivery",

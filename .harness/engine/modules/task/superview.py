@@ -92,7 +92,7 @@ def proposals_of(row: Dict[str, Any]) -> List[Dict[str, Any]]:
         if not isinstance(one, dict) or not one.get("id"):
             continue
         out.append({"id": f"{name_of(row)}|propose|{one['id']}", "task": name_of(row), "label": str(row.get("title") or ""), "why": "propose", "since": str(one.get("at") or ""), "waited_s": one.get("waited_s"), "promoted": "",
-                    "title": str(one.get("text") or ""), "detail": str(one.get("why") or ""), "actions": [],
+                    "title": str(one.get("text") or ""), "detail": "", "actions": [],  # the why is on the card itself (super.js), not a second time under Details
                     "propose": {key: str(one.get(key) or "") for key in ("id", "name", "kind", "from", "text", "why")}})
     return out
 

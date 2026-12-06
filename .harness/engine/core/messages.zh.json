@@ -2347,6 +2347,7 @@
   "super.head.waitfor": "{n} 件在等你",
   "super.head.longest": "最久 {time}",
   "super.center.kind.wait": "等你处理",
+  "super.center.kind.propose": "新任务？",
   "super.center.kind.error": "出错",
   "super.center.kind.stuck": "卡住",
   "super.center.kind.delivery": "交付",

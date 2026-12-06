@@ -80,9 +80,9 @@ const SUPER = (function () {
 const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href: taskUrl(task), target: "_blank", rel: "noopener", title: (cls ? t("super.open.tip") : task) + (row && nameTip(row) ? "\n" + nameTip(row) : "")}, text === undefined ? (row ? shownName(row) : task) : text);
 
   // ---------- the notes in the centre: the pure part (the page draws what these say) ----------
-  const NOTE_MAX = 50, NOTE_KINDS = ["wait", "error", "stuck", "delivery", "answered"];
-  const KIND_WORD = {wait: "super.center.kind.wait", error: "super.center.kind.error", stuck: "super.center.kind.stuck", delivery: "super.center.kind.delivery", answered: "super.center.kind.answered"};
-  const noteKindOf = (item) => (item.why === "error" ? "error" : item.why === "stuck" ? "stuck" : item.why === "accept" ? "delivery" : "wait");  // as supernotes.kind_of
+  const NOTE_MAX = 50, NOTE_KINDS = ["wait", "error", "stuck", "delivery", "answered", "propose"];
+  const KIND_WORD = {wait: "super.center.kind.wait", error: "super.center.kind.error", stuck: "super.center.kind.stuck", delivery: "super.center.kind.delivery", answered: "super.center.kind.answered", propose: "super.center.kind.propose"};
+  const noteKindOf = (item) => (item.why === "propose" ? "propose" : item.why === "error" ? "error" : item.why === "stuck" ? "stuck" : item.why === "accept" ? "delivery" : "wait");  // as supernotes.kind_of
   const atMs = (text) => { const ms = Date.parse(String(text || "")); return Number.isFinite(ms) ? ms : 0; };
   // The rows of the centre, oldest first: `notes` are the checked notes of the server, `entries` the wait cards `{item, noteId, done}` (`noteId` is set here), `seen` item id -> the time it was first seen.
   // A card keeps the note it has; else it takes the newest open note of the same task and kind. A note with no card, and a card with no note, are rows too: nothing that waits is lost.
@@ -1348,7 +1348,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       what.title = fullOf(item) || (item.why === "accept" && item.deliver && item.deliver.at ? t("super.accept.at", {at: timeWords(item.deliver.at)}) : "");
       if (callsOf(item).length) what.hidden = true;  // the held calls under it show the command, with its code
       if (prose(item)) what.classList.add("prose");
-      if (said(item)) {  // two lines; a click shows the whole words in the task's thread
+      if (said(item) && !proposed(item)) {  // two lines; a click shows the whole words in the task's thread (a proposal keeps its own words: the task's last words are its wait's)
         what.textContent = sumOf(said(item));
         what.classList.add("sa-sum");
         what.tabIndex = 0;
@@ -1497,8 +1497,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         entry.item = item;
         entry.why.replaceChildren(...whyNodes(item));  // 1.9.7 (B7): textContent wiped the dot and would wipe the shield
         drawExtra(entry);
-        const text = said(item) ? sumOf(said(item)) : mainOf(item);
-        if (entry.what.textContent !== text) { entry.what.textContent = text; if (!said(item)) entry.what.title = fullOf(item); }
+        const text = proposed(item) ? "" : said(item) ? sumOf(said(item)) : mainOf(item);  // 1.9.10: a proposal's words (name, kind, first message) are drawn once, by propose.js
+        if (text && entry.what.textContent !== text) { entry.what.textContent = text; if (!said(item)) entry.what.title = fullOf(item); }
         drawWaited(entry);
         if (entry.sig !== sigOf(entry)) drawActs(entry);
       }

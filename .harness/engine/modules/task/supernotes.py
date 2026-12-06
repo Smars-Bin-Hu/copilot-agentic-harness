@@ -38,6 +38,7 @@ NOTED: Dict[str, str] = {}  # superview `why` -> kind, for the waits `superview`
 for _why in superview.BLOCKS + superview.DECISIONS:
     NOTED[_why] = "error" if _why == "error" else "stuck" if _why == "stuck" else "delivery" if _why == "accept" else "wait"
 NOTED["answered"] = "answered"
+NOTED["propose"] = "propose"  # 1.9.10: a task the agent proposes is its own kind, so the page never pairs its card with the task's own wait (same task, same kind)
 LOOP_KINDS = ("loop-reply", "loop-done", "loop-late", "loop-time", "loop-dropped")  # the centre lines of the follow-up book (`superloops`): the `why` is the kind
 for _why in LOOP_KINDS:
     NOTED[_why] = _why

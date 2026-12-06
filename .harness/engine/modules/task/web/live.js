@@ -74,6 +74,7 @@ const FACES = (function () {
     const found = HARNESS.find(([, pattern]) => pattern.test(bare));
     if (source === "person") return {who: "me", kind: "", text: bare};
     if (source === "agent") return {who: "ag", kind: "agent", text: bare.trim()};
+    if (source === "super") return {who: "su", kind: "", text: bare};  // 1.9.9: the super agent sent it (the board's record says so)
     if (source === "board") return {who: "hx", kind: found ? found[0] : "hook", text: bare.trim()};
     if (found) return {who: "hx", kind: found[0], text: bare.trim()};
     return {who: "me", kind: "", text: bare};
@@ -106,7 +107,16 @@ const FACES = (function () {
   const boardFace = (extra) => h("span", {class: "fc fc-hx" + (extra ? " " + extra : ""), role: "img", "aria-label": t("desk.faces.hx"), title: t("desk.faces.hx")}, h("i", {class: "fc-logo", "aria-hidden": "true"}));
   // The agent: its robot.
   const agentFace = (extra) => h("span", {class: "fc fc-bot" + (extra ? " " + extra : ""), role: "img", "aria-label": t("desk.faces.agent"), title: t("desk.faces.agent")}, typeof ROBOT !== "undefined" && ROBOT.svg ? ROBOT.svg({head: true}) : null);
-  return {stampWords, stampFull, dayKey, dayTag, speaker, kindIcon, KINDS, personFace, boardFace, agentFace, GAP_S, svgOf};
+  // 1.9.9: the super agent: the same robot, light (robot.css `.face-super`: a pale tile, a white head, a black visor, white eyes). A subagent: the robot grey and dashed (`fc-sub`).
+  const superFace = (extra) => h("span", {class: "fc fc-su face-super" + (extra ? " " + extra : ""), role: "img", "aria-label": t("super.name"), title: t("super.name")}, typeof ROBOT !== "undefined" && ROBOT.svg ? ROBOT.svg({head: true}) : null);
+  // The time of a message (1.9.9): `12:18` (R4's words for another day), the whole stamp on hover; nothing when the time is not known.
+  function stampOf(node, ms) {
+    const ok = typeof ms === "number" && ms > 0;
+    node.textContent = ok ? stampWords(ms) : "";
+    node.title = ok ? stampFull(ms) : "";
+    node.hidden = !ok;
+  }
+  return {stampWords, stampFull, stampOf, dayKey, dayTag, speaker, kindIcon, KINDS, personFace, boardFace, agentFace, superFace, GAP_S, svgOf};
 })();
 
 const LIVE = (function () {
@@ -286,12 +296,21 @@ const LIVE = (function () {
       // 1.9.2 (U7; R1): who said it is a face, never a word. The person: a round avatar on the right and a solid dark bubble. The harness (the board's own messages: the start, go on after an approval, a delivery reminder,
       // a compaction, a relay): its own mark on the left and a dashed bubble with no fill, one line until it is clicked, a small kind icon in front. The words the board wrapped round the person's own ([ZH]) are not shown.
       const said = FACES.speaker(item.text, item.source);
-      rec.hx = said.who === "me" ? "" : said.kind;  // a text that is not the person's (the board's or the agent's call) is drawn as a dashed bubble on the left
+      rec.su = said.who === "su";  // 1.9.9: the super agent's: its light robot on the left, a pale violet bubble with its name
+      rec.hx = said.who === "me" || rec.su ? "" : said.kind;  // a text that is not the person's (the board's or the agent's call) is drawn as a dashed bubble on the left
       rec.ag = said.who === "ag";
-      li.classList.add(rec.hx ? "fi-hx" : "fi-you");
+      li.classList.add(...(rec.su ? ["fi-su"] : rec.hx ? (rec.ag ? ["fi-hx"] : ["fi-hx", "fi-sys"]) : ["fi-you"]));  // 1.9.9: the board's own message is a centred system line, no face
       rec.mtx = h("div", {class: "me-tx"});
-      if (rec.hx) {
-        rec.face = rec.ag ? FACES.agentFace() : FACES.boardFace();
+      rec.at = h("span", {class: "fi-at", hidden: ""});
+      if (rec.hx && !rec.ag) {  // the board: its kind icon and one line in the middle, the whole text on a click, its time after it
+        rec.face = h("span", {hidden: ""});
+        rec.bub = h("button", {type: "button", class: "hx-bub", "aria-expanded": "false"}, h("span", {class: "hx-k"}, FACES.kindIcon(rec.hx, 13)), h("span", {class: "hx-t"}, rec.mtx));
+        Status.card(rec.bub, () => ({sig: rec.hx, build: () => h("div", {class: "tk-said"}, h("div", {class: "st-head"}, t("desk.faces.hx")), h("div", {class: "sub"}, t("desk.faces.kind." + rec.hx)), h("div", {class: "sub"}, t("desk.faces.open")))}), "");
+        rec.bub.addEventListener("click", () => { rec.mopen = !rec.mopen; paintMe(rec); });
+        rec.mfiles = h("div", {hidden: ""}); rec.mall = h("span", {hidden: ""});
+        body.append(h("div", {class: "sys-line"}, rec.bub, rec.at));
+      } else if (rec.hx) {
+        rec.face = FACES.agentFace();
         Status.card(rec.face, () => ({sig: rec.hx, build: () => h("div", {class: "tk-said"}, h("div", {class: "st-head"}, t(rec.ag ? "desk.faces.agent" : "desk.faces.hx")), h("div", {class: "sub"}, t("desk.faces.kind." + rec.hx)))}), t(rec.ag ? "desk.faces.agent" : "desk.faces.hx"));
         rec.face.removeAttribute("title");
         rec.bub = h("button", {type: "button", class: "hx-bub", "aria-expanded": "false"}, h("span", {class: "hx-k"}, FACES.kindIcon(rec.hx, 14)), h("span", {class: "hx-t"}, rec.mtx));
@@ -301,15 +320,22 @@ const LIVE = (function () {
         body.append(rec.bub);
         li.prepend(rec.face);
       } else {
-        rec.face = FACES.personFace();
-        Status.card(rec.face, () => saidCard(rec), t("menu.you"));
-        rec.face.removeAttribute("title");
+        rec.face = rec.su ? FACES.superFace() : FACES.personFace();
+        if (!rec.su) {
+          Status.card(rec.face, () => saidCard(rec), t("menu.you"));
+          rec.face.removeAttribute("title");
+        }
         // B9: the words themselves, three lines at most until the person asks for all of them
         rec.mfiles = h("div", {class: "sub me-files", hidden: ""});
         rec.mall = h("button", {type: "button", class: "lv-unfold me-all", hidden: "", "aria-expanded": "false"}, t("desk.live.fold.all"));
         rec.mall.addEventListener("click", () => { rec.mopen = !rec.mopen; paintMe(rec); });
-        body.append(h("div", {class: "me-box"}, rec.mtx, rec.mfiles, rec.mall));
-        li.append(rec.face);
+        if (rec.su) {
+          body.append(h("div", {class: "su-box"}, h("div", {class: "su-name"}, t("super.name")), rec.mtx, rec.mfiles, rec.mall), rec.at);
+          li.prepend(rec.face);
+        } else {
+          body.append(h("div", {class: "me-box"}, rec.mtx, rec.mfiles, rec.mall), rec.at);
+          li.append(rec.face);
+        }
       }
     } else if (item.k === "text") {
       li.prepend(FACES.agentFace());  // 1.9.2 (U7): the agent's words: its robot and a light bubble
@@ -320,7 +346,9 @@ const LIVE = (function () {
       rec.pill.addEventListener("click", () => { rec.open = !rec.open; applyFold(rec); if (!rec.open) keepPill(rec); });
       rec.read = h("button", {type: "button", class: "lv-unfold lv-read", hidden: ""}, svg(ICONS.reader, 13), t("desk.live.read"));  // B11: the whole reply in the side panel; the feed stays where it is
       rec.read.addEventListener("click", () => { if (rec.item) READER.open(rec.item, rec.read); });
-      body.append(rec.tx, h("div", {class: "lv-folds"}, rec.pill, rec.read), rec.cutm);
+      rec.at = h("span", {class: "fi-at", hidden: ""});
+      rec.fin = h("span", {class: "fi-fin", hidden: ""}, t("desk.live.final"));  // 1.9.9: the last words of a finished round (`paintRuns`)
+      body.append(rec.tx, h("div", {class: "lv-folds"}, rec.pill, rec.read), rec.cutm, h("div", {class: "fi-when"}, rec.at, rec.fin));
     } else if (item.k === "tool") {
       rec.ico = h("span", {class: "ti"});
       rec.say = h("span", {class: "in"});
@@ -408,7 +436,7 @@ const LIVE = (function () {
   // The card. `opts.click(card)`: what a click on the head does (the default opens it); `opts.open(box, card)`: draws the steps into `box` when it opens, and may return a function that stops what it started (a poll) when it folds.
   function saCard(opts) {
     const c = {open: false, stop: null, sig: "", opts: opts || {}};
-    c.face = FACES.agentFace();
+    c.face = FACES.agentFace("fc-sub");  // 1.9.9: a subagent: the robot grey and dashed
     c.face.title = t("desk.live.sa.agent");
     c.mod = h("span", {class: "sc-mod"});
     c.nm = h("span", {class: "sc-nm"});
@@ -593,14 +621,17 @@ const LIVE = (function () {
     rec.item = item;
     if (item.k === "me") {
       const said = FACES.speaker(item.text, item.source);  // the words without the wrapper the board put round them
-      rec.face.setAttribute("aria-label", rec.hx ? t(rec.ag ? "desk.faces.agent" : "desk.faces.hx") + ": " + said.text.slice(0, 200) : t("menu.you") + ": " + said.text.slice(0, 200));
-      setText(rec.mtx, said.text + (item.cut ? " \u2026" : ""));
+      const words = typeof item.shown === "string" && item.shown ? item.shown : said.text;  // 1.9.9: New task's first message: the person's words only
+      rec.face.setAttribute("aria-label", (rec.su ? t("super.name") : rec.hx ? t(rec.ag ? "desk.faces.agent" : "desk.faces.hx") : t("menu.you")) + ": " + words.slice(0, 200));
+      setText(rec.mtx, words + (item.cut ? " \u2026" : ""));
+      FACES.stampOf(rec.at, item.t0);
       if (rec.hx) rec.bub.title = "";
       rec.mfiles.hidden = !item.files;
       setText(rec.mfiles, item.files ? t("desk.live.files", {names: item.files.join(", ")}) : "");
       paintMe(rec);
     } else if (item.k === "text") {
       growText(rec, item);
+      FACES.stampOf(rec.at, item.t0);
       rec.cutm.hidden = !item.cut;
       rec.caret.hidden = !item.live;
       if (item.live) (rec.tx.lastElementChild || rec.tx).append(rec.caret);  // the caret stays at the end of the growing text
@@ -1039,6 +1070,23 @@ const LIVE = (function () {
   }
 
   // --- what the answer says ---------------------------------------------------------------------------------------------
+  // 1.9.9: the agent's face on the first of its words after someone else spoke (the person, the board, the super agent, a question); the words after it in the same run only keep the dot and the time
+  // (`fi-cont`). The last words of a round that ended are marked as its final reply (`fi-final`). Steps, folded groups and thoughts between them do not break a run.
+  function paintRuns(list, running) {
+    let agent = false, last = null;
+    for (const node of list.children) {
+      if (!node.classList || !node.classList.contains("fi")) continue;
+      if (node.classList.contains("fi-text")) {
+        node.classList.toggle("fi-cont", agent);
+        node.classList.remove("fi-final");
+        agent = true;
+        last = node;
+      } else if (["fi-me", "fi-ask", "fi-err"].some((name) => node.classList.contains(name))) agent = false;
+    }
+    if (last && !running) last.classList.add("fi-final");
+    for (const node of list.querySelectorAll(".fi-fin")) node.hidden = !node.closest(".fi-final");
+  }
+
   function show(data, changed, all) {
     const ids = data && data.bound ? order() : [];
     const keep = new Set(ids);
@@ -1073,6 +1121,7 @@ const LIVE = (function () {
       if (node !== expected) feed.insertBefore(node, expected); else expected = expected.nextSibling;
     }
     groupSubs(feed.children);
+    paintRuns(feed, running);
     paintPending(data);
     paintSends(true);
     earlierLi.hidden = !(data && data.bound && ids.length && st.reach > 0) || Boolean(st.filter && st.filter !== "all");
@@ -2089,7 +2138,7 @@ const LIVE = (function () {
       for (const rec of recs) { if (!isStep(rec)) continue; counts.all += 1; for (const name of facetsOf(rec)) counts[name] += 1; }
       let on = "all";
       const show = () => {
-        if (on === "all") { for (const rec of recs) if (rec.el) rec.el.hidden = false; list.replaceChildren(...fold(recs, false, new Map())); groupSubs(list.children); return; }
+        if (on === "all") { for (const rec of recs) if (rec.el) rec.el.hidden = false; list.replaceChildren(...fold(recs, false, new Map())); groupSubs(list.children); paintRuns(list, false); return; }
         const out = [];
         let hidden = 0;
         const flush = () => { if (hidden) out.push(h("li", {class: "fi lv-hid"}, hidden === 1 ? t("desk.live.filter.hidden.one") : t("desk.live.filter.hidden", {n: hidden}))); hidden = 0; };

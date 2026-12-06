@@ -1,4 +1,4 @@
-"""Who said a prompt of a chat (1.9.3): `person`, `board` or `agent`.
+"""Who said a prompt of a chat (1.9.3): `person`, `board`, `agent` or (1.9.9) `super`.
 
 A text enters a chat as a user message in three ways: the person types it; the board sends it (a template of `chatsend`, an approval, an autorun relay, a first message) or a hook of the harness blocks
 the agent's Stop and Copilot feeds the reason back as the next prompt; the main agent calls a subagent and its call message is the subagent's first prompt. The page used to tell them apart by a hand-typed
@@ -8,6 +8,10 @@ list of openings (`web/live.js`); here is the one table, and the server says the
                  text the board sends is listed (a test walks the table and the sources of both).
   FIXED          the texts that are Python constants (`chatsend.TEMPLATES`, the compact mark, the first message of a new chat, a command to run) and the call messages of an agent to its subagents.
   source_of      the source of one prompt: its text is matched, in both languages, with the templates (a `{placeholder}` is a wildcard); a text that matches nothing is the person's.
+
+1.9.9 (the person): two texts the board sends are the person's: the first message of a task made with New task (`chatnew.first`; the page shows only the words after
+`What to do:`, `shown`), and the go-on words of "Go on in a new chat" (`board.go.words`), unless the board moved the task by itself (the words then carry the head start of `superbrief.handover`).
+A message the super agent sent is `super`: `.task/sent.jsonl` says `by: super` (`super_sends`, `by_super`: the same opening, sent within `SUPER_WINDOW` seconds of the turn).
 
 The match is bounded (the text is cut at `MAX_TEXT` characters, the pieces of a template are looked for one after the other with `str.find`, no backtracking) and any problem answers `person`.
 A template is matched from the start of the prompt: a block that joins several reasons begins with one of them. `cut`: the text is a head cut at some length (the list of rounds): the pieces that fit are enough
@@ -26,7 +30,8 @@ from . import chatsend
 PERSON = "person"
 BOARD = "board"
 AGENT = "agent"
-SOURCES = (PERSON, BOARD, AGENT)
+SUPER = "super"
+SOURCES = (PERSON, BOARD, AGENT, SUPER)
 
 MAX_TEXT = 4000  # characters of a prompt that are looked at
 MIN_OPENING = 12  # literal characters a cut text must have matched before the cut for the match to count
@@ -50,7 +55,7 @@ MESSAGE_KEYS: Dict[str, Dict[str, Any]] = {
     "job.wake.head": {"source": BOARD},
     "desk.outbox.tell.body": {"source": BOARD},
     "desk.outbox.opened.body": {"source": BOARD},
-    "board.go.words": {"source": BOARD, "skill": True},
+    "board.go.words": {"source": PERSON, "skill": True},  # 1.9.9: "Go on in a new chat"; the board's own move to a new chat carries the handover and is the board's (`source_of`)
     "board.reopen.words": {"source": BOARD, "skill": True},
     "board.after.words": {"source": BOARD, "skill": True},
     "board.close.words": {"source": BOARD, "skill": True},
@@ -69,7 +74,7 @@ FIXED: Dict[str, Dict[str, Any]] = {
     "chatsend.compact": {"source": BOARD, "text": chatsend.COMPACT_TEXT, "exact": True},
     "autorun.start": {"source": BOARD, "text": "/harness-autorun", "exact": True},  # `autorun_start.START_TEXT`: the Start order the board sends when autorun is switched on (1.9.3, D1: it showed as the person's); a test keeps the two equal
     "chatsend.command": {"source": BOARD, "text": "Run this command and report the output:"},
-    "chatnew.first": {"source": BOARD, "text": "This task is made from the board."},
+    "chatnew.first": {"source": PERSON, "text": "This task is made from the board."},  # 1.9.9: New task: the person made it; the page shows the words after `What to do:`
     # the agent's call messages to the worker (the skill tells the agent to start one with the task folder and the step) and to the reviewer
     "worker.call.step": {"source": AGENT, "text": "You are doing one step of the task {task} (kind: {kind}). Task folder: {folder}"},
     "worker.call.folder": {"source": AGENT, "text": "Task folder: {folder}"},
@@ -184,10 +189,85 @@ def source_of(text: Any, cut: bool = False) -> str:
         for language in LANGUAGES:
             for entry in entries(language):
                 if _fits(entry, flat, cut):
+                    if entry.key == "board.go.words" and _handover() in text[:MAX_WHOLE]:
+                        return BOARD  # the board moved the task to a new chat by itself (`brief`)
                     return entry.source
         return PERSON
     except Exception:  # noqa: BLE001 - a face is not worth an error: unsure is the person's
         return PERSON
+
+
+MAX_WHOLE = 65536  # characters of a prompt looked through for the handover head
+WHAT = "\nWhat to do:\n"  # `chatnew.first_message`: the person's words follow it
+SUPER_WINDOW = 180.0  # seconds between the record of a send and the turn it started
+SUPER_OPENING = 160  # characters of the opening compared
+_held_sends: Dict[str, Tuple[Tuple[float, int], List[Tuple[float, str]]]] = {}
+
+
+def _handover() -> str:
+    from . import superbrief  # loaded when a go-on text is met
+
+    return superbrief.HANDOVER_HEAD
+
+
+def shown(text: Any) -> str:
+    """The words of a prompt the page shows when they are not the whole text (1.9.9): the person's words of a New task first message (after `What to do:`, empty when there are none), and a
+    first message without its `/skill ` call. "" when the text is shown as it is."""
+    if not isinstance(text, str):
+        return ""
+    bare = _MARK.sub("", text[:MAX_WHOLE])
+    if bare.startswith(FIXED["chatnew.first"]["text"]):
+        at = bare.find(WHAT)
+        return bare[at + len(WHAT):].strip() if at >= 0 else ""
+    called = _SKILL.match(bare)
+    return bare[called.end():].strip() if called else ""
+
+
+def _opening(text: Any) -> str:
+    bare = _MARK.sub("", _flat(str(text or "")[:SUPER_OPENING * 4]))
+    return _SKILL.sub("", bare, count=1).rstrip("\u2026").strip()[:SUPER_OPENING]
+
+
+def super_sends(root: Any, task: str) -> List[Tuple[float, str]]:
+    """`(time, opening)` of every message the super agent sent to the task (`.task/sent.jsonl`, `by: super`), kept while the file does not change. Never raises: [] when it cannot be read."""
+    import json
+    from datetime import datetime
+
+    try:
+        path = chatsend.sent_file(root, task)
+        stat = path.stat()
+        key, sign = str(path), (stat.st_mtime, stat.st_size)
+        held = _held_sends.get(key)
+        if held is not None and held[0] == sign:
+            return held[1]
+        found: List[Tuple[float, str]] = []
+        with open(path, encoding="utf-8") as handle:
+            for line in handle:
+                if '"super"' not in line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                    if entry.get("by") != "super":
+                        continue
+                    found.append((datetime.fromisoformat(str(entry["at"]).replace("Z", "+00:00")).timestamp(), _opening(entry.get("text"))))
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    continue
+        _held_sends[key] = (sign, found)
+        return found
+    except (OSError, ValueError):
+        return []
+
+
+def by_super(sends: List[Tuple[float, str]], text: Any, at: Optional[float]) -> bool:
+    """Did the super agent send this prompt? A record with the same opening (at least `MIN_OPENING` characters, as far as both go) sent within `SUPER_WINDOW` seconds before `at` (seconds)."""
+    if not sends or at is None:
+        return False
+    mine = _opening(text)
+    for when, opening in sends:
+        size = min(len(mine), len(opening))
+        if size >= MIN_OPENING and mine[:size] == opening[:size] and -5.0 <= at - when <= SUPER_WINDOW:
+            return True
+    return False
 
 
 def of_turn(turn: Any, text: Any, cut: bool = False) -> str:

@@ -266,6 +266,24 @@ def _source_of_head(head: Any) -> str:
 def listing(root: Path, task: str) -> List[Dict[str, Any]]:
     """For the list: one short line each, oldest first. `n` is the place of the round: the page asks for the whole round by it. `seconds` and `aiu` (credits) are None when not known.
     A round of the board's own stream is listed from its position index (`streamindex`), without reading the stream's lines; when the index cannot be used, from the file as before."""
+    return _faces(root, task, _listing(root, task))
+
+
+def _faces(root: Path, task: str, rows: List[Dict[str, Any]], key: str = "head") -> List[Dict[str, Any]]:
+    """1.9.9: a round the super agent started is `super` (`promptsource.by_super`); a New task first message shows the person's words only, a first message its words without the `/skill ` call (`shown`)."""
+    sends = promptsource.super_sends(root, task)
+    for row in rows:
+        if row.get("source") not in (promptsource.PERSON, promptsource.BOARD):
+            continue
+        if promptsource.by_super(sends, row.get(key), copilot_events.seconds(row.get("at"))):
+            row["source"] = promptsource.SUPER
+        words = promptsource.shown(row.get(key))
+        if words:
+            row["shown"] = head_of(words) if key == "head" else words
+    return rows
+
+
+def _listing(root: Path, task: str) -> List[Dict[str, Any]]:
     found = _recorded(root, task)
     if not found:
         try:
@@ -343,13 +361,13 @@ def one(root: Path, task: str, number: Any) -> Optional[Dict[str, Any]]:
                     return None
                 turn = streamindex.read_turn(root, task, held[0], held[1][number])
                 if turn is not None:
-                    return _whole(number, _item_of(turn))
+                    return _faces(root, task, [_whole(number, _item_of(turn))], "prompt")[0]
         except Exception:  # noqa: BLE001 - a cache: the file is read as before
             pass
         found = of_stream(root, task)
     if number >= len(found):
         return None
-    whole = _whole(number, found[number])
+    whole = _faces(root, task, [_whole(number, found[number])], "prompt")[0]
     sub_steps(root, task, whole["subs"])
     return whole
 

@@ -656,12 +656,31 @@ def said_item(turn: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if not text:
         return None
     item: Dict[str, Any] = {"id": f"{turn.get('id')}.me", "k": "me", "text": text, "source": promptsource.of_turn(turn, message.get("text"))}  # 1.9.3: who said it (person, board, agent), from the one table
+    words = promptsource.shown(message.get("text"))
+    if words and item["source"] != promptsource.AGENT:
+        item["shown"] = cut(words, TEXT_CAP)[0]  # 1.9.9: a New task first message shows the person's words only; a first message, its words without the `/skill ` call
+    began = turn_ms(turn)
+    if began:
+        item["t0"] = began  # 1.9.9: when the turn began: the page shows the time of the message
     files = [str(entry["label"]) for entry in message.get("attachments") or [] if isinstance(entry, dict) and entry.get("label")]
     if files:
         item["files"] = files
     if was_cut:
         item["cut"] = True
     return item
+
+
+def turn_ms(turn: Dict[str, Any]) -> int:
+    """When a turn began, in milliseconds since 1970 (`startedAt` of the host, `at` of a turn of the stream file); 0 when it is not known."""
+    value = turn.get("startedAt") or turn.get("at")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return int(value) if value > 10 ** 11 else int(value * 1000)
+    try:
+        import datetime
+
+        return int(datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp() * 1000) if value else 0
+    except ValueError:
+        return 0
 
 
 def _message_of(turn: Dict[str, Any]) -> Dict[str, Any]:

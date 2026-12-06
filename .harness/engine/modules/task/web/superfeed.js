@@ -35,7 +35,7 @@ const SUPERFEED = (function () {
     return node;
   }
   function botAvatar(extra) {
-    return h("span", {class: "sa-mini sa-bot" + (extra ? " " + extra : ""), title: t("super.name"), role: "img", "aria-label": t("super.name")}, typeof ROBOT !== "undefined" ? ROBOT.svg({head: true}) : null);
+    return h("span", {class: "sa-mini sa-bot face-super" + (extra ? " " + extra : ""), title: t("super.name"), role: "img", "aria-label": t("super.name")}, typeof ROBOT !== "undefined" ? ROBOT.svg({head: true}) : null);
   }
   const two = (value) => String(value).padStart(2, "0");
   const dayStart = (date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();

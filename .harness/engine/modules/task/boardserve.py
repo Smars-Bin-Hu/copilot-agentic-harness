@@ -113,6 +113,7 @@ PREVIEWS = ("/api/act", "/api/batch", "/api/close")  # these read when the body 
 SHORT_KEEP = 60.0  # seconds the answer "the short command is found" is good for
 SHORT_RETRY = 5.0  # and "not found": the person is about to run the line
 COOKIE = "harness_board"
+PRESSED = threading.local()  # 1.9.9: `by` of the press that runs on this thread (`Board.press`): "super" while the super agent presses
 MAX_BODY = 4096
 MAX_SEND_BODY = 64 * 1024  # `/api/answer`: the person's own words
 MAX_FILES_BODY = (chatsend.MAX_FILES_TOTAL * 4) // 3 + chatsend.MAX_FILES * 1024 + MAX_SEND_BODY  # `/api/send`, `/api/steer` and `/api/create`: the words and their files, as base64
@@ -690,7 +691,11 @@ class Board:
 
         def work() -> Tuple[int, Dict[str, Any], List[str], bool]:
             echo = echo_class(token, False)
-            handler.route(echo, path, data)
+            PRESSED.by = by  # 1.9.9: `sent` records a message the super agent sent as `by: super` (its face on the task page)
+            try:
+                handler.route(echo, path, data)
+            finally:
+                PRESSED.by = ""
             return echo.status, echo.body, list(echo.told), bool(echo.handled and not echo.quiet and not echo.refused and path not in boardacts.QUIET_PATHS)
 
         if not cid or self.acts.cid_for(path, dict(data, cid=cid)) != cid:  # the page's own rule for a call that is worked out behind: a known path, a step that changes something, a well-formed `cid`. Anything else is not pressed
@@ -2702,6 +2707,8 @@ class Board:
         out: Dict[str, Any] = {"sent": True, "chat": done.get("title", ""), "text": text, "recorded": True}
         try:
             entry = {"at": utc_now(), "task": task, "kind": kind, "chat": done.get("chat", ""), "title": done.get("title", ""), "turn": done.get("turn", ""), "text": text, **(extra or {})}
+            if "by" not in entry and getattr(PRESSED, "by", "") == "super":
+                entry["by"] = "super"  # the super agent pressed the button that sent it (`press`); a text of the board's own (an approval's go-on) keeps `by: board`
             chatsend.record(self.root, task, entry)
             with task_ops.locked(self.root, task) as again:
                 task_ops.note(again, kind if kind != "go" else "send", (done.get("title") or "-")[:60] + ": " + chatsend.summary(text))

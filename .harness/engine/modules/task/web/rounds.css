@@ -44,3 +44,6 @@
 .rw-plan{margin:0 0 10px;color:var(--hot);overflow-wrap:anywhere}
 /* narrow: the tool calls and the kind icon go (their words are in the row's cards); the credits stay */
 @media (max-width:600px){.rd{--rd-t:38px}.rd-row>summary{grid-template-columns:var(--rd-t) var(--rd-r) 20px minmax(0,1fr) auto 24px}.rd-kind,.rd-stat.rd-tools{display:none}.rd-row .rd-body{margin-left:0}}
+/* 1.9.9: a round the super agent started: its pale violet bubble */
+.rd-prompt.su{border:1px solid #e2d2f3;background:#f6effd;color:var(--ink);font-size:inherit}
+html[data-theme="dark"] .rd-prompt.su{background:#2b2438;border-color:#4a3a66}

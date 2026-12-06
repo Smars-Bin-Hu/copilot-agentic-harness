@@ -7,3 +7,8 @@
 .robot .r-bulb,.robot .r-core,.robot .r-eye{fill:var(--c,var(--good-dot))}
 .robot.glow .r-eye,.robot.glow .r-bulb,.robot.glow .r-core{filter:drop-shadow(0 0 3px var(--c,var(--good-dot)))}
 .robot.head *{vector-effect:non-scaling-stroke}
+/* 1.9.9: the super agent's face, in one place for every page (FACES.superFace on the task page, SUPERFEED.botAvatar in the Super view): the same robot, light. A pale violet tile, a white head with a
+   violet line, a black visor and white eyes: the agent's face is dark with green eyes, so the two are told apart at a glance. */
+.face-super{background:#faf7fe!important;border:1px solid #d9c8f0!important}
+.face-super .robot{--robot-head:#ffffff;--robot-line:#8c6cc4;--robot-visor:#16171a;--c:#ffffff}
+html[data-theme="dark"] .face-super{background:#2b2438!important;border-color:#5b4880!important}

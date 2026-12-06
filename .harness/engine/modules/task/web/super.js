@@ -1396,6 +1396,28 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       return "";
     }
     let oneTask = "", oneScroll = 0, oneToken = 0;
+    // 1.9.8 (the person): a file of the task named in the agent's words is a link: it opens the task in the board's task window, on the Files tab at that file. A place counts as the task's when it is
+    // written with the task folder in front, or starts with a folder of the task (DEV/, REQ/, …), or is one of the task's own documents; anything else (the repository, docs) stays words.
+    const TASK_DIRS = /^(DEV|REQ|REF|RUNS|INBOX|TEST)\//;
+    const TASK_DOCS = ["TASK.md", "REQ.md", "PLAN.md", "TODO.md", "LOG.md", "DESIGN.md", "RCA.md", "REVIEW.md"];
+    function placeFor(task, folder) {
+      const root = String(folder || "").replace(/\\/g, "/").replace(/\/+$/, "");
+      return (text, label) => {
+        const found = /^(.*?)(?::\d+(?:-\d+)?)?$/.exec(String(text || "").trim().replace(/^<(.*)>$/, "$1"));
+        let path = (found ? found[1] : "").replace(/^file:\/\//, "").replace(/\\/g, "/");
+        const at = root ? path.indexOf(root + "/") : -1;
+        const inside = at >= 0;
+        if (inside) path = path.slice(at + root.length + 1);
+        path = path.replace(/^\.\//, "");
+        if (!path || path.startsWith("/") || path.split("/").includes("..")) return null;
+        if (!inside && !TASK_DIRS.test(path) && !TASK_DOCS.includes(path)) return null;
+        if (typeof TASKWIN === "undefined" || !TASKWIN.open) return null;
+        const a = h("a", {href: "/task/" + encodeURIComponent(task) + "#files/" + path, class: "sa-place", title: t("desk.path.open", {path})}, label);
+        a.addEventListener("click", (event) => { event.preventDefault(); TASKWIN.open(task, "files/" + path); });
+        return a;
+      };
+    }
+    const agentWords = (one, place) => (Array.isArray(one.blocks) && one.blocks.length ? h("div", {class: "sa-md"}, MDLITE.blocks(one.blocks, place)) : h("div", {class: "sa-text"}, rich(String(one.text))));  // done: as Live draws it (headings, lists, code, tables), whole
     function openOne(entry) {
       const item = entry.item, task = item.task, row = rowFor(task), mine = ++oneToken;
       oneScroll = stream.scrollTop;
@@ -1405,7 +1427,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       oneBack.setAttribute("aria-label", oneBack.title);
       oneName.textContent = shownName(row) || task;
       oneName.title = t("super.one.name.tip", {task});
-      const question = h("div", {class: "sa-oneq"}, h("div", {class: "sa-oneqh"}, ...whyNodes(item), item.waited_s ? h("span", {class: "sa-when", title: t("super.waited", {time: clock(item.waited_s)})}, shortWait(item.waited_s)) : null), h("div", {class: "sa-text"}, rich(String(fullOf(item) || mainOf(item) || ""))));
+      const qText = h("div", {class: "sa-text"}, rich(String(fullOf(item) || mainOf(item) || "")));
+      const question = h("div", {class: "sa-oneq"}, h("div", {class: "sa-oneqh"}, ...whyNodes(item), item.waited_s ? h("span", {class: "sa-when", title: t("super.waited", {time: clock(item.waited_s)})}, shortWait(item.waited_s)) : null), qText);
       oneBody.replaceChildren(h("div", {class: "sa-onewait"}, spinner()), question);
       onePane.hidden = false;
       sv.classList.add("sa-one-on");
@@ -1413,9 +1436,10 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       field.focus();
       SERVE.post("/api/live", {task: row.task || task}).then((answer) => {
         if (mine !== oneToken) return;
-        const items = ((answer && answer.live && answer.live.items) || []).filter((one) => one && one.kind === "text" && String(one.text || "").trim()).slice(-ONE_TEXTS);
-        const words = items.length ? items.map((one) => h("div", {class: "sa-row"}, h("span", {class: "sa-mini"}, PET.face("calm", "", 0)), h("div", {class: "sa-bub agent"}, h("div", {class: "sa-fw"}, h("b", null, shownName(row) || task)), h("div", {class: "sa-text"}, rich(String(one.text))))))
+        const items = ((answer && answer.live && answer.live.items) || []).filter((one) => one && (one.k || one.kind) === "text" && String(one.text || "").trim()).slice(-ONE_TEXTS);  // 1.9.8: the items say `k` (chatlive.py); `kind` found none, so only the card's clipped line showed
+        const words = items.length ? items.map((one) => h("div", {class: "sa-row"}, h("span", {class: "sa-mini"}, PET.face("calm", "", 0)), h("div", {class: "sa-bub agent"}, h("div", {class: "sa-fw"}, h("b", null, shownName(row) || task)), agentWords(one, placeFor(task, row && row.task)))))
           : [h("div", {class: "sa-onenone"}, t("super.one.none"))];
+        if (items.length && !fullOf(item)) qText.hidden = true;  // 1.9.8: the card's line is the agent's last words cut short (the row's `recent`): they stand whole in the bubble above
         oneBody.replaceChildren(...words, question);
         oneBody.scrollTop = oneBody.scrollHeight;
       }, () => { if (mine === oneToken) oneBody.replaceChildren(h("div", {class: "sa-onenone"}, t("super.one.none")), question); });

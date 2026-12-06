@@ -135,7 +135,11 @@
   const WRITES_BACK = ["dev", "kb"];  // the kinds that have a plan, a diff and a commit
   const PAST_TABS = ["req", "plan", "changes", "review", "history", "files"];  // an earlier round keeps these; the others (overview, TODO, log, intake) are the task's, not one round's
   const route = /^r(\d+)(?:\/(.*))?$/.exec(location.hash.slice(1));  // #r1/plan: a link to an earlier round
-  const wanted = route ? route[2] || "" : location.hash.slice(1);
+  const hashWords = (raw) => { try { return decodeURIComponent(raw); } catch (error) { return raw; } };
+  const fileRoute = (tab) => (/^files\/./.test(tab) ? tab.slice(6) : "");  // 1.9.8: #files/<path in the task folder> opens the Files tab at that file (a link in Live, in Super)
+  const wanted0 = hashWords(route ? route[2] || "" : location.hash.slice(1));
+  const routeFile = fileRoute(wanted0);
+  const wanted = routeFile ? "files" : wanted0;
   const atEnd = wanted === "live/end";  // 1.9.5: a main button of the list opens the task at the end of Live, at the card that needs the person
   const asked = wanted === "commit" ? "changes" : atEnd ? "live" : wanted;  // a link to the old Commit tab
   let other = "";  // the document open in the "docs" tab
@@ -203,23 +207,31 @@
 
   // --- markdown -------------------------------------------------------------------------------------------
 
-  // Review answers: a place in the task folder ("DEV/dir/file.sql:3", "REQ/paper.md:40") is a link to the file: its diff on the Changes tab when it is in the diff, else the Files tab.
-  // In a code span the whole text is the place (spaces and Chinese are fine); in plain text it runs to the next space.
+  // Review answers, the agent's words in Live and the earlier rounds (1.9.8): a place in the task folder ("DEV/dir/file.sql:3", "REQ/paper.md:40", "PLAN.md", the path with the task folder in front) is a link
+  // to the file: its diff on the Changes tab when it is in the diff, else the Files tab. Only a file the task has is a link: a file outside the task folder stays words (the Files tab holds the task's files only).
+  // In a code span the whole text is the place (spaces and Chinese are fine); in plain text a word with a file's ending.
   let placeLinks = false;
-  const PLACE = /^((?:DEV|REQ|REF|RUNS|INBOX)\/.+?)(?::(\d+)(?:-\d+)?)?$/;
-  const PLACE_IN_TEXT = /(?:DEV|REQ|REF|RUNS|INBOX)\/[^\s,;，；。`'"()（）]+/g;
+  const PLACE_IN_TEXT = /[^\s,;，；。`'"()（）<>\[\]]+\.[A-Za-z0-9]{1,8}(?::\d+(?:-\d+)?)?/g;
+  function placeOf(text) {
+    const found = /^(.*?)(?::(\d+)(?:-\d+)?)?$/.exec(String(text || "").trim().replace(/^<(.*)>$/, "$1"));
+    let path = (found ? found[1] : "").replace(/^file:\/\//, "").replace(/\\/g, "/");
+    const folder = String(desk.task || "").replace(/\\/g, "/").replace(/\/+$/, "");
+    const at = folder ? path.indexOf(folder + "/") : -1;
+    if (at >= 0) path = path.slice(at + folder.length + 1);
+    path = path.replace(/^\.\//, "");
+    return {path, line: found && found[2] ? Number(found[2]) : 0};
+  }
   function placeLink(text, label) {
-    const found = PLACE.exec(text.trim());
-    if (!found) return null;
-    const path = found[1];
+    const {path, line} = placeOf(text);
+    if (!path || path.startsWith("/") || path.split("/").includes("..")) return null;
     const dev = path.startsWith("DEV/") ? path.slice(4) : "";
     const inDiff = dev && (desk.changes.files.some((item) => item.path === dev) || desk.changes.deletes.includes(dev)) && ownTab("changes");
-    if (!inDiff && !(ownTab("files") && desk.files.some((item) => item.path === path))) return null;
-    const a = h("a", {href: "#" + (inDiff ? "changes" : "files"), title: t("desk.path.open", {path})}, label);
+    if (!inDiff && !(ownTab("files") && (desk.files || []).some((item) => item.path === path))) return null;
+    const a = h("a", {href: "#" + (inDiff ? "changes" : "files/" + path), class: "md-place", title: t("desk.path.open", {path})}, label);
     a.addEventListener("click", (event) => {
       event.preventDefault();
       current = inDiff ? "changes" : "files";
-      if (inDiff) DiffView.select("dev", dev, found[2] ? Number(found[2]) : 0);  // the file in the Changes picker, and its line
+      if (inDiff) DiffView.select("dev", dev, line);  // the file in the Changes picker, and its line
       else fileOpen = path;
       history.replaceState(null, "", "#" + current);
       draw(false);
@@ -330,7 +342,7 @@
   function inline(spans) {
     return spans.map((span) => {
       if (placeLinks && span.t === "code") return placeLink(span.v, h("code", null, span.v)) || h("code", null, span.v);
-      if (placeLinks && span.t === "text" && /(?:DEV|REQ|REF|RUNS|INBOX)\//.test(span.v)) {
+      if (placeLinks && span.t === "text" && /\.[A-Za-z0-9]/.test(span.v)) {
         const out = [];
         let from = 0;
         for (const found of span.v.matchAll(PLACE_IN_TEXT)) {
@@ -375,6 +387,8 @@
       a.addEventListener("click", (event) => { event.preventDefault(); openDoc(name); });
       return a;
     }
+    const place = placeLinks && !/^(https?:|mailto:)/i.test(href) ? placeLink(href, label) : null;  // 1.9.8: [PLAN.md](…/PLAN.md) in the agent's words opens the file
+    if (place) return place;
     if (/^(https?:|mailto:)/i.test(href)) return h("a", {href, target: "_blank", rel: "noopener noreferrer"}, label);
     if (href.startsWith("#") && href.length > 1) {  // G5: a heading of the same document; the page's own hash is the tab, so the link scrolls, it does not change the address
       const a = h("a", {href: "#", class: "md-anchor"}, label);
@@ -442,8 +456,9 @@
     });
   }
 
-  if (typeof ROUNDS !== "undefined") ROUNDS.drawing(blocks);
-  if (typeof LIVE !== "undefined") LIVE.drawing(blocks);  // the items of the agent in the Live tab are drawn as the documents are
+  const withPlaces = (list) => { const was = placeLinks; placeLinks = true; try { return blocks(list); } finally { placeLinks = was; } };  // 1.9.8: the agent's words name the task's files: each is a link
+  if (typeof ROUNDS !== "undefined") ROUNDS.drawing(withPlaces);
+  if (typeof LIVE !== "undefined") LIVE.drawing(withPlaces);  // the items of the agent in the Live tab are drawn as the documents are
 
   // F16: LOG.md as a time line, like Live: a rail with a dot for each dated entry (the newest, first in the file, solid), the date and time beside the rail, the entry on the right.
   // What stands before the first dated heading is drawn as before; an undated heading starts an entry with no time.
@@ -2429,7 +2444,7 @@
   }
 
   // The Files tab: what is in REQ/, REF/, DEV/ and RUNS/ (sub-folders too). The list is in the page; a file comes when it is opened (a saved copy has the small ones in it).
-  let fileOpen = "";
+  let fileOpen = routeFile;
   const markText = () => ({create: t("desk.files.mark.create"), modify: t("desk.files.mark.modify"), delete: t("desk.files.mark.delete"), unchanged: t("desk.files.mark.unchanged")});  // written out, so each message key is found by a search
   const folded = new Set();  // folders folded in the tree (their full path); kept while the page is open
   const fileCache = {};
@@ -3455,7 +3470,9 @@
   window.addEventListener("hashchange", () => {
     const at = /^r(\d+)(?:\/(.*))?$/.exec(location.hash.slice(1));
     const number = at && (full.rounds || []).some((item) => item.round === Number(at[1])) ? Number(at[1]) : full.round;
-    const tab = at ? at[2] || "" : location.hash.slice(1);
+    const raw = hashWords(at ? at[2] || "" : location.hash.slice(1)), routed = fileRoute(raw);
+    if (routed) fileOpen = routed;
+    const tab = routed ? "files" : raw;
     showRound(number, tab === "commit" ? "changes" : tab === "live/end" ? "live" : tab);
     if (tab === "live/end") scrollToNeed();
   });

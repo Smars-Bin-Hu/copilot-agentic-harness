@@ -67,39 +67,8 @@ const HELP = (function () {
   }
   let win = null, parts = null, button = null, geom = null, watching = false, unread = false, misses = 0, drawn = null;
 
-  // --- the answer as Markdown (the blocks of mdtree.py): plain nodes, links only to http(s) and mailto -------------------------------------------------------------------
-  function spans(list) {
-    return (list || []).map((span) => {
-      if (span.t === "text") return span.v;
-      if (span.t === "br") return h("br");
-      if (span.t === "code") return h("code", null, span.v);
-      if (span.t === "b") return h("strong", null, spans(span.c));
-      if (span.t === "i") return h("em", null, spans(span.c));
-      if (span.t === "s") return h("s", null, spans(span.c));
-      if (span.t === "a") return /^(https?:|mailto:)/i.test(span.href || "") ? h("a", {href: span.href, target: "_blank", rel: "noopener noreferrer"}, spans(span.c)) : h("code", null, spans(span.c));  // a path of the repository is shown as a path
-      if (span.t === "img") return span.alt || "";
-      if (span.c) return spans(span.c);
-      return span.v || "";
-    });
-  }
-  function blocks(list) {
-    return (list || []).map((block) => {
-      if (block.t === "h") return h("h5", null, spans(block.spans));
-      if (block.t === "p") return h("p", null, spans(block.spans));
-      if (block.t === "hr") return h("hr");
-      if (block.t === "code") return h("pre", null, h("code", null, block.text));
-      if (block.t === "quote") return h("blockquote", null, blocks(block.blocks));
-      if (block.t === "table") {
-        const row = (tag, cells) => h("tr", null, cells.map((cell, at) => h(tag, {style: block.align && block.align[at] ? "text-align:" + block.align[at] : null}, spans(cell))));
-        return h("div", {class: "hp-tw"}, h("table", null, h("thead", null, row("th", block.head || [])), h("tbody", null, (block.rows || []).map((cells) => row("td", cells)))));
-      }
-      if (block.t === "ul" || block.t === "ol") {
-        return h(block.t, {start: block.t === "ol" && block.start && block.start !== 1 ? block.start : null}, (block.items || []).map((item) => h("li", null,
-          item.key ? [h("strong", null, item.key), ": ", spans(item.value)] : spans(item.spans), blocks(item.blocks))));
-      }
-      return "";
-    });
-  }
+  // --- the answer as Markdown: common.js MDLITE (the board's windows draw the blocks of mdtree.py the same way) -------------------------------------------------------------
+  const blocks = (list) => MDLITE.blocks(list);
 
   // --- one exchange: the question, then the start line or the answer ------------------------------------------------------------------------------------------------------
   const bot = (cls) => (typeof ROBOT !== "undefined" ? h("span", {class: "hp-bot " + (cls || "")}, ROBOT.svg({head: true})) : null);

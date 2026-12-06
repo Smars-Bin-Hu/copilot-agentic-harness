@@ -613,3 +613,11 @@ a.sa-task:hover{text-decoration:underline}
 .sa-mctx.none .st-track{stroke-dasharray:none}
 .sa-mnone{color:var(--soft)}
 @media (max-width:900px){.sa-mex{display:none}}
+/* 1.9.8 (the person): the agent's words in a task's 1:1 view, whole and drawn as Live draws them (live.css .tx.md): paragraphs, lists, headings, code, tables; a file of the task is a link */
+.sa-md{line-height:1.55;overflow-wrap:anywhere}.sa-md>:first-child{margin-top:0}.sa-md>:last-child{margin-bottom:0}
+.sa-md p{margin:.5em 0}.sa-md ul,.sa-md ol{margin:.45em 0;padding-left:1.4em}.sa-md li{margin:.15em 0}.sa-md h5{font-size:13.5px;margin:.8em 0 .3em}
+.sa-md code{font-family:var(--mono);font-size:.88em;color:var(--code-ink);background:var(--code-bg);border:1px solid var(--code-line);border-radius:5px;padding:1px 5px;overflow-wrap:anywhere}
+.sa-md pre{margin:.5em 0;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font:12px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}.sa-md pre code{color:inherit;background:none;border:0;padding:0;font-size:inherit}
+.sa-md blockquote{margin:.5em 0;padding:.1em .9em;border-left:3px solid var(--line);color:var(--soft)}
+.sa-md .hp-tw{overflow-x:auto;margin:.5em 0}.sa-md table{border-collapse:collapse;font-size:12.5px;min-width:100%}.sa-md th,.sa-md td{padding:4px 10px 4px 0;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}.sa-md th{font-weight:650}
+.sa-md a{color:var(--run)}.sa-md a.sa-place code{text-decoration:underline;text-underline-offset:2px}

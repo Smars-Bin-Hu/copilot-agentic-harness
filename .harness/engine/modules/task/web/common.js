@@ -885,3 +885,59 @@ function homeMark() {
   mark.addEventListener("keydown", (event) => { if (isEnter(event) || event.key === " ") { event.preventDefault(); DOCK.enterScreen(); } });
   return mark;
 }
+
+// --- 1.9.8: the blocks of mdtree.py drawn plainly, for the board's own windows (Help, Super): links only to http(s) and mailto; a path is code, or a link to a file of the task when `place` says
+// so. `place(text, label)`: a node for a place in a task (a link), or null. The task page draws the same blocks with more (desk.js `blocks`: copy buttons, runs, evidence chips).
+const MDLITE = (function () {
+  const FILE_WORD = /[^\s,;，；。`'"()（）<>\[\]]+\.[A-Za-z0-9]{1,8}(?::\d+(?:-\d+)?)?/g;
+  function words(text, place) {
+    if (!place || !/\.[A-Za-z0-9]/.test(text)) return [text];
+    const out = [];
+    let from = 0;
+    for (const found of text.matchAll(FILE_WORD)) {
+      const link = place(found[0], found[0]);
+      if (!link) continue;
+      out.push(text.slice(from, found.index), link);
+      from = found.index + found[0].length;
+    }
+    out.push(text.slice(from));
+    return out;
+  }
+  function spans(list, place) {
+    return (list || []).map((span) => {
+      if (span.t === "text") return words(span.v, place);
+      if (span.t === "br") return h("br");
+      if (span.t === "code") return (place && place(span.v, h("code", null, span.v))) || h("code", null, span.v);
+      if (span.t === "b") return h("strong", null, spans(span.c, place));
+      if (span.t === "i") return h("em", null, spans(span.c, place));
+      if (span.t === "s") return h("s", null, spans(span.c, place));
+      if (span.t === "a") {
+        if (/^(https?:|mailto:)/i.test(span.href || "")) return h("a", {href: span.href, target: "_blank", rel: "noopener noreferrer"}, spans(span.c, place));
+        return (place && place(span.href || "", spans(span.c))) || h("code", null, spans(span.c));  // a path of the repository is shown as a path
+      }
+      if (span.t === "img") return span.alt || "";
+      if (span.c) return spans(span.c, place);
+      return span.v || "";
+    });
+  }
+  function blocks(list, place) {
+    return (list || []).map((block) => {
+      if (block.t === "h") return h("h5", null, spans(block.spans, place));
+      if (block.t === "p") return h("p", null, spans(block.spans, place));
+      if (block.t === "hr") return h("hr");
+      if (block.t === "code") return h("pre", null, h("code", null, block.text));
+      if (block.t === "quote") return h("blockquote", null, blocks(block.blocks, place));
+      if (block.t === "table") {
+        const row = (tag, cells) => h("tr", null, cells.map((cell, at) => h(tag, {style: block.align && block.align[at] ? "text-align:" + block.align[at] : null}, spans(cell, place))));
+        return h("div", {class: "hp-tw"}, h("table", null, h("thead", null, row("th", block.head || [])), h("tbody", null, (block.rows || []).map((cells) => row("td", cells)))));
+      }
+      if (block.t === "ul" || block.t === "ol") {
+        return h(block.t, {start: block.t === "ol" && block.start && block.start !== 1 ? block.start : null}, (block.items || []).map((item) => h("li", null,
+          item.key ? [h("strong", null, item.key), ": ", spans(item.value, place)] : spans(item.spans, place), blocks(item.blocks, place))));
+      }
+      return "";
+    });
+  }
+  return {blocks, spans};
+})();
+

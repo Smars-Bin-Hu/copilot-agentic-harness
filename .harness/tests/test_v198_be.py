@@ -61,3 +61,14 @@ class SuperEmptyAnswerTests(unittest.TestCase):
         source = (WEB / "superfeed.js").read_text(encoding="utf-8")
         body = source[source.index("function markParts(message)"):source.index("function stepRows(")]
         self.assertIn('if (!String(message.text || "").trim() && !list(message.proposals).length) return null;', body)
+
+
+class EmbedRingTests(unittest.TestCase):
+    """1.9.8 (the person, 2026-12-05): the task window showed no context ring: a 1.8.x embed rule hid `.tk-ctx`, which since 1.9.2 is the head's only ring (prototype task-head.html)."""
+
+    def test_the_task_window_does_not_hide_the_context_ring(self) -> None:
+        css = (WEB / "desk.css").read_text(encoding="utf-8")
+        hidden = [rule for rule in css.split("}") if "html.embed" in rule and "display:none" in rule.replace(" ", "")]
+        self.assertTrue(hidden)
+        for rule in hidden:
+            self.assertNotIn(".tk-ctx", rule.split("{")[0])

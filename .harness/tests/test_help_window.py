@@ -147,6 +147,12 @@ class WiringTests(unittest.TestCase):
             self.assertIn(key, zh, key)
             self.assertTrue(key.startswith(taskhtml.TEXT_PREFIXES), key)
 
+    def test_enter_never_stops_an_answer_and_the_running_step_counts_up(self) -> None:
+        """1.9.8 (real test, 2026-12-05): Enter in the box while the page thought an answer ran pressed Stop and the follow-up was lost; the step that ran showed no time (a 6 min wait looked like 1 s)."""
+        source = (WEB / "help.js").read_text(encoding="utf-8")
+        self.assertIn("if (isEnter(event) && !event.shiftKey) { event.preventDefault(); if (!running()) go(); }", source)
+        self.assertIn("i === at && ex.running ? secs(marks[i], Date.now())", source)
+
     def test_the_window_is_resizable_from_every_edge_and_corner(self) -> None:
         self.assertEqual(re.findall(r'"([nsew]{1,2})"', between(HELP, "const grips", "));") ), ["n", "s", "e", "w", "ne", "nw", "se", "sw"])
 

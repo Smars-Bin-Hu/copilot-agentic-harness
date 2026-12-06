@@ -25,7 +25,8 @@ Stop reading as soon as you can answer.
 ## How to answer
 
 - Short and plain, in the user's language: what to do, where to press, what they will see. A step list when there are steps.
-- Name the button or the page as the board shows it, and the command as a whole (`harness task board`, not `task board`).
+- The board first: the user asks from the board, so tell them where to press there. Give a terminal command only when the board has no way to do it, or when the user asks for the terminal; then give the command as a whole (`harness task board`, not `task board`).
+- Use the words the board shows: the label of the button or the page as `messages.en.json` writes it (for example "Approve promote"), never an internal name, an action id or a state code (`approve-promote`, `budget`, `person`). When a reason has a code, say what it means in words.
 - Say where it is written (`docs/02-features.md`, section name) so the user can read more.
 - Not found, or the docs and the code disagree: say so; give what you found and do not guess.
 - A question about the design or the internals of the harness (why it is built this way): answer from `docs/05-design.md` in a few lines; the deep answers are not this skill's.
@@ -33,6 +34,7 @@ Stop reading as soon as you can answer.
 ## Gotchas
 
 - **Read only.** Change no file, run no command that changes something, open no task. When the answer is "do X", tell the user how; when X is a task, say what to type to start it.
+- **The docs speak to agents and terminals too.** `docs/04-reference.md` lists commands and codes; that is where to check, not what to hand the user. Turn it into the board's buttons and words before you answer.
 - **Old knowledge is wrong knowledge.** A button, a command or a limit you remember may have changed: check the docs or `messages.en.json` of this copy before you name it.
 - **A task's state is not a usage question.** Why one task stopped is on the board (its row, its page); do not read the task's own files for it. Working on the task is `harness-my-task`.
 - **Search finds no task folders**: git ignores them. Nothing in this skill needs them.

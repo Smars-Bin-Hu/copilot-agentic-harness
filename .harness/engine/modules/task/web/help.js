@@ -126,7 +126,7 @@ const HELP = (function () {
     const m = ex.marks || {}, at = STEPS.indexOf(stageOf(ex));
     const marks = [m.t0, m.waking, m.reading, m.writing, ex.running ? 0 : m.end];
     return h("ol", {class: "hp-steps"}, STEPS.map((name, i) => {
-      const done = i < at || (!ex.running && i <= at), n = done ? secs(marks[i], marks[i + 1] || m.writing || m.end) : null;
+      const done = i < at || (!ex.running && i <= at), n = done ? secs(marks[i], marks[i + 1] || m.writing || m.end) : (i === at && ex.running ? secs(marks[i], Date.now()) : null);  // 1.9.8: the step that runs counts up too (a long wait showed no time)
       return h("li", {class: done ? "ok" : i === at ? "at" : ""}, h("span", {class: "s"}, done ? uiIcon("check", 12) : i === at ? h("span", {class: "hp-spin", "aria-hidden": "true"}) : h("span", {class: "o"})),
         h("span", null, STEP_WORDS[name]()), n !== null ? h("span", {class: "sec"}, t("unit.seconds", {s: n})) : null);
     }));
@@ -248,7 +248,7 @@ const HELP = (function () {
     parts = {box, send, count, body, head, earlier: earlierBtn};
     document.body.append(win);
     box.addEventListener("input", fit);
-    box.addEventListener("keydown", (event) => { if (isEnter(event) && !event.shiftKey) { event.preventDefault(); go(); } });
+    box.addEventListener("keydown", (event) => { if (isEnter(event) && !event.shiftKey) { event.preventDefault(); if (!running()) go(); } });  // 1.9.8: Enter never stops an answer (it did, and the typed words were lost); the words wait in the box
     send.addEventListener("click", go);
     again.addEventListener("click", reset);
     close.addEventListener("click", hide);

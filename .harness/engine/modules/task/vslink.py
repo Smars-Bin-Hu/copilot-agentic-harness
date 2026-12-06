@@ -344,6 +344,7 @@ class VsLink:
         self.help_making = False
         self.help_seen = 0.0  # monotonic time of the page's last look at the Help chat
         self.help_done = False  # the last turn of the Help chat ended: nothing is kept subscribed any more
+        self.help_last: Optional[Dict[str, Any]] = None  # 1.9.8: the chat state the look that saw the end read: what later looks get once the chat is let go
         self.follow: Dict[str, Dict[str, Any]] = {}  # 1.8.2: task -> the second message of a chat made for a skill only a person starts (`chatnew.follow_up`), sent when the first turn is over; memory only
         self.follow_at = 0.0
         self.own: Optional[agenthost.Host] = None  # 1.8.x: the board's own agent host (made at the first open)
@@ -1008,9 +1009,12 @@ class VsLink:
                 return None
             held = self.chats.get(self.help_chat["chat"])
             state = copy.deepcopy(held["state"]) if held else None
+            if state is None and self.help_done and self.help_last is not None:
+                state = copy.deepcopy(self.help_last)  # 1.9.8: the chat was let go after a look saw the end: a later look (a second tab, a slow page) still gets the finished answer, not "lost"
             status = ahp.status_name((self.sessions.get(self.help_chat["session"]) or {}).get("status"))
             if state is not None and not state.get("activeTurn") and state.get("turns"):
                 self.help_done = True
+                self.help_last = copy.deepcopy(state)
             elif not self.help_done:
                 self.help_seen = time.monotonic()
             return {"state": state, "status": status, "watched": not self.help_done}
@@ -1020,6 +1024,7 @@ class VsLink:
         with self.lock:
             self.help_chat = None
             self.help_done = False
+            self.help_last = None
             self.dirty = True
         self.wake.set()
 
@@ -2640,7 +2645,7 @@ class VsLink:
         with self.lock:
             if help_chat:
                 self.help_chat = {"session": resource, "chat": chat}
-                self.help_done, self.help_seen = False, time.monotonic()
+                self.help_done, self.help_seen, self.help_last = False, time.monotonic(), None
             else:
                 self.super_chat = {"session": resource, "chat": chat}
         if job.cancelled:  # the page was told it timed out while the chat was being made: keep the chat, send nothing (no spend nobody waits for)

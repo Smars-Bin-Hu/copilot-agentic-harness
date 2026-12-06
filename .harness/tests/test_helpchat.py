@@ -148,7 +148,9 @@ class AskTests(HostCase):
         self.wait(lambda: self.chat not in self.vs.chats, "the chat was not let go")
         self.assertTrue(self.methods("unsubscribe"))
         again = self.help({"op": "view"}, cookie)[1]["result"]
-        self.assertEqual((again["held"], again["items"]), (False, []))  # the page keeps what it drew
+        self.assertEqual((again["held"], again["running"]), (True, False))  # 1.9.8: a later look (a second tab, a slow page) still gets the finished answer, not "lost" (real test, 2026-12-05)
+        self.assertIn("One.", str(again["items"]))
+        self.assertFalse(self.vs._help_wanted())  # and reading it subscribes nothing again
         self.assertTrue(self.help({"op": "ask", "words": "second", "lang": "en"}, cookie)[1]["result"]["sent"])
         self.assertEqual((self.made, [item["message"]["text"] for item in self.started()]), (1, ["/harness-help first", "/harness-help second"]))
         self.assertEqual(self.methods("createSession")[0]["params"]["channel"], self.vs.help_chat["session"])

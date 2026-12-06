@@ -2,7 +2,8 @@
 
 The script (JSON): {"models": [...], "turns": {"<prompt text>": [step, ...]}}. A step is one of
   {"update": {...}}                       a `session/update` notification for the session of the prompt
-  {"ask": "session/request_permission" | "elicitation/create", "params": {...}}   a request to the client; the turn waits for its answer
+  {"ask": "session/request_permission" | "elicitation/create", "params": {...}}   a request to the client; the turn waits for its answer,
+                                          then says it as "answer:<json>" unless the step has "echo": false
   {"sleep": seconds}                      wait (a `session/cancel` ends the wait and the turn with `cancelled`)
   {"stop": "end_turn" | "cancelled" | ...} the answer of the prompt
 Every message it gets is appended to FAKE_ACP_LOG (one JSON line), so a test can read what the client sent.
@@ -57,7 +58,8 @@ def run_turn(ident, session, text):
             send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session, "update": step["update"]}})
         elif "ask" in step:
             got = ask(step["ask"], dict(step.get("params") or {}, sessionId=session))
-            send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "answer:" + json.dumps(got.get("result"))}}}})
+            if step.get("echo", True):
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "answer:" + json.dumps(got.get("result"))}}}})
         elif "sleep" in step:
             end = time.time() + step["sleep"]
             while time.time() < end and session not in cancelled:

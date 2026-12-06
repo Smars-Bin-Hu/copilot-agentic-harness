@@ -1,0 +1,777 @@
+{
+"subagent": {
+"prompt": "Use the task tool to start one explore subagent that reads README.md and reports its first line. Then reply with that line.",
+"steps": [
+{
+"update": {
+"sessionUpdate": "session_info_update",
+"title": "Use the task tool to start one explore subagent that reads README.md and reports its first line. Then reply with that line.",
+"updatedAt": "2026-12-06T17:50:46.157Z"
+}
+},
+{
+"update": {
+"sessionUpdate": "usage_update",
+"used": 25013,
+"size": 100000
+}
+},
+{
+"update": {
+"sessionUpdate": "tool_call",
+"toolCallId": "toolu_014kHEzskD4WM4N7DoBiyMYW",
+"title": "Read README first line",
+"kind": "other",
+"status": "pending",
+"rawInput": {
+"name": "readme-first-line",
+"prompt": "In the current working directory (/work/lab), read the file README.md and report back its first line exactly as written. If the file does not exist, say so. Do not modify any files.",
+"agent_type": "explore",
+"description": "Read README first line",
+"mode": "sync"
+}
+}
+},
+{
+"update": {
+"sessionUpdate": "usage_update",
+"used": 4332,
+"size": 272000
+}
+},
+{
+"update": {
+"sessionUpdate": "tool_call",
+"toolCallId": "call_4a88afbaacae44b09c29f28da9515cf5",
+"title": "Viewing /work/lab/README.md",
+"kind": "read",
+"status": "pending",
+"rawInput": {
+"path": "/work/lab/README.md",
+"view_range": [
+1,
+1
+]
+},
+"locations": [
+{
+"path": "/work/lab/README.md"
+}
+],
+"_meta": {
+"github.com/copilot": {
+"agentId": "0bb061d9-9644-4f89-9fb9-c6bd067eff18"
+}
+}
+}
+},
+{
+"update": {
+"sessionUpdate": "tool_call_update",
+"toolCallId": "call_4a88afbaacae44b09c29f28da9515cf5",
+"status": "completed",
+"rawOutput": {
+"content": "# Plain test folder"
+},
+"_meta": {
+"github.com/copilot": {
+"agentId": "0bb061d9-9644-4f89-9fb9-c6bd067eff18"
+}
+}
+}
+},
+{
+"update": {
+"sessionUpdate": "usage_update",
+"used": 4546,
+"size": 272000
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": "#"
+},
+"messageId": "5323048c-24de-47ab-b254-7f4789ee30ea",
+"_meta": {
+"github.com/copilot": {
+"agentId": "0bb061d9-9644-4f89-9fb9-c6bd067eff18"
+}
+}
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": " Plain"
+},
+"messageId": "5323048c-24de-47ab-b254-7f4789ee30ea",
+"_meta": {
+"github.com/copilot": {
+"agentId": "0bb061d9-9644-4f89-9fb9-c6bd067eff18"
+}
+}
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": " test"
+},
+"messageId": "5323048c-24de-47ab-b254-7f4789ee30ea",
+"_meta": {
+"github.com/copilot": {
+"agentId": "0bb061d9-9644-4f89-9fb9-c6bd067eff18"
+}
+}
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": " folder"
+},
+"messageId": "5323048c-24de-47ab-b254-7f4789ee30ea",
+"_meta": {
+"github.com/copilot": {
+"agentId": "0bb061d9-9644-4f89-9fb9-c6bd067eff18"
+}
+}
+}
+},
+{
+"update": {
+"sessionUpdate": "tool_call_update",
+"toolCallId": "toolu_014kHEzskD4WM4N7DoBiyMYW",
+"status": "completed",
+"content": [
+{
+"type": "content",
+"content": {
+"type": "text",
+"text": "# Plain test folder"
+}
+}
+],
+"rawOutput": {
+"content": "# Plain test folder"
+}
+}
+},
+{
+"update": {
+"sessionUpdate": "usage_update",
+"used": 26281,
+"size": 100000
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": "#"
+},
+"messageId": "b2eceeff-9302-4af4-9ed7-23566ec0de1a"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": " Plain test folder"
+},
+"messageId": "b2eceeff-9302-4af4-9ed7-23566ec0de1a"
+}
+},
+{
+"stop": "end_turn"
+}
+]
+},
+"held": {
+"prompt": "Run exactly this shell command and report its output: curl -sI https://example.com",
+"steps": [
+{
+"update": {
+"sessionUpdate": "session_info_update",
+"title": "Run exactly this shell command and report its output: curl -sI https://example.com",
+"updatedAt": "2026-12-06T17:51:03.245Z"
+}
+},
+{
+"update": {
+"sessionUpdate": "usage_update",
+"used": 34545,
+"size": 100000
+}
+},
+{
+"update": {
+"sessionUpdate": "tool_call",
+"toolCallId": "toolu_01HcWnB1g4wV8qYbJvrkGuPW",
+"title": "curl -sI https://example.com",
+"kind": "execute",
+"status": "pending",
+"rawInput": {
+"command": "curl -sI https://example.com",
+"description": "Fetch response headers from example.com"
+}
+}
+},
+{
+"ask": "session/request_permission",
+"params": {
+"toolCall": {
+"toolCallId": "toolu_01HcWnB1g4wV8qYbJvrkGuPW",
+"title": "bash: The user must confirm this terminal command: it goes on the network.",
+"kind": "execute",
+"status": "pending",
+"rawInput": {
+"command": "curl -sI https://example.com",
+"description": "Fetch response headers from example.com"
+}
+},
+"options": [
+{
+"optionId": "allow_once",
+"kind": "allow_once",
+"name": "Allow once"
+},
+{
+"optionId": "reject_once",
+"kind": "reject_once",
+"name": "Deny"
+}
+]
+},
+"answer": {
+"outcome": {
+"outcome": "selected",
+"optionId": "reject_once"
+}
+}
+},
+{
+"update": {
+"sessionUpdate": "tool_call_update",
+"toolCallId": "toolu_01HcWnB1g4wV8qYbJvrkGuPW",
+"status": "failed",
+"rawOutput": {
+"message": "Denied by user via preToolUse hook prompt: The user must confirm this terminal command: it goes on the network.",
+"code": "denied"
+}
+}
+},
+{
+"update": {
+"sessionUpdate": "usage_update",
+"used": 35712,
+"size": 100000
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_thought_chunk",
+"content": {
+"type": "text",
+"text": "A"
+},
+"messageId": "4e3a0850-b84c-4423-b302-892b7efb95b1"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_thought_chunk",
+"content": {
+"type": "text",
+"text": " ter"
+},
+"messageId": "4e3a0850-b84c-4423-b302-892b7efb95b1"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_thought_chunk",
+"content": {
+"type": "text",
+"text": "minal command was denied through"
+},
+"messageId": "4e3a0850-b84c-4423-b302-892b7efb95b1"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_thought_chunk",
+"content": {
+"type": "text",
+"text": " a conf"
+},
+"messageId": "4e3a0850-b84c-4423-b302-892b7efb95b1"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_thought_chunk",
+"content": {
+"type": "text",
+"text": "irmation h"
+},
+"messageId": "4e3a0850-b84c-4423-b302-892b7efb95b1"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_thought_chunk",
+"content": {
+"type": "text",
+"text": "ook, so the user still"
+},
+"messageId": "4e3a0850-b84c-4423-b302-892b7efb95b1"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_thought_chunk",
+"content": {
+"type": "text",
+"text": " has to appro"
+},
+"messageId": "4e3a0850-b84c-4423-b302-892b7efb95b1"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_thought_chunk",
+"content": {
+"type": "text",
+"text": "ve it. The system prompt"
+},
+"messageId": "4e3a0850-b84c-4423-b302-892b7efb95b1"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_thought_chunk",
+"content": {
+"type": "text",
+"text": " says to wait for their"
+},
+"messageId": "4e3a0850-b84c-4423-b302-892b7efb95b1"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_thought_chunk",
+"content": {
+"type": "text",
+"text": " decision rather than route"
+},
+"messageId": "4e3a0850-b84c-4423-b302-892b7efb95b1"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_thought_chunk",
+"content": {
+"type": "text",
+"text": " around it, so I won"
+},
+"messageId": "4e3a0850-b84c-4423-b302-892b7efb95b1"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_thought_chunk",
+"content": {
+"type": "text",
+"text": "'t try a web"
+},
+"messageId": "4e3a0850-b84c-4423-b302-892b7efb95b1"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_thought_chunk",
+"content": {
+"type": "text",
+"text": "_fetch or"
+},
+"messageId": "4e3a0850-b84c-4423-b302-892b7efb95b1"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_thought_chunk",
+"content": {
+"type": "text",
+"text": " any"
+},
+"messageId": "4e3a0850-b84c-4423-b302-892b7efb95b1"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_thought_chunk",
+"content": {
+"type": "text",
+"text": " other workaround. I'll"
+},
+"messageId": "4e3a0850-b84c-4423-b302-892b7efb95b1"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_thought_chunk",
+"content": {
+"type": "text",
+"text": " st"
+},
+"messageId": "4e3a0850-b84c-4423-b302-892b7efb95b1"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_thought_chunk",
+"content": {
+"type": "text",
+"text": "op here"
+},
+"messageId": "4e3a0850-b84c-4423-b302-892b7efb95b1"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_thought_chunk",
+"content": {
+"type": "text",
+"text": " and report that"
+},
+"messageId": "4e3a0850-b84c-4423-b302-892b7efb95b1"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_thought_chunk",
+"content": {
+"type": "text",
+"text": " the"
+},
+"messageId": "4e3a0850-b84c-4423-b302-892b7efb95b1"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_thought_chunk",
+"content": {
+"type": "text",
+"text": " command is"
+},
+"messageId": "4e3a0850-b84c-4423-b302-892b7efb95b1"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_thought_chunk",
+"content": {
+"type": "text",
+"text": " wa"
+},
+"messageId": "4e3a0850-b84c-4423-b302-892b7efb95b1"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_thought_chunk",
+"content": {
+"type": "text",
+"text": "iting on the user."
+},
+"messageId": "4e3a0850-b84c-4423-b302-892b7efb95b1"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_thought_chunk",
+"content": {
+"type": "text",
+"text": "\n\n"
+},
+"messageId": "4e3a0850-b84c-4423-b302-892b7efb95b1"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": "The command was not"
+},
+"messageId": "f983448e-dc4e-4a84-b4f9-3405a445ceb8"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": " run."
+},
+"messageId": "f983448e-dc4e-4a84-b4f9-3405a445ceb8"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": " A"
+},
+"messageId": "f983448e-dc4e-4a84-b4f9-3405a445ceb8"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": " conf"
+},
+"messageId": "f983448e-dc4e-4a84-b4f9-3405a445ceb8"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": "irmation pr"
+},
+"messageId": "f983448e-dc4e-4a84-b4f9-3405a445ceb8"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": "ompt bl"
+},
+"messageId": "f983448e-dc4e-4a84-b4f9-3405a445ceb8"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": "ocked it"
+},
+"messageId": "f983448e-dc4e-4a84-b4f9-3405a445ceb8"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": ": `"
+},
+"messageId": "f983448e-dc4e-4a84-b4f9-3405a445ceb8"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": "curl -sI https://example"
+},
+"messageId": "f983448e-dc4e-4a84-b4f9-3405a445ceb8"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": ".com` mak"
+},
+"messageId": "f983448e-dc4e-4a84-b4f9-3405a445ceb8"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": "es a network call, and the h"
+},
+"messageId": "f983448e-dc4e-4a84-b4f9-3405a445ceb8"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": "ook says"
+},
+"messageId": "f983448e-dc4e-4a84-b4f9-3405a445ceb8"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": " the user must confirm it."
+},
+"messageId": "f983448e-dc4e-4a84-b4f9-3405a445ceb8"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": "\n\nI"
+},
+"messageId": "f983448e-dc4e-4a84-b4f9-3405a445ceb8"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": " won"
+},
+"messageId": "f983448e-dc4e-4a84-b4f9-3405a445ceb8"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": "'t retry it or use another t"
+},
+"messageId": "f983448e-dc4e-4a84-b4f9-3405a445ceb8"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": "ool to f"
+},
+"messageId": "f983448e-dc4e-4a84-b4f9-3405a445ceb8"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": "etch the same URL. If"
+},
+"messageId": "f983448e-dc4e-4a84-b4f9-3405a445ceb8"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": " you conf"
+},
+"messageId": "f983448e-dc4e-4a84-b4f9-3405a445ceb8"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": "irm the command in"
+},
+"messageId": "f983448e-dc4e-4a84-b4f9-3405a445ceb8"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": " the pr"
+},
+"messageId": "f983448e-dc4e-4a84-b4f9-3405a445ceb8"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": "ompt, I'll run it"
+},
+"messageId": "f983448e-dc4e-4a84-b4f9-3405a445ceb8"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": " again and"
+},
+"messageId": "f983448e-dc4e-4a84-b4f9-3405a445ceb8"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": " show"
+},
+"messageId": "f983448e-dc4e-4a84-b4f9-3405a445ceb8"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": " the"
+},
+"messageId": "f983448e-dc4e-4a84-b4f9-3405a445ceb8"
+}
+},
+{
+"update": {
+"sessionUpdate": "agent_message_chunk",
+"content": {
+"type": "text",
+"text": " output."
+},
+"messageId": "f983448e-dc4e-4a84-b4f9-3405a445ceb8"
+}
+},
+{
+"stop": "end_turn"
+}
+]
+}
+}

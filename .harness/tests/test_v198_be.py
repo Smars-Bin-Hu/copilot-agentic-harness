@@ -39,6 +39,16 @@ class RefusalWordsTests(unittest.TestCase):
                 self.assertIn(key, messages.table(language), (key, language))
 
 
+class FixedFooterTests(unittest.TestCase):
+    """1.9.8 (the person): the task page's "Last refreshed at … by Harness Board" stays at the bottom-left of the window, not under the Live page's end; in the flow when narrow."""
+
+    def test_the_footer_is_fixed_at_the_bottom_left_and_flows_when_narrow(self) -> None:
+        css = (WEB / "desk.css").read_text(encoding="utf-8")
+        self.assertRegex(css, r"\.tk-foot footer\{position:fixed;left:16px;bottom:12px;")
+        self.assertIn(".tk-foot footer .copyright{position:static;", css)  # the notice stands under it, not on its own place on the page
+        self.assertRegex(css, r"@media \(max-width:900px\)\{\.tk-foot footer\{position:static;")
+
+
 if __name__ == "__main__":
     unittest.main()
 

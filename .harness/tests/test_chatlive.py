@@ -847,7 +847,7 @@ class ServeLiveTests(base.BoardCase):
 class PageFilesTests(unittest.TestCase):
     def test_the_stream_and_the_reply_panel_are_in_the_served_task_page_only(self) -> None:
         code = Path(taskhtml.__file__).read_text(encoding="utf-8")
-        self.assertIn('"shell.js", "bot3d.js", "robot.js", "readyui.js", "enter.js", "help.js", "dock.js", "term.js", "acct.js", "topmenu.js", "stop.js", "framemeter.js", "kbatlas.js", "companytab.js", "servers.js", "machine.js", "tools.js", "programicons.js", "wizard.js", "settings.js", "live.js", "reply.js", "run.js", "rounds.js", "subagents.js", "autorun.js", "desk.js"], say("desk.title", name=desk["name"]), {"desk": desk, "serve": serve, **(start or {})}', code)
+        self.assertIn('"shell.js", "bot3d.js", "robot.js", "readyui.js", "enter.js", "help.js", "dock.js", "term.js", "acct.js", "topmenu.js", "stop.js", "framemeter.js", "kbatlas.js", "companytab.js", "servers.js", "machine.js", "tools.js", "programicons.js", "wizard.js", "settings.js", "live.js", "reply.js", "run.js", "rounds.js", "subagents.js", "autorun.js", "propose.js", "desk.js"], say("desk.title", name=desk["name"]), {"desk": desk, "serve": serve, **(start or {})}', code)
         saved = code.split('page = build("desk.html"')[1].split("\n")[0]
         self.assertNotIn("live.js", saved)  # a saved copy has none: it asks the network for nothing
         self.assertNotIn("store.js", saved)  # 1.9: nor the store, which would open a stream

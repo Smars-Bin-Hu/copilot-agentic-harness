@@ -16,7 +16,7 @@ from typing import Any, Dict, Optional
 from core import messages, tasks
 from core.paths import cli_command
 
-from . import subcalls, task as task_ops
+from . import subcalls
 
 AGENT = "mapper"
 KEY = "readers"
@@ -50,6 +50,8 @@ def admit(root: Path, task: str, tool_input: Dict[str, Any], tool_use_id: str = 
     """A reader is called. None lets the call through (it is counted); otherwise the refusal. Never raises on odd state."""
     from . import autorun
 
+    from . import task as task_ops  # here, not at the top: the hook and the command line load this module, and must not load the task commands (test_cli_imports)
+
     seen = tasks.read(root, task)
     if seen is None or not (autorun.is_on(seen) or autorun.workers_for(seen) >= 2):
         return say("readers.deny.off")
@@ -69,6 +71,8 @@ def admit(root: Path, task: str, tool_input: Dict[str, Any], tool_use_id: str = 
 
 def _end(root: Path, task: str, work: Any) -> Optional[Dict[str, Any]]:
     """Take one reader call out (under the task lock). Returns it, or None. Never raises."""
+    from . import task as task_ops
+
     try:
         if not open_count(tasks.read(root, task)):
             return None

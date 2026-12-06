@@ -7011,7 +7011,7 @@
   "propose.open.same": "`{name}` is proposed already and waits for the person.",
   "propose.open.many": "{limit} proposals wait for the person already. Wait for their answer before you propose more.",
   "propose.next.board": "A card for `{name}` is on the board (this task's page and Super): the person starts it with one click. Do not start it yourself: no task new, no task fork. Do not wait for it either: go on with this task.",
-  "propose.next.person": "The board is not running, so there is no card. Tell the person to start `{name}` in a new chat: they run `{line}` there, and send this as the first message: {text}",
+  "propose.next.person": "The board is not running, so the card waits: the person sees it on this task's page and in Super when the board runs, and presses Start there. Tell them in one line that you proposed `{name}` and why. Do not start it yourself, and do not wait for it: go on with this task.",
   "propose.done": "The proposal `{name}` is {state} already.",
   "propose.gone": "That proposal is not there any more.",
   "propose.dismissed": "The person dismissed the proposed task {names}. Do not propose it again, and do not start it yourself.",

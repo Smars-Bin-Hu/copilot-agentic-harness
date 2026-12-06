@@ -13,7 +13,7 @@ To see which version you have: `harness --version`.
 
 ### Added
 
-- **The agent proposes a new task** (1.9.10): when work found inside a task is a task of its own (a second bug, the test task after development), the agent runs `harness task propose` and you get a "New task?" card on the task's Live tab and in the Super view. **Start** opens it as New task does, with those words as your first message (with `--from`, the task's conclusions are copied into `REF/from-<task>/`); **Dismiss** tells the agent once. Without a running board the command prints what to run.
+- **The agent proposes a new task** (1.9.10): when work found inside a task is a task of its own (a second bug, the test task after development), the agent runs `harness task propose` and you get a "New task?" card on the task's Live tab and in the Super view. **Start** opens it as New task does, with those words as your first message (with `--from`, the task's conclusions are copied into `REF/from-<task>/`); **Dismiss** tells the agent once. Without a running board the card waits until the board runs.
 - **Who does this piece of work** (1.9.10): the skill `harness-who-does-it` tells the agent when to do work itself, send readers or workers, or propose a new task. The agent loads it by itself.
 
 ### Changed

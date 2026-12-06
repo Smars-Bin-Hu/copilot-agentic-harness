@@ -151,7 +151,7 @@ Sometimes a piece of work found inside a task is not part of it: a second bug fo
 - **The agent proposes it**: `harness task propose <name> --kind <kind> --text "<first message>" [--why "<why a new task>"] [--from]`. The skill `harness-who-does-it` says when.
 - **You get a card**, on the task's Live tab and in the super agent's list: "New task?", the name, the kind, "takes this task's conclusions" when `--from` was given, the first message, and why. **Start** opens it as **New task** does, with those words as your first message (your face in Live); with `--from` the task's conclusions are copied into the new task's `REF/from-<task>/`, as `task fork` does. **Dismiss** removes the card, and the agent is told once at its next message not to propose it again.
 - **Even when you asked for it in chat**, the agent proposes and you press Start: the board cannot tell who asked, a click can.
-- At most 5 open proposals per task. Without a running board the command prints the command and the first message for you to run.
+- At most 5 open proposals per task. Without a running board the card waits for it: you see it when the board runs.
 
 ### Credits limit: one limit for the whole task
 

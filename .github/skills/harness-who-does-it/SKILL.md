@@ -73,7 +73,7 @@ Follow the step rules in `AGENTS.md` and [agents.instructions.md](../../instruct
    The session id is at the top of the prompt rules. Use `--from <this task>` when the new task should start from this task's conclusions (they are copied into the new task's `REF/from-<this task>/`, as `harness-task-fork` does); leave it out when the new task is independent.
 4. The person gets a card on the board with Start and Dismiss. **Never start the task yourself.** When the person asked in chat for a new task, still propose it, and tell them to press Start on the card.
 5. Tell the person in one or two sentences what you proposed and why. If they dismiss it, you will see that on your next turn: do not propose the same task again.
-6. If the board is not running, the command prints the first message and the command; give them to the person to run.
+6. If the board is not running, the card waits: the person sees it when the board runs. Tell them in one line what you proposed; do not wait for it.
 
 ## Gotchas
 

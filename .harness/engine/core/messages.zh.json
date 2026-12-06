@@ -7011,7 +7011,7 @@
   "propose.open.same": "`{name}` 已经提议过了，在等人处理。",
   "propose.open.many": "已经有 {limit} 个提议在等人处理。等人回答了再提更多。",
   "propose.next.board": "`{name}` 的卡片已经在看板上（本任务的页面和 Super）：人点一下 Start 就开始。不要自己开始：不要 task new，也不要 task fork。也不用等它：接着做本任务。",
-  "propose.next.person": "看板没在运行，所以没有卡片。请人在新的聊天里开始 `{name}`：在那里运行 `{line}`，并把这句话作为第一条消息发过去：{text}",
+  "propose.next.person": "看板没在运行，卡片会等着：用户打开看板后，会在这个任务的页面和 Super 里看到它，在那里点 Start。用一句话告诉用户你提议了 `{name}`，以及为什么。不要自己开始，也不要等它：继续做这个任务。",
   "propose.done": "提议 `{name}` 已经是 {state}。",
   "propose.gone": "这个提议已经不在了。",
   "propose.dismissed": "人没有要提议的任务 {names}。不要再提，也不要自己开始。",

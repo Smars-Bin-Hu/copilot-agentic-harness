@@ -41,7 +41,7 @@ class CommandTests(SessionCase):
     def data(self) -> dict:
         return json.loads((self.root / TASK / ".task" / "task.json").read_text(encoding="utf-8"))
 
-    def test_the_proposal_is_kept_in_the_task_and_a_person_without_a_board_gets_the_command(self) -> None:
+    def test_the_proposal_is_kept_in_the_task_and_without_a_board_its_card_waits(self) -> None:
         found = self.run_cli(*ARGS)
         self.assertEqual((found["proposed"], found["kind"], found["from"], found["board"]), ("fix-dup-orders", "dev", "", False))
         saved = self.data()["proposals"]
@@ -50,14 +50,12 @@ class CommandTests(SessionCase):
         self.assertEqual((one["name"], one["kind"], one["state"], one["from"]), ("fix-dup-orders", "dev", "open", ""))
         self.assertEqual(one["why"], "its own fix, tests and approval; not part of this RCA")
         self.assertTrue(one["id"] and one["at"])
-        self.assertIn("task new fix-dup-orders --kind dev", found["command"])  # what a person runs, and the first message to send
-        self.assertEqual(found["first_message"], one["text"])
-        self.assertEqual(found["next"], messages.text("propose.next.person", name="fix-dup-orders", line=found["command"], text=one["text"]))
+        self.assertNotIn("command", found)  # no command for the person: the card is on the board when it runs
+        self.assertEqual(found["next"], messages.text("propose.next.person", name="fix-dup-orders"))
 
-    def test_with_from_the_command_to_run_is_task_fork(self) -> None:
+    def test_with_from_the_proposal_names_this_task(self) -> None:
         found = self.run_cli(*ARGS, "--from", NAME)
         self.assertEqual(found["from"], NAME)
-        self.assertIn(f"task fork fix-dup-orders --from {NAME} --kind dev", found["command"])
         self.assertEqual(self.data()["proposals"][0]["from"], NAME)
         found = self.run_cli(*[a if a != "fix-dup-orders" else "second" for a in ARGS], "--from")  # a bare --from means this task
         self.assertEqual(found["from"], NAME)

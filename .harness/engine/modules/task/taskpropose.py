@@ -103,19 +103,9 @@ def propose(root: Path, raw_name: str, kind: str, text: str, why: str, source: s
         result["next"] = say("propose.next.board", name=made["name"])
     else:
         result["board"] = False
-        result["command"] = person_command(made["name"], made["kind"], entry["from"])
-        result["first_message"] = made["text"]
-        result["next"] = say("propose.next.person", name=made["name"], line=result["command"], text=one_line(made["text"], 300))
+        result["next"] = say("propose.next.person", name=made["name"])  # the proposal is kept: its card is there when the board runs (no command for the person)
     return result
 
-
-def person_command(name: str, kind: str, source: str) -> str:
-    """What a person types to start the proposed task from a terminal (in the new chat): `task new`, or `task fork` with the task whose conclusions it takes."""
-    start = f"{cli_command()} task fork {name} --from {source}" if source else f"{cli_command()} task new {name}"
-    return f"{start} --kind {kind} --session-id <session id of the new chat>"
-
-
-# --- what the board and the hook read ------------------------------------------------------------------------------------------------------------------
 
 def entries(data: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
     found = data.get("proposals") if isinstance(data, dict) else None
@@ -149,7 +139,7 @@ def mark(root: Path, task: str, ident: str, state: str, **facts: Any) -> None:
         for item in data.get("proposals") or []:
             if isinstance(item, dict) and item.get("id") == ident:
                 item.update(state=state, decided_at=utc_now(), **facts)
-                task_ops.note(data, "propose-" + state, str(item.get("name") or ""))
+                task_ops.note(data, "propose-started" if state == STARTED else "propose-dismissed", str(item.get("name") or ""))  # written out, so the record words test finds each kind
                 return
     raise CommandError(say("propose.gone"))
 

@@ -297,5 +297,34 @@ class NotOnThisWayTests(TaskCase):
         restore.assert_not_called()
 
 
+class TurnCostTests(unittest.TestCase):
+    """1.10, step 6: a turn's estimate on the API key reaches the receipt and the round's title, from the board's memory and from the stream file."""
+
+    COST = {"usd": 0.003655, "calls": 2, "unpriced": 0}
+
+    def test_from_memory_and_from_the_file(self) -> None:
+        from modules.task import chatstream
+
+        usage = {"inputTokens": 26255, "outputTokens": 9, "_meta": {"harness.cost": dict(self.COST), "vscode.modelCall": {"sdkSessionId": "s"}}}
+        self.assertEqual(vslink.turn_cost(usage), self.COST)
+        kept = chatstream._end_record("c", "t", "complete", 10, usage)["usage"]
+        self.assertEqual(kept["cost"], self.COST)
+        self.assertEqual(vslink.turn_cost(kept), self.COST)
+
+    def test_none_on_the_host_way(self) -> None:
+        from modules.task import chatstream
+
+        usage = {"inputTokens": 100, "outputTokens": 9, "_meta": {"vscode.modelCall": {"sdkSessionId": "s"}}}
+        self.assertIsNone(vslink.turn_cost(usage))
+        self.assertNotIn("cost", chatstream._end_record("c", "t", "complete", 10, usage)["usage"])
+        self.assertIsNone(vslink.turn_cost({"_meta": {"harness.cost": {"usd": None, "calls": 0, "unpriced": 0}}}))
+
+    def test_the_round_takes_the_turn_it_shows(self) -> None:
+        done = {"id": "t1", "usage": {"_meta": {"harness.cost": dict(self.COST)}}}
+        self.assertEqual(vslink.with_cost({"calls": 3, "credits": None}, {"turns": [done], "activeTurn": None})["cost"], self.COST)
+        running = {"id": "t2", "usage": {"_meta": {}}}
+        self.assertNotIn("cost", vslink.with_cost({"calls": 0, "credits": None}, {"turns": [done], "activeTurn": running}))
+
+
 if __name__ == "__main__":
     unittest.main()

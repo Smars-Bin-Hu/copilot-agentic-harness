@@ -167,6 +167,9 @@ def _part_record(chat: str, turn: str, i: int, part: Dict[str, Any], opened: boo
 
 def _end_record(chat: str, turn: str, state: str, duration: Any, usage: Any) -> Dict[str, Any]:
     kept = {key: usage[key] for key in USAGE_KEYS if isinstance(usage, dict) and isinstance(usage.get(key), (int, float)) and not isinstance(usage.get(key), bool)}
+    cost = usage.get("_meta", {}).get("harness.cost") if isinstance(usage, dict) and isinstance(usage.get("_meta"), dict) else None
+    if isinstance(cost, dict):  # 1.10, the CLI way: the turn's estimate on the API key (`byokcost`), so a receipt read from the file has it too
+        kept["cost"] = {key: cost.get(key) for key in ("usd", "calls", "unpriced")}
     return {"k": "end", "chat": chat, "turn": turn, "state": state, "duration": duration if isinstance(duration, (int, float)) and not isinstance(duration, bool) else None, "usage": kept}
 
 

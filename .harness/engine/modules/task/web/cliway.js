@@ -94,5 +94,29 @@ const CLIWAY = (function () {
     return h("div", {class: "wz-signed acct cw-card"}, sign, h("div", {class: "acct-who"}, title, h("div", {class: "t2 wz-st"}, ...parts)), h("div", {class: "wz-sacts"}, again), ...(more || []).filter(Boolean));
   }
 
-  return {icon, source, switchRow, fallback, card, hover};
+  // The estimate on the API key (`byokcost`): "≈ $0.08". A small sum keeps one significant digit ("≈ $0.004"); none known: "≈ $?".
+  function usd(value) {
+    if (typeof value !== "number" || !isFinite(value)) return "\u2248 $?";
+    if (value === 0) return "$0";
+    if (value < 0.001) return "< $0.001";
+    return "\u2248 $" + (value >= 0.1 ? value.toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2}) : String(Number(value.toPrecision(1))));
+  }
+  // Its hover: what it is, how it is made, where the real number is; and the calls whose model has no price.
+  function costTip(cost) {
+    const lines = [t("wizard.cw.cost.turn", {n: cost.calls || 0}), t("wizard.cw.cost.how"), t("wizard.cw.cost.real")];
+    if (cost.unpriced) lines.push(t("wizard.cw.cost.unpriced", {n: cost.unpriced}));
+    return lines.join("\n");
+  }
+
+  // The API key's block of the month in Settings, beside Premium credits: a coin and "≈ $4.12"; the chats, how it is made and where the real number is in its hover.
+  function month(info) {
+    if (!info || typeof info !== "object") return null;
+    const value = (info.calls || 0) ? usd(info.usd) : "$0";
+    const rows = [[t("wizard.cw.month.chats"), t("wizard.cw.month.chats.n", {n: info.chats || 0})], [t("wizard.cw.month.how"), t("wizard.cw.month.how.v", {date: info.checked || "-"})],
+      [t("wizard.cw.month.real"), t("wizard.cw.month.real.v")], info.unpriced ? [t("wizard.cw.month.unpriced"), t("wizard.cw.month.unpriced.n", {n: info.unpriced})] : null];
+    const num = h("div", {class: "acct-n"}, hover(h("span", {class: "cw-n"}, icon("coin"), h("b", null, value)), rows, t("wizard.cw.month.title")));
+    return h("div", {class: "acct-q cw-month"}, h("div", {class: "acct-cap"}, h("b", null, t("wizard.cw.month.title")), h("span", null, t("acct.month"))), num);
+  }
+
+  return {icon, source, switchRow, fallback, card, hover, usd, costTip, month};
 })();

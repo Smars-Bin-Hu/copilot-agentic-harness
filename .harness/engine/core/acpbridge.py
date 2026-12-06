@@ -33,7 +33,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, Optional, Set, Tuple
 
-from . import acp, ahp
+from . import acp, ahp, byokcost
 
 SESSION_PREFIX = "ahp-session:/"
 CHAT_PREFIX = "ahp-chat:/"
@@ -229,6 +229,7 @@ class Session:
         self.agents: Dict[str, str] = {}  # agentId -> task tool call id
         self.unguarded = False
         self.replay: Optional[Dict[str, Any]] = None
+        self.spent: Optional[Tuple[str, byokcost.Tally]] = None  # (turn id, the turn's calls on the API key): its estimate goes on each usage of the turn
 
     def summary(self) -> Dict[str, Any]:
         uri = ahp.folder_uri(self.cwd)
@@ -1162,6 +1163,9 @@ class Bridge:
     def _usage(self, base: Dict[str, Any], one: Session) -> Dict[str, Any]:
         usage = dict(base)
         meta: Dict[str, Any] = {"vscode.modelCall": {"sdkSessionId": one.sid}}
+        active = one.state.get("activeTurn") if isinstance(one.state.get("activeTurn"), dict) else {}
+        if one.spent is not None and one.spent[0] == str(active.get("id") or "") and one.spent[1].calls:
+            meta["harness.cost"] = one.spent[1].out()  # 1.10: what the turn cost so far on the API key, estimated (`byokcost`); the last usage of a turn holds the whole turn
         if one.used is not None:
             meta["contextAttribution"] = {"totalTokens": one.used, "compactions": one.compactions, **({"maxTokens": one.size} if one.size else {})}
         usage["_meta"] = meta
@@ -1193,6 +1197,10 @@ class Bridge:
                 continue
             if not isinstance(usage, dict):
                 continue
+            turn = str(active.get("id") or "")
+            if one.spent is None or one.spent[0] != turn:
+                one.spent = (turn, byokcost.Tally())
+            one.spent[1].add(usage, self._prices())
             model = str(usage.get("model") or "")
             if one.model and is_byok(one.model) and one.model.endswith("/" + model):
                 model = one.model
@@ -1201,6 +1209,15 @@ class Bridge:
             made = self._usage({key: value for key, value in base.items() if value is not None}, one)
             made["_meta"]["harness.cli"] = {"cost": usage.get("cost"), "credits": usage.get("aiCreditsStatus"), "initiator": usage.get("initiator"), "byok": is_byok(model)}
             self._emit(one, {"type": "chat/usage", "turnId": str(active.get("id") or ""), "usage": made})
+
+    def _prices(self) -> Dict[str, Any]:
+        """The price table (`byokcost.table`), looked at again once a minute."""
+        now = time.monotonic()
+        kept = getattr(self, "_price_table", None)
+        if kept is None or now - kept[0] > 60:
+            kept = (now, byokcost.table(self.root))
+            self._price_table = kept
+        return kept[1]
 
     def skip_events(self, one: Session) -> None:
         """A chat found or loaded: what its `events.jsonl` holds now is history, not this turn's."""

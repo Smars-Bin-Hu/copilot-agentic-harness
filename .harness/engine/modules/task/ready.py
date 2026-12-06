@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from core import acp, config, ghauth, launchenv, messages, meter, pace, readyitems, shortcmd, targets, tasks, treewatch
+from core import acp, acpbridge, byokcost, config, ghauth, launchenv, messages, meter, pace, readyitems, shortcmd, targets, tasks, treewatch
 from core import connections as conn_core
 from core import reach, setup as setup_core, systems as outside
 
@@ -482,7 +482,8 @@ class Ready:
         found = cliway.copilot(self.root)
         host = self.link.host_state()
         about: Dict[str, Any] = {"way": "cli", "cli_version": host.get("version") or found.get("version", ""), "cli_path": found.get("path", ""), "providers": found.get("providers") or {},
-                                 "host_seconds": host.get("seconds"), "host_starts": host.get("starts")}
+                                 "host_seconds": host.get("seconds"), "host_starts": host.get("starts"),
+                                 "month": byokcost.month(self.root, acpbridge.home_of(self.root))}  # the API key's estimate of the month (each events file read again only when it changed)
         state = host.get("state")
         if state == "failed":
             return {"state": "fail", "why": "cli-failed", "detail": short(host.get("why", "")), **about}

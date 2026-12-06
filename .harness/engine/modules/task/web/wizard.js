@@ -142,7 +142,9 @@ const WIZARD = (function () {
       const info = {chosen: way === "host" ? "host" : "cli", way: way === "host" || way === "old" || way === "wait" ? "host" : "cli", why: way === "old" ? "too-old" : "", found: true,
         version: way === "old" ? "1.0.98" : "1.0.121", path: "/opt/homebrew/bin/copilot", min: "1.0.121", waiting: way === "wait" ? [q("long", "") === "1" ? "fix-orders-load-with-a-very-long-name-that-does-not-fit" : "fix-orders-load"] : []};
       if (info.way === "host") return Object.assign(line, {cliway: info});
-      const cli = {id: "copilot", way: "cli", cli_version: "1.0.121", cli_path: "/opt/homebrew/bin/copilot", providers: keys, host_seconds: 1.4, host_starts: 1, cliway: info};
+      const month = q("usd", "") === "none" ? {usd: null, calls: 0, unpriced: 0, chats: 0, since: "2026-12-01", checked: "2026-12-06"}  // ?usd=none: no call yet; ?usd=big: a large month with calls on a model with no price
+        : q("usd", "") === "big" ? {usd: 1234.5678, calls: 9876, unpriced: 3, chats: 412, since: "2026-12-01", checked: "2026-12-06"} : {usd: 4.1234, calls: 812, unpriced: 0, chats: 38, since: "2026-12-01", checked: "2026-12-06"};
+      const cli = {id: "copilot", way: "cli", cli_version: "1.0.121", cli_path: "/opt/homebrew/bin/copilot", providers: keys, host_seconds: 1.4, host_starts: 1, cliway: info, month};
       if (way === "starting") return Object.assign(cli, {state: "wait", why: "cli-starting"});
       if (way === "failed") return Object.assign(cli, {state: "fail", why: "cli-failed", detail: "Closed: Copilot CLI ended"});
       const n = way === "nokey" ? {byok: 0, copilot: 17} : {byok: 3, copilot: 17};
@@ -540,7 +542,7 @@ const WIZARD = (function () {
       let again = null;
       if (line.state === "fail") again = btn(t("wizard.c.st.restart"), "sm primary", () => restartHost(again));
       const found = acct && acct.state === "ok" && acct.account ? acct : null;
-      put(body, CLIWAY.card(line, toggle, again, [opts.bare && !ONLY ? creditsBlock(found) : null, openModels && table ? modelTable(table) : null]));
+      put(body, CLIWAY.card(line, toggle, again, [opts.bare && !ONLY ? CLIWAY.month(line.month) : null, opts.bare && !ONLY ? creditsBlock(found) : null, openModels && table ? modelTable(table) : null]));
       if (signed && sawOut && !ONLY && !opts.bare && !advance) hopHead();
       if (signed && line.state === "ok" && sawOut && !ONLY && !opts.bare && q("hold", "") !== "1" && !advance) advance = setTimeout(() => { if (!stopped) opts.next(); }, HOLD);
       opts.changed();

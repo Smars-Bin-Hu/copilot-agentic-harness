@@ -173,6 +173,24 @@ def turn_at(turns: List[Dict[str, Any]], at: Any) -> Optional[int]:
     return min(near)[1] if near else None
 
 
+def turn_cost(usage: Any) -> Optional[Dict[str, Any]]:
+    """(1.10, the CLI way) The estimate on the API key a turn's usage carries: from the bridge (`_meta["harness.cost"]`) or from the stream file (`cost`). None when it has none."""
+    if not isinstance(usage, dict):
+        return None
+    meta = usage.get("_meta") if isinstance(usage.get("_meta"), dict) else {}
+    found = meta.get("harness.cost") if isinstance(meta.get("harness.cost"), dict) else usage.get("cost")
+    if not isinstance(found, dict) or not found.get("calls"):
+        return None
+    return {key: found.get(key) for key in ("usd", "calls", "unpriced")}
+
+
+def with_cost(facts: Any, state: Dict[str, Any]) -> Any:
+    """The round's live facts with the estimate on the API key (`cost`) of the same turn (`chatlive.last_turn`: the running one, else the last), when it has one."""
+    turn, _running = chatlive.last_turn(state)
+    cost = turn_cost(turn.get("usage")) if isinstance(turn, dict) else None
+    return {**facts, "cost": cost} if cost and isinstance(facts, dict) else facts
+
+
 def chat_state(summary: Dict[str, Any], cached: Dict[str, Any]) -> str:
     """The state of a bound chat: the session's status bits, except that a chat whose last turn ended in an error and runs none is `error` (1.8.5).
     The list of sessions can still say idle or busy then (seen on a work computer: the task stayed "working" after an error), while the chat itself has the error."""
@@ -512,7 +530,7 @@ class VsLink:
             chatlive.attach_subs(found["items"], [(sub, self.chats.get(sub["chat"])) for sub in subs], self.root, cached["state"])
             # `queued`: the messages that go after the running turn; `retry`: the last turn ended in an error that Try again can run again (1.6.99)
             return {"rev": rev, "n": number, "bound": True, "state": state, "now": int(time.time() * 1000), **found, **({"resting": True} if resting else {}), "queued": ahp.queued(cached["state"]), "steering": self._steering(cached["state"], state), "retry": bool(ahp.resumable_turn(cached["state"])),
-                    "round": chatlive.round_facts(cached["state"]),  # B9: the live numbers of the title of the round
+                    "round": with_cost(chatlive.round_facts(cached["state"]), cached["state"]),  # B9: the live numbers of the title of the round (1.10: and its estimate on the API key)
                     "activity": cached["state"].get("activity") or "", "background": list(cached["state"].get("backgroundWork") or []),  # B15, B16
                     **({"way": "cli"} if self.own_way == "cli" else {})}  # 1.10: the page greys Withdraw and says how a steer goes on the CLI way
 
@@ -646,6 +664,9 @@ class VsLink:
             out.update(turn=turn, at=str(started or ""), ms=length if isinstance(length, (int, float)) and not isinstance(length, bool) and length >= 0 else None,
                        ctx={"from": prior, "to": after} if after is not None else None,
                        credits=round(max(0.0, spent_now - spent_then), 2) if spent_now is not None and spent_then is not None else None)
+            cost = turn_cost(usage)
+            if cost:
+                out["cost"] = cost  # 1.10, the CLI way: `{usd, calls, unpriced}`, the turn's estimate on the API key
             with self.lock:
                 again = self.chats.get(chat)
                 if again is not None:

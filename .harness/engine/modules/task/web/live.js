@@ -1324,6 +1324,7 @@ const LIVE = (function () {
       else if (took !== null) parts.push(h("span", {class: "rb-st", title: t("desk.live.receipt.time", {time: clock(took / 1000)})}, lineSvg(RB_ICONS.time), h("b", null, clock(took / 1000))));
       if (facts) {
         parts.push(h("span", {class: "rb-st", title: typeof facts.credits === "number" ? t("desk.live.receipt.credits", {n: rcCredits(facts.credits)}) : t("desk.live.receipt.credits.none")}, lineSvg(RB_ICONS.credits), h("b", null, typeof facts.credits === "number" ? rcCredits(facts.credits) : "-")));
+        if (facts.cost) parts.push(h("span", {class: "rb-st", title: CLIWAY.costTip(facts.cost)}, lineSvg(RC_ICONS.usd), h("b", null, CLIWAY.usd(facts.cost.usd))));
         parts.push(h("span", {class: "rb-st", title: t("desk.live.receipt.calls", {n: facts.calls || 0})}, lineSvg(RB_ICONS.tools), h("b", null, String(facts.calls || 0))));
       }
       if (st.filter && st.filter !== "all") parts.push(h("span", {class: "rb-filter"}, t(FILTER_WORD[st.filter] || FILTER_WORD.all)));  // B19: the page shows only some steps: said where the person looks
@@ -1363,6 +1364,7 @@ const LIVE = (function () {
     ctx: [["path", {d: "M2.5 11a5.5 5.5 0 1 1 11 0"}], ["path", {d: "M8 11l2.6-3.4"}]],  // a gauge
     files: [["path", {d: "M10 2H5.3A1.3 1.3 0 0 0 4 3.3v7.4A1.3 1.3 0 0 0 5.3 12h6.4a1.3 1.3 0 0 0 1.3-1.3V5z"}], ["path", {d: "M10 2v3h3M2 5v8.7A1.3 1.3 0 0 0 3.3 15H10"}]],  // two sheets
     gate: [["path", {d: "M8 1.8l5.3 2v4.1c0 3-2.3 5.4-5.3 6.3-3-.9-5.3-3.3-5.3-6.3V3.8z"}], ["path", {d: "M6.6 6v4M9.4 6v4"}]],  // a shield, paused
+    usd: [["circle", {cx: 8, cy: 8, r: 5.6}], ["path", {d: "M9.7 6.2c-.3-.6-1-.9-1.7-.9-1 0-1.7.5-1.7 1.2 0 1.6 3.4.8 3.4 2.5 0 .7-.7 1.2-1.7 1.2-.8 0-1.5-.3-1.8-.9M8 4.4v1M8 10.2v1"}]],  // a coin (1.10: the estimate on the API key)
   };
   const rcLi = h("li", {class: "rcpt", hidden: "", "aria-label": t("desk.live.receipt.title")});
   const rc = {turn: "", data: null, busy: false, failedAt: 0, tries: 0, sig: ""};  // tries: questions that found nothing (3 at most, 5 s apart)
@@ -1421,6 +1423,7 @@ const LIVE = (function () {
       h("span", {class: "rc-n"}, t("desk.live.receipt.title")),
       rcStat("time", seconds === null ? "-" : clock(seconds), seconds === null ? t("desk.live.receipt.time.none") : t("desk.live.receipt.time", {time: clock(seconds)})),
       rcStat("credits", typeof data.credits === "number" ? rcCredits(data.credits) : "-", typeof data.credits === "number" ? t("desk.live.receipt.credits", {n: rcCredits(data.credits)}) : t("desk.live.receipt.credits.none")),
+      data.cost ? rcStat("usd", CLIWAY.usd(data.cost.usd), CLIWAY.costTip(data.cost)) : null,  // 1.10, the CLI way: only a turn with calls on the API key has one
       rcStat("tools", String(data.calls || 0), t("desk.live.receipt.calls", {n: data.calls || 0})),
       rcStat("ctx", ctx ? rcPercent(ctx.from) + " → " + rcPercent(ctx.to) : "-", ctx ? t("desk.live.receipt.ctx", {from: rcPercent(ctx.from), to: rcPercent(ctx.to)}) : t("desk.live.receipt.ctx.none")),
       h("span", {class: "rc-sp"}),

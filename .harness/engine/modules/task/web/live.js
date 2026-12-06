@@ -1512,6 +1512,7 @@ const LIVE = (function () {
       title = LINK_DOWN.includes(data.why) ? t("desk.live.down") : t("desk.live.none");
       why = t("board.vs.why." + (data.why || "no-chat"));
     } else if (data.loading) title = t("desk.live.reading");
+    else if (data.resting && !items.length) { title = t("desk.live.resting"); why = t("desk.live.resting.why"); }  // 1.9.8: a chat let go after a while with no use, and no copy kept since the board started
     else if (!items.length) { title = t("desk.live.quiet"); why = t("desk.live.quiet.why"); }
     calm.hidden = !title;
     if (!title) { calm.replaceChildren(); calm.dataset.sig = ""; return; }

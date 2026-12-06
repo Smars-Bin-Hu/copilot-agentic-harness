@@ -132,6 +132,25 @@ class ReclaimTests(NoSpare):
             time.sleep(0.1)
         self.assertNotIn(self.chat, self.link.chats)
 
+    def test_the_live_tab_of_a_let_go_chat_shows_its_kept_copy_or_says_it_rests_never_reading_for_ever(self) -> None:
+        """1.9.8 (the person): a task page of a chat the board let go showed "Reading the chat..." for good (lab 2026-12-06, after a board restart)."""
+        self.link.start()
+        self.assertTrue(until(lambda: self.chat in self.link.chats))
+        shown = self.link.live(TASK)
+        self.idle_since(OLD)
+        self.assertTrue(until(lambda: self.chat not in self.link.chats))
+        kept = self.link.live(TASK)
+        self.assertTrue(kept["resting"])
+        self.assertNotIn("loading", kept)
+        self.assertEqual([item["id"] for item in kept["items"]], [item["id"] for item in shown["items"]])  # the copy kept at the let-go
+        with self.link.lock:
+            self.link.rested.clear()  # a board that started since: no copy
+        bare = self.link.live(TASK)
+        self.assertTrue(bare["resting"])
+        self.assertNotIn("loading", bare)
+        self.assertEqual(bare["items"], [])
+        self.assertNotIn(self.chat, self.link.chats)  # asking does not take it back (P2)
+
     def test_a_chat_that_waits_for_the_person_is_let_go_like_any_other_but_its_session_stays_for_the_question(self) -> None:
         self.link.start()
         self.assertTrue(until(lambda: self.chat in self.link.chats and self.resource in self.link.sess))

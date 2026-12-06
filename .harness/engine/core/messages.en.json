@@ -4342,6 +4342,8 @@
   "desk.live.think.none": "no content",
   "desk.live.think.none.tip": "Copilot sent no words for this step, only that it thought",
   "desk.live.reading": "Reading the chat...",
+  "desk.live.resting": "The chat is resting",
+  "desk.live.resting.why": "Not used for a while, so the board let it go to save resources. What it did is under Earlier rounds; it is picked up again when you send a message.",
   "desk.live.none": "No chat is linked to this task",
   "desk.live.quiet": "This chat has said nothing yet",
   "desk.live.quiet.why": "Items appear here as soon as the agent works.",

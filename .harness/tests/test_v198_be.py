@@ -49,6 +49,16 @@ class FixedFooterTests(unittest.TestCase):
         self.assertRegex(css, r"@media \(max-width:900px\)\{\.tk-foot footer\{position:static;")
 
 
+class RestingLiveTests(unittest.TestCase):
+    def test_the_page_says_a_resting_chat_rests_in_both_languages(self) -> None:
+        live = (WEB / "live.js").read_text(encoding="utf-8")
+        self.assertIn('else if (data.resting && !items.length) { title = t("desk.live.resting"); why = t("desk.live.resting.why"); }', live)
+        for code in ("en", "zh"):
+            words = messages.load(code) if hasattr(messages, "load") else None
+            text = (TASK_DIR.parents[1] / "core" / f"messages.{code}.json").read_text(encoding="utf-8")
+            self.assertIn('"desk.live.resting.why"', text)
+
+
 if __name__ == "__main__":
     unittest.main()
 

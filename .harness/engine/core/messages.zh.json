@@ -4342,6 +4342,8 @@
   "desk.live.think.none": "无内容",
   "desk.live.think.none.tip": "Copilot 这一步没有发来文字，只告诉了它在思考",
   "desk.live.reading": "正在读取 chat……",
+  "desk.live.resting": "会话在休息",
+  "desk.live.resting.why": "一段时间没用，看板为节省资源先放下了它。之前做了什么在“之前的对话”里；你发消息时会重新接上。",
   "desk.live.none": "这个任务没有关联的 chat",
   "desk.live.quiet": "这个 chat 还没有内容",
   "desk.live.quiet.why": "agent 一开始工作，内容就会出现在这里。",

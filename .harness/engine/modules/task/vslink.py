@@ -469,21 +469,26 @@ class VsLink:
                 rev = "x:" + why
                 return {"rev": rev, "same": True} if rev == last else {"rev": rev, "bound": False, "why": why}
             cached = self.chats.get(binding["chat"])
+            resting = False
+            if cached is None:  # 1.9.8 (the person): a chat let go (chat-reclaim) is not read again for a page: its Live shows the copy kept at the let-go, or says it rests; never "being read" for ever
+                cached = self.rested.get(binding["chat"])
+                idle = self.idle_after()
+                resting = cached is not None or not self._in_use(task, binding, time.monotonic(), time.time(), idle)
             state = chat_state(self.sessions.get(binding["session"]) or {}, cached or {})
             subs = self._subs_of(binding)
             steps = ",".join(f"{sub['call']}.{(self.chats.get(sub['chat']) or {}).get('rev', -1)}.{sub.get('status')}" for sub in subs)  # a subagent's step changes the answer too
-            rev = f"{binding['chat']}:{cached.get('rev', 0) if cached else -1}:{state}:{steps}"
+            rev = f"{binding['chat']}:{cached.get('rev', 0) if cached else -1}:{state}:{steps}" + (":rest" if resting else "")
             if rev == last:
                 return {"rev": rev, "same": True}
-            if cached is None:  # bound, the chat is being read
-                return {"rev": rev, "bound": True, "state": state, "now": int(time.time() * 1000), "items": [], "more": False, "started": "", "before": None, "turn": "", "loading": True}
+            if cached is None:  # bound: the chat is being read, or it rests and no copy of it is kept (the board started since it was let go)
+                return {"rev": rev, "bound": True, "state": state, "now": int(time.time() * 1000), "items": [], "more": False, "started": "", "before": None, "turn": "", **({"resting": True} if resting else {"loading": True})}
             number = cached.get("rev", 0)
             if not last.startswith(binding["chat"] + ":"):
                 have = -1  # the page last saw another chat (the task was bound again) or nothing: no item of this chat is on it
             found = chatlive.build(cached["state"], cached.get("marks") or {}, self.root, cached.setdefault("memo", {}), have, number, {sub["call"] for sub in subs})  # a call with a subagent is whole: `sub` goes on it
             chatlive.attach_subs(found["items"], [(sub, self.chats.get(sub["chat"])) for sub in subs], self.root, cached["state"])
             # `queued`: the messages that go after the running turn; `retry`: the last turn ended in an error that Try again can run again (1.6.99)
-            return {"rev": rev, "n": number, "bound": True, "state": state, "now": int(time.time() * 1000), **found, "queued": ahp.queued(cached["state"]), "steering": self._steering(cached["state"], state), "retry": bool(ahp.resumable_turn(cached["state"])),
+            return {"rev": rev, "n": number, "bound": True, "state": state, "now": int(time.time() * 1000), **found, **({"resting": True} if resting else {}), "queued": ahp.queued(cached["state"]), "steering": self._steering(cached["state"], state), "retry": bool(ahp.resumable_turn(cached["state"])),
                     "round": chatlive.round_facts(cached["state"]),  # B9: the live numbers of the title of the round
                     "activity": cached["state"].get("activity") or "", "background": list(cached["state"].get("backgroundWork") or [])}  # B15, B16
 

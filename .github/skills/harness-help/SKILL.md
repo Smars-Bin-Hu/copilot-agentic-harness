@@ -27,7 +27,7 @@ Stop reading as soon as you can answer.
 - Short and plain, in the user's language: what to do, where to press, what they will see. A step list when there are steps.
 - The board first: the user asks from the board, so tell them where to press there. Give a terminal command only when the board has no way to do it, or when the user asks for the terminal, and then as a whole (`harness task board`, not `task board`). When the board has a way, give no command at all, not even as an "or in the terminal" line.
 - Use the words the board shows: the label of the button or the page as `messages.en.json` writes it (for example "Approve promote"), never an internal name, an action id or a state code (`approve-promote`, `budget`, `person`). When a reason has a code, say what it means in words.
-- Say where it is written (`docs/02-features.md`, section name) so the user can read more.
+- Say where to read more: one doc and its section (`docs/02-features.md`, section name). Only a doc: never a source file, a message key (`subagents.limit.reached`) or a list of sources, even when the answer came from the source.
 - Not found, or the docs and the code disagree: say so; give what you found and do not guess.
 - A question about the design or the internals of the harness (why it is built this way): answer from `docs/05-design.md` in a few lines; the deep answers are not this skill's.
 

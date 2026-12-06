@@ -360,7 +360,8 @@ class SendTests(SendCase):
         self.assertEqual(self.post("/api/send", {"kind": "go", "step": "preview"})[1]["result"]["blocked"], "")  # no red line in the window
         status, data, _ = self.post("/api/send", {"kind": "go", "step": "act"})
         self.assertNotEqual(data.get("error"), said("unbound"))
-        self.assertIn("createSession", [message.get("method") for message in self.host.seen])  # the new chat was asked for (this fake host cannot make one: the refusal, if any, is the host's)
+        self.assertTrue(until(lambda: "createSession" in [message.get("method") for message in self.host.seen]), [message.get("method") for message in self.host.seen])  # the new chat was asked for (it is asked for on its own thread: wait, a loaded 3.9 run was not there yet)
+        # (this fake host cannot make one: the refusal, if any, is the host's)
         self.assertEqual([item for item in self.dispatched() if item["channel"] == self.chat], [])  # and the chat the task might have had was not written to
 
     def test_the_binding_is_worked_out_again_before_a_send(self) -> None:

@@ -152,7 +152,7 @@ class AgentFrontMatterTests(unittest.TestCase):
     def test_the_other_shipped_files_with_front_matter_have_neither(self) -> None:
         """Skills and instruction files open with the same kind of lines. What Copilot does with a broken one was not measured; a line cut at a `#` is wrong for any reader."""
         files = [*REPO.glob(".github/skills/*/SKILL.md"), *REPO.glob(".github/instructions/*.instructions.md"), *REPO.glob(".harness/toolpacks/*/skills/*/SKILL.md")]
-        self.assertGreater(len(files), 40)
+        self.assertGreater(len(files), 30)  # a floor that the scan finds the files (40 after the six skills retired in 1.9.7)
         self.assertEqual([(path.relative_to(REPO).as_posix(), found) for path in files for found in front_faults(path.read_text(encoding="utf-8"))], [])
 
     def test_a_colon_and_a_space_in_a_value_with_no_quotes_is_not_yaml(self) -> None:

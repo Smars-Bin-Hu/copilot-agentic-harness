@@ -147,7 +147,8 @@
   "settings.js": {
    "/api/gh": 1,
    "/api/machine": 1,
-   "/api/setup": 10
+   "/api/setup": 10,
+   "/api/storage": 2
   },
   "shell.js": {
    "/api/board": 1,
@@ -402,6 +403,10 @@
    "/api/setup": {
     "count": 9,
     "reason": "a read or a preview that changes nothing; the answer is the result and is drawn at once; the person waits for the answer before anything moves (rows: settings.adv.path.add, settings.adv.save, settings.older.apply, settings.older.look and more). Since the four places (2026-12): the old Advanced section is split into Repositories (paths not to touch) and Network (install command), and This computer > Programs shows the packs' programs, so the setup state is read by three more sections (Programs, Network, and Network again after its save to take the new stamp): reads, the save itself stays ACTIONS.call"
+   },
+   "/api/storage": {
+    "count": 1,
+    "reason": "1.9.8 Storage tab (This computer > Storage): the read of the switch, the days and the last clean, drawn at once; it changes nothing. The save goes through ACTIONS.call"
    }
   },
   "shell.js": {
@@ -534,6 +539,7 @@
    "/api/skill",
    "/api/steer",
    "/api/stop",
+   "/api/storage",
    "/api/subagents",
    "/api/super/history/act",
    "/api/super/send",
@@ -1020,6 +1026,11 @@
     "callers": [
      "chat.js",
      "super.js"
+    ]
+   },
+   "/api/storage": {
+    "callers": [
+     "settings.js"
     ]
    },
    "/api/stream": {

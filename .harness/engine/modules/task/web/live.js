@@ -487,7 +487,7 @@ const LIVE = (function () {
     const took = item.t0 && item.t1 ? seconds(item.t1 - item.t0) : "";
     rec.card.paint({name: sub.title || t("desk.live.subagent.untitled"), model: sub.model, effort: sub.effort, st: sub.st || "done", words, now: wordsNow, wordsTip: item.say || sub.title || "",
       res: sub.st === "fail" ? [t("desk.live.sa.fail"), sub.said].filter(Boolean).join(" · ") : sub.st === "done" ? [t("desk.live.subagent.done"), sub.said].filter(Boolean).join(" · ") : sub.st === "wait" ? t("desk.live.sa.wait") : "",
-      since: sub.st === "run" || sub.st === "wait" ? item.t0 : 0, took, calls: typeof sub.calls === "number" ? sub.calls : null, tail: sub.st === "fail" ? sub.said || t("desk.live.sa.fail") : ""});
+      since: sub.st === "run" || sub.st === "wait" ? item.t0 : 0, took, aiu: typeof sub.aiu === "number" ? sub.aiu : null, calls: typeof sub.calls === "number" ? sub.calls : null, tail: sub.st === "fail" ? sub.said || t("desk.live.sa.fail") : ""});
     for (const name of ["run", "wait", "fail", "done"]) rec.el.classList.toggle("sa-" + name, sub.st === name);
     if (sub.st === "wait") { for (const name of ["run", "fail", "done", "held", "refused"]) rec.el.classList.remove("is-" + name); rec.el.classList.add("is-wait"); }
     if (rec.reader) rec.reader.poke(item);  // an open card follows the row

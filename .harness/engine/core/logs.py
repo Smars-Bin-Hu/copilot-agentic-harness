@@ -2,6 +2,9 @@
 
   hook-errors.jsonl                 what went wrong inside the hook (one file)
   <surface>/<session id>.jsonl      one line per hook call of that session (written by the observe module)
+
+1.9.8: a task keeps its own copy of the logs of its sessions (`<task>/.task/hooklogs/<surface>/<session id>.jsonl`, `keep_task_logs`), made when it is closed, before it is
+archived and before the cleanup deletes a log. Writers use `session_log_path`; a reader of one task's log uses `reading_path` (the runtime log, else the task's copy).
 """
 
 from __future__ import annotations
@@ -9,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import traceback
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
@@ -169,8 +173,88 @@ def ends(path: Path, info: Any) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     return first, last
 
 
+TASK_COPY = ".task/hooklogs"  # 1.9.8: in a task folder, its copy of the hook logs of its sessions
+
+
+def task_copy_path(task_dir: Path, surface: str, session_id: str) -> Path:
+    return task_dir / TASK_COPY / safe_name(surface) / (safe_name(session_id) + ".jsonl")
+
+
+def _copies(root: Path) -> Dict[str, Path]:
+    from .tasks import TASKS_DIR  # local: tasks is the bigger module
+    found: Dict[str, Path] = {}
+    try:
+        for path in sorted((root / TASKS_DIR).glob("*/" + TASK_COPY + "/*/*.jsonl")):
+            found.setdefault(f"{path.parent.name}/{path.name}", path)
+    except OSError:
+        pass
+    return found
+
+
+def task_copies(root: Path, surface: str) -> Dict[str, Path]:
+    """The copies the tasks kept of the logs of one surface, by file name (once per board drawing)."""
+    prefix = safe_name(surface) + "/"
+    held = filecache.in_pass(f"hooklog_copies\0{root}", lambda: _copies(root))
+    return {key[len(prefix):]: path for key, path in held.items() if key.startswith(prefix)}
+
+
+def reading_path(root: Path, surface: str, session_id: str) -> Path:
+    """The file to read the hook log of a session from: the runtime log while it is there, else the copy a task kept of it (the cleanup deleted the runtime one); the runtime path
+    (missing) when neither is there. The copies are listed once per board drawing (`filecache.in_pass`)."""
+    live = session_log_path(root, surface, session_id)
+    if live.is_file():
+        return live
+    copy = filecache.in_pass(f"hooklog_copies\0{root}", lambda: _copies(root)).get(f"{safe_name(surface)}/{safe_name(session_id)}.jsonl")
+    return copy if copy is not None else live
+
+
 def read_session(root: Path, surface: str, session_id: str) -> List[Dict[str, Any]]:
-    return read_lines(session_log_path(root, surface, session_id))
+    return read_lines(reading_path(root, surface, session_id))
+
+
+def sessions_of(data: Dict[str, Any]) -> List[Tuple[str, str]]:
+    """(surface, session id) of every session a task's state names: its list of sessions and its current one."""
+    found: List[Tuple[str, str]] = []
+    for item in list(data.get("sessions") or []) + [{"session_id": data.get("session_id"), "surface": data.get("surface")}]:
+        if isinstance(item, dict) and item.get("session_id"):
+            pair = (str(item.get("surface") or "vscode"), str(item["session_id"]))
+            if pair not in found:
+                found.append(pair)
+    return found
+
+
+def _copy_one(source: Path, target: Path) -> bool:
+    if not source.is_file() or (target.is_file() and target.stat().st_size == source.stat().st_size):
+        return False
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(str(source), str(target))  # its time too: "last written" reads the same from the copy
+    return True
+
+
+def keep_task_logs(root: Path, task_dir: Path, data: Dict[str, Any]) -> int:
+    """Copy the runtime hook log of each session of the task into the task folder (`task_copy_path`), and the logs of the subagents those sessions started (a log whose first
+    row names one of them as `parent_session_id`). A copy the same size as its log is left. The number copied. Never raises: it must not stop a close, an archive or the cleanup."""
+    copied = 0
+    pairs = sessions_of(data)
+    parents = {session for _surface, session in pairs}
+    for surface, session in pairs:
+        try:
+            copied += _copy_one(session_log_path(root, surface, session), task_copy_path(task_dir, surface, session))
+        except OSError:
+            continue
+    for surface in sorted({surface for surface, _session in pairs}):
+        try:
+            logged = sorted((logs_dir(root) / safe_name(surface)).glob("*.jsonl"))
+        except OSError:
+            continue
+        for path in logged:
+            try:
+                if path.stem in parents or ends(path, path.stat())[0].get("parent_session_id") not in parents:
+                    continue
+                copied += _copy_one(path, task_copy_path(task_dir, surface, path.stem))
+            except OSError:
+                continue
+    return copied
 
 
 def session_files(root: Path) -> Iterator[Tuple[str, Path]]:

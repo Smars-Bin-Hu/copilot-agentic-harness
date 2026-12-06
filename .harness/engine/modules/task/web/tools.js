@@ -17,8 +17,8 @@ const TOOLS = (function () {
   // The three windows are places of Settings now (settings.js, front-end rework): Tool packs and MCP in Knowledge & packs; Connections; Network and the programs of the packs in This computer.
   function open(tab, done, part) {
     const [at, where_] = where(tab, part);
-    const section = at === "local" ? ({network: "network", mcp: "mcp"}[where_] || "programs") : at;
-    const focus = at === "local" && section === "programs" ? "programs" : where_;
+    const section = at === "local" ? ({network: "network", mcp: "mcp", programs: "tools"}[where_] || "programs") : at;  // 1.9.8: the programs of the packs are under Tool packs
+    const focus = at === "local" && section === "programs" ? "programs" : at === "local" && section === "tools" ? undefined : where_;
     SETTINGS.open(section, {done, part: focus || undefined});
   }
 

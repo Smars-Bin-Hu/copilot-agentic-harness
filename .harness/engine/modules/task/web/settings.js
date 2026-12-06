@@ -12,9 +12,9 @@
 
 const SETTINGS = (function () {
   const SECTIONS = ["you", "computer", "packs", "connections"];  // four places (RULES 14: at most five tabs of the first level)
-  const SUBS = {computer: ["programs", "repos", "network", "older"], packs: ["kb", "packs"]};  // the second tabs, only where a place has more than one part
+  const SUBS = {computer: ["programs", "repos", "network", "older", "storage"], packs: ["kb", "packs"]};  // the second tabs, only where a place has more than one part
   const LABELS = {you: "settings.p.you", computer: "settings.p.computer", packs: "settings.p.packs", connections: "settings.p.connections",
-    programs: "wizard.s.prog", repos: "settings.s.repos", network: "settings.p.network", older: "settings.p.older", kb: "wizard.s.kb"};
+    programs: "wizard.s.prog", repos: "settings.s.repos", network: "settings.p.network", older: "settings.p.older", storage: "settings.p.storage", kb: "wizard.s.kb"};
   const SUB_LABELS = {packs: "tools.packs.title"};  // a second tab whose name is a place's too (Knowledge & packs › Tool packs)
   const TIPS = {you: "settings.p.you.tip", computer: "settings.p.computer.tip", packs: "settings.p.packs.tip", connections: "settings.p.connections.tip"};
   const ICONS = {you: [["M8 2.5a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2zM3 13.5c.6-2.4 2.6-3.6 5-3.6s4.4 1.2 5 3.6"]], computer: [["M2 3h12v8H2zM6 14h4M8 11v3"]],
@@ -22,7 +22,7 @@ const SETTINGS = (function () {
   // the names before 2026-12 (and before 1.8.34): [place, second tab]
   const ALIASES = {you: ["you"], setup: ["you"], copilot: ["you", "copilot"], cop: ["you", "copilot"], programs: ["computer", "programs"], prog: ["computer", "programs"], computer: ["computer", "programs"],
     repos: ["computer", "repos"], repo: ["computer", "repos"], repositories: ["computer", "repos"], network: ["computer", "network"], local: ["computer", "network"], adv: ["computer", "network"], advanced: ["computer", "network"],
-    cert: ["computer", "network"], older: ["computer", "older"], kb: ["packs", "kb"], company: ["packs", "kb"], packs: ["packs", "packs"], tools: ["packs", "packs"], mcp: ["packs", "packs"], connections: ["connections"]};
+    cert: ["computer", "network"], older: ["computer", "older"], storage: ["computer", "storage"], cleanup: ["computer", "storage"], kb: ["packs", "kb"], company: ["packs", "kb"], packs: ["packs", "packs"], tools: ["packs", "packs"], mcp: ["packs", "packs"], connections: ["connections"]};
   const NOTE_SECTION = {kb: "packs", instructions: "packs", skills: "packs", standards: "packs", sync: "packs", packs: "packs", connections: "connections", connlist: "connections", identity: "connections", signin: "connections", down: "connections", held: "connections",
     cert: "computer", repos: "computer", programs: "computer", name: "you", copilot: "you"};
   const ask = (path, step, body) => SERVE.post(path, {step, ...(body || {})}).then((data) => data.result);
@@ -72,7 +72,7 @@ const SETTINGS = (function () {
   const BAR = {sub: [70, 16], field: [100, 40], label: [24, 14], row: [100, 52], short: [60, 40]};
   const SHAPES = {
     you: ["sub", "label", "short", "label", "field"], programs: ["sub", "row", "row", "row", "row"], copilot: ["sub", "row", "row"], kb: ["sub", "label", "field", "row", "row", "row"],
-    packs: ["sub", "row", "row", "row", "row"], computer: ["sub", "row", "row", "row", "row"], older: ["label", "field", "short"], repos: ["sub", "row", "row", "row"], connections: ["sub", "row", "row", "row"], network: ["sub", "label", "field", "label", "field"], adv: ["label", "field", "label", "field", "label", "short"],
+    packs: ["sub", "row", "row", "row", "row"], computer: ["sub", "row", "row", "row", "row"], older: ["label", "field", "short"], repos: ["sub", "row", "row", "row"], connections: ["sub", "row", "row", "row"], network: ["sub", "label", "field", "label", "field"], storage: ["label", "short", "label"], adv: ["label", "field", "label", "field", "label", "short"],
   };
   const skeleton = (id) => h("div", {class: "st-skel", role: "status", "aria-label": t("settings.loading")}, (SHAPES[id] || SHAPES.you).map((kind) => h("div", {class: "st-sk " + kind, style: "width:" + BAR[kind][0] + "%;height:" + BAR[kind][1] + "px"})));
 
@@ -157,7 +157,7 @@ const SETTINGS = (function () {
       // what machine.js and servers.js ask of their window: go to another place at a part
       const ctx = {
         go: (sec, part, focus) => {
-          if (sec === "local") { const where = part === "mcp" ? ["packs", "packs"] : part === "network" || part === "cert" ? ["computer", "network"] : ["computer", "programs"]; show(where[0], where[1], part, focus); return; }
+          if (sec === "local") { const where = part === "mcp" || part === "programs" ? ["packs", "packs"] : part === "network" || part === "cert" ? ["computer", "network"] : ["computer", "programs"]; show(where[0], where[1], part, focus); return; }  // 1.9.8: a pack's program ("programs") is under its pack, in Tool packs
           const [to, sub] = sectionOf(sec); show(to, sub, part, focus);
         },
         close: () => { view.close(); leave(); }, arrived: () => reveal(),
@@ -243,7 +243,7 @@ const SETTINGS = (function () {
           inside: (nodes, stopper) => { if (!live()) { if (stopper) stopper(); return; } stop = stopper || null; arrive(nodes); },
         };
         const draw = {you: youSection, connections: connectionsSection, programs: (key, e) => wizardSection("programs", e, packPrograms), repos: (key, e) => wizardSection("repos", e, pathsBlock),
-          network: networkSection, older: olderSection, kb: (key, e) => wizardSection("kb", e), packs: packsSection}[subNow || id];
+          network: networkSection, older: olderSection, storage: storageSection, kb: (key, e) => wizardSection("kb", e), packs: packsSection}[subNow || id];
         const again = () => { const button = h("button", {type: "button", class: "wz-btn sm"}, t("wizard.p.again")); button.addEventListener("click", () => show(id, subNow, part, focus)); return button; };
         Promise.resolve(draw(subNow || id, env)).catch((error) => { if (live()) arrive([h("p", {class: "bad"}, errorText(error)), again()]); });  // a read that failed or was late (1.8.41): the reason and Try again, never grey bars for ever
       }
@@ -305,11 +305,13 @@ const SETTINGS = (function () {
       }
 
       // This computer › Programs: under the harness's five, the programs the tool packs need (with a knowledge base only)
-      function packPrograms() {
+      // 1.9.8 (the person): the programs the tool packs need are under each pack (Knowledge & packs › Tool packs); this tab keeps the harness's own, and says where those went
+      function packPrograms(env) {
         return ask("/api/setup", "state").then((state) => {
           if (!(state.kb && state.kb.here)) return [];
-          const local = MACHINE.localPanel(ctx);
-          return [h("div", {class: "st-rule"}), ...local.body.filter((node) => node.dataset && node.dataset.part === "programs")];
+          const go = h("button", {type: "button", class: "tl-textlink"}, t("settings.packprogs.link"));
+          go.addEventListener("click", () => env.jump("tools"));
+          return [h("p", {class: "st-note st-packprogs"}, t("settings.packprogs.where"), " ", go)];
         }, () => []);
       }
 
@@ -374,6 +376,37 @@ const SETTINGS = (function () {
         const older = h("button", {type: "button", class: "wz-btn"}, t("settings.adv.older.go"));
         older.addEventListener("click", () => olderDialog(saved));
         env.inside([h("p", {class: "st-sub", title: t("setup.older.hint")}, t("setup.older.title")), h("div", {class: "st-line"}, older)]);
+      }
+
+      // This computer › Storage (1.9.8): old runtime records go by themselves; a switch and the days, what goes in the (i), and what the last clean did
+      function storageSection(id, env) {
+        const read = () => SERVE.post("/api/storage", {do: "read"}).then((data) => data.result);
+        return read().then((state) => {
+          const on = h("input", {type: "checkbox", role: "switch", class: "tk-switch", "aria-label": t("settings.storage.on")});
+          on.checked = Boolean(state.on);
+          const days = h("input", {type: "number", class: "wz-in st-days", min: "1", max: "3650", step: "1", inputmode: "numeric", value: String(state.days), "aria-label": t("settings.storage.days")});
+          const info = h("span", {class: "sv-info", tabindex: "0", title: t("settings.storage.what")}, "\u24d8");
+          const last = h("p", {class: "st-clean-last"});
+          const paint = (now) => {
+            const done = now.last;
+            last.textContent = (done && done.at ? t("settings.storage.last", {when: timeWords(done.at), freed: fileSize(done.freed || 0)}) : t("settings.storage.last.none")) + " \u00b7 " + t(now.on ? "settings.storage.when" : "settings.storage.off");
+            if (done && done.at) last.title = timeFull(done.at);
+          };
+          const sync = () => { days.disabled = !on.checked; };
+          on.addEventListener("change", sync);
+          sync();
+          paint(state);
+          const said = h("p", {class: "wz-err"}), done = h("span", {class: "st-saved", role: "status"});
+          said.hidden = true;
+          const save = h("button", {type: "button", class: "wz-btn"}, t("settings.save"));
+          save.addEventListener("click", () => {
+            said.hidden = true; done.textContent = ""; save.disabled = true; save.textContent = t("waits.intent.saving");
+            ACTIONS.call("/api/storage", {do: "save", on: on.checked, days: days.value}, {act: "setup"}).then(() => read()).then((now) => { saved(); paint(now); on.checked = Boolean(now.on); days.value = String(now.days); sync(); done.textContent = "\u2713 " + t("settings.saved"); })
+              .catch((error) => { said.textContent = errorText(error); said.hidden = false; }).then(() => { save.disabled = false; save.textContent = t("settings.save"); });
+          });
+          env.inside([h("p", {class: "st-sub"}, t("settings.storage.title")),
+            h("div", {class: "st-line st-store"}, on, h("span", null, t("settings.storage.before")), days, h("span", null, t("settings.storage.after")), info), last, said, h("div", {class: "st-line"}, save, done)]);
+        });
       }
 
       // Knowledge & packs › Tool packs: the MCP switch on top (it was in Advanced); with a knowledge base, the window of machine.js; without one the factory packs are listed grey, and say who turns them on

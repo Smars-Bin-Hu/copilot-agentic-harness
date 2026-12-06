@@ -35,7 +35,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-from core import agenthost, ahp, config, ghauth, launchenv, messages, meter, pace, shortcmd, tasks
+from core import agenthost, ahp, config, copilot_events, ghauth, launchenv, messages, meter, pace, shortcmd, tasks
 from core.paths import utc_now
 from core import connections as conn_core
 
@@ -456,6 +456,21 @@ class VsLink:
             return out
 
     def live(self, task: str, last: str = "", have: int = -1) -> Dict[str, Any]:
+        """`_live`, and (1.9.8, the person) what each subagent shown spent: `sub.aiu`, in credits, from the events file of the chat's Copilot sessions, read after the lock is let go
+        (`copilot_events.sub_credits`, cached while the file does not change). A subagent the file says nothing about gets no number."""
+        answer = self._live(task, last, have)
+        subs = [item for item in answer.get("items") or [] if isinstance(item, dict) and isinstance(item.get("sub"), dict)]
+        if subs:
+            with self.lock:
+                binding = self.bound.get(task) if self.ready else None
+                ids = sorted(self._sdk_of(binding["session"], binding.get("chat"))) if binding and binding.get("session") else []
+            spent = copilot_events.sub_credits(ids) if ids else {}
+            for item in subs:
+                if item.get("id") in spent:
+                    item["sub"]["aiu"] = round(spent[item["id"]], 3)
+        return answer
+
+    def _live(self, task: str, last: str = "", have: int = -1) -> Dict[str, Any]:
         """For the Live tab of an open task, from the cache only (no file, no call to the host): `{rev, n, bound, why | state, started, now, items, more, before}`. `last` is the `rev` the page already has:
         when nothing changed the answer is only `{rev, same: true}`. `task` is the folder name of the task. The items are those of the last turn, all of them (`chatlive.build`); `n` is the number of
         the chat's last change, which the page sends back as `have`: an item that has not changed since is then a stub (`{id, k, same: true}`). `before`: where the steps that fell out of memory

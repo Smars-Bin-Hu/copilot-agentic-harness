@@ -34,33 +34,35 @@ const MACHINE = (function () {
       : h("span", {class: "sv-result bad", title: tip}, h("b", null, "✗"), " ", t("machine.ca.made.bad", {why: result.why}));
   }
 
-  // Programs (1.7.37): one row per program the tool packs that are on need (and python), who needs it, where it is, or "not found" and a field for the folder it is in. Folders added are kept small below.
-  function programsBlock(state, repaint, said) {
+  // One program a pack needs (1.9.8: shared by Local and each pack's card): a dot, its name, who needs it, where it is; not found: a field for the folder it is in, on the same line.
+  // `who`: the words after the arrow ("" for none); `done(next)`: after the folder was added (the new Local state); `said`: where an error goes.
+  function programLine(row, who, done, said) {
+    const parts = [dot(row.found ? "ok" : "need"), h("b", {class: "tl-pname"}, row.program), who ? h("span", {class: "tl-pwho", title: (row.needed_by || []).map((item) => item.pack + (item.conn ? " \u2190 " + item.conn : "")).join("\n")}, "\u2190 ", who) : null,
+      h("code", {class: "tl-ppath" + (row.found ? "" : " need"), title: row.found ? row.path : row.blocked ? t("machine.prog.blocked.tip", {program: row.program, path: row.blocked}) : t("machine.prog.missing.tip", {program: row.program})}, row.found ? row.path : t(row.blocked ? "machine.prog.blocked" : "machine.prog.missing"))];
+    if (!row.found) {
+      const input = h("input", {class: "su-in su-mono", autocomplete: "off", spellcheck: "false", "aria-label": t("machine.prog.here", {program: row.program}), placeholder: t("machine.prog.ph.of", {program: row.program}), value: row.hint || ""});
+      const use = h("button", {type: "button", class: "act"}, t("machine.prog.use"));
+      const go = () => {
+        use.disabled = true; said.replaceChildren();
+        ask("folder-add", {program: row.program, path: input.value.trim()}).then((next) => { done(next); }, (error) => { said.replaceChildren(h("span", {class: "bad"}, error.message)); }).then(() => { use.disabled = false; });
+      };
+      use.addEventListener("click", go);
+      input.addEventListener("keydown", (event) => { if (isEnter(event)) go(); });
+      parts.push(row.hint ? h("span", {class: "sv-own", title: t("machine.recipe.from", {value: row.hint})}, t("machine.recipe.mark")) : null, input, use);
+    }
+    return h("div", {class: "tl-prog", "data-focus": "prog:" + row.program}, h("div", {class: "tl-prow"}, ...parts.filter(Boolean)));
+  }
+
+  // The folders added on this computer for programs the packs need (1.7.39, Windows: `az` before a connection asks for it): each with its ✕, a field for any other folder, the company recipe's
+  // folder hints that name no program, and a recipe that cannot be read. 1.9.8: shown under Tool packs.
+  function foldersBlock(state, repaint, said) {
     const rec = state.recipe || {tool_folders: [], error: ""};
-    const who = (row) => row.needed_by.map((item) => item.pack === "harness" ? t("machine.prog.harness") : item.why === "signin" ? t("machine.prog.signin", {pack: item.pack, program: row.program}) : item.pack).filter((x, i, all) => all.indexOf(x) === i).join(", ");
-    const rows = state.programs.map((row) => {
-      const parts = [dot(row.found ? "ok" : "need"), h("b", {class: "tl-pname"}, row.program), h("span", {class: "tl-pwho", title: row.needed_by.map((item) => item.pack + (item.conn ? " \u2190 " + item.conn : "")).join("\n")}, "\u2190 ", who(row)),
-        h("code", {class: "tl-ppath" + (row.found ? "" : " need"), title: row.found ? row.path : row.blocked ? t("machine.prog.blocked.tip", {program: row.program, path: row.blocked}) : t("machine.prog.missing.tip", {program: row.program})}, row.found ? row.path : t(row.blocked ? "machine.prog.blocked" : "machine.prog.missing"))];
-      if (!row.found) {  // not found: the folder it is in, on the same line (it wraps on a narrow window)
-        const input = h("input", {class: "su-in su-mono", autocomplete: "off", spellcheck: "false", "aria-label": t("machine.prog.here", {program: row.program}), placeholder: t("machine.prog.ph.of", {program: row.program}), value: row.hint || ""});
-        const use = h("button", {type: "button", class: "act"}, t("machine.prog.use"));
-        const go = () => {
-          use.disabled = true; said.replaceChildren();
-          ask("folder-add", {program: row.program, path: input.value.trim()}).then((next) => { repaint(next); }, (error) => { said.replaceChildren(h("span", {class: "bad"}, error.message)); }).then(() => { use.disabled = false; });
-        };
-        use.addEventListener("click", go);
-        input.addEventListener("keydown", (event) => { if (isEnter(event)) go(); });
-        parts.push(row.hint ? h("span", {class: "sv-own", title: t("machine.recipe.from", {value: row.hint})}, t("machine.recipe.mark")) : null, input, use);
-      }
-      return h("div", {class: "tl-prog", "data-focus": "prog:" + row.program}, h("div", {class: "tl-prow"}, ...parts));
-    });
-    const general = rec.tool_folders.filter((item) => !item.program);  // an older recipe hint names no program: shown as a hint
+    const general = (rec.tool_folders || []).filter((item) => !item.program);
     const added = state.paths.map((item) => {
-      const x = h("button", {type: "button", class: "mc-x", title: t("machine.paths.remove"), "aria-label": t("machine.paths.remove")}, "×");
+      const x = h("button", {type: "button", class: "mc-x", title: t("machine.paths.remove"), "aria-label": t("machine.paths.remove")}, "\u00d7");
       x.addEventListener("click", () => { ask("paths", {paths: state.paths.filter((one) => one.path !== item.path).map((one) => one.path)}).then(repaint, (error) => { said.replaceChildren(h("span", {class: "bad"}, error.message)); }); });
-      return h("span", {class: "mc-dir " + (item.found ? "ok" : "bad"), title: item.found ? (item.programs.join("\n") || "-") : t("machine.paths.gone")}, (item.found ? "" : "✗ ") + item.path, " ", x);
+      return h("span", {class: "mc-dir " + (item.found ? "ok" : "bad"), title: item.found ? (item.programs.join("\n") || "-") : t("machine.paths.gone")}, (item.found ? "" : "\u2717 ") + item.path, " ", x);
     });
-    // Any other program (1.7.39, Windows: `az` before a connection asks for it): the folder it is in, added to the folders the agent host is started with
     const more = h("input", {class: "su-in su-mono", autocomplete: "off", spellcheck: "false", "aria-label": t("machine.paths.add.ph"), placeholder: t("machine.paths.add.ph"), title: t("machine.paths.add.tip")});
     const addBtn = h("button", {type: "button", class: "act", title: t("machine.paths.add.tip")}, t("machine.paths.add"));
     const addGo = () => {
@@ -72,9 +74,15 @@ const MACHINE = (function () {
     addBtn.addEventListener("click", addGo);
     more.addEventListener("keydown", (event) => { if (isEnter(event)) addGo(); });
     const addRow = h("div", {class: "tl-prog", "data-focus": "prog:+"}, h("div", {class: "tl-prow"}, more, addBtn));
-    return [...rows, addRow, ...(rec.error ? [h("span", {class: "bad", title: rec.error}, t("machine.recipe.bad", {error: rec.error}))] : []),
-      ...general.map((item) => h("span", {class: "mc-dir hint", tabindex: "0", title: t("machine.recipe.folder.tip", {label: item.label, hint: item.hint || "-"})}, h("b", null, item.label), item.hint ? " — " + item.hint : "")),
+    return [addRow, ...(rec.error ? [h("span", {class: "bad", title: rec.error}, t("machine.recipe.bad", {error: rec.error}))] : []),
+      ...general.map((item) => h("span", {class: "mc-dir hint", tabindex: "0", title: t("machine.recipe.folder.tip", {label: item.label, hint: item.hint || "-"})}, h("b", null, item.label), item.hint ? " \u2014 " + item.hint : "")),
       added.length ? h("div", {class: "mc-added"}, h("span", {class: "sub"}, t("machine.paths.added"), " "), ...added) : null].filter(Boolean);
+  }
+
+  // Programs (1.7.37): one row per program the tool packs that are on need (and python), who needs it, where it is, or "not found" and a field for the folder it is in. Folders added are kept small below.
+  function programsBlock(state, repaint, said) {
+    const who = (row) => row.needed_by.map((item) => item.pack === "harness" ? t("machine.prog.harness") : item.why === "signin" ? t("machine.prog.signin", {pack: item.pack, program: row.program}) : item.pack).filter((x, i, all) => all.indexOf(x) === i).join(", ");
+    return [...state.programs.map((row) => programLine(row, who(row), repaint, said)), ...foldersBlock(state, repaint, said)];
   }
 
   function localPanel(ctx, opts) {
@@ -135,7 +143,7 @@ const MACHINE = (function () {
 
   // One pack: a dot, its name, version, whether the company uses it, one line of what it is, and a button; under it chips for what it brings (connection types, skills, links) and what it needs
   // (the programs, found or not once it is on). `ctx.go` opens Local at the program that is missing.
-  function packRow(row, ctx, change) {
+  function packRow(row, ctx, change, again, said) {
     const state = !row.active ? "ring" : row.errors.length ? "bad" : row.ok ? "ok" : "need";
     const badge = row.from === "harness" ? chip(t(row.used ? "machine.pack.used" : "machine.pack.notused"), row.used ? "used" : "", t(row.used ? "machine.pack.used.tip" : "machine.pack.notused.tip"))
       : row.from === "company" ? chip(t("machine.pack.company"), "", t("machine.conn.src.company.tip")) : chip(t("machine.pack.folder"), "", t("machine.conn.src.folder.tip", {path: row.from}));
@@ -151,14 +159,10 @@ const MACHINE = (function () {
       if (row.toggle === "nocompany") flip.disabled = true;
       acts.push(flip);
     }
-    const needs = row.needs_all.map((item) => {
-      const words = t(item.why === "signin" ? "machine.pack.needs.signin" : "machine.pack.needs", {program: item.program});
-      if (!row.active) return chip(words, "", t("machine.pack.needs.off"));
-      const out = chip([dot(item.found ? "ok" : "need"), words + " · " + t(item.found ? "machine.prog.found" : item.blocked ? "machine.prog.blocked" : "machine.prog.missing")], item.found ? "" : "warn", item.found ? item.path : item.blocked ? t("machine.prog.blocked.tip", {program: item.program, path: item.blocked}) : t("machine.prog.missing.tip", {program: item.program}));
-      if (item.found) return out;
-      out.append(" ", link(t("tools.local.title"), t("tools.link.tip"), () => ctx.go("local", "programs", "prog:" + item.program)));
-      return out;
-    });
+    // 1.9.8 (the person): a pack that is on lists the programs it needs under it, with where each is or a field for its folder; a pack that is off only says what it would need (nothing is looked for)
+    const needs = row.active ? [] : row.needs_all.map((item) => chip(t(item.why === "signin" ? "machine.pack.needs.signin" : "machine.pack.needs", {program: item.program}), "", t("machine.pack.needs.off")));
+    const mine = h("span", {class: "sv-said"});  // an error of a folder given here is said in this card
+    const progs = row.active && row.needs_all.length ? h("div", {class: "tl-pprogs"}, ...row.needs_all.map((item) => programLine(item, item.why === "signin" ? t("machine.pack.for.signin", {program: item.program}) : "", () => again(), mine)), mine) : null;
     const brings = [...row.types.map((item) => chip(t("machine.conn.type", {label: item.label}), "", item.via === "mcp" ? t("machine.conn.type.mcp") : "")),
       row.skills ? chip(t("machine.conn.skills", {n: row.skills}) + (row.skill_label ? " · " + row.skill_label : ""), "", row.skill_names.join("\n")) : null, ...row.links.map((name) => chip(t("machine.conn.link", {name}))),
       row.mcp_rules ? chip(t("machine.conn.mcp", {n: row.mcp_rules}), "", t("machine.conn.mcp.tip")) : null, ...needs,
@@ -167,7 +171,7 @@ const MACHINE = (function () {
       h("div", {class: "tl-l1"}, dot(state, t(row.active ? "machine.conn.on" : "machine.conn.off")), h("b", {class: "tl-name"}, row.name), h("span", {class: "tl-ver"}, row.version), badge,
         row.updated && row.updated.to ? chip(t("machine.conn.updated", row.updated), "", t("machine.conn.updated.tip", row.updated)) : null,
         h("span", {class: "tl-desc", title: row.description}, row.description), h("span", {class: "tl-acts"}, ...acts)),
-      brings.length ? h("div", {class: "tl-l2"}, ...brings) : null);
+      brings.length ? h("div", {class: "tl-l2"}, ...brings) : null, progs);
   }
 
   // The window (1.7.38): three groups. Shipped with the harness: the factory packs, marked used or not by the company's knowledge base (Turn on / Turn off write its `use` list). From the company's knowledge base:
@@ -180,21 +184,25 @@ const MACHINE = (function () {
     const change = (step, name, more) => ask(step, {name, ...(more || {})}).then(() => paint(), (error) => { shipped.prepend(h("p", {class: "bad"}, error.message)); });
     const none = (key) => h("p", {class: "tl-empty"}, t(key));
     const list = addedBlock(ctx, added, change);
-    const paint = () => ask("toolpacks").then((found) => {
+    const folders = h("div", {class: "tl-folders"}), said = h("span", {class: "sv-said"});
+    const paintFolders = () => ask("state").then((state) => { folders.replaceChildren(...foldersBlock(state, () => paint(), said)); }, (error) => { said.replaceChildren(h("span", {class: "bad"}, error.message)); });
+    const paint = () => { paintFolders(); return paintPacks(); };
+    const paintPacks = () => ask("toolpacks").then((found) => {
       const rows = found.toolpacks;
       const fact = rows.filter((row) => row.from === "harness" && (!row.sample || row.active)), own = rows.filter((row) => row.from === "company");  // a sample pack shows only once a knowledge base turns it on (1.8.32)
       heads.shipped.textContent = " · " + t("machine.pack.shipped.n", {n: fact.length, used: fact.filter((row) => row.used).length});
       heads.company.textContent = own.length ? " · " + own.length : "";
       nokb.hidden = Boolean(found.company);
       nokb.textContent = t(found.kb ? "machine.pack.nokb.company" : "machine.pack.nokb");  // 1.9.5 (U-m): a knowledge base with no company folder says so, it is not "no knowledge base"
-      shipped.replaceChildren(...(fact.length ? fact.map((row) => packRow(row, ctx, change)) : [none("machine.conn.none")]));
-      company.replaceChildren(...(own.length ? own.map((row) => packRow(row, ctx, change)) : [none(found.company ? "machine.pack.company.none" : found.kb ? "machine.pack.company.nofolder" : "machine.pack.company.nokb")]));
+      shipped.replaceChildren(...(fact.length ? fact.map((row) => packRow(row, ctx, change, paint, said)) : [none("machine.conn.none")]));
+      company.replaceChildren(...(own.length ? own.map((row) => packRow(row, ctx, change, paint, said)) : [none(found.company ? "machine.pack.company.none" : found.kb ? "machine.pack.company.nofolder" : "machine.pack.company.nokb")]));
       list.paint(rows.filter((row) => row.removable));
       if (ctx.arrived) ctx.arrived();
     }, (error) => { shipped.replaceChildren(h("p", {class: "bad"}, error.message)); });
     paint();
     return {title: t("tools.packs.title"), tip: t("tools.packs.tip"), sub: t("tools.packs.lead"), body: [
       group("shipped", [t("machine.pack.shipped"), heads.shipped], shipped, nokb), group("company", [t("machine.pack.company.title"), heads.company], company),
+      group("folders", [t("machine.folders.title"), " ", info("machine.prog.tip")], said, folders),
       group("added", [t("machine.added.title"), h("span", {class: "mute"}, " · " + t("machine.added.sub"))], ...list.nodes, added)], foot: []};
   }
 

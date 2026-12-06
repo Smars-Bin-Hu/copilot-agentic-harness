@@ -442,6 +442,9 @@ def close(root: Path, raw_task: str = "", reason: str = "", todo_open: str = "",
                 state["active_task"] = None
                 released = True
     result: Dict[str, Any] = {"task": task, "status": "closed", "session_released": released}
+    from core import logs  # 1.9.8: the task keeps its own copy of its sessions' hook logs (the cleanup deletes the runtime ones after a while)
+
+    logs.keep_task_logs(root, tasks.task_dir(root, task), tasks.read(root, task) or {})
     from . import tasklife  # it imports this module
 
     hint = tasklife.links_hint(root, tasks.read(root, task) or {})

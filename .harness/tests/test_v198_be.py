@@ -154,3 +154,105 @@ class AcceptWhenDoctorFoundItTests(unittest.TestCase):
                 self.assertEqual(check.doctor_line().get("integrity"), 2)
             with mock.patch.object(integrity, "changes", return_value=[]):
                 self.assertNotIn("integrity", check.doctor_line())  # another error: no Accept
+
+
+class SubagentCreditsTests(unittest.TestCase):
+    """1.9.8 (the person): the subagent card on Live shows what the subagent spent, between its time and its tool calls."""
+
+    ROWS = [  # the shape of a real events file: the subagent's rows carry `agentId` at the top level, `subagent.started` links it to the main chat's tool call
+        {"type": "session.start", "timestamp": "2026-12-06T01:00:00.000Z", "data": {"selectedModel": "claude-sonnet-5.5"}},
+        {"type": "user.message", "timestamp": "2026-12-06T01:00:01.000Z", "data": {"content": "go"}},
+        {"type": "session.usage_record", "timestamp": "2026-12-06T01:00:02.000Z", "data": {"usage": {"model": "claude-sonnet-5.5", "copilotUsage": {"totalNanoAiu": 2_000_000_000}}}},
+        {"type": "subagent.started", "agentId": "a1", "timestamp": "2026-12-06T01:00:03.000Z", "data": {"toolCallId": "toolu_A", "agentName": "reviewer", "model": "claude-sonnet-5.5"}},
+        {"type": "session.usage_record", "agentId": "a1", "timestamp": "2026-12-06T01:00:04.000Z", "data": {"usage": {"model": "claude-sonnet-5.5", "copilotUsage": {"totalNanoAiu": 500_000_000}}}},
+        {"type": "session.usage_record", "agentId": "a1", "timestamp": "2026-12-06T01:00:05.000Z", "data": {"usage": {"model": "claude-sonnet-5.5", "copilotUsage": {"totalNanoAiu": 340_000_000}}}},
+        {"type": "subagent.started", "agentId": "a2", "timestamp": "2026-12-06T01:00:06.000Z", "data": {"toolCallId": "toolu_B", "agentName": "worker"}},
+        {"type": "session.usage_record", "agentId": "a2", "timestamp": "2026-12-06T01:00:07.000Z", "data": {"usage": {"model": "claude-sonnet-5.5"}}},
+    ]
+
+    def setUp(self) -> None:
+        import json, os, tempfile
+        from core import copilot_events
+        self.home = Path(tempfile.mkdtemp())
+        folder = self.home / "session-state" / "s1"
+        folder.mkdir(parents=True)
+        (folder / copilot_events.FILE_NAME).write_text("".join(json.dumps(row) + "\n" for row in self.ROWS), encoding="utf-8")
+        self.old = os.environ.get(copilot_events.HOME_ENV)
+        os.environ[copilot_events.HOME_ENV] = str(self.home)
+
+    def tearDown(self) -> None:
+        import os, shutil
+        from core import copilot_events
+        if self.old is None:
+            os.environ.pop(copilot_events.HOME_ENV, None)
+        else:
+            os.environ[copilot_events.HOME_ENV] = self.old
+        shutil.rmtree(self.home, ignore_errors=True)
+
+    def test_each_subagent_s_own_credits_by_the_call_that_started_it(self) -> None:
+        from core import copilot_events
+        spent = copilot_events.sub_credits(["s1", "no-such-session"])
+        self.assertAlmostEqual(spent["toolu_A"], 0.84)
+        self.assertNotIn("toolu_B", spent)  # its rows give no credits: no number, never 0
+
+    def test_live_puts_the_credits_on_the_subagent_s_row_and_nothing_on_an_unknown_one(self) -> None:
+        import threading
+        link = type("Link", (), {})()
+        link.lock, link.ready = threading.Lock(), True
+        link.bound = {"t": {"session": "ahp:/x", "chat": "c"}}
+        link._sdk_of = lambda session, chat: {"s1"}
+        items = [{"id": "toolu_A", "k": "tool", "sub": {"st": "done", "calls": 3}}, {"id": "toolu_B", "k": "tool", "sub": {"st": "run"}}, {"id": "x", "k": "text"}]
+        link._live = lambda task, last, have: {"items": items}
+        answer = vslink.VsLink.live(link, "t")
+        self.assertEqual(answer["items"][0]["sub"]["aiu"], 0.84)
+        self.assertNotIn("aiu", answer["items"][1]["sub"])
+
+    def test_the_card_gets_the_number_between_time_and_tool_calls(self) -> None:
+        live = (TASK_DIR / "web" / "live.js").read_text(encoding="utf-8")
+        self.assertIn('aiu: typeof sub.aiu === "number" ? sub.aiu : null', live)
+        self.assertIn("c.time, c.cr, c.calls, c.res", live)
+
+
+class PackProgramsTests(unittest.TestCase):
+    """1.9.8 (the person): the programs a tool pack needs are under the pack (Settings › Tool packs, and the guide's page), not a second "Programs" list under This computer."""
+
+    WEB = TASK_DIR / "web"
+
+    def test_a_pack_that_is_on_lists_its_programs_and_the_folders_moved_to_tool_packs(self) -> None:
+        machine = (self.WEB / "machine.js").read_text(encoding="utf-8")
+        card = machine.split("function packRow")[1].split("function packsPanel")[0]
+        self.assertIn('row.active && row.needs_all.length ? h("div", {class: "tl-pprogs"}', card)
+        self.assertIn("programLine(item,", card)
+        self.assertNotIn('ctx.go("local", "programs"', card)  # no trip to This computer to fix a pack's program
+        panel = machine.split("function packsPanel")[1].split("function addedBlock")[0]
+        self.assertIn('group("folders"', panel)
+        self.assertIn("foldersBlock(state,", panel)
+
+    def test_this_computer_keeps_only_the_harness_s_own_programs_and_says_where_the_rest_went(self) -> None:
+        settings = (self.WEB / "settings.js").read_text(encoding="utf-8")
+        self.assertNotIn('node.dataset.part === "programs"', settings)
+        self.assertIn('t("settings.packprogs.where")', settings)
+        self.assertIn('part === "mcp" || part === "programs" ? ["packs", "packs"]', settings)  # a connection's "program missing" link opens Tool packs
+        self.assertIn('programs: "tools"', (self.WEB / "tools.js").read_text(encoding="utf-8"))
+
+    def test_the_guide_page_has_one_row_per_pack(self) -> None:
+        wizard = (self.WEB / "wizard.js").read_text(encoding="utf-8")
+        page = wizard.split("function kbPrograms")[1].split("function kbConnections")[0]
+        self.assertIn('item.pack === "harness") return', page)
+        self.assertIn("packs.set(item.pack, [])", page)
+        self.assertIn('t("machine.prog.ph.of", {program: row.program})', page)
+
+    def test_the_new_words_are_in_both_languages(self) -> None:
+        for key in ("settings.packprogs.where", "settings.packprogs.link", "machine.folders.title", "machine.pack.for.signin", "wizard.t.needs", "wizard.t.signin"):
+            for language in ("en", "zh"):
+                self.assertIn(key, messages.table(language), (key, language))
+
+
+class PageKeysTests(unittest.TestCase):
+    def test_every_key_a_page_script_says_is_one_the_page_is_sent(self) -> None:
+        """1.9.8: the Storage tab first used `storage.*` keys, which the page is not sent (taskhtml.TEXT_PREFIXES): it showed the bare keys. Every literal key of every web script must have a sent prefix."""
+        from modules.task import taskhtml
+        for path in sorted((TASK_DIR / "web").glob("*.js")):
+            for key in sorted(set(re.findall(r'\bt\("([a-z][a-zA-Z0-9_.-]+)"', path.read_text(encoding="utf-8")))):
+                with self.subTest(file=path.name, key=key):
+                    self.assertTrue(key.startswith(taskhtml.TEXT_PREFIXES), key)

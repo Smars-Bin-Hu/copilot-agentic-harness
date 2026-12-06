@@ -134,7 +134,7 @@ def hints(root: Path, row: Dict[str, Any], task: str, data: Dict[str, Any]) -> D
         found["test"] = True
     if is_open and (folder / tasks.REQ_FILE).is_file():
         found["intake"] = True
-    if data.get("session_id") and tasktrace.session_log_path(root, str(data.get("surface") or "vscode"), str(data["session_id"])).is_file():
+    if data.get("session_id") and tasktrace.reading_path(root, str(data.get("surface") or "vscode"), str(data["session_id"])).is_file():
         found["trace"] = True
     if any(filled(tasks.dev_dir(root, task) / name) for name in (tasks.SERVER_NAME, *tasks.OLD_SERVER_NAMES)) or filled(folder / "TEST", skip=taskdesk.TEST_RECORD_DIRS, records=taskdesk.TEST_RECORDS):
         found["scripts"] = True

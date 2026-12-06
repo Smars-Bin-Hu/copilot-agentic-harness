@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional
 
 from core import copilot_events, filecache
 from core.autorunfiles import LEDGER_FILE, STEP_SHOWN, state_dir, steps_of
-from core.logs import read_tail, session_log_path
+from core.logs import read_tail, reading_path
 from core.state import SUBAGENT_ACTIVE_TTL_SECONDS
 
 from . import autorun, common, mapreduce, subagents, tasklife
@@ -106,7 +106,7 @@ def gate_of(root: Any, data: Dict[str, Any], now: Optional[float] = None) -> Dic
     if not session:
         return found
     since = (time.time() if now is None else now) - GATE_MINUTES * 60
-    for row in read_tail(session_log_path(root, str(data.get("surface") or "vscode"), session), TAIL_BYTES):
+    for row in read_tail(reading_path(root, str(data.get("surface") or "vscode"), session), TAIL_BYTES):
         if row.get("event") != "PreToolUse" or row.get("decision") != "deny" or common.is_held(row):
             continue
         at = copilot_events.seconds(row.get("at"))
@@ -122,7 +122,7 @@ def gate_oldest(root: Any, data: Dict[str, Any]) -> Optional[float]:
         return None
     since = time.time() - GATE_MINUTES * 60
     oldest: Optional[float] = None
-    for row in read_tail(session_log_path(root, str(data.get("surface") or "vscode"), session), TAIL_BYTES):
+    for row in read_tail(reading_path(root, str(data.get("surface") or "vscode"), session), TAIL_BYTES):
         if row.get("event") != "PreToolUse" or row.get("decision") != "deny" or common.is_held(row):
             continue
         at = copilot_events.seconds(row.get("at"))

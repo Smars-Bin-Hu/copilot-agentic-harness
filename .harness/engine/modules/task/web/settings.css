@@ -428,3 +428,16 @@ html.has-reply .sv-undo{bottom:76px}  /* 1.9.5 (U-d): above the Say something ba
 .st-win .st-i,.st-win .st-sub{font-family:var(--ui)}
 .st-win .st-foot2{border-top:0}
 .dialog.sv-formwin .sv-err,.dialog.sv-formwin .sv-prod,.dialog.sv-formwin .sv-say,.dialog.sv-formwin .sv-steps,.dialog.sv-formwin .su-in:not(.su-mono),.dialog.sv-formwin .sv-cap,.dialog.sv-formwin .sv-diff,.dialog.sv-formwin .sv-outcome,.dialog.sv-formwin summary,.dialog.sv-formwin .sub,.dialog.sv-confirm .sv-box,.dialog.sv-confirm .sub,.sv-undo{font-family:var(--ui)}
+
+/* 1.9.8: This computer › Storage */
+.st-store{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.st-store .st-days{width:72px;text-align:center}
+.st-store .st-days:disabled{opacity:.5}
+.st-clean-last{margin:6px 0 12px 44px;color:var(--soft);font-size:12px}
+@media (max-width:560px){.st-clean-last{margin-left:0}}
+/* 1.9.8: the programs a pack that is on needs, under its card */
+.tl-pprogs{margin:8px 0 0 18px;padding-top:4px;border-top:1px dashed var(--line)}
+.tl-pprogs .tl-prog:last-child{border-bottom:0}
+.st-packprogs{margin-top:14px}
+.tl-folders .tl-prow input{flex:1 1 320px}
+.tl-pprogs .tl-pwho{flex:0 1 auto}

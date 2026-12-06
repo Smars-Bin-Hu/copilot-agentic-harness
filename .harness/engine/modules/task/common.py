@@ -387,6 +387,17 @@ def child_sessions(root: Path, surface: str, session_id: str, since: str) -> Lis
     # 1.8.x: in one board pass the folder is listed (and the ends of its logs read) once for all the tasks; outside a pass every call lists it again
     logged = filecache.dir_held(folder, lambda: _session_ends(folder))  # the board that keeps (1.9.x): one check of the folder, not one of each log; else once in a pass, as before
     picked = [(mtime, name, path) for mtime, name, path, parent, last_at in logged if name[:-len(".jsonl")] != session_id and parent == session_id and last_at >= since]
+    have = {name for _mtime, name, _path in picked} | {entry[1] for entry in logged}
+    for name, path in logs.task_copies(root, surface).items():  # 1.9.8: a child whose runtime log the cleanup deleted is read from the copy its task kept
+        if name in have:
+            continue
+        try:
+            info = path.stat()
+            first, last = logs.ends(path, info)
+        except OSError:
+            continue
+        if name[:-len(".jsonl")] != session_id and first.get("parent_session_id") == session_id and str(last.get("at", "")) >= since:
+            picked.append((info.st_mtime, name, path))
     found: List[Dict[str, Any]] = []
     for _at, _name, path in sorted(picked):
         rows = read_lines(path)

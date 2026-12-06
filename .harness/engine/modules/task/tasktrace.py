@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from core import calls, config, copilot_events, postmatch, redact
-from core.logs import read_tail, session_log_path
+from core.logs import read_tail, reading_path
 
 from . import callmatch, common, taskinsight
 
@@ -160,7 +160,7 @@ def decisions(root: Path, data: Dict[str, Any], task: str, sessions: Optional[Li
         logged: List[Dict[str, Any]] = []
         for session in sessions or [str(data.get("session_id") or "")]:
             if session:
-                logged += read_tail(session_log_path(root, surface, session), TAIL_BYTES)
+                logged += read_tail(reading_path(root, surface, session), TAIL_BYTES)
         logged.sort(key=lambda item: str(item.get("at") or ""))
         now, taken = time.time(), set()
         out: List[Dict[str, Any]] = []
@@ -416,7 +416,7 @@ def held_tree(root: Path, task: str, data: Dict[str, Any]) -> Dict[str, Any]:
     """`tree`, read again only when the files changed and at most every FRESH_S seconds. Never raises: without it the page shows the plain list."""
     try:
         session, surface = str(data.get("session_id") or ""), str(data.get("surface") or "vscode")
-        stamp = (data.get("updated_at"), file_stamp(session_log_path(root, surface, session)), file_stamp(copilot_events.events_path(session)))
+        stamp = (data.get("updated_at"), file_stamp(reading_path(root, surface, session)), file_stamp(copilot_events.events_path(session)))
         key = (str(root), task)
         held = _trees.get(key)
         if held is not None and (held[0] == stamp or time.monotonic() - held[1] < FRESH_S):
@@ -444,7 +444,7 @@ def flat(root: Path, data: Dict[str, Any]) -> Dict[str, Any]:
         return {"entries": [], "cut": 0}
     since = str(data.get("created_at") or "")
     surface = str(data.get("surface") or "vscode")
-    rows = [row for row in read_tail(session_log_path(root, surface, session), TAIL_BYTES) if str(row.get("at") or "") >= since]
+    rows = [row for row in read_tail(reading_path(root, surface, session), TAIL_BYTES) if str(row.get("at") or "") >= since]
     found = build(rows)
     entries, cut = found["entries"], found["cut"]
     mine = decisions(root, data, str(data.get("task") or ""), [session])  # the person's decisions, in their place by time (F3 AP)
@@ -455,7 +455,7 @@ def flat(root: Path, data: Dict[str, Any]) -> Dict[str, Any]:
         found = {"entries": entries, "cut": cut}
     names = []
     for agent, name, _at in subagents(root, session, copilot_events.seconds(since) or 0.0, sys.maxsize if has_run(data) else MAX_SUBAGENTS):
-        mine = build([row for row in read_tail(session_log_path(root, surface, agent), SUB_TAIL) if str(row.get("at") or "") >= since], RUN_ROWS_KEPT if has_run(data) else SHOWN, name)
+        mine = build([row for row in read_tail(reading_path(root, surface, agent), SUB_TAIL) if str(row.get("at") or "") >= since], RUN_ROWS_KEPT if has_run(data) else SHOWN, name)
         entries += mine["entries"]
         cut += mine["cut"]
         if name not in names:

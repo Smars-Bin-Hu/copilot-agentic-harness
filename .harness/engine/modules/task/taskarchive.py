@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from core import config, copilot_events, messages, render, state, tasks
+from core import config, copilot_events, logs, messages, render, state, tasks
 from core.paths import long_path, utc_now
 from core.registry import harness_version
 
@@ -139,6 +139,7 @@ def archive(root: Path, names: List[str], everything: bool = False, to: str = ""
     for row, step in zip(chosen, plan):
         data = tasks.read(root, row["task"]) or {}
         source, report = root / row["task"], root / common.TASK_REPORTS_DIR / row["name"]
+        logs.keep_task_logs(root, source, data)  # 1.9.8: the hook logs of its sessions go with it
         shutil.move(long_path(source), long_path(step["to"]))  # to another drive it is a copy: a file deeper than 260 characters on Windows moves too
         if report.is_dir():
             shutil.move(long_path(report), long_path(Path(step["to"]) / REPORT_FOLDER))

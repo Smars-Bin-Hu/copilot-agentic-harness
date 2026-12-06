@@ -269,3 +269,4 @@ html.lite .wz-cert .mini.ind i{animation:none}@media (prefers-reduced-motion:red
 .wz-seg button:hover:not(.on){color:var(--ink)}
 .wz-seg button:focus-visible{outline:2px solid var(--ink);outline-offset:1px}
 .wz-field .cap[title]{cursor:help}
+.wz-name small .wz-prog{font-family:var(--mono);font-weight:600}

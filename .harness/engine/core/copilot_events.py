@@ -318,6 +318,8 @@ def _read(path: Path, text_chars: int, commands: bool = False) -> Optional[Dict[
     last_call: Dict[str, Dict[str, Any]] = {}  # the latest call of the main agent, by model: its cache is what the next call reads
     model = ""
     version = ""
+    sub_nano: Dict[str, float] = {}  # 1.9.8: each subagent's own credits, by its `agentId`
+    sub_call: Dict[str, str] = {}  # `agentId` -> the tool call of the main chat that started it (`subagent.started`)
     try:
         handle = path.open(encoding="utf-8", errors="replace")
     except OSError:
@@ -333,6 +335,14 @@ def _read(path: Path, text_chars: int, commands: bool = False) -> Optional[Dict[
             kind, data, at = row.get("type", ""), row["data"], seconds(row.get("timestamp"))
             if at is None:
                 continue
+            agent = row.get("agentId")
+            if agent and isinstance(agent, str):
+                if kind == "subagent.started" and isinstance(data.get("toolCallId"), str):
+                    sub_call[agent] = data["toolCallId"]
+                elif kind == "session.usage_record":
+                    nano = call_nano(data)
+                    if nano is not None:
+                        sub_nano[agent] = sub_nano.get(agent, 0.0) + nano
             if kind == "session.start":
                 model = str(data.get("selectedModel") or "")
                 version = str(data.get("copilotVersion") or "")
@@ -464,7 +474,22 @@ def _read(path: Path, text_chars: int, commands: bool = False) -> Optional[Dict[
                     current["context_tokens"] = tokens
     if not prompts:
         return None
-    return {"path": str(path), "model": model, "copilot_version": version, "prompts": prompts}
+    sub_credits = {sub_call[agent]: nano / NANO for agent, nano in sub_nano.items() if agent in sub_call}
+    return {"path": str(path), "model": model, "copilot_version": version, "prompts": prompts, "sub_credits": sub_credits}
+
+
+def sub_credits(session_ids: Any) -> Dict[str, float]:
+    """1.9.8: what each subagent of these Copilot sessions spent, in credits, by the tool call of the main chat that started it (`subagent.started` `toolCallId`; its own rows carry
+    its `agentId`). A subagent whose rows give no credits is not listed. Read through `read`'s cache; never raises."""
+    found: Dict[str, float] = {}
+    for session in session_ids or ():
+        try:
+            path = events_path(str(session))
+            record = read(path, 0) if path is not None else None
+        except Exception:
+            record = None
+        found.update((record or {}).get("sub_credits") or {})
+    return found
 
 
 def cancelled_at(path: Path) -> Optional[str]:

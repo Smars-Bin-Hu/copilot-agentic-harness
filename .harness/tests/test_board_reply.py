@@ -740,7 +740,8 @@ class PageTests(unittest.TestCase):
         self.assertIn('waits = asked || state === "input" || (state === "idle" && st.needs.length > 0);', source("live.js"))
 
     def test_the_stream_is_drawn_by_the_drawing_of_the_documents(self) -> None:
-        self.assertIn('LIVE.drawing(blocks)', source("desk.js"))
+        self.assertIn('LIVE.drawing(withPlaces)', source("desk.js"))  # 1.9.8: the documents' drawing, with the task's files as links
+        self.assertIn('try { return blocks(list); }', source("desk.js"))
         self.assertIn('st.draw(item.blocks)', source("live.js"))
 
     def test_the_header_says_the_link_and_the_pairing_and_the_line_only_what_needs_the_person(self) -> None:

@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from core import config, copilot_events
-from core.logs import read_tail, session_log_path
+from core.logs import read_tail, reading_path
 
 DEFAULTS = {"stuck_minutes": 10, "repeat_commands": 3, "idle_turns": 4, "cost_ratio": 2.0, "context_percent": 70, "context_notice": 50}
 MIN_PEERS = 3  # closed tasks of the same kind with Credits, before the cost rule may fire
@@ -215,7 +215,7 @@ def _check(root: Path, row: Dict[str, Any], data: Dict[str, Any], peers: List[fl
     events = _kept(events_path, _events_facts) if events_path is not None else None
     if _at_work(row, events):
         session = str(data.get("session_id") or "")
-        hooks = _kept(session_log_path(root, str(data.get("surface") or "vscode"), session), _hook_facts) if session else None
+        hooks = _kept(reading_path(root, str(data.get("surface") or "vscode"), session), _hook_facts) if session else None
         times = [value for value in ((hooks or {}).get("last_call"), (events or {}).get("last_tool")) if value is not None]
         if times:
             quiet_from = max(times + _turn_floors(row, events))  # 1.9.3: the quiet counts from the later of the last call and the start of the turn that runs; the last call of an earlier turn says nothing of this one

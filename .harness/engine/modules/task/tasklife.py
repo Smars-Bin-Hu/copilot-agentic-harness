@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from core import config, copilot_events, domainskills, filecache, messages, meter, outbox, tasks
-from core.logs import session_log_path
+from core.logs import reading_path, session_log_path
 from core.paths import cli_command, repo_root, utc_now
 from core.state import SUBAGENT_ACTIVE_TTL_SECONDS, admin_on, atomic_write, session, state_lock, state_path
 
@@ -1132,7 +1132,7 @@ def age_up_limit(root: Path) -> int:
 def log_age(root: Path, data: Dict[str, Any]) -> Optional[Tuple[int, str]]:
     """`(seconds, time)` since the session log of this task was last written (the same mtime `active_now` reads: the last hook call), and that time as ISO text. None: no log."""
     try:
-        path = session_log_path(root, str(data.get("surface") or "vscode"), str(data.get("session_id") or ""))
+        path = reading_path(root, str(data.get("surface") or "vscode"), str(data.get("session_id") or ""))  # 1.9.8: the task's copy once the cleanup deleted the log (the copy keeps its time)
         stamp = path.stat().st_mtime
         return max(0, int(time.time() - stamp)), datetime.fromtimestamp(stamp, timezone.utc).isoformat()
     except (OSError, ValueError, TypeError):

@@ -80,7 +80,7 @@ from . import skillsend
 from . import helpchat
 from . import taskrun
 from . import rewind
-from . import tasksize
+from . import runtimeclean, tasksize
 from . import pickwindow
 from . import superact, superbrain, supercontext, superdirect, superfacts, superhome, superpreview, superroute, superview, taskreopen
 from . import superday, superjournal, superlearn, superloops, superrun
@@ -98,7 +98,7 @@ KNOWN_POST = frozenset((
     "/api/desk", "/api/doctor-again", "/api/draft", "/api/export", "/api/extend", "/api/file", "/api/fileop", "/api/gh", "/api/guardon", "/api/held", "/api/hook-ack", "/api/host", "/api/inbox",
     "/api/intake", "/api/integrity", "/api/kb", "/api/language", "/api/live", "/api/machine", "/api/making", "/api/meter", "/api/pair", "/api/queue",
     "/api/reach", "/api/ready", "/api/reboard", "/api/reopen", "/api/report/save", "/api/resume", "/api/retake", "/api/rewind", "/api/rounds", "/api/run", "/api/send", "/api/setting",
-    "/api/setup", "/api/shutdown", "/api/skill", "/api/status", "/api/steer", "/api/stop", "/api/subagents", "/api/super", "/api/super/ask", "/api/super/history",
+    "/api/setup", "/api/shutdown", "/api/skill", "/api/status", "/api/storage", "/api/steer", "/api/stop", "/api/subagents", "/api/super", "/api/super/ask", "/api/super/history",
     "/api/super/history/act", "/api/think", "/api/super/learned", "/api/super/loops", "/api/super/preview", "/api/super/pulse", "/api/super/recharge", "/api/super/route", "/api/super/seen", "/api/super/send",
     "/api/super/settings", "/api/super/day", "/api/super/talk", "/api/super/undo", "/api/super/unqueue", "/api/tell", "/api/term", "/api/title", "/api/undo", "/api/unqueue", "/api/verdict", "/api/void",
     "/api/stream", "/api/state", "/api/notice", "/api/numbers", "/api/part", "/api/look",
@@ -531,6 +531,7 @@ class Board:
         self.ready.bundle = self.bundle_job
         self.ready.started = self.version.split(" ")[0]  # 1.8.23: the release number only (the stamp moves with any edit)
         self.space = tasksize.Watch(root)  # how much room the task folders take, measured once an hour (1.6.109)
+        self.clean = runtimeclean.Watch(root)  # 1.9.8: old runtime records go, at start and once a day (Settings › This computer › Storage)
         self.user_seen: Optional[Tuple[float, List[int]]] = None  # (when, the stamp) `user_stamp` found last
         self.who: Tuple[Any, str] = (None, "")  # (the stamp of the user files, the name) for `user_name`
         self.sweeping = threading.Event()  # set when the server stops: the thread that closes promoted tasks ends
@@ -4252,6 +4253,18 @@ def handler_for(board: Board) -> type:
                     return self.answer(409, {"error": str(error)})
                 except Exception as error:  # noqa: BLE001 - a refusal is shown on the page
                     return self.answer(409, {"error": str(error)})
+            if path == "/api/storage":  # 1.9.8: Settings › This computer › Storage: `{do: read}` the switch, the days and the last clean; `{do: save, on, days}` keeps them
+                if not board.paired(self.token()):
+                    return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
+                try:
+                    if str(data.get("do") or "read") == "save":
+                        found = runtimeclean.save(board.root, data.get("on"), data.get("days"))
+                        print(say("serve.did", action="storage " + ("on " + str(found["days"]) if found["on"] else "off"), task="-"), flush=True)
+                    else:
+                        found = runtimeclean.settings(board.root)
+                    return self.answer(200, {"result": found})
+                except ValueError:
+                    return self.answer(409, {"error": say("settings.storage.days.bad", most=runtimeclean.MAX_DAYS)})
             if path == "/api/skill":  # one click starts a chat with a skill: the paired browser only, and the page has shown the whole message
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
@@ -4949,6 +4962,7 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
     sync_on_start(root)
     link.start()  # the thread only; the board does not wait for VS Code
     board.space.start()
+    board.clean.start()
     board.start_sweeper()  # a promoted task closes by itself, with no page open (1.7.38)
     board.start_watcher()  # 1.9: the watched jobs of the tasks (`harness job watch`) are looked at and their chats woken, with no page open
     hooks = hookserve.HookService(root) if found["hook_service"] else None  # 1.8.58: the judging service for hook calls; started below, with the board listening, and stopped with it

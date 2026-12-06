@@ -765,7 +765,7 @@ const WIZARD = (function () {
     const wait = {values: new Map(), said: new Map()};
     const forWho = (row) => (row.needed_by || []).map((item) => item.pack).filter((name) => name && name !== "harness").join(", ");
     function fix(row) {
-      const field = input("mono", {placeholder: t("wizard.p.ph"), "aria-label": t("wizard.p.or") + " " + row.program});
+      const field = input("mono", {placeholder: t("machine.prog.ph.of", {program: row.program}), "aria-label": t("wizard.p.or") + " " + row.program});  // 1.9.8: a pack may need two: the field says which
       field.value = wait.values.get(row.program) || "";
       field.addEventListener("input", () => wait.values.set(row.program, field.value));
       const say = el("p", "wz-err"); say.hidden = !wait.said.get(row.program); say.textContent = wait.said.get(row.program) || "";
@@ -785,10 +785,24 @@ const WIZARD = (function () {
         shown = sign;
         const machine = (M.extras && M.extras.machine) || {};
         const bundle = machine.bundle && machine.bundle.path;
-        const items = rows.map((row) => {
-          const ok = row.found && !row.blocked;
-          return el("div", "wz-li" + (ok ? "" : " miss"), el("span", "wz-ic", row.program.slice(0, 3)), el("div", "wz-main", el("div", "wz-name", h("b", null, row.program), h("small", null, t("wizard.t.for", {p: forWho(row)}))), ok ? el("div", "wz-where", h("bdi", null, shortPath(row.path))) : null),
-            ok ? el("span", "wz-state ok", dot("ok"), t("wizard.p.found")) : el("span", "wz-state hot", dot("hot"), t(row.blocked ? "wizard.p.blocked" : "wizard.p.nf")), ok ? null : fix(row));
+        // 1.9.8 (the person): one row per pack, as under Settings › Tool packs: the pack, what it is, the programs it needs; where each is, or a field for its folder
+        const packs = new Map();
+        rows.forEach((row) => (row.needed_by || []).forEach((item) => {
+          if (!item.pack || item.pack === "harness") return;
+          if (!packs.has(item.pack)) packs.set(item.pack, []);
+          const list = packs.get(item.pack);
+          if (!list.some((one) => one.row.program === row.program)) list.push({row, why: item.why || ""});
+        }));
+        const labelOf = (name) => { const pack = (((M.extras && M.extras.packs) || {}).toolpacks || []).find((one) => one.name === name) || {}; return ((pack.types || [])[0] || {}).label || ""; };
+        const items = [...packs].map(([name, list]) => {
+          const ok = list.every((one) => one.row.found && !one.row.blocked);
+          const needs = list.map((one) => [h("b", {class: "wz-prog"}, one.row.program), one.why === "signin" ? " " + t("wizard.t.signin", {p: one.row.program}) : ""]);
+          const found = list.filter((one) => one.row.found && !one.row.blocked);
+          return el("div", "wz-li" + (ok ? "" : " miss"), el("span", "wz-ic", name.slice(0, 3)),
+            el("div", "wz-main", el("div", "wz-name", h("b", null, name), h("small", null, ...[labelOf(name) ? labelOf(name) + " \u00b7 " : "", t("wizard.t.needs"), " ", ...needs.flatMap((part, i) => (i ? [", ", ...part] : part))])),
+              ...found.map((one) => el("div", "wz-where", h("bdi", null, (list.length > 1 ? one.row.program + ": " : "") + shortPath(one.row.path))))),
+            ok ? el("span", "wz-state ok", dot("ok"), t("wizard.p.found")) : el("span", "wz-state hot", dot("hot"), t(list.some((one) => one.row.blocked) ? "wizard.p.blocked" : "wizard.p.nf")),
+            ...list.filter((one) => !(one.row.found && !one.row.blocked)).map((one) => fix(one.row)));
         });
         if (bundle) items.push(el("div", "wz-li", el("span", "wz-ic", "ca"), el("div", "wz-main", el("div", "wz-name", h("b", null, t("wizard.t.net"))), el("div", "wz-where plain", t("wizard.t.made"))), el("span", "wz-state ok", dot("ok"), "\u2713")));
         put(list, ...items);

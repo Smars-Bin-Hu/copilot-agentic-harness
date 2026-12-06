@@ -59,7 +59,7 @@ When the switch is off (N is 1), you may not call a mapper or a worker. Do the w
 
 ### C. Workers
 
-Follow the step rules in [AGENTS.md](../../../AGENTS.md) and [agents.instructions.md](../../instructions/agents.instructions.md): each call starts with the step's whole line from `TODO.md`, steps whose `(files: ...)` overlap never run together, and you tick the step and write the `LOG.md` line when its worker replies.
+Follow the step rules in `AGENTS.md` and [agents.instructions.md](../../instructions/agents.instructions.md): each call starts with the step's whole line from `TODO.md`, steps whose `(files: ...)` overlap never run together, and you tick the step and write the `LOG.md` line when its worker replies.
 
 ### D. Propose a new task
 

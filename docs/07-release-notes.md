@@ -9,6 +9,21 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.9 (2026-12-06)
+
+### Added
+
+- **The time of every message** (1.9.9) in Live and in an opened earlier round: under each bubble, the whole date and time on hover; nothing when the board did not see it.
+- **The super agent has a face of its own** (1.9.9): a light robot (white head, black visor, white eyes on a pale violet square) and a pale violet bubble for what it sent to a task, known from the board's record of what it sent. The same face in the Super view, its graph and tree, and the window's rail.
+- **Final reply** (1.9.9): the last words of a round that ended are marked.
+
+### Changed
+
+- **New task's first message and Go on in a new chat are yours** (1.9.9): your avatar, and only the words you wrote; the board's own move of a task to a new chat stays the board's.
+- **The agent's robot shows once for its words in a row** (1.9.9); the words after it keep only their time.
+- **The board's messages are a centred system line** (1.9.9) with an icon of their kind, no longer a face and a dashed bubble; the whole text on a click. In the earlier rounds the icon takes the place of the face.
+- **A subagent's robot is grey and dashed** (1.9.9), apart from the agent that called it.
+
 ## 1.9.8 (2026-12-06)
 
 ### Added

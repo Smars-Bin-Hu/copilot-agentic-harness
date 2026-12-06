@@ -269,6 +269,8 @@
         ".harness/tests/test_speednet.py",
         ".harness/tests/test_boardbackground.py",
         ".harness/tests/test_ahp.py",
+        ".harness/tests/test_acp.py",
+        ".harness/tests/data/fake_acp_agent.py",
         ".harness/tests/test_agenthost.py",
         ".harness/tests/test_ghauth.py",
         ".harness/tests/test_copilotacct.py",

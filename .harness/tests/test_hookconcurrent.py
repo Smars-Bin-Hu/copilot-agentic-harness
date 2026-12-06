@@ -761,7 +761,7 @@ class OneSessionBatchTests(unittest.TestCase):
             out = self.run_batch(lambda root: [tool(MAP, root, "Agent", **MAPPER) for _ in range(10)])
             decisions = [answer.get("permissionDecision", "") for answer in out.answers]
             self.assertEqual((decisions.count(""), decisions.count("deny")), (3, 7), round_)
-            self.assertEqual(readers.open_count(tasks.read(out.root, "job-map")), 3, round_)
+            self.assertEqual(readers.open_count(tasks.read(out.root, f"{tasks.TASKS_DIR}/job-map")), 3, round_)
 
     def test_slow_mapper_calls_wait_for_their_turn_and_none_passes_unjudged(self) -> None:
         """Calls that keep the session lock wait in the service for the window of their session (review 2026-11-27: with no window they met on the file lock, and after its 20 s the call of a subagent was let through
@@ -770,7 +770,7 @@ class OneSessionBatchTests(unittest.TestCase):
             out = self.run_batch(lambda root: [tool(MAP, root, "Agent", **MAPPER) for _ in range(6)], pause=0.5)
         decisions = [answer.get("permissionDecision", "") for answer in out.answers]
         self.assertEqual((decisions.count(""), decisions.count("deny")), (3, 3))
-        self.assertEqual(readers.open_count(tasks.read(out.root, "job-map")), 3)
+        self.assertEqual(readers.open_count(tasks.read(out.root, f"{tasks.TASKS_DIR}/job-map")), 3)
         self.assertEqual(out.watch.most[(MAP, "subagent")], 1)
 
     def test_a_mixed_batch_ends_as_the_same_calls_one_after_another(self) -> None:

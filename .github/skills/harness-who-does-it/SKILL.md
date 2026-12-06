@@ -24,8 +24,8 @@ The person never has to name this skill. Not for small work: reading three to fi
 | Who | Use when | Needs |
 | --- | --- | --- |
 | **You yourself** (default) | The work is small; it needs the conversation so far; you must ask the person; the parts depend on each other | Nothing |
-| **`mapper`** (reader, read only) | Much reading, only a conclusion, no file changes; the work cuts into parts that do not need each other. Works before a plan is approved | The task's Parallel subagents switch is on |
-| **`worker`** (can change files) | The plan is approved and `TODO.md` has independent steps that change different files | The switch is on, and a `TODO.md` step for each call |
+| **`mapper`** (reader, read only) | Much reading, only a conclusion, no file changes; the work cuts into parts that do not need each other. Works before a plan is approved | The task's Parallel subagents switch is on (2 or 3), or autorun is on |
+| **`worker`** (can change files) | The plan is approved and `TODO.md` has independent steps that change different files | The switch is on (or autorun), a `TODO.md` step for each call, and a chat on a Claude model |
 | **`reviewer`** | You finished and want the work checked | Checks are on and a round is open. Unchanged: see [agents.instructions.md](../../instructions/agents.instructions.md) |
 | **A proposed new task** | The work has its own requirement and needs its own approval, checks and report; or it belongs to another repository or environment; or it is the next thing after this task | The person presses Start on the card |
 
@@ -35,9 +35,9 @@ Examples: checking three possible causes of a failure, or reading five modules b
 
 ## The limit
 
-The Parallel subagents switch of the task (`harness task subagents status` shows it) is one number N, 1 to 3. At most N mappers and workers run at the same time, in any mix. The reviewer does not count. The task's Credits limit stops every subagent call when it is reached.
+The Parallel subagents switch of the task (`harness task subagents status` shows it as `workers`) is one number N: 1 is off, 2 or 3 is on. While it is on, at most N mappers and workers run at the same time, counted together, in any mix. With autorun on and the switch off, one runs at a time. The reviewer does not count. The task's Credits limit stops every subagent call when it is reached (when Copilot's record of the spend cannot be read, it stops nothing). When a call is refused, the reason says why and what to do: follow it.
 
-When the switch is off (N is 1), you may not call a mapper or a worker. Do the work yourself in order. If parallel work would clearly help, say in one line that switching Parallel subagents on in the task's Subagents window would help, and that it costs roughly several times the usage. Do not ask more than once and do not switch it on yourself: only the person can.
+When the switch is off (N is 1) and autorun is off, you may not call a mapper or a worker, not even one. Do the work yourself in order. If parallel work would clearly help, say in one line that switching Parallel subagents on in the task's Subagents window would help, and that it costs roughly several times the usage. Do not ask more than once and do not switch it on yourself: only the person can.
 
 ## Step-by-Step Workflows
 
@@ -63,7 +63,7 @@ Follow the step rules in `AGENTS.md` and [agents.instructions.md](../../instruct
 
 ### D. Propose a new task
 
-1. Choose a short name and the kind (`dev`, `test`, `design`, `rca`, `kb`, `other`).
+1. Choose a short name and the kind (`dev`, `test`, `design`, `rca`, `kb`, `other`): a bug to fix is `dev`; a cause to find is `rca`.
 2. Write the first message as the person would give it: what to do, where, and what done means, with the facts the new task needs. It must make sense with no other context.
 3. Run:
 
@@ -92,6 +92,7 @@ Follow the step rules in `AGENTS.md` and [agents.instructions.md](../../instruct
 | --- | --- |
 | A call of `mapper` or `worker` is refused because the switch is off | Do the work yourself. Say once, in one line, that switching Parallel subagents on would help and what it costs |
 | Refused because the Credits limit is reached | Finish with what you have; tell the person what is missing |
+| A worker call fails or never runs | Workers are Claude agents: the chat must run on a Claude model. Do the step yourself and tell the person |
 | The mappers run one after another | Send all the calls of a round in the same reply |
 | A mapper did not run and gave no error | The platform does not run it when its model is a class above the main model. Tell the person to change the main model, or the `model` in `mapper.agent.md` |
 | The summaries fill your context | Give a line limit in each brief; cut finer next time |

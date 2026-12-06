@@ -39,7 +39,7 @@ from core import agenthost, ahp, config, copilot_events, ghauth, launchenv, mess
 from core.paths import utc_now
 from core import connections as conn_core
 
-from . import autorun, autorun_relay, autorun_start, chatask, chatctx, chatlink, chatlive, chatnew, chatsend, chatstream, common, hostmemo, judgeguard, modelcheck, modellist, promptsource, rewind, task as task_ops, tasklife, tasksub
+from . import autorun, autorun_relay, autorun_start, chatask, cliway, chatctx, chatlink, chatlive, chatnew, chatsend, chatstream, common, hostmemo, judgeguard, modelcheck, modellist, promptsource, rewind, task as task_ops, tasklife, tasksub
 
 TASKS_EVERY = 3.0  # seconds between two looks at the tasks and their chats
 RELIST_EVERY = 180.0  # a whole new list of chats, in case a notification was missed
@@ -347,7 +347,8 @@ class VsLink:
         self.help_last: Optional[Dict[str, Any]] = None  # 1.9.8: the chat state the look that saw the end read: what later looks get once the chat is let go
         self.follow: Dict[str, Dict[str, Any]] = {}  # 1.8.2: task -> the second message of a chat made for a skill only a person starts (`chatnew.follow_up`), sent when the first turn is over; memory only
         self.follow_at = 0.0
-        self.own: Optional[agenthost.Host] = None  # 1.8.x: the board's own agent host (made at the first open)
+        self.own: Any = None  # 1.8.x: the board's own agent host (made at the first open); 1.10: a `cliway.CliHost` on the CLI way
+        self.own_way = ""  # 1.10: the way `own` was made for (`cliway.way`)
         self.extension_told = False  # 1.9.8: the log line "the host does not hold the extension's answer" is written once per board
         self.trust = ""  # 1.8.x: declared / refused: did the board's own host take the workspace as trusted (VS Code 1.148 runs the hooks only then)
         self.signin: Dict[str, Any] = {"state": "", "login": "", "at": 0.0}  # 1.8.x: the last hand-over of gh's token: handed, no-gh, not-signed-in, cannot-run, slow, refused
@@ -1203,9 +1204,20 @@ class VsLink:
         how = "" if not code else "standard" if code in ahp.standard_places() else "folder" if str(Path(code).parent) in folders else "path"
         return {"found": bool(code), "version": ahp.code_version(code) if code else "", "off": ahp.switched_off(), "path": code or "", "how": how}
 
-    def own_host(self) -> agenthost.Host:
-        """1.8.x: the board's own agent host, made once (`core.agenthost`); it gets the tool folders and the CA bundle of Local when it starts."""
+    def own_host(self) -> Any:
+        """1.8.x: the board's own agent host, made once (`core.agenthost`); it gets the tool folders and the CA bundle of Local when it starts.
+        1.10: on the CLI way (`cliway.way`), Copilot CLI behind its bridge instead. When the person changed the way, the old one stops and the new one is made."""
+        now = cliway.way(self.root)
+        old = None
         with self.lock:
+            if self.own is not None and self.own_way != now["way"]:
+                old, self.own = self.own, None
+        if old is not None:
+            old.stop()
+        with self.lock:
+            self.own_way = now["way"]
+            if self.own is None and now["way"] == "cli":
+                self.own = cliway.host_for(self.root, cliway.copilot(self.root)["path"])
             if self.own is None:
                 self.own = agenthost.Host(self.root, extra=lambda: {**launchenv.extra(self.root), agenthost.BOARD_VAR: agenthost.board_mark(self.root)}, identities=lambda: conn_core.host_identities(self.root),
                                           path=shortcmd.fresh_path)  # H5b: and the identities chosen; H6: and the PATH of a new terminal
@@ -1258,9 +1270,17 @@ class VsLink:
 
     def _open(self) -> ahp.Connection:
         """1.8.x: start (or adopt) the board's own agent host, connect over its TCP port, and hand it gh's token. No VS Code window is needed."""
+        host = self.own_host()
+        if isinstance(host, cliway.CliHost):  # 1.10: Copilot CLI signs in itself: no token of gh is read or handed
+            host.start()
+            host.wait_ready(OPEN_WAIT)
+            link = host.connect()
+            self._declare_trust(link)
+            with self.lock:
+                self.signin = {"state": "cli", "login": "", "at": time.monotonic()}
+            return link
         if ahp.switched_off():
             raise ahp.NotReady("off")
-        host = self.own_host()
         host.start()
         try:
             endpoint = host.wait_ready(OPEN_WAIT)

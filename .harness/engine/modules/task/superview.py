@@ -6,7 +6,7 @@ Order of `items`: three groups, then the longest wait first inside a group (`wai
 3. the rest (hand-offs, `commit`, `stopped`, `cancelled`).
 Aging (1.8.4): `build(result, age_up)` moves an item that has waited `age_up` seconds or more up one group (group 1 joins group 0, group 2 joins group 1), so held calls cannot starve the decisions; the item says `aged: true`. The order inside a group stays the longest wait first. `age_up=None` is no aging (the order above).
 `go-*` marks (1.9.2, U8): an item of group 3 like the list's "Waits": the board sends the go-on itself, and the mark is still there only when that did not work, so its button (`send`) is the person's. The rows come held (`tasklife.hold_while_working`, 1.8.49): while the agent works, only what holds it (a tool to allow, a question, a held call) is a wait.
-A row has one `waiting_why`, so a task has at most one item. A closed task is left out; a task put aside waits for nothing.
+A row has one `waiting_why`, so a task has at most one item of its own wait (1.9.10: and one more of the kind `propose` for each task its agent proposed and the person has not answered). A closed task is left out; a task put aside waits for nothing.
 
 1.8.4: two items that are not waits of the task's own. `error` (group 0): the chat's last turn ended in an error and the row waits as `stopped` or for nothing; it takes the place of that wait; `resumable` says whether Try again can run it. `stuck` (group 0): the chat runs a turn and the session log
 has been quiet for `board.stuck_seconds`; `idle_s` is the quiet, and its actions are `steer` and `stop`, the actions of the mate menu. A task that waits for the person for another reason is not stuck: its item is that wait.
@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import taskboard, tasklife
 
 BLOCKS = ("confirm", "question", "auth", "asking", "outbox", "autorun", "error", "stuck")
-DECISIONS = ("req", "plan", "promote", "review", "recover", "accept")
+DECISIONS = ("req", "plan", "promote", "review", "recover", "accept", "propose")
 ANSWERS = {name for names in taskboard.ACTIONS_BY_WAIT.values() for name in names} | {"confirm", "question", "send", "answer", "accept", "review dismiss"}  # the actions that answer a wait; pause, close, steer and the like stay on the task page
 
 
@@ -83,6 +83,20 @@ def item_of(row: Dict[str, Any]) -> Dict[str, Any]:
     return item
 
 
+def proposals_of(row: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """1.9.10: the items of the open proposals of a row (`row["super"]["proposals"]`, put by `superfacts`): a task the agent proposes, for the person to Start or Dismiss. A proposal is not the task's own wait: the
+    task may work or wait for something else, and each proposal is an item. `id` carries the proposal's id (a task may have several, each with the time it was made as its `since`)."""
+    facts = row.get("super") if isinstance(row.get("super"), dict) else {}
+    out = []
+    for one in facts.get("proposals") or []:
+        if not isinstance(one, dict) or not one.get("id"):
+            continue
+        out.append({"id": f"{name_of(row)}|propose|{one['id']}", "task": name_of(row), "label": str(row.get("title") or ""), "why": "propose", "since": str(one.get("at") or ""), "waited_s": one.get("waited_s"), "promoted": "",
+                    "title": str(one.get("text") or ""), "detail": str(one.get("why") or ""), "actions": [],
+                    "propose": {key: str(one.get(key) or "") for key in ("id", "name", "kind", "from", "text", "why")}})
+    return out
+
+
 def counts(row: Dict[str, Any]) -> bool:
     """Does this row have an item? A wait of its own (a `go-*` mark too: its button is the person's, U8), not put aside, or an error or stuck chat."""
     if row.get("paused_since"):
@@ -106,7 +120,9 @@ def order_key(entry: Tuple[int, Dict[str, Any]], age_up: Optional[int] = None) -
 def build(result: Dict[str, Any], age_up: Optional[int] = None) -> Dict[str, Any]:
     """`result`: what `BoardServer.rows()` returns; `age_up`: seconds after which an item moves up one group (None: no aging). Returns `status`, `mates` (one per open task, in board order) and `items`."""
     open_rows = [row for row in result.get("rows") or [] if row.get("status") == "open"]
-    found = sorted(((index, item_of(row)) for index, row in enumerate(open_rows) if counts(row)), key=lambda entry: order_key(entry, age_up))
+    wanted = [(index, item_of(row)) for index, row in enumerate(open_rows) if counts(row)]
+    wanted += [(index, item) for index, row in enumerate(open_rows) for item in proposals_of(row)]  # 1.9.10: a proposal is an item of its own, beside the task's wait
+    found = sorted(wanted, key=lambda entry: order_key(entry, age_up))
     for _index, item in found:
         if is_aged(item, age_up):
             item["aged"] = True

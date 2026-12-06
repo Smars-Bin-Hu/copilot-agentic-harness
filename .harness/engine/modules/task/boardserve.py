@@ -22,6 +22,8 @@ Who may do what:
   `/api/draft` lists, adds, edits, deletes and switches the notes of `.task/drafts.json`; `/api/setting` sets the task's model and thinking level (`chat.model`); `review set` runs through `/api/act`.
 - New task (1.6, B73): `/api/create` (paired POST only; `step` options, preview or act) makes a chat in VS Code for a task the agent opens (`chatnew` checks every field again, `vslink.create` does it). It fails
   with a clear reason when VS Code is not ready; nothing is made then.
+- Propose (1.9.10): `/api/propose/start` and `/api/propose/dismiss` (paired POST only; body `{task, id}`) answer the card of a task the agent proposed (`task propose`, `taskpropose.py`): Start goes through `create` (New task's own checks and
+  first message; `source` is the proposing task when the agent asked for its conclusions), Dismiss tells the agent at its next prompt.
 - Run (1.6.50): `/api/run` (paired POST only) starts, reads and stops a command of the person (`taskrun.py`).
 - Rounds (1.6.55): `/api/rounds` (paired POST only) lists the rounds of a task's chat and gives one whole (`chatrounds.py`).
 - Confirm and answer (1.6, B75): `/api/confirm` (allow or deny one tool call) and `/api/answer` (answer one question) are paired POSTs only. The page names the item (`id`, the `toolCallId` or request id,
@@ -86,7 +88,7 @@ from . import superact, superbrain, supercontext, superdirect, superfacts, super
 from . import superday, superjournal, superlearn, superloops, superrun
 from . import subagents as subagents_state
 from . import taskagents
-from . import accept, autorun, boardacts, boardpairs, autorun_board, boardterm, chatask, chatnew, chatsend, common, gatereview, health, intake, mdtree, task as task_ops, taskarchive, taskboard, taskdesk, taskfiles, taskhtml, taskinbox, taskinsight, tasklife, tasksub, taskreview, vslink
+from . import accept, autorun, boardacts, boardpairs, autorun_board, boardterm, chatask, chatnew, chatsend, common, gatereview, health, intake, mdtree, task as task_ops, taskarchive, taskboard, taskdesk, taskfiles, taskhtml, taskinbox, taskinsight, taskpropose, tasklife, tasksub, taskreview, vslink
 from . import ready as readiness
 from . import callrecord, perfreview, reachcheck
 from .common import CommandError
@@ -96,7 +98,7 @@ KNOWN_POST = frozenset((
     "/api/act", "/api/answer", "/api/archive", "/api/autorun/answers", "/api/autorun/on", "/api/autorun/stop", "/api/batch", "/api/bgstop", "/api/board", "/api/callrecord", "/api/cancel",
     "/api/chatconfig", "/api/close", "/api/compact", "/api/company", "/api/confirm", "/api/connections", "/api/copilot-account", "/api/create",
     "/api/desk", "/api/doctor-again", "/api/draft", "/api/export", "/api/extend", "/api/file", "/api/fileop", "/api/gh", "/api/guardon", "/api/held", "/api/hook-ack", "/api/host", "/api/inbox",
-    "/api/intake", "/api/integrity", "/api/kb", "/api/language", "/api/live", "/api/machine", "/api/making", "/api/meter", "/api/pair", "/api/queue",
+    "/api/intake", "/api/integrity", "/api/kb", "/api/language", "/api/live", "/api/machine", "/api/making", "/api/meter", "/api/pair", "/api/propose/dismiss", "/api/propose/start", "/api/queue",
     "/api/reach", "/api/ready", "/api/reboard", "/api/reopen", "/api/report/save", "/api/resume", "/api/retake", "/api/rewind", "/api/rounds", "/api/run", "/api/send", "/api/setting",
     "/api/setup", "/api/shutdown", "/api/skill", "/api/status", "/api/storage", "/api/steer", "/api/stop", "/api/subagents", "/api/super", "/api/super/ask", "/api/super/history",
     "/api/super/history/act", "/api/think", "/api/super/learned", "/api/super/loops", "/api/super/preview", "/api/super/pulse", "/api/super/recharge", "/api/super/route", "/api/super/seen", "/api/super/send",
@@ -3714,6 +3716,22 @@ class Board:
         warn = say("create.warn.initiator", initiator=initiator) if initiator and initiator != "vscode" else ""
         return {"created": True, "name": plan["name"], "initiator": initiator, "warn": warn, "unchecked": not initiator, "text": text, "then": plan.get("then") or "", "model": plan["model"] or {}}
 
+    def propose_start(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """1.9.10: Start on the card of a task the agent proposed (`task propose`): the board's New task flow makes the chat (`create`: the same checks, the same first message, which is the person's own words), with the
+        task whose conclusions it takes as the `source` when the agent asked for that (the chat then forks: `harness-task-fork`). One Start at a time; the proposal is marked started when the chat is made, and stays
+        open when the board could not make it (the reason is shown on the card)."""
+        task, found = self.target(data)
+        with taskpropose.START_LOCK:
+            entry = taskpropose.find_open(found, str(data.get("id", ""))[:40])
+            made = self.create({"step": "act", "name": entry["name"], "kind": entry["kind"], "text": entry["text"], "source": entry.get("from") or ""})
+            taskpropose.mark(self.root, task, entry["id"], taskpropose.STARTED)
+        return {"started": True, "name": entry["name"], "pending": bool(made.get("pending")), "warn": made.get("warn") or ""}
+
+    def propose_dismiss(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """1.9.10: Dismiss on the card: the proposal goes; the agent of the task is told at its next prompt, once."""
+        task, _found = self.target(data)
+        return taskpropose.dismiss(self.root, task, str(data.get("id", ""))[:40])
+
     def draft(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """The Drafts box of the task page (B77): `op` list, add, edit, delete or use (switch a draft in or out of the next send). The answer holds the drafts: they are the person's notes, so only the paired browser reads them."""
         task, _found = self.target(data)
@@ -4156,6 +4174,15 @@ def handler_for(board: Board) -> type:
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 return self.answer(200, {"result": {"started": board.checker.start()}})
+            if path in ("/api/propose/start", "/api/propose/dismiss"):  # 1.9.10: the card of a task the agent proposed: Start (the New task flow) or Dismiss: the paired browser, nothing else
+                if not board.paired(self.token()):
+                    return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
+                try:
+                    result = board.propose_start(data) if path.endswith("/start") else board.propose_dismiss(data)
+                    print(say("serve.did", action=path[len("/api/"):], task=shown_name(board.root, data.get("task", ""))), flush=True)
+                    return self.answer(200, {"result": result})
+                except Exception as error:  # noqa: BLE001 - a refusal is shown on the card
+                    return self.answer(409, {"error": str(error)})
             if path == "/api/create":  # a chat in VS Code and a task the agent opens: the paired browser, nothing else
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})

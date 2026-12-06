@@ -1,0 +1,14 @@
+/* The card of a task the agent proposes (propose.js): on the Live tab of the task page and in the Super view. Colours are tokens (tokens.css). */
+.pr-body{display:flex;flex-direction:column;gap:2px}
+.pr-label{font-size:12px;color:var(--soft)}
+.pr-head{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;min-width:0}
+.pr-name{font-family:var(--mono);font-size:14px;font-weight:600;min-width:0;overflow-wrap:anywhere}
+.pr-kind{flex:none;font-size:11px;line-height:16px;padding:0 6px;border:1px solid var(--line2);border-radius:5px;color:var(--soft)}
+.pr-from{font-size:12px;color:var(--soft)}
+.pr-text{margin:0;min-width:0;overflow-wrap:anywhere;white-space:pre-wrap;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;line-clamp:4;overflow:hidden}
+.pr-bad{margin-top:6px}.pr-bad:empty{display:none}
+.pr-why[hidden]{display:none}
+/* in the Super view (super.js): the reason is on the card, dim; the buttons are the row's */
+.sa-pwhy{margin-top:4px;font-size:12.5px;color:var(--soft);overflow-wrap:anywhere}
+.sa-what .pr-text{font-size:inherit}
+@media (max-width:560px){.pr-text{-webkit-line-clamp:6;line-clamp:6}}

@@ -151,6 +151,11 @@ def task_text(ctx: Context, data: Dict[str, Any]) -> str:
     if workers >= 2:
         lines.append(say("subagents.inject", n=workers))
 
+    from . import taskpropose
+
+    told = taskpropose.news(ctx.root, name, data)  # 1.9.10: the person dismissed a task this agent proposed: said once
+    if told:
+        lines.append(told)
     full = subagents.limit_text(ctx.root, name)  # the Credits limit of the task is reached: wrap up, call no subagent (the person's own messages still go through)
     if full:
         lines.append(full)

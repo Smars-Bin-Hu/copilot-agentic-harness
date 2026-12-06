@@ -26,13 +26,15 @@ from core.lazywork import LazyModule
 from core.paths import repo_root
 
 
-accept, autorun, boardbg, boardserve, common, intake, kbsetup, perfreview, perfroll, taskarchive, refs, task, runrecord, subagents, task_report, taskboard, taskfork, tasklife, taskqueue, taskreview, tasksnap, testdefects, testrecord = (
-    LazyModule("." + name, __package__) for name in "accept autorun boardbg boardserve common intake kbsetup perfreview perfroll taskarchive refs task runrecord subagents task_report taskboard taskfork tasklife taskqueue taskreview tasksnap testdefects testrecord".split()
+accept, autorun, boardbg, boardserve, common, intake, kbsetup, perfreview, perfroll, taskarchive, refs, task, runrecord, subagents, task_report, taskboard, taskfork, taskpropose, tasklife, taskqueue, taskreview, tasksnap, testdefects, testrecord = (
+    LazyModule("." + name, __package__) for name in "accept autorun boardbg boardserve common intake kbsetup perfreview perfroll taskarchive refs task runrecord subagents task_report taskboard taskfork taskpropose tasklife taskqueue taskreview tasksnap testdefects testrecord".split()
 )
 approval, render, starticon, targets = (LazyModule(name, __package__) for name in "core.approval core.render core.starticon core.targets".split())
-# What the parser shows of two of them (same values as taskboard.DEFAULT_REFRESH and intake.PASTE_KINDS; test_cli_imports compares them)
+# What the parser shows of some of them (same values as taskboard.DEFAULT_REFRESH, intake.PASTE_KINDS, taskpropose.KINDS and taskpropose.THIS; test_cli_imports and test_task_propose compare them)
 DEFAULT_REFRESH = 10
 PASTE_KINDS = ("csv", "md", "doc", "txt")
+PROPOSE_KINDS = tuple(kind for kind in tasks.KINDS if kind != "qa")
+PROPOSE_THIS = "@this"
 
 
 def read_text_argument(path: str) -> str:
@@ -204,6 +206,15 @@ def register_task(subparsers: Any) -> None:
     forked.add_argument("--session-id", required=True, help="the session id written at the top of the prompt rules")
     forked.add_argument("--surface", default="vscode", choices=["vscode"])
     forked.set_defaults(handler=lambda a: taskfork.fork(repo_root(), a.name, a.source, a.kind, a.tier, a.session_id, a.surface))
+    proposed = commands.add_parser("propose", help="propose a NEW task to the person instead of starting it: a card on the board (the task page and Super) with Start and Dismiss; the board makes the chat and sends the first message. This session's open task keeps the proposal")
+    proposed.add_argument("name", help="the proposed task's name")
+    proposed.add_argument("--kind", required=True, choices=list(PROPOSE_KINDS))
+    proposed.add_argument("--text", required=True, help="the first message of the new task, in the words the person would say")
+    proposed.add_argument("--why", default="", help="one line: why this is a task of its own")
+    proposed.add_argument("--from", dest="source", nargs="?", const=PROPOSE_THIS, default="", help="the new task takes this task's conclusions (as `task fork` copies them); the value, when given, is this task's name")
+    proposed.add_argument("--session-id", required=True, help="the session id written at the top of the prompt rules")
+    proposed.add_argument("--surface", default="vscode", choices=["vscode"])
+    proposed.set_defaults(handler=lambda a: taskpropose.propose(repo_root(), a.name, a.kind, a.text, a.why, a.source, a.session_id, a.surface))
     off = commands.add_parser("offwork", help="the person leaves for the day: every open task that is not at work is paused at once (terminal or board only)")
     off.set_defaults(handler=lambda a: tasklife.offwork(repo_root()), person_only=True)
     on = commands.add_parser("onwork", help="back at work: the tasks offwork paused are taken back; one paused by hand stays paused")

@@ -527,7 +527,13 @@ class Ready:
         if found["failed"]:
             return {"state": "fail", "why": "failed", "detail": found["failed"]}
         if found["errors"]:
-            return {"state": "fail", "why": "errors", "n": found["errors"], "detail": found["first"], **({"hooks": found["hooks"]} if found.get("hooks") else {})}  # F13: the row has a button that acknowledges the timeouts of the hook
+            try:  # 1.9.8: doctor's own run counts changed guardrail files as an error too; the row then had no Accept, and the Enter screen had no way on (the person, 2026-12-05)
+                import integrity
+
+                stale = len(integrity.changes(self.root))
+            except Exception:  # noqa: BLE001 - the line is shown without the button
+                stale = 0
+            return {"state": "fail", "why": "errors", "n": found["errors"], "detail": found["first"], **({"hooks": found["hooks"]} if found.get("hooks") else {}), **({"integrity": stale} if stale else {})}  # F13: the row has a button that acknowledges the timeouts of the hook
         try:
             from core import toolpacks
 

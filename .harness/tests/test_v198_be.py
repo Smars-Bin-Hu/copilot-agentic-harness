@@ -72,3 +72,23 @@ class EmbedRingTests(unittest.TestCase):
         self.assertTrue(hidden)
         for rule in hidden:
             self.assertNotIn(".tk-ctx", rule.split("{")[0])
+
+
+class AcceptWhenDoctorFoundItTests(unittest.TestCase):
+    """1.9.8 (the person, 2026-12-05): once doctor itself had run after a guardrail file changed, the Enter screen showed the error with no Accept, and there was no way on in the board."""
+
+    def test_the_doctor_line_offers_accept_also_when_doctor_counted_the_change(self) -> None:
+        import tempfile
+        from unittest import mock
+
+        import integrity
+        from modules.task import ready
+        from test_board_enter import StubLink, settled
+
+        with tempfile.TemporaryDirectory() as folder:
+            check = ready.Ready(Path(folder), StubLink({"ready": True, "bound": 0, "unbound": 0, "why": "ok"}), lambda _root: {"errors": 1, "first": "Guardrail files: 2 changed", "failed": ""}, clock=lambda: 1000.0)
+            settled(check)
+            with mock.patch.object(integrity, "changes", return_value=["a.py", "b.py"]):
+                self.assertEqual(check.doctor_line().get("integrity"), 2)
+            with mock.patch.object(integrity, "changes", return_value=[]):
+                self.assertNotIn("integrity", check.doctor_line())  # another error: no Accept

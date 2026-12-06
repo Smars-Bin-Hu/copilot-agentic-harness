@@ -85,18 +85,21 @@ class TableTests(unittest.TestCase):
             self.assertEqual(promptsource.source_of(second), promptsource.BOARD, language)
             self.assertEqual(promptsource.source_of(second + "\n" + first), promptsource.BOARD, language)
 
-    def test_what_chatsend_and_the_first_messages_make_is_the_board_s(self) -> None:
+    def test_what_chatsend_and_the_first_messages_make_is_the_board_s_but_new_task_and_go_on_are_the_person_s(self) -> None:
         for why in chatsend.GO:
             self.assertEqual(promptsource.source_of(chatsend.template(why)), promptsource.BOARD, why)
             self.assertEqual(promptsource.source_of(chatsend.compose(chatsend.template(why), "zh", ["a note of the person"])), promptsource.BOARD, why)
         self.assertEqual(promptsource.source_of(chatsend.COMPACT_TEXT), promptsource.BOARD)
         for plan in ({"source": "", "name": "n", "kind": "dev", "text": "look at x", "lang": "en"}, {"source": "other", "name": "n", "kind": "rca", "text": "", "lang": "zh", "then": True, "skill": "harness-x"}):
-            self.assertEqual(promptsource.source_of(chatnew.first_message(plan)), promptsource.BOARD)
+            self.assertEqual(promptsource.source_of(chatnew.first_message(plan)), promptsource.PERSON)  # 1.9.9: New task is the person's
         for language in ("en", "zh"):
             for reopen, after in ((False, False), (True, False), (False, True)):
                 for text in ("", "my own words"):
                     made = superdirect.first_message(None, "a-task", language, text, reopen, after)
-                    self.assertEqual(promptsource.source_of(made), promptsource.BOARD, (language, reopen, after, text))
+                    want = promptsource.PERSON if not (reopen or after) else promptsource.BOARD  # 1.9.9: "Go on in a new chat" is the person's
+                    self.assertEqual(promptsource.source_of(made), want, (language, reopen, after, text))
+                    moved = superdirect.first_message(None, "a-task", language, text, brief=True)  # the board moved the task to a new chat by itself
+                    self.assertEqual(promptsource.source_of(made if reopen or after else moved), promptsource.BOARD, (language, text))
 
     # Marks of the board that are not the board's own prompt: the person's words go after them (`/harness-ask` of the super view's question to a task), or the text is the super agent's own chat (`/harness-super`, its digest and the person's request).
     NOT_PROMPTS = {"/harness-ask", "/harness-super"}

@@ -109,7 +109,8 @@ class WorkbenchPaneTests(unittest.TestCase):
             self.assertIn(needle, win)
         for needle in (".tw-wide .tw-tab-t{display:block}", ".tw-sav{", ".tw-tab[data-k=\"wait\"] .tw-wd", ".tw-tab:hover .tw-tab-x"):
             self.assertIn(needle, style)
-        self.assertIn("border-radius:10px;background:#16181c", style)  # F20: Super is a square dark head, bigger than a task's round one
+        self.assertIn(".tw-sav{width:36px;height:36px;margin-left:-3px;border-radius:10px", style)  # F20: Super is a square head, bigger than a task's round one
+        self.assertIn('"tw-sav face-super"', win)  # 1.9.9: its light face (robot.css), not the dark head of F20
 
     def test_the_battery_reads_super_js_and_the_popover_recharges_by_post(self) -> None:
         script = source("workbench.js")

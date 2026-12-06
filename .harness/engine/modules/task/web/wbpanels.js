@@ -224,6 +224,15 @@ const WBPANELS = (function () {
     const opened = {look: false, pipe: false, time: false, spend: false};  // the blocks of Data that show their whole list
     let closedMoreN = 0, models = [], byName = new Map(), closedN = 0, closedBy = {}, timer = 0, root = null, current = null, rootNode = null, lastVis = null, pop = null, popSpec = null, frame = 0;
 
+    // 1.9.9: the super agent in the graph: the robot's own head (robot.js) on its light tile, as everywhere else (robot.css `.face-super`); two eyes when robot.js is not there
+    function bossHead(sx, sy, sr) {
+      const size = sr * 1.5;
+      if (typeof ROBOT === "undefined" || !ROBOT.svg) return el("g", null, el("circle", {cx: (sx - sr * .36).toFixed(1), cy: (sy - sr * .08).toFixed(1), r: (sr * .16).toFixed(1), class: "wbp-bosseye"}), el("circle", {cx: (sx + sr * .36).toFixed(1), cy: (sy - sr * .08).toFixed(1), r: (sr * .16).toFixed(1), class: "wbp-bosseye"}));
+      const head = ROBOT.svg({head: true});
+      for (const [name, value] of Object.entries({x: (sx - size / 2).toFixed(1), y: (sy - size / 2).toFixed(1), width: size.toFixed(1), height: size.toFixed(1)})) head.setAttribute(name, value);
+      head.style.width = head.style.height = size.toFixed(1) + "px";  // robot.css gives `.robot` an auto height, which a nested svg would take as the whole picture
+      return el("g", {class: "face-super wbp-bosshead"}, head);
+    }
     // ---- the avatar of a task: a round robot, the ring is its state, the eyes its own colour ----
     function avatar(info, size) {
       return h("span", {class: "wbp-av wbp-i" + info.id + " " + KC(info.kind), style: "--s:" + (size || 20) + "px", "data-wbp-task": info.name, "data-wbp-hv": ""});
@@ -281,7 +290,7 @@ const WBPANELS = (function () {
         kids.append(h("button", {type: "button", class: "wbp-grp " + KC(kind), "data-wbp-fold": kind, "aria-expanded": open ? "true" : "false", title: put ? t("super.head.paused", {n: put}) : null}, h("span", null, (open ? "▾ " : "▸ ") + t(GRP[kind])), h("b", null, String(group.length))));
         if (open) for (const info of group) kids.append(...taskRow(info));  // a folded group is not drawn
       }
-      const head = h("div", {class: "wbp-root"}, h("span", {class: "wbp-bot", "aria-hidden": "true"}), h("b", null, t("super.name")), h("span", {class: "wbp-w"}, t("super.wb.tree.watches", {n: list.length})));
+      const head = h("div", {class: "wbp-root"}, h("span", {class: "wbp-bot face-super", "aria-hidden": "true"}, typeof ROBOT !== "undefined" ? ROBOT.svg({head: true}) : null), h("b", null, t("super.name")), h("span", {class: "wbp-w"}, t("super.wb.tree.watches", {n: list.length})));
       return [head, list.length ? kids : h("div", {class: "wb-soon"}, t("super.wb.none"))];
     }
 
@@ -558,7 +567,7 @@ const WBPANELS = (function () {
         el("title", null, t("super.wb.bridge.boss.tip")),
         target === "\u0000super" ? el("rect", {x: sx - sr - 5, y: sy - sr - 5, width: sr * 2 + 10, height: sr * 2 + 10, rx: (sr * .5).toFixed(1), class: "wbp-ring wbp-bossring"}) : null,
         el("rect", {x: sx - sr, y: sy - sr, width: sr * 2, height: sr * 2, rx: (sr * .34).toFixed(1), class: "wbp-boss"}),
-          el("circle", {cx: (sx - sr * .36).toFixed(1), cy: (sy - sr * .08).toFixed(1), r: (sr * .16).toFixed(1), class: "wbp-bosseye"}), el("circle", {cx: (sx + sr * .36).toFixed(1), cy: (sy - sr * .08).toFixed(1), r: (sr * .16).toFixed(1), class: "wbp-bosseye"})));
+        bossHead(sx, sy, sr)));
       if (big) out.push(el("text", {x: sx, y: sy + sr + 18, "text-anchor": "middle", class: "wbp-bossname", "font-size": 12.5}, t("super.name")));
       if (!nodes.length) out.push(el("text", {x: sx, y: (big ? sy + sr + 46 : sy + sr + 30), "text-anchor": "middle", class: "wbp-lb wbp-k-idle", "font-size": 12}, t("super.wb.none")));
       const content = Math.max(H, Math.ceil(bottom + 10));  // a picture that needs more height than the place has is drawn smaller, never cut

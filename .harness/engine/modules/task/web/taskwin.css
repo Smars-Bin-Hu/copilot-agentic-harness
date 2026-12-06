@@ -73,13 +73,11 @@
 .tw-leg{display:grid;gap:3px;margin-top:6px;padding-top:6px;border-top:1px solid var(--line)}
 .tw-tip{display:grid;gap:2px;min-width:0}
 .tw-tip-sub{color:var(--soft);font-size:12px}
-/* Super (F20): a square dark head like the logo, a bit bigger, a line under it */
+/* Super (F20): its square head, a bit bigger, a line under it. 1.9.9: the super agent's light face (robot.css `.face-super`); the eyes are white, or the colour of its state (waits, idle, error) */
 .tw-sup{padding-top:6px;padding-bottom:8px;margin-bottom:2px}
-.tw-sav{width:36px;height:36px;margin-left:-3px;border-radius:10px;background:#16181c;box-shadow:0 0 0 1px var(--line2);--c:var(--good-dot)}
+.tw-sav{width:36px;height:36px;margin-left:-3px;border-radius:10px;box-shadow:0 0 0 1px var(--line2);--c:#ffffff}
 .tw-sav .robot{width:26px}
-.tw-sav .robot .r-head{fill:#2a2d33;stroke:#4a4f58}
-.tw-sav .robot .r-visor{fill:#0b0c0e}
-.tw-sav .robot .r-ant{stroke:#4a4f58}
+.tw-sav.face-super .robot{--c:inherit}
 .tw-sup[data-k="wait"] .tw-sav{--c:var(--hot-dot);box-shadow:0 0 0 2px var(--hot-dot)}
 .tw-sup[data-k="idle"] .tw-sav{--c:var(--soft)}
 .tw-sup[data-k="err"] .tw-sav{--c:var(--bad)}

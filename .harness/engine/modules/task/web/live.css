@@ -547,3 +547,34 @@ button.lt-back{background:none;font:12px var(--sans);cursor:pointer}
 .fc-bot{border-radius:8px;border:1px solid var(--line2);background:var(--robot-visor)}
 .fc-bot svg{width:20px;height:auto;display:block}.fc svg{display:block}
 .fc.sm{width:20px;height:20px;font-size:9px}.fc-bot.sm svg{width:15px}.fc-hx.sm{border-radius:6px}
+
+/* 1.9.9: the time of each message, the agent's face once per run, the final reply, the board as a centred system line, the super agent, a subagent's face. */
+.fi-at{display:block;margin-top:3px;font-size:11px;line-height:1.3;color:var(--soft);font-variant-numeric:tabular-nums;cursor:default;white-space:nowrap}
+.fi-at[hidden]{display:none}
+.fi-you .fb{flex-direction:column;align-items:flex-end}
+.fi-when{display:flex;align-items:center;gap:8px}
+.fi-when .fi-at{margin-top:3px}
+.fi-fin{margin-top:3px;font-size:11px;font-weight:600;color:var(--good-dot);white-space:nowrap}
+.fi-fin::before{content:"\2713\00a0"}
+.fi-fin[hidden]{display:none}
+.fi-text.fi-cont>.fc{visibility:hidden}
+.fi-sys{padding-top:2px;padding-bottom:2px}
+.fi-sys .fb{display:block}
+.sys-line{display:flex;align-items:center;gap:8px;min-width:0;color:var(--soft)}
+.sys-line::before,.sys-line::after{content:"";flex:1 1 24px;min-width:16px;border-top:1px dashed var(--line2)}
+.fi-sys .hx-bub{flex:0 1 auto;max-width:72%;border:0;padding:2px 4px;border-radius:6px}
+.fi-sys .hx-bub:hover,.fi-sys .hx-bub:focus-visible{background:var(--bub)}
+.fi-sys .fi-at{margin-top:0}
+.fi-sys.is-open .sys-line{align-items:flex-start}
+.fi-su{padding-top:6px;padding-bottom:6px}
+.fi-su .dot{display:none}
+.fi-su>.fc{position:absolute;left:-9px;top:6px;z-index:1}
+.fi-su .fb{margin-left:27px}
+.su-box{max-width:min(760px,100%);padding:7px 13px 8px;border:1px solid #e2d2f3;border-radius:12px 12px 12px 4px;background:#f6effd;min-width:0}
+html[data-theme="dark"] .su-box{background:#2b2438;border-color:#4a3a66}
+.su-name{font:600 11px/1.3 var(--sans);color:#7c4dbe;margin-bottom:2px}
+html[data-theme="dark"] .su-name{color:#b99ae6}
+.fc-sub{background:var(--card)!important;border:1.5px dashed var(--line2)!important}
+.fc-sub svg{filter:grayscale(1);opacity:.55}
+.fc-kind{border-radius:6px;border:1px dashed var(--line2);background:var(--card);color:var(--soft)}
+.fc-kind svg{width:13px;height:13px}

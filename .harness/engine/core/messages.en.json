@@ -6840,6 +6840,8 @@
   "desk.faces.kind.hook": "The harness: a reminder or a message it sent by itself, not you.",
   "desk.faces.kind.agent": "The agent called a subagent: this is the call message, not you.",
   "desk.faces.open": "Click to read it all.",
+  "desk.live.final": "Final reply",
+  "desk.faces.super": "The super agent sent this to the task for you.",
   "desk.rounds.gap.wait": "The agent waited for you",
   "desk.rounds.gap.idle": "Nothing happened",
   "desk.ctx.big": "Context {percent}%",

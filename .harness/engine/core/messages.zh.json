@@ -6840,6 +6840,8 @@
   "desk.faces.kind.hook": "Harness：它自己发的提醒或消息，不是你写的。",
   "desk.faces.kind.agent": "这个 agent 在调用 subagent：这是调用消息，不是你写的。",
   "desk.faces.open": "点击看全文。",
+  "desk.live.final": "最终回复",
+  "desk.faces.super": "这是 Super 替你发给任务的。",
   "desk.rounds.gap.wait": "agent 在等你",
   "desk.rounds.gap.idle": "这段时间没有动静",
   "desk.ctx.big": "上下文 {percent}%",

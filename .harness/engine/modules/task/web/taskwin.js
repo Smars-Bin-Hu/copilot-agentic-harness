@@ -241,7 +241,7 @@ const TASKWIN = (function () {
     const divider = h("div", {class: "tw-div", role: "separator", title: t("board.win.divider"), "aria-label": t("board.win.divider"), hidden: ""});
     // The Super pane's place on the rail (pin): a button that is hidden until something is pinned.
     const sup = h("button", {type: "button", class: "tw-sup", role: "tab", "aria-selected": "false", "aria-label": t("super.name"), hidden: ""},
-      h("span", {class: "tw-sav", "aria-hidden": "true"}, head(), h("i", {class: "tw-wd"})), h("span", {class: "tw-tab-t"}, t("board.win.rail.super")));
+      h("span", {class: "tw-sav face-super", "aria-hidden": "true"}, head(), h("i", {class: "tw-wd"})), h("span", {class: "tw-tab-t"}, t("board.win.rail.super")));  // 1.9.9: the super agent's light face (robot.css)
     supSlot.append(sup);
     ui = {win, rail, tabs, body, out, max, mode, back, divider, strip, chips, sup, sep, list, more, supSlot};
     frames = TASKFRAMES.create({tabs, frames: body, prefix: "tw", title: (name) => t("super.wb.task.frame", {name}), changed, decorate,

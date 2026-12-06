@@ -39,7 +39,7 @@ from core import agenthost, ahp, config, copilot_events, ghauth, launchenv, mess
 from core.paths import utc_now
 from core import connections as conn_core
 
-from . import autorun, autorun_relay, autorun_start, chatask, chatctx, chatlink, chatlive, chatnew, chatsend, chatstream, common, hostmemo, judgeguard, modelcheck, modellist, rewind, task as task_ops, tasklife, tasksub
+from . import autorun, autorun_relay, autorun_start, chatask, chatctx, chatlink, chatlive, chatnew, chatsend, chatstream, common, hostmemo, judgeguard, modelcheck, modellist, promptsource, rewind, task as task_ops, tasklife, tasksub
 
 TASKS_EVERY = 3.0  # seconds between two looks at the tasks and their chats
 RELIST_EVERY = 180.0  # a whole new list of chats, in case a notification was missed
@@ -459,6 +459,12 @@ class VsLink:
         """`_live`, and (1.9.8, the person) what each subagent shown spent: `sub.aiu`, in credits, from the events file of the chat's Copilot sessions, read after the lock is let go
         (`copilot_events.sub_credits`, cached while the file does not change). A subagent the file says nothing about gets no number."""
         answer = self._live(task, last, have)
+        said = [item for item in answer.get("items") or [] if isinstance(item, dict) and item.get("k") == "me" and not item.get("same") and item.get("source") in (promptsource.PERSON, promptsource.BOARD)]
+        if said:  # 1.9.9: a message the super agent sent shows its face (`.task/sent.jsonl`, read after the lock is let go)
+            sends = promptsource.super_sends(self.root, f"{tasks.TASKS_DIR}/{task}" if "/" not in task else task)
+            for item in said:
+                if promptsource.by_super(sends, item.get("text"), item["t0"] / 1000.0 if item.get("t0") else None):
+                    item["source"] = promptsource.SUPER
         subs = [item for item in answer.get("items") or [] if isinstance(item, dict) and isinstance(item.get("sub"), dict)]
         if subs:
             with self.lock:

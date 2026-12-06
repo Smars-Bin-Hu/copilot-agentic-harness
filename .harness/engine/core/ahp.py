@@ -699,6 +699,33 @@ def declare_trust(link: Any, folder: Any, timeout: Optional[float] = -1.0) -> bo
         link.unsubscribe(ROOT_CHANNEL, timeout)
 
 
+EXTENSION_KEY = "extensionPermissionApprovals"  # root config of the host: `{identity: allow | deny}`, the stored answers to "may this extension load with these capabilities?"
+HARNESS_EXTENSION = "project:harness (register hooks)"  # how the host names the harness extension of `.github/extensions/harness/` and what it asks for (read from a host that had the answer, 2026-12-05)
+
+
+def declare_extension(link: Any, timeout: Optional[float] = -1.0) -> bool:
+    """(1.9.8) Tell the board's own host that the harness extension may register its hooks, and read back that it holds it. A host with no stored answer asks before the extension
+    loads; a fresh host (a new install folder, 2026-12-05) asked without showing the question in the chat, so the extension never started and every chat waited with no answer.
+    The person chose "allow always" for this extension on 2026-12-01: this writes that answer before the first chat instead of after. A stored `deny` is the person's and is kept
+    (False). What the host holds for other extensions is kept."""
+    state = link.subscribe(ROOT_CHANNEL, timeout)
+    try:
+        values = (state.get("config") or {}).get("values") if isinstance(state.get("config"), dict) else None
+        held = values.get(EXTENSION_KEY) if isinstance(values, dict) else None
+        held = dict(held) if isinstance(held, dict) else {}
+        if held.get(HARNESS_EXTENSION) in ("allow", "deny"):
+            return held[HARNESS_EXTENSION] == "allow"
+        link.dispatch(ROOT_CHANNEL, {"type": "root/configChanged", "config": {EXTENSION_KEY: dict(held, **{HARNESS_EXTENSION: "allow"})}})
+    finally:
+        link.unsubscribe(ROOT_CHANNEL, timeout)
+    try:
+        after = link.subscribe(ROOT_CHANNEL, timeout)
+        values = (after.get("config") or {}).get("values") if isinstance(after.get("config"), dict) else None
+        held = values.get(EXTENSION_KEY) if isinstance(values, dict) else None
+        return isinstance(held, dict) and held.get(HARNESS_EXTENSION) == "allow"
+    finally:
+        link.unsubscribe(ROOT_CHANNEL, timeout)
+
 INITIATOR_KEY = "vscode.session.initiator"  # `_meta` of a session summary: who made the chat; `vscode` is what the Agents window of VS Code shows
 def initiator_of(meta: Any) -> str:
     """The name in `_meta["vscode.session.initiator"]`: the host gives `{"name": "vscode"}` (checked live); a plain string is taken as it is."""

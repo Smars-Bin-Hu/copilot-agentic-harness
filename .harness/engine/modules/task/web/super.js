@@ -611,11 +611,16 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       row.remove();
       foldChat();
     }
+    // 1.9.8: a turn that ended with no text (stopped, or an error) says so, in grey, instead of an empty bubble that looked like an answer (the history page already did).
+    function answerText(message) {
+      if (String(message.text || "").trim()) return h("div", {class: "sa-text"}, rich(message.text));
+      return h("div", {class: "sa-text sa-none"}, t(message.end === "cancelled" ? "super.answer.stopped" : message.end === "error" ? "super.answer.error" : "super.hist.noanswer"));
+    }
     function addAgent(message) {
       // 1.9.2 (N4): the square robot mark on the left, no "Super agent 12:25" line; under the bubble one small line: the judgment mark and what the answer cost (hover: model, tokens, cache).
       const under = SUPERFEED.under(message);
       const row = h("div", {class: "sa-row"}, SUPERFEED.botAvatar(),
-        h("div", {class: "sa-col"}, h("div", {class: "sa-bub agent"}, h("div", {class: "sa-text"}, rich(message.text)), actCard(message), under), SUPERFEED.markOf(message)));
+        h("div", {class: "sa-col"}, h("div", {class: "sa-bub agent"}, answerText(message), actCard(message), under), SUPERFEED.markOf(message)));
       if (Number.isFinite(Date.parse(message.at || ""))) row.dataset.ms = String(Date.parse(message.at));
       chatRows.push(row);
       add(row);

@@ -118,12 +118,12 @@ class LookTests(unittest.TestCase):
         self.assertEqual(judgeguard.look(chat(running), NEVER, NOW, turn_started=NOW - judgeguard.ARM_S + 1), [])
         acts = judgeguard.look(chat(running), NEVER, NOW, turn_started=NOW - judgeguard.ARM_S - 1)
         self.assertEqual([(act["do"], act["why"], act["reason"]) for act in acts], [("cancel", "nostart", "never")])
-        self.assertEqual(judgeguard.look(chat([]), NEVER, NOW, turn_started=NOW - judgeguard.ARM_S - 600), [])  # a turn that only writes text ran nothing unjudged
+        self.assertEqual(judgeguard.look(chat([{"kind": "markdown", "content": "An answer"}]), NEVER, NOW, turn_started=NOW - judgeguard.ARM_S - 600), [])  # a turn that only writes text ran nothing unjudged
 
     def test_the_host_s_synthetic_skill_call_is_no_tool_call_so_a_slash_message_is_not_stopped_as_nostart(self) -> None:
         """1.9.2 (hotfix), work PC 2026-12-03: `/harness-my-task ...` made the host note a "skill" call at once; ARM_S had run out while the host prepared the new session, and the turn was stopped
         0.1 s after its extension connected. The note ran nothing, so it counts as nothing."""
-        late = NOW - judgeguard.ARM_S - 600
+        late = NOW - judgeguard.ARM_S - 60  # past ARM_S, within SILENT_S (1.9.8: a turn that shows nothing for longer is stuck)
         only = chat([skill_note()])
         self.assertFalse(judgeguard.called(only))
         self.assertEqual(judgeguard.look(only, NEVER, NOW, turn_started=late), [])
@@ -173,6 +173,19 @@ class LookTests(unittest.TestCase):
         self.assertEqual([(act["do"], act["why"]) for act in judgeguard.look(running, NEVER, NOW, turn_started=late)], [("cancel", "nostart")])  # an old chat (no creating phase): as before
         waiting = chat([call("c1")])
         self.assertEqual(kinds(judgeguard.look(waiting, NEVER, NOW, turn_started=late, preparing=True)), ["deny", "cancel"])  # a call nobody judged is still not run (stopped as unjudged)
+
+    def test_a_turn_that_shows_nothing_for_SILENT_S_with_no_extension_is_stopped(self) -> None:
+        """1.9.8: on a fresh agent host the extension waited for a load answer the host never showed; the turn showed nothing and never ended (Mac, 2026-12-05)."""
+        late = NOW - judgeguard.SILENT_S - 1
+        for presence in ({"state": "unknown"}, NEVER):
+            acts = judgeguard.look(chat([]), presence, NOW, turn_started=late)
+            self.assertEqual([(act["do"], act["why"], act["reason"]) for act in acts], [("cancel", "nostart", "silent")])
+        self.assertEqual(judgeguard.look(chat([]), CONNECTED, NOW, turn_started=late), [])  # an extension is there: a long model call is not stuck
+        self.assertEqual(judgeguard.look(chat([]), NEVER, NOW, turn_started=NOW - judgeguard.SILENT_S + 5), [])  # within the limit
+        self.assertEqual(judgeguard.look(chat([]), NEVER, NOW, turn_started=late, preparing=True), [])  # the host still prepares the session
+        self.assertEqual([act["why"] for act in judgeguard.look(chat([skill_note()]), NEVER, NOW, turn_started=late)], ["nostart"])  # the host's own note of a `/skill` message is not a sign of life
+        text = chat([{"kind": "markdown", "content": "Thinking about it"}])
+        self.assertEqual(judgeguard.look(text, {"state": "unknown"}, NOW, turn_started=late), [])  # something came: the turn moves
 
     def test_while_the_chat_s_copilot_session_id_is_unknown_the_turn_is_stopped_only_once_a_tool_call_came(self) -> None:
         unknown = {"state": "unknown"}

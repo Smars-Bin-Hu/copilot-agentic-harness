@@ -152,6 +152,27 @@ def rel(root: Path, path: Path) -> str:
 # --- start, status, close ------------------------------------------------------------------------
 
 
+def let_go_chat(root: Path, task: str, went_to: str) -> None:
+    """1.9.13: the chat of `task` went on with another task (`task open` there): the task no longer names that chat as its own. A chat the board made is bound by the task's file first (`chat.how = "board"`),
+    so the page of the task left behind went on showing the other task's work in Live. The model the person chose for it stays. Never raises: the move itself is done."""
+    try:
+        path = tasks.state_file(root, task)
+        with state_lock(path):
+            data = tasks.read(root, task)
+            chat = (data or {}).get("chat")
+            if not isinstance(chat, dict) or not chat.get("session"):
+                return
+            if chat.get("model"):
+                data["chat"] = {"model": chat["model"]}
+            else:
+                data.pop("chat", None)
+            note(data, "chat-left", went_to)
+            atomic_write(path, data)
+        notify.changed(root, name_of(task))
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def attach(root: Path, raw_task: str, session_id: str, surface: str = "vscode", branch: str = "", kind: str = "", tier: str = "") -> Dict[str, Any]:
     """The session picks the task up: the first time, again, or for a new round after a promote. Called by `task new` and `task open`.
 
@@ -229,6 +250,8 @@ def attach(root: Path, raw_task: str, session_id: str, surface: str = "vscode", 
         state["active_task"] = task
         state.pop("after_review", None)  # a task picked up ends the checks after the close this session was doing (1.8.18)
     notify.changed(root, name_of(task))  # 1.9.x: `task open` wrote task.json and told nobody; the board watches that file slowly now (the notice names the folder; never raises)
+    if left:
+        let_go_chat(root, left, name_of(task))
     approved = tasks.plan_approved(root, task, data)
     result: Dict[str, Any] = {
         "task": task, "round": data["round"], "resumed": resumed and not new_round, "new_round": new_round,

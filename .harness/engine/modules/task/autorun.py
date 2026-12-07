@@ -430,15 +430,33 @@ def reopen_answered(root: Path, task: str, data: Optional[Dict[str, Any]] = None
     return opened
 
 
+def asked_by_person(root: Path, data: Dict[str, Any]) -> bool:
+    """1.9.13: did the person's own words start the turn the task's chat is in (the prompt `handler.on_user_prompt` kept)? A text of the board (an autorun relay, an approval, a Stop reason) is not. No record: False."""
+    try:
+        from core.state import read_state, state_path
+
+        from . import promptsource
+
+        surface, session_id = str(data.get("surface") or "vscode"), str(data.get("session_id") or "")
+        if not session_id:
+            return False
+        head = ((read_state(state_path(root, surface, session_id), surface, session_id).get("modules") or {}).get("task") or {}).get("prompt") or {}
+        return bool(head.get("head")) and promptsource.source_of(head["head"]) == promptsource.PERSON
+    except Exception:  # noqa: BLE001 - not known: not the person's
+        return False
+
+
 def answer(root: Path, raw_task: str = "", answers: Any = None, interactive: Optional[bool] = None) -> Dict[str, Any]:
     """The person answers questions of QUESTIONS.md (AUTORUN-API section 6; the board's `POST /api/autorun/answers`, the terminal's `task autorun answer`). Some answers may be sent; the rest stay open. Under the
     task lock, all or none of the answers are written (an unknown id is refused, a question that is answered already is `StateRefused`: the board says `not-applied`). Refused too: a task whose run is neither
     `questions` nor `on`. When no question is left open: every parked step whose questions are all answered is open again (`[?]` to `[ ]`), a run in `questions` goes back to `on` with the same picks and no new
     check, and `relay_wanted` is set (the board wakes the agent as it does for any run that is on). The ids answered are kept in task.json (`answered_questions`, written here under the task lock): a line ticked `[x]` in the file without its id there is still open (the agent writes the file too). An answered `(check N)` question takes checkpoint N off `review.parked_at` and gives it `review.extra_checks` more checks (`taskreview.unpark`). Returns `{task, autorun, answered, open, reopened}`."""
-    task_ops.person("task autorun answer", interactive, typed=False)
+    person = approval.is_person(interactive)
     task = task_ops.resolve(root, raw_task)
     with task_ops.locked(root, task) as data:
         task_ops.require_open(data)
+        if not person and not asked_by_person(root, data):  # 1.9.13: the agent writes the answers the person gave in the chat; a turn the board or autorun started is not the person's answer
+            raise CommandError(say("autorun.answer.not_person", command=cli_command(), name=task_ops.name_of(task)))
         run = state_of(data)
         live = run.get("state") in LIVE
         if not live and not run.get("started_at"):  # 1.9.7 (walk C9): a run that is off after it ran (a Credits-limit stop, a person's stop) still takes the answers: they are kept for when it goes on

@@ -300,6 +300,7 @@ def on_user_prompt(event: HookEvent, ctx: Context) -> Optional[Decision]:
     asked = user_review(event)
     state = ctx.module_state(NAME)
     state["relay"] = {"wrote": False, "task_file": False, "reminded": False, "at": time.time()}  # a new prompt, a new count
+    state["prompt"] = {"head": str(event.prompt or "")[:4000], "at": time.time()}  # 1.9.13: the prompt that started this turn; `autorun.answer` asks whether the person wrote it (`promptsource.source_of`, read only then)
     state["review_n"] = asked  # for a task this prompt goes on to make or open
     reply = reply_marker(event.words)
     if reply:

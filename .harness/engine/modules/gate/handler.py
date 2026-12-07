@@ -152,6 +152,10 @@ def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: d
         return Decision(permission="deny", reason=said, facts={"kind": "list-refused"})
     if harnesscmd.runs_wait(event.command) and str(tool_arguments(event).get("mode") or "sync").strip().lower() != "sync":  # 1.9.4 (D4): a `harness wait` in the background ends the turn's sleep with a new turn when the person answers; only the foreground lap is allowed (`async`, or a mode this gate does not know, is refused)
         return Decision(permission="deny", reason=rules.say("gate.wait.background"), facts={"kind": "wait-background"})
+    made = harnesscmd.new_task_in(event.command)
+    held = str(ctx.state.get("active_task") or "")
+    if made is not None and held and (tasks.read(ctx.root, held) or {}).get("status") == "open":  # 1.9.13: a chat that works on an open task makes no second one (it would leave the first without its chat): the agent proposes it, the person starts it with one click
+        return Decision(permission="deny", reason=rules.say("task.new.inside", task=held.rsplit("/", 1)[-1], name=made or "<name>"), facts={"kind": "new-task-inside"})
     other = harnesscmd.job_task_refusal(event.command, str(ctx.state.get("active_task") or ""), ctx.root)  # 1.9 (LJ-3): a job is watched for this chat's own task only
     if other:
         return Decision(permission="deny", reason=rules.say("job.other_task", task=other), facts={"kind": "job-other-task"})

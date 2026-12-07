@@ -1594,8 +1594,10 @@ class AnswerTests(QuestionsStateTests):
     def test_a_task_that_is_not_in_a_run_or_a_caller_that_is_not_a_person_is_refused(self) -> None:
         self.wait()
         before = self.lines()
-        with self.assertRaises(CommandError):
+        self.prompt(autorun.say("autorun.relay.text", task=TASK))  # 1.9.13: the turn the board's relay started: the agent may not answer for the person
+        with self.assertRaises(CommandError) as caught:
             self.answer([{"id": "Q1", "option": 0}], interactive=False)
+        self.assertEqual(str(caught.exception), autorun.say("autorun.answer.not_person", command=autorun.cli_command(), name=NAME))
         self.assertEqual(self.lines(), before)
         with task_ops.locked(self.root, TASK) as data:
             data.pop("autorun", None)  # 1.9.7 (C9): only a task that never ran is refused; a run that is off takes the answers (test_the_answers_of_a_run_that_is_off_are_kept)
@@ -1620,16 +1622,25 @@ class AnswerTests(QuestionsStateTests):
         run = self.run_state()
         self.assertEqual((run["state"], run["stopped"]["why"]), ("off", "person"))
 
-    def test_the_terminal_command_writes_the_same_and_only_for_a_person(self) -> None:
+    def test_the_agent_writes_the_answers_the_person_gave_in_this_turn(self) -> None:
+        """1.9.13: the person answers in the chat ("Q1: Business days"); the agent writes it with the command. The record says the answer, as the board's Answers window would."""
+        self.wait()
+        self.prompt("Q1: Business days. Q2 later.")
+        found = self.answer([{"id": "Q1", "text": "Business days"}], interactive=False)
+        self.assertEqual((found["answered"], found["open"]), (["Q1"], ["Q2"]))
+        self.assertTrue(autorun.questions_of(self.root, TASK)[0]["answered"])
+
+    def test_the_terminal_command_writes_the_same_and_the_agent_only_with_the_persons_words(self) -> None:
         from modules.task import commands
 
         self.wait()
-        self.assertIn("不由 agent 运行", self.refused("task", "autorun", "answer", "Q1", "x"))
+        self.prompt(autorun.say("autorun.relay.text", task=TASK))
+        self.assertIn(autorun.say("autorun.answer.not_person", command=autorun.cli_command(), name=NAME).split("。")[0][:20], self.refused("task", "autorun", "answer", "Q1", "x"))
         self.assertEqual(self.lines(), self.QUESTIONS)
         parser = argparse.ArgumentParser()
         commands.register_task(parser.add_subparsers(dest="top"))
         args = parser.parse_args(["task", "autorun", "answer", "Q1", "Business days", "--task", NAME])
-        self.assertTrue(args.person_only)
+        self.assertFalse(getattr(args, "person_only", False))  # the agent reads the answer as JSON
         with mock.patch.object(commands, "repo_root", return_value=self.root), mock.patch("core.approval.terminal_person", return_value=True):
             found = args.handler(args)
             self.assertEqual((found["autorun"], found["answered"], found["open"]), ("questions", ["Q1"], ["Q2"]))

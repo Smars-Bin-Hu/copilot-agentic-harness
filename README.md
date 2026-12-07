@@ -4,7 +4,7 @@
 
 This branch holds the monitor and the checks that are open now. It has no harness code.
 
-The open checks cover 1.9.2 to 1.9.11 on one install of **1.9.11** (1.9.10 does for all but step 7 of check 4), by aspect (installing and doctor are not part of this round):
+The open checks cover 1.9.2 to 1.9.13 on one install of **1.9.13** (1.9.10 does for all but step 7 of check 4 and steps 8–9 of check 2), by aspect (installing and doctor are not part of this round):
 
 | File | Aspect | Cost |
 | --- | --- | --- |

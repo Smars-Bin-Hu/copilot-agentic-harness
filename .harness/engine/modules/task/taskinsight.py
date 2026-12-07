@@ -671,6 +671,9 @@ def build(root: Path, task: str, data: Dict[str, Any], use_events: bool = True, 
     result = assemble(task, data, items, reviews, sources, created)
     result["routing"] = thinkfacts.routing_summary(thinks, result["prompts"])  # (1.9) what the routing did over the task: counts, and the prompts whose runs differ from the request
     result["sessions"] = [{"session_id": found["session_id"], "source": found["source"], "prompts": len([prompt for prompt in found["prompts"] if prompt["mine"]])} for found in sessions]
+    key = key_spend(root, task, [found["session_id"] for found in sessions])
+    if key["calls"]:  # 1.10: only a task whose chats ran on the person's API key (the CLI way) has this number
+        result["totals"]["key"] = key
     if len(starts) > 1:  # the same numbers once more for each round, from the same inputs: the page switches between them without counting
         result["by_round"] = {}
         for number, begin in starts:
@@ -679,6 +682,14 @@ def build(root: Path, task: str, data: Dict[str, Any], use_events: bool = True, 
                 sources, begin if begin is not None else created)
         result["current_round"] = starts[-1][0]
     return result
+
+
+def key_spend(root: Path, task: str, sessions: List[str]) -> Dict[str, Any]:
+    """1.10 (the CLI way): what the task's calls on the person's own API key cost, estimated from the tokens (`core.byokcost`): `{usd, calls, unpriced}`. Read from each session's
+    Copilot record in the board's own Copilot home, or from the task's copy once the clean-up deleted the record (`.task/cli-usage/`). Never raises."""
+    from core import acpbridge, byokcost  # loaded here: only a report asks
+
+    return byokcost.sessions_spend(root, acpbridge.home_of(root), tasks.task_dir(root, task), sessions)
 
 
 def round_starts(data: Dict[str, Any]) -> List[Tuple[int, Optional[float]]]:

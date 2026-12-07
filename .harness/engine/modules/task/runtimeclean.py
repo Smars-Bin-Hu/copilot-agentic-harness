@@ -8,6 +8,10 @@ What goes, when older than the days:
   chats       lines of `board-chats.jsonl` (each has its `at`).
   board_log   the board's older log (`board.log.1`; `board.log` itself is rotated by size and its lines carry no time).
   host_logs   the agent host's own logs (`agent-host/server/data/logs/<run>`).
+  cli_sessions  1.10, the CLI way: a chat's folder in the board's own Copilot home (`copilot-cli/session-state/<id>/`) and Copilot CLI's old logs there. Never a chat of an
+              open task (or of a subagent it started), nor one the board holds or is making. Before a folder goes, its model calls are kept (`core.logs.keep_usage`): in
+              the task folder for a closed task's chat (its report still says what it cost), else in `copilot-cli/usage-kept/` (the month's sum). Calls that cannot be
+              kept: the folder stays this time.
 What stays: task state, `state/`, settings and approvals, sign-ins and pairing, `super.json`, `super-home.json`, `pace.json`, the scans and lists the board keeps, this file.
 
 The switch, the days and the last result are this computer's: `.harness/runtime/cleanup.json` (not a policy: the board writes it). The board runs it at start and then once a day.
@@ -24,7 +28,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-from core import logs, tasks
+from core import acpbridge, byokcost, logs, tasks
 from core.paths import logs_dir, runtime_dir, utc_now
 
 FILE = "cleanup.json"
@@ -32,7 +36,8 @@ DEFAULT_DAYS = 30
 MAX_DAYS = 3650
 EVERY = 24 * 3600.0  # once a day
 FIRST = 60.0  # after the board started: its own first work goes first
-KINDS = ("logs", "super", "capture", "chats", "board_log", "host_logs")
+KINDS = ("logs", "super", "capture", "chats", "board_log", "host_logs", "cli_sessions")
+USAGE_DAYS = 62  # a kept record of calls (`usage-kept/`) stays at least this long: the sum of the month reads it
 CHATS = "board-chats.jsonl"
 HOST_LOGS = ("agent-host", "server", "data", "logs")
 
@@ -250,9 +255,67 @@ def _host_logs(root: Path, cutoff: float, tally: Tally) -> None:
             tally.gone("host_logs", path)
 
 
-def run(root: Path, now: Optional[float] = None, apply: bool = True, days: Optional[int] = None, keep: bool = True) -> Dict[str, Any]:
+def cli_size(root: Path) -> int:
+    """Bytes the board's own Copilot home takes (the chats of the CLI way); 0 where that way was never used."""
+    home = acpbridge.home_of(root)
+    return _size(home) if home.is_dir() else 0
+
+
+def _parent_of(root: Path, session: str) -> str:
+    """The session that started this one as a subagent, from its hook log's first row; "" when it has none."""
+    try:
+        for path in sorted(logs_dir(root).glob("*/" + logs.safe_name(session) + ".jsonl")):
+            parent = str(logs.ends(path, path.stat())[0].get("parent_session_id") or "")
+            if parent:
+                return parent
+    except (OSError, IndexError, AttributeError):
+        pass
+    return ""
+
+
+def _cli_sessions(root: Path, cutoff: float, moment: float, tally: Tally, known: Optional[Callable[[str], bool]]) -> None:
+    home = acpbridge.home_of(root)
+    if not home.is_dir():
+        return  # the CLI way was never used here (the company's computers)
+    base = home / "session-state"
+    old = [path for path in sorted(base.iterdir()) if path.is_dir() and not path.is_symlink() and _newest(path) < cutoff] if base.is_dir() else []
+    if old:
+        protected, closed = _protected_and_closed(root)
+        owner = {session: folder for folder, _data, mine in closed for session in mine}
+        for path in old:
+            session = path.name
+            if session in protected or _parent_of(root, session) in protected:
+                continue
+            try:
+                if known is not None and known(session):
+                    continue  # the board holds this chat or is making it
+            except Exception:  # noqa: BLE001 - not sure it is free: it stays
+                continue
+            if tally.apply:
+                events = path / "events.jsonl"
+                target = logs.task_usage_path(owner[session], session) if session in owner else home / byokcost.USAGE_KEPT / (logs.safe_name(session) + ".jsonl")
+                if events.exists() and not logs.keep_usage(events, target):
+                    continue  # what its calls cost could not be kept: not deleted this time
+            tally.gone("cli_sessions", path)
+            if tally.apply and not path.exists():
+                try:
+                    (home / acpbridge.TURNS_DIR / (session + ".jsonl")).unlink()  # the board's list of the chat's turns goes with the chat
+                except OSError:
+                    pass
+    for folder, limit in ((home / "logs", cutoff), (home / byokcost.USAGE_KEPT, min(cutoff, moment - USAGE_DAYS * 86400))):
+        if not folder.is_dir():
+            continue
+        for path in sorted(folder.iterdir()):
+            try:
+                if path.is_file() and path.stat().st_mtime < limit:
+                    tally.gone("cli_sessions", path)
+            except OSError:
+                continue
+
+
+def run(root: Path, now: Optional[float] = None, apply: bool = True, days: Optional[int] = None, keep: bool = True, known: Optional[Callable[[str], bool]] = None) -> Dict[str, Any]:
     """Delete what is older than the days (the setting's, else `days`). `apply` False: only count. The result `{at, days, freed, files, kinds}`, kept as `last` in the file when `keep`
-    and `apply`. Each kind runs on its own: one that fails leaves the others."""
+    and `apply`. Each kind runs on its own: one that fails leaves the others. `known`: is this Copilot session one the board holds or is making now (the CLI way's chats)."""
     moment = time.time() if now is None else now
     number = days or settings(root)["days"]
     cutoff = moment - number * 86400
@@ -267,6 +330,7 @@ def run(root: Path, now: Optional[float] = None, apply: bool = True, days: Optio
         ("chats", lambda: _chats(root, cutoff_at, tally)),
         ("board_log", lambda: _board_log(root, cutoff, tally)),
         ("host_logs", lambda: _host_logs(root, cutoff, tally)),
+        ("cli_sessions", lambda: _cli_sessions(root, cutoff, moment, tally, known)),
     ]
     failed: List[str] = []
     for kind, step in steps:
@@ -302,8 +366,9 @@ def due(root: Path, now: Optional[float] = None) -> bool:
 class Watch:
     """The board's thread: a run shortly after the start, then one a day (it looks every hour whether a day has passed, so a sleeping computer catches up)."""
 
-    def __init__(self, root: Path, first: float = FIRST, look: float = 3600.0) -> None:
+    def __init__(self, root: Path, first: float = FIRST, look: float = 3600.0, known: Optional[Callable[[str], bool]] = None) -> None:
         self.root = root
+        self.known = known  # 1.10: the board's link says which Copilot sessions it holds (`run`)
         self.first = first
         self.look = look
         self.thread: Optional[threading.Thread] = None
@@ -326,6 +391,6 @@ class Watch:
         """At the board's start: a run when it is on. After that: when a day has passed."""
         try:
             if settings(self.root)["on"] if start else due(self.root):
-                run(self.root)
+                run(self.root, known=self.known)
         except Exception:  # noqa: BLE001 - the board goes on
             pass

@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import filecache, procenv
+from .paths import repo_root, runtime_dir
 
 FILE_NAME = "events.jsonl"
 HOME_ENV = "COPILOT_HOME"  # Copilot's own variable for its folder; ~/.copilot when it is not set
@@ -48,6 +49,11 @@ def home() -> Path:
     return Path(custom) if custom else procenv.home() / ".copilot"
 
 
+def cli_home() -> Path:
+    """1.10: Copilot's home for the board's CLI way (`core.acpbridge.home_of`), in this repository's runtime folder. A computer that never used that way has no such folder."""
+    return runtime_dir(repo_root()) / "copilot-cli"
+
+
 def events_path(session_id: str, hint: str = "") -> Optional[Path]:
     """The events file of a session. `hint`: the transcript path a hook was given, when the log kept one. In a board drawing (`filecache.one_pass`) it is looked for once per session and hint (1.9.x)."""
     return filecache.in_pass(f"events_path\0{home()}\0{session_id}\0{hint}", lambda: _events_path(session_id, hint))
@@ -57,6 +63,7 @@ def _events_path(session_id: str, hint: str = "") -> Optional[Path]:
     candidates = [Path(hint)] if hint else []
     if session_id and "/" not in session_id and "\\" not in session_id and ".." not in session_id:
         candidates.append(home() / "session-state" / session_id / FILE_NAME)
+        candidates.append(cli_home() / "session-state" / session_id / FILE_NAME)  # 1.10: a chat of the CLI way has its record in the board's own Copilot home
     for path in candidates:
         try:
             if path.is_file() and path.stat().st_size <= MAX_BYTES:

@@ -15,7 +15,7 @@ import re
 import shutil
 import traceback
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 from . import filecache
 from .paths import logs_dir, utc_now
@@ -255,6 +255,53 @@ def keep_task_logs(root: Path, task_dir: Path, data: Dict[str, Any]) -> int:
             except OSError:
                 continue
     return copied
+
+
+# --- 1.10: what a task's chats on the CLI way cost, kept when their Copilot record goes ---------------------------------------------
+
+TASK_USAGE = ".task/cli-usage"  # in a task folder: the model calls of its Copilot CLI sessions, one file per session
+USAGE_MARK = b'"session.usage_record"'  # the kind of the lines of Copilot's `events.jsonl` that record one model call (tokens, model, time)
+
+
+def task_usage_path(task_dir: Path, session_id: str) -> Path:
+    return task_dir / TASK_USAGE / (safe_name(session_id) + ".jsonl")
+
+
+def keep_usage(events: Path, target: Path) -> bool:
+    """Copy the model-call lines of a Copilot record (`events.jsonl`) to `target`, as they are: the estimate of what the calls cost (`core.byokcost`) reads either file.
+    True: the target holds them now, or the record has none. False: they could not be read or written, so the record must not be deleted yet."""
+    try:
+        with open(events, "rb") as handle:
+            lines = [raw if raw.endswith(b"\n") else raw + b"\n" for raw in handle if USAGE_MARK in raw]
+        if not lines:
+            return True
+        data = b"".join(lines)
+        if target.is_file() and target.stat().st_size >= len(data):  # the record only grows: a copy this long holds them all
+            return True
+        target.parent.mkdir(parents=True, exist_ok=True)
+        spare = target.with_name(target.name + ".tmp")
+        spare.write_bytes(data)
+        os.replace(str(spare), str(target))
+        return True
+    except OSError:
+        return False
+
+
+def keep_task_usage(home: Path, task_dir: Path, data: Dict[str, Any]) -> Set[str]:
+    """Before the Copilot CLI sessions of a closed task are deleted (`home`: the board's Copilot home): keep each one's model calls in the task folder (`task_usage_path`),
+    so the task's report still says what it cost. The sessions whose calls could NOT be kept: their folders stay. Never raises."""
+    failed: Set[str] = set()
+    for _surface, session in sessions_of(data):
+        if safe_name(session) != session:
+            continue
+        events = home / "session-state" / session / "events.jsonl"
+        try:
+            there = events.is_file()
+        except OSError:
+            there = True
+        if there and not keep_usage(events, task_usage_path(task_dir, session)):
+            failed.add(session)
+    return failed
 
 
 def session_files(root: Path) -> Iterator[Tuple[str, Path]]:

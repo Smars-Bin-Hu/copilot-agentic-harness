@@ -59,6 +59,7 @@
         kpi(totals.prompts, t("report.kpi.prompts")),
         kpi(amount(totals.aiu), t("report.kpi.aiu")),
         kpi(amount(totals.premium_requests), t("report.kpi.premium")),
+        keyKpi(totals.key),
         totals.cache_input_tokens ? kpi(percent(share(totals.cache_read_tokens, totals.cache_input_tokens)), t("report.kpi.cache")) : null,
         kpi(reviewsText(totals.reviews, totals.review_fails), t("report.kpi.reviews")),
         whole.gate ? kpi(whole.gate.count, t("report.kpi.gate")) : null),
@@ -68,6 +69,20 @@
 
   // 1.9.2 (U1; R8): "Ran on": the model mark the task page's head has (a brain and its level when the board's Brain chose the model, else a person), the context peak as a ring with "peak 72%", and "2 models" when it switched (hover:
   // the prompts and the credits of each). `info.ran` is taskinsight.ran_of; a figure the record does not give is not drawn. The words of a hover are a `title`: a saved copy of this page has no cards.
+  // 1.10 (the CLI way): what the task's calls on the person's own API key cost, estimated ("≈ $0.08"; `taskinsight.key_spend`). Only a task with such calls has it. Its hover says
+  // how the number is made and where the real one is. The same figures as a turn's estimate on the task page (`cliway.js` usd).
+  function keyUsd(value) {
+    if (typeof value !== "number" || !isFinite(value)) return "\u2248 $?";
+    if (value === 0) return "$0";
+    if (value < 0.001) return "< $0.001";
+    return "\u2248 $" + (value >= 0.1 ? value.toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2}) : String(Number(value.toPrecision(1))));
+  }
+  function keyKpi(key) {
+    if (!key || !key.calls) return null;
+    const box = kpi(keyUsd(key.usd), t("report.kpi.key"));
+    box.title = [t("report.kpi.key.calls", {n: key.calls}), t("report.kpi.key.how"), t("report.kpi.key.real")].concat(key.unpriced ? [t("report.kpi.key.unpriced", {n: key.unpriced})] : []).join("\n");
+    return box;
+  }
   const bigK = (value) => (value >= 1e6 ? (Math.round(value / 1e5) / 10).toString().replace(/\.0$/, "") + "M" : value >= 1000 ? Math.round(value / 1000) + "K" : String(Math.round(value)));
   function ringIcon(percentNow) {
     const radius = 6.2, length = 2 * Math.PI * radius, shown = Math.max(0, Math.min(100, percentNow || 0)), ns = "http://www.w3.org/2000/svg";

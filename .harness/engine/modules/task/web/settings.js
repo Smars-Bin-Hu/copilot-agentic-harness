@@ -390,7 +390,7 @@ const SETTINGS = (function () {
           const paint = (now) => {
             const done = now.last;
             last.textContent = (done && done.at ? t("settings.storage.last", {when: timeWords(done.at), freed: fileSize(done.freed || 0)}) : t("settings.storage.last.none")) + " \u00b7 " + t(now.on ? "settings.storage.when" : "settings.storage.off");
-            if (done && done.at) last.title = timeFull(done.at);
+            last.title = [done && done.at ? timeFull(done.at) : "", now.cli_bytes ? t("settings.storage.cli", {size: fileSize(now.cli_bytes)}) : ""].filter(Boolean).join("\n");  // 1.10: and the room the CLI way's chats take
           };
           const sync = () => { days.disabled = !on.checked; };
           on.addEventListener("change", sync);

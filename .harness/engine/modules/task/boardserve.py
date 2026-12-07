@@ -535,7 +535,7 @@ class Board:
         self.ready.bundle = self.bundle_job
         self.ready.started = self.version.split(" ")[0]  # 1.8.23: the release number only (the stamp moves with any edit)
         self.space = tasksize.Watch(root)  # how much room the task folders take, measured once an hour (1.6.109)
-        self.clean = runtimeclean.Watch(root)  # 1.9.8: old runtime records go, at start and once a day (Settings › This computer › Storage)
+        self.clean = runtimeclean.Watch(root, known=lambda session: self.link.knows_session(session))  # 1.10: never a chat of the CLI way the board holds; 1.9.8: old runtime records go, at start and once a day (Settings › This computer › Storage)
         self.user_seen: Optional[Tuple[float, List[int]]] = None  # (when, the stamp) `user_stamp` found last
         self.who: Tuple[Any, str] = (None, "")  # (the stamp of the user files, the name) for `user_name`
         self.sweeping = threading.Event()  # set when the server stops: the thread that closes promoted tasks ends
@@ -4311,7 +4311,8 @@ def handler_for(board: Board) -> type:
                         print(say("serve.did", action="storage " + ("on " + str(found["days"]) if found["on"] else "off"), task="-"), flush=True)
                     else:
                         found = runtimeclean.settings(board.root)
-                    return self.answer(200, {"result": found})
+                    room = runtimeclean.cli_size(board.root)  # 1.10: the room the CLI way's chats take, only where that way was used
+                    return self.answer(200, {"result": {**found, "cli_bytes": room} if room else found})
                 except ValueError:
                     return self.answer(409, {"error": say("settings.storage.days.bad", most=runtimeclean.MAX_DAYS)})
             if path == "/api/skill":  # one click starts a chat with a skill: the paired browser only, and the page has shown the whole message

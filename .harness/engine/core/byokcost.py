@@ -19,6 +19,8 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from . import logs
+
 MILLION = 1_000_000.0
 
 # $ per million tokens. Checked on 2026-12-06 against Anthropic's model reference. in: plain input, out: output, read: cache read, write: 5-minute cache write (1.25 x in).
@@ -165,11 +167,46 @@ def _calls_in(path: Path) -> List[Tuple[str, Dict[str, Any]]]:
     return found
 
 
+USAGE_KEPT = "usage-kept"  # in the board's Copilot home: the model calls of a deleted session no task owns (`runtimeclean`), one file per session
+
+
 def event_files(home: Path) -> Iterable[Path]:
     try:
         yield from sorted((home / "session-state").glob("*/events.jsonl"))
     except OSError:
         return
+
+
+def usage_files(root: Path, home: Path) -> List[Path]:
+    """Every record of model calls on the CLI way, one per session: the session's own `events.jsonl` while it is there, else the copy kept when the clean-up deleted it
+    (a task's `.task/cli-usage/<session>.jsonl`, or `usage-kept/<session>.jsonl` of the home for a chat no task owns)."""
+    found: Dict[str, Path] = {}
+    try:
+        for path in event_files(home):
+            found.setdefault(path.parent.name, path)
+        from .tasks import TASKS_DIR  # local: tasks is the bigger module
+        for path in sorted((Path(root) / TASKS_DIR).glob("*/" + logs.TASK_USAGE + "/*.jsonl")) + sorted((home / USAGE_KEPT).glob("*.jsonl")):
+            found.setdefault(path.stem, path)
+    except OSError:
+        pass
+    return list(found.values())
+
+
+def sessions_spend(root: Path, home: Path, task_dir: Path, sessions: Iterable[str]) -> Dict[str, Any]:
+    """What the calls of a task's sessions cost on the API key, estimated: `{usd, calls, unpriced}` (`Tally.out`). Each session from its own record, else from the task's copy. Never raises."""
+    tally = Tally()
+    try:
+        prices = table(root)
+        for session in sessions:
+            if logs.safe_name(session) != session:
+                continue
+            own = home / "session-state" / session / "events.jsonl"
+            path = own if own.is_file() else logs.task_usage_path(task_dir, session)
+            for _stamp, usage in _calls_in(path):
+                tally.add(usage, prices)
+    except Exception:  # noqa: BLE001 - a helper: the report shows no sum rather than break
+        return Tally().out()
+    return tally.out()
 
 
 def month(root: Path, home: Path, now: Optional[float] = None, files: Optional[Iterable[Path]] = None) -> Dict[str, Any]:
@@ -180,7 +217,7 @@ def month(root: Path, home: Path, now: Optional[float] = None, files: Optional[I
     prices = table(root)
     tally, chats = Tally(), 0
     try:
-        for path in (files if files is not None else event_files(home)):
+        for path in (files if files is not None else usage_files(root, home)):
             used = False
             for stamp, usage in _calls_in(path):
                 at = _when(stamp)

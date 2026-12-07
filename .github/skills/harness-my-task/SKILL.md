@@ -62,6 +62,7 @@ Do not ask for the task name: make up a short English one (lower case, hyphens) 
 | Case | Command |
 | --- | --- |
 | New | `harness task new <task name> --kind <kind> [--tier light\|medium\|full] --session-id <session id>` |
+| New, while this chat works on another open task | `harness task propose <task name> --kind <kind> --text "<what to do>" --session-id <session id>`: the user starts it with one click (`task new` is refused there) |
 | Go on, or switch over | `harness task open <task name> --session-id <session id>` |
 | It grew | `harness task upgrade --tier <tier>` |
 | A Q&A turned into other work | `harness task upgrade --kind <kind>`: the kind changes, and the tier rises to that kind's own if it is lower |

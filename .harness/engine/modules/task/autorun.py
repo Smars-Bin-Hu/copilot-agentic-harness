@@ -435,13 +435,11 @@ def asked_by_person(root: Path, data: Dict[str, Any]) -> bool:
     try:
         from core.state import read_state, state_path
 
-        from . import promptsource
-
         surface, session_id = str(data.get("surface") or "vscode"), str(data.get("session_id") or "")
         if not session_id:
             return False
         head = ((read_state(state_path(root, surface, session_id), surface, session_id).get("modules") or {}).get("task") or {}).get("prompt") or {}
-        return bool(head.get("head")) and promptsource.source_of(head["head"]) == promptsource.PERSON
+        return head.get("by") == "person"
     except Exception:  # noqa: BLE001 - not known: not the person's
         return False
 
@@ -456,7 +454,7 @@ def answer(root: Path, raw_task: str = "", answers: Any = None, interactive: Opt
     with task_ops.locked(root, task) as data:
         task_ops.require_open(data)
         if not person and not asked_by_person(root, data):  # 1.9.13: the agent writes the answers the person gave in the chat; a turn the board or autorun started is not the person's answer
-            raise CommandError(say("autorun.answer.not_person", command=cli_command(), name=task_ops.name_of(task)))
+            raise CommandError(say("autorun.answer.not_person", name=task_ops.name_of(task)))
         run = state_of(data)
         live = run.get("state") in LIVE
         if not live and not run.get("started_at"):  # 1.9.7 (walk C9): a run that is off after it ran (a Credits-limit stop, a person's stop) still takes the answers: they are kept for when it goes on

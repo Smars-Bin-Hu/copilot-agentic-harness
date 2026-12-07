@@ -1597,7 +1597,7 @@ class AnswerTests(QuestionsStateTests):
         self.prompt(autorun.say("autorun.relay.text", task=TASK))  # 1.9.13: the turn the board's relay started: the agent may not answer for the person
         with self.assertRaises(CommandError) as caught:
             self.answer([{"id": "Q1", "option": 0}], interactive=False)
-        self.assertEqual(str(caught.exception), autorun.say("autorun.answer.not_person", command=autorun.cli_command(), name=NAME))
+        self.assertEqual(str(caught.exception), autorun.say("autorun.answer.not_person", name=NAME))
         self.assertEqual(self.lines(), before)
         with task_ops.locked(self.root, TASK) as data:
             data.pop("autorun", None)  # 1.9.7 (C9): only a task that never ran is refused; a run that is off takes the answers (test_the_answers_of_a_run_that_is_off_are_kept)
@@ -1635,7 +1635,7 @@ class AnswerTests(QuestionsStateTests):
 
         self.wait()
         self.prompt(autorun.say("autorun.relay.text", task=TASK))
-        self.assertIn(autorun.say("autorun.answer.not_person", command=autorun.cli_command(), name=NAME).split("。")[0][:20], self.refused("task", "autorun", "answer", "Q1", "x"))
+        self.assertIn(autorun.say("autorun.answer.not_person", name=NAME).split("。")[0][:20], self.refused("task", "autorun", "answer", "Q1", "x"))
         self.assertEqual(self.lines(), self.QUESTIONS)
         parser = argparse.ArgumentParser()
         commands.register_task(parser.add_subparsers(dest="top"))

@@ -52,6 +52,9 @@ def decide(entries: List[Entry], summaries: Dict[str, Dict[str, Any]], sdk: Dict
         task, stored = entry["task"], entry.get("chat") or {}
         listed = listed_as(str(stored.get("session") or ""), summaries) if stored.get("how") == "board" else ""
         session = str(entry.get("session_id") or "")
+        if listed and not entry.get("held") and any(owner.get("held") for owner in sharing.get(session, []) if owner["task"] != task):
+            out[task] = (None, "no-chat")  # 1.9.13: the chat went on with another task of the same session (`task new` or `task open` there): the task it left has no chat, not the other task's
+            continue
         if listed and not moved_on(session, stored, listed, sdk, by_sdk):
             out[task] = (dict(stored, session=listed, chat=str(summaries[listed].get("defaultChat") or stored.get("chat") or "")), "")
             continue

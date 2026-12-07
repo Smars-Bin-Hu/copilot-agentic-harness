@@ -283,6 +283,16 @@ def worker_child_prompt(ctx: Context, event: HookEvent) -> None:
         readers.on_child_prompt(ctx.root, data["task"], event.session_id, event.prompt)
 
 
+def prompt_by(text: Any) -> str:
+    """`person`, `board`, `agent` or `super` for a prompt (`promptsource.source_of`); anything that goes wrong is the board's, so it never passes as the person's words."""
+    try:
+        from . import promptsource
+
+        return promptsource.source_of(str(text or ""))
+    except Exception:  # noqa: BLE001 - a mark; never in the way of the prompt
+        return "board"
+
+
 def on_user_prompt(event: HookEvent, ctx: Context) -> Optional[Decision]:
     if event.from_subagent or event.continuation:
         # A subagent call message, or the reason of a Stop block fed back by the engine. Not the user.
@@ -300,7 +310,7 @@ def on_user_prompt(event: HookEvent, ctx: Context) -> Optional[Decision]:
     asked = user_review(event)
     state = ctx.module_state(NAME)
     state["relay"] = {"wrote": False, "task_file": False, "reminded": False, "at": time.time()}  # a new prompt, a new count
-    state["prompt"] = {"head": str(event.prompt or "")[:4000], "at": time.time()}  # 1.9.13: the prompt that started this turn; `autorun.answer` asks whether the person wrote it (`promptsource.source_of`, read only then)
+    state["prompt"] = {"by": prompt_by(event.prompt), "at": time.time()}  # 1.9.13: who wrote the prompt that started this turn (never its words: nothing keeps the person's prompts); `autorun.answer` asks
     state["review_n"] = asked  # for a task this prompt goes on to make or open
     reply = reply_marker(event.words)
     if reply:

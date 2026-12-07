@@ -74,6 +74,14 @@ class BindingTests(unittest.TestCase):
         two = chatlink.decide([entry("t1", "S1", held=True), entry("t2", "S1", held=True)], self.chats, sdk)
         self.assertEqual([two["t1"][0], two["t2"][0]], [None, None])
 
+    def test_a_board_chat_whose_session_went_on_with_another_task_is_that_task_s_not_this_one_s(self) -> None:
+        made = {"session": "ahp-session:/a", "chat": "ahp-chat:/a", "how": "board", "title": "A", "bound_at": "x", "was": "S1"}  # task A's chat; its session then ran `task new B` (1.9.13)
+        found = chatlink.decide([entry("A", "S1", held=False, chat=made), entry("B", "S1", held=True)], self.chats, {"ahp-session:/a": {"S1"}})
+        self.assertEqual(found["A"], (None, "no-chat"))  # A shows no chat: its Live and its sends do not reach B's chat
+        self.assertEqual((found["B"][0] or {}).get("session"), "ahp-session:/a")
+        alone = chatlink.decide([entry("A", "S1", held=False, chat=made)], self.chats, {"ahp-session:/a": {"S1"}})
+        self.assertEqual(alone["A"][0]["session"], "ahp-session:/a")  # no other task holds the session: the board chat stands
+
     def test_a_chat_the_board_made_comes_first_and_stands_while_the_chat_exists(self) -> None:
         made = {"session": "ahp-session:/b", "chat": "ahp-chat:/b", "how": "board", "title": "T", "bound_at": "x", "was": "S1"}  # "go on in a new chat": the task was S1's, in chat a
         found = chatlink.decide([entry("t1", "S1", chat=made)], self.chats, {"ahp-session:/a": {"S1"}})

@@ -141,6 +141,10 @@ A target repository cannot be run, so checking can only be reading. The trust in
 
 [AGENTS.md](../AGENTS.md) holds the short rules every task must follow. The details are in `.github/instructions/`, `.github/skills/` and `.harness/policies/`. Other places hold only a link and one sentence, never a copy, so that a change in one place does not leave another behind.
 
+### The harness holds general logic; outside abilities come from tool packs
+
+The harness never names one system. When a general flow needs one (a pull request after a promote), it calls the tool pack that says it can do it, and the pack brings the company files it needs. The standard: [Tool packs, section 4](13-tool-packs-and-mcp.md#4-the-harness-asks-a-pack-answers-the-standard-decided-2026-12-07-not-built-yet).
+
 ### Step-by-step disclosure
 
 Do not load everything at once. The README is an index, AGENTS.md holds only the core rules, and of a skill only the name and the description are read first, the whole text when needed. The same goes for the knowledge base: the index first, then further as needed. That keeps the context short, and the agent is less easily led astray by things that do not matter.

@@ -4,6 +4,8 @@ A **tool pack** teaches the agent one outside tool (a database, a ticket board, 
 
 **On and off (1.7.38).** Turning a pack off takes back only its skills (`.github/skills/`) and its `bin/` on the PATH. It does not take back the guard: while a connection (the company's, or one of the person's own) has a type the pack brings, the gate still judges the calls of the pack's program by the pack's types, `rules.json` and MCP rules (`toolpacks.guarded`). An off pack that no connection uses is unknown to the gate. A system made for a connection of an off pack has no `needs`, so nothing probes it and the board shows no state for it.
 
+**Abilities and company files (decided, not built yet).** A pack will say which general ability it provides (`provides`) and which files of `company/` it needs (`company_files`); the harness core names no pack. The standard: [docs/13, section 4](../../../docs/13-tool-packs-and-mcp.md#4-the-harness-asks-a-pack-answers-the-standard-decided-2026-12-07-not-built-yet).
+
 **One name, one pack.** A company pack in `company/tools/packs/<name>/` must not have the name of a factory pack. `harness company sync` then stops as a whole before it changes anything and says to rename the company's pack; `harness doctor` reports an error.
 
 Three words, used the same way on the board, in commands and in files:

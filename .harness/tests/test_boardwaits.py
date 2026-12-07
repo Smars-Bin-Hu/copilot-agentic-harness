@@ -38,7 +38,7 @@ class FakeLink:
 
 
 def board() -> Any:
-    return SimpleNamespace(started={}, started_lock=threading.Lock(), link=FakeLink())
+    return SimpleNamespace(started={}, started_lock=threading.Lock(), link=FakeLink(), session_of=lambda found: str(found.get("session_id") or ""))
 
 
 def row(link: FakeLink, **extra: Any) -> Dict[str, Any]:
@@ -692,8 +692,11 @@ class NoChatStartTests(TaskCase):
         self.chat = {"bound": True, "state": "busy"}
         found = self.row()
         self.assertEqual((found["state"], found["starting"]["what"], found["starting"]["stage"]), ("working", "newchat", "opening"))
+        page = self.board._desk(NAME)  # the task page's row has no session: the board reads it from the task
+        self.assertEqual((page["starting"]["stage"], page["state"]), ("opening", "working"))
         with task_ops.locked(self.root, TASK) as data:  # the agent ran `task open`: the task's session is the new chat's
             data["session_id"] = "sess-new-chat"
+        self.assertNotIn("starting", self.board._desk(NAME))
         found = self.row()
         self.assertNotIn("starting", found)
         self.assertEqual(self.board.started, {})

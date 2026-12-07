@@ -2410,6 +2410,15 @@ class Board:
         with self.started_lock:
             self.started[task] = {"what": what, "since": utc_now(), "mono": time.monotonic(), "before": pre.get("state") or "unknown", "mark": tuple(pre.get("mark") or ("", "", "")), "session": session}
 
+    def session_of(self, row: Dict[str, Any]) -> str:
+        """1.9.13: the task's session now: the list's rows carry it, the task page's row does not (one read of its file then). "" when it cannot be read."""
+        if "session_id" in row:
+            return str(row.get("session_id") or "")
+        try:
+            return str((tasks.read(self.root, str(row.get("task") or "")) or {}).get("session_id") or "")
+        except Exception:  # noqa: BLE001
+            return ""
+
     def settle(self, row: Dict[str, Any]) -> bool:
         """A row or a task page as the chat shows it (1.8.5), after `trust_chat`. Starting: the board sent something and the agent has not been seen to start; the row says `working`
         with `starting`, and nothing waits for the person yet. Late: two minutes and no start; the row is as it is, with `starting.late`. Error: the chat's last turn failed; the row is
@@ -2428,7 +2437,7 @@ class Board:
             ran = now != mark["mark"] and not now[2]  # a new turn that already ended (a fast one); a new turn that runs while the list of sessions still says the old state stays "starting"
             lagging = bool(now[2]) and state in ("idle", "error", "input")  # the chat holds a running turn; the list of sessions has not said so yet
             stage = self.link.made_stage(str(row.get("name") or "")) if mark["what"] in NEW_CHAT_MARKS else ""  # 1.8.50: how far VS Code is with the new chat (asking, sent, opening), told on the page
-            bound_early = mark["what"] == "newchat" and not stage and row.get("status") == "open" and str(row.get("session_id") or "") == mark.get("session", "")
+            bound_early = mark["what"] == "newchat" and not stage and row.get("status") == "open" and self.session_of(row) == mark.get("session", "")
             if bound_early:
                 stage = "opening"  # 1.9.13: the board binds a new chat of an open task as soon as VS Code has made it (`vslink._adopt`); its agent has not opened the task yet (the task's session is still the one before)
             closed = row.get("status") == "closed" and not row.get("paused_since") and mark["what"] in CLOSED_MARKS  # 1.8.50: reopen and checks after the close: the task is closed until the agent opens it

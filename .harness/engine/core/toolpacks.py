@@ -142,6 +142,8 @@ def problems(root: Path, folder: Path) -> List[str]:
     links = found.get("links") or {}
     if not isinstance(links, dict) or any(not re.match(r"^[a-z][a-z0-9]{0,15}$", str(key)) or not isinstance(spec, dict) or not str(spec.get("url") or "").startswith(("https://", "{url}")) or not _id_form_ok(spec) for key, spec in links.items()):
         out.append(say("toolpack.links.bad"))
+    out.extend(provides_problems(folder, found, name))
+    out.extend(company_files_problems(folder, found))
     for index, rule in enumerate((mcp.get("tools") or []) if isinstance(mcp, dict) else []):
         try:
             ok = isinstance(rule, dict) and rule.get("verb") in MCP_VERBS and bool(re.compile(str(rule.get("pattern") or "")).pattern)
@@ -170,6 +172,209 @@ def problems(root: Path, folder: Path) -> List[str]:
             continue
         out.extend(f"skills/{skill.name}: {problem}" for problem in skillcheck.check(skill, owner)["errors"])
     return out
+
+
+# --- abilities and company files (the standard of docs/13, section 4) ------------------------------------------------------------------------------------
+# The harness core names no pack. A general flow that needs an outside system asks `provider` for the pack that `provides` the ability; a pack names the files of
+# `company/` it needs in `company_files`, and the harness puts their templates when the pack is turned on and reports their state (Get ready, doctor).
+
+ABILITY = re.compile(r"^[a-z][a-z_]{1,30}$")
+ABILITIES = {"pull_request": "remotes"}  # each ability the harness asks for, and the key its entries are matched by
+CHECK_TIMEOUT = 15  # seconds for a pack's check of one company file
+_CHECKED: Dict[tuple, Tuple[str, str]] = {}  # (pack, file, mtime, size, check) -> (state, problem): a check runs again only when the file changed
+
+
+def _pack_skill(folder: Path, name: str, skill: str) -> Optional[str]:
+    """The folder name of the pack's skill `skill` (`<name>-<skill>`, or with the company's prefix before it), or None when the pack has none."""
+    for one in _skills(folder):
+        if one.name == f"{name}-{skill}" or one.name.endswith(f"-{name}-{skill}"):
+            return one.name
+    return None
+
+
+def provides_problems(folder: Path, found: Dict[str, Any], name: str) -> List[str]:
+    """What is wrong in `provides` of a manifest: `{ability: {"skill": <skill of the pack, without the pack's name>, <match key>: [...]}}`."""
+    provides = found.get("provides")
+    if provides is None:
+        return []
+    if not isinstance(provides, dict):
+        return [say("toolpack.provides.bad")]
+    out: List[str] = []
+    for ability, spec in provides.items():
+        if not ABILITY.match(str(ability)) or str(ability) not in ABILITIES:
+            out.append(say("toolpack.provides.unknown", ability=ability, known=", ".join(sorted(ABILITIES))))
+            continue
+        if not isinstance(spec, dict) or not isinstance(spec.get("skill"), str) or not spec["skill"]:
+            out.append(say("toolpack.provides.skill", ability=ability))
+            continue
+        if not _pack_skill(folder, name, spec["skill"]):
+            out.append(say("toolpack.provides.noskill", ability=ability, skill=f"{name}-{spec['skill']}"))
+        key = ABILITIES[str(ability)]
+        match = spec.get(key)
+        if not isinstance(match, list) or not match or not all(isinstance(one, str) and one.strip() for one in match):
+            out.append(say("toolpack.provides.match", ability=ability, key=key))
+    return out
+
+
+def _inside(base: Path, raw: str) -> Optional[Path]:
+    """`base / raw` when `raw` is a relative path that stays inside `base`; None otherwise."""
+    if not raw or raw.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", raw) or any(part == ".." for part in re.split(r"[\\/]", raw)):
+        return None
+    return base / Path(*re.split(r"[\\/]", raw))
+
+
+def _check_program(folder: Path, check: str, path: str = "{path}") -> Optional[List[str]]:
+    """The words to run a company file's check with: the first word is a program of the pack's `bin/`; `{path}` in a word is the file (put in after the
+    words are split, so a path with spaces or backslashes stays one word). None when the pack has no such program."""
+    import shlex
+
+    try:
+        words = [word.replace("{path}", path) for word in shlex.split(check)]
+    except ValueError:
+        return None
+    if not words or "/" in words[0] or "\\" in words[0]:
+        return None
+    program = folder / "bin" / words[0]
+    if program.is_file():
+        try:
+            first = program.read_bytes()[:200].split(b"\n", 1)[0]
+        except OSError:
+            first = b""
+        if b"python" in first:  # a Python program runs with this Python on every system (its `.cmd` is for the agent's terminal)
+            import sys
+
+            return [sys.executable, str(program), *words[1:]]
+    found = shutil.which(words[0], path=str(folder / "bin"))
+    return [found, *words[1:]] if found else None
+
+
+def company_files_problems(folder: Path, found: Dict[str, Any]) -> List[str]:
+    """What is wrong in `company_files`: `[{"path": <under company/>, "template": <file of the pack>, "label": <words>, "check": <program of bin/ and its words>}]`."""
+    listed_files = found.get("company_files")
+    if listed_files is None:
+        return []
+    if not isinstance(listed_files, list):
+        return [say("toolpack.files.bad")]
+    out: List[str] = []
+    for index, spec in enumerate(listed_files):
+        where = f"company_files[{index}]"
+        if not isinstance(spec, dict) or not isinstance(spec.get("label"), str) or not spec["label"].strip():
+            out.append(say("toolpack.files.entry", where=where))
+            continue
+        if not isinstance(spec.get("path"), str) or _inside(Path("company"), spec["path"]) is None or not Path(spec["path"]).name or spec["path"].strip("./\\") == "":
+            out.append(say("toolpack.files.path", where=where))
+        template = _inside(folder, spec["template"]) if isinstance(spec.get("template"), str) else None
+        if template is None or not template.is_file():
+            out.append(say("toolpack.files.template", where=where, template=spec.get("template") or "-"))
+        check = spec.get("check")
+        if check is not None and (not isinstance(check, str) or _check_program(folder, check) is None):
+            out.append(say("toolpack.files.check", where=where))
+    return out
+
+
+def _host(url: str) -> str:
+    """The host of a git remote's address: `https://host/...`, `ssh://user@host:22/...` or `user@host:path`, in small letters; "" when it has none."""
+    text = url.strip()
+    hit = re.match(r"^[a-z][a-z0-9+.-]*://(?:[^@/]*@)?([^/:?#]+)", text, re.I) or re.match(r"^(?:[^@/\s]+@)?([^/:\s]+):(?!//)", text)
+    return hit.group(1).lower() if hit else ""
+
+
+def provider(root: Path, ability: str, remote_url: str) -> Optional[Dict[str, str]]:
+    """The pack that is on and `provides` `ability` for this remote: `{"pack", "skill"}` (the skill's name as the agent knows it), or None. Two packs match: the one named first in
+    `company/tools/packs.json` `use`, then the company's own and the folders added here, in the order `listed` reads them."""
+    from fnmatch import fnmatchcase
+
+    host = _host(remote_url)
+    key = ABILITIES.get(ability)
+    if not host or not key:
+        return None
+    packs = active(root)
+    order = [name for name in use_list(root) if name in packs] + [name for name in packs if name not in use_list(root)]
+    prefix = skillcheck.effective_prefix(root)
+    for name in order:
+        spec = (packs[name]["manifest"].get("provides") or {}).get(ability) if isinstance(packs[name]["manifest"].get("provides"), dict) else None
+        if not isinstance(spec, dict) or not isinstance(spec.get(key), list) or not isinstance(spec.get("skill"), str):
+            continue
+        if any(isinstance(one, str) and fnmatchcase(host, one.strip().lower()) for one in spec[key]):
+            skill = _pack_skill(packs[name]["folder"], name, spec["skill"])
+            if skill:
+                return {"pack": name, "skill": _final(prefix, skill)}
+    return None
+
+
+def _file_state(name: str, folder: Path, spec: Dict[str, Any], target: Path, root: Path) -> Tuple[str, str]:
+    """`(state, problem)` of one company file: `missing`, `empty` (the same bytes as the pack's template), `wrong` (the pack's check says why) or `ok`."""
+    try:
+        stat = target.stat()
+    except OSError:
+        return "missing", ""
+    template = _inside(folder, str(spec.get("template") or ""))
+    try:
+        if template is not None and template.is_file() and target.read_bytes() == template.read_bytes():
+            return "empty", ""
+    except OSError as error:
+        return "wrong", str(error)[:240]
+    check = spec.get("check")
+    if not isinstance(check, str) or not check.strip():
+        return "ok", ""
+    words = _check_program(folder, check, str(target))
+    try:
+        program = Path(words[1] if words and len(words) > 1 and words[0] == __import__("sys").executable else words[0]).stat().st_mtime_ns if words else 0
+    except (OSError, IndexError):
+        program = 0
+    key = (name, str(target), stat.st_mtime_ns, stat.st_size, check, program)  # a pack update that changes its checker checks again
+    if key in _CHECKED:
+        return _CHECKED[key]
+    if words is None:
+        found = ("wrong", say("toolpack.files.noprogram"))
+    else:
+        import subprocess
+
+        try:
+            done = subprocess.run(words, cwd=str(root), capture_output=True, text=True, timeout=CHECK_TIMEOUT, env={**procenv.environ(), "PYTHONIOENCODING": "utf-8"}, encoding="utf-8", errors="replace")
+            said = next((line.strip() for line in (done.stdout + "\n" + done.stderr).splitlines() if line.strip()), "")
+            found = ("ok", "") if done.returncode == 0 else ("wrong", said[:240] or say("toolpack.files.failed", code=done.returncode))
+        except (OSError, subprocess.SubprocessError) as error:
+            found = ("wrong", f"{type(error).__name__}: {error}"[:240])
+    _CHECKED[key] = found
+    return found
+
+
+def company_files(root: Path) -> List[Dict[str, str]]:
+    """Each company file a pack that is on needs: `{pack, path ("company/..."), label, state, problem}`. Nothing without a knowledge base (its own line says that)."""
+    company = targets.company_folder(root)
+    if company is None:
+        return []
+    out: List[Dict[str, str]] = []
+    for name, item in active(root).items():
+        specs = item["manifest"].get("company_files")
+        if not isinstance(specs, list) or company_files_problems(item["folder"], item["manifest"]):
+            continue  # a wrong list is told by `problems`
+        for spec in specs:
+            target = _inside(company, spec["path"])
+            state, problem = _file_state(name, item["folder"], spec, target, root)
+            out.append({"pack": name, "path": "company/" + spec["path"].replace("\\", "/"), "label": spec["label"], "state": state, "problem": problem})
+    return out
+
+
+def put_company_files(root: Path, name: str, company: Optional[Path] = None) -> List[str]:
+    """Put the templates of a pack's `company_files` that are not there yet into the knowledge base's `company/`; a file that is there is never touched. Returns the paths put
+    (`company/...`)."""
+    item = listed(root).get(name)
+    company = company or targets.company_folder(root)
+    if not item or company is None or company_files_problems(item["folder"], item["manifest"]):
+        return []
+    put: List[str] = []
+    for spec in item["manifest"].get("company_files") or []:
+        target, template = _inside(company, spec["path"]), _inside(item["folder"], spec["template"])
+        if target is None or template is None or target.exists() or target.is_symlink():  # never over a file, nor through a link
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(template.read_bytes())
+        put.append("company/" + spec["path"].replace("\\", "/"))
+    if put:
+        treewatch.poke(root)
+    return put
 
 
 def sub_folders(base: Path) -> List[Path]:
@@ -1051,6 +1256,7 @@ def share(root: Path, company: Path, name: str) -> bool:
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(json.dumps(dict(found, use=use + [name]), indent=2) + "\n", encoding="utf-8")
         treewatch.poke(root)  # 1.9.2 (P3)
+        put_company_files(root, name, company)  # the company files the pack needs (docs/13, section 4)
         return True
     target = company / COMPANY_PACKS / name
     if target.exists():
@@ -1080,9 +1286,10 @@ def set_use(root: Path, name: str, on: bool) -> Dict[str, Any]:
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(json.dumps(dict(found, use=new), indent=2) + "\n", encoding="utf-8")
         treewatch.poke(root)  # 1.9.2 (P3)
+    files = put_company_files(root, name) if on else []  # the company files the pack needs, in the same step (docs/13, section 4); a file that is there is kept
     done = sync_skills(root)
     apply_mcp(root)
-    return {"name": name, "on": bool(on), "use": new, "put": done["put"], "removed": done["removed"]}
+    return {"name": name, "on": bool(on), "use": new, "put": done["put"], "removed": done["removed"], "files": files}
 
 
 def _read_mcp(root: Path) -> Dict[str, Any]:
@@ -1225,6 +1432,7 @@ def check(root: Path, only: str = "") -> Dict[str, Any]:
     rows = []
     book = ledger(root)["packs"]
     needs_all = needs_report(root, only)
+    files_all = company_files(root)  # the company files of the packs that are on (docs/13, section 4)
     for name, item in listed(root).items():
         if only and name != only:
             continue
@@ -1250,6 +1458,7 @@ def check(root: Path, only: str = "") -> Dict[str, Any]:
                "used": item["source"] != HARNESS or name in use_list(root), "needs_all": declared_needs(folder, found, path),  # 1.7.38: what the pack names, on or off; `used`: the company's packs.json lists it (a company or folder pack is always used)
                "skill_names": _final_names(root, name, folder) if item["active"] else []}
         row["skill_label"] = skill_label(row["skill_names"])
+        row["files"] = [one for one in files_all if one["pack"] == name]
         row["ok"] = not errors and (all(programs.values()) or not item["active"])
         rows.append(row)
     if only and not rows:

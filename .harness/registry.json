@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": "1.9.11",
+  "version": "1.9.12",
   "released": "2026-12-06",
   "copyright": "Smars Hu",
   "contributors": [
@@ -317,6 +317,7 @@
         ".harness/tests/test_kbupdate.py",
         ".harness/tests/test_promote_delete.py",
         ".harness/tests/test_promote_push.py",
+        ".harness/tests/test_pack_abilities.py",
         ".harness/tests/test_taskdesk.py",
         ".harness/tests/test_taskrun.py",
         ".harness/tests/test_setup.py",

@@ -83,7 +83,7 @@ So in such a repository, **ability comes mainly from understanding the code, not
 - **The knowledge base is not optional.** Use the knowledge base your team put together after studying this code: how the domains are divided, the conventions for naming and folders, which files change together, the steps of the deployment flow, the compliance requirements, examples of earlier changes. Without it the agent can only guess and cannot do this kind of task. The more concrete the knowledge base, the more accurate the plans and the reviews. How to plug it in is under "Knowledge base" below.
 - **Checking is reading, not running.** The reviewer reads the work and the diff (`CHANGES.diff`), and its standards come from the requirement and the knowledge base. It cannot run code, so how far its verdict can be trusted depends on whether the knowledge base states the rules.
 - **The repository is not copied as a whole.** Only the files to change are fetched, by path (see [Core features](02-features.md)).
-- **A write-back commits and pushes a feature branch (1.9.4); it never merges.** The branch is never a protected one and the push is never forced. Merging and deployment are your pull request and your release pipeline.
+- **A write-back commits and pushes a feature branch (1.9.4); it never merges.** You may untick Push on the approval window; a pull request is opened only when you tick **Open a pull request** there, by the tool pack that opens them for that remote. The branch is never a protected one and the push is never forced. Merging and deployment are your pull request and your release pipeline.
 - **Paths the agent should not touch, such as deployment settings and pipeline definitions,** go into `refused_paths`.
 
 ### Settings

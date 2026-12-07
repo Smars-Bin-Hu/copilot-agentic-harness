@@ -39,7 +39,7 @@ The harness wraps Copilot so that every piece of work is a **task**: one folder 
 | No record | Logs, a history per task, a report per task |
 | No domain knowledge | Your knowledge base and domain skills plug in; the harness carries none |
 
-The agent's rights are kept to the task folder. A target repository is changed only by a **write-back** (promote) you approve: it goes to a new branch, is committed with the agent's message and pushed (never to a protected branch), and the task waits for your Accept.
+The agent's rights are kept to the task folder. A target repository is changed only by a **write-back** (promote) you approve: it goes to a new branch, is committed with the agent's message and, unless you untick Push on the approval, pushed (never to a protected branch), and the task waits for your Accept.
 
 ## 3. Kinds of task, and the life of one
 

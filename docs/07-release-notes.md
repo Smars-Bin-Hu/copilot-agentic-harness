@@ -9,6 +9,18 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.12 (2026-12-07)
+
+### Added
+
+- **Choose Push and Open a pull request when you approve a promote** (1.9.12): the approval window has two boxes. **Push** is ticked; untick it and the promote only commits on the task branch: the task, its Accept card and the agent all say it was not pushed as you chose, and you push later through the usual git push approval. **Open a pull request** is off; you can tick it only with Push ticked and a tool pack that is on and matches the target repository's remote. After the push, the agent is handed to that pack's skill, which asks what it needs (target branch, approvers, linked work item). When a box cannot be ticked, the window says why.
+- **Tool packs declare abilities and company files** (1.9.12): `toolpack.json` gains `provides` (an ability such as `pull_request`, and the skill that does it) and `company_files` (files the pack needs under `company/`, with a template and a check). Turning a pack on puts each template that is missing and lists it; Get ready, `harness doctor` and the Tool packs window say whether each file is missing, not filled, wrong or fine. The harness itself holds no system-specific logic: see [13 §4](13-tool-packs-and-mcp.md#4-the-harness-asks-a-pack-answers-the-standard).
+- **ADO pack 0.5.0** (1.9.12): provides `pull_request` for Azure DevOps remotes, puts `company/tools/ado/pr-reviewers.json` when turned on, and checks it with `ado check pr-reviewers`. It needs harness 1.9.12.
+
+### Changed
+
+- **A promote no longer always ends with "ado pr create"** (1.9.12): without the pull request box, the agent is told nothing about pull requests.
+
 ## 1.9.11 (2026-12-06)
 
 ### Added

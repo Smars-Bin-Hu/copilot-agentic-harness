@@ -2242,7 +2242,7 @@ class Board:
                 refusal.wrong = bool(getattr(error, "wrong", False))
                 raise refusal from None
 
-    def act(self, action: str, task: str, step: str, code: str = "", n: Any = None, env_name: str = "", who: str = "", reason: str = "", note: str = "", seen: Any = None, void: bool = False, voids: Any = None, no_wake: bool = False, words: str = "", think: Any = None, only: Any = None) -> Dict[str, Any]:
+    def act(self, action: str, task: str, step: str, code: str = "", n: Any = None, env_name: str = "", who: str = "", reason: str = "", note: str = "", seen: Any = None, void: bool = False, voids: Any = None, no_wake: bool = False, words: str = "", think: Any = None, only: Any = None, push: Any = None, pr: Any = None) -> Dict[str, Any]:
         """Run one action. `no_wake` (approve-plan only, 1.8): the person will switch autorun on next, so the board sends the agent nothing. `words` and `think` (1.9, an approval that wakes the agent): what the person
         adds for the agent, sent with the go-on message, and the thinking level to keep on the task from now. Both are checked before the approval is made, and neither is used with `no_wake`. `step`: `preview` or `act` for an approval; pause and resume act at once. `env_name` and `who` (agent or person) are for `test runner` only; `reason` and `note` for `dismiss action`;
         `seen` for `approve-action` only: what the person saw when they pressed View (`outbox.approve_action`)."""
@@ -2337,6 +2337,9 @@ class Board:
         if action == "approve-action" and isinstance(seen, dict):
             held = call
             call = lambda **kw: held(seen=seen, **kw)  # noqa: E731 - the files of the card, as the person saw them (1.7.38, C12 RB-N5)
+        if action == "approve-promote" and step == "act" and (push is not None or pr is not None):  # the two choices of the window (docs/13, section 4); none given is the terminal's way: push, no pull request
+            plain = call
+            call = lambda **kw: plain(push=None if push is None else bool(push), pr=bool(pr), **kw)  # noqa: E731
         stood = self.entry(code) if action == "approve-action" and step == "act" else None  # where the agent stood before the person's yes (1.7.38)
         out = io.StringIO()
         if step == "preview":
@@ -2348,7 +2351,8 @@ class Board:
             except Preview as asked:
                 steps, note = list(getattr(out, "steps", []) or []), str(getattr(out, "note", "") or "")  # a promote: the three steps and the note are drawn above the plan (prototype H)
                 apart = {line.strip() for line in steps + [note] if line}
-                return {"screen": [line for line in out.getvalue().splitlines() if line.strip() and line.strip() not in apart], "ask": asked.asked, **({"steps": steps, "note": note.strip()} if steps else {})}
+                options = getattr(out, "options", None)  # a promote: what the window may offer (Push, Open a pull request)
+                return {"screen": [line for line in out.getvalue().splitlines() if line.strip() and line.strip() not in apart], "ask": asked.asked, **({"steps": steps, "note": note.strip()} if steps else {}), **({"options": options} if isinstance(options, dict) else {})}
             except ValueError as error:
                 raise CommandError(str(error)) from None
             raise CommandError(say("serve.preview.none"))
@@ -2897,9 +2901,10 @@ class Board:
             from core import toolpacks
 
             try:
-                toolpacks.set_use(self.root, str(data.get("name") or ""), bool(data.get("on")))
+                turned = toolpacks.set_use(self.root, str(data.get("name") or ""), bool(data.get("on")))
             except toolpacks.ToolpackError as error:
                 raise ValueError(str(error)) from None
+            put_files = turned.get("files") or []  # the company files put for the pack (docs/13, section 4): the page names them
             step = "toolpacks"
         elif step in ("toolpack-update", "toolpack-remove"):  # the paired browser is the person's: what `harness toolpack add --replace` / `remove` do at a terminal
             from core import toolpacks
@@ -2920,6 +2925,8 @@ class Board:
 
             found = toolpacks.check(self.root)
             found.pop("exit_code", None)
+            if str(data.get("step", "")) == "toolpack-use":
+                found["files_put"] = locals().get("put_files") or []
             if str(data.get("step", "")) != "toolpacks":  # a pack turned on, updated or removed may bring or take a bin folder or a trust variable (H5)
                 found["agent_host"] = self.apply_local()
             known, env = conn_core.types(self.root), conn_core.read_env(self.root)
@@ -4779,7 +4786,7 @@ def handler_for(board: Board) -> type:
             if action not in FREE and not board.paired(self.token()):
                 return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
             try:
-                result = board.act(action, task, step, str(data.get("code", "")), data.get("n"), str(data.get("env", "")), str(data.get("runner", "")), str(data.get("reason", "")), str(data.get("note", "")), data.get("seen"), bool(data.get("void")), data.get("voids"), bool(data.get("no_wake")), str(data.get("words") or ""), data.get("think"), data.get("only"))
+                result = board.act(action, task, step, str(data.get("code", "")), data.get("n"), str(data.get("env", "")), str(data.get("runner", "")), str(data.get("reason", "")), str(data.get("note", "")), data.get("seen"), bool(data.get("void")), data.get("voids"), bool(data.get("no_wake")), str(data.get("words") or ""), data.get("think"), data.get("only"), data.get("push"), data.get("pr"))
             except Exception as error:  # noqa: BLE001 - a refusal is shown on the page, as the terminal shows it
                 return self.answer(409, {"error": str(error), **({"changed": error.changed} if getattr(error, "changed", None) else {}), **({"wrong": True} if getattr(error, "wrong", False) else {})})
             print(say("serve.did", action=action, task=task_ops.name_of(task) if task else "-"), flush=True)

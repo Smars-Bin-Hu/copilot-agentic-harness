@@ -14,6 +14,7 @@ Find the connection first: `harness connections find <words>` (system and enviro
 ## When to Use This Skill
 
 - A promote pushed a feature branch and the user wants the pull request.
+- The harness says, after a promote, that the person ticked **Open a pull request** and names this skill. It gives the branch, the base branch (`base_ref`), the remote and the task's linked items.
 - The user asks which pull requests are open, what a pull request says, who reviewed it, or whether it can merge.
 - The user asks to merge one.
 
@@ -27,6 +28,12 @@ ado pr show 12                                               branches, reviewers
 ado pr reviewers --repo orders                               the team's approvers (knowledge base file company/tools/ado/pr-reviewers.json) and whether a work item is needed
 ado pr defaults --repo orders --target main                  what a pull request into that branch needs: from the branch policies when they can be read
 ```
+
+**Asked by the harness after a promote.** The person ticked **Open a pull request** when they approved the promote, so the pull request itself is asked for; its details are not. Before step 1 below, ask the person once with the ask_user tool, in one question with these defaults filled in, and take their answer:
+- the target branch: default the `base_ref` the harness gave (often `main`);
+- the approvers: those `ado pr reviewers --repo <repo>` lists; when it lists none, ask who should approve;
+- the work item: default the task's linked `ado:` item the harness gave; when the task has none, ask for one.
+Then go on with step 1. The create is still held for the person's approval.
 
 **Open a pull request after a promote.** The branch is on the server (the promote pushed it). Have a task with the work item linked (`harness task link add --task <task> ado:<id>`): `--work-item` of a write is refused when the task is not linked to it.
 

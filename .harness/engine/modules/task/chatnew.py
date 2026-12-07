@@ -320,6 +320,8 @@ def attached_names(data: Dict[str, Any]) -> List[str]:
     """1.9.11: the names the files of a new task get in its `REF/attached/`, in the order the board stashes them (`Board.create`): the files attached in the form, then the super agent's files the
     form carries by reference (`super_files`). The preview has no file bytes: it sends `file_names` in the same order. Names only, nothing is checked on disk here."""
     own = data.get("attachments")
+    if not isinstance(own, list) and data.get("super_files") and not isinstance(data.get("file_names"), list):
+        own = []  # a create that sends Super files and no tray list (not the page): the names come from the files it sends
     if isinstance(own, list):
         names = [str(item.get("name") or "") for item in own if isinstance(item, dict)] + [superfiles.name_of(ref) for ref in superfiles.refs_of(data.get("super_files"))]
     else:

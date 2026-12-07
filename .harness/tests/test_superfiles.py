@@ -39,6 +39,8 @@ class NameTests(unittest.TestCase):
 
     def test_names_are_safe_and_each_once_without_case(self) -> None:
         self.assertEqual(superfiles.unique_names(["a.png", "A.png", "a.png", "b", "x/y:z.png", "", "...", "..hidden"]), ["a.png", "A-2.png", "a-3.png", "b", "y_z.png", "file", "file-2", "hidden"])
+        self.assertEqual(superfiles.unique_names(["截图.png", "con.png", "Aux", "COM1.txt", "cone.png", "x<y>|z?.png", "a\tb.png"]),
+                         ["截图.png", "_con.png", "_Aux", "_COM1.txt", "cone.png", "x_y__z_.png", "a_b.png"])  # a Chinese name stays readable; Windows device names and forbidden characters do not reach the disk
         long = superfiles.unique_names(["n" * 200 + ".png"])[0]
         self.assertLessEqual(len(long), 80)
         self.assertTrue(long.endswith(".png"))
@@ -207,6 +209,7 @@ class FormTests(CreateCase):
         self.assertNotIn("Attached files", chatnew.first_message(chatnew.validate(self.root, GOOD, MODELS)))
         with self.assertRaises(CommandError):
             chatnew.validate(self.root, {**GOOD, "file_names": [f"f{n}.png" for n in range(11)]}, MODELS)
+        self.assertEqual(chatnew.validate(self.root, {**GOOD, "super_files": [ref]}, MODELS)["attached"], ["screen.png"])  # a caller that sends only Super files (not the page)
 
     def test_a_create_keeps_the_files_and_task_new_moves_them_into_ref_attached(self) -> None:
         ref = kept(self.root, "screen.png")

@@ -29,7 +29,8 @@ MAX_REFS = 10  # the most files of one proposal or one New task (chatsend.MAX_FI
 MAX_REF = 300  # characters of one path
 KEEP = 3600.0  # seconds a stash waits for its task (tasklife.START_KEEP)
 PREFIX = re.compile(r"^[0-9a-f]{6}-")  # superbrain.keep_files puts six hex characters before a name: two files of the same name never meet
-SAFE = re.compile(r"[^A-Za-z0-9._ -]")
+SAFE = re.compile(r"[^\w. -]")  # letters of any language stay (a Chinese name stays readable); what Windows forbids in a name (<>:"/\\|?* and control characters) goes
+RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{n}" for n in range(1, 10)), *(f"LPT{n}" for n in range(1, 10))}  # Windows device names: `con.png` would write to the device
 
 
 def base(root: Path) -> Path:
@@ -43,9 +44,10 @@ def name_of(ref: str) -> str:
 
 
 def safe_name(name: Any) -> str:
-    """A file name that is the same on every system: the person's name with odd characters as `_`, at most 80 characters, never empty."""
+    """A file name that works on every system: the person's name with the characters a file system forbids as `_`, a Windows device name with `_` before it, at most 80 characters, never empty."""
     last = re.split(r"[\\/]", str(name or "").strip())[-1]
-    return SAFE.sub("_", last)[-80:].strip(" .") or "file"
+    clean = SAFE.sub("_", last)[-80:].strip(" .") or "file"
+    return "_" + clean if clean.split(".", 1)[0].upper() in RESERVED else clean
 
 
 def unique_names(names: Iterable[str]) -> List[str]:

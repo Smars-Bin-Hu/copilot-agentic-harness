@@ -81,6 +81,21 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
 
   // ---------- the notes in the centre: the pure part (the page draws what these say) ----------
   const NOTE_MAX = 50, NOTE_KINDS = ["wait", "error", "stuck", "delivery", "answered", "propose"];
+  // 1.9.11: the files a new task takes from the person's words (a `new` card): a paperclip and the count; a file that is gone or not one of the person's makes it amber with "n / m". The names
+  // and the small pictures are on its hover card, with the reason of a missing one. Nothing when the card takes no file.
+  const PICTURE = /\.(png|jpe?g|gif|webp)$/i;
+  const superFileUrl = (path) => "/api/super/file?path=" + encodeURIComponent(path);
+  function filesClip(files) {
+    if (!files.length) return null;
+    const good = files.filter((item) => item.ok).length, short = good < files.length;
+    const label = short ? t("super.act.files.short", {n: good, of: files.length}) : t("super.act.files", {n: good});
+    const node = h("span", {class: "sa-clip" + (short ? " warn" : ""), tabindex: "0", role: "img", "aria-label": label}, uiIcon("paperclip", 13), short ? good + " / " + files.length : String(good));
+    node._tip = () => h("div", {class: "sa-cliptip"}, h("div", {class: "sa-cliphd"}, label), ...files.map((item) => h("div", {class: "sa-clipit" + (item.ok ? "" : " gone")},
+      item.ok && PICTURE.test(item.name) ? h("img", {src: superFileUrl(item.path), alt: ""}) : h("span", {class: "sa-clipph"}, item.ok ? uiIcon("reader", 14) : t("super.act.files.gone.mark")),
+      h("span", {class: "sa-clipnm"}, item.ok ? item.name : t(item.why === "gone" ? "super.act.files.gone" : "super.act.files.bad", {name: item.name})))));
+    node.setAttribute("data-tip", "sa-clip");
+    return node;
+  }
   const KIND_WORD = {wait: "super.center.kind.wait", error: "super.center.kind.error", stuck: "super.center.kind.stuck", delivery: "super.center.kind.delivery", answered: "super.center.kind.answered", propose: "super.center.kind.propose"};
   const noteKindOf = (item) => (item.why === "propose" ? "propose" : item.why === "error" ? "error" : item.why === "stuck" ? "stuck" : item.why === "accept" ? "delivery" : "wait");  // as supernotes.kind_of
   const atMs = (text) => { const ms = Date.parse(String(text || "")); return Number.isFinite(ms) ? ms : 0; };
@@ -711,9 +726,10 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         setTimeout(look, 1500);
       };
       if (one.kind === "new") {
+        const files = Array.isArray(one.files) ? one.files : [];
         const go = h("button", {type: "button", class: "act hot live"}, t("super.act.new.go"));
-        go.addEventListener("click", () => { state.pressed.set(at, stamp()); CHAT.create({name: one.name, kind: one.task_kind, text: one.text}); });
-        return h("div", {class: "sa-actrow"}, h("div", {class: "sa-acthead"}, h("span", {class: "sa-actwhat"}, actWhat(one)), h("span", {class: "sa-actkind"}, one.task_kind || "dev"), go), h("div", {class: "sa-acttext"}, one.text));
+        go.addEventListener("click", () => { state.pressed.set(at, stamp()); CHAT.create({name: one.name, kind: one.task_kind, text: one.text, files: files.filter((item) => item.ok).map((item) => ({name: item.name, path: item.path}))}); });
+        return h("div", {class: "sa-actrow"}, h("div", {class: "sa-acthead"}, h("span", {class: "sa-actwhat"}, actWhat(one)), h("span", {class: "sa-actkind"}, one.task_kind || "dev"), filesClip(files), go), h("div", {class: "sa-acttext"}, one.text));
       }
       if (one.kind === "send" || one.kind === "reopen") {  // a reopen card is a send card for a closed task: the same editable message and menu, its checks from the proposal, and the button says Reopen; the same options menu as the input; the receipt says how it went (sent, queued, said, new chat)
         const shut = one.kind === "reopen";

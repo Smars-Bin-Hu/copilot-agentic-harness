@@ -58,6 +58,7 @@ import time
 import unicodedata
 import webbrowser
 from pathlib import Path
+from base64 import b64decode
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from urllib.parse import parse_qs, quote, unquote, urlparse
 from urllib.request import Request, urlopen
@@ -85,7 +86,7 @@ from . import rewind
 from . import runtimeclean, tasksize
 from . import pickwindow
 from . import superact, superbrain, supercontext, superdirect, superfacts, superhome, superpreview, superroute, superview, taskreopen
-from . import superday, superjournal, superlearn, superloops, superrun
+from . import superday, superfiles, superjournal, superlearn, superloops, superrun
 from . import subagents as subagents_state
 from . import taskagents
 from . import accept, autorun, boardacts, boardpairs, autorun_board, boardterm, chatask, chatnew, chatsend, common, gatereview, health, intake, mdtree, task as task_ops, taskarchive, taskboard, taskdesk, taskfiles, taskhtml, taskinbox, taskinsight, taskpropose, tasklife, tasksub, taskreview, vslink
@@ -3701,20 +3702,52 @@ class Board:
         thinkfacts.plan_new(self.root, self.link, plan, data.get("think"))  # (1.9) the harness picks the model of the first message from the level, unless the person picks models
         text = chatnew.first_message(plan)
         files = self.files_of(data)
+        self.stash_files(plan, files, data)  # 1.9.11: the files go into the task's REF/attached/ when `task new` makes it; the first message names them there
         tasklife.stash_start(self.root, plan["name"], plan.get("start"))  # 1.9.2 (N2): what the person chose in the form waits for `task new`, which puts it on the task in the call that makes it (empty: an earlier try's file goes)
         try:
             done = self.link.create(plan, text, files, cid=str(data.get("cid") or ""))  # 1.9.x: the page's cid goes into `making` and the row, a malformed one is dropped there
         except vslink.Refused as error:
             tasklife.stash_start(self.root, plan["name"], None)
+            superfiles.drop(self.root, plan["name"])
             raise CommandError(self.create_refusal(error.why)) from None
         except Exception as error:  # noqa: BLE001 - the host said no: what kind of error, and the host's own words (not those of another error: they may hold a path)
             tasklife.stash_start(self.root, plan["name"], None)
+            superfiles.drop(self.root, plan["name"])
             raise CommandError(say("create.refused.host", why=host_words(error))) from None
         if done.get("pending"):  # 1.8.7: handed to VS Code; the board's "being created" shows how it goes, with no time limit
             return {"created": True, "pending": True, "name": plan["name"], "initiator": "", "warn": "", "unchecked": False, "text": text, "then": plan.get("then") or "", "model": plan["model"] or {}}
         initiator = str(done.get("initiator") or "")
         warn = say("create.warn.initiator", initiator=initiator) if initiator and initiator != "vscode" else ""
         return {"created": True, "name": plan["name"], "initiator": initiator, "warn": warn, "unchecked": not initiator, "text": text, "then": plan.get("then") or "", "model": plan["model"] or {}}
+
+    def stash_files(self, plan: Dict[str, Any], files: List[Dict[str, Any]], data: Dict[str, Any]) -> None:
+        """1.9.11: the files of a new task, kept for `task new` (`superfiles.stash`): the form's own (`files`, checked by `chatsend.attachments`), then the super agent's files the form names
+        (`super_files`), under the names of `plan["attached"]`. A file named that is gone or not of the super agent's folder refuses the create, as a file too big does: the agent would be told of a
+        file it does not get."""
+        refs = superfiles.refs_of(data.get("super_files"))
+        if len(files) + len(refs) > chatsend.MAX_FILES:
+            raise CommandError(self.refusal("file-count"))
+        try:
+            kept = [(item["label"], b64decode(item["data"])) for item in files] + superfiles.read(self.root, refs, chatsend.MAX_FILE)
+        except ValueError as error:
+            raise CommandError(self.refusal(str(error))) from None
+        if sum(len(blob) for _name, blob in kept) > chatsend.MAX_FILES_TOTAL:
+            raise CommandError(self.refusal("file-big"))
+        names = plan.get("attached") or []
+        if len(names) != len(kept):  # the plan was made from the same request: a difference is a bug, never a guess
+            raise CommandError(self.refusal("file-bad"))
+        try:
+            superfiles.stash(self.root, plan["name"], list(zip(names, (blob for _name, blob in kept))))
+        except OSError:
+            raise CommandError(self.refusal("file-bad")) from None
+
+    def super_file(self, ref: str) -> Tuple[bytes, str]:
+        """1.9.11 (`GET /api/super/file?path=`): a picture the person attached in the super agent's chat, for the small image on a card and in New task. Only a picture of that folder; else CommandError."""
+        found, _why = superfiles.resolve(self.root, ref)
+        kind = superfiles.content_type(found) if found is not None else ""
+        if found is None or not kind or found.stat().st_size > chatsend.MAX_FILE:
+            raise CommandError("not a picture of the super agent's files")
+        return found.read_bytes(), kind
 
     def propose_start(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """1.9.10: Start on the card of a task the agent proposed (`task propose`): the board's New task flow makes the chat (`create`: the same checks, the same first message, which is the person's own words), with the
@@ -3980,6 +4013,14 @@ def handler_for(board: Board) -> type:
                     return self.answer(200, {"ok": True, "card": board.autorun_card(found)})
                 except Exception as error:  # noqa: BLE001 - the page keeps what it shows
                     return self.answer(404, {"ok": False, "error": str(error)})
+            if path == "/api/super/file":  # 1.9.11: a picture the person attached in the super agent's chat (its card's and New task's small image). The paired browser only: it is the person's file
+                if not board.paired(self.token()):
+                    return self.send(403, b"", "text/plain")
+                try:
+                    data, kind = board.super_file(parse_qs(urlparse(self.path).query).get("path", [""])[0])
+                    return self.send(200, data, kind, {"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"})
+                except CommandError:
+                    return self.send(404, b"", "text/plain")
             if path == "/api/subagents":  # the Subagents panel of a task page: the steps with their files, the worker calls with their summaries, the status. A read for the paired browser
                 if not board.paired(self.token()):
                     return self.send(403, json.dumps({"error": say("serve.pair.needed"), "unpaired": True}).encode("utf-8"), "application/json; charset=utf-8")

@@ -323,6 +323,17 @@ a.sa-task:hover{text-decoration:underline}
 .sa-step.run{font-weight:600}
 .sa-step.fail{color:var(--bad,#b3261e);font-weight:600}
 .sa-actkind{font-size:12px;opacity:.7}
+/* 1.9.11: the files a new task takes (the paperclip of a `new` card) and its hover card */
+.sa-clip{display:inline-flex;align-items:center;gap:3px;height:20px;padding:0 7px;border:1px solid var(--line2);border-radius:999px;font-size:12px;color:var(--soft);cursor:default;font-variant-numeric:tabular-nums}
+.sa-clip.warn{color:var(--hot);border-color:color-mix(in srgb,var(--hot) 40%,transparent);background:color-mix(in srgb,var(--hot) 8%,transparent)}
+.sa-cliptip{display:flex;flex-direction:column;gap:4px;max-width:300px}
+.sa-cliphd{font-weight:600}
+.sa-clipit{display:flex;align-items:center;gap:8px;min-width:0}
+.sa-clipit img,.sa-clipph{flex:none;width:72px;height:40px;object-fit:cover;border-radius:5px;border:1px solid var(--line2)}
+.sa-clipph{display:grid;place-items:center;font-size:11px;color:var(--soft)}
+.sa-clipit.gone .sa-clipph{border-style:dashed;color:var(--hot)}
+.sa-clipit.gone .sa-clipnm{color:var(--hot)}
+.sa-clipnm{min-width:0;overflow-wrap:anywhere}
 .sa-acttext{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;opacity:.85;max-height:7.5em;overflow:auto}
 .sa-actrow button.act{display:inline-block;max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}  /* a long title or ref in a label ("Rename to ...") is cut, never past the card */
 .sa-actrow.done{opacity:.65}

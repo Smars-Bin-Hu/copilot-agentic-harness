@@ -28,7 +28,7 @@ from core.logs import reading_path, session_log_path
 from core.paths import cli_command, repo_root, utc_now
 from core.state import SUBAGENT_ACTIVE_TTL_SECONDS, admin_on, atomic_write, session, state_lock, state_path
 
-from . import autorun, commitmsg, reviewcheck, task as task_ops, taskstages
+from . import autorun, commitmsg, reviewcheck, superfiles, task as task_ops, taskstages
 from .common import CommandError, StateRefused
 
 # 1.9.2 (U3): the name of a new task is the folder name and the name in every command, so it is plain: lowercase a-z, 0-9 and single `-`, starting with a letter, 3 to 48 characters, and not a name Windows keeps
@@ -274,6 +274,13 @@ def apply_start(root: Path, task: str, chosen: Dict[str, Any]) -> Dict[str, Any]
                 data["title"] = title
                 task_ops.note(data, "title", title)
         step("title", name_it)
+    if chosen.get("files"):  # 1.9.11: the files of New task (and the super agent's, through it) move from the board's stash into REF/attached/
+        def move() -> None:
+            try:
+                superfiles.take(root, task, task_ops.name_of(task))
+            except OSError as error:
+                raise CommandError(type(error).__name__) from None
+        step("files", move)
     if chosen.get("autorun"):
         def arm() -> None:
             with task_ops.locked(root, task) as data:

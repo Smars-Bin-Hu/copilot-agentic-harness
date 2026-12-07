@@ -9,6 +9,18 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.13 (2026-12-07)
+
+### Fixed
+
+- **A message to a paused task, or a new chat for a task, shows its start again** (1.9.13): the four steps (Asking, Sent, Getting ready, Opening task) stay until the agent has opened the task; before, the card vanished as soon as VS Code made the chat, or never showed for a paused task. Your own message ends a pause at once, so a task the agent works on no longer says Paused. No Go on button while a chat is still starting.
+- **A task no longer shows another task's chat** (1.9.13): when an agent, asked in task A's chat, made task B there, the chat moved to B, but A's page went on showing B's work in Live and sent your messages to B. Now A shows No chat (use Go on in a new chat), and a session that moves to another task lets the first task's chat go.
+
+### Changed
+
+- **A new task from a task's chat is proposed, not made there** (1.9.13): in a chat that works on an open task, `task new` and `task fork` are refused; the agent proposes the task (`task propose`, with `--from` for a fork) and you start it with one click on the card, in a chat of its own. `task open` and a new chat's `task new` work as before.
+- **The agent can write the autorun answers you gave it** (1.9.13): `task autorun answer` is no longer terminal-only; the agent may run it in a turn your own message started, never in one the board started.
+
 ## 1.9.12 (2026-12-07)
 
 ### Added

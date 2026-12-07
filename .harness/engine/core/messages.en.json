@@ -3,7 +3,7 @@
   "task.name.form": "The task name `{name}` cannot be used: lowercase letters, digits and `-` only, starting with a letter, no `--`, no `-` at the end. For example: `{example}`.",
   "task.name.length": "The task name `{name}` has to be {low} to {limit} characters.",
   "task.name.reserved": "The task name `{name}` is a name Windows keeps for a device, and the task name is the folder name. For example: `{example}`.",
-  "task.new.inside": "This chat works on the task {task}; a new task gets a chat of its own. Do not run `task new` here: propose it with `{command} task propose {name} --kind <kind> --text \"<what to do>\" --session-id <session id>` and the person starts it with one click on the card.",
+  "task.new.inside": "This chat works on the task {task}; a new task gets a chat of its own. Do not run `task new` or `task fork` here: propose it with `{command} task propose {name} --kind <kind> --text \"<what to do>\" --session-id <session id>` (add `--from {task}` to carry this task's context over, as a fork does) and the person starts it with one click on the card.",
   "task.exists": "Task `{task}` exists already. To go on with it, run `{command} task open {name} --session-id <session id>`.",
   "task.missing": "There is no task `{name}`. See which there are: `{command} task list --all`. To make one: `{command} task new {name} --kind <kind> --session-id <session id>`.",
   "task.session.missing": "There is no session `{session_id}`. Use the \"current session id\" from the rules at the top of this prompt, copied as written.",

@@ -147,14 +147,14 @@ def job_task_refusal(command: str, bound: str, root: Any = None) -> Optional[str
 
 
 def new_task_in(command: str) -> Optional[str]:
-    """1.9.13: the name of the task a line makes with `harness task new <name>`, or None. A chat that works on an open task makes no second one there (the gate asks only then): the chat would move to the
+    """1.9.13: the name of the task a line makes with `harness task new <name>` or `harness task fork <name>`, or None. A chat that works on an open task makes no second one there (the gate asks only then): the chat would move to the
     new task and leave the first one without its chat. The way is `harness task propose`: the person starts the new task in a chat of its own with one click."""
-    if not re.search(r"new", command, re.IGNORECASE):
+    if not re.search(r"new|fork", command, re.IGNORECASE):
         return None
     found, _lost = call_words(command)
     for args in found:
         positional = [item for item in args if not item.startswith("-")]
-        if len(positional) >= 2 and positional[0].lower() == "task" and positional[1].lower() == "new":
+        if len(positional) >= 2 and positional[0].lower() == "task" and positional[1].lower() in ("new", "fork"):
             return positional[2] if len(positional) > 2 else ""
     return None
 

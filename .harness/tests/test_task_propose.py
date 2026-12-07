@@ -291,6 +291,9 @@ class NewInsideTests(TaskCase):
         self.assertIn("task propose other", self.reason(self.terminal("harness task new other --kind qa --session-id x")))
         self.assertNotEqual(self.decision(self.terminal("harness task propose other --kind qa --text go --session-id x")), "deny")
         self.assertNotEqual(self.decision(self.terminal("harness task open job1 --session-id x")), "deny")
+        forked = self.terminal("harness task fork next --from job1 --kind dev --session-id x")  # a fork moves the chat as `task new` does
+        self.assertEqual(self.decision(forked), "deny")
+        self.assertIn("--from job1", self.reason(forked))
 
     def test_a_chat_with_no_open_task_makes_one_as_before(self) -> None:
         self.assertNotEqual(self.decision(self.terminal("harness task new job1 --kind dev --session-id " + SESSION)), "deny")  # the first turn of a chat the board made: no task yet

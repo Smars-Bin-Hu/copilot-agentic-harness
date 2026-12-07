@@ -7011,6 +7011,7 @@
   "event.board-place": "看板为下一条消息选了对话",
   "event.board-keep": "看板保留了原对话",
   "event.board-compact": "看板压缩了对话",
+  "event.chat-left": "它的 chat 转去做另一个任务了",
   "event.board-new": "看板开了新对话",
   "event.approve-plan-nowake": "你批准了计划（没有给 agent 发消息）",
   "event.autorun-park": "autorun 把一步停下来等检查",

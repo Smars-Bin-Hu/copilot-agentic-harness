@@ -61,7 +61,7 @@ class RowTests(unittest.TestCase):
         board = source("board.js")
         at = board.index("if (!main && needs(row) && row.status === \"open\") {")
         block = board[at:board.index("if (main && hot && !main.getAttribute(\"title\")", at)]
-        self.assertIn('else if (chatNew(row)) main = goOnButton(row.name, "br-main");', block)
+        self.assertIn('else if (chatNew(row) && !row.starting) main = goOnButton(row.name, "br-main");', block)
         self.assertIn('chatGone(row) && row.chat.why', block)  # the chat is out of reach for another reason: the same button, grey, with the reason
         self.assertIn('t("board.vs.why." + row.chat.why)', block)
 

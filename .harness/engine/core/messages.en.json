@@ -7011,6 +7011,7 @@
   "event.board-place": "the board picked the chat for the next message",
   "event.board-keep": "the board kept the chat",
   "event.board-compact": "the board compacted the chat",
+  "event.chat-left": "its chat went on with another task",
   "event.board-new": "the board made a new chat",
   "event.approve-plan-nowake": "the person approved the plan (no message sent to the agent)",
   "event.autorun-park": "autorun parked a step for a check",

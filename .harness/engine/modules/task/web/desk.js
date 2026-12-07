@@ -1615,7 +1615,7 @@
     return h("span", {class: "sub tk-waited st-run", "data-since": String(from)}, before, h("span", {class: "st-time"}, clock(Math.max(0, Math.floor((Date.now() - from) / 1000)))), after);
   }
   // 1.8.50: the steps of a new chat (`starting.stage`: asking, sent, opening), the one it is at in bold; none while it is not known.
-  const STAGES = {reopen: ["asking", "sent", "judge", "opening"], newchat: ["asking", "sent", "judge"], after: ["asking", "sent", "judge"]};
+  const STAGES = {reopen: ["asking", "sent", "judge", "opening"], newchat: ["asking", "sent", "judge", "opening"], after: ["asking", "sent", "judge"]};  // 1.9.13: a new chat of an open task ends when its agent has opened the task, as a reopen does
   function stageLine(starting) {  // 1.9.5: the segments of lobby.js `stepsNode` (short labels; the long sentence of each step in its hover)
     const steps = STAGES[starting.what] || [], at = steps.indexOf(starting.stage);
     if (at < 0) return null;

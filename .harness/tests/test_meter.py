@@ -231,6 +231,7 @@ class NameTests(unittest.TestCase):
         for group in re.findall(r'if path in \(([^)]*)\)', source):
             found.update(re.findall(r'"(/api/[^"]+)"', group))
         found.discard("/api/autorun")  # a GET path
+        found.discard("/api/super/file")  # a GET path (1.9.11)
         found.add("/api/act")
         self.assertEqual(sorted(found - boardserve.KNOWN_POST), [])
 

@@ -17,6 +17,7 @@
   "task.next.qa": "不用先问，直接答。在 TASK.md 的 \"## Answer\" 下写答案、出处，以及跑过的每条命令和它返回了什么。TASK.md 保存好以后，单独一步交付（不要和编辑同时发）：`{command} task deliver --task {name} --summary \"<几行答案>\"`，然后停下。不要关闭任务，也不要问是否关闭：用户在看板上验收。追问仍在这个任务里。",
   "task.next.reopened": "这个任务已关闭，现在按原样重新打开；这类任务没有新一轮。要按改变后的需求重做，从它开一个新任务：`{command} task fork <新任务名> --from {name} --kind <kind> --session-id <会话 id>`。",
   "task.next.switched": "这个会话原来接着 `{other}`，它还开着，没有关闭。要回去：`{command} task open {other_name} --session-id <会话 id>`。",
+  "task.next.attached": "用户给这个任务附了文件：{paths}。用读文件工具打开它们（图片也一样）。",
   "task.waiting.plan": "等你批准计划",
   "task.waiting.promote": "等你批准 promote (write-back repo)",
   "task.waiting.recover": "promote 中途出错，等你还原仓库",

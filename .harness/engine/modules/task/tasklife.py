@@ -154,11 +154,26 @@ def next_text(root: Path, task: str, data: Dict[str, Any], left: str) -> str:
         text += task_ops.finish_text(task, data) + " "  # an RCA, a design, an analysis: no plan, so no next step names how it ends (1.7.38)
     if left:
         text += say("task.next.switched", other=left, other_name=task_ops.name_of(left))
+    text += attached_note(root, task)
     if not data.get("domains"):
         known = domainskills.domains(root)
         if known:  # the knowledge base has domains: the agent names the task's, so their skills reach it
             text += say("domain.next.name", domains=", ".join(known), task=task_ops.name_of(task))
     return text
+
+
+def attached_note(root: Path, task: str) -> str:
+    """1.9.11: the files the person attached (`REF/attached/`, superfiles.ATTACHED), named for the agent each time it opens the task: a new chat or a chat after a compaction no longer has the
+    first message that named them. Empty without files; at most 10 named, then how many more."""
+    folder = tasks.task_dir(root, task) / superfiles.ATTACHED
+    try:
+        names = sorted(item.name for item in folder.iterdir() if item.is_file())
+    except OSError:
+        return ""
+    if not names:
+        return ""
+    paths = ", ".join(f"{task}/{superfiles.ATTACHED}/{name}" for name in names[:superfiles.MAX_REFS]) + (f" (+{len(names) - superfiles.MAX_REFS})" if len(names) > superfiles.MAX_REFS else "")
+    return say("task.next.attached", paths=paths)
 
 
 def attach(root: Path, task: str, session_id: str, surface: str, kind: str = "", tier: str = "") -> Dict[str, Any]:
@@ -183,6 +198,8 @@ def new(root: Path, raw_name: str, kind: str, tier: str, session_id: str, surfac
     chosen = take_start(root, name)  # 1.9.2 (N2): what the person chose in the board's New task form is on the task before the agent's next call
     if chosen:
         result["start_settings"] = apply_start(root, task, chosen)
+        if "files" in result["start_settings"]["applied"]:
+            result["next"] += attached_note(root, task)  # the files came after `attach` wrote the next step
     return result
 
 

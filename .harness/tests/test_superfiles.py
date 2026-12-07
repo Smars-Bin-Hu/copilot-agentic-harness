@@ -220,6 +220,17 @@ class FormTests(CreateCase):
         self.assertEqual((folder / "screen.png").read_bytes(), PNG)
         self.assertEqual((folder / "notes.png").read_bytes(), b"own-bytes")
         self.assertTrue((self.root / ref).is_file())  # the super agent's copy stays for its 7 days
+        where = f"{done['task']}/REF/attached/notes.png"
+        self.assertIn(where, done["next"])  # `task new` names them: its next step was written before they came
+        self.assertEqual(done["next"].count(where), 1)
+        again = tasklife.open_task(self.root, "fresh-load", "sess-main")  # a new chat on the task: no first message, the next step names them
+        self.assertIn(where, again["next"])
+
+    def test_a_task_without_files_names_none(self) -> None:
+        self.assertEqual(self.make()[0], 200)
+        done = tasklife.new(self.root, "fresh-load", "dev", "", "sess-main")
+        self.assertNotIn("REF/attached", done["next"])
+        self.assertEqual(tasklife.attached_note(self.root, done["task"]), "")
 
     def test_a_file_that_is_gone_or_not_the_persons_makes_no_chat_and_keeps_nothing(self) -> None:
         for ref, key in ((".harness/runtime/super-files/20261117/zz-gone.png", "send.refused.file-gone"), (".harness/runtime/hookserve.json", "send.refused.file-bad")):

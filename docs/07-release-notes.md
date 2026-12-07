@@ -9,6 +9,13 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.11 (2026-12-06)
+
+### Added
+
+- **Pictures go with a task the super agent proposes** (1.9.11): when you attach files to your words in the Super view and it proposes new tasks, each New task card shows a paperclip with the number of files it takes; hover for their names and small pictures. A card the agent gave no files takes all you attached; a file that is gone (Super keeps them 7 days) makes the clip amber. Create on the card opens New task with the files in its tray, marked "from Super": remove any you do not want.
+- **Files of a new task are kept in the task** (1.9.11): when the task is made, the files (the ones from Super and the ones you attach in New task) are copied into `REF/attached/` of the task. The first message names them, and `harness task open` names them again for every new chat, so the agent reads them (pictures too) with its read tool.
+
 ## 1.9.10 (2026-12-06)
 
 ### Added

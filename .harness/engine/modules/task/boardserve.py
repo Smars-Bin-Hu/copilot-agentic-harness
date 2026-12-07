@@ -4436,7 +4436,7 @@ def handler_for(board: Board) -> type:
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 try:
                     result = board.set_language(data)
-                    print(say("serve.did", action="language " + result["language"], task="-"), flush=True)
+                    print(say("serve.did", action="language " + str(result.get("language") or result.get("copilot_way") or ""), task="-"), flush=True)  # 1.10: the same address changes the way, and that answer names no language
                     return self.answer(200, {"result": result})
                 except Exception as error:  # noqa: BLE001 - a refusal is shown in the settings panel
                     return self.answer(409, {"error": str(error)})

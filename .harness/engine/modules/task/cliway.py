@@ -22,6 +22,7 @@ from core import connections as conn_core
 
 WAY_KEY = "copilot_way"  # in the policy `user` (user.override.json: this computer only)
 WAYS = ("host", "cli")
+REPLAYED = acpbridge.REPLAYED  # the mark of an action that repeats a loaded chat's history (`vslink._replay_new`)
 CARRIED_FILE = "carried.json"  # in the board's CLI home: what the last change of way carried (`carry`)
 FOUND_FOR = 60.0  # seconds a look for Copilot CLI (files, and one `copilot --version`) is kept
 

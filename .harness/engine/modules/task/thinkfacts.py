@@ -404,7 +404,7 @@ def live_picks(root: Path, data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     try:
         if mode(root) != "harness":
             return None
-        listed = modellist.load(root)
+        listed = own_key_first(modellist.load(root) or [])  # 1.10: as the board's own choice (`collect_live`), so the hook asks for the model the board would pick
         if not listed:
             return None
         held = rules(root)

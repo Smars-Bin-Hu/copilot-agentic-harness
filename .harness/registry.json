@@ -272,6 +272,8 @@
         ".harness/tests/test_acp.py",
         ".harness/tests/test_acpbridge.py",
         ".harness/tests/test_byokcost.py",
+        ".harness/tests/test_cli_sessions.py",
+        ".harness/tests/test_cliclean.py",
         ".harness/tests/test_vslink_cli.py",
         ".harness/tests/data/fake_acp_agent.py",
         ".harness/tests/data/acp_real_turns.json",

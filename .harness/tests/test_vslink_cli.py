@@ -14,6 +14,7 @@ from unittest import mock
 import support  # noqa: F401 - HARNESS_VSCODE_CLI=off, HARNESS_COPILOT_CLI=off
 from taskcase import TaskCase
 
+from test_boardserve import ServeCase
 from core import acp, acpbridge, agenthost, ahp, config
 from modules.task import cliway, vslink
 
@@ -324,6 +325,20 @@ class TurnCostTests(unittest.TestCase):
         self.assertEqual(vslink.with_cost({"calls": 3, "credits": None}, {"turns": [done], "activeTurn": None})["cost"], self.COST)
         running = {"id": "t2", "usage": {"_meta": {}}}
         self.assertNotIn("cost", vslink.with_cost({"calls": 0, "credits": None}, {"turns": [done], "activeTurn": running}))
+
+
+class WayOverHttpTests(ServeCase):
+    """The page's own request (Settings, Chats run through): the real T7 found that the answer was a 409 although the way had been changed (the handler read a language the answer does not name)."""
+
+    def test_the_page_changes_the_way_and_gets_the_answer(self) -> None:
+        cookie = self.pair()
+        from modules.task import boardserve  # noqa: PLC0415
+
+        with mock.patch.object(boardserve.Board, "apply_local", return_value={"state": "switched"}):
+            status, data, _ = self.request("POST", "/api/language", {"copilot_way": "cli"}, cookie=cookie)
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["result"], {"copilot_way": "cli", "switch": {"state": "switched"}})
+        self.assertEqual(json.loads(config.override_path(self.root, "user").read_text())[cliway.WAY_KEY], "cli")
 
 
 if __name__ == "__main__":

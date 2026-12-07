@@ -324,6 +324,26 @@ The custom agents are in `.github/agents/`: `reviewer`, `mapper` and `worker` (s
 - To change a model name, change `model` in the agent file and keep it inside one series.
 - The lines at the top of an agent file, between the `---` marks, are YAML. When they are not, Copilot leaves the agent out and says nothing. The usual cause is a description with a colon followed by a space and no quotes round it: put such a value in quotes.
 
+### The way to the model: agent host or Copilot CLI
+
+The board reaches the model in one of two ways. You pick one for this computer under **Settings › You › Copilot**, **The way to the model** (`copilot_way` in `user.override.json`). Everything else on the board stays the same: tasks, Live, approvals, the gate, autorun.
+
+| | Agent host (the default) | Copilot CLI |
+| --- | --- | --- |
+| What runs | The board's own `code agent host` | One `copilot --acp` process the board starts |
+| Sign-in | GitHub CLI (`gh`) | Copilot CLI signs in by itself; with your own API key no GitHub plan is used |
+| Models | Your Copilot plan's models | The models of your API key, and your Copilot plan's models when Copilot CLI is signed in |
+| Cost | Copilot credits | Your API key's bill; the board shows an estimate |
+
+The Copilot CLI row is offered only when the `copilot` command is on this computer and is 1.0.121 or newer. `HARNESS_COPILOT_CLI` names the command by hand, or `off` hides the choice.
+
+- **Your own API key.** Copilot CLI reads it from a providers file. The board never reads that file: it only passes its path (`~/.config/harness-byok/providers.json`, or the path in `HARNESS_COPILOT_PROVIDERS`). Keep the file private to you (mode 600); Settings says whether it is found and private.
+- **Which model a task gets.** Each model in a menu shows where it comes from: a key for your API key, the Copilot mark for your plan. With models from an API key, the harness picks among those only; a model that spends Copilot credits runs only when you pick it yourself.
+- **The estimate.** Copilot CLI records $0 for a call on an API key, so the board works the cost out from the tokens of each call and its own price table. It is shown with ≈: on each round, in the task report, and as this month's sum in Settings. The real number is in your provider's console.
+- **Where the chats are kept.** On this way Copilot's home is `.harness/runtime/copilot-cli/` in this repository, not `~/.copilot`. When you change the way, the board copies the session of each open task's chat to the other home, so the chat goes on there. The change waits until no chat is working.
+- **Cleaning up.** The auto clean-up ([Logs and cleaning up](#logs-and-cleaning-up)) also deletes old session folders of this home that no open task uses. Before it deletes one, it keeps the records of its model calls (in the closed task's `.task/cli-usage/`), so the cost in the report and this month's sum stay.
+- **Not there on this way:** Withdraw (cutting a chat back; the button is grey and says why) and stopping one background command of a chat. A model of an API key has no thinking effort to set.
+
 ## Python packages
 
 Word and Excel (`.xlsx`) files are read with nothing installed. Old `.xls` and PDF files need a Python package. Many companies need extra arguments to install a package. Put the approved command in `tools.override.json`, with `{package}` where the name goes:

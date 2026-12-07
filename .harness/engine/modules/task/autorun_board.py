@@ -36,7 +36,15 @@ def say(key: str, /, **values: Any) -> str:
 
 
 def is_claude(model: Dict[str, Any]) -> bool:
-    return str(model.get("id") or "").lower().startswith(CLAUDE)
+    """By the name after the provider: a model of the person's own API key is listed as `anthropic/claude-...` (1.10, Copilot CLI way)."""
+    return str(model.get("id") or "").lower().rsplit("/", 1)[-1].startswith(CLAUDE)
+
+
+def suggested(models: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The models a default is taken from: those of the person's own API key where the list holds any (`thinkfacts.own_key_first`), else all. What the person may pick is not narrowed."""
+    from . import thinkfacts  # noqa: PLC0415
+
+    return thinkfacts.own_key_first(models)
 
 
 def claude_models(models: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -57,7 +65,7 @@ def worker_suggestion(models: List[Dict[str, Any]], steps: List[Dict[str, Any]])
     named = [step["model"] for step in steps if step["model"] in known]
     if named:
         return max(sorted(set(named)), key=named.count)
-    return pick_first(claude_models(models) or models, WORKER_FIRST)
+    return pick_first(claude_models(suggested(models)) or models, WORKER_FIRST)
 
 
 def slim(model: Dict[str, Any]) -> Dict[str, Any]:
@@ -75,7 +83,7 @@ def form(root: Path, task: str, models: List[Dict[str, Any]]) -> Dict[str, Any]:
         "task": task, "problems": autorun.requirements(root, task, data), "total": len(steps),
         "steps": [{"n": step["n"], "text": step["text"][:TEXT_SHOWN], "model": step["model"]} for step in open_steps],
         "models": [slim(model) for model in models], "manager_models": [slim(model) for model in claude],
-        "manager_default": pick_first(claude, MANAGER_FIRST), "worker_default": worker_suggestion(models, steps),
+        "manager_default": pick_first(suggested(claude), MANAGER_FIRST), "worker_default": worker_suggestion(models, steps),
         "compact_percent": limits["compact_percent"], "cost_optimization": autorun.cost_optimization_on(root),
     }
 

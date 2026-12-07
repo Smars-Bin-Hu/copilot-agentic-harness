@@ -31,7 +31,7 @@ class BridgeCase(unittest.TestCase):
         path.write_text(json.dumps(self.script))
         self.log = self.root / "agent-log.jsonl"
         env = dict(os.environ, FAKE_ACP_SCRIPT=str(path), FAKE_ACP_LOG=str(self.log))
-        self.bridge = acpbridge.Bridge(self.root, "copilot", env, argv=[sys.executable, str(FAKE)], load_after=0.2)
+        self.bridge = acpbridge.Bridge(self.root, "copilot", env, argv=[sys.executable, str(FAKE), acp.EXTENSION_FLAG], load_after=0.2)  # as the real command: with the flag that approves the harness extension
         self.bridge.start()
         self.addCleanup(self.bridge.close)
         self.link = self.bridge.connect()
@@ -219,6 +219,19 @@ class AskTests(BridgeCase):
         self.assertEqual(self.answered()[-1]["result"]["outcome"]["optionId"], "allow_once")
         self.assertFalse(self.bridge.sessions[made["session"]].unguarded)
         self.assertEqual((self.bridge.ext_allowed, self.bridge.ext_refused), (1, 0))
+
+    def test_with_the_flag_taken_out_of_the_command_the_harness_extension_is_refused_and_the_board_sends_no_more(self) -> None:
+        """GOAL item 5: no message without the extension. One switch removed: the launch request is refused, the chat is unguarded, and `ready` says so (the board then makes and sends nothing)."""
+        from modules.task import ready  # noqa: PLC0415
+
+        self.bridge.argv = [item for item in self.bridge.argv if item != acp.EXTENSION_FLAG]
+        made = self.new_chat()
+        self.send(made["chat"], "extension")
+        self.pump(self.ended(made["chat"]))
+        self.assertEqual(self.answered()[-1]["result"]["outcome"]["optionId"], "reject_once")
+        self.assertTrue(self.bridge.sessions[made["session"]].unguarded)
+        self.assertEqual((self.bridge.ext_allowed, self.bridge.ext_refused), (0, 1))
+        self.assertEqual(ready.RED_FIX["cli-unguarded"], "restart")  # the board's red line for it (`test_vslink_cli`: `unguarded: 1` is `fail`, `cli-unguarded`)
 
     def test_another_extension_that_asks_to_launch_is_refused_and_never_shown(self) -> None:
         made = self.new_chat()

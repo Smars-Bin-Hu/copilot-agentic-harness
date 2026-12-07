@@ -83,6 +83,7 @@ GUARD_KEEP = 500  # calls and turns the guard remembers it dealt with
 FAST_WAIT = 0.2  # (1.9.x) seconds the quick lane waits for a notice before it looks at the chats again (`_quick`)
 RECENT_KEEP = 3000  # (1.9.x) actions kept per channel, with their arrival numbers, so a snapshot taken meanwhile is caught up (`_caught_up`)
 CHAT_IDS = "chat-ids.json"  # (1.9.x) in the runtime folder: what the reads of old chats found (`_scan`), kept for the next board start
+REPLAY_HAVE_SECONDS = 5.0  # 1.10: how long the turns read from a task's stream stand for one replayed history (`_replay_new`)
 GUARD_ACTIONS = ("chat/turnStarted", "chat/toolCallReady", "chat/turnCancelled", "chat/turnComplete")  # (1.9.x) an action of these kinds makes the guard look at once, not at its next second
 RECENT_FOR = 120.0  # (1.9.x) seconds a channel with no new action keeps its recent actions
 EXT_SLOTS = 3  # ext-startup: at most this many new chats start their harness extension at once (policy task.json board.extension_slots; 0: no limit). Copilot gives an extension 30 s to start
@@ -305,6 +306,7 @@ class VsLink:
         self.root = root
         self.enabled = enabled
         self.persist = persist
+        self.replay_have: Dict[str, Tuple[float, Set[str]]] = {}  # 1.10: chat -> (when read, the turns its task's stream holds), for a replayed history (`_replay_new`)
         self.stream_lost = 0  # records of the task streams (`chatstream`) a failed write left out; the chat goes on
         self.turn = turn
         self.backoff = backoff or ahp.Backoff()
@@ -2470,7 +2472,7 @@ class VsLink:
                         try:
                             owner = self._stream_task(channel)
                             if owner is not None:
-                                stream = (owner[0], chatstream.take(cached, channel, action, owner[1]))
+                                stream = (owner[0], chatstream.take(cached, channel, action, owner[1]), channel if (action.get("_meta") or {}).get(cliway.REPLAYED) else "")
                         except Exception:  # the stream is a record beside the chat: a fault in it must never stop the chat
                             self.stream_lost += 1
                     cached["rev"] = cached.get("rev", 0) + 1  # the Live tab asks only for what changed since this number
@@ -2484,7 +2486,23 @@ class VsLink:
         if self.dirty:
             self.slow_kick.set()
         if stream is not None and stream[1]:
-            self.stream_lost += chatstream.append(self.root, stream[0], stream[1])
+            records = self._replay_new(stream[0], stream[2], stream[1]) if stream[2] else stream[1]
+            self.stream_lost += chatstream.append(self.root, stream[0], records)
+
+    def _replay_new(self, task: str, chat: str, records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """1.10 (CLI way): a chat loaded again sends its history as actions (marked `ahp.REPLAYED`) so the board's memory has it. Of those, only the turns the task's stream does not hold
+        yet are written: a turn is in the file once. The turns on disk are read once per burst (the notice thread only; kept a few seconds, with what this burst wrote). A fault writes
+        nothing: the file may then miss a replayed turn, never hold it twice."""
+        try:
+            kept = self.replay_have.get(chat)
+            if kept is None or time.monotonic() - kept[0] > REPLAY_HAVE_SECONDS:
+                kept = (time.monotonic(), set(chatstream.known(self.root, task).get(chat, set())))
+                self.replay_have = {chat: kept}
+            out = [record for record in records if record.get("turn") not in kept[1]]
+            kept[1].update(str(record.get("turn")) for record in out if record.get("k") == "end")
+            return out
+        except Exception:  # noqa: BLE001 - beside the chat, as every write of the stream
+            return []
 
     def _caught_up(self, link: Any, channel: str, state: Dict[str, Any], session: bool = False) -> None:
         """(1.9.x, under the lock) A snapshot of `channel` was just kept: apply the actions of the channel that came after its answer (`ahp.Connection.snapped`). The quick lane reads the

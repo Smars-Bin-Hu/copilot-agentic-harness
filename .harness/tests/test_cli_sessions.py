@@ -349,6 +349,21 @@ class LinkCase(TaskCase):
     def stream_turns(self, chat: str) -> List[str]:
         return [turn["id"] for turn in chatstream.read(self.root, TASK, chat)["turns"]]
 
+    def written(self, chat: str) -> Dict[str, int]:
+        """How often each turn of the chat was announced in the task's stream file, read as it is (`chatstream.read` merges by id and would hide a second copy)."""
+        found: Dict[str, int] = {}
+        for line in chatstream.stream_file(self.root, TASK).read_text().splitlines():
+            record = json.loads(line)
+            if record.get("k") == "turn" and record.get("chat") == chat:
+                found[record["turn"]] = found.get(record["turn"], 0) + 1
+        return found
+
+    def in_use(self, link: vslink.VsLink) -> None:
+        """As after a turn a moment ago (the session's own time in the real list): the link holds the task's chat, so the bridge loads it."""
+        with link.lock:
+            for task in link.bound:
+                link.used_at[task] = time.monotonic()
+
     def made_and_bound(self, link: vslink.VsLink) -> Dict[str, Any]:
         with mock.patch.object(link, "create_blocked", return_value=""):
             made = link.create({"name": "", "kind": "dev", "source": "", "lang": "en", "permission": "default", "model": {"id": "anthropic/claude-haiku-5-5"}, "approve": "default"}, "hello there")
@@ -379,6 +394,43 @@ class LinkRestartTests(LinkCase):
         self.assertTrue(until(lambda: [turn["state"] for turn in chatstream.read(self.root, TASK, made["chat"])["turns"]] == ["complete", "complete"]), chatstream.read(self.root, TASK, made["chat"]))
         time.sleep(1.0)  # the looks that would write a replayed turn again have run
         self.assertEqual(self.stream_turns(made["chat"]), before + [sent["turn"]], "the history that came back is the turn the record has: none written twice")
+
+    def test_a_chat_the_page_looks_at_after_a_restart_is_loaded_and_its_history_is_not_written_again(self) -> None:
+        """The person's path (T6 of the real run): the board starts again, the task page is opened (the chat is held, so it is loaded and its history comes as actions), then a message."""
+        first = self.link()
+        made = self.made_and_bound(first)
+        self.assertTrue(until(lambda: [turn["state"] for turn in chatstream.read(self.root, TASK, made["chat"])["turns"]] == ["complete"]))
+        self.assertEqual(self.written(made["chat"]), {self.stream_turns(made["chat"])[0]: 1})
+        first.stop()
+        first.stop_host()
+        self.log.unlink()
+
+        second = self.link()
+        self.assertTrue(until(lambda: second.status()["bound"] == 1), second.status())
+        self.in_use(second)  # the chat was used a moment ago: the link holds it
+        self.assertTrue(until(lambda: "session/load" in self.sent()), self.sent())
+        time.sleep(1.5)  # the history came back as actions
+        self.assertEqual(set(self.written(made["chat"]).values()), {1}, "the turn the record holds is not written again when the history comes back")
+        sent = second.dispatch("send", TASK, "second message")
+        self.assertTrue(until(lambda: [turn["state"] for turn in chatstream.read(self.root, TASK, made["chat"])["turns"]] == ["complete", "complete"]), chatstream.read(self.root, TASK, made["chat"]))
+        time.sleep(0.5)
+        self.assertEqual(self.written(made["chat"]), {self.stream_turns(made["chat"])[0]: 1, sent["turn"]: 1})
+
+    def test_a_replayed_turn_the_record_does_not_hold_is_written_once(self) -> None:
+        first = self.link()
+        made = self.made_and_bound(first)
+        self.assertTrue(until(lambda: [turn["state"] for turn in chatstream.read(self.root, TASK, made["chat"])["turns"]] == ["complete"]))
+        first.stop()
+        first.stop_host()
+        self.log.unlink()
+        chatstream.stream_file(self.root, TASK).write_text("")  # the record lost its lines
+
+        second = self.link()
+        self.assertTrue(until(lambda: second.status()["bound"] == 1), second.status())
+        self.in_use(second)
+        self.assertTrue(until(lambda: set(self.written(made["chat"]).values()) == {1}, 8), self.written(made["chat"]))
+        time.sleep(1.0)
+        self.assertEqual(set(self.written(made["chat"]).values()), {1})
 
 
 class LinkSwitchTests(LinkCase):

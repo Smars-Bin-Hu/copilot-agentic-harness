@@ -11,8 +11,9 @@ changes. Behind it, one `copilot --acp` process (`core.acp`) runs every chat. Wh
   Tool calls still open at the end are closed as cancelled (ACP sends them no last update).
 - Stop: `session/cancel`. A steer: a second `session/prompt` while the turn runs (Copilot CLI interrupts and goes on with both). A queued message: kept here, sent when the turn ends.
 - A permission request is a tool call that waits (`pending-confirmation`) and an `inputNeeded` item; the person's yes is `allow_once`, no is `reject_once` (never `allow_always`).
-  A request to launch the harness extension itself (`project:harness`, the one the command's flag names) is answered `allow_once`: Copilot CLI 1.0.121 asks for it in some
-  new sessions although the flag is there (measured: 5 of 12). A request to launch any other extension is refused and marks the chat unguarded.
+  A request to launch the harness extension itself (`project:harness`) is answered `allow_once` when the command carries the flag that approves it: Copilot CLI 1.0.121 asks for
+  it in some new sessions although the flag is there (measured: 5 of 12). Without the flag, or for any other extension, the request is refused and the chat counts as unguarded:
+  the board then sends nothing more (`ready`: `cli-unguarded`).
 - A form question (`elicitation/create`) is an `inputRequest` part and an `inputNeeded` item; the answers go back as the form's content.
 - What Copilot CLI cannot do is refused or left out: truncating a chat (Withdraw), stopping background work. `allow_all` is set only for a chat the board made with `autoApprove`.
 - A chat the board holds is loaded (`session/load`, the history replayed as turns) when it stays subscribed; a chat nobody holds any more is closed (`session/close`), which ends its
@@ -49,6 +50,7 @@ SID_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{5,99}$")  # a Copilot session i
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 TOOL_NAMES = {"execute": "bash", "read": "view", "edit": "edit", "delete": "edit", "move": "edit", "search": "rg", "fetch": "web_fetch", "think": "think"}
 EXTENSION_LAUNCH = "extension-launch-"
+REPLAYED = "harness.replay"  # `_meta` of an action that repeats a turn of a loaded chat's history: the board's memory takes it, its record of the task only when the turn is not there yet
 HARNESS_EXTENSION = "project:harness"  # the one extension `acp.EXTENSION_FLAG` approves: its launch request (only this name) is allowed once
 AGENT_META = "github.com/copilot"
 INITIATOR = {"vscode.session.initiator": {"name": "vscode"}}
@@ -999,14 +1001,15 @@ class Bridge:
         one.calls.clear()
         one.text_part = None
         self.skip_events(one)
-        if self.held.get(one.chat):
+        if self.held.get(one.chat):  # the board's memory gets the history as actions, marked: the link writes only the turns the task's record does not hold yet
+            mark = {"_meta": {REPLAYED: True}}
             for turn in one.state.get("turns") or []:
-                self._send({"jsonrpc": "2.0", "method": "action", "params": {"channel": one.chat, "action": {"type": "chat/turnStarted", "turnId": turn["id"], "startedAt": None, "message": turn.get("message") or {}}}})
+                self._send({"jsonrpc": "2.0", "method": "action", "params": {"channel": one.chat, "action": {"type": "chat/turnStarted", "turnId": turn["id"], "startedAt": None, "message": turn.get("message") or {}, **mark}}})
                 for part in turn.get("responseParts") or []:
-                    self._send({"jsonrpc": "2.0", "method": "action", "params": {"channel": one.chat, "action": {"type": "chat/responsePart", "turnId": turn["id"], "part": part}}})
+                    self._send({"jsonrpc": "2.0", "method": "action", "params": {"channel": one.chat, "action": {"type": "chat/responsePart", "turnId": turn["id"], "part": part, **mark}}})
                 if turn.get("usage"):
-                    self._send({"jsonrpc": "2.0", "method": "action", "params": {"channel": one.chat, "action": {"type": "chat/usage", "turnId": turn["id"], "usage": turn["usage"]}}})
-                self._send({"jsonrpc": "2.0", "method": "action", "params": {"channel": one.chat, "action": {"type": "chat/turnComplete", "turnId": turn["id"], "duration": 0}}})
+                    self._send({"jsonrpc": "2.0", "method": "action", "params": {"channel": one.chat, "action": {"type": "chat/usage", "turnId": turn["id"], "usage": turn["usage"], **mark}}})
+                self._send({"jsonrpc": "2.0", "method": "action", "params": {"channel": one.chat, "action": {"type": "chat/turnComplete", "turnId": turn["id"], "duration": 0, **mark}}})
 
     def _update(self, one: Session, update: Dict[str, Any]) -> None:
         """Under the lock: one `session/update` of a session."""
@@ -1188,8 +1191,9 @@ class Bridge:
         with self.lock:
             one = self.by_sid.get(str(params.get("sessionId") or ""))
         raw = call.get("rawInput") if isinstance(call.get("rawInput"), dict) else {}
-        if ident.startswith(EXTENSION_LAUNCH) and raw.get("extensionName") == HARNESS_EXTENSION and allow:
-            # the harness extension itself: the command's flag already approves it, and Copilot CLI asks all the same in some sessions. Allowed once, never always, never shown
+        if ident.startswith(EXTENSION_LAUNCH) and raw.get("extensionName") == HARNESS_EXTENSION and allow and acp.EXTENSION_FLAG in self.argv:
+            # the harness extension itself, and the command the board started carries the flag that approves it: Copilot CLI asks all the same in some sessions. Allowed once, never
+            # always, never shown. A command without the flag (a switch was taken out) gets no such answer: the request is refused below and the chat counts as unguarded
             with self.lock:
                 self.ext_allowed += 1
             self.agent.respond(message["id"], {"outcome": {"outcome": "selected", "optionId": allow}})

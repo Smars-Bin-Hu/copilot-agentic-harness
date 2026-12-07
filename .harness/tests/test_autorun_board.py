@@ -72,6 +72,28 @@ class BoardCase(SendCase):
         self.host.push({"jsonrpc": "2.0", "method": "root/sessionSummaryChanged", "params": {"session": "ahp-session:/abc", "changes": {"status": 1}}})
 
 
+class OwnKeyTests(unittest.TestCase):
+    """1.10 (Copilot CLI way): a model of the person's own API key is listed as `anthropic/claude-...`. It counts as a Claude model, and where the list holds such models a default is one of them."""
+
+    # as the link holds them: `ahp.models_of` over the root state the bridge writes
+    LIST = autorun_board.ahp.models_of({"agents": [{"provider": autorun_board.ahp.LOCAL_PROVIDER, "models": [
+        {"id": ident, "name": ident, "policyState": "enabled", "_meta": {"source": "byok" if "/" in ident else "copilot"}}
+        for ident in ("gpt-6-luna", "claude-sonnet-5.5", "claude-haiku-5.5", "anthropic/claude-sonnet-5-5", "anthropic/claude-haiku-5-5")]}]})
+
+    def test_a_model_of_the_api_key_is_a_claude_model_and_may_run_autorun(self) -> None:
+        self.assertEqual([item["id"] for item in autorun_board.claude_models(self.LIST)], ["claude-sonnet-5.5", "claude-haiku-5.5", "anthropic/claude-sonnet-5-5", "anthropic/claude-haiku-5-5"])
+        options = autorun_board.options_of(Path("."), {"main_model": "anthropic/claude-haiku-5-5", "worker_model": "anthropic/claude-sonnet-5-5"}, self.LIST)
+        self.assertEqual((options["manager_model"]["id"], options["worker"]), ("anthropic/claude-haiku-5-5", {"default": "anthropic/claude-sonnet-5-5"}))
+        with self.assertRaises(autorun_board.CommandError):
+            autorun_board.options_of(Path("."), {"main_model": "gpt-6-luna"}, self.LIST)
+
+    def test_the_defaults_are_models_of_the_api_key_where_the_list_holds_any(self) -> None:
+        self.assertEqual(autorun_board.pick_first(autorun_board.suggested(autorun_board.claude_models(self.LIST)), autorun_board.MANAGER_FIRST), "anthropic/claude-haiku-5-5")
+        self.assertEqual(autorun_board.worker_suggestion(self.LIST, []), "anthropic/claude-sonnet-5-5")
+        plain = [item for item in self.LIST if item["source"] == "copilot"]
+        self.assertEqual(autorun_board.worker_suggestion(plain, []), "claude-sonnet-5.5")
+
+
 class StartTests(BoardCase):
     def test_the_form_offers_claude_models_only_no_spend_choice_and_the_open_steps(self) -> None:
         status, data, _headers = self.post("/api/autorun/on", {"step": "preview"})

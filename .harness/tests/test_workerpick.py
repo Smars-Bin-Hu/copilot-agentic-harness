@@ -92,6 +92,18 @@ class WorkerCallTests(PickCase):
         self.assertEqual(self.reason(out), autorun.say("workers.deny.model", model="claude-haiku-5.5", wanted="claude-sonnet-5.5", why=autorun.say("workers.pick.why.level")))
         self.assertEqual(self.call_tool(2, model="claude-sonnet-5.5"), {})
 
+    def test_where_the_saved_list_holds_models_of_the_api_key_the_pick_is_one_of_them(self) -> None:
+        """1.10 (Copilot CLI way): the hook's pick and the board's are the same model. The list is made as the link makes it (`ahp.models_of`) and saved as the board saves it."""
+        from core import ahp  # noqa: PLC0415
+        self.start()
+        raw = [dict(listed(name), policyState="enabled", _meta={"source": "byok" if "/" in name else "copilot"})
+               for name in ("claude-haiku-5.5", "claude-sonnet-5.5", "claude-opus-5.5", "anthropic/claude-opus-5-5", "anthropic/claude-sonnet-5-5", "anthropic/claude-haiku-5-5")]
+        modellist.save(self.root, ahp.models_of({"agents": [{"provider": ahp.LOCAL_PROVIDER, "models": raw}]}))
+        picks = thinkfacts.live_picks(self.root, self.data())
+        self.assertEqual((picks["worker"]["model"], picks["reviewer"]["model"]), ("anthropic/claude-sonnet-5-5", "anthropic/claude-opus-5-5"))
+        self.assertEqual(self.call_tool(2, model="anthropic/claude-sonnet-5-5"), {})
+        self.assertTrue(self.denied(self.call_tool(2, model="claude-sonnet-5.5")))
+
     def test_the_model_of_the_main_chat_does_not_cap_the_worker(self) -> None:
         self.start()
         picks = thinkfacts.live_picks(self.root, self.data())

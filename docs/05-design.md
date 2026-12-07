@@ -143,7 +143,7 @@ A target repository cannot be run, so checking can only be reading. The trust in
 
 ### The harness holds general logic; outside abilities come from tool packs
 
-The harness never names one system. When a general flow needs one (a pull request after a promote), it calls the tool pack that says it can do it, and the pack brings the company files it needs. The standard: [Tool packs, section 4](13-tool-packs-and-mcp.md#4-the-harness-asks-a-pack-answers-the-standard-decided-2026-12-07-not-built-yet).
+The harness never names one system. When a general flow needs one (a pull request after a promote), it calls the tool pack that says it can do it, and the pack brings the company files it needs. The standard: [Tool packs, section 4](13-tool-packs-and-mcp.md#4-the-harness-asks-a-pack-answers-the-standard).
 
 ### Step-by-step disclosure
 

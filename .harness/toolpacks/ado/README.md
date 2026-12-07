@@ -1,4 +1,4 @@
-# ado: an Azure DevOps tool pack (0.4.17)
+# ado: an Azure DevOps tool pack (0.5.0)
 
 The agent works with Azure DevOps through this pack's own program, `ado` (`bin/ado`, Python's standard library only; on Windows `bin/ado.cmd`): one plain command per thing to do, so it never builds an `az rest` call. `ado` reads the server, org and project from the harness connection, signs in with the Azure CLI (`az login`, once) or a personal access token, and sends its requests with the proxy and the CA bundle VS Code was started with.
 
@@ -7,7 +7,7 @@ The agent works with Azure DevOps through this pack's own program, `ado` (`bin/a
 | `item`, `items`, `comments`, `history`, `links`, `attachments`, `queries`, `query`, `tags`, `types`, `states`, `fields`, `areas`, `iterations`, `me` | `comment`, `update` (`--tag`, `--untag`), `create`, `link`, `unlink`, `attach` | `queue`, `cancel`, `retry` (pipelines) |
 | `pipelines`, `pipeline`, `runs`, `run` (stage, job, task), `why`, `log`, `artifacts`, `tests`, `changes` | | `deploy` (a release) |
 | `releases`, `release` | | |
-| `pr list`, `pr show`, `pr reviewers`, `pr defaults` | `pr create`, `pr update`, `pr comment`, `pr link`, `pr complete` | |
+| `pr list`, `pr show`, `pr reviewers`, `pr defaults`, `check pr-reviewers <file>` | `pr create`, `pr update`, `pr comment`, `pr link`, `pr complete` | |
 
 There is no delete. A write to a work item the task is not linked to is refused; when you open **linked items** for a task (the button **Open ado for this task** on the card of a held write to a linked item, or the pop **Open to the agent**; the type says `"open": "items"`), its writes to those items run without asking you each time. A new item, a pipeline run and a deployment always wait for you: approve each once on the task page. `ado --help` and `ado <command> --help` are reads. A word that is not one of its commands (`ado workitem`) is refused with one line and shows no card (0.4.10).
 
@@ -38,6 +38,7 @@ ado pr complete 12 --target main [--merge-type squash|merge|rebase|rebase-merge]
 
 `pr list`, `pr show`, `pr reviewers` and `pr defaults` run. The other five wait for the person's approval on the task page, like `comment` and `update`. `--repo` is the repository's name or id; it may be left out when the project has only one.
 
+- **Abilities and company files (0.5.0).** `toolpack.json` says `provides.pull_request` (remotes `dev.azure.com`, `ssh.dev.azure.com`, `*.visualstudio.com`; skill `ado-pr`): when the person ticks **Open a pull request** on the promote approval, the harness hands the agent this skill with the branch, `base_ref`, remote and linked items. `company_files` lists `tools/ado/pr-reviewers.json`: turning the pack on puts `templates/pr-reviewers.json` there (never over a file that is there), and Get ready and `harness doctor` run `ado check pr-reviewers <file>` (no connection, nothing sent; exit 0 when right). The standard: docs/13, section 4.
 - **Approvers live in one place: the knowledge base.** `company/tools/ado/pr-reviewers.json` of the knowledge base (the folder convention of `company/tools/`; read where it lies, never copied), in Azure DevOps' own field names so a person can copy them from Azure DevOps:
   ```json
   {"schema_version": 1,

@@ -26,7 +26,7 @@ The guard does not depend on the pack being on. Turning a pack off takes back it
 
 A server says what can be called. It does not say when, in which order, or how the company does it. The SOP skills of a pack (`<prefix>-<pack>-<name>`) are the half MCP never had.
 
-## 4. The harness asks, a pack answers (the standard; decided 2026-12-07, not built yet)
+## 4. The harness asks, a pack answers (the standard)
 
 The harness holds only general logic. When a general flow needs an outside system, the harness calls a tool pack that says it can do it. The harness core never names a pack, a pack's program or a pack's file. Every new ability of this kind follows the same three parts.
 
@@ -49,18 +49,16 @@ The harness holds only general logic. When a general flow needs an outside syste
 ```json
 "company_files": [
   {"path": "tools/ado/pr-reviewers.json", "template": "templates/pr-reviewers.json",
-   "label": "Pull request approvers", "check": "ado pr reviewers --check"}
+   "label": "Pull request approvers", "check": "ado check pr-reviewers {path}"}
 ]
 ```
 
 - `path` is under `company/` of the knowledge base. `template` is a file in the pack.
 - When a person turns a pack on, the harness writes `packs.json` and puts each template at its `path`, in the same step. A file that is there already is never overwritten. The page names every file it put.
-- The person fills the file. Get ready and `harness doctor` run `check` and show each file as filled, empty or wrong.
+- The person fills the file. Get ready, the Tool packs window and `harness doctor` show each file as missing, not filled (the same bytes as the template), wrong or ok. Wrong is what `check` says: a command whose first word is a program of the pack's `bin/`, `{path}` being the file; exit 0 is ok, any other exit is wrong with the first line it printed as the reason. It runs again only when the file changed.
 - The person only turns packs on. The pack brings the rest.
 
 **First use: the promote.** When the person approves a promote on the board, the window has two choices: **Push** (on by default; off keeps the commit in the target repository) and **Open a pull request** (off by default; shown only with Push on and a pack that provides `pull_request` for that remote). The choices are not remembered. `harness task approve-promote` in a terminal stays as it is: it pushes and opens nothing. With **Open a pull request** on, the harness gives the agent the facts above and the pack's skill name.
-
-**Known gap.** The message the agent gets after a promote still names the ADO pack's command. It goes when `provides` is built.
 
 ## In one line
 

@@ -223,6 +223,14 @@ def packs_item(root: Path) -> Dict[str, Any]:
                 continue
             problems.append({"key": "packs", "text": say("ready.p.program", programs=names_text(lost)), "why": say("ready.p.program.why.many" if many else "ready.p.program.why", pack=name),
                              "short": say("ready.p.program.short", pack=name, programs=", ".join(lost)), "fix": fix_tools("local", say("ready.fix.local"), "programs")})
+    for file in toolpacks.company_files(root):  # a company file a pack that is on needs (docs/13, section 4): missing, not filled or wrong is yellow
+        if file["state"] == "ok":
+            continue
+        mark = next((entry for entry in names if entry["name"] == file["pack"]), None)
+        if mark is not None and mark["state"] == "ok":
+            mark["state"] = "need"
+        problems.append({"key": "packs", "text": say("ready.p.file." + file["state"], label=file["label"], path=file["path"]), "why": file["problem"] or say("ready.p.file.why", pack=file["pack"], path=file["path"]),
+                         "short": say("ready.p.file.short", pack=file["pack"], label=file["label"], state=say("ready.p.file.state." + file["state"])), "fix": fix_tools("packs", say("board.enter.t.packs"))})
     broken = toolpacks.faults(root)  # 1.7.38 (G-1): a faulty file of a pack the gate reads: red, with the file and what is wrong; the pack's programs are held
     for one in broken:
         mark = next((entry for entry in names if entry["name"] == one["pack"]), None)

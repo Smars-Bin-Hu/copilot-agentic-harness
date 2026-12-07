@@ -1115,6 +1115,15 @@ def kb_reviewers(ado: Ado, repo: dict) -> dict:
     if not path:
         return {"reviewers": [], "work_item_required": None, "source": ""}
     name = str(path)
+    default, checked = reviewers_file(path)
+    mine = next((checked[key] for key in (str(repo.get("name", "")).lower(), str(repo.get("id", "")).lower()) if key in checked), None)
+    use = mine if mine is not None else default
+    return {"reviewers": use["reviewers"], "work_item_required": use["workItemRequired"], "source": name, "entry": "repos." + str(repo.get("name")) if mine is not None else "default"}
+
+
+def reviewers_file(path: Path):
+    """The approvers file, checked strictly as a whole: `(default entry, {repository name in small letters: entry})`. Anything wrong raises Stop naming the file and the entry."""
+    name = str(path)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
@@ -1131,9 +1140,18 @@ def kb_reviewers(ado: Ado, repo: dict) -> dict:
     if not isinstance(repos, dict):
         raise Stop(f"{name}: repos must be an object")
     checked = {str(key).lower(): checked_entry(name, value, f"repos.{key}") for key, value in repos.items()}  # every entry is checked, the one used or not
-    mine = next((checked[key] for key in (str(repo.get("name", "")).lower(), str(repo.get("id", "")).lower()) if key in checked), None)
-    use = mine if mine is not None else default
-    return {"reviewers": use["reviewers"], "work_item_required": use["workItemRequired"], "source": name, "entry": "repos." + str(repo.get("name")) if mine is not None else "default"}
+    return default, checked
+
+
+def check_file(args) -> str:
+    """`ado check pr-reviewers <file>`: the harness's check of the company file this pack needs (toolpack.json `company_files`). No connection, nothing sent: exit 0 when the file is right,
+    1 with the reason on the first line when it is not."""
+    path = Path(args.file)
+    if not path.is_file():
+        raise Stop(f"{path} is not a file")
+    default, checked = reviewers_file(path)
+    count = len(default["reviewers"]) + sum(len(entry["reviewers"]) for entry in checked.values())
+    return f"{path}: ok ({count} approver(s); {len(checked)} repository entr{'y' if len(checked) == 1 else 'ies'})"
 
 
 def reviewers_of(ado: Ado, args, kb: list = None) -> list:
@@ -1409,7 +1427,7 @@ def pr(ado: Ado, args) -> str:
 
 # --- the command line ----------------------------------------------------------------------------------------------------------------------------------------
 
-PACK_VERSION = "0.4.17"  # the same as toolpack.json
+PACK_VERSION = "0.5.0"  # the same as toolpack.json
 
 
 def parser() -> argparse.ArgumentParser:
@@ -1488,6 +1506,9 @@ def parser() -> argparse.ArgumentParser:
     one.add_argument("--file", required=True)
     one.add_argument("--name", default="", help="the name it shows (the file's own by default)")
     one.add_argument("--comment", default="")
+    one = sub.add_parser("check", help="check a company file this pack needs (no connection, nothing sent): pr-reviewers <file>")
+    one.add_argument("what", choices=["pr-reviewers"])
+    one.add_argument("file")
     one = add("pr", "pull requests: list, show, defaults, reviewers (reads); create, update, comment, link, complete (held for the person's approval)")
     prs = one.add_subparsers(dest="pr_command", required=True)
 
@@ -1627,6 +1648,9 @@ def main(argv=None) -> int:
                 pass
         if args.command == "version":
             print(f"ado {PACK_VERSION}")
+            return 0
+        if args.command == "check":  # a company file of this pack, checked on its own: no connection is needed
+            print(check_file(args))
             return 0
         print(COMMANDS[args.command](Ado(connection(args.conn, args.org, args.project)), args))
         return 0

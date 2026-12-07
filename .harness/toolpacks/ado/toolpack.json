@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "ado",
-  "version": "0.4.17",
+  "version": "0.5.0",
   "harness": "1.7.38",
   "description": "Azure DevOps through its own program `ado`: work items (read, history, links, attachments, saved queries; comment, update, tags, create, link, attach), pipeline runs (the stage, job and task tree, why a run failed, logs, test results, changes; queue, cancel, retry) pull requests (list, show; create, update, comment, link, complete) and classic releases (deploy). Reads run; a write, a pipeline run or a deployment waits for the person's approval on the task page (a write goes through for the items the task is linked to when the person opened them).",
   "needs": {
@@ -12,6 +12,7 @@
   },
   "commands": [
     "version",
+    "check",
     "me",
     "item",
     "items",
@@ -58,5 +59,23 @@
       "id": "\\d+",
       "example": "300100"
     }
-  }
+  },
+  "provides": {
+    "pull_request": {
+      "skill": "pr",
+      "remotes": [
+        "dev.azure.com",
+        "ssh.dev.azure.com",
+        "*.visualstudio.com"
+      ]
+    }
+  },
+  "company_files": [
+    {
+      "path": "tools/ado/pr-reviewers.json",
+      "template": "templates/pr-reviewers.json",
+      "label": "Pull request approvers",
+      "check": "ado check pr-reviewers {path}"
+    }
+  ]
 }

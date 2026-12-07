@@ -87,7 +87,8 @@ class PushTests(PushCase):
         data = self.data(task)
         self.assertEqual(data["status"], "open")
         done = task_ops.promoted_text({"repos": [{"name": "repo_b", "base_ref": "main", "commit": "abc"}], "branch": BRANCH}, data["promote"])
-        self.assertIn("ado pr create", done)
+        self.assertIn(messages.text("promote.done.nopr"), done)  # the core names no pack; a pull request is the person's tick on the approval window (test_pack_abilities)
+        self.assertNotIn("ado", done)
         self.assertNotIn("terminal", done.lower())
 
     def test_the_dry_run_lists_the_three_things_and_the_window_says_them(self) -> None:

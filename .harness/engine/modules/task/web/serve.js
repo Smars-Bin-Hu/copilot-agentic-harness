@@ -544,6 +544,24 @@ const SERVE = (function () {
     const quiet = item.action === "approve-plan" ? h("input", {type: "checkbox"}) : null;  // 1.8: approve, but do not wake the agent: autorun comes next
     if (quiet && nowake) quiet.checked = true;
     const quietRow = quiet ? h("label", {class: "fm-check", title: t("board.plan.nowake") + "\n" + t("board.plan.nowake.tip")}, quiet, h("span", null, t("ui.form.code.nowake"))) : null;
+    // A promote (docs/13, section 4): Push (on by default) and Open a pull request (off by default; only with Push on and a tool pack that provides it for every remote). Not remembered.
+    const opts = item.action === "approve-promote" && data.result.options ? data.result.options : null;
+    const pushBox = opts ? h("input", {type: "checkbox"}) : null, prBox = opts ? h("input", {type: "checkbox"}) : null;
+    const prWhy = opts ? h("span", {class: "sub fm-checkwhy"}) : null;
+    if (opts) {
+      pushBox.checked = Boolean(opts.push);
+      pushBox.disabled = !opts.push;
+      const prState = () => {
+        if (!pushBox.checked) prBox.checked = false;
+        prBox.disabled = !opts.pr || !pushBox.checked;
+        prWhy.textContent = !opts.pr ? (opts.pr_why || "") : !pushBox.checked ? t("ui.form.code.pr.needpush") : "";
+      };
+      pushBox.addEventListener("change", prState);
+      prState();
+    }
+    const promoteRows = opts ? [
+      h("label", {class: "fm-check", title: opts.push ? t("ui.form.code.push.tip") : t("ui.form.code.push.none")}, pushBox, h("span", null, t("ui.form.code.push")), opts.push ? null : h("span", {class: "sub fm-checkwhy"}, t("ui.form.code.push.none"))),
+      h("label", {class: "fm-check", title: opts.pr ? t("ui.form.code.pr.tip", {packs: opts.pr_by || ""}) : (opts.pr_why || "")}, prBox, h("span", null, t("ui.form.code.pr")), prWhy)] : null;
     const pick = WAKES.includes(item.action) && row.chat && row.chat.bound && typeof CHAT !== "undefined" ? CHAT.modelPick(row.name, {button: true, act: true, think: row.think}) : null;  // with Harness cost optimization on, the brain slider stands here instead of this button; its level goes with the approval (API §3)
     const screen = (data.result.screen || []).filter((line) => line.trim());
     const read = READ[item.action];
@@ -558,7 +576,7 @@ const SERVE = (function () {
       stepList,
       read ? h("p", {class: "fm-readline"}, readLink(t(read[1]), row.name, read[0], screen.join("\n"), () => view)) : screen.length ? [disclose(t("ui.form.code.what"), list), list] : null,
       h("label", {class: "fm-field"}, h("span", {class: "fm-label"}, asked ? t("ui.form.code.type", {code: asked}) : data.result.ask || t("board.serve.code")), input, wrong),
-      pick ? pick.node : null, quietRow, foot(said, [no, yes])], false, {cls: "fm mid", focus: input, guard: WAIT_OF[item.action] ? {task: row.name, why: (now) => (now.waiting_why === WAIT_OF[item.action] ? "" : t("board.dialog.moved.approve"))} : undefined});  // 1.9.2 (U17): decided in another tab, or the state moved on: the window says so
+      promoteRows, pick ? pick.node : null, quietRow, foot(said, [no, yes])], false, {cls: "fm mid", focus: input, guard: WAIT_OF[item.action] ? {task: row.name, why: (now) => (now.waiting_why === WAIT_OF[item.action] ? "" : t("board.dialog.moved.approve"))} : undefined});  // 1.9.2 (U17): decided in another tab, or the state moved on: the window says so
     const right = () => !asked || input.value.trim().toUpperCase() === asked.toUpperCase();
     const sync = () => {
       const ok = Boolean(input.value.trim()) && right();
@@ -581,7 +599,7 @@ const SERVE = (function () {
       const code = input.value.trim(), asleep = Boolean(quiet && quiet.checked);
       // The model is kept for the task first (only when it changed; a brain level instead goes with the approval itself, API §3); then the approval. The server may be slow (git): the window stays 700 ms, then the action goes on behind the page.
       const first = pick && !asleep ? pick.apply() : Promise.resolve();
-      const request = first.then((extra) => ACTIONS.placed(ACTIONS.call("/api/act", {...body, step: "act", code, ...(asleep ? {no_wake: true} : {}), ...(extra && typeof extra.think === "number" ? {think: extra.think} : {})}, {act: item.action}), lateFailure));  // 1.9.2 (N5): held; the window closes when the board has placed it  // 1.9.x: worked out behind (actions.js); the window still shows a refusal in itself
+      const request = first.then((extra) => ACTIONS.placed(ACTIONS.call("/api/act", {...body, step: "act", code, ...(asleep ? {no_wake: true} : {}), ...(opts ? {push: pushBox.checked, pr: prBox.checked} : {}), ...(extra && typeof extra.think === "number" ? {think: extra.think} : {})}, {act: item.action}), lateFailure));  // 1.9.2 (N5): held; the window closes when the board has placed it  // 1.9.x: worked out behind (actions.js); the window still shows a refusal in itself
       settle(view, request, row.name, item.action, button, {
         stay: (error) => { said.replaceChildren(...reasons(error.message)); back(); no.disabled = false; sync(); },
         again: (error) => codeWindow(button, row, item, body, data, code, asleep, error.message)});

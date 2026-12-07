@@ -572,7 +572,8 @@ def run_result(
                 switched = False
             return partial_record(result, saved, done, repo, written, switched, error, result["repos"][index + 1:], recover), "partial"
         done.append(repo["name"])
-    pushes = {repo["name"]: push_repo(repo, branch, found.timeout) for repo in result["repos"] if not repo.get("direct")}  # after every repository was written: a failure above leaves nothing on a remote
+    wanted = approval.get("push", True) is not False  # the person's choice on the approval window: off keeps every commit local (docs/13, section 4)
+    pushes = {repo["name"]: push_repo(repo, branch, found.timeout, wanted) for repo in result["repos"] if not repo.get("direct")}  # after every repository was written: a failure above leaves nothing on a remote
     record = {
         "state": "done",
         "plan_sha256": result["plan_sha256"],
@@ -585,18 +586,22 @@ def run_result(
             for repo in result["repos"]
         },
         **summary_of(result["repos"], pushes),
+        "push": wanted,
+        **({"pr": list(approval["pr"])} if wanted and approval.get("pr") else {}),  # the pull requests the person asked for: one `{repo, pack, skill, base_ref, remote}` per repository
         "files": [{"path": f["path"], "action": f["action"], "sha256": f["sha256"]} for f in result["files"]],
         **saved,
     }
     return record, ""
 
 
-def push_repo(repo: Dict[str, Any], branch: str, timeout: int) -> Dict[str, Any]:
+def push_repo(repo: Dict[str, Any], branch: str, timeout: int, wanted: bool = True) -> Dict[str, Any]:
     """Push the committed branch of one repository: `git push -u <remote> <branch>`, never forced, only that branch. Returns what the record keeps: `remote`, `pushed`, and `pushed_at` or `push_error`
     (git's first lines, secret-looking values masked) or `secret` (where the lines are: never what they say). No remote: only `pushed: False` and `remote: ""`. A line that looks like a secret holds the push."""
     remote = str(repo.get("remote") or "")
     if not remote:
         return {"remote": "", "pushed": False}
+    if not wanted:  # the person did not tick Push: the commit stays here, and that is not a failure
+        return {"remote": remote, "pushed": False, "held": True}
     if repo.get("secret"):
         return {"remote": remote, "pushed": False, "secret": list(repo["secret"][:SECRET_SHOWN * 4]), "push_error": say("promote.push.secret", places=messages.joined(repo["secret"][:SECRET_SHOWN]), remote=remote)}
     code, said = targets.run_step(Path(repo["path"]), ["push", "-u", remote, branch], max(timeout, PUSH_TIMEOUT))
@@ -614,9 +619,10 @@ def summary_of(repos: List[Dict[str, Any]], pushes: Dict[str, Dict[str, Any]]) -
         return {}
     mine = pushes.get(first["name"], {})
     with_remote = {name: item for name, item in pushes.items() if item.get("remote")}
-    failed = next(((name, item) for name, item in with_remote.items() if not item.get("pushed")), None)
+    failed = next(((name, item) for name, item in with_remote.items() if not item.get("pushed") and not item.get("held")), None)
+    held = any(item.get("held") for item in with_remote.values())
     out: Dict[str, Any] = {"commit": first["commit"], "remote": mine.get("remote") or next(iter(with_remote.values()), {}).get("remote", ""),
-                           "pushed": bool(with_remote) and failed is None}
+                           "pushed": bool(with_remote) and failed is None and not held, **({"held": True} if held else {})}
     stamps = [item["pushed_at"] for item in with_remote.values() if item.get("pushed_at")]
     if out["pushed"] and stamps:
         out["pushed_at"] = max(stamps)

@@ -39,6 +39,9 @@
 .fm-ferr{color:var(--bad);font:12.5px/1.4 var(--ui);margin:0;overflow-wrap:anywhere}
 .fm-check{display:inline-flex;align-items:center;gap:8px;font:13.5px/1.4 var(--ui);cursor:pointer;justify-self:start;align-self:flex-start}
 .fm-check input{accent-color:var(--ink);width:15px;height:15px;margin:0;flex:none}
+.fm-check:has(input:disabled){cursor:default;color:var(--faint)}
+.fm-checkwhy{font-size:12px}
+.fm-checkwhy:empty{display:none}
 .fm-note{font:14px/1.55 var(--serif);color:var(--ink);overflow-wrap:anywhere}
 .fm-quiet{font:12.5px/1.4 var(--ui);color:var(--soft);overflow-wrap:anywhere}
 .fm-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}

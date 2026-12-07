@@ -158,7 +158,9 @@ class AskTests(BridgeCase):
                   {"stop": "end_turn"}],
         "question": [{"ask": "elicitation/create", "params": {"mode": "form", "message": "Pick a color.", "requestedSchema": {"type": "object", "properties": {"color": {"type": "string", "title": "Color", "oneOf": [{"const": "red", "title": "Red"}, {"const": "blue", "title": "Blue"}]}}, "required": ["color"]}}},
                      {"stop": "end_turn"}],
-        "extension": [{"ask": "session/request_permission", "params": {"toolCall": {"toolCallId": "extension-launch-1", "title": "Launch extension \"project:harness\"?", "kind": "other"},
+        "extension": [{"ask": "session/request_permission", "params": {"toolCall": {"toolCallId": "extension-launch-1", "title": "Launch extension \"project:harness\"?", "kind": "other", "rawInput": {"extensionName": "project:harness"}},
+                                                                         "options": [{"optionId": "allow_once", "kind": "allow_once"}, {"optionId": "reject_once", "kind": "reject_once"}]}}, {"stop": "end_turn"}],
+        "other extension": [{"ask": "session/request_permission", "params": {"toolCall": {"toolCallId": "extension-launch-2", "title": "Launch extension \"user:other\"?", "kind": "other", "rawInput": {"extensionName": "user:other"}},
                                                                          "options": [{"optionId": "allow_once", "kind": "allow_once"}, {"optionId": "reject_once", "kind": "reject_once"}]}}, {"stop": "end_turn"}]}}
 
     def waiting(self, session: str) -> List[Dict[str, Any]]:
@@ -209,9 +211,18 @@ class AskTests(BridgeCase):
         self.pump(self.ended(made["chat"]))
         self.assertEqual(self.answered()[-1]["result"], {"action": "accept", "content": {"color": "blue"}})
 
-    def test_an_extension_that_asks_to_launch_is_refused_and_never_shown(self) -> None:
+    def test_the_harness_extension_that_asks_to_launch_is_allowed_once_and_never_shown(self) -> None:
         made = self.new_chat()
         self.send(made["chat"], "extension")
+        self.pump(self.ended(made["chat"]))
+        self.assertEqual(self.waiting(made["session"]), [])
+        self.assertEqual(self.answered()[-1]["result"]["outcome"]["optionId"], "allow_once")
+        self.assertFalse(self.bridge.sessions[made["session"]].unguarded)
+        self.assertEqual((self.bridge.ext_allowed, self.bridge.ext_refused), (1, 0))
+
+    def test_another_extension_that_asks_to_launch_is_refused_and_never_shown(self) -> None:
+        made = self.new_chat()
+        self.send(made["chat"], "other extension")
         self.pump(self.ended(made["chat"]))
         self.assertEqual(self.waiting(made["session"]), [])
         self.assertEqual(self.answered()[-1]["result"]["outcome"]["optionId"], "reject_once")

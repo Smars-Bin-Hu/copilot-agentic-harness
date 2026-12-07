@@ -367,6 +367,7 @@ class VsLink:
         self.follow_at = 0.0
         self.own: Any = None  # 1.8.x: the board's own agent host (made at the first open); 1.10: a `cliway.CliHost` on the CLI way
         self.own_way = ""  # 1.10: the way `own` was made for (`cliway.way`)
+        self.carried: List[Dict[str, str]] = []  # 1.10: what the last change of way carried to the other home (`cliway.carry`)
         self.waiting_for: List[str] = []  # 1.10: the chats a switch of the way waits for (`boardserve.apply_local`), for Settings
         self.extension_told = False  # 1.9.8: the log line "the host does not hold the extension's answer" is written once per board
         self.trust = ""  # 1.8.x: declared / refused: did the board's own host take the workspace as trusted (VS Code 1.148 runs the hooks only then)
@@ -1238,6 +1239,7 @@ class VsLink:
                 old, self.own = self.own, None
         if old is not None:
             old.stop()
+            self._carry(now["way"])
         with self.lock:
             self.own_way = now["way"]
             if self.own is None and now["way"] == "cli":
@@ -1246,6 +1248,14 @@ class VsLink:
                 self.own = agenthost.Host(self.root, extra=lambda: {**launchenv.extra(self.root), agenthost.BOARD_VAR: agenthost.board_mark(self.root)}, identities=lambda: conn_core.host_identities(self.root),
                                           path=shortcmd.fresh_path)  # H5b: and the identities chosen; H6: and the PATH of a new terminal
             return self.own
+
+    def _carry(self, to: str) -> None:
+        """1.10: the way changed: the chats of the open tasks go along to the other way's home (`cliway.carry`), so each task goes on in its chat. Never in the way of the switch."""
+        try:
+            chats = [(str((entry.get("chat") or {}).get("session") or ""), str(entry.get("session_id") or "")) for entry in self._entries()]
+            self.carried = cliway.carry(self.root, to, [pair for pair in chats if pair[0] or pair[1]])
+        except Exception:  # noqa: BLE001 - a chat that did not come along is unbound, and the person sees it
+            self.carried = []
 
     def host_stale(self) -> bool:
         """H5: the board's own agent host runs with older Local settings (tool folders, CA bundle, proxy) than `launchenv.extra` gives now.

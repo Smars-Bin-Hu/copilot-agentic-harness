@@ -322,6 +322,13 @@ def collect(root: Path, data: Optional[Dict[str, Any]], view: Optional[Dict[str,
     return out
 
 
+def own_key_first(models: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """1.10 (Copilot CLI way, Q2): where the list holds models of the person's own API key (`source` is `byok`, as `ahp.models_of` gives it), the harness chooses among those only: a
+    model that spends Copilot credits is run only when the person picks it. Any other list (the editor's host names no source) is returned as it is."""
+    own = [item for item in models if item.get("source") == "byok"]
+    return own or models
+
+
 def collect_live(root: Path, link: Any, task: str, data: Optional[Dict[str, Any]], fresh: bool = False, held: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """`collect` with what the board's link holds. A link that cannot say (VS Code away, a test's small link) gives no models and no chat: the level is then kept and nothing is named."""
     view: Dict[str, Any] = {}
@@ -329,7 +336,7 @@ def collect_live(root: Path, link: Any, task: str, data: Optional[Dict[str, Any]
     size: Optional[int] = None
     started: Optional[float] = None
     try:
-        models = list(link.model_list())
+        models = own_key_first(list(link.model_list()))
     except Exception:  # noqa: BLE001
         pass
     try:

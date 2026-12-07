@@ -108,8 +108,9 @@ def level_of(value: Any) -> int:
 
 
 def matches(pattern: str, model: str) -> bool:
-    """Exact, or a prefix before a final `*`."""
-    return model.startswith(pattern[:-1]) if pattern.endswith("*") else pattern == model
+    """Exact, or a prefix before a final `*`. 1.10: a model of the person's own API key (Copilot CLI way, `anthropic/claude-haiku-5-5`) is matched by its name after the provider too."""
+    names = (model, model.rsplit("/", 1)[-1]) if "/" in model else (model,)
+    return any(name.startswith(pattern[:-1]) if pattern.endswith("*") else pattern == name for name in names)
 
 
 def matched(model: str, table: Any, default: Any = None) -> Any:

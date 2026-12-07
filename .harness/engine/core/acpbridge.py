@@ -11,7 +11,8 @@ changes. Behind it, one `copilot --acp` process (`core.acp`) runs every chat. Wh
   Tool calls still open at the end are closed as cancelled (ACP sends them no last update).
 - Stop: `session/cancel`. A steer: a second `session/prompt` while the turn runs (Copilot CLI interrupts and goes on with both). A queued message: kept here, sent when the turn ends.
 - A permission request is a tool call that waits (`pending-confirmation`) and an `inputNeeded` item; the person's yes is `allow_once`, no is `reject_once` (never `allow_always`).
-  A request to launch an extension is refused and marks the chat unguarded: it comes only when the harness extension did not load with the process.
+  A request to launch the harness extension itself (`project:harness`, the one the command's flag names) is answered `allow_once`: Copilot CLI 1.0.121 asks for it in some
+  new sessions although the flag is there (measured: 5 of 12). A request to launch any other extension is refused and marks the chat unguarded.
 - A form question (`elicitation/create`) is an `inputRequest` part and an `inputNeeded` item; the answers go back as the form's content.
 - What Copilot CLI cannot do is refused or left out: truncating a chat (Withdraw), stopping background work. `allow_all` is set only for a chat the board made with `autoApprove`.
 - A chat the board holds is loaded (`session/load`, the history replayed as turns) when it stays subscribed; a chat nobody holds any more is closed (`session/close`), which ends its
@@ -24,6 +25,7 @@ from __future__ import annotations
 import base64
 import collections
 import copy
+import hashlib
 import json
 import os
 import re
@@ -41,9 +43,13 @@ KEEP_TURNS = 20  # turns of a chat the bridge holds (the board keeps its own las
 LOAD_AFTER = 1.5  # seconds a chat stays subscribed before its history is loaded (a scan that reads it once does not load it)
 MAP_FILE = "board-sessions.json"
 MODELS_FILE = "models.json"
+TURNS_DIR = "board-turns"  # one file per Copilot session: the prompts the board sent, in order, with the turn each began (`Bridge._note_prompt`)
+LEAD = 200  # characters of a message that tell it from another, in that file
+SID_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{5,99}$")  # a Copilot session id as a folder name: nothing that leaves the folder
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 TOOL_NAMES = {"execute": "bash", "read": "view", "edit": "edit", "delete": "edit", "move": "edit", "search": "rg", "fetch": "web_fetch", "think": "think"}
 EXTENSION_LAUNCH = "extension-launch-"
+HARNESS_EXTENSION = "project:harness"  # the one extension `acp.EXTENSION_FLAG` approves: its launch request (only this name) is allowed once
 AGENT_META = "github.com/copilot"
 INITIATOR = {"vscode.session.initiator": {"name": "vscode"}}
 
@@ -51,6 +57,53 @@ INITIATOR = {"vscode.session.initiator": {"name": "vscode"}}
 def home_of(root: Path) -> Path:
     """Copilot's home for the board's CLI way: its chats, its trust list, its logs (`COPILOT_HOME`)."""
     return Path(root) / ".harness" / "runtime" / "copilot-cli"
+
+
+def lead_of(text: Any) -> str:
+    return " ".join(str(text or "").split())[:LEAD]
+
+
+def read_prompts(home: Path, sid: str) -> List[Tuple[str, str]]:
+    """The prompts the board sent to a session, oldest first: (turn id, or "" for a message added to a running turn; the start of its text). A line that cannot be used is skipped."""
+    out: List[Tuple[str, str]] = []
+    if not SID_OK.match(sid):
+        return out
+    try:
+        with open(home / TURNS_DIR / (sid + ".jsonl"), "rb") as handle:
+            data = handle.read(4 * 1024 * 1024)
+    except OSError:
+        return out
+    for raw in data.split(b"\n"):
+        try:
+            row = json.loads(raw.decode("utf-8", "replace"))
+            out.append((str(row["turn"] or ""), str(row["lead"])))
+        except (ValueError, KeyError, TypeError):
+            continue
+    return out
+
+
+def history_ids(sid: str, replayed: List[Tuple[str, str]], prompts: List[Tuple[str, str]]) -> Dict[str, str]:
+    """The turn id each replayed turn gets, so that loading a chat again never makes a second copy of a turn in the board's record (it keeps turns by id).
+    `replayed`: (the id the replay gave, the text of the person's message) in order. A replayed message is the next prompt of the board with the same start: it takes that
+    turn's id. One the board did not send as a turn (typed in a terminal, or added to a running turn) gets an id made from the session and its text, the same at every load. Pure."""
+    out: Dict[str, str] = {}
+    at = 0
+    seen: Dict[str, int] = {}
+    used: Set[str] = set()
+    for temp, text in replayed:
+        lead = lead_of(text)
+        found = next((index for index in range(at, len(prompts)) if prompts[index][1] == lead), None)
+        ident = ""
+        if found is not None:
+            at = found + 1
+            ident = prompts[found][0]
+        if not ident or ident in used:
+            digest = hashlib.sha1((sid + "\n" + lead).encode("utf-8", "replace")).hexdigest()[:12]
+            seen[digest] = seen.get(digest, 0) + 1
+            ident = "history-%s-%d" % (digest, seen[digest])
+        used.add(ident)
+        out[temp] = ident
+    return out
 
 
 def is_byok(model_id: str) -> bool:
@@ -229,6 +282,7 @@ class Session:
         self.agents: Dict[str, str] = {}  # agentId -> task tool call id
         self.unguarded = False
         self.replay: Optional[Dict[str, Any]] = None
+        self.placeholder = ""  # the id of the one turn that stands for the history until it is loaded
         self.spent: Optional[Tuple[str, byokcost.Tally]] = None  # (turn id, the turn's calls on the API key): its estimate goes on each usage of the turn
 
     def summary(self) -> Dict[str, Any]:
@@ -264,6 +318,7 @@ class Bridge:
         self.version = ""
         self.closed = False
         self.ext_refused = 0
+        self.ext_allowed = 0
         self.why = ""
         self._map = self._read_map()
 
@@ -472,7 +527,9 @@ class Bridge:
             one.title = title or ""
             one.modified = updated or one.modified
             one.state["title"] = one.title
-            one.state["turns"] = [{"id": "history-" + sid, "state": "complete", "message": {"text": ""}, "responseParts": [],
+            first = next((row for row in read_prompts(self.home, sid) if row[0]), ("history-" + sid, ""))  # a chat the board made: its first turn, which the board's record holds already
+            one.placeholder = first[0]
+            one.state["turns"] = [{"id": first[0], "state": "complete", "message": {"text": first[1]}, "responseParts": [],
                                    "usage": {"_meta": {"vscode.modelCall": {"sdkSessionId": sid}}}}]  # the chat's Copilot id, before its history is loaded
             self.sessions[one.resource], self.by_sid[sid], self.by_chat[one.chat] = one, one, one
             self.skip_events(one)
@@ -489,6 +546,9 @@ class Bridge:
                 one = self._adopt(str(item["sessionId"]), str(item.get("cwd") or ""), str(item.get("title") or ""), str(item.get("updatedAt") or ""))
                 if item.get("title") and not one.title:
                     one.title = str(item["title"])
+        for sid in set(self._map.values()):  # a chat the board made or carried here (`carry`), whether Copilot CLI lists it or not: its folder is what counts
+            if sid not in self.by_sid and SID_OK.match(sid) and (self.home / "session-state" / sid).is_dir():
+                self._adopt(sid, str(self.root))
         with self.lock:
             items = [one.summary() for one in self.sessions.values()]
         self._answer(ident, {"items": items})
@@ -574,7 +634,7 @@ class Bridge:
             if not self.held.get(one.chat) or one.loaded or one.loading:
                 return
             one.loading = True
-            one.replay = {"turn": None}
+            one.replay = {"turn": None, "order": []}
         try:
             result = self.agent.call("session/load", {"sessionId": one.sid, "cwd": one.cwd, "mcpServers": []}, timeout=60)
             self._keep_models(result or {})
@@ -592,7 +652,7 @@ class Bridge:
             return
         with self.lock:
             one.loading = True
-            one.replay = {"turn": None}
+            one.replay = {"turn": None, "order": []}
         try:
             result = self.agent.call("session/load", {"sessionId": one.sid, "cwd": one.cwd, "mcpServers": []}, timeout=60)
             self._keep_models(result or {})
@@ -675,7 +735,7 @@ class Bridge:
                     steer = False
                 idle = self._active(one) is None
             if steer:
-                self._prompt(one, message, str((self._active(one) or {}).get("id") or ""))
+                self._prompt(one, message, str((self._active(one) or {}).get("id") or ""), steer=True)
             elif idle:
                 self._next_queued(one)
         elif kind == "chat/pendingMessageRemoved":
@@ -764,7 +824,20 @@ class Bridge:
                 blocks.append({"type": "resource", "resource": {"uri": "attachment:///" + str(item.get("label") or "file"), "mimeType": kind, "blob": item["data"]}})
         return blocks
 
-    def _prompt(self, one: Session, message: Dict[str, Any], turn: str) -> None:
+    def _note_prompt(self, one: Session, turn: str, text: Any) -> None:
+        """Keep which turn of the board a prompt began (`TURNS_DIR`): when the chat is loaded again, its replayed history takes these ids (`history_ids`). A failed write costs a second copy of a turn, no more."""
+        if not SID_OK.match(one.sid):
+            return
+        try:
+            folder = self.home / TURNS_DIR
+            folder.mkdir(parents=True, exist_ok=True)
+            with open(folder / (one.sid + ".jsonl"), "a", encoding="utf-8") as handle:
+                handle.write(json.dumps({"turn": turn, "lead": lead_of(text)}) + "\n")
+        except OSError:
+            pass
+
+    def _prompt(self, one: Session, message: Dict[str, Any], turn: str, steer: bool = False) -> None:
+        self._note_prompt(one, "" if steer else turn, message.get("text"))
         with self.lock:
             one.prompts += 1
         try:
@@ -906,6 +979,7 @@ class Bridge:
             ahp.reduce_chat(one.state, {"type": "chat/turnComplete", "turnId": one.replay["turn"], "duration": 0}, keep=KEEP_TURNS)
         turn = "history-" + str(uuid.uuid4())
         one.replay["turn"] = turn
+        one.replay.setdefault("order", []).append([turn, text])
         one.text_part = None
         ahp.reduce_chat(one.state, {"type": "chat/turnStarted", "turnId": turn, "startedAt": None, "message": {"text": text}}, keep=KEEP_TURNS)
         ahp.reduce_chat(one.state, {"type": "chat/usage", "turnId": turn, "usage": {"_meta": {"vscode.modelCall": {"sdkSessionId": one.sid}}}}, keep=KEEP_TURNS)
@@ -914,8 +988,12 @@ class Bridge:
         """Under the lock: the history is in the bridge's state; the board gets it as the turns of a fresh snapshot (it asks again when it holds the chat)."""
         if one.replay is not None and one.replay.get("turn") is not None:
             ahp.reduce_chat(one.state, {"type": "chat/turnComplete", "turnId": one.replay["turn"], "duration": 0}, keep=KEEP_TURNS)
-        real = [turn for turn in one.state.get("turns") or [] if turn.get("id") != "history-" + one.sid]
-        if real:
+        order = [(str(temp), str(text)) for temp, text in (one.replay or {}).get("order") or []]
+        ids = history_ids(one.sid, order, read_prompts(self.home, one.sid)) if order else {}
+        real = [turn for turn in one.state.get("turns") or [] if turn.get("id") in ids]
+        if real:  # the history came: it stands in place of the one turn that stood for it
+            for turn in real:
+                turn["id"] = ids[turn["id"]]
             one.state["turns"] = real
         one.replay = None
         one.calls.clear()
@@ -941,6 +1019,8 @@ class Bridge:
                     if active is not None:
                         message = active.setdefault("message", {})
                         message["text"] = str(message.get("text") or "") + text
+                    if one.replay.get("order"):
+                        one.replay["order"][-1][1] += text
                     return
                 self._replay_turn(one, text)
                 one.text_part = ("user", "")
@@ -1107,8 +1187,15 @@ class Bridge:
         deny = next((str(item.get("optionId")) for item in options if item.get("kind") == "reject_once"), "")
         with self.lock:
             one = self.by_sid.get(str(params.get("sessionId") or ""))
+        raw = call.get("rawInput") if isinstance(call.get("rawInput"), dict) else {}
+        if ident.startswith(EXTENSION_LAUNCH) and raw.get("extensionName") == HARNESS_EXTENSION and allow:
+            # the harness extension itself: the command's flag already approves it, and Copilot CLI asks all the same in some sessions. Allowed once, never always, never shown
+            with self.lock:
+                self.ext_allowed += 1
+            self.agent.respond(message["id"], {"outcome": {"outcome": "selected", "optionId": allow}})
+            return
         if ident.startswith(EXTENSION_LAUNCH) or one is None or not allow or not deny:
-            # an extension that asks to launch did not load with the process: no gate in that chat. Refused, never shown, never allowed by the board
+            # any other extension that asks to launch: refused, never shown, never allowed by the board. A chat it was refused in counts as unguarded
             with self.lock:
                 if ident.startswith(EXTENSION_LAUNCH):
                     self.ext_refused += 1

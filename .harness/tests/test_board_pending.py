@@ -76,7 +76,7 @@ let closed = 0, asked = [], created = [];
 const fields = {name: {value: " new-one "}, kind: {value: "dev"}, text: {value: "do the thing"}, thinking: {value: "high"}, source: {value: "src"}, links: {value: "ado:1"}, grill: {checked: true}};
 const state = {busy: false, timer: 0, lang: "zh", domains: new Set(["kb1"]), skill: ""};
 const {name, kind, text, thinking, source, links, grill} = fields;
-const files = {list: () => [{name: "f.txt"}]};
+const files = {list: () => [{name: "f.txt"}], refList: () => []};
 const close = () => { closed++; };
 const body = (step) => ({step, name: name.value.trim(), text: text.value});
 const ask = (path, sent) => { asked.push([path, sent]); return Promise.resolve({pending: true}); };

@@ -365,12 +365,12 @@ const CHAT = (function () {
       tray.replaceChildren(...files.map((item) => {
         const off = h("button", {type: "button", class: "rp-file-x", title: t("desk.reply.files.remove", {name: item.name}), "aria-label": t("desk.reply.files.remove", {name: item.name})}, fileIcon(["M4 4l8 8M12 4l-8 8"]));
         off.addEventListener("click", () => drop(item));
-        return h("span", {class: "rp-file", title: item.name}, item.url ? h("img", {src: item.url, alt: ""}) : fileIcon(["M4 2h5l3 3v9H4zM9 2v3h3"]), h("span", {class: "rp-file-n"}, item.name), h("span", {class: "sub"}, sizeOf(item.size)), off);
+        return h("span", {class: "rp-file", title: item.name}, item.url ? h("img", {src: item.url, alt: ""}) : fileIcon(["M4 2h5l3 3v9H4zM9 2v3h3"]), h("span", {class: "rp-file-n"}, item.name), h("span", {class: "sub"}, item.ref ? t("ui.form.new.files.super") : sizeOf(item.size)), off);
       }));
       changed();
     }
     function drop(item) {
-      if (item.url) URL.revokeObjectURL(item.url);
+      if (item.url && !item.ref) URL.revokeObjectURL(item.url);
       files = files.filter((other) => other !== item);
       paint();
     }
@@ -404,9 +404,13 @@ const CHAT = (function () {
         node.addEventListener("dragleave", (event) => { if (!node.contains(event.relatedTarget)) node.classList.remove("drag-on"); });
         node.addEventListener("drop", (event) => { event.preventDefault(); node.classList.remove("drag-on"); add([...event.dataTransfer.files]); });
       },
-      reading: () => files.some((item) => !item.data),
-      list: () => files.map((item) => ({name: item.name, type: item.type, data: item.data})),
-      clear() { for (const item of files) if (item.url) URL.revokeObjectURL(item.url); files = []; paint(); },
+      reading: () => files.some((item) => !item.ref && !item.data),
+      list: () => files.filter((item) => !item.ref).map((item) => ({name: item.name, type: item.type, data: item.data})),
+      // 1.9.11: files the super agent's chat keeps, named by their path (a `new` card's): shown and removable like the others, sent as `super_files`, never read into the page
+      refs(list) { for (const item of list || []) if (item && item.path && files.length < MAX_FILES) files.push({name: String(item.name || "file"), ref: String(item.path), type: "", size: 0, data: "", url: /\.(png|jpe?g|gif|webp)$/i.test(String(item.name || "")) ? "/api/super/file?path=" + encodeURIComponent(item.path) : ""}); paint(); },
+      refList: () => files.filter((item) => item.ref).map((item) => ({name: item.name, path: item.ref})),
+      names: () => [...files.filter((item) => !item.ref), ...files.filter((item) => item.ref)].map((item) => item.name),  // the order the board stashes them in (own files first): the preview names them the same
+      clear() { for (const item of files) if (item.url && !item.ref) URL.revokeObjectURL(item.url); files = []; paint(); },
     };
   }
 
@@ -627,7 +631,7 @@ const CHAT = (function () {
     const textHelp = h("span", {class: "fm-help", tabindex: "0", role: "img", "aria-label": t("ui.form.new.text.tip"), title: t("ui.form.new.text.tip")}, "?");
     const textErr = errLine();
     const said = h("div", {class: "bad"});
-    const files = fileTray(text, said, () => sync());
+    const files = fileTray(text, said, () => { sync(); refresh(); });  // 1.9.11: the first message names the files: the preview follows the tray
     files.attach.classList.add("fm-clip");
     const model = h("select", {class: "send-body"}, loading());
     const thinking = h("select", {class: "send-body"});
@@ -719,7 +723,8 @@ const CHAT = (function () {
       SERVE.foot(said, [problem, back, go], h("span", {class: "fm-lead"}, eye, setBtn, setSum))], false, {cls: "fm big new-wide", focus: preset && preset.text ? name : text});
     files.zone(view.box);
     const body = (step) => ({step, name: name.value.trim(), kind: kind.value, source: source.value, text: grill.checked ? text.value.trimEnd() + "\n\nFirst use the skill generic-grill-me: ask me what is unclear." : text.value,
-      ...(harness() ? {think: slider.level()} : {model: model.value, thinking: thinking.value, context: sizes.chosen()}), lang: state.lang, domains: Array.from(state.domains), links: linksOf(), settings: settingsBody(), title: display.value.trim(), skill: state.skill});
+      ...(harness() ? {think: slider.level()} : {model: model.value, thinking: thinking.value, context: sizes.chosen()}), lang: state.lang, domains: Array.from(state.domains), links: linksOf(), settings: settingsBody(), title: display.value.trim(), skill: state.skill,
+      super_files: files.refList().map((item) => item.path), file_names: files.names()});
     // The draft (1.9.2, N3): what is typed and chosen, in this browser, a moment after the last change and when the dialog closes; one draft, the line at the top says since when and has Clear. A form that a skill, Super or Retry filled
     // in is not the draft (it is neither read from nor written to it). The attachments are not kept.
     const draftNow = () => ({name: name.value, named: state.named, display: display.value, text: text.value, kind: kind.value, source: source.value, domains: Array.from(state.domains), lang: state.lang, grill: grill.checked,
@@ -977,7 +982,7 @@ const CHAT = (function () {
     // the form again with it. An answer that fails turns the row red with the server's reason (ACTIONS.run); one that is ok changes nothing here: the server's `making` entry or the row takes the place.
     function place() {
       const sent = {...body("act"), attachments: files.list()};
-      const form = {name: name.value.trim(), display: display.value.trim(), settings: settingsBody(), kind: kind.value, domains: Array.from(state.domains), text: text.value, skill: state.skill, thinking: thinking.value, source: source.value, links: linksOf(), lang: state.lang, grill: grill.checked, model: model.value, context: sizes.chosen(), ...(harness() ? {think: slider.level()} : {})};
+      const form = {files: files.refList(), name: name.value.trim(), display: display.value.trim(), settings: settingsBody(), kind: kind.value, domains: Array.from(state.domains), text: text.value, skill: state.skill, thinking: thinking.value, source: source.value, links: linksOf(), lang: state.lang, grill: grill.checked, model: model.value, context: sizes.chosen(), ...(harness() ? {think: slider.level()} : {})};
       const at = new Date().toISOString();
       state.placing = true;  // 1.9.2 (N3): the form closes now and the draft stays until the board says the task was made; a refusal keeps it (and Retry opens the form from the row)
       justMade(form.name);
@@ -1027,6 +1032,7 @@ const CHAT = (function () {
           if (filled.source && [...source.options].some((option) => option.value === filled.source)) source.value = filled.source;  // 1.9.x: a form opened again by Retry
           if (filled.lang) pickLang(filled.lang);
           if (filled.grill) grill.checked = true;
+          if (!stored && Array.isArray(filled.files)) files.refs(filled.files);  // 1.9.11: a `new` card of the super agent (and Retry of such a form) brings the person's files by their path
           state.skill = filled.skill || "";  // the server makes "Use the skill", or the /<skill> it sends once the task is open (1.8.2)
           if (filled.model && [...model.options].some((option) => option.value === filled.model)) { model.value = filled.model; state.touched.model = true; levels(); rooms(filled.context || ""); }  // a form opened again by Retry keeps the person's model
           if (filled.thinking && [...thinking.options].some((option) => option.value === filled.thinking)) thinking.value = filled.thinking;  // a skill that needs it sets the thinking; the model stays the person's

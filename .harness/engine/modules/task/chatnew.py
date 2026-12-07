@@ -18,7 +18,7 @@ from typing import Any, Dict, Iterable, List, Optional
 from core import ahp, domainskills, messages, tasks, toolpacks
 from core.paths import utc_now
 
-from . import chatsend, intake, task as task_ops, tasklife
+from . import chatsend, intake, superfiles, task as task_ops, tasklife
 from .common import CommandError
 
 MAX_TEXT = 10000  # characters of what the person asks for
@@ -157,9 +157,12 @@ def validate(root: Any, data: Dict[str, Any], models: List[Dict[str, Any]], wait
     model = model_of(data, models)
     then = follow_up(root, skill, text, lang)
     title = title_of(data)
-    start = dict(settings_of(root, data.get("settings")), **({"title": title} if title else {}))  # what `task new` puts on the task (tasklife.stash_start)
+    attached = attached_names(data)
+    if len(attached) > chatsend.MAX_FILES:
+        raise refusal("files.count", n=chatsend.MAX_FILES)
+    start = dict(settings_of(root, data.get("settings")), **({"title": title} if title else {}), **({"files": attached} if attached else {}))  # what `task new` puts on the task (tasklife.stash_start)
     return {"name": name, "start": start, "title": title, "kind": kind, "source": source, "text": text, "skill": skill, "then": then, "lang": lang, "permission": permission, "approve": PERMISSIONS[permission], "model": model,
-            "links": links_of(data, root), "domains": domains_of(root, data), "domain_choice": bool(intake.kb_domains(root)),
+            "links": links_of(data, root), "domains": domains_of(root, data), "domain_choice": bool(intake.kb_domains(root)), "attached": attached,
             "new_domains": [item for item in domains_of(root, data) if not domainskills.find(domainskills.domains(root), item)]}
 
 
@@ -248,7 +251,8 @@ def preview(root: Any, data: Dict[str, Any], models: List[Dict[str, Any]], waiti
     plan = {"name": word("name")[:80] or "<task name>", "kind": word("kind") if word("kind") in tasks.KINDS else "<kind>", "source": word("source") if word("source") in known_names(root) else "",
             "text": word("text")[:MAX_TEXT] or "<what to do>", "links": [item for item in (links_text(data.get("links"))) if toolpacks.LINK.match(item)][:MAX_LINKS], "lang": word("lang") if word("lang") in chatsend.LANGS else "en",
             "domains": list(dict.fromkeys(found for found in (domainskills.find(known, item.strip()) or (item.strip() if word("kind") == "kb" and domainskills.NAME.match(item.strip()) else None) for item in wanted if isinstance(item, str)) if found))[:MAX_DOMAINS],
-            "domain_choice": bool(known), "new_domains": [item for item in wanted if isinstance(item, str) and not domainskills.find(known, item.strip())]}
+            "domain_choice": bool(known), "new_domains": [item for item in wanted if isinstance(item, str) and not domainskills.find(known, item.strip())],
+            "attached": attached_names(data)[:chatsend.MAX_FILES]}
     skill = word("skill")
     plan["skill"] = skill if skillsend().known(root, skill) else ""
     if plan["skill"] and plan["text"] == "<what to do>":
@@ -309,7 +313,20 @@ def first_message(plan: Dict[str, Any]) -> str:
         what = f"Use the skill {plan['skill']}." + (f" {plan['text']}" if plan["text"] else "")
     if plan.get("links"):
         head += f"\n- Tickets to link: {', '.join(plan['links'])} (run harness task link add <ref> --task <name> for each once the task is open; do not ask)"
-    return chatsend.compose(head + "\n\nWhat to do:\n" + what, plan["lang"], [])
+    return chatsend.compose(head + "\n\nWhat to do:\n" + what + superfiles.first_line(plan["name"], plan.get("attached") or []), plan["lang"], [])
+
+
+def attached_names(data: Dict[str, Any]) -> List[str]:
+    """1.9.11: the names the files of a new task get in its `REF/attached/`, in the order the board stashes them (`Board.create`): the files attached in the form, then the super agent's files the
+    form carries by reference (`super_files`). The preview has no file bytes: it sends `file_names` in the same order. Names only, nothing is checked on disk here."""
+    own = data.get("attachments")
+    if not isinstance(own, list) and data.get("super_files") and not isinstance(data.get("file_names"), list):
+        own = []  # a create that sends Super files and no tray list (not the page): the names come from the files it sends
+    if isinstance(own, list):
+        names = [str(item.get("name") or "") for item in own if isinstance(item, dict)] + [superfiles.name_of(ref) for ref in superfiles.refs_of(data.get("super_files"))]
+    else:
+        names = [str(item) for item in data.get("file_names") or [] if isinstance(item, str)] if isinstance(data.get("file_names"), list) else []
+    return superfiles.unique_names(names[:chatsend.MAX_FILES + 1]) if names else []
 
 
 def domain_line(plan: Dict[str, Any]) -> str:

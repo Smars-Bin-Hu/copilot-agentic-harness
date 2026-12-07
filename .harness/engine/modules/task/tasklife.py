@@ -28,7 +28,7 @@ from core.logs import reading_path, session_log_path
 from core.paths import cli_command, repo_root, utc_now
 from core.state import SUBAGENT_ACTIVE_TTL_SECONDS, admin_on, atomic_write, session, state_lock, state_path
 
-from . import autorun, commitmsg, reviewcheck, task as task_ops, taskstages
+from . import autorun, commitmsg, reviewcheck, superfiles, task as task_ops, taskstages
 from .common import CommandError, StateRefused
 
 # 1.9.2 (U3): the name of a new task is the folder name and the name in every command, so it is plain: lowercase a-z, 0-9 and single `-`, starting with a letter, 3 to 48 characters, and not a name Windows keeps
@@ -154,11 +154,26 @@ def next_text(root: Path, task: str, data: Dict[str, Any], left: str) -> str:
         text += task_ops.finish_text(task, data) + " "  # an RCA, a design, an analysis: no plan, so no next step names how it ends (1.7.38)
     if left:
         text += say("task.next.switched", other=left, other_name=task_ops.name_of(left))
+    text += attached_note(root, task)
     if not data.get("domains"):
         known = domainskills.domains(root)
         if known:  # the knowledge base has domains: the agent names the task's, so their skills reach it
             text += say("domain.next.name", domains=", ".join(known), task=task_ops.name_of(task))
     return text
+
+
+def attached_note(root: Path, task: str) -> str:
+    """1.9.11: the files the person attached (`REF/attached/`, superfiles.ATTACHED), named for the agent each time it opens the task: a new chat or a chat after a compaction no longer has the
+    first message that named them. Empty without files; at most 10 named, then how many more."""
+    folder = tasks.task_dir(root, task) / superfiles.ATTACHED
+    try:
+        names = sorted(item.name for item in folder.iterdir() if item.is_file())
+    except OSError:
+        return ""
+    if not names:
+        return ""
+    paths = ", ".join(f"{task}/{superfiles.ATTACHED}/{name}" for name in names[:superfiles.MAX_REFS]) + (f" (+{len(names) - superfiles.MAX_REFS})" if len(names) > superfiles.MAX_REFS else "")
+    return say("task.next.attached", paths=paths)
 
 
 def attach(root: Path, task: str, session_id: str, surface: str, kind: str = "", tier: str = "") -> Dict[str, Any]:
@@ -183,6 +198,8 @@ def new(root: Path, raw_name: str, kind: str, tier: str, session_id: str, surfac
     chosen = take_start(root, name)  # 1.9.2 (N2): what the person chose in the board's New task form is on the task before the agent's next call
     if chosen:
         result["start_settings"] = apply_start(root, task, chosen)
+        if "files" in result["start_settings"]["applied"]:
+            result["next"] += attached_note(root, task)  # the files came after `attach` wrote the next step
     return result
 
 
@@ -274,6 +291,13 @@ def apply_start(root: Path, task: str, chosen: Dict[str, Any]) -> Dict[str, Any]
                 data["title"] = title
                 task_ops.note(data, "title", title)
         step("title", name_it)
+    if chosen.get("files"):  # 1.9.11: the files of New task (and the super agent's, through it) move from the board's stash into REF/attached/
+        def move() -> None:
+            try:
+                superfiles.take(root, task, task_ops.name_of(task))
+            except OSError as error:
+                raise CommandError(type(error).__name__) from None
+        step("files", move)
     if chosen.get("autorun"):
         def arm() -> None:
             with task_ops.locked(root, task) as data:

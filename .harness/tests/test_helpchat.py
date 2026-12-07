@@ -99,6 +99,10 @@ class HostCase(ServeCase):
     def started(self) -> List[Dict[str, Any]]:
         return [item["params"]["action"] for item in self.methods("dispatchAction") if item["params"]["action"]["type"] == "chat/turnStarted"]
 
+    def started_n(self, n: int = 1) -> List[Dict[str, Any]]:
+        """The turns started, once there are `n`: the fake host's answer to a send comes on its own thread, a moment after the board's reply."""
+        return self.wait(lambda: (lambda found: found if len(found) >= n else None)(self.started()), f"{n} turn(s) were not started")
+
     def subscribed_to_chat(self) -> int:
         return len([item for item in self.methods("subscribe") if item["params"]["channel"] == self.chat])
 
@@ -119,10 +123,10 @@ class AskTests(HostCase):
         made = self.methods("createSession")[0]["params"]
         self.assertNotIn("agent", made)
         self.assertEqual((made["config"]["isolation"], made["config"]["autoApprove"]), ("folder", "default"))
-        message = self.started()[0]["message"]
+        message = self.started_n()[0]["message"]
         self.assertEqual(message["text"], "/harness-help why was this call held?")
         self.assertNotIn("agent", message)
-        turn = self.started()[0]["turnId"]
+        turn = self.started_n()[0]["turnId"]
         running = self.help({"op": "view"}, cookie)[1]["result"]
         self.assertEqual((running["held"], running["running"], running["stage"]), (True, True, "waking"))
         self.push({"type": "chat/responsePart", "turnId": turn, "part": {"kind": "toolCall", "toolCall": {"toolCallId": "c1", "toolName": "view", "status": "completed", "toolInput": "{\"path\": \"docs/12-guardrails-and-gate.md\"}"}}})
@@ -140,7 +144,7 @@ class AskTests(HostCase):
         cookie = self.pair()
         self.wait(lambda: self.vs.status()["ready"], "the link is not ready")
         self.help({"op": "ask", "words": "first", "lang": "en", "fresh": True}, cookie)
-        turn = self.started()[0]["turnId"]
+        turn = self.started_n()[0]["turnId"]
         self.push({"type": "chat/responsePart", "turnId": turn, "part": {"kind": "markdown", "id": "m", "content": "One."}})
         self.push({"type": "chat/turnComplete", "turnId": turn, "duration": 1})
         self.wait(lambda: not self.help({"op": "view"}, cookie)[1]["result"]["running"], "the turn did not end")
@@ -152,7 +156,7 @@ class AskTests(HostCase):
         self.assertIn("One.", str(again["items"]))
         self.assertFalse(self.vs._help_wanted())  # and reading it subscribes nothing again
         self.assertTrue(self.help({"op": "ask", "words": "second", "lang": "en"}, cookie)[1]["result"]["sent"])
-        self.assertEqual((self.made, [item["message"]["text"] for item in self.started()]), (1, ["/harness-help first", "/harness-help second"]))
+        self.assertEqual((self.made, [item["message"]["text"] for item in self.started_n(2)]), (1, ["/harness-help first", "/harness-help second"]))
         self.assertEqual(self.methods("createSession")[0]["params"]["channel"], self.vs.help_chat["session"])
         self.assertTrue(self.vs._help_wanted())
 
@@ -160,7 +164,7 @@ class AskTests(HostCase):
         cookie = self.pair()
         self.wait(lambda: self.vs.status()["ready"], "the link is not ready")
         self.help({"op": "ask", "words": "one", "lang": "en", "fresh": True}, cookie)
-        turn = self.started()[0]["turnId"]
+        turn = self.started_n()[0]["turnId"]
         self.push({"type": "chat/turnComplete", "turnId": turn, "duration": 1})
         self.wait(lambda: not self.help({"op": "view"}, cookie)[1]["result"]["running"], "the turn did not end")
         self.assertEqual(self.help({"op": "reset"}, cookie)[1]["result"], {"reset": True})
@@ -175,7 +179,7 @@ class AskTests(HostCase):
         self.assertTrue(self.vs._help_wanted())
         self.vs.help_seen = time.monotonic() - vslink.HELP_KEEP - 1  # the tab was closed: nobody asks any more
         self.assertTrue(self.vs._help_wanted())  # but the turn still runs: the answer is not lost
-        self.push({"type": "chat/turnComplete", "turnId": self.started()[0]["turnId"], "duration": 1})
+        self.push({"type": "chat/turnComplete", "turnId": self.started_n()[0]["turnId"], "duration": 1})
         self.wait(lambda: not self.vs._help_wanted(), "the chat stayed wanted after its turn ended with nobody looking")
         self.wait(lambda: self.chat not in self.vs.chats, "the chat stayed subscribed with nobody looking")
 
@@ -187,12 +191,13 @@ class AskTests(HostCase):
         self.help({"op": "ask", "words": "one", "lang": "en", "fresh": True}, cookie)
         self.assertEqual(self.help({"op": "stop"}, cookie)[1]["result"], {"stopped": True})
         cancelled = self.wait(lambda: next((item["params"]["action"] for item in self.methods("dispatchAction") if item["params"]["action"]["type"] == "chat/turnCancelled"), None), "no cancel was sent")
-        self.assertEqual(cancelled["turnId"], self.started()[0]["turnId"])
+        self.assertEqual(cancelled["turnId"], self.started_n()[0]["turnId"])
 
     def test_a_second_question_while_one_runs_is_refused_in_words(self) -> None:
         cookie = self.pair()
         self.wait(lambda: self.vs.status()["ready"], "the link is not ready")
         self.help({"op": "ask", "words": "one", "lang": "en", "fresh": True}, cookie)
+        self.started_n()
         status, data, _ = self.help({"op": "ask", "words": "two", "lang": "en"}, cookie)
         self.assertEqual(status, 409)
         self.assertEqual(data["error"], say("dock.help.busy"))
@@ -203,11 +208,11 @@ class AskTests(HostCase):
         self.wait(lambda: self.vs.status()["ready"], "the link is not ready")
         first = self.help({"op": "ask", "words": "one", "lang": "en", "fresh": True}, cookie)[1]["result"]
         self.assertEqual((first["session"].startswith("ahp-session:/"), first["chat"]), (True, self.chat))
-        self.push({"type": "chat/turnComplete", "turnId": self.started()[0]["turnId"], "duration": 1})
+        self.push({"type": "chat/turnComplete", "turnId": self.started_n()[0]["turnId"], "duration": 1})
         self.wait(lambda: not self.help({"op": "view"}, cookie)[1]["result"]["running"], "the turn did not end")
         self.vs.help_forget()  # a board restart: the page still holds the ids
         again = self.help({"op": "ask", "words": "two", "lang": "en", "chat": {"session": first["session"], "chat": first["chat"]}}, cookie)[1]["result"]
-        self.assertEqual((again["chat"], self.made, len(self.started())), (self.chat, 1, 2))
+        self.assertEqual((again["chat"], self.made, len(self.started_n(2))), (self.chat, 1, 2))
         self.assertEqual(self.help({"op": "ask", "words": "bad", "lang": "en", "chat": {"session": "x", "chat": "y"}}, cookie)[0], 409)
 
     def test_a_chat_the_host_no_longer_has_is_reported_gone_not_made_again(self) -> None:
@@ -230,7 +235,7 @@ class AskTests(HostCase):
         cookie = self.pair()
         self.wait(lambda: self.vs.status()["ready"], "the link is not ready")
         self.help({"op": "ask", "words": "怎么批准", "lang": "zh", "fresh": True}, cookie)
-        self.assertEqual(self.started()[0]["message"]["text"], "/harness-help 怎么批准 [ZH]")
+        self.assertEqual(self.started_n()[0]["message"]["text"], "/harness-help 怎么批准 [ZH]")
         self.assertEqual(self.request("POST", "/api/skill", {"step": "help", "op": "view"})[0], 403)
 
     def test_unknown_op_is_refused(self) -> None:

@@ -93,9 +93,9 @@ class LinkTests(unittest.TestCase):
         for doc in (REPO / "docs").glob("*.md"):
             self.assertTrue(f"docs/{doc.name}" in readme, doc.name)
 
-    def test_the_sixteen_docs_exist(self) -> None:  # 14: what is not supported (the hook-extension release); 15: the gate list (1.9.4)
+    def test_the_seventeen_docs_exist(self) -> None:  # 14: what is not supported (the hook-extension release); 15: the gate list (1.9.4); 16: features and pain points
         names = sorted(item.name for item in (REPO / "docs").glob("*.md"))
-        self.assertEqual(len(names), 16, names)
+        self.assertEqual(len(names), 17, names)
 
 
 

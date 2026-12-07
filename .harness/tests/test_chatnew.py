@@ -61,7 +61,7 @@ class ValidationTests(TaskCase):
 
     def test_the_mode_and_the_folder_cannot_be_asked_for(self) -> None:
         found = self.plan(mode="autopilot", isolation="worktree", provider="claude", workingDirectories=["file:///etc"])
-        self.assertEqual(sorted(found), ["approve", "domain_choice", "domains", "kind", "lang", "links", "model", "name", "new_domains", "permission", "skill", "source", "start", "text", "then", "title"])  # nothing of them is carried (`start`: what the form's settings panel chose, `title`: its display name: both empty here)
+        self.assertEqual(sorted(found), ["approve", "attached", "domain_choice", "domains", "kind", "lang", "links", "model", "name", "new_domains", "permission", "skill", "source", "start", "text", "then", "title"])  # nothing of them is carried (`start`: what the form's settings panel chose, `title`: its display name, `attached`: the names of its files (1.9.11): all empty here)
 
     def test_the_name_follows_the_rules_of_task_new_and_is_not_taken(self) -> None:
         for name in ("", "  ", "a/b", "a\\b", ".hidden", "a b", "x" * 81, "..", "a;b", "$(x)", "-x"):

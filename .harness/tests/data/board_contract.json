@@ -39,6 +39,7 @@
    "/api/setting": 1,
    "/api/skill": 1,
    "/api/stop": 1,
+   "/api/super/file": 1,
    "/api/think": 3,
    "/api/undo": 1
   },
@@ -191,6 +192,7 @@
    "/api/stop": 1,
    "/api/super": 1,
    "/api/super/ask": 1,
+   "/api/super/file": 1,
    "/api/super/preview": 3,
    "/api/super/pulse": 1,
    "/api/super/settings": 2,
@@ -614,6 +616,12 @@
     "callers": [
      "autorun.js",
      "subagents.js"
+    ]
+   },
+   "/api/super/file": {
+    "callers": [
+     "chat.js",
+     "super.js"
     ]
    },
    "/asset/": {

@@ -1125,9 +1125,13 @@ def promote_options(root: Path, result: Dict[str, Any]) -> Dict[str, Any]:
     `provides` `pull_request` for its remote's host (`providers`, one per repository), else `pr_why`. The harness names no pack here: the pack's manifest decides."""
     from core import toolpacks
 
-    pushable = [repo for repo in result["repos"] if not repo.get("direct") and repo.get("remote") and not repo.get("secret")]
-    if not pushable:
+    remote = [repo for repo in result["repos"] if not repo.get("direct") and repo.get("remote")]
+    if not remote:
         return {"push": False, "pr": False, "pr_why": say("promote.option.nopush")}
+    held = [repo["name"] for repo in remote if repo.get("secret")]  # a secret-looking line holds that push at the promote: no pull request for it
+    if held:
+        return {"push": True, "pr": False, "pr_why": say("promote.option.secret", repos=messages.joined(held))}
+    pushable = remote
     providers: List[Dict[str, str]] = []
     lacking: List[str] = []
     for repo in pushable:

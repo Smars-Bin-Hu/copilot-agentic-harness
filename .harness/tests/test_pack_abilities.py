@@ -188,6 +188,16 @@ class PromoteChoices(PushCase):
         self.assertEqual(out.options["providers"], [{"repo": "repo_b", "base_ref": "main", "remote": "origin", **self.FOUND}])
         self.assertEqual(asked.call_args[0][1:], ("pull_request", str(self.bare)))
 
+    def test_a_secret_keeps_push_offered_and_the_pull_request_off(self) -> None:
+        task = self.go({"repo_b/src/a.sql": "select 1;\n-- password = 'hunter22xyz'\n"})
+        self.dry_run(task)
+        with mock.patch("core.toolpacks.provider", return_value=self.FOUND):
+            out = self.approve_with(task)
+        self.assertEqual(out.options, {"push": True, "pr": False, "pr_why": messages.text("promote.option.secret", repos="repo_b")})
+        self.promote_now(task)
+        record = self.data(task)["promote"]
+        self.assertEqual((record["pushed"], record.get("held"), record["secret"]), (False, None, ["repo_b/src/a.sql:2"]))  # the secret holds it, not the person's choice
+
     def test_no_push_commits_and_keeps_it_here(self) -> None:
         task = self.prepared()
         self.approve_with(task, push=False)

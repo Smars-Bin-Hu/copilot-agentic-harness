@@ -544,6 +544,16 @@ const SERVE = (function () {
     const quiet = item.action === "approve-plan" ? h("input", {type: "checkbox"}) : null;  // 1.8: approve, but do not wake the agent: autorun comes next
     if (quiet && nowake) quiet.checked = true;
     const quietRow = quiet ? h("label", {class: "fm-check", title: t("board.plan.nowake") + "\n" + t("board.plan.nowake.tip")}, quiet, h("span", null, t("ui.form.code.nowake"))) : null;
+    const pick = WAKES.includes(item.action) && row.chat && row.chat.bound && typeof CHAT !== "undefined" ? CHAT.modelPick(row.name, {button: true, act: true, think: row.think}) : null;  // with Harness cost optimization on, the brain slider stands here instead of this button; its level goes with the approval (API §3)
+    const screen = (data.result.screen || []).filter((line) => line.trim());
+    const read = READ[item.action];
+    let view = null;
+    // What the terminal would show can be long (a promote lists every file): it scrolls in its own box, behind "What will happen".
+    const list = read ? null : h("div", {class: "screen fm-screen"}, screen.map((line) => h("p", {class: "sub"}, line)));
+    const top = head(CODE_TITLES[item.action] ? t(CODE_TITLES[item.action]) : label, {sub: nameOf(row), subTip: row.name, x: false});
+    const steps = Array.isArray(data.result.steps) ? data.result.steps : [];  // a promote (prototype H): what will happen in three short numbered lines, above the plan text
+    const stepList = steps.length ? h("div", {class: "fm-steps"}, steps.map((line) => { const hit = String(line).match(/^\s*(\d+)\.\s*(.*)$/); return h("div", {class: "fm-step"}, h("span", {class: "fm-n"}, hit ? hit[1] : ""), h("span", null, hit ? hit[2] : String(line).trim())); }),
+      data.result.note ? h("p", {class: "sub fm-stepnote"}, data.result.note) : null) : null;
     // A promote (docs/13, section 4): Push (on by default) and Open a pull request (off by default; only with Push on and a tool pack that provides it for every remote). Not remembered.
     const opts = item.action === "approve-promote" && data.result.options ? data.result.options : null;
     const pushBox = opts ? h("input", {type: "checkbox"}) : null, prBox = opts ? h("input", {type: "checkbox"}) : null;
@@ -556,22 +566,14 @@ const SERVE = (function () {
         prBox.disabled = !opts.pr || !pushBox.checked;
         prWhy.textContent = !opts.pr ? (opts.pr_why || "") : !pushBox.checked ? t("ui.form.code.pr.needpush") : "";
       };
-      pushBox.addEventListener("change", prState);
+      const pushStep = stepList ? [...stepList.querySelectorAll(".fm-step")][2] : null;  // step 3 says the push: with Push off it says the commit stays here
+      const pushSaid = pushStep ? pushStep.lastChild.textContent : "";
+      pushBox.addEventListener("change", () => { prState(); if (pushStep) pushStep.lastChild.textContent = pushBox.checked ? pushSaid : t("ui.form.code.push.off"); });
       prState();
     }
     const promoteRows = opts ? [
       h("label", {class: "fm-check", title: opts.push ? t("ui.form.code.push.tip") : t("ui.form.code.push.none")}, pushBox, h("span", null, t("ui.form.code.push")), opts.push ? null : h("span", {class: "sub fm-checkwhy"}, t("ui.form.code.push.none"))),
       h("label", {class: "fm-check", title: opts.pr ? t("ui.form.code.pr.tip", {packs: opts.pr_by || ""}) : (opts.pr_why || "")}, prBox, h("span", null, t("ui.form.code.pr")), prWhy)] : null;
-    const pick = WAKES.includes(item.action) && row.chat && row.chat.bound && typeof CHAT !== "undefined" ? CHAT.modelPick(row.name, {button: true, act: true, think: row.think}) : null;  // with Harness cost optimization on, the brain slider stands here instead of this button; its level goes with the approval (API §3)
-    const screen = (data.result.screen || []).filter((line) => line.trim());
-    const read = READ[item.action];
-    let view = null;
-    // What the terminal would show can be long (a promote lists every file): it scrolls in its own box, behind "What will happen".
-    const list = read ? null : h("div", {class: "screen fm-screen"}, screen.map((line) => h("p", {class: "sub"}, line)));
-    const top = head(CODE_TITLES[item.action] ? t(CODE_TITLES[item.action]) : label, {sub: nameOf(row), subTip: row.name, x: false});
-    const steps = Array.isArray(data.result.steps) ? data.result.steps : [];  // a promote (prototype H): what will happen in three short numbered lines, above the plan text
-    const stepList = steps.length ? h("div", {class: "fm-steps"}, steps.map((line) => { const hit = String(line).match(/^\s*(\d+)\.\s*(.*)$/); return h("div", {class: "fm-step"}, h("span", {class: "fm-n"}, hit ? hit[1] : ""), h("span", null, hit ? hit[2] : String(line).trim())); }),
-      data.result.note ? h("p", {class: "sub fm-stepnote"}, data.result.note) : null) : null;
     view = dialog([top.node,
       stepList,
       read ? h("p", {class: "fm-readline"}, readLink(t(read[1]), row.name, read[0], screen.join("\n"), () => view)) : screen.length ? [disclose(t("ui.form.code.what"), list), list] : null,

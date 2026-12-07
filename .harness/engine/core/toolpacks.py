@@ -223,12 +223,13 @@ def _inside(base: Path, raw: str) -> Optional[Path]:
     return base / Path(*re.split(r"[\\/]", raw))
 
 
-def _check_program(folder: Path, check: str) -> Optional[List[str]]:
-    """The words to run a company file's check with: the first word is a program of the pack's `bin/`. None when the pack has no such program."""
+def _check_program(folder: Path, check: str, path: str = "{path}") -> Optional[List[str]]:
+    """The words to run a company file's check with: the first word is a program of the pack's `bin/`; `{path}` in a word is the file (put in after the
+    words are split, so a path with spaces or backslashes stays one word). None when the pack has no such program."""
     import shlex
 
     try:
-        words = shlex.split(check)
+        words = [word.replace("{path}", path) for word in shlex.split(check)]
     except ValueError:
         return None
     if not words or "/" in words[0] or "\\" in words[0]:
@@ -260,7 +261,7 @@ def company_files_problems(folder: Path, found: Dict[str, Any]) -> List[str]:
         if not isinstance(spec, dict) or not isinstance(spec.get("label"), str) or not spec["label"].strip():
             out.append(say("toolpack.files.entry", where=where))
             continue
-        if not isinstance(spec.get("path"), str) or _inside(Path("company"), spec["path"]) is None:
+        if not isinstance(spec.get("path"), str) or _inside(Path("company"), spec["path"]) is None or not Path(spec["path"]).name or spec["path"].strip("./\\") == "":
             out.append(say("toolpack.files.path", where=where))
         template = _inside(folder, spec["template"]) if isinstance(spec.get("template"), str) else None
         if template is None or not template.is_file():
@@ -316,10 +317,14 @@ def _file_state(name: str, folder: Path, spec: Dict[str, Any], target: Path, roo
     check = spec.get("check")
     if not isinstance(check, str) or not check.strip():
         return "ok", ""
-    key = (name, str(target), stat.st_mtime_ns, stat.st_size, check)
+    words = _check_program(folder, check, str(target))
+    try:
+        program = Path(words[1] if words and len(words) > 1 and words[0] == __import__("sys").executable else words[0]).stat().st_mtime_ns if words else 0
+    except (OSError, IndexError):
+        program = 0
+    key = (name, str(target), stat.st_mtime_ns, stat.st_size, check, program)  # a pack update that changes its checker checks again
     if key in _CHECKED:
         return _CHECKED[key]
-    words = _check_program(folder, check.replace("{path}", str(target)))
     if words is None:
         found = ("wrong", say("toolpack.files.noprogram"))
     else:
@@ -362,7 +367,7 @@ def put_company_files(root: Path, name: str, company: Optional[Path] = None) -> 
     put: List[str] = []
     for spec in item["manifest"].get("company_files") or []:
         target, template = _inside(company, spec["path"]), _inside(item["folder"], spec["template"])
-        if target is None or template is None or target.exists():
+        if target is None or template is None or target.exists() or target.is_symlink():  # never over a file, nor through a link
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(template.read_bytes())

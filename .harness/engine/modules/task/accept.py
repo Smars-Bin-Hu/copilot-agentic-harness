@@ -80,7 +80,7 @@ def pushed_view(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if record.get("state") != "done" or not record.get("branch"):
         return None
     commit = str(record.get("commit") or next((item.get("commit") for item in (record.get("repos") or {}).values() if isinstance(item, dict) and item.get("commit")), ""))
-    state = "pushed" if record.get("pushed") else "secret" if record.get("secret") else "failed" if record.get("push_error") else "committed"
+    state = "pushed" if record.get("pushed") else "secret" if record.get("secret") else "failed" if record.get("push_error") else "held" if record.get("held") else "committed"  # held: the person unticked Push
     return {"state": state, "remote": str(record.get("remote") or ""), "branch": str(record.get("branch") or ""), "commit": commit[:12], "at": str(record.get("pushed_at") or record.get("at") or ""), "error": str(record.get("push_error") or "")}
 
 

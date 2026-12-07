@@ -666,7 +666,7 @@ def promoted_wait(data: Dict[str, Any], why: str) -> str:
     record = data.get("promote") if isinstance(data.get("promote"), dict) else {}
     if why != "accept" or record.get("state") != "done" or not record.get("branch"):
         return ""  # the agent's own delivery after a promote (a pull request done) is still the Accept of work that is pushed
-    return "pushed" if record.get("pushed") else "failed" if record.get("push_error") or record.get("secret") else "committed"
+    return "pushed" if record.get("pushed") else "failed" if record.get("push_error") or record.get("secret") else "held" if record.get("held") else "committed"  # held: the person unticked Push
 
 
 def promoted_tip(data: Dict[str, Any]) -> str:
@@ -678,7 +678,7 @@ def promoted_tip(data: Dict[str, Any]) -> str:
         return ""
     secret = after == "failed" and bool(record.get("secret"))  # a secret also sets push_error: its own words, with the places
     error = "; ".join(str(one) for one in (record.get("secret") or [])[:5]) if secret else str(record.get("push_error") or "")
-    key = "desk.accept.pushed.tip." + ("pushed" if after == "pushed" else "committed" if after == "committed" else "secret" if secret else "failed")
+    key = "desk.accept.pushed.tip." + (after if after in ("pushed", "committed", "held") else "secret" if secret else "failed")
     return messages.text(key, remote=str(record.get("remote") or ""), branch=str(record.get("branch") or ""), commit=commit[:12], at=str(record.get("pushed_at") or record.get("at") or "")[:16].replace("T", " "), error=error)
 
 

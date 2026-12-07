@@ -143,6 +143,7 @@ const MACHINE = (function () {
 
   // One pack: a dot, its name, version, whether the company uses it, one line of what it is, and a button; under it chips for what it brings (connection types, skills, links) and what it needs
   // (the programs, found or not once it is on). `ctx.go` opens Local at the program that is missing.
+  const FILE_STATES = {missing: "machine.pack.file.missing", empty: "machine.pack.file.empty", wrong: "machine.pack.file.wrong", ok: "machine.pack.file.ok"};  // a company file a pack needs (docs/13, section 4); literal keys for the message tests
   function packRow(row, ctx, change, again, said) {
     const state = !row.active ? "ring" : row.errors.length ? "bad" : row.ok ? "ok" : "need";
     const badge = row.from === "harness" ? chip(t(row.used ? "machine.pack.used" : "machine.pack.notused"), row.used ? "used" : "", t(row.used ? "machine.pack.used.tip" : "machine.pack.notused.tip"))
@@ -166,7 +167,7 @@ const MACHINE = (function () {
     const brings = [...row.types.map((item) => chip(t("machine.conn.type", {label: item.label}), "", item.via === "mcp" ? t("machine.conn.type.mcp") : "")),
       row.skills ? chip(t("machine.conn.skills", {n: row.skills}) + (row.skill_label ? " · " + row.skill_label : ""), "", row.skill_names.join("\n")) : null, ...row.links.map((name) => chip(t("machine.conn.link", {name}))),
       row.mcp_rules ? chip(t("machine.conn.mcp", {n: row.mcp_rules}), "", t("machine.conn.mcp.tip")) : null, ...needs,
-      ...(row.files || []).map((file) => chip(t("machine.pack.file." + file.state, {label: file.label}), file.state === "ok" ? "" : "warn", file.path + (file.problem ? "\n" + file.problem : ""))),
+      ...(row.files || []).map((file) => chip(t(FILE_STATES[file.state] || "machine.pack.file.wrong", {label: file.label}), file.state === "ok" ? "" : "warn", file.path + (file.problem ? "\n" + file.problem : ""))),
       row.errors.length ? chip(t("machine.pack.errors", {n: row.errors.length}), "warn", row.errors.join("\n")) : null].filter(Boolean);
     return h("div", {class: "tl-item" + (row.active ? "" : " off"), "data-focus": "pack:" + row.name},
       h("div", {class: "tl-l1"}, dot(state, t(row.active ? "machine.conn.on" : "machine.conn.off")), h("b", {class: "tl-name"}, row.name), h("span", {class: "tl-ver"}, row.version), badge,

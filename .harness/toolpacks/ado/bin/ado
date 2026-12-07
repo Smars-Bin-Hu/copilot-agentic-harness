@@ -1146,7 +1146,17 @@ def reviewers_file(path: Path):
 def check_file(args) -> str:
     """`ado check pr-reviewers <file>`: the harness's check of the company file this pack needs (toolpack.json `company_files`). No connection, nothing sent: exit 0 when the file is right,
     1 with the reason on the first line when it is not."""
-    path = Path(args.file)
+    path = Path(args.file).resolve()
+    root = harness_root()
+    sys.path.insert(0, str(root / ".harness" / "engine"))
+    try:
+        from core import targets  # noqa: PLC0415 - the harness's own knowledge base lookup
+
+        company = targets.company_folder(root)
+    except Exception:  # noqa: BLE001
+        company = None
+    if company is None or not os.path.normcase(str(path)).startswith(os.path.normcase(str(Path(company).resolve())) + os.sep):  # only a file of the knowledge base's company/ folder: no way to read others
+        raise Stop("check reads only a file under company/ of the knowledge base")
     if not path.is_file():
         raise Stop(f"{path} is not a file")
     default, checked = reviewers_file(path)

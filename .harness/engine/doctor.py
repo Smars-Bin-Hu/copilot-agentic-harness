@@ -1233,7 +1233,8 @@ def check_toolpacks(report: Report, root: Path) -> None:
             report.warn(say("doctor.toolpacks.command", **item))
         for file in toolpacks.company_files(root):  # a company file a pack that is on needs (docs/13, section 4)
             if file["state"] != "ok":
-                report.warn(say("doctor.toolpacks.file." + file["state"], pack=file["pack"], label=file["label"], path=file["path"], problem=file["problem"]))
+                key = {"missing": "doctor.toolpacks.file.missing", "empty": "doctor.toolpacks.file.empty"}.get(file["state"], "doctor.toolpacks.file.wrong")
+                report.warn(say(key, pack=file["pack"], label=file["label"], path=file["path"], problem=file["problem"]))
     except Exception as error:  # noqa: BLE001 - a check that fails itself must not hurt doctor
         report.warn(say("doctor.company.failed", error=error))
 

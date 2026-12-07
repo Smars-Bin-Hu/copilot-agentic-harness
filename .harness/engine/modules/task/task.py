@@ -1088,10 +1088,13 @@ def promoted_text(result: Dict[str, Any], record: Dict[str, Any], links: Optiona
             parts.append(say("promote.done.push_failed", name=repo["name"], branch=result["branch"], commit=commit, remote=item.get("remote", ""), error=item["push_error"]))
         else:
             parts.append(say("promote.done.committed", name=repo["name"], branch=result["branch"], commit=commit))
-    if record.get("pushed") and record.get("pr"):  # the person ticked Open a pull request: the pack that provides it does the rest, in its own way (docs/13, section 4)
+    if record.get("pr"):  # the person ticked Open a pull request: the pack that provides it does the rest, in its own way (docs/13, section 4); one repository at a time
         refs = [str(one.get("ref")) for one in (links or []) if isinstance(one, dict) and one.get("ref")]
         for one in record["pr"]:
-            parts.append(say("promote.done.pr", repo=one["repo"], skill=one["skill"], pack=one["pack"], branch=result["branch"], base_ref=one["base_ref"], remote=one["remote"], links=", ".join(refs) or say("promote.done.pr.nolinks")))
+            if ((record.get("repos") or {}).get(one["repo"]) or {}).get("pushed"):
+                parts.append(say("promote.done.pr", repo=one["repo"], skill=one["skill"], pack=one["pack"], branch=result["branch"], base_ref=one["base_ref"], remote=one["remote"], links=", ".join(refs) or say("promote.done.pr.nolinks")))
+            else:
+                parts.append(say("promote.done.pr.notpushed", repo=one["repo"]))
     elif record.get("pushed"):
         parts.append(say("promote.done.nopr"))
     if any(not repo.get("direct") for repo in result["repos"]):
@@ -1165,6 +1168,7 @@ def approve_promote(
         raise CommandError(say("promote.approve.changed"))
     review = write_review(root, task, data, result)  # written again now: it is what gets approved
     lines = [say("promote.screen.head", task=task, round=data["round"])]
+    push_lines: List[int] = []  # the lines that say a push: the window changes them when Push is unticked
     for repo in result["repos"]:
         if repo.get("direct"):
             lines.append(say("promote.screen.kb", name=repo["name"], path=repo["path"], base_ref=repo["base_ref"], commit=repo["base_commit"][:12]))
@@ -1178,6 +1182,7 @@ def approve_promote(
             lines.append(say("promote.screen.step.secret", places=messages.joined(repo["secret"][:5])))
         elif repo.get("remote"):
             lines.append(say("promote.screen.step.push", remote=repo["remote"]))
+            push_lines.append(len(lines) - 1)
         else:
             lines.append(say("promote.screen.step.nopush"))
     if any(item["action"] == "delete" for item in result["files"]):
@@ -1189,14 +1194,15 @@ def approve_promote(
         lines.append(say("promote.screen.manual", count=len(result["by_hand"])))
     lines.append(say("promote.screen.nothing_merged", base_refs=messages.joined(sorted({repo["base_ref"] for repo in result["repos"] if not repo.get("direct")}))) if any(not repo.get("direct") for repo in result["repos"]) else "")
     lines.append(say("promote.screen.file", review=review))
-    steps = [line for line in lines if re.match(r"^\s+[1-3]\. ", line)]
+    stepped = [index for index, line in enumerate(lines) if re.match(r"^\s+[1-3]\. ", line)]
+    steps = [lines[index] for index in stepped]
     merged = lines[-2] if len(lines) > 1 and any(not repo.get("direct") for repo in result["repos"]) else ""
     options = promote_options(root, result)
     push = options["push"] if push is None else bool(push) and options["push"]
     if pr and not (push and options["pr"]):  # the window greys it out; a request that still asks is refused, with the reason
         raise CommandError(options.get("pr_why") or say("promote.option.pr_needs_push"))
     try:  # the board's window draws the steps and the note above the plan text (prototype H); the terminal still shows all of it
-        out.steps, out.note, out.options = steps, merged, options
+        out.steps, out.note, out.options = steps, merged, dict(options, push_steps=[stepped.index(index) for index in push_lines])
     except AttributeError:
         pass
     approval.say(out, *[line for line in lines if line])
@@ -1208,7 +1214,7 @@ def approve_promote(
             raise CommandError(say("promote.changed"))
         again["promote"]["approved_plan_sha256"] = result["plan_sha256"]
         again["promote"]["approved_at"] = utc_now()
-        again["promote"]["push"] = bool(push)
+        again["promote"]["push"] = bool(push) or not options["push"]  # False only when the person unticked it: with no remote there is nothing to choose
         again["promote"].pop("pr", None)
         if pr:
             again["promote"]["pr"] = options["providers"]

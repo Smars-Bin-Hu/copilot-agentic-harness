@@ -566,9 +566,9 @@ const SERVE = (function () {
         prBox.disabled = !opts.pr || !pushBox.checked;
         prWhy.textContent = !opts.pr ? (opts.pr_why || "") : !pushBox.checked ? t("ui.form.code.pr.needpush") : "";
       };
-      const pushStep = stepList ? [...stepList.querySelectorAll(".fm-step")][2] : null;  // step 3 says the push: with Push off it says the commit stays here
-      const pushSaid = pushStep ? pushStep.lastChild.textContent : "";
-      pushBox.addEventListener("change", () => { prState(); if (pushStep) pushStep.lastChild.textContent = pushBox.checked ? pushSaid : t("ui.form.code.push.off"); });
+      const all = stepList ? [...stepList.querySelectorAll(".fm-step")] : [];  // the steps that say a push (one per repository): with Push off they say the commit stays here
+      const pushSteps = (opts.push_steps || []).map((index) => all[index]).filter(Boolean).map((node) => [node, node.lastChild.textContent]);
+      pushBox.addEventListener("change", () => { prState(); for (const [node, said] of pushSteps) node.lastChild.textContent = pushBox.checked ? said : t("ui.form.code.push.off"); });
       prState();
     }
     const promoteRows = opts ? [

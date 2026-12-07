@@ -162,8 +162,8 @@ const heldMark = (size) => h("span", {class: "held-mark", "aria-hidden": "true"}
 const STATE_WORDS = {working: "board.state.word.working", waiting: "board.state.word.waiting", error: "board.state.word.error", paused: "board.state.word.paused", quiet: "board.state.word.quiet", unheld: "board.state.word.unheld", closed: "board.state.word.closed", new: "board.state.word.new", broken: "board.state.word.broken"};
 // The one word of a state (R5). The reason is the hover or a small second word, never another word for the state.
 const stateWord = (state) => (STATE_WORDS[state] ? t(STATE_WORDS[state]) : t("board.state.word.quiet"));
-const PROMOTED_WORDS = {pushed: "super.why.accept.pushed", committed: "super.why.accept.committed", failed: "super.why.accept.failed"};  // literal keys: the message tests find every key a page names
-const PROMOTED_LONG = {pushed: "task.waiting.accept.pushed", committed: "task.waiting.accept.committed", failed: "task.waiting.accept.failed"};
+const PROMOTED_WORDS = {pushed: "super.why.accept.pushed", committed: "super.why.accept.committed", held: "super.why.accept.held", failed: "super.why.accept.failed"};  // literal keys: the message tests find every key a page names
+const PROMOTED_LONG = {pushed: "task.waiting.accept.pushed", committed: "task.waiting.accept.committed", held: "task.waiting.accept.held", failed: "task.waiting.accept.failed"};
 // What a row says of its state: `{state, why, word, working, starting, stuck, since, idle_s}`. A page that is not kept fresh cannot say "working" (stateOf).
 function stateInfo(row, live) {
   const state = stateOf(row, live), why = String((row && row.state_why) || "");

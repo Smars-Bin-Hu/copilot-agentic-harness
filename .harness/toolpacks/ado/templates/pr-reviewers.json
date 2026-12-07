@@ -1,8 +1,7 @@
 {
   "schema_version": 1,
   "default": {
-    "reviewers": [],
-    "workItemRequired": true
+    "reviewers": []
   },
   "repos": {}
 }

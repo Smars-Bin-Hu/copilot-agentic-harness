@@ -134,6 +134,19 @@ class Abilities(ToolpackCase):
         self.assertEqual(states(), [("missing", "")])
         self.assertEqual(toolpacks.company_files(self.root)[0]["path"], "company/tools/tracker/approvers.json")
 
+    def test_a_knowledge_base_path_with_spaces_is_one_word_for_the_check(self) -> None:
+        spaced = self.root / "my kb" / "company"
+        (spaced / "tools").mkdir(parents=True)
+        (self.root / "my kb" / "README.md").write_text("# kb\n", encoding="utf-8")
+        with mock.patch("core.targets.company_folder", return_value=spaced):
+            toolpacks.set_use(self.root, "tracker", True)
+            (spaced / "tools" / "tracker" / "approvers.json").write_text('{"approvers": ["lee"]}\n', encoding="utf-8")
+            self.assertEqual([(one["state"], one["problem"]) for one in toolpacks.company_files(self.root)], [("ok", "")])
+
+    def test_a_path_that_is_the_folder_itself_is_refused(self) -> None:
+        self.rewrite(company_files=[{"path": ".", "template": "templates/approvers.json", "label": "A"}])
+        self.assertEqual(toolpacks.problems(self.root, self.factory), [messages.text("toolpack.files.path", where="company_files[0]")])
+
     def test_the_check_runs_again_only_when_the_file_changed(self) -> None:
         toolpacks.set_use(self.root, "tracker", True)
         (self.kb / "tools" / "tracker" / "approvers.json").write_text('{"approvers": ["lee"]}\n', encoding="utf-8")
@@ -179,7 +192,7 @@ class PromoteChoices(PushCase):
 
     def test_the_window_offers_push_and_says_why_a_pull_request_cannot_be_opened(self) -> None:
         out = self.approve_with(self.prepared())
-        self.assertEqual(out.options, {"push": True, "pr": False, "pr_why": messages.text("promote.option.nopr", repos="repo_b")})
+        self.assertEqual(out.options, {"push": True, "pr": False, "pr_why": messages.text("promote.option.nopr", repos="repo_b"), "push_steps": [2]})
 
     def test_with_a_provider_the_pull_request_is_offered(self) -> None:
         with mock.patch("core.toolpacks.provider", return_value=self.FOUND) as asked:
@@ -193,7 +206,7 @@ class PromoteChoices(PushCase):
         self.dry_run(task)
         with mock.patch("core.toolpacks.provider", return_value=self.FOUND):
             out = self.approve_with(task)
-        self.assertEqual(out.options, {"push": True, "pr": False, "pr_why": messages.text("promote.option.secret", repos="repo_b")})
+        self.assertEqual(out.options, {"push": True, "pr": False, "pr_why": messages.text("promote.option.secret", repos="repo_b"), "push_steps": []})
         self.promote_now(task)
         record = self.data(task)["promote"]
         self.assertEqual((record["pushed"], record.get("held"), record["secret"]), (False, None, ["repo_b/src/a.sql:2"]))  # the secret holds it, not the person's choice
@@ -212,6 +225,26 @@ class PromoteChoices(PushCase):
         result = {"repos": [{"name": "repo_b", "base_ref": "main", "commit": record["commit"]}], "branch": BRANCH}
         self.assertIn(messages.text("promote.done.held", name="repo_b", branch=BRANCH, commit=record["commit"][:12], remote="origin"), task_ops.promoted_text(result, record))
         self.assertIn(messages.text("promote.summary.held", name="repo_b", branch=BRANCH, commit=record["commit"][:12]), self.data(task)["deliver"]["summary"])
+
+    def test_the_pages_say_not_pushed_as_you_chose(self) -> None:
+        from modules.task import accept, tasklife
+
+        task = self.prepared()
+        self.approve_with(task, push=False)
+        self.promote_now(task)
+        data = self.data(task)
+        self.assertEqual(accept.pushed_view(data)["state"], "held")
+        self.assertEqual(tasklife.promoted_wait(data, "accept"), "held")
+        self.assertEqual(tasklife.waiting_text(data, "accept"), messages.text("task.waiting.accept.held"))
+        self.assertTrue(tasklife.promoted_tip(data).startswith(messages.text("desk.accept.pushed.tip.held", remote="origin", branch=BRANCH, commit=data["promote"]["commit"][:12], at="")[:20]))
+
+    def test_a_pull_request_is_handed_over_only_for_a_repository_whose_push_went_through(self) -> None:
+        record = {"pr": [{"repo": "a", "pack": "tracker", "skill": "s", "base_ref": "main", "remote": "origin"}, {"repo": "b", "pack": "tracker", "skill": "s", "base_ref": "main", "remote": "origin"}],
+                  "pushed": False, "repos": {"a": {"pushed": True}, "b": {"pushed": False, "push_error": "rejected"}}, "patch": "x.patch"}
+        result = {"repos": [], "branch": BRANCH}
+        text = task_ops.promoted_text(result, record)
+        self.assertIn(messages.text("promote.done.pr", repo="a", skill="s", pack="tracker", branch=BRANCH, base_ref="main", remote="origin", links=messages.text("promote.done.pr.nolinks")), text)
+        self.assertIn(messages.text("promote.done.pr.notpushed", repo="b"), text)
 
     def test_a_pull_request_needs_push_and_a_provider(self) -> None:
         task = self.prepared()

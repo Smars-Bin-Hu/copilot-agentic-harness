@@ -100,6 +100,8 @@ class CommandTests(SessionCase):
         self.assertIn(messages.text("propose.text.long", limit=taskpropose.chatnew.MAX_TEXT), self.refused(*given(text="x" * (taskpropose.chatnew.MAX_TEXT + 1))))
         self.assertIn(messages.text("propose.why.long", limit=taskpropose.MAX_WHY), self.refused(*given(why="w" * (taskpropose.MAX_WHY + 1))))
         self.assertIn(messages.text("propose.text.bad"), self.refused(*given(text="a\x01b")))
+        for mark in ("[review]=2", "[ Review ] ＝ 1", "[ZH]", "[en]"):  # 1.9.12: Start would send it as the person's own switch
+            self.assertIn(messages.text("propose.text.mark", command=taskpropose.cli_command()), self.refused(*given(text=f"Fix the second bug. {mark}")))
         self.assertTrue(self.refused("task", "propose", "bad/name", "--kind", "dev", "--text", "x", "--session-id", SESSION))
         self.assertNotIn("proposals", self.data())
 

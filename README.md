@@ -4,14 +4,14 @@
 
 This branch holds the monitor and the checks that are open now. It has no harness code.
 
-The open checks cover 1.9.2 to 1.9.10 on one install of **1.9.10**, by aspect (installing and doctor are not part of this round):
+The open checks cover 1.9.2 to 1.9.11 on one install of **1.9.11** (1.9.10 does for all but step 7 of check 4), by aspect (installing and doctor are not part of this round):
 
 | File | Aspect | Cost |
 | --- | --- | --- |
 | `checks/1-board-looks.md` | The board's look and speed | None |
 | `checks/2-chats.md` | Chats and extension processes | Small (Haiku) |
 | `checks/3-gate.md` | Gate and approvals; pushes a test branch and opens a draft PR | Small (Haiku) |
-| `checks/4-subagents.md` | Workers, readers, the requirement check, proposed tasks | Medium (Sonnet workers) |
+| `checks/4-subagents.md` | Workers, readers, the requirement check, proposed tasks, Super's pictures in a new task | Medium (Sonnet workers) |
 | `checks/5-overnight.md` | Overnight autorun, run with the next real long task | Real task |
 
 How to use a check:

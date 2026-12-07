@@ -347,7 +347,7 @@ class ServeTests(SendCase):
         self.assertNotIn("hostSetting", desk)
         self.assertNotIn("desk.set.permission", desk)
         self.assertNotIn("desk.set.permission", messages.table("en"))
-        self.assertIn('STAGES = {reopen: ["asking", "sent", "judge", "opening"], newchat: ["asking", "sent", "judge"], after: ["asking", "sent", "judge"]}', desk)  # A: one step more in the stage line
+        self.assertIn('STAGES = {reopen: ["asking", "sent", "judge", "opening"], newchat: ["asking", "sent", "judge", "opening"], after: ["asking", "sent", "judge"]}', desk)  # A: one step more in the stage line
         self.assertIn('"desk.guard.nostart.title" : "desk.guard.notsent.title"', desk)  # B1, B2: the yellow card of the late start has its own title
         self.assertIn('t("desk.guard.stopped.title")', desk)  # C: the red bar
         self.assertIn('guardCode() === "unjudged") return null', desk)  # D: Copilot's own question about a call nobody judged is not drawn

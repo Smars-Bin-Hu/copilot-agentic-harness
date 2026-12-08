@@ -351,6 +351,13 @@ def turn_on(
     }
 
 
+def warnings_of(run: Dict[str, Any]) -> List[str]:
+    """The lines of the run card (`warnings`). 1.9.16 (work PC, 2026-12-08): a run the person switched off while its Start order waited for a busy chat went on saying "Waiting for the chat to be free ... the
+    run starts when it is" under "Autorun stopped". A `waiting-...` line is true only while the run is on: any other run does not show it (a record written before this keeps it; it is not read)."""
+    found = [str(item) for item in run.get("warnings") or []]
+    return found if run.get("state") == "on" else [item for item in found if not item.startswith("waiting-")]
+
+
 def stop_in(data: Dict[str, Any], why: str, detail: str = "") -> None:
     """The run ends with `why` (one of `STOPS`; the old words are refused for a new stop). A `detail` that `fact_reason` kept for this stop (the guardrail files) is used when none is given."""
     if why not in STOPS:
@@ -359,6 +366,7 @@ def stop_in(data: Dict[str, Any], why: str, detail: str = "") -> None:
     kept = str(run.pop("why_detail", "") or "")
     detail = detail or kept
     run.update(state="off", stopped={"why": why, "detail": detail, "at": utc_now()})
+    run["warnings"] = warnings_of(run)  # 1.9.16: a run that is off waits for nothing
     data["autorun"] = run
     task_ops.note(data, "autorun-off", say("note.detail", what=say(f"autorun.why.{why}"), detail=detail) if detail else say(f"autorun.why.{why}"))
 
@@ -598,7 +606,7 @@ def status(root: Path, raw_task: str = "") -> Dict[str, Any]:
         "task": task, "autorun": run_word(data), "picks": picks_shown(data, root), "picked": picked_of(root, task, data), "steps_done": len([step for step in steps if step["done"]]), "steps_total": len(steps),
         "parked": len([step for step in steps if step["parked"]]), "questions_open": len([item for item in questions_of(root, task, data) if item["open"]]),
         "pushed": run.get("steps", 0), "stopped": run.get("stopped"),
-        "spent_credits": spent, "budget": budget, "task_credits": subagents.credits_of(data), "pits": run.get("pits", 0), "relay": run.get("relay"), "warnings": run.get("warnings") or [],
+        "spent_credits": spent, "budget": budget, "task_credits": subagents.credits_of(data), "pits": run.get("pits", 0), "relay": run.get("relay"), "warnings": warnings_of(run),
         "cost_readable": spent is not None, "notes": notes, "parallel": workers_for(data), "running": len(open_workers(data)),
     }
     if not is_live(data):

@@ -158,6 +158,17 @@ class StartOrderTests(AutorunCase):
         self.assertEqual(self.look(order, state, "idle", 86401), "compact")  # free: it goes on, and the line is gone
         self.assertEqual((self.sent, self.warnings()), (["/compact"], []))
 
+    def test_a_run_switched_off_while_it_waited_for_the_chat_does_not_say_it_waits(self) -> None:
+        """1.9.16 (work PC, 2026-12-08): the card said "Autorun stopped" and, under it, "Waiting for the chat to be free ... The run starts when it is"."""
+        order = self.order(stage="compact")
+        state = {"turns": [{"id": "t1", "state": "complete", "message": {"text": "go"}, "usage": {"inputTokens": 100, "outputTokens": 0}}], "activeTurn": None}
+        self.assertEqual(self.look(order, state, "busy", 1), "wait")
+        autorun.turn_off(self.root, TASK, interactive=True)
+        self.assertEqual((self.data()["autorun"]["state"], self.warnings(), autorun.status(self.root, TASK)["warnings"]), ("off", [], []))
+        with autorun.task_ops.locked(self.root, TASK) as data:  # a record written before 1.9.16 keeps the line: the card does not show it
+            data["autorun"]["warnings"] = ["waiting-chat", "model-not-switched"]
+        self.assertEqual(autorun.status(self.root, TASK)["warnings"], ["model-not-switched"])
+
     def test_a_message_queued_behind_the_compaction_does_not_stop_the_run_whatever_the_clock_says(self) -> None:
         """D2: the host runs the queued message the moment `/compact` ends, so the chat is never seen idle in between; 300 s later the run used to end."""
         order = self.order(stage="compact")

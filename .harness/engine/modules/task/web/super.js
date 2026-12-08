@@ -96,6 +96,45 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     node.setAttribute("data-tip", "sa-clip");
     return node;
   }
+  // 1.9.18: what the super agent fills in on the New task form (`presets`, supernew.py): one small mark each, its words on hover; the Subagents values share one mark; a value the board cannot use is crossed out with its reason.
+  const PRESET_ICON = {source: "copy", domain: "reader", link: "ticket", title: "pencil", write: "plug"};
+  const TEAM = ["review", "workers", "credits", "autorun"];
+  function presetTip(head, lines) {
+    return () => h("div", {class: "sa-cliptip"}, h("div", {class: "sa-cliphd"}, head), ...lines.map((line) => h("div", {class: "sa-pretip"}, line)));
+  }
+  const PRESET_WORDS = {source: "super.act.preset.source", domain: "super.act.preset.domain", link: "super.act.preset.link", title: "super.act.preset.title", lang: "super.act.preset.lang", write: "super.act.preset.write",
+    review: "super.act.preset.review", workers: "super.act.preset.workers", credits: "super.act.preset.credits", autorun: "super.act.preset.autorun"};
+  const PRESET_SHORT = {review: "super.act.preset.short.review", workers: "super.act.preset.short.workers", autorun: "super.act.preset.short.autorun"};
+  function presetWords(one) {
+    const key = PRESET_WORDS[one.key];
+    if (!key) return String(one.key);
+    if (one.key === "lang") return t(key, {name: t("desk.send.lang." + one.value)});
+    return TEAM.includes(one.key) ? t(key, {n: one.value}) : t(key, {name: one.value});
+  }
+  function presetChip(label, icon, head, lines, bad) {
+    const node = h("span", {class: "sa-clip sa-preset" + (bad ? " bad" : ""), tabindex: "0", role: "img", "aria-label": head + ": " + lines.join(". ")}, icon ? uiIcon(icon, 13) : null, h("span", {class: "sa-prenm"}, label));
+    node._tip = presetTip(head, lines);
+    node.setAttribute("data-tip", "sa-preset");
+    return node;
+  }
+  function presetChips(presets) {
+    const list = Array.isArray(presets) ? presets.filter((one) => one && typeof one.key === "string") : [];
+    if (!list.length) return null;
+    const head = t("super.act.preset.head"), chips = [];
+    const why = (one) => t("super.act.preset.bad", {why: one.why === "shape" ? t("super.act.preset.shape") : String(one.why || "")});
+    for (const one of list) {
+      if (one.ok && TEAM.includes(one.key)) continue;
+      const label = one.value === null || one.value === undefined ? one.key : one.key === "lang" ? t("desk.send.lang." + one.value) : String(one.value);
+      chips.push(one.ok ? presetChip(label, PRESET_ICON[one.key], head, [presetWords(one)], false)
+        : presetChip(label, PRESET_ICON[one.key] || (TEAM.includes(one.key) ? "agent" : null), head, [...(one.value === null || one.value === undefined ? [] : [presetWords(one)]), why(one)], true));
+    }
+    const team = list.filter((one) => one.ok && TEAM.includes(one.key));
+    if (team.length) {
+      const short = team.map((one) => (one.key === "credits" ? String(one.value) : t(PRESET_SHORT[one.key], {n: one.value}))).join(" · ");
+      chips.push(presetChip(short, "agent", t("super.act.preset.team"), team.map(presetWords), false));
+    }
+    return h("div", {class: "sa-presets"}, ...chips);
+  }
   const KIND_WORD = {wait: "super.center.kind.wait", error: "super.center.kind.error", stuck: "super.center.kind.stuck", delivery: "super.center.kind.delivery", answered: "super.center.kind.answered", propose: "super.center.kind.propose"};
   const noteKindOf = (item) => (item.why === "propose" ? "propose" : item.why === "error" ? "error" : item.why === "stuck" ? "stuck" : item.why === "accept" ? "delivery" : "wait");  // as supernotes.kind_of
   const atMs = (text) => { const ms = Date.parse(String(text || "")); return Number.isFinite(ms) ? ms : 0; };
@@ -751,8 +790,9 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (one.kind === "new") {
         const files = Array.isArray(one.files) ? one.files : [];
         const go = h("button", {type: "button", class: "act hot live"}, t("super.act.new.go"));
-        go.addEventListener("click", () => { state.pressed.set(at, stamp()); CHAT.create({name: one.name, kind: one.task_kind, text: one.text, files: files.filter((item) => item.ok).map((item) => ({name: item.name, path: item.path}))}); });
-        return h("div", {class: "sa-actrow"}, h("div", {class: "sa-acthead"}, h("span", {class: "sa-actwhat"}, actWhat(one)), h("span", {class: "sa-actkind"}, one.task_kind || "dev"), filesClip(files), go), h("div", {class: "sa-acttext"}, one.text));
+        const form = one.form && typeof one.form === "object" ? one.form : {};  // 1.9.18: the presets the board judged usable, as the form's preset takes them; the person presses Create in the form
+        go.addEventListener("click", () => { state.pressed.set(at, stamp()); CHAT.create({...form, ...(Object.keys(form).length ? {note: t("super.act.preset.note")} : {}), name: one.name, kind: one.task_kind, text: one.text, files: files.filter((item) => item.ok).map((item) => ({name: item.name, path: item.path}))}); });
+        return h("div", {class: "sa-actrow"}, h("div", {class: "sa-acthead"}, h("span", {class: "sa-actwhat"}, actWhat(one)), h("span", {class: "sa-actkind"}, one.task_kind || "dev"), filesClip(files), go), h("div", {class: "sa-acttext"}, one.text), presetChips(one.presets));
       }
       if (one.kind === "send" || one.kind === "reopen") {  // a reopen card is a send card for a closed task: the same editable message and menu, its checks from the proposal, and the button says Reopen; the same options menu as the input; the receipt says how it went (sent, queued, said, new chat)
         const shut = one.kind === "reopen";

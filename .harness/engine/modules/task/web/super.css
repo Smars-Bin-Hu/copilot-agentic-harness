@@ -325,6 +325,12 @@ a.sa-task:hover{text-decoration:underline}
 .sa-actkind{font-size:12px;opacity:.7}
 /* 1.9.11: the files a new task takes (the paperclip of a `new` card) and its hover card */
 .sa-clip{display:inline-flex;align-items:center;gap:3px;height:20px;padding:0 7px;border:1px solid var(--line2);border-radius:999px;font-size:12px;color:var(--soft);cursor:default;font-variant-numeric:tabular-nums}
+.sa-presets{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.sa-preset{max-width:100%;cursor:help}
+.sa-preset .sa-prenm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:24ch}
+.sa-preset.bad{color:var(--bad);border-color:var(--bad-line);background:var(--bad-bg)}
+.sa-preset.bad .sa-prenm{text-decoration:line-through}
+.sa-pretip{margin-top:2px}
 .sa-clip.warn{color:var(--hot);border-color:color-mix(in srgb,var(--hot) 40%,transparent);background:color-mix(in srgb,var(--hot) 8%,transparent)}
 .sa-cliptip{display:flex;flex-direction:column;gap:4px;max-width:300px}
 .sa-cliphd{font-weight:600}

@@ -2,7 +2,7 @@
 
   new chat    one chat a local day, as before. In the same day a new chat also starts when the last turn ended more than NEW_CHAT_IDLE seconds ago AND the chat has NEW_CHAT_TURNS turns or more (`new_chat_due`).
               The first turn of a new chat carries the stable block and the last RECENT exchanges (`recent_text`).
-  stable      the house rules (without the code's comment lines), the memory index, the names of the skills in the home, the names the person uses (`supernames`) and the open follow-ups (`superloops`, a few lines at the end). `stable_text` makes it, `fingerprint` hashes it
+  stable      the house rules (without the code's comment lines), the memory index, the names of the skills in the home, the names the person uses (`supernames`), the New task options a `new` proposal may preset (`new_options`, 1.9.18) and the open follow-ups (`superloops`, a few lines at the end). `stable_text` makes it, `fingerprint` hashes it
               WITHOUT the follow-ups: they change at every send and every reply, and a chat that goes on has them in its own talk; a new chat (a new day) gets the block whole.
               It goes in the first turn of a chat, and again only when its fingerprint is not the one kept in `super.json` (`stable`): the agent changed its home, the person edited a file, an undo, a restore, a name came or went.
               Every turn kind may carry it (a report needs the report rules; a stop summary the rules of answering); only an `ask` and a `redo` turn may change the home, and the heading says so (one heading for all kinds, so the fingerprint does not move with the kind).
@@ -157,6 +157,29 @@ def loops_text(root: Path) -> str:
     return LOOPS_MARK + " (loops you keep for the person):\n" + "\n".join(lines)
 
 
+OPTIONS_EACH = 30  # names of one kind in the New task options line
+
+
+def new_options(root: Path) -> str:
+    """1.9.18: what a `new` proposal may preset that the digest does not say: the knowledge base domains, the connections a new task may open for writes, the ticket types.
+    `\nNew task options: ...` (empty when there is none). A helper: what cannot be read is left out."""
+    from core import toolpacks
+
+    from . import intake, taskdesk
+
+    parts = []
+    for label, read in (("knowledge base domains", lambda: intake.kb_domains(root)),
+                        ("connections it may open for writes", lambda: [str(one.get("name")) for one in taskdesk.allow_view(root, {}).get("all") or [] if isinstance(one, dict) and one.get("name") and not one.get("why")]),
+                        ("ticket types", lambda: [str(one.get("type")) for one in toolpacks.link_types(root) if one.get("type")])):
+        try:
+            names = [one for one in read() if isinstance(one, str) and one][:OPTIONS_EACH]
+        except Exception:  # noqa: BLE001 - a helper
+            names = []
+        if names:
+            parts.append(f"{label}: " + ", ".join(names))
+    return "\nNew task options: " + "; ".join(parts) if parts else ""
+
+
 def stable_text(root: Path, open_tasks: Set[str], closed: Set[str], seen: Set[str]) -> str:
     """The stable block (see the head); empty when the home has nothing. The same text for every turn kind, so its fingerprint does not move with the kind."""
     root = Path(root)
@@ -177,7 +200,7 @@ def stable_text(root: Path, open_tasks: Set[str], closed: Set[str], seen: Set[st
             full = facts.get(found.group(1)) or one
             tagged = marked(full, open_tasks, closed, seen)
             index.append(one.rstrip() + tagged[len(full):])
-    tail = loops_text(root)  # cut last: the loops have their own room in STABLE_CHARS
+    tail = new_options(root) + loops_text(root)  # cut last: the options and the loops have their own room in STABLE_CHARS
     if not lines and not index and not skills and not names:
         return tail.lstrip("\n")
     body = "Your home (change it only with a <harness-home> block, in a turn of the person's words or a correction):"

@@ -41,7 +41,7 @@ from core import messages as core_messages
 from core.paths import runtime_dir, utc_now
 from core.state import atomic_write
 
-from . import autorun_spend, chatctx, chatsend, superaccounts, supercontext, superhome, superact, superbrief, supercand, superexec, superfiles, superjournal, superlearn, supermemory, supernames, superprompt, superroute, superskills, superstops, superundo, superview, taskreview, vslink
+from . import autorun_spend, chatctx, chatsend, superaccounts, supercontext, superhome, superact, superbrief, supercand, superexec, superfiles, superjournal, superlearn, supermemory, supernames, supernew, superprompt, superroute, superskills, superstops, superundo, superview, taskreview, vslink
 
 MARKER = "/harness-super"  # the same as `modules/gate/superagent.MARKER`: the gate knows the chat by its first message
 AGENT_FILE = ".github/agents/super.agent.md"
@@ -680,6 +680,9 @@ class Brain:
                     if one.get("kind") == "new" and one.get("ok"):
                         refs = one.get("files") or (files or {}).get(turn) or []
                         one["files"] = superfiles.view(self.root, refs) if refs else []
+                        if one.get("presets"):  # 1.9.18: each preset judged now by the New task form's own checks; `form` is what the card's Create fills in
+                            one["presets"] = supernew.judge(self.root, one["presets"], str(one.get("task_kind") or ""))
+                            one["form"] = supernew.form(one["presets"])
                     if one.get("kind") == "routine" and one.get("ok") and turn:
                         one["card"] = superexec.cid_of(turn, place)  # the id the card is pressed with (`routine-go`): the same the runner kept when it saw the card
                     if one.get("kind") == "send" and one.get("ok") and isinstance(one.get("fields"), dict):

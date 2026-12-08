@@ -136,7 +136,7 @@ The messages below are the English ones; with `language` set to `zh` they come i
 | Issue | Solution |
 | --- | --- |
 | `There is no session <id>` | The session id was copied wrongly. Use the one in the rules at the top of this prompt, as written |
-| `Task ... exists already` | A task of that name exists. Use `task open`, or pick another name |
+| `Task ... exists already` | A task of that name exists, open or closed. Use `task open`, or pick another name. The name is free again once that task is archived |
 | `There is no task <name>` | Run `harness task list --all` first to see the names |
 | `This session is in admin mode` | An admin session does no tasks. Ask the user to open another conversation |
 | `A tier only goes up, never down` | No need to go down. The extra files do no harm |

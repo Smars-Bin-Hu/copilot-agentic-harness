@@ -16,7 +16,7 @@ import support  # noqa: F401  (puts the engine on sys.path)
 from core import setup, tasks
 from modules.task import autorun, subagents, task as task_ops, tasklife, thinkfacts
 from modules.task.common import CommandError, StateRefused
-from support import payload, pre_tool
+from support import payload, post_tool, pre_tool
 from taskcase import NAME, SESSION, TASK, TaskCase
 
 TODO = "# TODO\n\n- [ ] 改 a.sql\n- [ ] 写测试说明\n"
@@ -1649,6 +1649,177 @@ class AnswerTests(QuestionsStateTests):
         self.assertEqual((found["autorun"], found["reopened"]), ("on", [2]))
         self.assertIn("| answer: Business days\n", self.lines())
         self.assertIn("| answer: the 2026 file\n", self.lines())
+
+
+class HandTickTests(AutorunCase):
+    """1.9.15 (work PC, 2026-12-07): the person said "update the questions with my answers"; the agent edited QUESTIONS.md by hand, 56 edits, and the page went on asking all 55, since only the record
+    of task.json counts (`AnsweredRecordTests`). In a turn the person started, the ticks of that turn count. A tick of any other turn stays open until the person says so (`answer --ticked`)."""
+
+    TODO = QuestionsStateTests.TODO
+    QUESTIONS = QuestionsStateTests.QUESTIONS
+    wait = QuestionsStateTests.wait
+
+    def lines(self) -> str:
+        return (self.task / "QUESTIONS.md").read_text(encoding="utf-8")
+
+    def tick(self, *names: str, answer: str = "as the person said", hook: bool = True) -> None:
+        """The agent's edit of the file: the lines of `names` get `[x]` and an answer; then the PostToolUse of that edit (left out: a shell command wrote it)."""
+        text = self.lines()
+        for name in names:
+            line = next(item for item in text.splitlines() if item.startswith(f"- [ ] {name} "))
+            text = text.replace(line, line.replace("- [ ]", "- [x]", 1) + (f" | answer: {answer}" if answer else ""))
+        (self.task / "QUESTIONS.md").write_text(text, encoding="utf-8")
+        if hook:
+            data = post_tool(SESSION, "Write", {"path": f"{TASK}/QUESTIONS.md", "file_text": "x"})
+            data["cwd"] = str(self.root)
+            self.hook(data)
+
+    def card(self) -> Dict[str, Any]:
+        from modules.task import autorun_board
+
+        return autorun_board.card(self.root, NAME)
+
+    def open_ids(self) -> list:
+        return [item["id"] for item in autorun.questions_of(self.root, TASK) if item["open"]]
+
+    def test_a_tick_in_the_persons_turn_counts_and_the_card_follows_the_file(self) -> None:
+        self.wait()
+        self.prompt("Q1 is business days. Update the questions with what I said.")
+        self.tick("Q1")
+        self.assertEqual(self.data()["answered_questions"], ["Q1"])
+        card = self.card()
+        self.assertEqual((card["questions_open"], [(item["id"], item["answered"]) for item in card["questions"]]), (1, [("Q1", True), ("Q2", False)]))
+        self.assertEqual(card["questions"][0]["answer"], "as the person said")
+        self.assertEqual(self.run_state()["state"], "questions", "one is still open: the run waits")
+        self.tick("Q2")
+        self.assertEqual((self.open_ids(), self.run_state()["state"]), ([], "on"), "the last one: as `answer`, the run goes on")
+        self.assertIn("- [ ] clean", (self.task / "TODO.md").read_text(encoding="utf-8"), "and the parked step is open again")
+
+    def test_a_tick_written_by_a_shell_command_is_seen_when_the_turn_ends(self) -> None:
+        self.wait()
+        self.prompt("both are answered as I said before")
+        self.tick("Q1", "Q2", hook=False)
+        self.assertEqual(self.open_ids(), ["Q1", "Q2"])
+        output = self.stop()
+        self.assertEqual(self.open_ids(), [])
+        self.assertEqual((self.run_state()["state"], output.get("decision")), ("on", "block"), "the run is on again and the agent is pushed on in the same turn")
+
+    def test_after_the_run_pushed_the_agent_on_the_turn_is_no_longer_the_persons(self) -> None:
+        self.wait()
+        self.prompt("Q1: business days")
+        self.tick("Q1")
+        self.tick("Q2", hook=False)  # written while the person's turn was still theirs: taken at the Stop below, and the run goes on
+        self.assertEqual(self.stop().get("decision"), "block")
+        with open(self.task / "QUESTIONS.md", "a", encoding="utf-8") as handle:
+            handle.write("- [ ] Q3 (step 2) Which region? | took: none\n")
+        self.tick("Q3", answer="the agent's own guess")
+        self.stop()
+        self.assertEqual((self.open_ids(), self.data()["answered_questions"]), (["Q3"], ["Q1", "Q2"]))
+        with self.assertRaises(CommandError):
+            autorun.answer(self.root, NAME, [{"id": "Q3", "text": "the agent's own guess"}], interactive=False)
+
+    def test_a_run_the_person_stopped_keeps_the_answers_and_stays_off(self) -> None:
+        """The case of the photo: Autorun stopped (a person switched it off), 55 questions, the agent ticks them in the person's turn."""
+        self.wait()
+        autorun.turn_off(self.root, NAME, interactive=True)
+        self.prompt("我之前已经回答了很多了，按我的回答更新 QUESTIONS.md")
+        self.tick("Q1", "Q2")
+        card = self.card()
+        self.assertEqual((card["questions_open"], [item["answered"] for item in card["questions"]], card["autorun"]), (0, [True, True], "off"))
+
+    def test_a_tick_in_a_turn_the_board_started_answers_nothing(self) -> None:
+        self.wait()
+        self.prompt(autorun.say("autorun.relay.text", task=TASK))
+        self.tick("Q1", "Q2")
+        self.stop()
+        self.assertEqual((self.open_ids(), self.data()["answered_questions"], self.run_state()["state"]), (["Q1", "Q2"], [], "questions"))
+
+    def test_a_tick_of_an_earlier_turn_stays_open_in_the_persons_turn_and_the_agent_is_told_the_way(self) -> None:
+        self.wait()
+        self.prompt(autorun.say("autorun.relay.text", task=TASK))
+        self.tick("Q1")  # the agent, on its own, while the run pushed it
+        self.stop()
+        told = self.context(self.prompt("how is it going?"))
+        self.assertIn("task autorun answer --ticked", told)
+        self.assertIn("Q1", told)
+        self.tick("Q2")  # in the person's turn: this one counts, the old one does not
+        self.stop()
+        self.assertEqual((self.open_ids(), self.data()["answered_questions"]), (["Q1"], ["Q2"]))
+        self.assertNotIn("--ticked", self.context(self.prompt(autorun.say("autorun.relay.text", task=TASK))), "a turn of the board is not told: the command is refused there")
+
+    def test_while_the_run_is_on_no_tick_counts_even_in_the_persons_turn(self) -> None:
+        self.wait()
+        self.answer([{"id": "Q1", "text": "Business days"}, {"id": "Q2", "text": "the 2026 file"}])
+        self.assertEqual(self.run_state()["state"], "on")
+        self.prompt("go on, and keep the notes short")
+        with open(self.task / "QUESTIONS.md", "a", encoding="utf-8") as handle:
+            handle.write("- [ ] Q3 (step 2) Which region? | took: none\n")
+        self.tick("Q3", answer="the agent's own guess")
+        self.assertEqual((self.open_ids(), self.data()["answered_questions"]), (["Q3"], ["Q1", "Q2"]))
+
+    def test_answer_ticked_takes_every_hand_ticked_line_on_the_persons_word_only(self) -> None:
+        self.wait()
+        self.prompt(autorun.say("autorun.relay.text", task=TASK))
+        self.tick("Q1", "Q2")
+        self.stop()
+        with self.assertRaises(CommandError):
+            autorun.answer_ticked(self.root, NAME, interactive=False)  # the board's turn: not the person's word
+        self.assertEqual(self.open_ids(), ["Q1", "Q2"])
+        self.prompt("the ticked ones are answered, count them")
+        found = autorun.answer_ticked(self.root, NAME, interactive=False)
+        self.assertEqual((found["answered"], found["open"], found["reopened"], found["autorun"]), (["Q1", "Q2"], [], [2], "on"))
+        with self.assertRaises(CommandError):
+            autorun.answer_ticked(self.root, NAME, interactive=True)  # nothing is ticked and open now
+
+    def test_the_command_line_takes_ticked_alone_or_a_question_with_its_answer(self) -> None:
+        from modules.task import commands
+
+        self.wait()
+        self.tick("Q1", hook=False)
+        parser = argparse.ArgumentParser()
+        commands.register_task(parser.add_subparsers(dest="top"))
+        with mock.patch.object(commands, "repo_root", return_value=self.root), mock.patch("core.approval.terminal_person", return_value=True):
+            for bad in (["Q1"], ["--ticked", "Q2", "x"], []):
+                with self.assertRaises(CommandError):
+                    args = parser.parse_args(["task", "autorun", "answer", *bad, "--task", NAME])
+                    args.handler(args)
+            args = parser.parse_args(["task", "autorun", "answer", "--ticked", "--task", NAME])
+            self.assertEqual(args.handler(args)["answered"], ["Q1"])
+            args = parser.parse_args(["task", "autorun", "answer", "Q2", "the 2026 file", "--task", NAME])
+            self.assertEqual(args.handler(args)["answered"], ["Q2"])
+
+    def test_the_turn_that_picks_the_task_up_takes_its_own_ticks_only(self) -> None:
+        """A new chat: the first prompt comes before `task open`, so the list of the earlier ticks is made when the session takes the task."""
+        self.wait()
+        self.prompt(autorun.say("autorun.relay.text", task=TASK))
+        self.tick("Q1")
+        self.stop()
+        other = "sess-new-chat"
+        self.prompt("Go on with the task job1. Q2 is the 2026 file, write that down.", session=other)
+        self.open(session=other)
+        text = self.lines()
+        line = next(item for item in text.splitlines() if item.startswith("- [ ] Q2 "))
+        (self.task / "QUESTIONS.md").write_text(text.replace(line, line.replace("- [ ]", "- [x]", 1) + " | answer: the 2026 file"), encoding="utf-8")
+        data = post_tool(other, "Write", {"path": f"{TASK}/QUESTIONS.md", "file_text": "x"})
+        data["cwd"] = str(self.root)
+        self.hook(data)
+        self.assertEqual((self.open_ids(), self.data()["answered_questions"]), (["Q1"], ["Q2"]))
+
+    def test_an_old_task_keeps_the_answers_it_had_when_the_record_is_first_written(self) -> None:
+        self.wait()
+        self.answer([{"id": "Q1", "text": "Business days"}])
+        autorun.turn_off(self.root, NAME, interactive=True)
+        path = self.task / ".task" / "task.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data.pop("answered_questions")  # a task from before the record
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(self.open_ids(), ["Q2"], "no record and no live run: a ticked line with an answer counts (the old rule)")
+        self.prompt("Q2 is settled, tick it")
+        self.tick("Q2", answer="")  # no `| answer:`: open by the old rule, so the tick of this turn is what counts
+        self.assertEqual((self.open_ids(), self.data()["answered_questions"]), ([], ["Q1", "Q2"]), "the record is written with what counted before it")
+
+    def answer(self, answers: Any, interactive: Optional[bool] = True) -> Dict[str, Any]:
+        return autorun.answer(self.root, NAME, answers, interactive=interactive)
 
 
 class LedgerTests(AutorunCase):

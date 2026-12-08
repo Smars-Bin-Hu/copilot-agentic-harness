@@ -249,6 +249,14 @@ def attach(root: Path, raw_task: str, session_id: str, surface: str = "vscode", 
             atomic_write(path, data)
         state["active_task"] = task
         state.pop("after_review", None)  # a task picked up ends the checks after the close this session was doing (1.8.18)
+        head = (state["modules"].get("task") or {}).get("prompt")
+        if isinstance(head, dict):  # 1.9.15: the turn that picks the task up: the lines of its QUESTIONS.md ticked before now are not this turn's (`autorun.adopt_ticks`); the prompt came before the task was this session's
+            try:
+                from core import autorunfiles
+
+                head["ticked"] = autorunfiles.loose_ticks(root, task)
+            except Exception:  # noqa: BLE001 - not known: no tick of this turn is taken
+                head.pop("ticked", None)
     notify.changed(root, name_of(task))  # 1.9.x: `task open` wrote task.json and told nobody; the board watches that file slowly now (the notice names the folder; never raises)
     if left:
         let_go_chat(root, left, name_of(task))

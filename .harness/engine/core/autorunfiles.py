@@ -156,7 +156,7 @@ def counts_answered(ticked: bool, has_answer: bool, name: str, data: Any) -> boo
 
 
 def questions_of(root: Path, task: str, data: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
-    """QUESTIONS.md: {id, n, step, checkpoint, text, options, why, leaning, took, answer, answered, open, held} (AUTORUN-API section 5). `data` is the task.json the caller holds (inside the task lock it
+    """QUESTIONS.md: {id, n, step, checkpoint, text, options, why, leaning, took, answer, answered, open, held, ticked} (AUTORUN-API section 5; `ticked`: the mark of the line in the file, whoever wrote it). `data` is the task.json the caller holds (inside the task lock it
     may be newer than the file); left out, task.json is read. A question is answered only when `counts_answered` says so (the record of task.json), not by its `[x]`. A line is
     `- [ ] Q3 (step 5) <text> | options: Business days / All days | why: <text> | took: none | answer: ...`: `options` and `why` are optional and stand in any order before `took` and `answer`; an old line has neither.
     `(check N)` instead of `(step N)` marks the question of a checkpoint: `checkpoint` is N (else None) and `step` is N for both. `options` is [{label}], `leaning` the steps whose `needs` hold this step
@@ -193,7 +193,7 @@ def questions_of(root: Path, task: str, data: Optional[Dict[str, Any]] = None) -
         found.append({
             "id": f"Q{match.group(2)}", "n": int(match.group(2)), "step": int(match.group(4)), "checkpoint": int(match.group(4)) if match.group(3) == "check" else None, "text": asked,
             "options": [{"label": label} for label in options], "why": why, "leaning": [], "took": took.strip(), "answer": answer.strip(), "answered": done,
-            "open": not done, "held": asked.startswith("[held:"), "_more": bool(sep_answer),
+            "open": not done, "held": asked.startswith("[held:"), "ticked": match.group(1) != " ", "_more": bool(sep_answer),
         })
     for item in found:
         item.pop("_more", None)
@@ -203,6 +203,11 @@ def questions_of(root: Path, task: str, data: Optional[Dict[str, Any]] = None) -
         for item in found:
             item["leaning"] = [number for number, held in needs if item["step"] in held]
     return found
+
+
+def loose_ticks(root: Path, task: str, data: Optional[Dict[str, Any]] = None) -> List[str]:
+    """1.9.15: the ids of the lines of QUESTIONS.md that are ticked `[x]` in the file and still count as open (`counts_answered`): the agent ticked them by hand, the person's record does not hold them."""
+    return [item["id"] for item in questions_of(root, task, data) if item["ticked"] and item["open"]]
 
 
 def question_row(item: Dict[str, Any]) -> Dict[str, Any]:

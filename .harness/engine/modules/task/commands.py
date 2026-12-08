@@ -23,7 +23,7 @@ from typing import Any, Dict
 
 from core import messages, tasks
 from core.lazywork import LazyModule
-from core.paths import repo_root
+from core.paths import cli_command, repo_root
 
 
 accept, autorun, boardbg, boardserve, common, intake, kbsetup, perfreview, perfroll, taskarchive, refs, task, runrecord, subagents, task_report, taskboard, taskfork, taskpropose, tasklife, taskqueue, taskreview, tasksnap, testdefects, testrecord = (
@@ -178,6 +178,15 @@ def autorun_picks(args: argparse.Namespace) -> Dict[str, Any]:
     if args.compact is not None:
         options["compact_percent"] = args.compact
     return options
+
+
+def autorun_answer(args: argparse.Namespace) -> Dict[str, Any]:
+    """`task autorun answer <id> "<answer>"`, or `--ticked` (1.9.15) for every line ticked by hand; one of the two."""
+    if args.ticked and not (args.id or args.text):
+        return autorun.answer_ticked(repo_root(), args.task)
+    if args.ticked or not (args.id and args.text):
+        raise common.CommandError(messages.text("autorun.answer.usage", command=cli_command()))
+    return autorun.answer(repo_root(), args.task, [{"id": args.id, "text": args.text}])
 
 
 def register_task(subparsers: Any) -> None:
@@ -429,9 +438,10 @@ def register_task(subparsers: Any) -> None:
     off = add_auto("off", "turn autorun off: the person at a terminal, or the agent with --reason when it cannot go on", lambda a: autorun.turn_off(repo_root(), a.task, a.reason))
     off.add_argument("--reason", default="")
     add_auto("status", "on, questions (waits for answers) or off, the steps done, how often it was pushed on, why it stopped", lambda a: autorun.status(repo_root(), a.task))
-    reply = add_auto("answer", "write the person's answer to one question of QUESTIONS.md that the run waits for: the person at a terminal, or the agent with the answer the person gave in this turn (1.9.13); with the last answer the parked steps open again and the run goes on", lambda a: autorun.answer(repo_root(), a.task, [{"id": a.id, "text": a.text}]))
-    reply.add_argument("id", help="the question, as QUESTIONS.md names it, for example Q3")
-    reply.add_argument("text", help="the answer")
+    reply = add_auto("answer", "write the person's answer to one question of QUESTIONS.md that the run waits for: the person at a terminal, or the agent with the answer the person gave in this turn (1.9.13); with the last answer the parked steps open again and the run goes on", autorun_answer)
+    reply.add_argument("id", nargs="?", default="", help="the question, as QUESTIONS.md names it, for example Q3")
+    reply.add_argument("text", nargs="?", default="", help="the answer")
+    reply.add_argument("--ticked", action="store_true", help="instead of one question: every line ticked [x] by hand in QUESTIONS.md counts as answered, with the answer its line holds (1.9.15)")
     team = commands.add_parser("subagents", help="the Subagents switches of the task: independent checks, workers at once, one Credits limit for the whole task")
     team_commands = team.add_subparsers(dest="subagents_command", required=True)
 

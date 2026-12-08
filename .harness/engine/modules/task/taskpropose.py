@@ -9,7 +9,7 @@ task.json), as `{id, name, kind, text, why, from, at, state}`:
 
 The card is shown on the task page (Live, next to the other cards that wait for the person) and in the Super view (a wait of the kind `propose`: "New task?"). The agent never starts the task itself:
 the board makes the chat and sends the first message, which counts as the person's own words (`promptsource`: it is the first message of New task). No board running: the command prints what a person types.
-A refusal says why; nothing is stored then. A name that is a task already (open, closed or archived) is refused; so is a second open proposal with the same name.
+A refusal says why; nothing is stored then. A name that is a task already (open or closed) is refused; so is a second open proposal with the same name. The name of an archived task is free (1.9.15).
 """
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ def session_task(root: Path, session_id: str, surface: str) -> str:
 
 
 def taken_names(root: Path) -> List[str]:
-    return [item.lower() for item in chatnew.known_names(root) + chatnew.archived_names(root)]
+    return [item.lower() for item in chatnew.known_names(root)]  # 1.9.15: the name of an archived task is free again
 
 
 def checked(root: Path, raw_name: str, kind: str, text: str, why: str) -> Dict[str, str]:

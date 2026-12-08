@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
 from core import ahp, domainskills, messages, tasks, toolpacks
@@ -47,17 +46,6 @@ def text_field(data: Dict[str, Any], key: str) -> str:
 def known_names(root: Any) -> List[str]:
     """The names of every task folder (open or closed), as they are on disk."""
     return [task_ops.name_of(item) for item in tasks.folders(root)]
-
-
-def archived_names(root: Any) -> List[str]:
-    """1.9.2 (U3): the names of the tasks archived to the folder the person last chose (its `archive.json`); a name stays taken after the archive. A helper: an archive that cannot be read gives none."""
-    try:
-        from . import taskarchive
-
-        folder = taskarchive.remembered(root)
-        return [str(item.get("name")) for item in taskarchive.read_index(Path(folder)) if isinstance(item, dict) and item.get("name")] if folder else []
-    except Exception:  # noqa: BLE001 - the names of the folders still count
-        return []
 
 
 TITLE_MAX = 80  # characters of the display name (1.8.5, `boardserve.TITLE_MAX`)
@@ -129,7 +117,7 @@ def validate(root: Any, data: Dict[str, Any], models: List[Dict[str, Any]], wait
     """The plan of a create from the request of the page, or a CommandError that says what is wrong. `models`: what the host lists now (`ahp.models_of`); `waiting`: the names of chats made
     by this board whose task does not exist yet. The mode, the isolation and the other settings of the chat are not read from the request."""
     name = tasklife.clean_name(text_field(data, "name"))  # the rules of `task new`, with its messages
-    existing = {item.lower() for item in known_names(root)} | {item.lower() for item in waiting} | {item.lower() for item in archived_names(root)}  # closed and archived tasks keep their names; the case does not tell two apart (U3)
+    existing = {item.lower() for item in known_names(root)} | {item.lower() for item in waiting}  # open and closed tasks keep their names; the case does not tell two apart (U3). 1.9.15: the name of an archived task is free again
     if name.lower() in existing:
         raise refusal("exists", name=name, free=free_name(name, existing))
     kind = text_field(data, "kind")

@@ -55,6 +55,23 @@ class CommandTests(SessionCase):
         self.assertNotIn("command", found)  # no command for the person: the card is on the board when it runs
         self.assertEqual(found["next"], messages.text("propose.next.person", name="fix-dup-orders"))
 
+    def test_the_name_of_a_closed_task_is_taken_and_free_again_once_it_is_archived(self) -> None:
+        """1.9.15 (work PC, 2026-12-07): the person archived the old task to use its name again, and the proposal was still refused."""
+        import tempfile
+        from pathlib import Path
+
+        from modules.task import taskarchive
+
+        self.prompt("start", session="sess-other")
+        self.run_cli("task", "new", "fix-dup-orders", "--kind", "dev", "--session-id", "sess-other")
+        task_ops.close(self.root, "fix-dup-orders")
+        self.assertIn("fix-dup-orders-2", self.refused(*ARGS), "closed: the name is taken, and the refusal offers the next free one")
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        taskarchive.archive(self.root, ["fix-dup-orders"], to=str(Path(holder.name) / "archive"), apply=True, keep=True)
+        found = self.run_cli(*ARGS)
+        self.assertEqual(found["proposed"], "fix-dup-orders")
+
     def test_with_from_the_proposal_names_this_task(self) -> None:
         found = self.run_cli(*ARGS, "--from", NAME)
         self.assertEqual(found["from"], NAME)

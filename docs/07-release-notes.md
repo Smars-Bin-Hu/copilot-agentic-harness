@@ -9,6 +9,16 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.15 (2026-12-08)
+
+### Fixed
+
+- **Answers the agent writes into `QUESTIONS.md` for you now count** (1.9.15): you told the agent your answers in the chat, it ticked the questions in the file, and the board went on saying all of them waited for you. A tick the agent writes in a turn your own message started now counts as your answer, while the run waits for answers or is off, and the card follows. Any other tick (the agent on its own, another turn, a run that is on) still answers nothing; the agent is told so at your next message, and `harness task autorun answer --ticked` takes those lines once you say they are yours. Once a run has pushed the agent on to its next step, the rest of that turn is the run's: the agent cannot answer a question for you there, by a tick or by `task autorun answer`.
+
+### Changed
+
+- **An archived task gives its name back** (1.9.15): New task and `task propose` said "exists already" for the name of a task you had closed and archived. Now the name is free once the task is archived. When the second task of that name is archived too, its folder in the archive is `<name>-2`; the list there shows both.
+
 ## 1.9.14 (2026-12-07)
 
 ### Fixed

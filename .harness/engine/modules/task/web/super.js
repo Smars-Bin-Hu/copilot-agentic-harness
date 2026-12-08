@@ -631,11 +631,34 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (String(message.text || "").trim()) return h("div", {class: "sa-text"}, rich(message.text));
       return h("div", {class: "sa-text sa-none"}, t(message.end === "cancelled" ? "super.answer.stopped" : message.end === "error" ? "super.answer.error" : "super.hist.noanswer"));
     }
+    // 1.9.18: an answer is drawn the first time the talk carries it, and the talk carries the running turn as it grows. The text and the card are drawn again when they come later:
+    // a proposal block still being written gives no proposals (superact.split), so an answer first seen then had its prose and never its card.
+    const AGENT = new Map();  // message id -> {text, sig}
+    const agentSig = (message) => String(message.text || "") + "\u0000" + String(message.end || "");
+    function agentRefresh(message) {
+      const entry = AGENT.get(message.id);
+      if (!entry) return;
+      const sig = agentSig(message), stay = atBottom();
+      if (sig !== entry.sig) {
+        entry.sig = sig;
+        const text = answerText(message);
+        entry.text.replaceWith(text);
+        entry.text = text;
+      }
+      if (!ACT.has(message.id)) {
+        const card = actCard(message);
+        if (card) entry.text.after(card);
+      }
+      if (stay) toBottom();
+    }
     function addAgent(message) {
       // 1.9.2 (N4): the square robot mark on the left, no "Super agent 12:25" line; under the bubble one small line: the judgment mark and what the answer cost (hover: model, tokens, cache).
       const under = SUPERFEED.under(message);
+      const text = answerText(message);
+      const bub = h("div", {class: "sa-bub agent"}, text, actCard(message), under);
+      AGENT.set(message.id, {text, sig: agentSig(message)});
       const row = h("div", {class: "sa-row"}, SUPERFEED.botAvatar(),
-        h("div", {class: "sa-col"}, h("div", {class: "sa-bub agent"}, answerText(message), actCard(message), under), SUPERFEED.markOf(message)));
+        h("div", {class: "sa-col"}, bub, SUPERFEED.markOf(message)));
       if (Number.isFinite(Date.parse(message.at || ""))) row.dataset.ms = String(Date.parse(message.at));
       chatRows.push(row);
       add(row);
@@ -908,7 +931,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     }
     function mergeTalk(list) {
       for (const message of list || []) {
-        if (message && seenTalk.has(message.id)) { actRefresh(message); if (message.role !== "you") SUPERFEED.refresh(message); continue; }
+        if (message && seenTalk.has(message.id)) { if (message.role !== "you") agentRefresh(message); actRefresh(message); if (message.role !== "you") SUPERFEED.refresh(message); continue; }
         if (!message) continue;
         seenTalk.add(message.id);
         if (message.role === "you") {

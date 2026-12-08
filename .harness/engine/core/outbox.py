@@ -121,6 +121,11 @@ def entry_extra(action: Any, task: Optional[str], offers: Optional[List[Dict[str
         extra["zone"] = action.zone  # 1.7.38: why the call waits: on no list (ask), on the write list of a connection that is not opened (write), or a file of its tool pack is faulty (broken, G-1)
         if action.zone in ("ask", "broken") and getattr(action, "note", ""):
             extra["zone_note"] = action.note
+        if action.zone == "ask" and getattr(action, "words", ""):  # 1.9.18: words outside the statements made it a write (`-o` outside the task folder, `-q`): the card names them, and where the output file lands
+            extra["zone_words"] = action.words
+            extra["zone_outside"] = ", ".join(where for _written, where in getattr(action, "outputs", ()) or ())
+            if getattr(action, "only_words", False):
+                extra["zone_note"] = ""  # the statements all read: there is no statement on no list to name
     if offers:
         extra["offers"] = offers
     extra["holds"] = list(holds or [])  # always given: a card rewritten for a shorter line does not keep the parts of the longer one

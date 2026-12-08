@@ -23,7 +23,7 @@ from modules.task.common import CommandError
 from taskcase import NAME, SESSION, TASK, SessionCase
 from test_accept import AcceptCase
 from test_c13_f3 import BatchCase
-from test_gate_lists import LISTS, SERVER, ListedCase
+from test_gate_lists import LISTS, PROD, SERVER, ListedCase
 
 WEB = REPO / ".harness" / "engine" / "modules" / "task" / "web"
 DROP = '-Q "DROP TABLE dbo.t"'
@@ -1073,6 +1073,66 @@ class OutputFileAndDirectiveTests(ListedCase):
         self.assertEqual(connections.type_problems(kind), [])
         for key, bad in (("directives", "x"), ("directives", ["("]), ("outputs", {"options": "-o"}), ("outputs", {"other": []})):
             self.assertTrue(connections.type_problems(dict(kind, **{key: bad})), (key, bad))
+
+
+class WriteWordsNamedTests(ListedCase):
+    """1.9.18 (the person, work PC, 2026-12-08): a read on prod with `-o RUNS\\PROD\\run-9.txt` (a relative path, the terminal in the repo) was refused as "那里不允许「写」操作", with nothing
+    that said it was the output file. The gate judges the statements and the words outside them apart; the refusal and the card now name the words, and where the output file lands."""
+
+    HERE = ".workspace/sandbox/tasks/job1"
+
+    def test_a_read_on_prod_with_an_output_file_outside_names_it_and_where_it_lands(self) -> None:
+        for out in ("RUNS\\PROD\\run-9.txt", "RUNS/PROD/run-9.txt", "/tmp/out.txt"):
+            reason = self.refused(f'{PROD} -o {out} -Q "SELECT 1"')
+            self.assertIn(f"`-o {out}`", reason)
+            self.assertIn("在任务文件夹以外", reason)
+            self.assertIn("它的语句都只是读", reason)
+            self.assertNotIn("不要重试", reason, "the statements read: the agent may run it with the file inside the task folder")
+        reason = self.refused(f'{PROD} -o RUNS/PROD/run-9.txt -Q "SELECT 1"')
+        self.assertIn(str(self.root / "RUNS" / "PROD" / "run-9.txt"), reason, "a relative path lands in the folder the call runs in")
+        self.runs(f'{PROD} -o {self.HERE}/RUNS/PROD/run-9.txt -Q "SELECT 1"')  # the way the refusal gives: it passes
+        self.runs(f'cd {self.root / self.HERE}; {PROD} -o RUNS/PROD/run-9.txt -Q "SELECT 1"')
+
+    def test_a_write_word_other_than_an_output_is_named(self) -> None:
+        reason = self.refused(f'{PROD} -q "SELECT 1"')  # the test's type reads no text after -q: the gate sees no statement, and -q is a write word too
+        self.assertIn("`-q`", reason)
+        self.assertIn(messages.text("gate.external.why_stdin"), reason)
+        self.assertNotIn("在任务文件夹以外", reason)
+        reason = self.refused(f'echo "SELECT 1" | {PROD}')  # input it cannot see, no write word: the cause is said all the same
+        self.assertIn(messages.text("gate.external.why_stdin"), reason)
+
+    def test_a_write_statement_and_a_stray_output_say_both_and_keep_the_stop(self) -> None:
+        reason = self.refused(f'{PROD} -o /tmp/out.txt -Q "UPDATE t SET a = 1 WHERE b = 2"')
+        self.assertIn("`-o /tmp/out.txt`", reason)
+        self.assertIn(messages.text("gate.external.why_statements"), reason)
+        self.assertIn("不要重试", reason)
+
+    def test_other_refusals_keep_their_own_words(self) -> None:
+        reason = self.refused(f'{PROD} -Q "UPDATE t SET a = 1 WHERE b = 2"')
+        self.assertIn("那里不允许「写」操作", reason)
+        self.assertNotIn("语句以外的参数", reason)
+        self.assertIn("DROP", self.refused(f'{PROD} -o /tmp/out.txt -Q "DROP TABLE t"').upper())  # the refuse list first, with its own reason
+
+    def test_the_held_card_on_dev_names_the_words_not_a_statement_on_no_list(self) -> None:
+        from modules.task import taskdesk
+
+        said = self.held(f'{SERVER} -o RUNS/DEV/x.txt -Q "SELECT 1"')
+        self.assertIn("`-o RUNS/DEV/x.txt`", said)
+        self.assertNotIn("既不在", said)
+        card = taskdesk.outbox_view(self.root, TASK)[-1]
+        self.assertEqual(card["zone_words"], "-o RUNS/DEV/x.txt")
+        self.assertEqual(card["zone_note"], "")
+        self.assertEqual(card["zone_outside"], str(self.root / "RUNS" / "DEV" / "x.txt"))
+        said = self.held(f'{SERVER} -o /tmp/y.txt -Q "SELECT a INTO b FROM c"')  # a statement on no list and a stray output: both
+        self.assertIn("既不在", said)
+        self.assertIn("`-o /tmp/y.txt`", said)
+        card = taskdesk.outbox_view(self.root, TASK)[-1]
+        self.assertTrue(card["zone_note"])
+        self.assertEqual(card["zone_words"], "-o /tmp/y.txt")
+
+    def test_the_keys_are_in_both_languages(self) -> None:
+        both_languages(self, "gate.external.denied_words", "gate.external.denied_because", "gate.external.why_output", "gate.external.why_words", "gate.external.why_stdin", "gate.external.why_statements", "gate.external.zone_words",
+                       "desk.outbox.zone.words", "desk.outbox.zone.words.tip", "desk.outbox.zone.outside")
 
 
 class DeliveredStaysToAcceptTests(AcceptCase):

@@ -68,6 +68,7 @@ EXCLUDED: Dict[str, str] = {
     "test_toolpacks": "16 minutes (445 calls); the calls are mostly the tool packs' own programs",
     "test_gate_dynamic": "time limits per input (2 s, 10 s) that two judgements of each call would break; its calls are `hook.process`/`hook.answer` in this process, not routed",
     "test_keyguard_fuzz": "time limits per input (2 s, 10 s) that two judgements of each call would break; its calls are `hook.process`/`hook.answer` in this process, not routed",
+    "test_task_propose": "1.9.13: its hook calls only set up tasks and check that the gate refuses `task new` / `task fork` in an open task's chat (the reason text); 1 minute",
     "test_tasklife": "14 minutes (224 calls of the task hooks; run it with HOOKEQUIV_FILES when the task hooks change)",
     "test_taskreview": "13 minutes (269 calls of the task hooks and the review checks)",
     "test_taskboard": "10 minutes (211 calls; the board's text and waits)",

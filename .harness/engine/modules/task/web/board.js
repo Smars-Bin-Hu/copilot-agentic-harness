@@ -193,7 +193,7 @@
     const items = row.actions || [];
     const hot = items.find((item) => isHot(row, item) && !TALK.includes(item.action));
     let main = null, used = new Set();
-    const goOn = items.some((item) => ["send", "answer"].includes(item.action)) && chatNew(row);
+    const goOn = items.some((item) => ["send", "answer"].includes(item.action)) && chatNew(row) && !row.starting;  // 1.9.13: not while the board makes the chat: a second press would make a second chat
     if (hot) { main = DATA.serve ? needButton(row, hot) : actionButton(row, hot, "br-main"); used.add(hot); }  // 1.9.5: on a served board the button opens the task page at the card that needs the person (the card has the decision)
     else if (goOn) main = goOnButton(row.name, "br-main");
     else if (row.status === "closed" && !handedOff(row) && row.reopen && typeof SERVE !== "undefined" && typeof REOPEN !== "undefined" && DATA.serve && SERVE.runs("reopen")) main = REOPEN.rowButton(row);
@@ -212,7 +212,7 @@
         });
       }
       else if (row.waiting_why === "asking") { main = h("button", {type: "button", class: "act hot br-main is-off", "aria-disabled": "true", title: [waitTip(row), t("desk.wait.asking")].filter(Boolean).filter((line, at, all) => all.indexOf(line) === at).join("\n")}, t("board.action.answer")); }
-      else if (chatNew(row)) main = goOnButton(row.name, "br-main");  // 1.9.7: it waits (stopped, ...) with no chat to talk to and the list has no send or answer for it: the one thing that goes on is a new chat, as on the task page
+      else if (chatNew(row) && !row.starting) main = goOnButton(row.name, "br-main");  // 1.9.7: it waits (stopped, ...) with no chat to talk to and the list has no send or answer for it: the one thing that goes on is a new chat, as on the task page
       else if (chatGone(row) && row.chat.why) { main = goOnButton(row.name, "br-main is-off"); main.disabled = true; main.title = t("board.vs.why." + row.chat.why); }  // the chat is out of reach for another reason (the host is down): the same button, grey, with the reason
     }
     if (main && hot && !main.getAttribute("title") && !main.disabled) main.title = [waitText(row), waitTip(row)].filter(Boolean).join("\n");  // what the button answers, on hover and on a long press

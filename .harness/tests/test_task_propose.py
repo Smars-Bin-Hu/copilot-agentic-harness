@@ -7,12 +7,14 @@ from __future__ import annotations
 import json
 import re
 import unittest
+from typing import Any, Dict
 from unittest import mock
 
 import support  # noqa: F401 - the engine on sys.path
 from core import messages, tasks
 from modules.task import boardserve, promptsource, task as task_ops, taskdesk, taskhtml, taskpropose
-from taskcase import NAME, SESSION, SessionCase, TASK
+from support import pre_tool
+from taskcase import NAME, SESSION, SessionCase, TASK, TaskCase
 from test_chatnew import GOOD, CreateCase
 from test_chatsend import chat_state  # noqa: F401 - keeps the fake host's helpers loaded
 from test_vslink import until
@@ -52,6 +54,23 @@ class CommandTests(SessionCase):
         self.assertTrue(one["id"] and one["at"])
         self.assertNotIn("command", found)  # no command for the person: the card is on the board when it runs
         self.assertEqual(found["next"], messages.text("propose.next.person", name="fix-dup-orders"))
+
+    def test_the_name_of_a_closed_task_is_taken_and_free_again_once_it_is_archived(self) -> None:
+        """1.9.15 (work PC, 2026-12-07): the person archived the old task to use its name again, and the proposal was still refused."""
+        import tempfile
+        from pathlib import Path
+
+        from modules.task import taskarchive
+
+        self.prompt("start", session="sess-other")
+        self.run_cli("task", "new", "fix-dup-orders", "--kind", "dev", "--session-id", "sess-other")
+        task_ops.close(self.root, "fix-dup-orders")
+        self.assertIn("fix-dup-orders-2", self.refused(*ARGS), "closed: the name is taken, and the refusal offers the next free one")
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        taskarchive.archive(self.root, ["fix-dup-orders"], to=str(Path(holder.name) / "archive"), apply=True, keep=True)
+        found = self.run_cli(*ARGS)
+        self.assertEqual(found["proposed"], "fix-dup-orders")
 
     def test_with_from_the_proposal_names_this_task(self) -> None:
         found = self.run_cli(*ARGS, "--from", NAME)
@@ -269,6 +288,47 @@ class CardTests(unittest.TestCase):
             self.assertIn("Start" if key.endswith("start") else "Dismiss", zh[key])  # the English terms stay
         self.assertEqual(en["desk.propose.label"], "New task?")
         self.assertEqual(en["super.why.propose"], "New task?")
+
+
+class NewInsideTests(TaskCase):
+    """1.9.13: an agent asked in a task's chat to open a new task ran `harness task new` there: the chat moved to the new task, the first one stayed open without its chat, and its page went on showing
+    the chat's work in Live. The gate now refuses `task new` in a chat that works on an open task (the way is `task propose`); a session that moves on (`task open`) lets the first task's chat go."""
+
+    def terminal(self, command: str) -> Dict[str, Any]:
+        data = pre_tool(SESSION, "run_in_terminal", {"command": command})
+        data["cwd"] = str(self.root)
+        return self.hook(data)
+
+    def test_a_chat_of_an_open_task_cannot_make_a_second_task_and_is_told_to_propose_it(self) -> None:
+        self.new()
+        for line in ("harness task new other --kind qa --session-id x", "cd /tmp && harness task 'new' other --kind qa", "H=harness; $H task new other"):
+            found = self.terminal(line)
+            self.assertEqual(self.decision(found), "deny", line)
+            self.assertIn("task propose other", self.reason(found), line)  # refused for this reason, not because the gate could not judge
+        self.assertIn("task propose other", self.reason(self.terminal("harness task new other --kind qa --session-id x")))
+        self.assertNotEqual(self.decision(self.terminal("harness task propose other --kind qa --text go --session-id x")), "deny")
+        self.assertNotEqual(self.decision(self.terminal("harness task open job1 --session-id x")), "deny")
+        forked = self.terminal("harness task fork next --from job1 --kind dev --session-id x")  # a fork moves the chat as `task new` does
+        self.assertEqual(self.decision(forked), "deny")
+        self.assertIn("--from job1", self.reason(forked))
+
+    def test_a_chat_with_no_open_task_makes_one_as_before(self) -> None:
+        self.assertNotEqual(self.decision(self.terminal("harness task new job1 --kind dev --session-id " + SESSION)), "deny")  # the first turn of a chat the board made: no task yet
+        self.new()
+        self.run_cli("task", "close", "--task", NAME, "--reason", "done", "--todo-open", "test")
+        self.assertNotEqual(self.decision(self.terminal("harness task new next --kind qa --session-id " + SESSION)), "deny")
+
+    def test_a_session_that_moves_to_another_task_lets_the_first_tasks_chat_go_and_keeps_its_model(self) -> None:
+        self.new()
+        with task_ops.locked(self.root, TASK) as data:
+            data["chat"] = {"session": "ahp-session:/a", "chat": "ahp-chat:/a", "how": "board", "was": "", "model": {"id": "m-a"}}
+        self.prompt("start", session="sess-2")
+        self.new(name="second", kind="qa", session="sess-2")
+        self.open(name="second")  # the agent of job1's chat went on with `second`
+        self.assertEqual(self.data()["chat"], {"model": {"id": "m-a"}})
+        self.assertIn("chat-left", [event.get("what") for event in self.data()["events"]])
+        self.open(name="second")  # again: nothing more to let go
+        self.assertEqual(self.data()["chat"], {"model": {"id": "m-a"}})
 
 
 if __name__ == "__main__":

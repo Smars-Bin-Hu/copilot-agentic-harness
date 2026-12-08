@@ -74,6 +74,20 @@ class ValidationTests(TaskCase):
         with self.assertRaises(CommandError):
             chatnew.validate(self.root, GOOD, MODELS, waiting=["Fresh-Load"])  # a chat was made for it a moment ago, its task is not there yet
 
+    def test_the_name_of_an_archived_task_is_free_again(self) -> None:
+        """1.9.15: archived means gone from the board; its name can be used for a new task (the archive keeps both, the second as `<name>-2`)."""
+        import tempfile
+        from pathlib import Path
+
+        from modules.task import task as task_ops, taskarchive
+
+        task_ops.close(self.root, "job1")
+        self.bad("exists", name="job1")  # closed, still on the board: taken
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        taskarchive.archive(self.root, ["job1"], to=str(Path(holder.name) / "archive"), apply=True, keep=True)
+        self.assertEqual(self.plan(name="job1")["name"], "job1")
+
     def test_the_kind_is_one_the_harness_knows(self) -> None:
         for kind in tasks.KINDS:
             self.assertEqual(self.plan(kind=kind)["kind"], kind)

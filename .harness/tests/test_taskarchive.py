@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import tempfile
+import time
 from pathlib import Path
 from unittest import mock
 
@@ -106,14 +107,45 @@ class ArchiveTests(TaskCase):
         self.assertEqual([row["name"] for row in index], ["done1"])
         self.assertEqual((self.shelf / "ARCHIVE.md").read_text(encoding="utf-8").count("| done1 |"), 2)  # the log has both runs
 
-    def test_an_open_task_or_a_name_taken_stops_all_of_it(self) -> None:
+    def test_an_open_task_stops_all_of_it(self) -> None:
         with self.assertRaises(CommandError):
             taskarchive.archive(self.root, ["done1", "busy"], to=str(self.shelf), apply=True)
         self.assertTrue((self.root / tasks.TASKS_DIR / "done1").is_dir())
-        (self.shelf / "done2").mkdir(parents=True)
-        with self.assertRaises(CommandError):
-            taskarchive.archive(self.root, ["done1", "done2"], to=str(self.shelf), apply=True)
-        self.assertTrue((self.root / tasks.TASKS_DIR / "done1").is_dir())
+
+    def test_a_second_task_of_an_archived_name_gets_a_folder_of_its_own_and_both_stay_in_the_index(self) -> None:
+        """1.9.15: the name of an archived task is free again, so a later task of that name is archived too. It moves to `<name>-2`; the first one is not written over, and its entry stays."""
+        taskarchive.archive(self.root, ["done1"], to=str(self.shelf), apply=True, keep=True)
+        (self.shelf / "done1" / "FIRST.md").write_text("the first one", encoding="utf-8")
+        self.new(name="done1", kind="qa")  # the same name, a new task
+        task_ops.close(self.root, "done1")
+        plan = taskarchive.archive(self.root, ["done1"], to=str(self.shelf))
+        self.assertEqual(Path(plan["would_move"][0]["to"]).name, "done1-2", "the dry run says where it would go")
+        result = taskarchive.archive(self.root, ["done1"], to=str(self.shelf), apply=True)
+        self.assertEqual(result["archived"], ["done1"])
+        self.assertTrue((self.shelf / "done1" / "FIRST.md").is_file(), "the first one is as it was")
+        self.assertTrue((self.shelf / "done1-2" / ".task").is_dir())
+        self.assertFalse((self.root / tasks.TASKS_DIR / "done1").exists())
+        index = json.loads((self.shelf / "archive.json").read_text(encoding="utf-8"))["tasks"]
+        self.assertEqual([(row["name"], taskarchive.place_of(row)) for row in index], [("done1", "done1"), ("done1", "done1-2")])
+        self.assertIn("| done1 (done1-2) |", (self.shelf / "ARCHIVE.md").read_text(encoding="utf-8"))
+        self.new(name="done1", kind="qa")  # and a third
+        task_ops.close(self.root, "done1")
+        taskarchive.archive(self.root, ["done1"], to=str(self.shelf), apply=True)
+        self.assertTrue((self.shelf / "done1-3" / ".task").is_dir())
+        self.assertEqual(len(json.loads((self.shelf / "archive.json").read_text(encoding="utf-8"))["tasks"]), 3)
+
+    def test_the_old_chat_of_the_second_task_is_pruned_in_its_own_folder(self) -> None:
+        from modules.task import chatrounds
+
+        taskarchive.archive(self.root, ["done1"], to=str(self.shelf), apply=True, keep=True)
+        self.new(name="done1", kind="qa")
+        task_ops.close(self.root, "done1")
+        taskarchive.archive(self.root, ["done1"], to=str(self.shelf), apply=True)
+        for place in ("done1", "done1-2"):
+            (self.shelf / place / tasks.STATE_DIR / chatrounds.FILE_NAME).write_text("{}\n", encoding="utf-8")
+        removed = taskarchive.prune_transcripts(self.root, str(self.shelf), now=time.time() + 400 * 86400)
+        self.assertEqual(sorted(removed), ["done1", "done1-2"])
+        self.assertFalse((self.shelf / "done1-2" / tasks.STATE_DIR / chatrounds.FILE_NAME).exists())
 
     def test_the_folder_must_be_absolute_and_outside_the_tasks(self) -> None:
         for bad in ("archive", str(self.root / tasks.TASKS_DIR / "x"), ""):

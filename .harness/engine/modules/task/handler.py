@@ -283,6 +283,44 @@ def worker_child_prompt(ctx: Context, event: HookEvent) -> None:
         readers.on_child_prompt(ctx.root, data["task"], event.session_id, event.prompt)
 
 
+def prompt_by(text: Any) -> str:
+    """`person`, `board`, `agent` or `super` for a prompt (`promptsource.source_of`); anything that goes wrong is the board's, so it never passes as the person's words."""
+    try:
+        from . import promptsource
+
+        return promptsource.source_of(str(text or ""))
+    except Exception:  # noqa: BLE001 - a mark; never in the way of the prompt
+        return "board"
+
+
+TICKS_SHOWN = 12  # ids of hand-ticked questions a prompt note names
+
+
+def ticks_before(ctx: Context, data: Dict[str, Any], head: Dict[str, Any]) -> List[str]:
+    """1.9.15: at a prompt, keep the ids of the questions that are ticked `[x]` in QUESTIONS.md and do not count as answered (`head["ticked"]`): they are not this turn's ticks. Returns them.
+    A file that cannot be read leaves no list: then no tick of this turn is taken either (`autorun.adopt_ticks`)."""
+    try:
+        head["ticked"] = autorunfiles.loose_ticks(ctx.root, data["task"], data)
+        return list(head["ticked"])
+    except Exception:  # noqa: BLE001 - a mark; never in the way of the prompt
+        head.pop("ticked", None)
+        return []
+
+
+def take_ticks(ctx: Context, data: Dict[str, Any]) -> List[str]:
+    """1.9.15: in a turn the person started with their own words, the questions the agent ticked `[x]` in QUESTIONS.md in this turn count as answered (work PC, 2026-12-07: the person said "update the
+    questions with my answers", the agent edited the file, and the page went on asking all 55). Not in a subagent's session, an admin session, a question turn, a turn the board or a run started,
+    or the rest of a turn after a run pushed the agent on (`pushed`: from there the agent works on its own)."""
+    if is_subagent_session(ctx) or ctx.admin or in_ask_turn(ctx):
+        return []
+    head = ctx.module_state(NAME).get("prompt")
+    if not isinstance(head, dict) or head.get("by") != "person" or head.get("pushed"):
+        return []
+    from . import autorun
+
+    return autorun.adopt_ticks(ctx.root, data["task"], head.get("ticked"))
+
+
 def on_user_prompt(event: HookEvent, ctx: Context) -> Optional[Decision]:
     if event.from_subagent or event.continuation:
         # A subagent call message, or the reason of a Stop block fed back by the engine. Not the user.
@@ -300,6 +338,7 @@ def on_user_prompt(event: HookEvent, ctx: Context) -> Optional[Decision]:
     asked = user_review(event)
     state = ctx.module_state(NAME)
     state["relay"] = {"wrote": False, "task_file": False, "reminded": False, "at": time.time()}  # a new prompt, a new count
+    state["prompt"] = {"by": prompt_by(event.prompt), "at": time.time()}  # 1.9.13: who wrote the prompt that started this turn (never its words: nothing keeps the person's prompts); `autorun.answer` asks
     state["review_n"] = asked  # for a task this prompt goes on to make or open
     reply = reply_marker(event.words)
     if reply:
@@ -312,6 +351,7 @@ def on_user_prompt(event: HookEvent, ctx: Context) -> Optional[Decision]:
             tasklife.resume_on_prompt(ctx.root, data["task"])  # the person is back at a task they had put aside
         except Exception:  # noqa: BLE001 - a mark for a list; never in the way of the prompt
             pass
+    loose = ticks_before(ctx, data, state["prompt"]) if data is not None else []
     if data is not None and (data.get("waiting") or data.get("deliver")):
         mark_waiting(ctx, data, False)  # the person answered (and what was delivered is not, any more)
     if data is not None:
@@ -327,6 +367,9 @@ def on_user_prompt(event: HookEvent, ctx: Context) -> Optional[Decision]:
         news = watched_news(ctx, data, "prompt")  # 1.9: a watched job ended and the person writes first: the result comes with the message
         if news:
             context = (context + "\n\n" if context else "") + say("job.prompt.note", text=news)
+        if loose and state["prompt"].get("by") == "person":  # 1.9.15: lines ticked by hand in an earlier turn do not count; the agent is told the one way they can, before it acts
+            shown = ", ".join(loose[:TICKS_SHOWN]) + (", …" if len(loose) > TICKS_SHOWN else "")
+            context = (context + "\n\n" if context else "") + say("autorun.ticks.note", count=len(loose), ids=shown, name=data["task"].rsplit("/", 1)[-1])
     # `task`: the log says whose prompt this was, so a report can add up the task's time
     return Decision(context=context, facts={"kind": "task", "task": data["task"]} if data is not None else {})
 
@@ -514,6 +557,8 @@ def on_task_write(event: HookEvent, ctx: Context) -> None:
             state["wrote"] = True
             if relative.lower() == f"{name}/{tasks.TASK_FILE}".lower():
                 state["task_file"] = True
+            if relative.lower() == f"{name}/{autorunfiles.QUESTIONS_FILE}".lower():
+                take_ticks(ctx, data)  # 1.9.15: the page follows the file at once, in the person's turn
             doc = {f"{name}/{tasks.REQ_FILE}".lower(): "req", f"{name}/{tasks.PLAN_NAME}".lower(): "plan"}.get(relative.lower())
             if doc and doc not in state.setdefault("docs", []):
                 state["docs"].append(doc)
@@ -902,8 +947,13 @@ def on_stop(event: HookEvent, ctx: Context) -> Optional[Decision]:
     if in_ask_turn(ctx):
         end_ask_turn(ctx, data)
         return None  # the end of a question turn: the task waits for what it waited for, and nothing is asked of the agent
+    if take_ticks(ctx, data):  # 1.9.15: a tick written with a shell command is seen here, at the end of the person's turn
+        data = open_task(ctx) or data  # the run may be on again
     pushed = autorun_stop(ctx, data, event.stop_hook_active)
     if pushed is not None:
+        head = ctx.module_state(NAME).get("prompt")
+        if isinstance(head, dict):
+            head["pushed"] = True  # 1.9.15: from here the turn is the run's, not the person's: no answer of the agent's own counts (`take_ticks`, `autorun.asked_by_person`)
         return pushed  # autorun: on to the next step, however often the agent has been pushed before
     if autorun_goes_on(ctx, data):
         mark_waiting(ctx, data, True)  # the cap of blocks in a row, or a pit stop: no block; the board wakes the agent. The run stays on

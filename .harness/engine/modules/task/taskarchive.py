@@ -8,7 +8,8 @@ One way only: there is no command that brings a task back. Only closed tasks mov
 one whose promote stopped halfway or whose autorun is on. All are checked before the first one moves.
 
 Each task folder moves whole to `DIR/<name>/`, its report folder (`.workspace/reports/tasks/<name>/`) to
-`DIR/<name>/_report/`. `DIR/ARCHIVE.md` (for people) and `DIR/archive.json` (for scripts) get one entry per task.
+`DIR/<name>/_report/`. 1.9.15: the name of an archived task is free again; a later task of the same name moves to
+`DIR/<name>-2/` (the first folder that is free) and its entry says so (`folder`). `DIR/ARCHIVE.md` (for people) and `DIR/archive.json` (for scripts) get one entry per task.
 The saved chat of a task (`.task/transcript.jsonl`) is deleted `transcript.keep_days` after its archive; nothing else in DIR is.
 `--remember` keeps DIR in `user.override.json` (`archive_to`), a file of this computer only, that git does not keep.
 """
@@ -122,18 +123,17 @@ def archive(root: Path, names: List[str], everything: bool = False, to: str = ""
             raise CommandError(say("archive.unknown", names=", ".join(unknown)))
         chosen = [by_name[task_ops.name_of(name)] for name in dict.fromkeys(names)]
     refused = [{"name": row["name"], "why": row["why_not"]} for row in chosen if row["why_not"]]
-    taken = [row["name"] for row in chosen if (folder / row["name"]).exists()]
-    if refused or taken:
-        raise CommandError(say("archive.refused", refused="; ".join(f"{item['name']}: {item['why']}" for item in refused) or "-", taken=", ".join(taken) or "-", to=str(folder)))
+    if refused:
+        raise CommandError(say("archive.refused", refused="; ".join(f"{item['name']}: {item['why']}" for item in refused)))
     if not chosen:
         raise CommandError(say("archive.next.none"))
-    plan = [{"name": row["name"], "from": row["task"], "to": str(folder / row["name"]), "report": (root / common.TASK_REPORTS_DIR / row["name"]).is_dir()} for row in chosen]
+    plan = [{"name": row["name"], "from": row["task"], "to": str(folder / free_folder(folder, row["name"])), "report": (root / common.TASK_REPORTS_DIR / row["name"]).is_dir()} for row in chosen]
     if not apply:
         return {"to": str(folder), "folder_exists": folder.is_dir(), "would_move": plan, "next": say("archive.next.dry", count=len(plan)),
                 "_next_person": say("archive.person.dry", count=len(plan))}
     known = read_index(folder)  # before anything moves: a broken index stops the run, it is never overwritten
     again = {row["name"] for row in chosen}
-    known = [item for item in known if item.get("name") not in again]  # a task moved back by hand and archived again: one entry, where it is now
+    known = [item for item in known if item.get("name") not in again or (folder / place_of(item)).is_dir()]  # a task moved back by hand and archived again: one entry, where it is now. An entry whose folder is still there is another task of that name (1.9.15): it stays
     folder.mkdir(parents=True, exist_ok=True)
     entries = []
     for row, step in zip(chosen, plan):
@@ -147,6 +147,8 @@ def archive(root: Path, names: List[str], everything: bool = False, to: str = ""
             "name": row["name"], "kind": data.get("kind", ""), "tier": data.get("tier", ""), "closed_at": closed_at(data), "archived_at": utc_now(),
             "from": row["task"], "harness": harness_version(root),
         }
+        if Path(step["to"]).name != row["name"]:
+            entry["folder"] = Path(step["to"]).name  # 1.9.15: an older task of this name is archived here already
         entries.append(entry)
         write_index(folder, known + entries, [entry])  # after each move: a later failure leaves no task out of the index
     if keep:
@@ -166,7 +168,7 @@ def prune_transcripts(root: Path, folder: str, now: Optional[float] = None) -> L
         place = Path(folder)
         for entry in read_index(place):
             at = copilot_events.seconds(entry.get("archived_at"))
-            name = str(entry.get("name") or "")
+            name = place_of(entry)
             if not (at and at < limit and name and "/" not in name and "\\" not in name and name != ".."):
                 continue
             gone = False
@@ -180,6 +182,21 @@ def prune_transcripts(root: Path, folder: str, now: Optional[float] = None) -> L
     except (OSError, ValueError, TypeError, CommandError):
         pass
     return removed
+
+
+def place_of(entry: Dict[str, Any]) -> str:
+    """The folder of an archived task inside the archive: its name, or `folder` when an older task of that name was there already (1.9.15)."""
+    return str(entry.get("folder") or entry.get("name") or "")
+
+
+def free_folder(folder: Path, name: str) -> str:
+    """1.9.15: `<name>`, or the first of `<name>-2`, `<name>-3`, ... that is not in the archive folder yet. The name of an archived task is free for a new task, so two tasks of one name can end here."""
+    if not (folder / name).exists():
+        return name
+    number = 2
+    while (folder / f"{name}-{number}").exists():
+        number += 1
+    return f"{name}-{number}"
 
 
 def read_index(folder: Path) -> List[Dict[str, Any]]:
@@ -200,6 +217,6 @@ def write_index(folder: Path, everything: List[Dict[str, Any]], new: List[Dict[s
     state.atomic_write(folder / INDEX_JSON, {"tasks": everything})
     page = folder / INDEX_MD
     lines = [] if page.exists() else [say("archive.index.head"), "", say("archive.index.columns"), "| --- | --- | --- | --- | --- | --- |"]
-    lines += [f"| {entry['name']} | {entry['kind']} | {entry['tier']} | {render.local_time(entry['closed_at'])} | {render.local_time(entry['archived_at'])} | {entry['from']} |" for entry in new]
+    lines += [f"| {entry['name']}{' (' + entry['folder'] + ')' if entry.get('folder') else ''} | {entry['kind']} | {entry['tier']} | {render.local_time(entry['closed_at'])} | {render.local_time(entry['archived_at'])} | {entry['from']} |" for entry in new]
     with page.open("a", encoding="utf-8") as out:
         out.write("\n".join(lines) + "\n")

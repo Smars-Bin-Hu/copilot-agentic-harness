@@ -38,7 +38,7 @@ class FakeLink:
 
 
 def board() -> Any:
-    return SimpleNamespace(started={}, started_lock=threading.Lock(), link=FakeLink())
+    return SimpleNamespace(started={}, started_lock=threading.Lock(), link=FakeLink(), session_of=lambda found: str(found.get("session_id") or ""))
 
 
 def row(link: FakeLink, **extra: Any) -> Dict[str, Any]:
@@ -149,6 +149,9 @@ class StartingTests(unittest.TestCase):
         self.assertEqual(found["starting"]["what"], "newchat")
         fake.link.chat = {"bound": True, "state": "busy"}
         found = row(fake.link)
+        settle(fake, found)
+        self.assertEqual(found["starting"]["stage"], "opening")  # 1.9.13: the first turn runs; the agent has not opened the task yet (its session is the one before)
+        found = row(fake.link, session_id="sess-new")  # the agent ran `task open`
         settle(fake, found)
         self.assertNotIn("starting", found)
 
@@ -638,6 +641,88 @@ class MakingTests(CreateCase):
         found = [item for item in self.request("POST", "/api/board", {})[1]["making"] if item["name"] == GOOD["name"]]
         self.assertEqual([item["kind"] for item in found], [GOOD["kind"]])
         self.assertRegex(found[0]["since"], r"^\d{4}-\d\d-\d\dT")
+
+
+class NoChatStartTests(TaskCase):
+    """1.9.13: a new chat the board makes for a task, and a message to a paused task, show their start until the agent has the task (the steps of a reopen: making the chat, message sent,
+    getting ready, opening the task), whatever state the task was in. Found in a lab of 14 tasks (.claude/loops/2026-12-07-nochat-start-bar/test/FINDINGS.md)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.new()
+        self.board = boardserve.Board(self.root, False, 0, ["steer", "stop", "send"])
+        self.chat: Dict[str, Any] = {"bound": False, "why": "no-chat"}
+        self.stage = ""
+        for name, fake in (("chat_of", lambda _task, _name="": dict(self.chat)), ("made_stage", lambda _name: self.stage), ("turn_mark", lambda _task: ("", "", ""))):
+            patch = mock.patch.object(self.board.link, name, side_effect=fake)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def row(self) -> Dict[str, Any]:
+        return next(item for item in self.board.rows()["rows"] if item["name"] == NAME)
+
+    def pause(self) -> None:
+        tasklife.pause(self.root, TASK, interactive=True, force=True)
+
+    def test_the_persons_words_end_a_pause_at_once_and_the_start_shows(self) -> None:
+        self.chat = {"bound": True, "state": "idle"}
+        self.pause()
+        self.assertEqual(self.row()["state"], "paused")
+        self.board.begin(TASK, "answer", self.board.before(TASK))
+        self.assertFalse(tasklife.paused_since(tasks.read(self.root, TASK)))
+        found = self.row()
+        self.assertEqual((found["state"], found["starting"]["what"], found["state_why"]), ("working", "answer", "starting"))
+
+    def test_an_approval_or_a_host_question_leaves_a_pause_as_it_is(self) -> None:
+        self.chat = {"bound": True, "state": "idle"}
+        for what in boardserve.NO_RESUME:
+            self.pause()
+            self.board.begin(TASK, what, self.board.before(TASK))
+            self.assertTrue(tasklife.paused_since(tasks.read(self.root, TASK)), what)
+            tasklife.resume(self.root, TASK, interactive=True)
+
+    def test_a_new_chat_for_a_paused_task_shows_its_four_steps_until_the_agent_opens_the_task(self) -> None:
+        self.pause()
+        self.board.begin(TASK, "newchat", self.board.before(TASK))
+        for stage in ("asking", "sent", "judge"):
+            self.stage = stage
+            found = self.row()
+            self.assertEqual((found["state"], found["starting"]["stage"], found["starting"]["late"]), ("working", stage, False), stage)
+        self.stage = ""  # VS Code made the chat and the board bound it to the task at once (`vslink._adopt`): the first turn runs, the agent has not opened the task yet
+        self.chat = {"bound": True, "state": "busy"}
+        found = self.row()
+        self.assertEqual((found["state"], found["starting"]["what"], found["starting"]["stage"]), ("working", "newchat", "opening"))
+        page = self.board._desk(NAME)  # the task page's row has no session: the board reads it from the task
+        self.assertEqual((page["starting"]["stage"], page["state"]), ("opening", "working"))
+        with task_ops.locked(self.root, TASK) as data:  # the agent ran `task open`: the task's session is the new chat's
+            data["session_id"] = "sess-new-chat"
+        self.assertNotIn("starting", self.board._desk(NAME))
+        found = self.row()
+        self.assertNotIn("starting", found)
+        self.assertEqual(self.board.started, {})
+
+    def test_a_new_chat_of_an_open_task_keeps_its_steps_when_the_chat_is_bound_and_busy(self) -> None:
+        self.board.begin(TASK, "newchat", self.board.before(TASK))
+        self.stage = "sent"
+        self.chat = {"bound": True, "state": "busy"}  # the chat's state changed from the one before: before 1.9.13 the mark went here, after "Making chat"
+        self.assertEqual(self.row()["starting"]["stage"], "sent")
+
+    def test_an_agent_that_never_opens_the_task_is_late_after_two_minutes_and_let_go_later(self) -> None:
+        self.board.begin(TASK, "newchat", self.board.before(TASK))
+        self.chat = {"bound": True, "state": "busy"}
+        self.board.started[TASK]["mono"] -= boardserve.START_LATE + 1
+        found = self.row()
+        self.assertEqual((found["starting"]["stage"], found["starting"]["late"]), ("opening", True))
+        self.board.started[TASK]["mono"] -= boardserve.START_FORGET
+        self.assertNotIn("starting", self.row())
+        self.assertEqual(self.board.started, {})
+
+    def test_a_chat_in_its_getting_ready_step_is_still_being_made(self) -> None:
+        for stage in vslink.MAKING:
+            self.stage = stage
+            self.assertTrue(self.board.chat_in_making(TASK), stage)
+        self.stage = ""
+        self.assertFalse(self.board.chat_in_making(TASK))
 
 
 if __name__ == "__main__":

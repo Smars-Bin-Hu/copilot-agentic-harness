@@ -31,7 +31,7 @@ The aim is a **base**, not a perfect knowledge base: every card says which commi
 
 - A map whose toolkit finds all its `facts` (`harness kb map --json`: `facts.missing` empty, few `empty_files`). A wrong map gives a wrong plan and wrong cards. No toolkit: `/generic-kb-toolkit-design` first.
 - The map passed its audit: the knowledge base has `toolkit/audit.md` with **pass**, newer than the last change of the toolkit. None, or older: offer `generic-kb-toolkit-audit` first; the user may go on without it, and the plan then says so in its first line.
-- No open task learns this domain (`harness kb status` names it when one does: go on in that one). Then open the task through `harness-my-task`: `harness task new learn-<domain> --kind kb --domain <domain> --session-id <id>`. A `kb` task may name a domain that is not in the knowledge base yet.
+- No open task learns this domain (`harness kb status` names it when one does: go on in that one). Then open the task through `harness-my-task`: `harness task new learn-<domain> --kind kb --domain <domain> --session-id <id>`. In a chat that works on another open task, propose it instead (`harness task propose learn-<domain> --kind kb --text "Learn the domain <domain> (skill generic-kb-learn-plan)." --session-id <id>`) and stop: the user starts it with one click. A `kb` task may name a domain that is not in the knowledge base yet.
 
 ## Step-by-Step Workflows
 

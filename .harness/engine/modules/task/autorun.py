@@ -35,7 +35,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from core import approval, config, messages, tasks
 from core.autorunfiles import (  # noqa: F401 - the file-level helpers live in core (the gate uses them too); kept here under the same names
     HELD_SHOWN, LEDGER_FILE, MODEL, PLACEHOLDER, QUESTION, QUESTIONS_FILE, STEP, STEP_SHOWN, TALLY_FILE,
-    ANSWERED_KEY, answered_ids, append_question, call_row, counts_answered, drop_needs, ledger_append, ledger_read, one_line, open_call, open_steps_of, park_held_call, park_step, questions_of, reopen_step, set_answers, state_dir, steps_of, tally_add, tally_name,
+    ANSWERED_KEY, answered_ids, append_question, call_row, counts_answered, drop_needs, ledger_append, ledger_read, loose_ticks, one_line, open_call, open_steps_of, park_held_call, park_step, questions_of, reopen_step, set_answers, state_dir, steps_of, tally_add, tally_name,
     tally_of, worker_call_of,
 )
 from core.paths import cli_command, utc_now
@@ -430,15 +430,31 @@ def reopen_answered(root: Path, task: str, data: Optional[Dict[str, Any]] = None
     return opened
 
 
+def asked_by_person(root: Path, data: Dict[str, Any]) -> bool:
+    """1.9.13: did the person's own words start the turn the task's chat is in (the prompt `handler.on_user_prompt` kept)? A text of the board (an autorun relay, an approval, a Stop reason) is not. No record: False."""
+    try:
+        from core.state import read_state, state_path
+
+        surface, session_id = str(data.get("surface") or "vscode"), str(data.get("session_id") or "")
+        if not session_id:
+            return False
+        head = ((read_state(state_path(root, surface, session_id), surface, session_id).get("modules") or {}).get("task") or {}).get("prompt") or {}
+        return head.get("by") == "person" and not head.get("pushed")  # `pushed` (1.9.15): a run pushed the agent on in this turn; what it does from there is its own
+    except Exception:  # noqa: BLE001 - not known: not the person's
+        return False
+
+
 def answer(root: Path, raw_task: str = "", answers: Any = None, interactive: Optional[bool] = None) -> Dict[str, Any]:
     """The person answers questions of QUESTIONS.md (AUTORUN-API section 6; the board's `POST /api/autorun/answers`, the terminal's `task autorun answer`). Some answers may be sent; the rest stay open. Under the
     task lock, all or none of the answers are written (an unknown id is refused, a question that is answered already is `StateRefused`: the board says `not-applied`). Refused too: a task whose run is neither
     `questions` nor `on`. When no question is left open: every parked step whose questions are all answered is open again (`[?]` to `[ ]`), a run in `questions` goes back to `on` with the same picks and no new
     check, and `relay_wanted` is set (the board wakes the agent as it does for any run that is on). The ids answered are kept in task.json (`answered_questions`, written here under the task lock): a line ticked `[x]` in the file without its id there is still open (the agent writes the file too). An answered `(check N)` question takes checkpoint N off `review.parked_at` and gives it `review.extra_checks` more checks (`taskreview.unpark`). Returns `{task, autorun, answered, open, reopened}`."""
-    task_ops.person("task autorun answer", interactive, typed=False)
+    person = approval.is_person(interactive)
     task = task_ops.resolve(root, raw_task)
     with task_ops.locked(root, task) as data:
         task_ops.require_open(data)
+        if not person and not asked_by_person(root, data):  # 1.9.13: the agent writes the answers the person gave in the chat; a turn the board or autorun started is not the person's answer
+            raise CommandError(say("autorun.answer.not_person", name=task_ops.name_of(task)))
         run = state_of(data)
         live = run.get("state") in LIVE
         if not live and not run.get("started_at"):  # 1.9.7 (walk C9): a run that is off after it ran (a Credits-limit stop, a person's stop) still takes the answers: they are kept for when it goes on
@@ -451,22 +467,84 @@ def answer(root: Path, raw_task: str = "", answers: Any = None, interactive: Opt
         taken = [name for name, got in states.items() if got == "answered"]
         if taken:
             raise StateRefused(say("autorun.answer.taken", id=", ".join(taken)))
-        answered_now = {name for name, _text in picked}
-        data[ANSWERED_KEY] = sorted({*(answered_ids(data) or []), *answered_now}, key=lambda name: (len(name), name))  # the only write of this record besides the seed of `turn_on`: a `[x]` in the file alone answers nothing
-        asked_now = questions_of(root, task, data)
-        unparked = [item["checkpoint"] for item in asked_now if item["id"] in answered_now and item["checkpoint"] is not None and taskreview.unpark(root, data, item["checkpoint"])]  # a `(check N)` answer: that checkpoint is checked again
-        left = [item["id"] for item in asked_now if item["open"]]
-        reopened: List[int] = []
-        if not left:
-            reopened = reopen_answered(root, task, data)
-            if live and (run.get("state") == "questions" or reopened or unparked):  # a run that is off stays off: the person starts it
-                run.update(state="on", relay_wanted=utc_now(), stalls=0, progress=None, in_row=0, errors=0, pit=None)
-                if isinstance(run.get("relay"), dict):
-                    run["relay"].update(next_at="", last="")  # the grace of the relay starts again
-                data["autorun"] = run
-        task_ops.note(data, "autorun-answers", say("autorun.note.answers", ids=", ".join(name for name, _text in picked), left=len(left)))
+        left, reopened = record_answered(root, task, data, [name for name, _text in picked])
         word = run_word(data)
-    return {"task": task, "autorun": word, "answered": [name for name, _text in picked], "open": left, "reopened": reopened, "next": say("autorun.answer.next.off" if not live else "autorun.answer.next.on" if not left else "autorun.answer.next.left", count=len(left), steps=", ".join(str(number) for number in reopened))}
+    return {"task": task, "autorun": word, "answered": [name for name, _text in picked], "open": left, "reopened": reopened, "next": answer_next(live, left, reopened)}
+
+
+def answer_next(live: bool, left: List[str], reopened: List[int]) -> str:
+    return say("autorun.answer.next.off" if not live else "autorun.answer.next.on" if not left else "autorun.answer.next.left", count=len(left), steps=", ".join(str(number) for number in reopened))
+
+
+def record_answered(root: Path, task: str, data: Dict[str, Any], names: List[str]) -> Tuple[List[str], List[int]]:
+    """Inside the task lock: the questions `names` count as answered by the person from now on. Their ids go into the record of task.json (the only write of it besides the seed of `turn_on`: a `[x]` in the
+    file alone answers nothing); an answered `(check N)` question has its checkpoint checked again; when no question is left open the parked steps open again and a live run goes back to `on`.
+    Returns (the ids still open, the steps opened again)."""
+    run = state_of(data)
+    live = run.get("state") in LIVE
+    answered_now = set(names)
+    known = answered_ids(data)
+    if known is None:
+        known = [item["id"] for item in questions_of(root, task, data) if item["answered"]]  # a task from before the record: what counted until now (`counts_answered`) still counts once the record is there
+    data[ANSWERED_KEY] = sorted({*known, *answered_now}, key=lambda name: (len(name), name))
+    asked_now = questions_of(root, task, data)
+    unparked = [item["checkpoint"] for item in asked_now if item["id"] in answered_now and item["checkpoint"] is not None and taskreview.unpark(root, data, item["checkpoint"])]  # a `(check N)` answer: that checkpoint is checked again
+    left = [item["id"] for item in asked_now if item["open"]]
+    reopened: List[int] = []
+    if not left:
+        reopened = reopen_answered(root, task, data)
+        if live and (run.get("state") == "questions" or reopened or unparked):  # a run that is off stays off: the person starts it
+            run.update(state="on", relay_wanted=utc_now(), stalls=0, progress=None, in_row=0, errors=0, pit=None)
+            if isinstance(run.get("relay"), dict):
+                run["relay"].update(next_at="", last="")  # the grace of the relay starts again
+            data["autorun"] = run
+    task_ops.note(data, "autorun-answers", say("autorun.note.answers", ids=", ".join(names), left=len(left)))
+    return left, reopened
+
+
+def answer_ticked(root: Path, raw_task: str = "", interactive: Optional[bool] = None) -> Dict[str, Any]:
+    """1.9.15, `task autorun answer --ticked`: every line of QUESTIONS.md that is ticked `[x]` by hand counts as answered by the person, with the answer its line holds. The person at a terminal, or the agent in a
+    turn the person started with their own words (the same rule as `answer`): for lines the agent ticked in an earlier turn, which `adopt_ticks` leaves alone. Nothing ticked: a refusal."""
+    person = approval.is_person(interactive)
+    task = task_ops.resolve(root, raw_task)
+    with task_ops.locked(root, task) as data:
+        task_ops.require_open(data)
+        if not person and not asked_by_person(root, data):
+            raise CommandError(say("autorun.answer.not_person", name=task_ops.name_of(task)))
+        run = state_of(data)
+        live = run.get("state") in LIVE
+        if not live and not run.get("started_at"):
+            raise CommandError(say("autorun.answer.not_run", name=task_ops.name_of(task)))
+        names = loose_ticks(root, task, data)
+        if not names:
+            raise CommandError(say("autorun.answer.ticked.none"))
+        left, reopened = record_answered(root, task, data, names)
+        word = run_word(data)
+    return {"task": task, "autorun": word, "answered": names, "open": left, "reopened": reopened, "next": answer_next(live, left, reopened)}
+
+
+def adopt_ticks(root: Path, task: str, before: Any) -> List[str]:
+    """1.9.15: in a turn the person started with their own words, the lines of QUESTIONS.md the agent ticked `[x]` count as answered (the person said "update the questions with my answers" and the agent
+    edited the file: the page went on asking all of them). Only the ticks of this turn: `before` holds the ids that were ticked and open when the turn began (`handler.on_user_prompt` kept them); those stay open,
+    since the agent may have ticked them on its own during a run (`answer --ticked` takes them, on the person's word). Only while the run waits for answers (`questions`) or is off: while it is `on` the agent
+    works the steps on its own, and no tick counts (it writes the person's answer with `task autorun answer`). `before` not a list (no record of the turn's start): nothing is taken.
+    The caller knows the turn is the person's. Returns the ids taken. Never raises: it runs in a hook."""
+    try:
+        if not isinstance(before, list):
+            return []
+        fresh = [name for name in loose_ticks(root, task) if name not in before]
+        if not fresh:
+            return []  # the common case: one read of the file, no lock
+        with task_ops.locked(root, task) as data:
+            run = state_of(data)
+            if data.get("status") != "open" or run.get("state") == "on" or (run.get("state") not in LIVE and not run.get("started_at")):
+                return []  # a run that is on: the agent works on its own, and a tick of its own would skip a question or a check (`AnsweredRecordTests`). A task that never ran reads its file by the old rule (`counts_answered`)
+            names = [name for name in loose_ticks(root, task, data) if name not in before]
+            if names:
+                record_answered(root, task, data, names)
+        return names
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def run_word(data: Dict[str, Any]) -> str:

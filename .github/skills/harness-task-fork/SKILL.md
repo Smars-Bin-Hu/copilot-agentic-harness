@@ -7,7 +7,7 @@ specificTo: generic
 
 # Fork a task
 
-`harness task fork` makes the new task as `task new` does (this session picks it up) and copies the old task's context into the new task's `REF/from-<old>/`. The old task is not changed: it keeps its report, its checks and its history, and stays open or closed as it was.
+`harness task fork` makes the new task as `task new` does (this session picks it up, so it runs only in a chat with no open task; from an open task's chat you propose the fork) and copies the old task's context into the new task's `REF/from-<old>/`. The old task is not changed: it keeps its report, its checks and its history, and stays open or closed as it was.
 
 ## When to Use This Skill
 
@@ -20,7 +20,8 @@ specificTo: generic
 ## Step-by-Step Workflows
 
 1. Find the old task and the new kind. Run `harness task list --all` when the user did not name the old task. If the new kind is not clear, ask once with numbered options (`dev`, `test`, `design`, `rca`, `kb`, `other`).
-2. Run `harness task fork <new name> --from <old task> --kind <kind> --session-id <id>` (the session id is at the top of the prompt rules; `--tier` only when the user asked for one).
+2. **In a chat that already works on an open task** (the usual case: the user asks in the old task's chat), propose the new task instead of forking here: `harness task propose <new name> --from <this task> --kind <kind> --text "<what to do>" --session-id <id>` (`--from` names only this chat's task; to fork from another task, leave `--from` out and write "fork from <old task>" in `--text`: the new chat forks). The person starts it with one click on the card, in a chat of its own; the gate refuses `task fork` in this chat, because the chat would move to the new task and leave the old one without its chat. Stop here: the new task's chat goes on from step 3.
+   **In a chat with no open task** (a chat the board made for the fork, or a new chat): run `harness task fork <new name> --from <old task> --kind <kind> --session-id <id>` (the session id is at the top of the prompt rules; `--tier` only when the user asked for one).
 3. Read `REF/from-<old>/FORK.md` first, then the files that matter for this pair of kinds:
 
    | From → to | Read first |

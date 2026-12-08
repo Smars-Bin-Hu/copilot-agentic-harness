@@ -315,6 +315,8 @@ html.en-open .rp-fade,html.embed .rp-fade{display:none}
 .rp-said p{margin:0 0 4px;overflow-wrap:anywhere}
 .rp-f{flex:none;position:relative;z-index:1;display:flex;align-items:center;gap:10px;margin:12px -16px -16px;padding:10px 16px 16px;min-width:0;background:var(--pop);border-top:1px solid var(--line);border-radius:0 0 20px 20px}  /* Send is always in view, whatever the panel holds */
 .rp-hint{flex:1 1 auto;min-width:0;font-size:12px;overflow-wrap:anywhere}
+.rp-f.rp-out{flex-wrap:wrap;justify-content:flex-end}
+.rp-f.rp-out .rp-hint{flex-basis:100%}
 .rp-f kbd{flex:none;font:500 10.5px/1 var(--mono);padding:3px 5px;border-radius:5px;background:var(--kbd);color:var(--soft);border:1px solid var(--line)}
 .rp-f kbd[hidden],.rp-f .act[hidden]{display:none}
 .rp-f .act{flex:none;margin:0}

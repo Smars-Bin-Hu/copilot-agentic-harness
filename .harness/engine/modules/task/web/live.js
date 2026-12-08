@@ -1568,7 +1568,7 @@ const LIVE = (function () {
     else if (!items.length) { title = t("desk.live.quiet"); why = t("desk.live.quiet.why"); }
     calm.hidden = !title;
     if (!title) { calm.replaceChildren(); calm.dataset.sig = ""; return; }
-    const fresh = Boolean(data && !data.bound && st.task && st.off === "" && ["", "no-chat", "no-session"].includes(data.why || ""));  // no chat yet: Go on in a new chat
+    const fresh = Boolean(data && !data.bound && st.task && st.off === "" && !st.starting && ["", "no-chat", "no-session"].includes(data.why || ""));  // no chat yet: Go on in a new chat (1.9.13: not while the board makes one: its steps show above)
     const sig = title + "|" + why + "|" + fresh;
     if (calm.dataset.sig === sig) return;
     calm.dataset.sig = sig;
@@ -2098,7 +2098,7 @@ const LIVE = (function () {
       st.off = info.off || "";
       const answer = Boolean(info.answer);  // the agent sits in `harness wait --approval`: the chat is busy, but the agent waits for the person (1.7.38, C12 TB-15)
       const starting = Boolean(info.starting);  // 1.8.5: the board sent something and the agent has not started: the footer does not say what the chat said before
-      if (answer !== st.answer || starting !== st.starting) { st.answer = answer; st.starting = starting; if (st.data) paintLife(st.data); }
+      if (answer !== st.answer || starting !== st.starting) { st.answer = answer; st.starting = starting; if (st.data) { paintCalm(st.data, order()); paintLife(st.data); } }
       if (st.off) { clearTimeout(st.timer); st.timer = 0; }
       else if (!st.data && st.chat && !st.chat.bound) show({bound: false, why: st.chat.why || "no-chat"});  // the page already knows: no wait for the first answer
       kick();

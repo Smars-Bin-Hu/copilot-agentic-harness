@@ -62,6 +62,7 @@ Do not ask for the task name: make up a short English one (lower case, hyphens) 
 | Case | Command |
 | --- | --- |
 | New | `harness task new <task name> --kind <kind> [--tier light\|medium\|full] --session-id <session id>` |
+| New, while this chat works on another open task | `harness task propose <task name> --kind <kind> --text "<what to do>" --session-id <session id>`: the user starts it with one click (`task new` is refused there) |
 | Go on, or switch over | `harness task open <task name> --session-id <session id>` |
 | It grew | `harness task upgrade --tier <tier>` |
 | A Q&A turned into other work | `harness task upgrade --kind <kind>`: the kind changes, and the tier rises to that kind's own if it is lower |
@@ -135,7 +136,7 @@ The messages below are the English ones; with `language` set to `zh` they come i
 | Issue | Solution |
 | --- | --- |
 | `There is no session <id>` | The session id was copied wrongly. Use the one in the rules at the top of this prompt, as written |
-| `Task ... exists already` | A task of that name exists. Use `task open`, or pick another name |
+| `Task ... exists already` | A task of that name exists, open or closed. Use `task open`, or pick another name. The name is free again once that task is archived |
 | `There is no task <name>` | Run `harness task list --all` first to see the names |
 | `This session is in admin mode` | An admin session does no tasks. Ask the user to open another conversation |
 | `A tier only goes up, never down` | No need to go down. The extra files do no harm |

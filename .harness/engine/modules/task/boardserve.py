@@ -291,7 +291,8 @@ SLOW_CALL = 2.0  # seconds: a message to the chat or a task page slower than thi
 STUCK_KEEP = 30.0  # 1.9.2 (U8): seconds a build keeps the stuck limit it read
 START_LATE = 120.0  # 1.8.5: seconds after the board sent something before "starting" says the agent was not seen to start
 START_FORGET = 600.0  # and seconds after that before the board lets go of the mark
-NEW_CHAT_MARKS = {"newchat": ("asking", "sent"), "reopen": ("asking", "sent", "opening"), "after": ("asking", "sent")}  # 1.8.50: a mark whose message goes in a new chat, and the stages of that chat that are never late
+NEW_CHAT_MARKS = {"newchat": ("asking", "sent", "judge", "opening"), "reopen": ("asking", "sent", "judge", "opening"), "after": ("asking", "sent", "judge")}  # 1.8.50: a mark whose message goes in a new chat, and the stages of that chat that are never late (1.9.13: `judge` too; a new chat of an open task opens it as a reopen does)
+NO_RESUME = ("allow", "question", "compact", "after")  # 1.9.13: what the board sends that is not the person's words: an approval or an answer to a host question lets the agent go on and a paused task stays paused (tasklife.offwork); every other `begin` is the person back at the task
 CLOSED_MARKS = ("reopen", "after")  # 1.8.50: marks that hold while the task is still closed: the agent of the new chat opens it (reopen) or checks it closed (after)
 GO_ON = "Go on."  # (hook extension) what Try again says to a chat whose turn the board stopped
 TITLE_MAX = 80  # characters of a task's display name (1.8.5)
@@ -2414,8 +2415,24 @@ class Board:
 
     def begin(self, task: str, what: str, pre: Dict[str, Any]) -> None:
         """The board sent something that makes the agent of `task` work (an answer, a message, an approval's go-on, Try again, a new chat). Until the agent is seen to start, the rows say "starting"."""
+        session = ""
+        try:
+            if what not in NO_RESUME:
+                tasklife.resume_on_prompt(self.root, task)  # 1.9.13: the person's words end a pause at once, as their prompt does (`handler.on_user_prompt`): not seconds later, when that hook runs, or when a new chat's agent opens the task
+            session = str((tasks.read(self.root, task) or {}).get("session_id") or "")
+        except Exception:  # noqa: BLE001 - the mark is for the page; the message went
+            pass
         with self.started_lock:
-            self.started[task] = {"what": what, "since": utc_now(), "mono": time.monotonic(), "before": pre.get("state") or "unknown", "mark": tuple(pre.get("mark") or ("", "", ""))}
+            self.started[task] = {"what": what, "since": utc_now(), "mono": time.monotonic(), "before": pre.get("state") or "unknown", "mark": tuple(pre.get("mark") or ("", "", "")), "session": session}
+
+    def session_of(self, row: Dict[str, Any]) -> str:
+        """1.9.13: the task's session now: the list's rows carry it, the task page's row does not (one read of its file then). "" when it cannot be read."""
+        if "session_id" in row:
+            return str(row.get("session_id") or "")
+        try:
+            return str((tasks.read(self.root, str(row.get("task") or "")) or {}).get("session_id") or "")
+        except Exception:  # noqa: BLE001
+            return ""
 
     def settle(self, row: Dict[str, Any]) -> bool:
         """A row or a task page as the chat shows it (1.8.5), after `trust_chat`. Starting: the board sent something and the agent has not been seen to start; the row says `working`
@@ -2435,14 +2452,19 @@ class Board:
             ran = now != mark["mark"] and not now[2]  # a new turn that already ended (a fast one); a new turn that runs while the list of sessions still says the old state stays "starting"
             lagging = bool(now[2]) and state in ("idle", "error", "input")  # the chat holds a running turn; the list of sessions has not said so yet
             stage = self.link.made_stage(str(row.get("name") or "")) if mark["what"] in NEW_CHAT_MARKS else ""  # 1.8.50: how far VS Code is with the new chat (asking, sent, opening), told on the page
+            bound_early = mark["what"] == "newchat" and not stage and row.get("status") == "open" and self.session_of(row) == mark.get("session", "")
+            if bound_early:
+                stage = "opening"  # 1.9.13: the board binds a new chat of an open task as soon as VS Code has made it (`vslink._adopt`); its agent has not opened the task yet (the task's session is still the one before)
             closed = row.get("status") == "closed" and not row.get("paused_since") and mark["what"] in CLOSED_MARKS  # 1.8.50: reopen and checks after the close: the task is closed until the agent opens it
+            making = (stage in NEW_CHAT_MARKS.get(mark["what"], ()) and mark["what"] != "after" and (row.get("status") == "open" or closed)
+                      and (not bound_early or age <= START_LATE + START_FORGET))  # 1.9.13: a new chat on its way: its steps show until the agent opens the task, whatever the chat's state or a pause says
             started = mark["what"] == "after" and stage in ("opening", "")  # checks after the close: the task stays closed; the first turn of the chat runs (or VS Code is done with it)
-            if (not live and not closed) or started or age > START_LATE + START_FORGET or (state != "unknown" and not lagging and (state != mark["before"] or ran)):
+            if not making and ((not live and not closed) or started or age > START_LATE + START_FORGET or (state != "unknown" and not lagging and (state != mark["before"] or ran))):
                 with self.started_lock:
                     if self.started.get(task) is mark:
                         del self.started[task]
                 mark = None
-            elif (age <= START_LATE and stage not in ("refused", "lost")) or stage in NEW_CHAT_MARKS.get(mark["what"], ()):  # VS Code refused the new chat, or the connection went: no start seen, at once; still making it (1.8.7), or a reopen whose first turn runs: no limit
+            elif (age <= START_LATE and stage not in ("refused", "lost")) or (stage in NEW_CHAT_MARKS.get(mark["what"], ()) and not bound_early):  # VS Code refused the new chat, or the connection went: no start seen, at once; still making it (1.8.7), or a reopen whose first turn runs: no limit
                 row["starting"] = {"what": mark["what"], "since": mark["since"], "late": False, "stage": stage}
                 if closed:  # the row stays a closed one; the page says the agent was handed it. No Archive while the agent is about to open it
                     if isinstance(row.get("actions"), list):
@@ -3140,7 +3162,7 @@ class Board:
         try:
             found = tasks.read(self.root, task) or {}
             stage = getattr(self.link, "made_stage", lambda name: "")(str(found.get("name") or task_ops.name_of(task)))
-            return stage in ("asking", "sent", "opening", "lost")
+            return stage in vslink.MAKING  # 1.9.13: `judge` too (asking, sent, judge, opening, lost)
         except Exception:  # noqa: BLE001
             return False
 

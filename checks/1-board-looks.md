@@ -62,3 +62,15 @@
 
 1. 看板一个任务里的 **/ Skill** 菜单。**照片 1-8a**：没有 `generic-mapreduce`、`generic-workflow-build`、`generic-kb-toolkit-build`、`harness-who-does-it`、`harness-task-report`、`harness-task-archive`、`generic-goal-driven`、`harness-rookie-quick-start`、`harness-rookie-wondering`。
 2. VS Code 的 chat 里输入 `/`。**照片 1-8b**：同一张清单（VS Code 自己的列表可能还列着几个只给 agent 用的，拍下来就好）。
+
+## 9. Super 的 ⋯ 选项菜单，选东西不卡（1.9.17）
+
+**前提**：这一步要装好 **1.9.17**（`harness --version`）。1.9.16 上选 Reply language 浏览器会卡死；原因是推断的（Mac 上复现不出来），所以这一步要在这台电脑上确认。
+
+1. Super 页，输入框右边 Send 旁的 **⋯**。Reply language 用鼠标选 **中文**，再选 **English**，再选回第一项（默认）。**照片 1-9a**：浏览器没卡，菜单还开着，显示的是最后选的；鼠标放在 ⋯ 上，写着选了什么（选默认时不写）。
+2. 同一个菜单，这次用键盘：点一下 Reply language，用 ↑ ↓ 换，回车。**照片 1-9b**：没卡，值对。
+3. 输入框里打 `@<一个任务名> `（或者点上面一个任务的头像），再点 **⋯**。Model 换一个，Thinking 换一档，Reply language 换一个，最后按 **Reset**。**照片 1-9c**：每一下都没卡；换了 Model 后 Thinking 的档位跟着变；Reset 后都回到默认。
+4. 一个有两轮以上的任务，打开它的报告（Report），上面的 Rounds 选另一轮。**照片 1-9d**：页面换成那一轮，没卡。
+5. 有 autorun 在等你回答的问题时（没有就跳过）：问题窗口里的问题下拉框选另一个问题。**照片 1-9e**：没卡，跳到那个问题。
+
+还卡的话：记下是第几步、用鼠标还是键盘，再拍浏览器的版本（地址栏打开 `edge://version` 或 `chrome://version`）。

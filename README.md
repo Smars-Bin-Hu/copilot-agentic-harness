@@ -8,7 +8,7 @@ The open checks cover 1.9.2 to 1.9.13 on one install of **1.9.13** (1.9.10 does 
 
 | File | Aspect | Cost |
 | --- | --- | --- |
-| `checks/1-board-looks.md` | The board's look and speed | None |
+| `checks/1-board-looks.md` | The board's look and speed; step 9 needs **1.9.17** (the Super ⋯ menu no longer freezes the browser) | None |
 | `checks/2-chats.md` | Chats and extension processes | Small (Haiku) |
 | `checks/3-gate.md` | Gate and approvals; pushes a test branch and opens a draft PR | Small (Haiku) |
 | `checks/4-subagents.md` | Workers, readers, the requirement check, proposed tasks, Super's pictures in a new task | Medium (Sonnet workers) |

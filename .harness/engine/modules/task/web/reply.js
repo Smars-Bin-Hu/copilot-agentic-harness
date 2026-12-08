@@ -12,7 +12,7 @@
 
 const REPLY = (function () {
   const NS = "http://www.w3.org/2000/svg";
-  const info = {name: "", show: false, state: "", ask: "", why: "", count: 0, settings: null, drafts: null, settingsSig: null};
+  const info = {name: "", show: false, state: "", ask: "", asked: false, why: "", count: 0, settings: null, drafts: null, settingsSig: null};
   const mine = {open: false, lang: "", busy: false, by: "", fallback: "", previewing: false, timer: 0};
   const MAC = /Mac|iPhone|iPad/.test(navigator.platform || "");
 
@@ -71,6 +71,7 @@ const REPLY = (function () {
   const files = CHAT.fileTray(box, said, () => sync());
   const hint = h("span", {class: "hint rp-hint"});
   const kbd = h("kbd", null, (MAC ? "⌘" : "Ctrl") + " ↵");
+  const fresh = h("button", {type: "button", class: "act chat-act", hidden: "", title: t("desk.newchat.tip")}, t("desk.newchat.go"));  // 1.9.14: the way out of a chat that cannot take a message and has nothing to answer
   const save = h("button", {type: "button", class: "act", title: t("desk.reply.draft.tip")}, t("desk.reply.draft"));
   const go = h("button", {type: "button", class: "act hot live big"}, t("desk.reply.send"));
   const later = h("button", {type: "button", class: "act", hidden: "", title: t("desk.reply.queue.tip")}, t("desk.reply.queue"));
@@ -169,10 +170,11 @@ const REPLY = (function () {
   const fillSkills = () => {};  // 1.6.64's chips: now the menu above, filled when it opens
   const head = h("div", {class: "rp-h", title: t("desk.reply.move")}, h("b", null, t("desk.reply.title")), close);
   const edges = ["n", "s", "e", "w", "ne", "nw", "se", "sw"].map((edge) => h("div", {class: "rp-edge rp-" + edge, "data-edge": edge, "aria-hidden": "true"}));
+  const foot = h("div", {class: "rp-f"}, hint, fresh, kbd, save, later, go);
   const panel = h("div", {class: "rp", role: "dialog", "aria-label": t("desk.reply.title"), hidden: ""}, head,
     h("div", {class: "rp-scroll"}, quoteBox, box, files.tray,
       h("div", {class: "rp-lang"}, files.attach, files.picker, skillBtn, h("span", {class: "sub"}, t("desk.send.lang")), h("span", {class: "chips"}, chips)),
-      settingsSlot, draftBox, whole, waiting, said), h("div", {class: "rp-f"}, hint, kbd, save, later, go), edges);
+      settingsSlot, draftBox, whole, waiting, said), foot, edges);
   const bar = h("div", {class: "rp-bar"}, pill, halt, back, again);
   document.body.append(h("div", {class: "rp-fade", "aria-hidden": "true"}), bar, panel, skillMenu);
   // 1.9.5 (U-d): the bar never steps aside. It used to fade while a button of the page lay under it (retest N11), so a held card at the end of Live kept it gone until the person scrolled. Now the page ends with room for it
@@ -239,14 +241,26 @@ const REPLY = (function () {
     return live && live.bound && live.state ? live.state : info.state;
   };
 
-  // What the button does now: send when idle, steer while it works; nothing while the chat waits for a person's yes or when it cannot be reached.
+  // 1.9.14: the chat waits for a person (`input`) and the page has nothing to answer it with (`info.asked`: the board holds no question or call of this chat: its session went on with another
+  // task, or the host's list is old). "Answer that first" with nothing to answer is a dead end: after a few seconds (the page's data may be a second behind the chat's state) the panel says so and
+  // offers a new chat. A chat in an error or in a state nobody knows gets the same way out.
+  const STUCK_MS = 4000;
+  let stuckAt = 0;
+  function stuck(state) {
+    if (state !== "input" || info.asked) { stuckAt = 0; return false; }
+    if (!stuckAt) { stuckAt = Date.now(); setTimeout(() => sync(), STUCK_MS + 50); }
+    return Date.now() - stuckAt >= STUCK_MS;
+  }
+
+  // What the button does now: send when idle, steer while it works; nothing while the chat waits for a person's yes or when it cannot be reached. `out`: Send is off and a new chat is the way out.
   function mode() {
     const state = stateNow();
+    const dead = stuck(state);
     if (document.documentElement.classList.contains("vs-down")) return {kind: "off", hint: t("desk.reply.off")};
     if (state === "busy") return {kind: "steer", hint: t("desk.reply.steer.hint")};
     if (state === "idle") return {kind: "send", hint: ""};
-    if (state === "input") return info.ask === "question" ? {kind: "send", hint: t("desk.reply.say")} : {kind: "off", hint: t("desk.reply.input")};  // 1.8.4: a question the agent asked: the words skip it (the server decides); a command to allow, or not known: off
-    return {kind: "off", hint: t("desk.reply.state", {state: t("desk.chat." + (state || "unknown"))})};
+    if (state === "input") return info.ask === "question" ? {kind: "send", hint: t("desk.reply.say")} : dead ? {kind: "off", hint: t("desk.reply.stuck"), out: true} : {kind: "off", hint: t("desk.reply.input")};  // 1.8.4: a question the agent asked: the words skip it (the server decides); a command to allow, or not known: off
+    return {kind: "off", hint: t("desk.reply.state", {state: t("desk.chat." + (state || "unknown"))}), out: ["error", "unknown"].includes(state)};
   }
 
   function sync() {
@@ -262,6 +276,8 @@ const REPLY = (function () {
     go.disabled = mine.busy || now.kind === "off" || !box.value.trim() || files.reading();
     save.disabled = mine.busy || !box.value.trim() || !info.saveDraft;
     if (hint.textContent !== now.hint) hint.textContent = now.hint;
+    fresh.hidden = !now.out || !info.show || Boolean(info.starting);
+    foot.classList.toggle("rp-out", !fresh.hidden);  // the sentence gets a line of its own over the buttons: three buttons leave it no room in a narrow panel
     const state = stateNow(), live = liveNow();
     halt.hidden = state !== "busy" || !info.show;
     // Withdraw only when there is something to take back (1.7.26): a message nobody has answered yet (the agent is at work, stopped, asked, failed, or the chat idles with the message still the last line).
@@ -426,6 +442,7 @@ const REPLY = (function () {
   pill.addEventListener("click", () => (mine.open ? shut(true) : open()));
   close.addEventListener("click", () => shut(true));
   go.addEventListener("click", () => send(false));
+  fresh.addEventListener("click", () => { const name = info.name; shut(false); chatGoOn(name); });  // the dialog of a new chat (common.js): what is in the box stays there
   later.addEventListener("click", () => send(true));
   save.addEventListener("click", saveDraft);
   halt.addEventListener("click", () => { shut(false); CHAT.stop({name: info.name}); });  // its own confirm dialog; this panel steps aside

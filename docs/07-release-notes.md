@@ -9,6 +9,13 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.14 (2026-12-07)
+
+### Fixed
+
+- **A task no session holds starts its new chat with one button** (1.9.14): the card "No session holds this task" on a task page has Go on in a new chat; before, it gave words to copy into a chat by hand.
+- **Say something is no longer a dead end when the chat waits for something the board cannot show** (1.9.14): a chat that waits for a yes or an answer, with no card on the page to give it (its session went on with another task), kept Send grey and said "Answer that first". After a few seconds the panel now says so and offers Go on in a new chat; a chat in an error or an unknown state offers it too.
+
 ## 1.9.13 (2026-12-07)
 
 ### Fixed

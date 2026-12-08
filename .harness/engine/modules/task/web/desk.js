@@ -1366,7 +1366,10 @@
       return {title: desk.waiting.charAt(0).toUpperCase() + desk.waiting.slice(1), hint: why === "stopped" ? "" : words, tip: why === "stopped" ? words : "",  // 1.9.5 (U-h): "Read what the agent wrote and answer it" is what the Answer button already says; the others are what to do and stay
         prompt: why.startsWith("go-") ? t("desk.go." + why.slice(3) + (why === "go-req" ? REQ_NEXT(desk.kind) : "")) : form ? "" : why === "tests" ? t("desk.tests.prompt") : why === "run" ? t("desk.run.prompt", {env: handed.env || ""}) : ""};
     }
-    if (desk.state === "unheld") return {title: t("desk.actions.unheld"), hint: t("desk.actions.unheld.hint"), prompt: t("desk.unheld.prompt", {name: desk.name})};
+    if (desk.state === "unheld") {  // 1.9.14: a served page makes the new chat itself (one button); a saved copy still gives the words to say in a chat
+      const go = served() && typeof goOnButton === "function";
+      return {title: t("desk.actions.unheld"), hint: t(go ? "desk.actions.unheld.go" : "desk.actions.unheld.hint"), prompt: go ? "" : t("desk.unheld.prompt", {name: desk.name}), newchat: go};
+    }
     if (stateOf(desk, served()) === "quiet") return {title: t("desk.actions.quiet"), hint: t("desk.actions.quiet.line"), tip: t("desk.actions.quiet.hint")};  // 1.9.5 (U-h): one line (what to do); the whole reading is the hover
     if (desk.waiting) return {title: desk.waiting.charAt(0).toUpperCase() + desk.waiting.slice(1), hint: ""};  // a reason with no card of its own: never "nothing waits" (B62)
     return {none: true};  // 1.9.5: a task with nothing waiting says nothing (it was "Nothing waits for you")
@@ -1564,7 +1567,7 @@
     return h("section", {class: "tk-need"},
       h("div", {class: "tk-need-h"}, h("div", {class: "tk-need-t"}, h("h2", {title: idle && idle.tip || null}, idle ? idle.title : t("desk.actions.title")), askBubble()), items.length || desk.waiting ? waitedLine() : null),
       notes,
-      idle ? [idle.hint ? h("p", {class: "hint"}, idle.hint) : null, resumeButton(), idle.prompt ? promptLine(idle.prompt) : null, jump]
+      idle ? [idle.hint ? h("p", {class: "hint"}, idle.hint) : null, resumeButton(), idle.newchat ? goOnButton(desk.name, "big") : null, idle.prompt ? promptLine(idle.prompt) : null, jump]
         : h("div", {class: "tk-acts"}, items.map((item) => h("div", {class: "tk-act"}, talkTips(row, item), ["question", "confirm"].includes(item.action) && desk.ask && served() ? h("div", {class: "tk-asked"}, askCard().build()) : null))));  // what the chat asks is on the card, not only behind the bubble (1.7.38, C11 T2-13)
   }
 
@@ -2114,7 +2117,7 @@
     if (typeof REPLY !== "undefined" && served()) {
       const show = hasStream() && bound;
       if (show) draftsBox();  // loads the drafts (the badge counts them) even while the panel is shut
-      REPLY.update({name: desk.name, show, starting: startingNow(), reply: desk.reply_lang, state: chat ? chat.state || "" : "", ask: desk.ask && desk.ask.kind === "question" ? "question" : "", count: drafts.items ? drafts.items.length : 0, settings: () => settingsRow(), settingsSig: JSON.stringify([desk.settings, desk.status, chat && [chat.model, chat.effort]]), drafts: drafts.node, saveDraft: (text) => draftCall({op: "add", text})});
+      REPLY.update({name: desk.name, show, starting: startingNow(), reply: desk.reply_lang, state: chat ? chat.state || "" : "", ask: desk.ask && desk.ask.kind === "question" ? "question" : "", asked: Boolean(desk.ask), count: drafts.items ? drafts.items.length : 0, settings: () => settingsRow(), settingsSig: JSON.stringify([desk.settings, desk.status, chat && [chat.model, chat.effort]]), drafts: drafts.node, saveDraft: (text) => draftCall({op: "add", text})});
     }
   }
 

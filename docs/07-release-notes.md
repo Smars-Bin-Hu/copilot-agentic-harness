@@ -9,6 +9,12 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.16 (2026-12-08)
+
+### Fixed
+
+- **A stopped run no longer says it waits for the chat** (1.9.16): a run you switched off while it waited for a busy chat kept the line "Waiting for the chat to be free ... The run starts when it is" under "Autorun stopped". The line shows only while the run is on.
+
 ## 1.9.15 (2026-12-08)
 
 ### Fixed

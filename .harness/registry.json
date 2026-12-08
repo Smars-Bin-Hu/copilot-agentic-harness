@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": "1.9.16",
+  "version": "1.9.18",
   "released": "2026-12-08",
   "copyright": "Smars Hu",
   "contributors": [
@@ -193,6 +193,7 @@
         ".harness/tests/test_superstops.py",
         ".harness/tests/test_superroute.py",
         ".harness/tests/test_superdirect.py",
+        ".harness/tests/test_select_change_redraw.py",
         ".harness/tests/test_superfeed.py",
         ".harness/tests/test_superpreview.py",
         ".harness/tests/test_superhome.py",
@@ -371,6 +372,7 @@
         ".harness/tests/test_v199_faces.py",
         ".harness/tests/test_task_propose.py",
         ".harness/tests/test_superfiles.py",
+        ".harness/tests/test_supernew.py",
         ".harness/tests/test_rewind.py",
         ".harness/tests/test_testdefects.py",
         ".harness/tests/test_testrecord.py",

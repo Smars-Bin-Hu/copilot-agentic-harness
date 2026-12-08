@@ -127,10 +127,30 @@ def external_subagent(action: Any, command: str, agent: str) -> str:
 
 
 def external_denied(action: Any, command: str, hint: Any = "") -> str:
-    """`command` is the whole line as the agent wrote it: the person copies it, so its quotes must stay. `hint` (1.7.38, D1-7): the system's own words on what to do instead."""
-    text = say("gate.external.denied", place=place(action.system, action.env), verb=word(action.verb), call=command)
+    """`command` is the whole line as the agent wrote it: the person copies it, so its quotes must stay. `hint` (1.7.38, D1-7): the system's own words on what to do instead.
+    (1.9.18) When words outside the statements made the call a write (`-o` outside the task folder, `-q`), the line names them, and when every statement reads, it says the call runs without them."""
+    if getattr(action, "words", "") or getattr(action, "stdin", False):
+        key = "gate.external.denied_words" if getattr(action, "only_words", False) else "gate.external.denied_because"
+        text = say(key, place=place(action.system, action.env), verb=word(action.verb), why=words_why(action), call=command)
+    else:
+        text = say("gate.external.denied", place=place(action.system, action.env), verb=word(action.verb), call=command)
     shown = messages.pick(hint) if hint else ""
     return text + messages.gap() + shown if shown else text
+
+
+def words_why(action: Any) -> str:
+    """(1.9.18) What made a call a write besides its statements, in one or a few sentences: no statement to read (the program reads its input), statements that are not only reads, each output file outside the
+    task folder with where it lands, and the other words (`-q`, `SQLCMDINI=`)."""
+    outputs = list(getattr(action, "outputs", ()) or ())
+    written = {one for one, _where in outputs}
+    others = [one for one in str(getattr(action, "words", "")).split(", ") if one and one not in written]
+    parts = [say("gate.external.why_stdin")] if getattr(action, "stdin", False) else []
+    if getattr(action, "words", "") and not getattr(action, "only_words", False) and not parts:
+        parts.append(say("gate.external.why_statements"))
+    parts += [say("gate.external.why_output", words=one, where=where) for one, where in outputs]
+    if others:
+        parts.append(say("gate.external.why_words", words=", ".join(others)))
+    return " ".join(parts)
 
 
 def external_denied_file(action: Any, command: str) -> str:
@@ -187,6 +207,8 @@ def external_outbox(action: Any, command: str, handle: str, minutes: int, draft:
     note = say(key, file=action.file) + gap if key else ""
     if getattr(action, "zone", "") == "broken":  # 1.7.38 (G-1): a file of the tool pack is faulty: the call waits, and the line says which file and what is wrong
         note = say("gate.external.broken", note=action.note) + gap
+    elif not key and getattr(action, "zone", "") == "ask" and (getattr(action, "words", "") or getattr(action, "stdin", False)):  # 1.9.18: words outside the statements made it a write: the line names them, not as a statement on no list
+        note = (say("gate.external.zone_ask", statement=action.note, place=place(action.system, action.env)) + " " if not getattr(action, "only_words", False) and action.note else "") + say("gate.external.zone_words", why=words_why(action)) + gap
     elif not key and getattr(action, "zone", "") == "ask" and action.note:  # 1.7.38: a call of a type with lists that is on no list: it waits, and opening the connection will not pass it
         note = say("gate.external.zone_ask", statement=action.note, place=place(action.system, action.env)) + gap
     text = note + (say("gate.external.changed_file", files=", ".join(str(one) for one in changed)) + gap if changed else "") + say("gate.external.outbox", what=_what(action, "gate.external.outbox"), call=command, code=handle, minutes=minutes, where=where)  # 1.9.2 (U12): `handle`, the agent's name for the call, goes where the code went; the code the person types is never here

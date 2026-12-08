@@ -60,6 +60,10 @@ class Action:
     reason: str = ""  # zone "refuse": the type's reason for it, in the language of the session: tells the agent the right way
     option: str = ""  # zone "unpinned" (1.7.38, C13 F2): the option the type names the target with (`-S`), for the words that tell the agent the right way
     blind: bool = False  # (1.8.51) zone "ask" because the gate did not see all the call does: a file it could not read, input it cannot see (stdin, SQLCMDINI), or words it cannot place (`-o` outside the task folder). An opened connection does not pass it
+    words: str = ""  # (1.9.18) zone "ask": the words outside the statements that made the call a write (`-o out.txt`, `-q`, `SQLCMDINI=`), as written: the refusal and the card name them
+    outputs: Tuple[Tuple[str, str], ...] = ()  # (1.9.18) each output file outside the task folder: (the option and its file as written, where the file lands from the folder the call runs in)
+    stdin: bool = False  # (1.9.18) zone "ask": the call gives the gate no statement to read (no text, no script file): the program reads its input, which the gate does not see
+    only_words: bool = False  # (1.9.18) every statement is on the read list: the words alone made it a write, so without them (or with the file inside the task folder) the call reads
     via: str = ""  # zone "unpinned" (1.7.38, C13 FR 5): the connection the call was written for with `harness as <alias> --`: that gives its sign-in, not its server, so the words say how to write the server
 
     def facts(self) -> Dict[str, Any]:
@@ -740,13 +744,14 @@ def _output_bases(ctx: "_Ctx") -> List[str]:
     return folders
 
 
-def _without_task_outputs(system: Dict[str, Any], args: List[str], ctx: "_Ctx") -> List[str]:
+def _without_task_outputs(system: Dict[str, Any], args: List[str], ctx: "_Ctx") -> Tuple[List[str], List[Tuple[str, str]]]:
     """The words of the call without each output option (`outputs.options` of the type: `-o`, `--output-file`) and its file, when the file is inside the task folder (`_in_task_folder`). An output file anywhere else stays in
-    the words: the call asks, as a write."""
+    the words: the call asks, as a write. (1.9.18) Also each one that stays: (the option and its file as written, where the file lands), for the words of the refusal."""
     options = [str(one) for one in ((system.get("outputs") or {}).get("options") or [])]
     if not options:
-        return args
+        return args, []
     out: List[str] = []
+    outside: List[Tuple[str, str]] = []
     index = 0
     while index < len(args):
         word = args[index]
@@ -763,9 +768,39 @@ def _without_task_outputs(system: Dict[str, Any], args: List[str], ctx: "_Ctx") 
         if step and _in_task_folder(value, ctx):
             index += step
             continue
+        if step:
+            outside.append((" ".join(args[index:index + step]), _lands(value, ctx)))
         out.append(word)
         index += 1
-    return out
+    return out, outside
+
+
+def _lands(path: str, ctx: "_Ctx") -> str:
+    """(1.9.18) Where an output file lands, from the folder the call runs in (the last one `_output_bases` gives), as the person reads it; the path as written when the shell fills it in (a variable, `~`, a glob)."""
+    if not path or _SPECIAL.search(path) or "$" in path:
+        return path
+    try:
+        return os.path.normpath(os.path.join(_output_bases(ctx)[-1], path))
+    except (TypeError, ValueError):
+        return path
+
+
+def _write_words(system: Dict[str, Any], text: str, outside: List[Tuple[str, str]]) -> str:
+    """(1.9.18) The words outside the statements that made a call a write: each output file outside the task folder as written, then what else a `verbs` rule of a write, exec or destroy matched (`-q`, `SQLCMDINI=`),
+    each once, in order. The output options themselves are not said twice."""
+    found = [written for written, _where in outside]
+    options = [str(one) for one in ((system.get("outputs") or {}).get("options") or [])]
+    for rule in system.get("verbs") or []:
+        if rule.get("verb") not in (WRITE, EXEC, DESTROY):
+            continue
+        try:
+            matches = [hit.group(0).strip() for hit in re.finditer(rule["pattern"], text, re.IGNORECASE)]
+        except (re.error, KeyError, TypeError):
+            continue
+        for hit in matches:
+            if hit and hit not in found and not (outside and any(hit == option or hit.startswith(option) for option in options)):
+                found.append(hit)
+    return _short(", ".join(found))
 
 
 def _by_lists(system: Dict[str, Any], name: str, env: str, target: str, text: str, call: str, args: List[str], ctx: "_Ctx", lead: List[str]) -> Action:
@@ -773,11 +808,13 @@ def _by_lists(system: Dict[str, Any], name: str, env: str, target: str, text: st
     refuse list first (whatever else is wrong with the call), then a call that gave the gate nothing to read, a text with a shell variable in it or a file the gate could not read (asks), then the lists.
     `verbs` do not decide the zone: they say what kind of call it is (write, exec, destroy), and the type's `rules` for the environment decide what that kind gets (1.7.38, C13 SQL: before, a destroy of a type
     with lists was always refused; now the sample type asks for it on DEV and IST, and refuses it elsewhere)."""
-    args = _without_task_outputs(system, args, ctx)  # 1.7.38 (C13 FR 22): `-o file` into the task folder is a local write: the call is judged by its statements as without it
+    args, outside = _without_task_outputs(system, args, ctx)  # 1.7.38 (C13 FR 22): `-o file` into the task folder is a local write: the call is judged by its statements as without it
     read = inputfiles.read(system, args, ctx.root, ctx.folder, ctx.cwd, ctx.line or text)
     rest = inputfiles.verb_of_text(system, " ".join(lead + ([read.rest] if read else args)))  # the words that are no statement: the settings before the program (`SQLCMDINI=file`) and its options (`-o file`, `-q`)
     if read is None or not read.sources:  # the program reads what it is given on its input: nothing the gate sees
-        return Action(name, env, strict([rest, WRITE]), target, text, named=rest is not None, call=call, zone=statements.ASK, blind=True)
+        heavy = rest in (WRITE, EXEC, DESTROY)
+        return Action(name, env, strict([rest, WRITE]), target, text, named=rest is not None, call=call, zone=statements.ASK, blind=True, stdin=True,
+                      words=_write_words(system, " ".join(lead + args), outside) if heavy else "", outputs=tuple(outside) if heavy else ())
     joined = " ; ".join(_kind_text(item) for item in read.items)
     label = inputfiles.strictest([inputfiles.verb_of_text(system, joined), rest])
     verdict = statements.judge(system, read.items)
@@ -791,8 +828,11 @@ def _by_lists(system: Dict[str, Any], name: str, env: str, target: str, text: st
     why = read.state  # "unread", "twice": a file the gate could not read, or may change before it runs
     if why or read.unsure or verdict.zone == statements.ASK or rest in (WRITE, EXEC):
         about = read.file if why else read.unsure or ((verdict.quote or verdict.statement) if verdict.zone == statements.ASK else read.rest)
+        heavy = rest in (WRITE, EXEC, DESTROY)  # the words outside the statements alone make it a write (1.9.18: named in the refusal and on the card)
+        words = _write_words(system, " ".join(lead + [read.rest]), outside) if heavy else ""
         return Action(name, env, strict([label, WRITE]), target, text, named=label is not None and not why, call=call, file=read.file if why else "", file_why=why, zone=statements.ASK, note=_short(about),
-                      blind=bool(why or read.unsure or rest in (WRITE, EXEC)))
+                      blind=bool(why or read.unsure or rest in (WRITE, EXEC)), words=words, outputs=tuple(outside) if heavy else (),
+                      only_words=bool(words) and not why and not read.unsure and verdict.zone == statements.READ)
     if verdict.zone == statements.WRITE:
         return Action(name, env, strict([label, WRITE]), target, text, named=True, call=call, zone=statements.WRITE)
     if label == DESTROY:  # (C13 RE-A M6) the read list says read, the verbs say destroy: a read list that is too wide; the person decides

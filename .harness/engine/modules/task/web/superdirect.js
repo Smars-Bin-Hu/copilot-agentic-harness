@@ -111,7 +111,7 @@ const SUPERDIRECT = (function () {
   function menu(box, fit, closed) {
     let task = "", opened = false, pop = null, mine = null, own = false;  // mine: the checks of a card ("" none, "0".."9"); null: the page's; own: the words are for the Super agent itself (1.9.2, N1)
     const said = h("div", {class: "bad sa-dmsg"});
-    const redraw = () => { if (!opened && !button.isConnected) { menus.delete(self); return; } paint(); if (opened) fill(); };
+    const redraw = () => { if (!opened && !button.isConnected) { menus.delete(self); return; } paint(); if (opened) refresh(); };
     const files = CHAT.fileTray(box, said, redraw);
     const button = h("button", {type: "button", class: "sa-dopt", "aria-haspopup": "true", "aria-expanded": "false"}, h("span", {class: "sa-dico", "aria-hidden": "true"}, "⋯"), h("span", {class: "sa-ddot", hidden: ""}));
     const count = () => files.list().length;
@@ -124,59 +124,82 @@ const SUPERDIRECT = (function () {
       if (self.onchange) self.onchange();
     }
     const choose = (label, select) => h("label", {class: "sa-dfield"}, h("span", {class: "sa-dlabel"}, label), select);
+    // A choice made in the open menu updates its controls where they are: the menu is never drawn again while a choice is being made. A <select> taken off the page in its own
+    // change event leaves the browser's open list of options without its owner: on the company PC (Windows) the browser froze when the reply language was picked (1.9.17).
+    // `built`: what the open menu was drawn for; only a menu drawn for something else (the other words, another task, the models came, the task closed) is drawn again, after the event.
+    let built = null;
+    const shutNow = () => Boolean(closed && task && closed(task));  // a closed task: the checks are done on what was delivered, and the task is not reopened (1.8.20)
+    function refresh() {
+      if (built && built.own === own && built.task === task && built.models === models && built.shut === shutNow()) { built.sync(); place(); return; }
+      setTimeout(() => { if (opened) fill(); }, 0);
+    }
+    const others = () => { for (const other of menus) other.redraw(); };
+    // The options of a select, set again only when the list itself changed (a new list under an open select is the same trap as a new select).
+    function optionsOf(select, list) {
+      const sig = JSON.stringify(list);
+      if (select.dataset.sig === sig) return;
+      select.dataset.sig = sig;
+      select.replaceChildren(...list.map(([value, label]) => h("option", {value}, label)));
+    }
     function fillOwn() {  // the words for the Super agent: the reply language, then the files
       const lang = h("select", {"aria-label": t("desk.send.lang")}, h("option", {value: ""}, t("board.new.thinking.default")), h("option", {value: "en"}, t("desk.send.lang.en")), h("option", {value: "zh"}, t("desk.send.lang.zh")));
       lang.value = state.lang;
-      lang.addEventListener("change", () => { state.lang = lang.value; keep(); for (const other of menus) other.redraw(); });
+      lang.addEventListener("change", () => { state.lang = lang.value; keep(); others(); });
       const reset = h("button", {type: "button", class: "sa-dreset", title: t("super.direct.reset.tip")}, t("super.direct.reset"));
-      reset.addEventListener("click", () => { state = {...DEFAULT}; keep(); for (const other of menus) other.redraw(); });
+      reset.addEventListener("click", () => { state = {...DEFAULT}; keep(); others(); });
       pop.replaceChildren(choose(t("desk.send.lang"), lang), h("div", {class: "sa-dfoot"}, files.attach, reset), files.picker, said);
+      built = {own: true, task, models, shut: shutNow(), sync: () => { lang.value = state.lang; }};
       place();
     }
     function fill() {
       if (own) { fillOwn(); return; }
       const model = h("select", {"aria-label": t("board.new.model")});
       model.append(h("option", {value: ""}, t("super.direct.model.own")), h("option", {value: HOST}, t("board.new.model.chat")), ...CHAT.modelOptions(models || [], (item) => item.name));  // 1.10: grouped by source on the CLI way
-      if (state.model !== HOST && !(models || []).some((item) => item.id === state.model)) state.model = models ? "" : state.model;
-      model.value = state.model;
-      const found = modelOf(effective(task));
-      const levels = levelsOf(found);
       const think = h("select", {"aria-label": t("board.new.thinking")});
-      think.append(h("option", {value: ""}, t("board.new.thinking.default")), ...levels.map((one) => h("option", {value: one}, thinkingLabel(one, found))));
-      if (!levels.includes(state.thinking)) state.thinking = "";
-      think.value = state.thinking;
-      think.disabled = !levels.length;
-      const sizes = sizesOf(found);
       const room = h("select", {"aria-label": t("board.new.context"), title: t("desk.set.context.tip")});
-      room.append(h("option", {value: ""}, t("board.new.thinking.default")), ...sizes.map((item) => h("option", {value: String(item.id)}, item.label)));
-      if (!sizes.some((item) => String(item.id) === String(state.context))) state.context = "";
-      room.value = String(state.context || "");
       const busy = h("select", {"aria-label": t("super.direct.busy"), title: t("super.direct.busy.tip")}, h("option", {value: "queue"}, t("super.direct.busy.queue")), h("option", {value: "steer"}, t("super.direct.busy.steer")));
-      busy.value = state.busy;
       const lang = h("select", {"aria-label": t("desk.send.lang")}, h("option", {value: ""}, t("board.new.thinking.default")), h("option", {value: "en"}, t("desk.send.lang.en")), h("option", {value: "zh"}, t("desk.send.lang.zh")));
-      lang.value = state.lang;
-      const shut = Boolean(closed && task && closed(task));  // a closed task: the checks are done on what was delivered, and the task is not reopened (1.8.20)
+      const shut = shutNow();
       const checksName = t(shut ? "super.direct.checks.after.name" : "super.direct.checks.name");
       const checks = h("select", {"aria-label": checksName, title: shut ? t("super.direct.checks.after.hint") : t("super.direct.checks.tip")}, h("option", {value: ""}, t("super.direct.checks.none")), ...Array.from({length: MAXN + 1}, (_, n) => n).map((n) => h("option", {value: String(n)}, String(n))));
-      checks.value = mine === null ? state.checks : mine;
       const fresh = h("input", {type: "checkbox"});
-      fresh.checked = state.newChat;
-      const rows = [choose(t("board.new.model"), model), choose(t("board.new.thinking"), think)];
-      if (sizes.length > 1) rows.push(choose(t("board.new.context"), room));
-      rows.push(choose(t("super.direct.busy"), busy), choose(t("desk.send.lang"), lang), shut ? h("div", {class: "sa-dchecks"}, choose(h("b", null, checksName), checks), h("div", {class: "sa-dhint"}, t("super.direct.checks.after.hint"))) : choose(checksName, checks));
-      const change = (key, value, again) => () => { state[key] = value(); keep(); for (const other of menus) other.redraw(); if (again) fill(); };
-      model.addEventListener("change", () => { state.model = model.value; state.thinking = ""; state.context = ""; keep(); for (const other of menus) other.redraw(); });
+      const roomRow = choose(t("board.new.context"), room);
+      // Every value from the choices: at the first draw and after every change, on the same controls. The thinking levels and the context sizes follow the model.
+      function sync() {
+        if (state.model !== HOST && !(models || []).some((item) => item.id === state.model)) state.model = models ? "" : state.model;
+        model.value = state.model;
+        const found = modelOf(effective(task));
+        const levels = levelsOf(found), sizes = sizesOf(found);
+        optionsOf(think, [["", t("board.new.thinking.default")], ...levels.map((one) => [one, thinkingLabel(one, found)])]);
+        if (!levels.includes(state.thinking)) state.thinking = "";
+        think.value = state.thinking;
+        think.disabled = !levels.length;
+        optionsOf(room, [["", t("board.new.thinking.default")], ...sizes.map((item) => [String(item.id), item.label])]);
+        if (!sizes.some((item) => String(item.id) === String(state.context))) state.context = "";
+        room.value = String(state.context || "");
+        roomRow.hidden = sizes.length <= 1;
+        busy.value = state.busy;
+        lang.value = state.lang;
+        checks.value = mine === null ? state.checks : mine;
+        fresh.checked = state.newChat;
+      }
+      sync();
+      const rows = [choose(t("board.new.model"), model), choose(t("board.new.thinking"), think), roomRow,
+        choose(t("super.direct.busy"), busy), choose(t("desk.send.lang"), lang), shut ? h("div", {class: "sa-dchecks"}, choose(h("b", null, checksName), checks), h("div", {class: "sa-dhint"}, t("super.direct.checks.after.hint"))) : choose(checksName, checks)];
+      const change = (key, value) => () => { state[key] = value(); keep(); others(); };
+      model.addEventListener("change", () => { state.model = model.value; state.thinking = ""; state.context = ""; keep(); others(); });
       think.addEventListener("change", change("thinking", () => think.value));
       room.addEventListener("change", change("context", () => room.value));
       busy.addEventListener("change", change("busy", () => busy.value));
       lang.addEventListener("change", change("lang", () => lang.value));
       fresh.addEventListener("change", change("newChat", () => fresh.checked));
-      checks.addEventListener("change", () => { if (mine === null) { state.checks = checks.value; for (const other of menus) other.redraw(); } else { mine = checks.value; paint(); } });
+      checks.addEventListener("change", () => { if (mine === null) { state.checks = checks.value; others(); } else { mine = checks.value; paint(); } });
       const reset = h("button", {type: "button", class: "sa-dreset", title: t("super.direct.reset.tip")}, t("super.direct.reset"));
-      reset.addEventListener("click", () => { state = {...DEFAULT}; if (mine !== null) mine = ""; keep(); for (const other of menus) other.redraw(); });
+      reset.addEventListener("click", () => { state = {...DEFAULT}; if (mine !== null) mine = ""; keep(); others(); });
       pop.replaceChildren(...rows,
         h("label", {class: "sa-dcheck", title: t("super.direct.new.tip")}, fresh, h("span", null, t("super.direct.new"))),
         h("div", {class: "sa-dfoot"}, files.attach, reset), files.picker, said);
+      built = {own: false, task, models, shut, sync};
       place();
     }
     // Inside the view: right edges meet, the menu opens upward when there is more room above, and never leaves the view's box.
@@ -202,6 +225,7 @@ const SUPERDIRECT = (function () {
       removeEventListener("resize", place);
       if (pop) pop.remove();
       pop = null;
+      built = null;
       if (back) button.focus();
     }
     function open() {

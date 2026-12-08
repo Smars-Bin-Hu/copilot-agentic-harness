@@ -136,8 +136,7 @@
     box.addEventListener("change", () => {
       pick = box.value;
       try { localStorage.setItem(KEY, pick); } catch (error) { /* kept until the page closes */ }
-      draw();
-      document.getElementById("rounds").focus();
+      setTimeout(() => { draw(); const again = document.getElementById("rounds"); if (again) again.focus(); }, 0);  // 1.9.17: the page is drawn again after the change event, not in it: a <select> taken off the page in its own change event froze the browser on the company PC
     });
     return h("div", {class: "sub"}, t("report.rounds") + " ", box);
   }

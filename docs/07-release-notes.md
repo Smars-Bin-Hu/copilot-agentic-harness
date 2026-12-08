@@ -9,6 +9,21 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.18 (2026-12-08)
+
+### Added
+
+- **Super fills in the New task form for you** (1.9.18): ask Super for a new task and its card can carry the fork source, knowledge base domain, ticket, display name, reply language, connections opened for writes, and the Subagents settings (independent checks, workers, Credits limit, autorun). Each one is a small tag on the card; hover it for the details, and a value the board cannot use is struck through with the reason. Create still opens the form first: check it, change what you want, then press Create there.
+
+### Changed
+
+- **A refusal on prod says which arguments made a read a write** (1.9.18): when every statement of a call only reads and an argument alone (an output file outside the task folder, for one) makes it a write, the message names the argument and where the file would land, so the agent can fix it and run again. A held call on DEV/IST shows the reason as "arguments", with the words on hover.
+
+### Fixed
+
+- **Super's card shows up without a refresh** (1.9.18): when Super's answer arrived before its card was complete, the card never appeared; it now appears as soon as the answer is written.
+- **A task leaves Just made once it runs** (1.9.18): a task started and opened from Super stayed in Just made for an hour. It now leaves the group as soon as its chat takes it up or it needs you.
+
 ## 1.9.17 (2026-12-08)
 
 ### Fixed

@@ -292,3 +292,25 @@ class QueuedAtOnceTests(unittest.TestCase):
         feed = (WEB / "superfeed.js").read_text(encoding="utf-8")
         self.assertIn("function rebind(local, id)", feed)
         self.assertIn("{id: entry.id}", feed)  # the undo uses the server's id once it is known
+
+
+class LateCardTests(unittest.TestCase):
+    """1.9.18 (work PC, 2026-12-08): the talk carries the running turn as it grows, and a proposal block still being written gives no proposals. An answer first drawn then
+    kept its prose and never got its card until a reload (lab: .claude/loops/2026-12-08-super-new-card/test/race.py, before and after)."""
+
+    def test_a_seen_answer_is_drawn_again_when_its_text_or_its_card_comes_later(self) -> None:
+        page = (WEB / "super.js").read_text(encoding="utf-8")
+        merge = page.split("function mergeTalk(list) {", 1)[1].split("\n    }\n", 1)[0]
+        seen = merge.split("seenTalk.has(message.id)) {", 1)[1].split("continue; }", 1)[0]
+        self.assertIn('if (message.role !== "you") agentRefresh(message);', seen)
+        refresh = body_of(page, "function agentRefresh(message) {")
+        self.assertIn("entry.text.replaceWith(text)", refresh)  # the text grows
+        self.assertIn("if (!ACT.has(message.id))", refresh)  # a card that was not drawn yet is drawn now, once
+        self.assertIn("entry.text.after(card)", refresh)
+        self.assertIn("AGENT.set(message.id", body_of(page, "function addAgent(message) {"))
+
+    def test_a_block_still_written_gives_no_proposals_and_the_closed_one_does(self) -> None:
+        from modules.task import superact
+        full = 'Confirm it in the card.\n<harness-proposals>\n[{"kind": "new", "name": "a-b", "text": "x"}]\n</harness-proposals>'
+        self.assertEqual(superact.split(full[:full.index('"name"')]), ("Confirm it in the card.", None))
+        self.assertEqual(superact.split(full)[1], [{"kind": "new", "name": "a-b", "text": "x"}])

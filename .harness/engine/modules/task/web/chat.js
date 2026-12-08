@@ -550,7 +550,7 @@ const CHAT = (function () {
     return at.toLocaleDateString(lang, {day: "numeric", month: "short", ...(at.getFullYear() !== now.getFullYear() ? {year: "numeric"} : {})}) + " " + clock;
   }
   // The tasks this browser just made (1.9.2, F5): the board lists them first, in a "Just made" group, in every view (Needs you too), so a new task is never lost while the agent opens it. A name stays while it is under ten minutes
-  // old, or until the person has opened it (at most an hour). `n`: how many settings were changed in New task, `tip` their lines (the row says it with a small sliders icon).
+  // old, or until the person has opened it (at most an hour); 1.9.18: it leaves at once when its chat is bound and the first message has reached it, or when the task needs the person (board.js `grouped`). `n`: how many settings were changed in New task, `tip` their lines (the row says it with a small sliders icon).
   const JUST_KEY = "harness.board.just", JUST_NEW = 10 * 60 * 1000, JUST_MAX = 60 * 60 * 1000;
   const just = {
     all() {
@@ -563,6 +563,7 @@ const CHAT = (function () {
     add(name, n, tip) { if (!name) return; const all = just.all(); all[name] = {at: Date.now(), n: n || 0, tip: tip || "", opened: false, said: false}; just.save(all); },
     opened(name) { const all = just.all(); if (all[name] && !all[name].opened) { all[name].opened = true; all[name].said = true; just.save(all); } },
     said(name) { const all = just.all(); if (all[name] && !all[name].said) { all[name].said = true; just.save(all); } },
+    left(name) { const all = just.all(); if (all[name]) { delete all[name]; just.save(all); } },  // 1.9.18: the task's chat took it up (or it needs the person): it goes to its own group for good
   };
   // The draft of the form (1.9.2, N3): one, in this browser (localStorage); the name, the words, the kind, the brain level, the More options and the choices of the settings panel. No file or picture is kept.
   const DRAFT_KEY = "harness.newtask.draft";

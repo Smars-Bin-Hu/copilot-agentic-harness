@@ -9,6 +9,12 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.17 (2026-12-08)
+
+### Fixed
+
+- **Picking an option in the Super options menu no longer freezes the browser** (1.9.17): on Windows, choosing a reply language in the ⋯ menu next to Send could freeze the browser. The menu now keeps its controls in place while you choose. The round picker of a task report and the question picker of an autorun run had the same weak spot and are fixed too.
+
 ## 1.9.16 (2026-12-08)
 
 ### Fixed

@@ -278,7 +278,8 @@ const AUTORUN = (function () {
       }
       if (!AUTOQ.visible(state).length) out.push(h("p", {class: "sub qa-none"}, t("desk.aq.none")));
       rail.replaceChildren(...out);
-      pick.replaceChildren(...state.items.map((item) => h("option", {value: item.id, selected: item.id === state.cur ? "" : null}, item.id)));
+      const ids = JSON.stringify(state.items.map((item) => item.id));  // 1.9.17: the list is set again only when it changed: this runs in the select's own change event (Go to), and a new list under an open select froze the browser on the company PC
+      if (pick.dataset.ids !== ids) { pick.dataset.ids = ids; pick.replaceChildren(...state.items.map((item) => h("option", {value: item.id}, item.id))); }
       pick.value = state.cur;
       paintCounts();
       const here = rail.querySelector(".qa-i.cur");

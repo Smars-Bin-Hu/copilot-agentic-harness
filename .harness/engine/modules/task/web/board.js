@@ -104,9 +104,12 @@
   };
   // 1.9.2 (F5): "Just made": the tasks this browser made a moment ago (chat.js `CHAT.just`), first in every view, so a new task is never lost while the agent opens it (it was out of sight in Needs you for a minute or two).
   const justNow = () => (typeof CHAT !== "undefined" && CHAT.just ? CHAT.just.all() : {});
+  // 1.9.18: a task leaves Just made when its chat is bound and the board's first message has reached it (no `starting`: the turn runs or is over), or when it needs the person; the hour is only the fallback for a chat that never starts.
+  const justDone = (row) => row.status === "closed" || needs(row) || Boolean(row.chat && row.chat.bound && !row.starting);
   function grouped() {
     const out = {just: [], needs: [], work: [], rest: [], closed: []};
     const made = justNow();
+    for (const row of rows) if (made[row.name] && justDone(row)) { CHAT.just.left(row.name); delete made[row.name]; }
     for (const row of filtered()) { if (made[row.name] && row.status !== "closed") out.just.push(row); else out[zoneOf(row)].push(row); }
     out.just.sort((a, b) => made[b.name].at - made[a.name].at);
     out.needs.sort((a, b) => (b.waited_s || 0) - (a.waited_s || 0));  // the longest wait on top

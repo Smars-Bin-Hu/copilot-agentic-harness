@@ -306,6 +306,29 @@ class SettingsPanelTests(unittest.TestCase):
             for key in ("br.group.just", "br.group.just.tip", "br.just.toast", "br.just.open"):
                 self.assertIn(key, table, (lang, key))
 
+    def test_a_task_leaves_just_made_once_its_chat_took_it_up_or_it_needs_the_person(self) -> None:
+        # 1.9.18: a task stayed under Just made for its whole hour (two turns done) when it was opened from Super, not from its row: the group hid Working and Needs you
+        import shutil
+        import subprocess
+        board, chat = source("board.js"), source("chat.js")
+        self.assertIn("for (const row of rows) if (made[row.name] && justDone(row)) { CHAT.just.left(row.name); delete made[row.name]; }", board)
+        self.assertIn("left(name) { const all = just.all(); if (all[name]) { delete all[name]; just.save(all); } },", chat)
+        if not shutil.which("node"):
+            self.skipTest("node is not installed: justDone is not run")
+        piece = "\n".join(line for line in board.splitlines() if line.strip().startswith(("const errored =", "function needs(row)", "const justDone =")))
+        common = next(line for line in source("common.js").splitlines() if line.startswith("function stateOf(row, live)"))
+        cases = [
+            ({"status": "open", "state": "working", "state_why": "starting", "starting": {"what": "send"}, "chat": {"bound": False}}, False),  # the chat is being made
+            ({"status": "open", "state": "working", "state_why": "starting", "starting": {"what": "send"}, "chat": {"bound": True}}, False),  # bound, the first message not seen yet
+            ({"status": "open", "state": "working", "state_why": "turn", "chat": {"bound": True}}, True),  # the first turn runs
+            ({"status": "open", "state": "quiet", "chat": {"bound": True}}, True),  # the turn is over
+            ({"status": "open", "state": "waiting", "chat": {"bound": False}}, True),  # it needs the person
+            ({"status": "closed", "state": "closed"}, True),
+        ]
+        script = common + "\nconst live = true;\n" + piece + "\nconsole.log(JSON.stringify(" + json.dumps([row for row, _ in cases]) + ".map(justDone)));"
+        out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(json.loads(out), [want for _, want in cases])
+
     def test_every_text_of_the_panel_is_in_both_languages(self) -> None:
         keys = {}
         for lang in ("en", "zh"):

@@ -725,12 +725,15 @@ def worth(out: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 def totals(root: Path, task: str, out: Dict[str, Any], report: Dict[str, Any]) -> Dict[str, Any]:
     """The task's totals. The time, the Credits and the number of model calls are the report's own (`report`: `taskinsight.build`), the same numbers (B3, B5); what the report does not count
-    (the calls of the evidence, the facts) is counted here. The calls by outcome are the main agent's, as the report counts them; `subagent_calls` are the others."""
+    (the calls of the evidence, the facts) is counted here. The calls by outcome (`ok`, `failed`, `refused`, `held`, `running`) are the whole task's, the main agent's and the subagents', as the
+    report counts failed / denied / held (contract rule 5): `failed` = `failed_tool_calls`, `refused` = `denied`. `main_outcomes` is the same count over the main agent's calls alone;
+    `subagent_calls` is how many of `calls` are the subagents'."""
     calls, prompts = out["calls"], out["prompts"]
     mine = [call for call in calls if not call.get("agent")]
     found: Dict[str, Any] = {"calls": len(calls), "prompts": len(prompts)}
     for word in ("ok", "failed", "refused", "held", "running"):
-        found[word] = sum(1 for call in mine if call["outcome"] == word)
+        found[word] = sum(1 for call in calls if call["outcome"] == word)
+    found["main_outcomes"] = {word: sum(1 for call in mine if call["outcome"] == word) for word in ("ok", "failed", "refused", "held", "running")}
     found["subagent_calls"] = len(calls) - len(mine)
     top = report["totals"]
     for key, source in (("seconds", "active_s"), ("work_s", "active_s"), ("model_s", "model_s"), ("tool_s", "tool_s"), ("person_s", "approval_s"), ("subagent_s", "subagent_s"), ("aiu", "aiu")):

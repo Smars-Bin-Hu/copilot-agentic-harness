@@ -69,6 +69,13 @@ def percent(value: float) -> str:
     return f"{value * 100:.0f}%"
 
 
+def credits_text(value: Optional[float]) -> str:
+    """Credits as the page writes them (task.js `digitsOf`): 2 decimals under 100, 1 from 100, thousands separators. One number, one writing."""
+    if value is None:
+        return "-"
+    return f"{value:,.{1 if abs(value) >= 100 else 2}f}"
+
+
 def amount(value: Optional[float]) -> str:
     """A usage number without noise: 66.6, 9, 31,104."""
     if value is None:
@@ -1068,15 +1075,15 @@ def findings(result: Dict[str, Any]) -> List[Dict[str, Any]]:
     if totals["aiu"] and len(priced) > 1:
         dearest = max(priced, key=lambda entry: entry["aiu"])
         note(
-            "dear_prompt", share(dearest["aiu"], totals["aiu"]), prompt=dearest["n"], aiu=amount(dearest["aiu"]), share=pct(dearest["aiu"], totals["aiu"]),
+            "dear_prompt", share(dearest["aiu"], totals["aiu"]), prompt=dearest["n"], aiu=credits_text(dearest["aiu"]), share=pct(dearest["aiu"], totals["aiu"]),
             turns=dearest["turns"], context=amount(dearest["context_tokens"]),
         )
     if credits and credits["total"] and credits["reread"]["total"]:
         reread = credits["reread"]
         sub = reread["total"] - reread["main"]
-        note("reread", reread["share"], aiu=amount(reread["total"]), share=percent(reread["share"]), expired=reread["expired"], warm=reread["warm"], sub=sub, sub_share=pct(sub, reread["total"]))
+        note("reread", reread["share"], aiu=credits_text(reread["total"]), share=percent(reread["share"]), expired=reread["expired"], warm=reread["warm"], sub=sub, sub_share=pct(sub, reread["total"]))
         if credits["cause"]["warm"] >= 0.05 * credits["total"]:
-            note("warm_rewrite", share(credits["cause"]["warm"], credits["total"]), calls=totals["cache_warm_rewrite_calls"], aiu=amount(credits["cause"]["warm"]), share=pct(credits["cause"]["warm"], credits["total"]))
+            note("warm_rewrite", share(credits["cause"]["warm"], credits["total"]), calls=totals["cache_warm_rewrite_calls"], aiu=credits_text(credits["cause"]["warm"]), share=pct(credits["cause"]["warm"], credits["total"]))
     review = next((stage for stage in result["stages"] if stage["stage"] == CHECK), None)
     if totals["reviews"]:
         counted = {"checks": totals["reviews"], "fails": totals["review_fails"]}
@@ -1094,11 +1101,11 @@ def findings(result: Dict[str, Any]) -> List[Dict[str, Any]]:
         last = squeezed[-1]["compactions"][-1]
         spent = (credits or {}).get("cause", {}).get("compaction") if credits else None
         note("compacted", 0.25, times=totals["compactions"], prompts=messages.joined([str(entry["n"]) for entry in squeezed]), before=amount(last["before"]), after=amount(last["after"]),
-             cost=say("insight.finding.compacted_cost", aiu=amount(spent)) if spent else "")
+             cost=say("insight.finding.compacted_cost", aiu=credits_text(spent)) if spent and credits_text(spent) != "0.00" else "")
     if totals["cache_cold_calls"] and totals["cache_cold_write_tokens"] >= CACHE_COLD_WRITE_MIN:
         gone = (credits or {}).get("cause", {}).get("expired") if credits else None  # the same thing in Credits, when the record has prices
         note("cache_expired", 0.2, calls=totals["cache_cold_calls"], tokens=amount(totals["cache_cold_write_tokens"]),
-             cost=say("insight.finding.cache_expired.cost", aiu=amount(gone), share=pct(gone, credits["total"])) if gone and amount(gone) != "0" else "")
+             cost=say("insight.finding.cache_expired.cost", aiu=credits_text(gone), share=pct(gone, credits["total"])) if gone and credits_text(gone) != "0.00" else "")
     first, largest = totals["context_tokens_first"], totals["context_tokens_max"]
     if first and largest and largest >= first * 1.5 and largest - first >= 10000:
         note("context", 0.3, first=amount(first), largest=amount(largest), times=f"{largest / first:.1f}")
@@ -1124,8 +1131,8 @@ def findings(result: Dict[str, Any]) -> List[Dict[str, Any]]:
             text = ""
             for key, name, twin, extra in clauses:
                 value = values.pop(key)
-                if value > 0 and amount(value) != "0" and twin not in told:
-                    text += say(f"insight.finding.reread.{name}", aiu=amount(value), **extra)
+                if value > 0 and credits_text(value) != "0.00" and twin not in told:
+                    text += say(f"insight.finding.reread.{name}", aiu=credits_text(value), **extra)
             values["parts"] = text
         out.append({"kind": item["kind"], "weight": item["weight"], "text": say(f"insight.finding.{item['kind']}", **values)})
     return out

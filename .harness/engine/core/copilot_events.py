@@ -105,7 +105,7 @@ def new_prompt(at: float) -> Dict[str, Any]:
         "at": at, "end": at, "turns": 0, "model_s": 0.0, "turn_s": 0.0, "approval_s": 0.0, "hook_s": 0.0, "subagent_s": 0.0,
         "tools": [], "subagents": [], "skills": [], "models": [], "calls": [], "aiu": None, "premium_requests": None, "context_tokens": None,
         "input_tokens": None, "output_tokens": None, "queued": False, "text": "", "compactions": [], "cache_calls": [], "thinks": [],
-        "spends": [], "docs": [], "commands": [], "usage": [], "sub_tools": [], "hook_calls": 0,  # usage (report rebuild): every model call and compaction of this prompt, as `usage_call` makes them. commands: the terminal command of each call as it started, only when asked (1.8.22, the Agent actions tab). When the usage came (`at`, aiu, premium, input, output) and when REQ.md or PLAN.md of a task was written: a report splits a prompt by stage with them
+        "spends": [], "docs": [], "commands": [], "usage": [], "sub_tools": [], "hook_calls": 0, "running": 0,  # usage (report rebuild): every model call and compaction of this prompt, as `usage_call` makes them. commands: the terminal command of each call as it started, only when asked (1.8.22, the Agent actions tab). When the usage came (`at`, aiu, premium, input, output) and when REQ.md or PLAN.md of a task was written: a report splits a prompt by stage with them
     }
 
 
@@ -314,6 +314,7 @@ class UsageTracker:
 
     def __init__(self) -> None:
         self.before: Dict[str, Dict[str, Any]] = {}
+        self.squeezed: set = set()  # agents whose context a compaction rewrote and that have not called since
 
     def call(self, row_kind: str, data: Dict[str, Any], at: float, agent: str) -> Dict[str, Any]:
         """The full record of one `session.usage_record`: `{src, at, agent, who, model, effort, reasoning, input, output, read, write, seconds, aiu, priced, bill, expires, state, gap_s, old, prev_input,
@@ -330,7 +331,8 @@ class UsageTracker:
         same = before is not None and before["model"] == model
         old = min(before["input"], sent or 0) if same and before is not None else 0
         expires = seconds(spent.get("cacheExpiresAt"))
-        state = "first" if not same or before is None else "expired" if before["expires"] is not None and at > before["expires"] else "warm"
+        state = ("first" if key not in self.squeezed else "compacted") if not same or before is None else "expired" if before["expires"] is not None and at > before["expires"] else "warm"
+        self.squeezed.discard(key)
         bill = bill_of(spent)
         effort = spent.get("reasoningEffort")
         found = {
@@ -341,6 +343,7 @@ class UsageTracker:
             "tools_n": whole_number(spent.get("availableToolCount")), "tools_tokens": whole_number(spent.get("toolTokenCount")),
             "cause": cause_of(bill, aiu, sent or 0, old, state),
         }
+        found["rewritten"] = max(0, old - (read_tokens or 0)) if state in ("expired", "warm") else 0  # tokens sent before that were billed again (written, not read from the cache): the part `expired` / `warm` of the cause is their price
         found["warm_rewrite"] = bool(who != SMALL and state == "warm" and before is not None and read_tokens is not None and before["input"] - read_tokens > REWRITE_MIN)
         if sent is not None:
             self.before[key] = {"input": sent, "model": model, "expires": expires, "at": at}
@@ -349,17 +352,21 @@ class UsageTracker:
     def compacted(self, agent: str) -> None:
         """A compaction rewrote the agent's context: the next call has nothing before it."""
         self.before.pop(agent, None)
+        self.squeezed.add(agent)
 
 
-def cache_call(spent: Dict[str, Any], at: float, before: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+CALL_STATES = ("first", "compacted", "warm", "expired")  # the one word for a call's cache, from `UsageTracker.call`: report and evidence both read it
+
+
+def cache_call(spent: Dict[str, Any], at: float, before: Optional[Dict[str, Any]], state: str) -> Optional[Dict[str, Any]]:
     """The cache numbers of one model call, or None when Copilot gave none (a missing number is not 0%).
 
-    `state`: `first` (no earlier call of this model in the session), `expired` (the earlier call's cache had run out when
-    this one came) or `warm`. The time a cache lives is read from the record, not assumed: it is not the same for every model."""
+    `state` is the call's, as `UsageTracker.call` says it (one place): `first` (the first call of this agent's context, or the first one on another model), `compacted` (the first call after a
+    compaction: its history was replaced by the summary, so all of it counts as new), `expired` (the call before had its cache run out when this one came) or `warm`. The time a cache lives
+    is read from the record, not assumed: it is not the same for every model."""
     sent, read_tokens, written = number(spent.get("inputTokens")), number(spent.get("cacheReadTokens")), number(spent.get("cacheWriteTokens"))
     if not sent or read_tokens is None or written is None:
         return None
-    state = "first" if before is None else "expired" if before["expires"] is not None and at > before["expires"] else "warm"
     return {
         "at": at, "model": str(spent.get("model") or ""), "input": int(sent), "read": int(read_tokens), "write": int(written),
         "expires": seconds(spent.get("cacheExpiresAt")), "state": state, "gap_s": round(at - before["at"], 1) if before is not None else None,
@@ -537,7 +544,8 @@ def _read(path: Path, text_chars: int, commands: bool = False) -> Optional[Dict[
                     current["turn_s"] += max(0.0, at - turn_started)
                 turn_started = message_at = None
             elif kind == "tool.execution_start":
-                tools[str(data.get("toolCallId"))] = {"name": str(data.get("toolName") or ""), "at": at, "asked": 0.0, "person": waits_for_person(str(data.get("toolName") or ""), data.get("arguments"))}
+                tools[str(data.get("toolCallId"))] = {"name": str(data.get("toolName") or ""), "at": at, "asked": 0.0, "owner": current, "person": waits_for_person(str(data.get("toolName") or ""), data.get("arguments"))}
+                current["running"] += 1  # started and no result yet: a call with no end in the record (`running_calls`)
                 current["docs"].extend(dict(found, at=at) for found in task_docs(str(data.get("toolName") or ""), data.get("arguments")))
                 said = command_of(data.get("arguments")) if commands else ""
                 if said:
@@ -545,6 +553,7 @@ def _read(path: Path, text_chars: int, commands: bool = False) -> Optional[Dict[
             elif kind == "tool.execution_complete":
                 started = tools.pop(str(data.get("toolCallId")), None)
                 if started is not None:
+                    started["owner"]["running"] -= 1
                     metrics = ((data.get("toolTelemetry") or {}).get("metrics") or {}) if isinstance(data.get("toolTelemetry"), dict) else {}
                     ran = max(0.0, at - started["at"] - started["asked"])
                     if started.get("person"):  # the agent waited for a person in this call: that is waiting for the person, as a permission is (1.7.38, C12 TB-04)
@@ -590,10 +599,10 @@ def _read(path: Path, text_chars: int, commands: bool = False) -> Optional[Dict[
                 made = model_call(spent, at)
                 if made is not None:
                     current["calls"].append(made)
-                call = cache_call(spent, at, last_call.get(str(spent.get("model") or "")))
+                call = cache_call(spent, at, last_call.get(str(spent.get("model") or "")), made_call["state"] if made_call is not None else "warm")
                 if call is not None:
                     if made_call is not None:  # what the call cost and why (the one reading of the record)
-                        call.update(aiu=made_call["aiu"], cause=made_call["cause"], warm_rewrite=made_call["warm_rewrite"], agent=made_call["agent"], who=made_call["who"])
+                        call.update(aiu=made_call["aiu"], cause=made_call["cause"], warm_rewrite=made_call["warm_rewrite"], rewritten=made_call["rewritten"], agent=made_call["agent"], who=made_call["who"])
                     current["cache_calls"].append(call)
                     last_call[call["model"]] = call
             elif kind == "session.usage_checkpoint":

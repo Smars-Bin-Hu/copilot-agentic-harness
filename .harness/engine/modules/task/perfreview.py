@@ -56,7 +56,8 @@ def clock(seconds: Optional[float]) -> str:
 
 
 def aiu(value: Optional[float]) -> str:
-    return "-" if value is None else f"{value:.2f} Credits"
+    """Credits as the page and the key points write them (`taskinsight.credits_text`: 2 decimals under 100, 1 from 100)."""
+    return "-" if value is None else f"{perfdata.credits_text(value)} Credits"
 
 
 def share(part: Optional[float], whole: Optional[float]) -> float:
@@ -157,7 +158,7 @@ def span(evidence: Dict[str, Any], text: str) -> Dict[str, Any]:
     spent = [item for item in evidence["models"] if start - 0.5 <= item["at"] <= end + 0.5]
     person = sum(call["seconds"] or 0.0 for call in calls if call.get("person"))
     total = evidence.get("totals") or {}
-    used = sum(item["aiu"] for item in spent)
+    used = sum(item["aiu"] or 0.0 for item in spent)
     return {"span": f"c{first}..c{last}", "calls": len(calls), "seconds": round(end - start, 1), "work_s": round(max(0.0, end - start - person), 1), "person_s": round(person, 1),
             "tool_s": round(sum(call["seconds"] or 0.0 for call in calls if not call.get("person")), 1), "model_calls": len(spent), "aiu": round(used, 4),
             "share_aiu": share(used, total.get("aiu")), "share_time": share(max(0.0, end - start - person), total.get("net_work_s") or total.get("work_s")),
@@ -248,11 +249,12 @@ def overview(evidence: Dict[str, Any]) -> Dict[str, Any]:
     for item in evidence["prompts"]:
         marks = ", ".join(f"{count} {name}" for name, count in sorted(by_prompt.get(item["n"], {}).items()))
         words = flat(item["words"] if item["origin"] in ORIGIN_PERSON else "")
-        lines.append(f"P{item['n']} {item['origin']}" + (" INTERVENTION" if item.get("intervention") else "") + f" · {clock(item.get('work_s'))} · {aiu(item.get('aiu'))} · {calls_in.get(item['n'], 0)} calls"
+        lines.append(f"P{item['n']} {item['origin']}" + (" INTERVENTION" if item.get("intervention") else "") + f" · {clock(item.get('work_s'))} · {aiu(item.get('aiu'))} · {item.get('tool_calls', 0)} calls"
+                     + (f" +{item['subagent_calls']} by subagents" if item.get("subagent_calls") else "") + (f", {item['running_calls']} with no result" if item.get("running_calls") else "")
                      + (f" ({marks})" if marks else "") + (f" · \"{clip(words, 90)}\"" if words else ""))
     worth = evidence["worth"]
     read = sum(len("\n".join(notes(evidence, item["prompt"]))) for item in worth) // 4
-    account = (f"{total['prompts']} prompts" + (f", {total['compacts']} compactions" if total.get("compacts") else "") + f", {total['calls']} calls ({total['failed']} failed, {total['refused']} refused, {total['held']} held), {aiu(total.get('aiu'))}, "
+    account = (f"{total['prompts']} prompts" + (f", {total['compacts']} compactions" if total.get("compacts") else "") + f", {total['calls']} tool calls in the whole task ({total['tool_calls']} by the main agent, {total['subagent_calls']} by subagents" + (f"; {total['running_calls']} of the main agent's with no result" if total.get("running_calls") else "") + f"), of them {total['failed']} failed, {total['refused']} refused, {total['held']} held, {aiu(total.get('aiu'))}, "
                f"work {clock(total.get('work_s'))}, with the person's approvals in it (model {clock(total.get('model_s'))}, tools {clock(total.get('tool_s'))}, subagents {clock(total.get('subagent_s'))}, waiting for the person {clock(total.get('person_s'))})")
     shape = evidence.get("makeup") or {}
     context = [f"{item['part']} ({item['owner']}): {item['per_call']:,} tokens a call, {aiu(item['aiu'])} ({round(item['share'] * 100)}%)" for item in shape.get("parts") or []]

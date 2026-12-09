@@ -141,7 +141,7 @@ def mark_owned(task: str, prompts: List[Dict[str, Any]], picked_up: List[float],
 def merge(into: Dict[str, Any], other: Dict[str, Any]) -> None:
     """A message Copilot queued by itself (the reason of a blocked Stop) goes on with the prompt before it."""
     into["end"] = max(into["end"], other["end"])
-    for key in ("turns", "model_s", "turn_s", "approval_s", "hook_s", "hook_calls", "subagent_s"):
+    for key in ("turns", "model_s", "turn_s", "approval_s", "hook_s", "hook_calls", "running", "subagent_s"):
         into[key] += other[key]
     for key in ("tools", "subagents", "skills", "compactions", "cache_calls", "thinks", "spends", "docs", "calls", "usage", "sub_tools"):
         into[key].extend(other.get(key) or [])
@@ -601,7 +601,7 @@ def review_rounds(data: Dict[str, Any]) -> List[Dict[str, Any]]:
         started, finished = copilot_events.seconds(item.get("started_at")), copilot_events.seconds(item.get("finished_at"))
         found.append({
             "number": item.get("number"), "task_round": item.get("task_round"), "verdict": item.get("verdict") or "", "started_at": item.get("started_at", ""),
-            "at": started, "seconds": round(finished - started, 1) if started is not None and finished is not None else None, "tokens": None, "model": "",
+            "at": started, "round_s": round(finished - started, 3) if started is not None and finished is not None and finished > started else None, "seconds": None, "tokens": None, "model": None, "subagent": None,
         })
     return found
 
@@ -627,7 +627,7 @@ def stage_table(parts: List[Dict[str, Any]], totals: Dict[str, Any]) -> List[Dic
         usage = sum(part["aiu"] for part in inside if part["aiu"] is not None) if totals["aiu"] is not None else None
         row: Dict[str, Any] = {
             "stage": name, "label": stage_label(name), "prompts": len({part["n"] for part in inside}), "active_s": round(time_spent, 3),
-            "aiu": round(usage, 9) if usage is not None else None, "share_time": share(time_spent, totals["active_s"]), "share_aiu": share(usage, totals["aiu"]),
+            "aiu": round(usage, 9) if usage is not None else None, "share_time": share(time_spent, totals["active_s"]), "share_aiu": share(usage, totals["aiu"]) if usage is not None else None,
             "tool_calls": sum(entry["tool_calls"] for entry in inside), "failed_tool_calls": sum(entry["failed_tool_calls"] for entry in inside),
             "denied": sum(entry["denied"] for entry in inside), "held": sum(entry["held"] for entry in inside), "subagents": sum(entry["subagents"] for entry in inside),
         }
@@ -717,7 +717,7 @@ def build(root: Path, task: str, data: Dict[str, Any], use_events: bool = True, 
             "waited_after_s": round(waited, 3) if waited is not None else None,
             "aiu": round(prompt["aiu"], 9) if prompt["aiu"] is not None else None, "cause": cause_sum(caused, True) if caused else None,
             "premium_requests": prompt["premium_requests"], "context_tokens": compacted_to if prompt.get("compact") else (mains[-1]["input"] if mains else None),
-            "turns": prompt["turns"], "tool_calls": len(prompt["tools"]), "failed_tool_calls": len([tool for tool in prompt["tools"] if tool.get("verdict") == "failed"]) + sum(item["failed"] for item in sub_counts.values()),
+            "turns": prompt["turns"], "tool_calls": len(prompt["tools"]), "running_calls": prompt.get("running") or 0, "failed_tool_calls": len([tool for tool in prompt["tools"] if tool.get("verdict") == "failed"]) + sum(item["failed"] for item in sub_counts.values()),
             "slowest_tool": {"name": slowest["name"], "seconds": round(slowest["seconds"], 3)} if slowest and slowest["seconds"] >= 1 else None,
             "input_tokens": prompt.get("input_tokens"), "output_tokens": prompt.get("output_tokens"),
             "subagents": len(prompt["subagents"]), "skills": sorted(set(prompt["skills"])), "models": prompt["models"], "model_calls": model_runs(prompt.get("calls") or []), **counted,
@@ -758,7 +758,7 @@ def build(root: Path, task: str, data: Dict[str, Any], use_events: bool = True, 
         for run in item["subagents"]:  # a reviewer run is the check that had started just before it
             earlier = [check for check in reviews if check["at"] is not None and check["at"] <= run["at"] + MATCH_SECONDS]
             if earlier and earlier[-1]["tokens"] is None and run["agent"].lower() == "reviewer":
-                earlier[-1].update(tokens=run["tokens"], model=run["model"])
+                earlier[-1].update(tokens=run["tokens"], model=run["model"], subagent_id=run.get("id") or "")
                 run["review_round"], run["verdict"] = earlier[-1]["number"], earlier[-1]["verdict"]
             run["at"] = utc_text(run["at"])
     for check in reviews:
@@ -805,7 +805,7 @@ def assemble(task: str, data: Dict[str, Any], items: List[Dict[str, Any]], revie
         "tool_calls": 0, "failed_tool_calls": 0, "denied": 0, "held": 0, "asked": 0, "stop_blocks": 0, "external_calls": 0, "external_denied": 0,
         "aiu": None, "premium_requests": None, "subagent_tokens": None, "context_tokens_first": None, "context_tokens_max": None, "compactions": 0,
         "cache_input_tokens": None, "cache_read_tokens": None, "cache_write_tokens": None, "cache_cold_calls": 0, "cache_cold_write_tokens": 0,
-        "hook_s": None, "hook_calls": 0, "model_calls": {"main": 0, "subagents": 0, "small": 0}, "cache_warm_rewrite_calls": 0,
+        "rewrites": {"expired_calls": 0, "expired_tokens": 0, "warm_calls": 0, "warm_tokens": 0}, "running_calls": 0, "hook_s": None, "hook_calls": 0, "model_calls": {"main": 0, "subagents": 0, "small": 0}, "cache_warm_rewrite_calls": 0,
     }
     peak: Optional[Tuple[int, int]] = None  # (tokens, prompt n) of the largest prompt the main agent sent
     cache_calls: List[Dict[str, Any]] = []
@@ -817,6 +817,7 @@ def assemble(task: str, data: Dict[str, Any], items: List[Dict[str, Any]], revie
         prompts.append(entry)
         for key, value in item["parts"].items():
             add(totals, key, value)
+        totals["running_calls"] += entry["running_calls"]
         for key in ("tool_calls", "failed_tool_calls", "denied", "held", "asked", "stop_blocks", "external_calls", "external_denied"):
             totals[key] += entry[key]
         add(totals, "aiu", prompt["aiu"])
@@ -849,6 +850,7 @@ def assemble(task: str, data: Dict[str, Any], items: List[Dict[str, Any]], revie
             add(totals, "subagent_tokens", run["tokens"])
             subagents.append(run)
 
+    totals["rewrites"] = rewrites_of([call for item in items for call in item["prompt"].get("usage") or []])
     stages = stage_table([share for item in items for share in item["shares"]], totals)
 
     for key in ("active_s", "waiting_s", "paused_s", "model_s", "tool_s", "approval_s", "subagent_s", "other_s", "hook_s", "aiu"):
@@ -859,6 +861,7 @@ def assemble(task: str, data: Dict[str, Any], items: List[Dict[str, Any]], revie
     first = mine[0]["at"] if mine else created
     last = max((prompt["end"] for prompt in mine), default=first)
     used = sorted({sources[prompt["session_id"]] for prompt in mine} or {SOURCE_NONE})
+    reviews = [dict(check) for check in reviews]  # a round's own copy: the number of its subagent is the one of this report
     result = {
         "task": task, "name": data.get("name") or task.rsplit("/", 1)[-1], "kind": data.get("kind", ""), "tier": data.get("tier", ""),
         "status": data.get("status", ""), "round": data.get("round", 1), "as_of": utc_now(),
@@ -870,6 +873,11 @@ def assemble(task: str, data: Dict[str, Any], items: List[Dict[str, Any]], revie
         "cache": {"calls": cache_calls[-CACHE_CALLS_KEPT:], "calls_total": len(cache_calls)},
     }
     numbered_subagents(subagents, [call for item in items for call in item["prompt"].get("usage") or []], items)
+    for check in reviews:
+        run = next((run for run in subagents if check.get("subagent_id") and run.get("id") == check["subagent_id"]), None)
+        check["subagent"] = run["n"] if run is not None else None
+        check["seconds"] = run["seconds"] if run is not None else check["round_s"]  # one time for one run: the run's own; a round with no run found has the round's time from task.json, or None
+        check.pop("subagent_id", None)
     result["totals"]["reviews"] = len([item for item in reviews if item["verdict"]])
     from . import thinkfacts  # loaded here, as in `build`
 
@@ -975,10 +983,28 @@ def credits_of(calls: List[Dict[str, Any]], ran: Dict[str, Any], total: Optional
     return {
         "total": round(whole, 9), "unpriced_calls": sum(1 for call in real if call.get("aiu") is None),
         "cause": {key: round(value, 9) for key, value in cause.items()}, "who": {key: round(value, 9) for key, value in who.items()}, "models": rows,
-        "reread": {"total": round(sum(reread.values()), 9), "share": round(sum(reread.values()) / whole, 6) if whole else 0.0, **{key: round(value, 9) for key, value in reread.items()},
+        "reread": {"warm_rewrite": round(sum((call.get("cause") or {}).get("warm", 0.0) for call in priced if call["who"] in ("main", "sub") and call.get("warm_rewrite")), 9),
+                   "total": round(sum(reread.values()), 9), "share": round(sum(reread.values()) / whole, 6) if whole else 0.0, **{key: round(value, 9) for key, value in reread.items()},
                    "main": round(sum(sum((call.get("cause") or {}).get(key, 0.0) for key in reread) for call in priced if call["who"] == "main"), 9)},
         "makeup": None,
     }
+
+
+def rewrites_of(calls: List[Dict[str, Any]]) -> Dict[str, int]:
+    """The calls that wrote again what had been sent before, over the whole task (the main agent's and the subagents'), the scope of `credits.cause.expired` and `.warm`: how many came after the
+    cache ran out (`expired_calls`) and how many tokens they wrote again (`expired_tokens`); how many wrote 2,000 tokens or more again in a warm cache (`warm_calls`, `warm_tokens`). The cache card's
+    counts (`cache_cold_calls`, `cache_warm_rewrite_calls`) are the main agent's calls: they are its bars."""
+    found = {"expired_calls": 0, "expired_tokens": 0, "warm_calls": 0, "warm_tokens": 0}
+    for call in calls:
+        if call["who"] not in ("main", "sub"):
+            continue
+        if call["state"] == "expired":
+            found["expired_calls"] += 1
+            found["expired_tokens"] += call.get("rewritten") or 0
+        if call.get("warm_rewrite"):
+            found["warm_calls"] += 1
+            found["warm_tokens"] += call.get("rewritten") or 0
+    return found
 
 
 def numbered_subagents(runs: List[Dict[str, Any]], calls: List[Dict[str, Any]], items: List[Dict[str, Any]]) -> None:
@@ -1082,8 +1108,10 @@ def findings(result: Dict[str, Any]) -> List[Dict[str, Any]]:
         reread = credits["reread"]
         sub = reread["total"] - reread["main"]
         note("reread", reread["share"], aiu=credits_text(reread["total"]), share=percent(reread["share"]), expired=reread["expired"], warm=reread["warm"], sub=sub, sub_share=pct(sub, reread["total"]))
-        if credits["cause"]["warm"] >= 0.05 * credits["total"]:
-            note("warm_rewrite", share(credits["cause"]["warm"], credits["total"]), calls=totals["cache_warm_rewrite_calls"], aiu=credits_text(credits["cause"]["warm"]), share=pct(credits["cause"]["warm"], credits["total"]))
+        if credits["cause"]["warm"] >= 0.05 * credits["total"]:  # the headline is the page's number (`credits.cause.warm`, the whole task); the calls that wrote 2,000 tokens or more are the set "of which", whole task too
+            same = credits_text(reread["warm_rewrite"]) == credits_text(credits["cause"]["warm"])
+            note("warm_rewrite", share(credits["cause"]["warm"], credits["total"]), aiu=credits_text(credits["cause"]["warm"]), share=pct(credits["cause"]["warm"], credits["total"]), same=same,
+                 calls=totals["rewrites"]["warm_calls"], tokens=amount(totals["rewrites"]["warm_tokens"]), set=credits_text(reread["warm_rewrite"]), min=amount(copilot_events.REWRITE_MIN))
     review = next((stage for stage in result["stages"] if stage["stage"] == CHECK), None)
     if totals["reviews"]:
         counted = {"checks": totals["reviews"], "fails": totals["review_fails"]}
@@ -1102,9 +1130,9 @@ def findings(result: Dict[str, Any]) -> List[Dict[str, Any]]:
         spent = (credits or {}).get("cause", {}).get("compaction") if credits else None
         note("compacted", 0.25, times=totals["compactions"], prompts=messages.joined([str(entry["n"]) for entry in squeezed]), before=amount(last["before"]), after=amount(last["after"]),
              cost=say("insight.finding.compacted_cost", aiu=credits_text(spent)) if spent and credits_text(spent) != "0.00" else "")
-    if totals["cache_cold_calls"] and totals["cache_cold_write_tokens"] >= CACHE_COLD_WRITE_MIN:
+    if totals["rewrites"]["expired_calls"] and totals["rewrites"]["expired_tokens"] >= CACHE_COLD_WRITE_MIN:
         gone = (credits or {}).get("cause", {}).get("expired") if credits else None  # the same thing in Credits, when the record has prices
-        note("cache_expired", 0.2, calls=totals["cache_cold_calls"], tokens=amount(totals["cache_cold_write_tokens"]),
+        note("cache_expired", 0.2, calls=totals["rewrites"]["expired_calls"], tokens=amount(totals["rewrites"]["expired_tokens"]),  # the tokens sent before and written again: the same part as the `expired` Credits
              cost=say("insight.finding.cache_expired.cost", aiu=credits_text(gone), share=pct(gone, credits["total"])) if gone and credits_text(gone) != "0.00" else "")
     first, largest = totals["context_tokens_first"], totals["context_tokens_max"]
     if first and largest and largest >= first * 1.5 and largest - first >= 10000:
@@ -1126,6 +1154,8 @@ def findings(result: Dict[str, Any]) -> List[Dict[str, Any]]:
     for item in kept:
         values = dict(item["values"])
         values.pop("twin", None)
+        wording = item["kind"] + (".same" if item["kind"] == "warm_rewrite" and values.get("same") else "")
+        values.pop("same", None)
         if item["kind"] == "reread":  # a clause a kept sentence already gives is left out, and so is one whose number shows as 0
             clauses = [("expired", "expired", "cache_expired", {}), ("warm", "warm", "warm_rewrite", {}), ("sub", "sub", "", {"share": values.pop("sub_share")})]
             text = ""
@@ -1134,7 +1164,7 @@ def findings(result: Dict[str, Any]) -> List[Dict[str, Any]]:
                 if value > 0 and credits_text(value) != "0.00" and twin not in told:
                     text += say(f"insight.finding.reread.{name}", aiu=credits_text(value), **extra)
             values["parts"] = text
-        out.append({"kind": item["kind"], "weight": item["weight"], "text": say(f"insight.finding.{item['kind']}", **values)})
+        out.append({"kind": item["kind"], "weight": item["weight"], "text": say(f"insight.finding.{wording}", **values)})
     return out
 
 

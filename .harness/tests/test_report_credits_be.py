@@ -191,7 +191,7 @@ class SubagentRowsAndHooksTests(Case):
 class FindingWordsTests(unittest.TestCase):
     def result(self, **totals: Any) -> Dict[str, Any]:
         base = {"active_s": 400.0, "waiting_s": 0.0, "paused_s": 0.0, "model_s": 100.0, "tool_s": 100.0, "approval_s": 0.0, "subagent_s": 0.0, "other_s": 200.0, "aiu": 10.0, "failed_tool_calls": 0, "denied": 0, "held": 0,
-                "reviews": 0, "review_fails": 0, "compactions": 0, "cache_cold_calls": 0, "cache_cold_write_tokens": 0, "context_tokens_first": None, "context_tokens_max": None, "cache_warm_rewrite_calls": 0}
+                "reviews": 0, "review_fails": 0, "compactions": 0, "cache_cold_calls": 0, "cache_cold_write_tokens": 0, "context_tokens_first": None, "context_tokens_max": None, "cache_warm_rewrite_calls": 0, "rewrites": {"expired_calls": 0, "expired_tokens": 0, "warm_calls": 0, "warm_tokens": 0}}
         entry = {"n": 1, "active_s": 400.0, "aiu": 10.0, "turns": 1, "context_tokens": None, "compactions": [], "model_s": 100.0, "tool_s": 100.0, "approval_s": 0.0, "subagent_s": 0.0, "tool_calls": 1, "slowest_tool": None}
         return {"totals": dict(base, **totals), "prompts": [entry], "waits": [], "stages": [], "subagents": [], "source": taskinsight.SOURCE_EVENTS, "credits": None}
 
@@ -209,7 +209,7 @@ class FindingWordsTests(unittest.TestCase):
         self.assertIn(closing, said)
 
     def test_the_reread_sentence_leaves_out_a_part_that_is_zero(self) -> None:
-        credits = {"total": 10.0, "cause": {"warm": 0.0}, "reread": {"total": 4.0, "share": 0.4, "read": 4.0, "expired": 0.0, "warm": 0.0, "main": 4.0}}
+        credits = {"total": 10.0, "cause": {"warm": 0.0}, "reread": {"total": 4.0, "share": 0.4, "read": 4.0, "expired": 0.0, "warm": 0.0, "main": 4.0, "warm_rewrite": 0.0}}
         said = self.text(taskinsight.findings(dict(self.result(), credits=credits)), "reread")
         self.assertIn("4", said)
         self.assertNotIn(messages.text("insight.finding.reread.sub", aiu="0.00", share="0%")[:6], said)
@@ -225,7 +225,7 @@ class FindingWordsTests(unittest.TestCase):
         self.assertIn("time_split", [item["kind"] for item in taskinsight.findings(self.result())])
 
     def credits(self, **reread: float) -> Dict[str, Any]:
-        parts = dict({"read": 3.0, "expired": 0.0, "warm": 0.0, "main": 3.0}, **reread)
+        parts = dict({"read": 3.0, "expired": 0.0, "warm": 0.0, "main": 3.0, "warm_rewrite": 0.0}, **reread)
         total = parts["read"] + parts["expired"] + parts["warm"]
         return {"total": 10.0, "cause": {"warm": parts["warm"], "expired": parts["expired"]}, "reread": dict(parts, total=total, share=total / 10.0)}
 
@@ -242,8 +242,26 @@ class FindingWordsTests(unittest.TestCase):
         said = taskinsight.findings(dict(self.result(), credits=self.credits(warm=0.004, main=3.0)))
         self.assertNotIn(messages.text("insight.finding.reread.warm", aiu="0.00")[:6], self.text(said, "reread"))  # shows as 0.00: it goes
 
+    def test_the_cache_sentence_gives_the_tokens_of_the_part_the_credits_are_of(self) -> None:
+        credits = self.credits(expired=4.0, main=7.0)
+        credits["cause"] = {"warm": 0.0, "expired": 4.0}
+        result = self.result(cache_cold_calls=2, cache_cold_write_tokens=90000, rewrites={"expired_calls": 2, "expired_tokens": 50000, "warm_calls": 0, "warm_tokens": 0}, credits=credits)
+        said = self.text(taskinsight.findings(dict(result, credits=credits)), "cache_expired")
+        self.assertIn("50,000", said)
+        self.assertNotIn("90,000", said)  # the whole write is another quantity
+
+    def test_the_warm_sentence_leads_with_the_pages_number_and_gives_the_set_as_of_which(self) -> None:
+        credits = self.credits(warm=3.0, warm_rewrite=2.0, main=6.0)  # the page's warm row 3.00; the calls over the threshold 2.00
+        credits["cause"] = {"warm": 3.0, "expired": 0.0}
+        sets = {"expired_calls": 0, "expired_tokens": 0, "warm_calls": 4, "warm_tokens": 12345}
+        said = self.text(taskinsight.findings(dict(self.result(rewrites=sets), credits=credits)), "warm_rewrite")
+        for figure in ("3.00", "30%", "4", "12,345", "2.00"):
+            self.assertIn(figure, said)
+        same = self.text(taskinsight.findings(dict(self.result(rewrites=sets), credits=dict(credits, reread=dict(credits["reread"], warm_rewrite=3.0)))), "warm_rewrite")
+        self.assertEqual(same.count("3.00"), 1)  # one figure when the set is all of it
+
     def test_a_pair_is_decided_after_the_cut_both_ways(self) -> None:
-        credits = self.credits(warm=2.0, main=5.0)  # warm 2 of 10: the warm-rewrite sentence is also given
+        credits = self.credits(warm=2.0, warm_rewrite=2.0, main=5.0)  # warm 2 of 10: the warm-rewrite sentence is also given
         warm = messages.text("insight.finding.reread.warm", aiu="2.00")
         both = taskinsight.findings(dict(self.result(), credits=credits))
         self.assertIn("warm_rewrite", [item["kind"] for item in both])
@@ -256,7 +274,7 @@ class FindingWordsTests(unittest.TestCase):
     def test_the_expired_credits_are_in_the_cache_sentence_and_not_twice(self) -> None:
         credits = dict(self.credits(expired=4.0, main=7.0), total=10.0)
         credits["cause"] = {"warm": 0.0, "expired": 4.0}
-        result = dict(self.result(cache_cold_calls=2, cache_cold_write_tokens=50000), credits=credits)
+        result = dict(self.result(cache_cold_calls=2, cache_cold_write_tokens=50000, rewrites={"expired_calls": 2, "expired_tokens": 50000, "warm_calls": 0, "warm_tokens": 0}), credits=credits)
         found = taskinsight.findings(result)
         self.assertIn("4", self.text(found, "cache_expired"))
         self.assertIn("40%", self.text(found, "cache_expired"))
@@ -279,6 +297,57 @@ class FindingWordsTests(unittest.TestCase):
         result = dict(self.result(active_s=1.0, waiting_s=99999.0), waits=[{"seconds": 99999.0, "after_prompt": 1, "reason": "reply"}])
         self.assertIn(">99%", self.text(taskinsight.findings(result), "waiting"))
         self.assertEqual(taskinsight.percent(0.99996), ">99%")
+
+
+class OneStateTests(Case):
+    def rows(self) -> List[Dict[str, Any]]:
+        return [row(0, "user.message", content="go"), usage(1, 0, 1000, 0, 50), usage(5, 1000, 0, 400, 60),
+                row(6, "session.compaction_start", currentTokens=1400, trigger="threshold"),
+                row(7, "session.compaction_complete", success=True, compactionTokensUsed={"model": "m", "copilotUsage": {"totalNanoAiu": NANO // 4}}),
+                usage(8, 0, 300, 0, 5), usage(700, 0, 1300, 0, 5)]  # the last one comes after the cache ran out (300 s)
+
+    def test_the_report_and_the_evidence_read_one_state_for_a_call(self) -> None:
+        """Round 6: the report said `warm` for the first call after a compaction and the evidence said `first`. Both read `UsageTracker.call` now, and the word is `compacted`."""
+        prompt = self.read(self.rows())["prompts"][0]
+        called = [call["state"] for call in prompt["usage"] if call["who"] == "main"]
+        shown = [call["state"] for call in prompt["cache_calls"]]
+        self.assertEqual(called, ["first", "warm", "compacted", "expired"])
+        self.assertEqual(shown, called)
+
+    def test_the_tokens_of_an_expired_call_are_the_ones_sent_before_and_billed_again(self) -> None:
+        prompt = self.read(self.rows())["prompts"][0]
+        last = prompt["cache_calls"][-1]
+        self.assertEqual((last["state"], last["rewritten"]), ("expired", 300))  # 300 were sent by the call before; the 1000 more it wrote are new
+        self.assertEqual(prompt["cache_calls"][0]["rewritten"], 0)
+
+
+class WholeTaskRewritesTests(Case):
+    def test_the_expired_and_warm_rewrites_are_counted_over_the_main_agent_and_the_subagents(self) -> None:
+        """Round 7: the Credits of the page's rows are the whole task's, so the calls and tokens beside them are too. A subagent that calls again after its cache ran out is in the set."""
+        rows = [row(0, "user.message", content="go"), usage(1, 0, 1000, 0, 5), usage(2, 0, 800, 0, 5, agent="sub-1"),
+                usage(900, 0, 1100, 0, 5), usage(901, 0, 900, 0, 5, agent="sub-1")]  # both agents call again after their cache (300 s) ran out
+        calls = self.read(rows)["prompts"][0]["usage"]
+        found = taskinsight.rewrites_of(calls)
+        self.assertEqual((found["expired_calls"], found["expired_tokens"]), (2, 1000 + 800))
+        expired = sum(call["cause"]["expired"] for call in calls if call["cause"])
+        credits = taskinsight.credits_of(calls, {"models": []}, None)
+        self.assertAlmostEqual(credits["cause"]["expired"], expired, places=9)
+        self.assertEqual(sum(1 for call in calls if call["who"] == "main" and call["state"] == "expired"), 1)  # the cache card's bars stay the main agent's
+
+
+class RunningAndUnknownTests(Case):
+    def test_a_call_that_started_and_has_no_result_is_counted_apart_in_its_prompt(self) -> None:
+        rows = [row(0, "user.message", content="go"), row(1, "assistant.turn_start"),
+                row(2, "tool.execution_start", toolCallId="a", toolName="bash", arguments={"command": "ls"}), row(3, "tool.execution_complete", toolCallId="a", success=True),
+                row(4, "tool.execution_start", toolCallId="b", toolName="bash", arguments={"command": "sleep 99"}),  # no result: the chat was stopped
+                row(5, "user.message", content="next"), row(6, "assistant.turn_start")]
+        first, second = self.read(rows)["prompts"]
+        self.assertEqual((len(first["tools"]), first["running"], second["running"]), (1, 1, 0))
+
+    def test_a_review_round_with_no_run_found_has_no_time_and_no_model_not_zero(self) -> None:
+        stamp_ = "2026-01-01T00:00:00+00:00"
+        found = taskinsight.review_rounds({"review": {"rounds": [{"number": 1, "task_round": 1, "verdict": "PASS", "started_at": stamp_, "finished_at": stamp_}]}})
+        self.assertEqual((found[0]["round_s"], found[0]["seconds"], found[0]["model"], found[0]["tokens"], found[0]["subagent"]), (None, None, None, None, None))
 
 
 if __name__ == "__main__":

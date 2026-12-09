@@ -15,19 +15,17 @@
 
 ## Done when
 
-<What counts as done, as items that can be checked. Number each item by who can show it; write "none" under a group with nothing>
-
 ### Shown by the task files
 
-- [T1] <checked by the reviewer in the task files>
+- [T1] <checked by the reviewer in the task files; write "none" if nothing>
 
 ### Shown by a run the user does before the promote
 
-- [R1] <ENV>: <what the user runs and what the result must show; the result is saved in RUNS/<ENV>/>
+- [R1] <ENV>: <what the user runs and what the result must show; the result is saved in RUNS/<ENV>/; write "none" if nothing>
 
 ### Shown after the promote
 
-- [A1] <checked in the environments after deployment (generic-test-guide); the reviewer does not judge it>
+- [A1] <checked in the environments after deployment (generic-test-guide); the reviewer does not judge it; write "none" if nothing>
 
 ## Source
 

@@ -671,6 +671,7 @@ class ListTests(LifeCase):
 
     def test_a_handoff_of_tests_is_what_the_board_says_until_it_is_cleared(self) -> None:
         self.new("job", "test")
+        (self.folder() / "TEST-GUIDE.md").write_text("# guide\n\n## DEV\n\nRun it.\n", encoding="utf-8")  # the hand-over needs the part of its environment
         found = self.cli_json("task", "handoff", "tests", "--env", "DEV", "--task", "job")
         self.assertEqual((found["handoff"], found["env"]), ("tests", "DEV"))
         row = self.listed()["tasks"][0]
@@ -688,6 +689,7 @@ class ListTests(LifeCase):
         self.refused("task", "handoff", "tests", "--env", " ", "--task", "job")
         self.refused("task", "handoff", "tests", "--env", "x" * 41, "--task", "job")
         self.refused("task", "handoff", "clear", "--task", "job")
+        (self.folder() / "TEST-GUIDE.md").write_text("# guide\n\n## UAT\n\nRun it.\n", encoding="utf-8")
         self.cli_json("task", "handoff", "tests", "--env", "UAT", "--task", "job")
         with task_ops.locked(self.root, f"{BASE}/job") as data:
             data["paused"] = {"since": "2026-10-20T00:00:00+00:00"}

@@ -8,7 +8,7 @@ It arranges the unit skills for one kind of request. It is advice with condition
 2. **Parameters**: what to get from the requirement or the knowledge base, and what to ask the user. Ask before acting when a parameter that changes the result is unclear.
 3. **The route**: the steps in their usual order, with the unit skill or script for each, and which are S, D, H or V.
 4. **Conditions**: when a step is skipped, repeated or done in another way (the variants seen in the examples).
-5. **Stops**: where it asks the user (an unclear parameter, a case that fits no variant, a protected path), and where the harness's own approvals come: the plan approval before `DEV/`, the dry run and approval before promote, and `[review]=n` if the user wrote it.
+5. **Stops**: where it asks the user (an unclear parameter, a case that fits no variant, a protected path), and where the harness's own approvals come: the plan approval before `DEV/`, the dry run and approval before promote, and the independent checks if the user switched them on.
 6. **Done when**: the checks that show a case is finished (the V steps), and the standard of the task kind.
 7. **Gotchas**: what went wrong in the replay and in real use. Each time the workflow fails, one line is added.
 

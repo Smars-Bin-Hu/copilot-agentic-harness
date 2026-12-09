@@ -15,7 +15,8 @@
                                    each, for the stages of the report); the reviewer's answer closes the open check
   Stop                             a task in autorun: the next open step, until a fact says stop (autorun.py);
                                    once per prompt: the result has not passed its checks; task files were written and
-                                   TASK.md was not; once per session: the knowledge base is not built yet, offer the
+                                   TASK.md was not; the files written in this prompt have a problem the person would be
+                                   refused for (filesstop.py); once per session: the knowledge base is not built yet, offer the
                                    next step (kb_offer). A Stop that goes through leaves a mark in the task for the board:
                                    the agent stopped, the person is next. The next prompt takes the mark away
 
@@ -36,7 +37,7 @@ from core.events import Decision, HookEvent
 from core.paths import cli_command, utc_now
 from core.state import atomic_write, state_lock
 
-from . import commitmsg, readers
+from . import commitmsg, filesstop, readers
 from .policy import POLICY_NAME, validate_policy
 
 NAME = "task"
@@ -559,10 +560,11 @@ def on_task_write(event: HookEvent, ctx: Context) -> None:
                 state["task_file"] = True
             if relative.lower() == f"{name}/{autorunfiles.QUESTIONS_FILE}".lower():
                 take_ticks(ctx, data)  # 1.9.15: the page follows the file at once, in the person's turn
-            doc = {f"{name}/{tasks.REQ_FILE}".lower(): "req", f"{name}/{tasks.PLAN_NAME}".lower(): "plan"}.get(relative.lower())
+            doc = filesstop.doc_of(name, relative.lower())  # REQ.md, PLAN.md, TEST-GUIDE.md, COMMIT-MESSAGE.md, TODO.md and anything under DEV/ (the files push at Stop reads them)
             if doc and doc not in state.setdefault("docs", []):
                 state["docs"].append(doc)
-                note_doc_write(ctx, data["task"], doc)
+                if doc in ("req", "plan"):
+                    note_doc_write(ctx, data["task"], doc)
 
 
 def note_doc_write(ctx: Context, task: str, doc: str) -> None:
@@ -639,6 +641,25 @@ def task_file_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
         return None
     state["reminded"] = True
     return Decision(block=True, reason=say("task.relay.reminder", task=data["task"]), facts={"kind": "task_file_not_updated"})
+
+
+def files_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
+    """The files the agent wrote in this prompt have problems the person would be refused for (REQ.md still the template's, an approval that lapsed, a guide with no part for the environment, a promote plan
+    that moved, an autorun that cannot start): said once per prompt, one line for each (`filesstop.py`). Not for a delivered task, a run that is on, a question to the person."""
+    if isinstance(data.get("deliver"), dict) or autorun_running(data) or (data.get("waiting") or {}).get("why") == "asking":
+        return None
+    policy = ctx.policy(POLICY_NAME)
+    validate_policy(policy)  # a broken policy raises: hook.py logs it and the reminder does not run (fail-open)
+    if not policy.get("files_reminder", True):
+        return None
+    state = relay(ctx)
+    if state.get("files_reminded"):
+        return None
+    found = filesstop.problems(ctx.root, data["task"], data, state)
+    if not found:
+        return None
+    state["files_reminded"] = True
+    return Decision(block=True, reason="\n".join(found), facts={"kind": "task_files_problem"})
 
 
 def redeliver_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
@@ -961,7 +982,7 @@ def on_stop(event: HookEvent, ctx: Context) -> Optional[Decision]:
     if event.stop_hook_active:
         mark_waiting(ctx, data, True)  # the second Stop of a block: this time the agent does stop
         return None
-    blocks: List[Decision] = [item for item in (wait_stop(ctx, data), review_stop(ctx, data), task_file_stop(ctx, data), write_back_stop(ctx, data), redeliver_stop(ctx, data), watch_stop(ctx, data)) if item is not None]
+    blocks: List[Decision] = [item for item in (wait_stop(ctx, data), review_stop(ctx, data), task_file_stop(ctx, data), files_stop(ctx, data), write_back_stop(ctx, data), redeliver_stop(ctx, data), watch_stop(ctx, data)) if item is not None]
     if not blocks:  # an offer waits until nothing else is asked of the agent
         blocks = [item for item in (kb_offer_stop(ctx, data),) if item is not None]
     if not blocks:

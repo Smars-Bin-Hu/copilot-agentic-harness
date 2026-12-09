@@ -147,7 +147,7 @@ class PersonCommandTests(unittest.TestCase):
                 self.assertNotIn("自己的终端", said, said)
                 found = personcmds.find(name)
                 if found[1]:
-                    self.assertIn(messages.text(found[1]), said, name)
+                    self.assertTrue("board" in said.lower() or "看板" in said, name)  # the board decides it; no button name is given to the agent
 
     @staticmethod
     def _restore(before) -> None:

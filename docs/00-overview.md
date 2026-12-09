@@ -35,7 +35,7 @@ The harness wraps Copilot so that every piece of work is a **task**: one folder 
 | Many windows | One board lists every task, what it waits for, and for how long |
 | No plan | Before a repository changes, the agent writes `PLAN.md` and you approve it |
 | All-or-nothing rights | A hook checks every tool call before it runs: writes outside the task are refused; git writes and dangerous commands need you |
-| Self-checking | Independent checks by a separate reviewer, counted by code (`[review]=n`) |
+| Self-checking | Independent checks by a separate reviewer, counted by code (n passes in a row) |
 | No record | Logs, a history per task, a report per task |
 | No domain knowledge | Your knowledge base and domain skills plug in; the harness carries none |
 
@@ -111,7 +111,7 @@ An approval works the same for every kind: the page shows what you approve and a
 
 ![The changes of a task and the write-back waiting for approval](images/task-changes.png)
 
-**Independent checks.** With `[review]=n`, the **Review** tab keeps every round: what the reviewer was given, what it found, and its verdict. A check that fails sends the agent back to fix; the checks must pass in a row on the same version.
+**Independent checks.** With checks on, the **Review** tab keeps every round: what the reviewer was given, what it found, and its verdict. A check that fails sends the agent back to fix; the checks must pass in a row on the same version.
 
 ![The Review tab: one failed check with its findings, then two passes](images/task-review.png)
 

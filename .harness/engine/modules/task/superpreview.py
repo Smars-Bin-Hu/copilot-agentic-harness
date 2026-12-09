@@ -32,7 +32,7 @@ HEADING = re.compile(r"^#{1,6}\s+(.*)$")
 ITEM = re.compile(r"^(?:[-*+]|\d+[.)])\s+(.*)$")
 NUMBERED = re.compile(r"^\d+[.)]\s+\S")
 FENCE = re.compile(r"^(```|~~~)")
-UNWRITTEN_RUN = re.compile(r"^(?:[-*]\s+)?\[[TRA]\d+\]\s+<[^<>\n]+>:\s*<.*>$")  # the template's `- [R1] <ENV>: <what ... RUNS/<ENV>/>`: a `<...>` inside a `<...>`, which `task._PLACEHOLDER` does not take
+UNWRITTEN_RUN = tasks.PLACEHOLDER  # the template's `- [R1] <ENV>: <what ... RUNS/<ENV>/>` is a line of `tasks.PLACEHOLDER` now (one rule for the board, the gate, the review and this preview)
 
 
 def plain(text: str) -> str:

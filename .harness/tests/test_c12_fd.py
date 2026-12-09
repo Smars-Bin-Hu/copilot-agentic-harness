@@ -312,7 +312,7 @@ class WordsTests(unittest.TestCase):
                     self.assertIsNone(re.search(r"[。！？；：，、）”」] [^\s]", text), text)
                     self.assertIsNone(re.search(r"[\u4e00-\u9fff] [“「]", text), text)
                 else:
-                    self.assertIn(". The user can also press", text)
+                    self.assertIn(". The user can also open", text)
                     self.assertIn(". The name in that wait command", text)
 
     def test_no_zh_message_has_a_space_after_a_full_width_mark(self) -> None:
@@ -323,7 +323,7 @@ class WordsTests(unittest.TestCase):
 
     def test_the_zh_pieces_that_are_put_after_a_sentence_start_with_no_space(self) -> None:
         zh = messages.table("zh")
-        for key in ("task.step.page", "promote.done.accept", "promote.done.person", "domain.next.name", "promote.nothing.manual", "task.step.allow_conn", "connections.named.opened", "connections.named.items"):
+        for key in ("promote.done.accept", "promote.done.person", "domain.next.name", "promote.nothing.manual", "task.step.allow_conn", "connections.named.opened", "connections.named.items"):
             self.assertFalse(zh[key].startswith(" "), key)
             self.assertTrue(messages.table("en")[key].startswith(" "), key + ": English keeps its space")
 

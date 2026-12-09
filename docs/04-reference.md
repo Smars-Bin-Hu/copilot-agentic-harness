@@ -216,9 +216,10 @@ The defaults are in `.harness/policies/<file>`; overrides go in the `.override.j
 | gate.json | `circuit_breaker.repeat_limit` | After how many times the same refusal is replaced with one that says to stop retrying |
 | task.json | `fetch.max_files` | How many files one `task fetch` may fetch at most |
 | task.json | `task_file_reminder` | When files were written in a task and `TASK.md` was not updated, the agent is reminded once before it ends |
+| task.json | `files_reminder` | The files the agent wrote in a prompt are checked once, before it ends, for what you would be refused for (`REQ.md` with template text left, a plan or requirement changed after its approval, `TEST-GUIDE.md` with no part for the environment you are sent to, `DEV/` or `COMMIT-MESSAGE.md` changed after the promote dry run, an armed autorun that cannot start), and the agent is told what to fix. Default true; `false` turns it off |
 | task.json | `kb_offer` | While a registered knowledge base is not built (`kb status`), the agent offers the next step once per session, at a stop of a task that is not a `kb` task and not in autorun. `false` turns it off |
-| task.json | `review.extra_checks` | For a task with `[review]=n`, how many checks beyond the n are possible. When they are used up, you have to decide in the terminal |
-| task.json | `review.max_n` | The largest n that `[review]=n` takes |
+| task.json | `review.extra_checks` | For a task with n checks, how many checks beyond the n are possible. When they are used up, you have to decide in the terminal |
+| task.json | `review.max_n` | The largest n a task can take |
 | task.json | `review.free_invalid` | How many invalid FAILs a round of the task gets back (default 2). A FAIL is invalid when the script drops all its findings: a finding with no `file:line`, one whose file or line does not exist, one whose basis is only `[A…]` items of `REQ.md` (checked after the write-back) |
 | task.json | `transcript.keep_days` | How many days after the archive a task's saved chat is kept (0: always) |
 | task.json | `snapshots.keep_days` | How many days the snapshots at the gates are kept |
@@ -291,14 +292,14 @@ They are answered by [the Copilot extension](../.github/extensions/harness/) (no
 
 | Event | Who handles it |
 | --- | --- |
-| `SessionStart`, `UserPromptSubmit` | task (injects the session id, the rules and the language; with a task, injects how far the task is; reads `[review]=n`, and `[ZH]` or `[EN]` for the language of the replies of the session) |
+| `SessionStart`, `UserPromptSubmit` | task (injects the session id, the rules and the language; with a task, injects how far the task is; reads the mark `[review]=n` (still read), and `[ZH]` or `[EN]` for the language of the replies of the session) |
 | `userPromptTransformed` | No module handles it; the core puts back what `UserPromptSubmit` told the prompt when it is missing from the text the model gets. VS Code's own reminders (to rename the chat) take the one place of `additionalContext`, and ours is lost there. Its key is camelCase: it has no VS Code name |
 | `PreToolUse` | task (subagents: with a task and checks on, lets the reviewer through; in a task with autorun on, lets the worker through; with the task's Parallel subagents switch on, lets the mapper through), gate (guardrails, the write scope of a task, target repositories, dangerous commands) |
 | `PostToolUse` | task (notes the writes in a task; after the reviewer answers, writes the verdict to disk; the return of the question tool), gate (what a command printed, for the reach of a listed system), and the call log (the commands and paths of a finished call, the knowledge base files it read). Started only for the tools it does something for, see below |
 | `PostToolUseFailure` | observe (when a tool call fails there is only this event, no `PostToolUse`; the log records the tool name and the error the platform gives) |
 | `SubagentStart` | task (tells the reviewer where the review package is; tells the mapper it is read only and hands in a summary only) |
 | `SubagentStop` | No module handles it; the core uses it to note the end of a subagent |
-| `Stop` | task (blocks once when the work does not have enough passes, or when task files were written and `TASK.md` was not updated; with autorun on for the task, makes the scheduler go on with the next step by the facts, or lets it stop and records the reason; after `stop_cap` blocks in a row it lets go and the board relays) |
+| `Stop` | task (blocks once when the work does not have enough passes, or when task files were written and `TASK.md` was not updated, or, once per prompt, when a file written in this prompt has a problem you would be refused for (`REQ.md` still holding template text, a plan or requirement changed after its approval, `TEST-GUIDE.md` with no part for the environment of a hand-over, `DEV/` or `COMMIT-MESSAGE.md` changed after the promote dry run, an armed autorun that cannot start); with autorun on for the task, makes the scheduler go on with the next step by the facts, or lets it stop and records the reason; after `stop_cap` blocks in a row it lets go and the board relays) |
 
 **Which tools get a `PostToolUse`.** The extension is asked after every tool call; nothing filters them by name. `post_kinds` in `.harness/engine/adapters/tool_kinds.json` lists the kinds of tool that something is done after (read, search, terminal, edit, create, subagent, ask).
 

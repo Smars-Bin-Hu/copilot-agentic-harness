@@ -384,7 +384,7 @@ def finish_text(task: str, data: Dict[str, Any]) -> str:
 def _next_step(root: Path, task: str, data: Dict[str, Any]) -> str:
     plan, dev = f"{task}/{tasks.PLAN_NAME}", f"{task}/{tasks.DEV_NAME}"
     finish = finish_text(task, data)
-    page = say("task.step.page", url=page_url(root, task)) if page_url(root, task) else ""  # where the user reads the plan
+    page = ""
     handed = data.get("handoff") if isinstance(data.get("handoff"), dict) else {}
     if handed.get("what"):  # handed to the person: their result comes before any next step
         return say("task.step.handoff", env=handed.get("env", ""), what=handed.get("detail") or handed.get("what", ""), task=task)

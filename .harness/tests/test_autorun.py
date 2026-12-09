@@ -212,6 +212,8 @@ class PushTests(AutorunCase):
 
     def test_a_task_that_is_not_in_autorun_stops_as_before(self) -> None:
         self.prepare(review=False)
+        policy = self.root / ".harness" / "policies" / "task.json"  # the fixture's REQ.md still holds template text written in this prompt: the files push (test_files_stop) is not what this test is about
+        policy.write_text(json.dumps(dict(json.loads(policy.read_text(encoding="utf-8")), files_reminder=False)), encoding="utf-8")
         before = self.data()["updated_at"]
         self.assertNotEqual(self.stop().get("decision"), "block")
         self.assertEqual(self.data()["updated_at"], before)

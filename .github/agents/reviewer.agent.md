@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: The independent checker. The default agent calls it when the user switches checks on ([review]=n). It looks only at the requirement, the work and the diff, gives PASS or FAIL, and names file:line for every finding. It changes no file.
+description: The independent checker. The default agent calls it when the user has switched checks on. It looks only at the requirement, the work and the diff, gives PASS or FAIL, and names file:line for every finding. It changes no file.
 user-invocable: false
 agents: []
 model: ['Claude Opus 5.5 (copilot)', 'Claude Opus 5.5', 'Claude Sonnet 5.5 (copilot)', 'Claude Sonnet 5.5']

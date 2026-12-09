@@ -37,7 +37,7 @@ from core.paths import cli_command, utc_now
 
 from . import callmatch, common
 
-VERSION = 3
+VERSION = 4
 NANO = copilot_events.NANO
 
 ARGS_CHARS = 600
@@ -476,6 +476,17 @@ def timed(out: Dict[str, Any], entries: List[Dict[str, Any]]) -> None:
 
 # --- one task --------------------------------------------------------------------------------------------------------------------------------------------------
 
+HOOK_EARLY_S = 0.5  # what a hook adds to a prompt (`hook.end` `additionalContext`, a skill's text) is written a moment BEFORE the message that starts the prompt: it is that prompt's context
+
+
+def prompt_at(starts: List[float], at: float, early: float = 0.0) -> int:
+    """The number of the prompt an event belongs to: the last prompt that had started at `at` (as the report gives an event to the prompt running when it was recorded), 0 before the first. `early`:
+    for what is written just before its own prompt's message (the context a hook added) the prompt that starts within that many seconds after it. The one rule for every item of the evidence;
+    a model call, a compaction, a call, a thought is never moved to the next prompt: its Credits are in the prompt it happened in (a compaction that ends 0.37 s before the next prompt is the
+    compaction of the one before)."""
+    return sum(1 for start in starts if start <= at + early)
+
+
 def number(out: Dict[str, Any]) -> None:
     """Ids in time order over all sessions: prompts 1.., thoughts t1.., calls c1.., model calls m1.., context x1..; each says which prompt it came in."""
     for key in ("prompts", "thoughts", "said", "calls", "models", "context", "compactions"):
@@ -483,7 +494,7 @@ def number(out: Dict[str, Any]) -> None:
     for n, item in enumerate(out["prompts"], 1):
         item["n"] = n
     starts = [item["at"] for item in out["prompts"]]
-    which = lambda at: sum(1 for start in starts if start <= at + 0.5)  # noqa: E731
+    which = lambda at, early=0.0: prompt_at(starts, at, early)  # noqa: E731
     thoughts: Dict[str, str] = {}
     for n, item in enumerate(out["thoughts"], 1):
         thoughts[item["id"]] = f"t{n}"
@@ -516,7 +527,7 @@ def number(out: Dict[str, Any]) -> None:
             item["ref"] = calls.get(item["ref"], item["ref"])
     for key in ("thoughts", "said", "calls", "models", "context", "compactions"):
         for item in out[key]:
-            item["prompt"] = which(item["at"])
+            item["prompt"] = which(item["at"], HOOK_EARLY_S if key == "context" and item["kind"] in ("harness", "skill") else 0.0)
     for agent in out["agents"]:
         agent["by"] = by_ident.get(agent["by"], "")  # the main agent's call that started it
         agent["calls"] = sum(1 for call in out["calls"] if call["session"] == agent["id"])
@@ -730,12 +741,13 @@ def totals(root: Path, task: str, out: Dict[str, Any], report: Dict[str, Any]) -
     `subagent_calls` is how many of `calls` are the subagents'."""
     calls, prompts = out["calls"], out["prompts"]
     mine = [call for call in calls if not call.get("agent")]
-    found: Dict[str, Any] = {"calls": len(calls), "prompts": len(prompts)}
+    top = report["totals"]
+    # one number of prompts (B2): the report's. A `/compact` the person asked for is a row of `prompts[]` (so the rows and the report's `prompts[]` are the same list) but is not a prompt: `compacts` counts them.
+    found: Dict[str, Any] = {"calls": len(calls), "prompts": top["prompts"], "compacts": top["compacts"]}
     for word in ("ok", "failed", "refused", "held", "running"):
         found[word] = sum(1 for call in calls if call["outcome"] == word)
     found["main_outcomes"] = {word: sum(1 for call in mine if call["outcome"] == word) for word in ("ok", "failed", "refused", "held", "running")}
     found["subagent_calls"] = len(calls) - len(mine)
-    top = report["totals"]
     for key, source in (("seconds", "active_s"), ("work_s", "active_s"), ("model_s", "model_s"), ("tool_s", "tool_s"), ("person_s", "approval_s"), ("subagent_s", "subagent_s"), ("aiu", "aiu")):
         found[key] = top.get(source)
     values = [item["net_work_s"] for item in prompts if item.get("net_work_s") is not None]
@@ -815,7 +827,7 @@ def collect(root: Path, task: str, report: Optional[Dict[str, Any]] = None) -> D
         out["prompts"] += prompts_of([item for item in picked["prompts"] if item["mine"]], session, part, sent, used)
         if not source:
             continue
-        inside = lambda item, mine=spans[session]: any(start - 0.5 <= item["at"] < end for start, end in mine)  # noqa: E731
+        inside = lambda item, mine=spans[session]: any(start - (HOOK_EARLY_S if item.get("kind") in ("harness", "skill") else 0.0) <= item["at"] < end for start, end in mine)  # noqa: E731
         opened = min((item["at"] for item in part["messages"]), default=float("inf"))  # what the session was given before its first prompt (system, sessionStart) stays in its context
         for key in ("thoughts", "said", "calls", "models", "context", "compactions"):
             out[key] += [item for item in part[key] if inside(item) or (key == "context" and (item["kind"] == "platform" or item["at"] < opened))]

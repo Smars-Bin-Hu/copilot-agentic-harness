@@ -309,6 +309,50 @@ class SubagentTests(ReviewCase):
         self.assertEqual((found["calls"], found["subagent_calls"]), (4, 2))
 
 
+class OnePromptTests(ReviewCase):
+    def evidence_now(self) -> Dict[str, Any]:
+        """The evidence of the subject, built IN this process (not through the command line), so a test can change the code it runs."""
+        from modules.task import perfdata
+
+        with mock.patch.dict(os.environ, {"COPILOT_HOME": self.env["COPILOT_HOME"]}):
+            return perfdata.collect(self.root, SUBJECT)
+
+    def by_prompt(self, evidence: Dict[str, Any]) -> Dict[int, float]:
+        found: Dict[int, float] = {}
+        for item in evidence["models"]:
+            found[item["prompt"]] = found.get(item["prompt"], 0.0) + item["aiu"]
+        return found
+
+    def test_a_compaction_that_ends_just_before_the_next_prompt_belongs_to_the_prompt_it_happened_in(self) -> None:
+        """Round 5: a half-second tolerance moved it to the next prompt, so the evidence and the report gave its Credits to two different prompts. The moment of a compaction in the evidence is
+        when it is done (`compaction_complete`); here it ends 0.3 s before the next message (0.37 s in the real record of sample large)."""
+        self.prompt(1, OPENING, sent="create")
+        self.turn(2, NANO)
+        self.event(5, "session.compaction_start", currentTokens=90000, tokenLimit=100000, trigger="threshold")
+        self.event(6, "session.compaction_complete", success=True, preCompactionTokens=90000, postCompactionTokens=9000, summaryContent="<overview>x</overview>",
+                   compactionTokensUsed={"model": "model-a", "copilotUsage": {"totalNanoAiu": NANO // 2}})
+        self.prompt(6.3, "Go on.", sent="answer")
+        self.turn(7, NANO)
+        self.write()
+        evidence = self.evidence_now()
+        self.assertEqual([item["prompt"] for item in evidence["compactions"]], [1])
+        found = self.by_prompt(evidence)
+        for row in evidence["prompts"]:
+            self.assertAlmostEqual(found.get(row["n"], 0.0), row["aiu"], places=6, msg=row["n"])
+        self.assertEqual((evidence["totals"]["prompts"], evidence["totals"]["compacts"]), (2, 0))
+
+    def test_what_a_hook_added_just_before_its_message_belongs_to_that_message(self) -> None:
+        """The one thing the half second protects: `hook.end` `additionalContext` is written 0.2 s before the `user.message` of its prompt, and is that prompt's context."""
+        self.prompt(1, OPENING, sent="create")
+        self.turn(2, NANO)
+        self.prompt(10, "Go on.", added="Task level: standard. Connections: ado.", sent="answer")
+        self.turn(11, NANO)
+        self.write()
+        evidence = self.evidence_now()
+        added = [item for item in evidence["context"] if item["kind"] == "harness" and "Connections: ado" in item["text"]]
+        self.assertEqual([item["prompt"] for item in added], [2])
+
+
 class ColdCacheTests(ReviewCase):
     def test_a_cache_that_ran_out_is_a_fact_with_what_it_cost_more(self) -> None:
         """The person came back after the cache had run out: the first call read the whole context again. A fact names it with the wait and the extra over a warm call."""

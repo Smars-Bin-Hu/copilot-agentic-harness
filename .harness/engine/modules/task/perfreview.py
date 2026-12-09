@@ -127,7 +127,7 @@ def notes(evidence: Dict[str, Any], n: int) -> List[str]:
     starts = [item["at"] for item in evidence["prompts"]]
     for item in evidence.get("decisions") or []:
         at = perfdata.copilot_events.seconds(item.get("at"))
-        if at is not None and sum(1 for start in starts if start <= at + 0.5) == n:
+        if at is not None and perfdata.prompt_at(starts, at, perfdata.HOOK_EARLY_S) == n:  # the person decides just before the message that carries it on
             entries.append((at, 4, ["Person decided: " + " ".join(str(item.get(key)) for key in ("what", "code", "system", "env", "reason", "note", "command", "outcome") if item.get(key))]))
     for fact in evidence["facts"]:
         if fact["prompt"] == n and not fact["calls"]:
@@ -203,6 +203,8 @@ def find(evidence: Dict[str, Any], text: str, before: str) -> Dict[str, Any]:
             if own(item["session"]) and item["at"] < until:
                 places.append((item["at"], item["id"], what, item["text"]))
     found: List[Dict[str, Any]] = []
+    own_prompt = {item["id"]: item["prompt"] for key in ("context", "thoughts", "said") for item in evidence[key]}  # the prompt each place was given in `perfdata.number`: one rule
+    own_prompt.update({f"p{item['n']}": item["n"] for item in evidence["prompts"]})
     for at, ident, what, body in sorted(places):
         haystack = flat(body)
         where = haystack.lower().find(needle)
@@ -210,7 +212,7 @@ def find(evidence: Dict[str, Any], text: str, before: str) -> Dict[str, Any]:
             continue
         lo, hi = max(0, where - FIND_AROUND), min(len(haystack), where + len(needle) + FIND_AROUND)
         compacted = what not in ("Copilot's system prompt",) and any(at < cut for cut in cuts) and not what.startswith("compaction")
-        prompt = sum(1 for item in evidence["prompts"] if item["at"] <= at + 0.5)
+        prompt = own_prompt.get(ident, perfdata.prompt_at([item["at"] for item in evidence["prompts"]], at))
         found.append({"id": ident, "what": what, "prompt": prompt, "compacted": compacted, "text": ("…" if lo else "") + haystack[lo:hi] + ("…" if hi < len(haystack) else "")})
     return {"text": text, "before": before or "-", "found": len(found), "places": found[:FIND_MAX], "note": say("perf.find_note")}
 
@@ -250,7 +252,7 @@ def overview(evidence: Dict[str, Any]) -> Dict[str, Any]:
                      + (f" ({marks})" if marks else "") + (f" · \"{clip(words, 90)}\"" if words else ""))
     worth = evidence["worth"]
     read = sum(len("\n".join(notes(evidence, item["prompt"]))) for item in worth) // 4
-    account = (f"{total['prompts']} prompts, {total['calls']} calls ({total['failed']} failed, {total['refused']} refused, {total['held']} held), {aiu(total.get('aiu'))}, "
+    account = (f"{total['prompts']} prompts" + (f", {total['compacts']} compactions" if total.get("compacts") else "") + f", {total['calls']} calls ({total['failed']} failed, {total['refused']} refused, {total['held']} held), {aiu(total.get('aiu'))}, "
                f"work {clock(total.get('work_s'))}, with the person's approvals in it (model {clock(total.get('model_s'))}, tools {clock(total.get('tool_s'))}, subagents {clock(total.get('subagent_s'))}, waiting for the person {clock(total.get('person_s'))})")
     shape = evidence.get("makeup") or {}
     context = [f"{item['part']} ({item['owner']}): {item['per_call']:,} tokens a call, {aiu(item['aiu'])} ({round(item['share'] * 100)}%)" for item in shape.get("parts") or []]

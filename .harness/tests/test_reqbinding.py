@@ -206,7 +206,9 @@ class RequirementFirst(TaskCase):
         self.write_plan()
         self.assertEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "req", "1.8.49: the requirement comes first, the plan after it")
         step = task_ops.next_step(self.root, TASK, self.data())
-        self.assertNotIn(messages.text("board.action.confirm-req"), step)  # 1.9.19: the agent is not told where the person presses
+        for label in (messages.text("board.action.confirm-req"), messages.text("board.action.approve-plan")):  # 1.9.19: the agent is not told which button the person presses
+            self.assertNotIn(f"\"{label}\"", step)
+            self.assertNotIn(f"“{label}”", step)
         self.assertIn("REQ.md", step)
         self.assertIn("PLAN.md", step)
         self.assertNotIn("task approve-plan", step, "the person is told the button, not a command")

@@ -39,7 +39,7 @@
   "task.upgrade.kind.done": "任务已改为“{kind}”，档位“{tier}”。把 {task}/TASK.md 里的“种类”和“档位”改成一样的。",
   "task.upgrade.kind.hint": "种类还是 Q&A。如果现在是别的工作，运行 `{command} task upgrade --kind <kind>`：rca、design、dev、test、kb 或 other。",
   "task.relay.reminder": "这一轮你在任务目录 {task} 里写过文件，但没有更新 {task}/TASK.md。现在更新它：状态、现在在做、下一步、已定的事。只改这一个文件，改完就结束。它是给下一个会话读的接力文件。",
-  "files.req.template": "{req} 里还有模板原文：{sections}。每处写上答案，没有内容就写“none”，再告诉用户需求已经写好。",
+  "files.req.template": "{req} 里还有模板原文：{sections}。每处写上答案，没有内容就写“无”，再告诉用户需求已经写好。",
   "files.lapsed.req": "{req} 在用户确认之后又改了，所以确认不再有效{plan}。告诉用户你改了什么，请他重新确认。他确认之前不要继续做。",
   "files.lapsed.req.plan": "，按旧需求写的计划的批准也随之失效（DEV/ 又不能写了）",
   "files.lapsed.plan": "{plan} 在用户批准之后又改了，所以批准不再有效，DEV/ 不能写了。告诉用户你改了什么，请他重新批准计划。他批准之前不要继续做。",

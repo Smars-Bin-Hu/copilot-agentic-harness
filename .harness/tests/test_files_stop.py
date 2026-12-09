@@ -86,7 +86,7 @@ class TemplateTextTests(FilesCase):
         first = self.stop()
         self.assertEqual(first["decision"], "block")
         self.assertIn(f"{TASK}/REQ.md", first["reason"])
-        self.assertIn("none", first["reason"])
+        self.assertIn("none" if messages.language() == "en" else "无", first["reason"])  # the word the template of that language takes
         self.assertEqual(self.stop(active=True), {}, "the second Stop of a block goes through: no loop")
         self.assertEqual(self.stop(), {}, "said once for this prompt")
         self.assertIn("task_files_problem", self.kinds())

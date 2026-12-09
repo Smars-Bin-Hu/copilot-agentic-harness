@@ -6,11 +6,12 @@ import json
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import support  # noqa: F401 - the engine on sys.path
-from core import copilot_events
+from core import copilot_events, messages
 from modules.task import taskinsight
 
 NANO = copilot_events.NANO
@@ -185,6 +186,92 @@ class SubagentRowsAndHooksTests(Case):
                 + hook(20, 22, "agentStop", "d") + hook(29, 30, "userPromptSubmitted", "e") + [row(30.5, "user.message", content="two")])
         prompts = self.read(rows)["prompts"]
         self.assertEqual([(round(p["hook_s"], 3), p["hook_calls"]) for p in prompts], [(1 + 1 + 2 + 2, 4), (1, 1)])  # the first prompt has the session start hook, its own message hook, the subagent's and the stop; the second, its message hook
+
+
+class FindingWordsTests(unittest.TestCase):
+    def result(self, **totals: Any) -> Dict[str, Any]:
+        base = {"active_s": 400.0, "waiting_s": 0.0, "paused_s": 0.0, "model_s": 100.0, "tool_s": 100.0, "approval_s": 0.0, "subagent_s": 0.0, "other_s": 200.0, "aiu": 10.0, "failed_tool_calls": 0, "denied": 0, "held": 0,
+                "reviews": 0, "review_fails": 0, "compactions": 0, "cache_cold_calls": 0, "cache_cold_write_tokens": 0, "context_tokens_first": None, "context_tokens_max": None, "cache_warm_rewrite_calls": 0}
+        entry = {"n": 1, "active_s": 400.0, "aiu": 10.0, "turns": 1, "context_tokens": None, "compactions": [], "model_s": 100.0, "tool_s": 100.0, "approval_s": 0.0, "subagent_s": 0.0, "tool_calls": 1, "slowest_tool": None}
+        return {"totals": dict(base, **totals), "prompts": [entry], "waits": [], "stages": [], "subagents": [], "source": taskinsight.SOURCE_EVENTS, "credits": None}
+
+    def text(self, found: List[Dict[str, Any]], kind: str) -> str:
+        return next((item["text"] for item in found if item["kind"] == kind), "")
+
+    def test_problems_names_only_the_counts_that_are_not_zero(self) -> None:
+        said = self.text(taskinsight.findings(self.result(denied=2, held=2)), "problems")
+        self.assertNotIn(" 0", said)
+        self.assertIn("2", said)
+        only_failed = self.text(taskinsight.findings(self.result(failed_tool_calls=3)), "problems")
+        self.assertIn("3", only_failed)
+        closing = messages.text("insight.finding.problems.closing").strip()
+        self.assertNotIn(closing, only_failed)  # nothing was refused or held: no closing sentence
+        self.assertIn(closing, said)
+
+    def test_the_reread_sentence_leaves_out_a_part_that_is_zero(self) -> None:
+        credits = {"total": 10.0, "cause": {"warm": 0.0}, "reread": {"total": 4.0, "share": 0.4, "read": 4.0, "expired": 0.0, "warm": 0.0, "main": 4.0}}
+        said = self.text(taskinsight.findings(dict(self.result(), credits=credits)), "reread")
+        self.assertIn("4", said)
+        self.assertNotIn(messages.text("insight.finding.reread.sub", aiu="0", share="0%")[:6], said)
+        self.assertNotIn(messages.text("insight.finding.reread.expired", aiu="0")[:8], said)
+
+    def test_a_share_is_never_100_unless_it_is_all_and_never_0_unless_it_is_none(self) -> None:
+        self.assertEqual([taskinsight.percent(value) for value in (0.998, 1.0, 0.0, 0.002, 0.5, 0.995)], [">99%", "100%", "0%", "<1%", "50%", ">99%"])
+
+    def test_the_approval_wait_is_not_told_twice(self) -> None:
+        kinds = [item["kind"] for item in taskinsight.findings(self.result(model_s=10.0, tool_s=10.0, approval_s=300.0, other_s=80.0))]
+        self.assertIn("approval", kinds)
+        self.assertNotIn("time_split", kinds)
+        self.assertIn("time_split", [item["kind"] for item in taskinsight.findings(self.result())])
+
+    def credits(self, **reread: float) -> Dict[str, Any]:
+        parts = dict({"read": 3.0, "expired": 0.0, "warm": 0.0, "main": 3.0}, **reread)
+        total = parts["read"] + parts["expired"] + parts["warm"]
+        return {"total": 10.0, "cause": {"warm": parts["warm"], "expired": parts["expired"]}, "reread": dict(parts, total=total, share=total / 10.0)}
+
+    def test_a_clause_whose_number_shows_as_zero_is_left_out(self) -> None:
+        said = self.text(taskinsight.findings(dict(self.result(), credits=self.credits(warm=0.004, expired=0.003, main=3.007))), "reread")
+        self.assertNotIn(messages.text("insight.finding.reread.warm", aiu="0")[:6], said)
+        self.assertNotIn(messages.text("insight.finding.reread.expired", aiu="0")[:6], said)
+        self.assertNotIn(messages.text("insight.finding.reread.sub", aiu="0", share="0%")[:6], said)
+
+    def test_a_pair_is_decided_after_the_cut_both_ways(self) -> None:
+        credits = self.credits(warm=2.0, main=5.0)  # warm 2 of 10: the warm-rewrite sentence is also given
+        warm = messages.text("insight.finding.reread.warm", aiu="2")
+        both = taskinsight.findings(dict(self.result(), credits=credits))
+        self.assertIn("warm_rewrite", [item["kind"] for item in both])
+        self.assertNotIn(warm, self.text(both, "reread"))  # told by the other sentence
+        with mock.patch.object(taskinsight, "FINDINGS_KEPT", 1):  # the other sentence is cut: this one keeps the number
+            only = taskinsight.findings(dict(self.result(), credits=credits))
+        self.assertEqual([item["kind"] for item in only], ["reread"])
+        self.assertIn(warm, only[0]["text"])
+
+    def test_the_expired_credits_are_in_the_cache_sentence_and_not_twice(self) -> None:
+        credits = dict(self.credits(expired=4.0, main=7.0), total=10.0)
+        credits["cause"] = {"warm": 0.0, "expired": 4.0}
+        result = dict(self.result(cache_cold_calls=2, cache_cold_write_tokens=50000), credits=credits)
+        found = taskinsight.findings(result)
+        self.assertIn("4", self.text(found, "cache_expired"))
+        self.assertIn("40%", self.text(found, "cache_expired"))
+        self.assertNotIn(messages.text("insight.finding.reread.expired", aiu="4")[:6], self.text(found, "reread"))
+        with mock.patch.object(taskinsight, "FINDINGS_KEPT", 1):
+            self.assertIn(messages.text("insight.finding.reread.expired", aiu="4"), self.text(taskinsight.findings(result), "reread"))
+        none = self.text(taskinsight.findings(dict(result, credits=None)), "cache_expired")
+        self.assertNotIn("Credits", none)  # no price: no Credits clause
+
+    def test_the_split_is_dropped_only_when_the_approval_sentence_is_kept_and_the_freed_place_is_filled(self) -> None:
+        result = self.result(model_s=10.0, tool_s=10.0, approval_s=300.0, other_s=80.0, denied=1)
+        kinds = [item["kind"] for item in taskinsight.findings(result)]
+        self.assertIn("approval", kinds)
+        self.assertNotIn("time_split", kinds)
+        self.assertIn("problems", kinds)
+        with mock.patch.object(taskinsight, "FINDINGS_KEPT", 1):
+            self.assertEqual([item["kind"] for item in taskinsight.findings(result)], ["approval"])
+
+    def test_a_share_a_little_under_the_whole_does_not_read_100(self) -> None:
+        result = dict(self.result(active_s=1.0, waiting_s=99999.0), waits=[{"seconds": 99999.0, "after_prompt": 1, "reason": "reply"}])
+        self.assertIn(">99%", self.text(taskinsight.findings(result), "waiting"))
+        self.assertEqual(taskinsight.percent(0.99996), ">99%")
 
 
 if __name__ == "__main__":

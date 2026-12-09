@@ -79,7 +79,7 @@ So 1.1 dropped the Levels. Different tasks are still guarded differently, but no
 One task, one folder. The work is written in the folder first, and written back to the target repository only after you approve.
 
 ```text
-You: say what to do (write [review]=n for independent checks)
+You: say what to do
    │
 The agent: asks until things are clear with harness-my-task ─ task new ─ writes the requirement as it understands it into REQ.md and asks you to look
    │
@@ -121,10 +121,10 @@ Several agents are worth it only when they buy one of three things: an independe
 
 ### The code counts the checks
 
-The rules of `[review]=n` are in [Core features](02-features.md). Three points of design:
+The rules of independent checks are in [Core features](02-features.md). Three points of design:
 
 - **The gate judges by facts.** How many passes there are is worked out afresh from the record of checks and the sha256 of the work; the agent saying "I checked it" is not taken.
-- **Only you can switch it on.** A hook reads the mark in the text of your prompt. An agent checking more by itself costs more money, and that decision is yours.
+- **Only you can switch it on.** A hook reads your setting, never the agent's words. An agent checking more by itself costs more money, and that decision is yours.
 - **There is a limit on checks.** A reviewer may keep finding fault. At the limit the agent stops, and you decide whether to give more checks or to let it through.
 
 A target repository cannot be run, so checking can only be reading. The trust in a verdict comes from three things: the checker has not seen the author's reasoning, it is a new one every time, and the knowledge base states the rules.

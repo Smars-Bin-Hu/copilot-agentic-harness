@@ -167,7 +167,7 @@ class AsRcaTests(lists.ListedCase):
         write = f'{self.AS}{self.DEV} -Q "UPDATE dbo.orders SET status = 1 WHERE id = 5"'
         action, decision = external.classify(write, self.systems(), unseen=True, root=self.root, cwd=str(self.root))[0]
         self.assertEqual((action.zone, action.verb, decision), ("write", "write", "outbox"))
-        self.assertIn(messages.text("desk.outbox.open", name="acmedw-dev"), self.held(write))
+        self.assertIn("wait --approval", self.held(write))
         self.open_connection()
         self.runs(write)
         self.runs(f'{self.AS}{self.DEV} -Q "USE AcmeDW; INSERT INTO dbo.log SELECT 1"')

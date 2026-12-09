@@ -32,7 +32,7 @@ board-step: keep
 ## Step-by-Step Workflows
 
 1. **Fetch the whole domain folder**: `harness task fetch --task <task> <kb repo>/domains/<domain>`. Check `domain.yaml` and `objects/indexes.json` are there.
-2. **Plan** (`PLAN.md`): the domain, that `domain.yaml` and the index are rewritten by the script, which card headings you will add, and that the old `indexes.json` goes. The user approves it on the task page.
+2. **Plan** (`PLAN.md`): the domain, that `domain.yaml` and the index are rewritten by the script, which card headings you will add, and that the old `indexes.json` goes. The user approves it.
 3. **Run the migration in place**: `harness kb migrate --from <task>/DEV/<kb repo>/domains/<domain> --to <same folder> --json`. Read the result:
    - `report.unanchored`: objects whose card has no heading naming them. Add a heading `## <id>` above the part of the card that is about the object (keep the text as it is), then set the object's `card` to `<file>#<id>` in `index.jsonl`. When no part of any card is about it, leave the file without an anchor.
    - `report.unstamped`: sources without a sha. Usually the repository is not set up here, or the commit was unknown. Tell the user; do not invent a sha.
@@ -40,7 +40,7 @@ board-step: keep
    - `report.duplicates`, `report.folded`, `report.dropped_keys`, `report.notes`: read them to the user in one short list.
 4. **Check**: `harness kb check --path <task>/DEV/<kb repo>/domains/<domain>` until it reports no error. Warnings are advice; fix the ones that are cheap.
 5. **The domain's own GOVERNANCE or rules file**, if it has one: the general rules (loading order, levels, local memory) are now in the harness (`knowledgebase.instructions.md`). Offer the user to keep only the rules special to their team; do not cut it without a yes.
-6. **Hand over**: `harness task diff`, `harness task promote --dry-run`. The write-back waits for the user to approve the promote on the task page. Then `harness kb stale --domain <domain>` should report nothing changed. After the write-back, run `harness kb status` and offer the step it names next (`harness-rookie-new-knowledgebase` leads the whole road).
+6. **Hand over**: `harness task diff`, `harness task promote --dry-run`. The write-back waits for the user to approve the promote. Then `harness kb stale --domain <domain>` should report nothing changed. After the write-back, run `harness kb status` and offer the step it names next (`harness-rookie-new-knowledgebase` leads the whole road).
 
 ## Gotchas
 

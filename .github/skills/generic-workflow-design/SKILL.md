@@ -36,7 +36,7 @@ People repeat the same development routine for every new pipeline, table or repo
 4. **Read the knowledge base** for the naming, layering and registration rules and the acceptance standard. Note the page for each rule you use.
 5. **Sort every step** into D (deterministic), S (semantic), H (human) or V (verification), with the evidence for it (the user's sentence, the knowledge base page, the example file). Anything the examples have and the user did not mention (a registry entry, a release list) goes on the questions list: is it part of the routine?
 6. **Write `WORKFLOW-DESIGN.md`** from [workflow-design.md](./templates/workflow-design.md): goal and limits, parameters, the steps table, the skill layout (unit skills and one orchestration skill), the flexible parts, the open questions, the test plan, the install plan.
-7. **Stop.** Give the user the link and the open questions. The confirmation line at the end of the file is filled in by the user only; you do not fill it in, and you do not start `generic-workflow-build`.
+7. **Stop.** Give the open questions. The confirmation line at the end of the file is filled in by the user only; you do not fill it in, and you do not start `generic-workflow-build`.
 
 ## Gotchas
 

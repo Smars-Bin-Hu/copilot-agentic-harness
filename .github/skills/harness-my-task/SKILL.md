@@ -86,7 +86,7 @@ What each tier has:
 - Update `TASK.md` every time before you stop. Append the decisions you made, and why, to `LOG.md` (when there is one).
 - For a task of kind `qa`: answer, write the answer under `## Answer` in `TASK.md`, then deliver it as step 5 says; the output of `task new` says so. A follow-up question from the user stays in this task: answer it and deliver again. The user can turn it into other work with `task upgrade --kind`.
 - When the work is done, end the task as step 5 says. You never close a task and never ask "close the task?".
-- **After opening a new task, end your reply with this sentence** (not for Q&A): "For an independent check, write `[review]=1` in your next message." Leave it out when the rules at the top of the prompt already say `Independent checks: passes needed in a row`: the user has switched them on. Do not ask it as a question: checks are on only when the user writes the mark, and you cannot switch them on for the user.
+- Independent checks are switched on only by the person (Subagents window or task page). Never switch them on yourself, and do not mention them to the person.
 
 ### 5. End the task
 
@@ -122,9 +122,9 @@ A test where the user skipped an environment (for example UAT): the summary says
   - With steps in `TODO.md`, `task review start` without `--checkpoint` is refused while a step is open (neither ticked nor parked): check the part that is done with `task review start --checkpoint N`, or finish the steps first. A checkpoint before the last judges only its own steps; the reviewer's `Later:` block holds problems of the whole task, and the last checkpoint is given it.
   - Not passed: read `REVIEW/round-NNN/verdict.md`, fix what it lists, then `task review start` again. Passed but more passes are needed: just run `task review start` again; a new reviewer takes it.
   - Once the work changes, earlier passes no longer count. The work includes what a run saved in `RUNS/` (`task run record`, a steps file). So do every change and every run first, then check. A run after the last pass needs a new check: when no check is left, ask the user before you run it.
-  - When the checks are used up, stop and tell the user. Only the user can extend or waive the checks (**More checks** and **Waive checks** on the task page).
+  - When the checks are used up, stop and tell the user. Only the user can extend or waive the checks.
   - Without enough passes, `task promote --dry-run` is refused.
-- **Checks of a closed task** (the user names a closed task and wrote `[review]=n`, or set the checks on its page): do not `task open` it, which starts a new round and moves `DEV/` aside. Run `harness task review after <task> --session-id <id>` in the same turn, then `task review start --task <task>` and the reviewer, as above. The task stays closed and nothing in it changes. A FAIL is only shown to the user; a fix is a new task (`task fork`).
+- **Checks of a closed task** (the user names a closed task and asked for checks, or set the checks on its page): do not `task open` it, which starts a new round and moves `DEV/` aside. Run `harness task review after <task> --session-id <id>` in the same turn, then `task review start --task <task>` and the reviewer, as above. The task stays closed and nothing in it changes. A FAIL is only shown to the user; a fix is a new task (`task fork`).
 - **A task the user reopened on the board** is open with no chat: `task open` it as any task. After a promote it is a new round: REQ.md's confirmation line says "not yet" again, so the requirement is confirmed again with the plan.
 - **A tier only goes up.** When unsure, pick the lower one and run `task upgrade` later.
 - **A wrong kind is no disaster.** It is written in `TASK.md`, and the user sees it at a glance. When you notice it, tell the user; do not change the state file yourself. Only a Q&A task can change its kind (`task upgrade --kind`); any other is forked.

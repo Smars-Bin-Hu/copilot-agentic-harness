@@ -162,7 +162,8 @@ class OffTests(ReviewCase):
         self.assertIn("没有开启独立检查", self.refused("task", "review", "start"))
         denied = self.call()
         self.assertEqual(denied["permissionDecision"], "deny")
-        self.assertIn("[review]=n", denied["permissionDecisionReason"])
+        self.assertNotIn("[review]=", denied["permissionDecisionReason"])
+        self.assertIn("Subagents", denied["permissionDecisionReason"])
         self.assertEqual(self.stop(), {})
         self.assertEqual(self.status()["n"], 0)
 
@@ -335,7 +336,8 @@ class CountTests(ReviewCase):
             self.result(str(time.time()))
         text = self.refused("task", "review", "start")
         self.assertIn("已经查了 3 次，上限是 3 次", text)
-        self.assertIn("增加检查次数", text)
+        self.assertNotIn("增加检查次数", text)  # no button name: the board shows the decision
+        self.assertIn("由用户决定", text)
         self.assertIn("你都做不了", text)
         self.assertEqual(self.stop(), {})  # nothing more to ask of the agent: the person decides
         result = self.person(taskreview.extend, 2)
@@ -647,7 +649,7 @@ class UndoneTests(ReviewCase):
         self.assertIn("第 3 轮", found["review"])
         self.assertIn("`RUNS/DEV/results.md`", found["review"])
         self.assertIn("检查次数用完了", found["review"])
-        self.assertIn("增加检查次数", found["review"])
+        self.assertIn("由用户决定", found["review"])
         self.assertTrue(found["next"].endswith(found["review"]))  # the step the agent follows ends with it: cite the run first, then the person decides
         self.assertIn("先把还要改的都改完", found["review"])
         self.assertIn("[E1]", found["next"])

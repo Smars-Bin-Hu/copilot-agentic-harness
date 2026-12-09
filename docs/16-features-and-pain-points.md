@@ -23,7 +23,7 @@ How to read a row:
 | F03 | Approvals by a typed code | HITL, QUALITY, AUDIT | code, text, person | partial | partial | partial | improve |
 | F04 | Write-back to a target repository | QUALITY, HITL, AUDIT | code, person | partial | partial | partial | keep |
 | F05 | git: reads pass, writes need a person | HITL, QUALITY | code | yes | yes | partial | improve |
-| F06 | Independent checks: `[review]=n` | REWORK, QUALITY | code, text | partial | partial | partial | improve |
+| F06 | Independent checks | REWORK, QUALITY | code, text | partial | partial | partial | improve |
 | F07 | Subagents: workers and map-reduce | BUDGET, QUALITY | code, person | yes | yes | yes | improve |
 | F08 | Credits limit for the whole task | BUDGET | code | partial | partial | partial | keep |
 | F09 | autorun (beta) | ATTENTION, BUDGET | code, person | partial | partial | partial | keep |
@@ -119,11 +119,11 @@ How to read a row:
 - Retire when: the host treats git writes as ask, and force pushes and pushes to protected branches as deny, out of the box and per repository, with a held call that carries a code the agent cannot see.
 - Checked on: 2026-12-06
 
-### F06 Independent checks: `[review]=n`
+### F06 Independent checks
 
 - Pain: REWORK, QUALITY
 - Guaranteed by: code (the count, the version it counts for, the refusal of the dry run), text (the reviewer's instructions)
-- What it does: nothing is checked by default. When the person picks a number n (or writes `[review]=n` in a prompt), the work has to pass n independent checks in a row before it can be written back. The reviewer is a subagent that has not seen the author's reasoning, looks only at `REQ.md`, `PLAN.md`, the work and the diff, has no edit tools (it has a terminal) and is new every time. A hook saves its answer as `REVIEW/round-NNN/verdict.md`; the agent cannot change it. A pass counts only for exactly the version of the work as it is now. At most n + 2 checks run; then the person extends or waives. `task promote --dry-run` is refused without enough passes. After a FAIL, a script drops a finding with no `file:line` or whose file or line does not exist. Agent, skill and instruction files are not guardrail paths, so the reviewer's own files are kept only by the task-folder rule, which holds while a task is open.
+- What it does: nothing is checked by default. When the person picks a number n, the work has to pass n independent checks in a row before it can be written back. The reviewer is a subagent that has not seen the author's reasoning, looks only at `REQ.md`, `PLAN.md`, the work and the diff, has no edit tools (it has a terminal) and is new every time. A hook saves its answer as `REVIEW/round-NNN/verdict.md`; the agent cannot change it. A pass counts only for exactly the version of the work as it is now. At most n + 2 checks run; then the person extends or waives. `task promote --dry-run` is refused without enough passes. After a FAIL, a script drops a finding with no `file:line` or whose file or line does not exist. Agent, skill and instruction files are not guardrail paths, so the reviewer's own files are kept only by the task-folder rule, which holds while a task is open.
 - Copilot: partial (E116, E117, E118, E119, E120): a read-only reviewer on a different model exists (Rubber Duck: stable in the CLI and the app, experimental in VS Code), but it is not called by default; code review can re-review pushes if configured; verify-each-other loops are Preview. The review is advisory and nothing forces rounds to pass.
 - Claude Code: partial (E50, E51, E52, E53): `/code-review` and the managed Code Review use a fresh agent, with a step that checks findings against the code; `/goal` is judged by a fresh model; ultrareview is a research preview. A review result blocks delivery only if you wire it into Claude Approvals or a Stop hook.
 - Codex: partial (E196, E197, E198): a dedicated reviewer reads a diff (by `/review` or automatically on a pull request), and a `Stop` hook can add a custom check. No built-in loop makes review rounds pass before delivery.

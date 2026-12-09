@@ -296,8 +296,8 @@ class SmallThingsTests(unittest.TestCase):
             system, env, verb = "ado", "none", "write"
 
         reason = rules.external_outbox(Action(), "ado update 1", "ABC123", 10, "", [{"system": "ado", "scope": "items"}, {"system": "acmedw-dev", "scope": "all"}])
-        self.assertIn(messages.text("desk.outbox.open.items", name="ado"), reason)
-        self.assertIn(messages.text("desk.outbox.open", name="acmedw-dev"), reason)
+        self.assertNotIn(messages.text("desk.outbox.open.items", name="ado"), reason)  # the agent is told no button name: the card shows them
+        self.assertNotIn(messages.text("desk.outbox.open", name="acmedw-dev"), reason)
 
     def test_the_agent_is_not_told_to_run_a_command_to_approve(self) -> None:
         """RB-N8: the agent told the person to run `harness task approve-plan --with-req` in a terminal; the board has the button."""
@@ -306,7 +306,7 @@ class SmallThingsTests(unittest.TestCase):
             for key in ("task.step.plan", "task.step.approve", "task.step.approve_req", "gate.task.plan_first", "gate.task.plan_req", "promote.dry.ask", "promote.not_approved"):
                 self.assertNotIn("task approve-", table[key], key)  # a command to run
                 self.assertNotIn("{approve}", table[key], key)
-                self.assertIn("{@board.action.approve-", table[key], key)
+                self.assertNotIn("{@board.action.", table[key], key)  # no button name: the board shows the card
         root = ENGINE.parents[1]
         for relative in ("AGENTS.md", ".github/instructions/workspace.instructions.md"):
             self.assertNotIn("approve-plan", (root / relative).read_text(encoding="utf-8"), relative)

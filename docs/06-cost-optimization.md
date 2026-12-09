@@ -17,8 +17,8 @@ One thing first: the harness's own log records no token counts, only the numbers
 ## 2. Pick the way by the task
 
 - **Tasks have three tiers.** Q&A has just a `TASK.md`, or no task at all; an RCA or a design has a few more files; only a task that changes a target repository has `DEV/`, a plan approval and a write-back. A small task does not go through the heavy flow.
-- **Independent checks are off by default.** They run only when you write `[review]=n`, and you decide how many. Without the mark you pay nothing for checks.
-- **There are three subagents only, all switched on by you.** The worker is for the steps of a task: you set how many run at once (`harness task subagents set --workers`, or autorun), and one Credits limit covers the whole task (`--credits`): at the limit every subagent call is refused and autorun stops. Autorun has no limit of its own and no time or step limit. The reviewer needs your `[review]=n`; the reader (mapper) is called by the agent only with the Parallel subagents switch on, which also limits how many readers and workers run at once; with the switch off the agent says in one line that parallel reading would cost several times the usage and does the reading itself. The agent cannot switch them on. In B13 the orchestration of several agents was measured at about 4.5 times the usage (see section 9), so 1.1 dropped it.
+- **Independent checks are off by default.** They run only when you switch them on, and you decide how many. Until then you pay nothing for checks.
+- **There are three subagents only, all switched on by you.** The worker is for the steps of a task: you set how many run at once (`harness task subagents set --workers`, or autorun), and one Credits limit covers the whole task (`--credits`): at the limit every subagent call is refused and autorun stops. Autorun has no limit of its own and no time or step limit. The reviewer needs checks you switched on; the reader (mapper) is called by the agent only with the Parallel subagents switch on, which also limits how many readers and workers run at once; with the switch off the agent says in one line that parallel reading would cost several times the usage and does the reading itself. The agent cannot switch them on. In B13 the orchestration of several agents was measured at about 4.5 times the usage (see section 9), so 1.1 dropped it.
 - **You say how hard to think; the harness picks the model.** You set a level with [the brain slider](02-features.md#how-hard-the-agent-thinks-the-brain-slider): Off, Deep, Smart or Max. The harness picks the model, the thinking effort and the window from it, the cheapest way. The advice: Smart or Max for a hard requirement or plan, Off for doing. To pick models yourself, set **Models** to **Me**. The reviewer uses Sonnet by default, as written in `.github/agents/reviewer.agent.md`; a company can change it.
 
 ## 3. Read less: let the model read only what it needs
@@ -70,7 +70,7 @@ One thing first: the harness's own log records no token counts, only the numbers
 
 These are not hidden:
 
-- **Independent checks call the model more.** `[review]=1` is at least one more reviewer; when it does not pass, one fix and one check more. `[review]=2` is at least two.
+- **Independent checks call the model more.** One check is at least one more reviewer; when it does not pass, one fix and one check more. Two checks are at least two.
 - **A hook runs on every tool call**, with a small local delay.
 - **Rules are injected with every prompt.** That is on purpose: it makes sure the rules are there every time and do not rest on the model's memory.
 - **For a task with checks on, the sha256 of the work is worked out with every prompt and every end.** When the work is a large file of several MB, that adds a few dozen milliseconds.
@@ -97,8 +97,8 @@ Every task was done once only, so the numbers show the order of magnitude and no
 
 - **For a task with a clear requirement and a definite scope, one agent is enough.** The result of the orchestration was no better, at about 4.5 times the usage and about 6 times the time.
 - **What the extra money of the orchestration bought was mainly the independent check**: once the builder missed two references across domains, and the reviewer found them and sent the work back, with no person stepping in.
-- So 1.1 kept only the independent check, as `[review]=n` that is switched on when wanted: one agent does the work, and the reviewer checks. A person's approval before anything is written into a repository, and a record that can be looked up, come with a task anyway.
-- **What this did not measure**: tasks with a vague requirement in a very large and messy repository. How much n of 0, 1 and 2 for `[review]` differ on real tasks has to be verified with your real repositories and past requirements.
+- So 1.1 kept only the independent check, as n checks that are switched on when wanted: one agent does the work, and the reviewer checks. A person's approval before anything is written into a repository, and a record that can be looked up, come with a task anyway.
+- **What this did not measure**: tasks with a vague requirement in a very large and messy repository. How much n of 0, 1 and 2 for the checks differ on real tasks has to be verified with your real repositories and past requirements.
 
 ## 10. What a chat costs: cache, context and model
 

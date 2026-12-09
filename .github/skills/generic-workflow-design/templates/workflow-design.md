@@ -28,7 +28,7 @@ Marked "unverified" where no example backs the step.
 | domain-<domain>-<unit> | unit | | |
 | domain-<domain>-<flow> | workflow (orchestration) | Order, conditions, where to stop and ask | |
 
-The orchestration skill keeps the approvals of the harness: plan approval before `DEV/`, promote approval, and `[review]=n` when the user wrote it.
+The orchestration skill keeps the approvals of the harness: plan approval before `DEV/`, promote approval, and the independent checks when the user switched them on.
 
 Where the files go (the task folder map in `.github/instructions/workspace.instructions.md`; no folder of the workflow's own):
 

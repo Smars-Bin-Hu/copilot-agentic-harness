@@ -65,10 +65,10 @@ class OutboxTests(OutboxCase):
         """1.7.23 (H7): the person approves on the task page; the agent no longer tells them to run `harness approve-action` in a terminal."""
         self.new()
         reason = self.term(COMMENT)["permissionDecisionReason"]
-        self.assertIn("任务页", reason)
+        self.assertNotIn("任务页", reason)  # no how-to for the agent: the board shows the card
         self.assertNotIn("在自己的终端运行", reason)
         draft = self.drafts()[0].read_text(encoding="utf-8")
-        self.assertIn("任务页", draft)
+        self.assertNotIn("harness approve-action", draft)
         import json
 
         for lang in ("en", "zh"):
@@ -199,7 +199,7 @@ class OutboxTests(OutboxCase):
         self.assertEqual(self.edit(str(draft))["permissionDecision"], "deny")
         refused = self.term("harness approve-action")
         self.assertEqual(refused["permissionDecision"], "deny")
-        self.assertIn("批准一条调用", refused["permissionDecisionReason"])
+        self.assertIn("由用户在看板上决定", refused["permissionDecisionReason"])
 
     def test_under_autorun_it_stops_instead_of_waiting(self) -> None:
         self.new()
@@ -281,7 +281,7 @@ class HandleTests(OutboxCase):
         self.assertFalse(mentions(held["reason"], code), "the hook's reason")
         draft = self.drafts()[0]
         self.assertFalse(mentions(draft.read_text(encoding="utf-8") + draft.name, code), "the draft and its name")
-        self.assertIn("任务页", draft.read_text(encoding="utf-8"), "the draft says where the person approves, and names no terminal command")
+        self.assertNotIn("harness approve-action", draft.read_text(encoding="utf-8"), "the draft names no terminal command")
         answers: List[str] = [json.dumps(self.wait(handle, 5), ensure_ascii=False)]  # a lap with no answer, then the last laps
         for _lap in range(3):
             answers.append(json.dumps(self.wait(handle, 5), ensure_ascii=False))

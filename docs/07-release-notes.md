@@ -9,6 +9,12 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.20 (2026-12-09)
+
+### Added
+
+- **The harness upgrades itself** (1.9.20): when the board starts it asks, in the background, whether a newer release exists (`git ls-remote` of the release tags: no clone, and the start is not slower). When there is one, a small button with its number sits beside **Enter**; Enter works as always. One click downloads the release, checks it, puts its files over the copy, accepts the new guardrail files and restarts the board. Tasks, `knowledge-base/`, `*.override.json` and `.harness/runtime/` are not touched; the replaced files are kept in `.harness/runtime/update/backup-<old version>/`. A failure (no network, a broken package, a file held by a program) puts the old files back and says why in one sentence, with Try again. No button on a copy made with `git clone`, for a tag with a suffix (`-beta`), or when the source cannot be reached; grey while tasks are at work. The source and the switch are the `update` key of policy `task` ([Configure](03-configure.md)). Not tested on Windows yet; a process killed in the middle of the install can leave old and new files together: the upgrade is then offered again and a second run completes it.
+
 ## 1.9.19 (2026-12-09)
 
 ### Added

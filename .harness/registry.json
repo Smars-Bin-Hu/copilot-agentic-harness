@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "version": "1.9.19",
-  "released": "2026-12-08",
+  "version": "1.9.20",
+  "released": "2026-12-09",
   "copyright": "Smars Hu",
   "contributors": [
     "Claude Code"
@@ -18,6 +18,7 @@
       ".harness/engine/core/",
       ".harness/contracts/kb/",
       ".harness/contracts/toolpack/",
+      ".harness/contracts/update/",
       ".github/extensions/harness/",
       ".harness/policies/cli.json",
       ".harness/policies/user.json",

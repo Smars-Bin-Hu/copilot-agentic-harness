@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from core import config, ghauth, launchenv, messages, meter, pace, readyitems, shortcmd, targets, tasks, treewatch
+from core import config, ghauth, launchenv, messages, meter, pace, readyitems, shortcmd, targets, tasks, treewatch, updatecheck, updatestate
 from core import connections as conn_core
 from core import reach, setup as setup_core, systems as outside
 
@@ -262,6 +262,10 @@ def run_doctor(root: Path, timeout: Optional[float] = None, progress: Optional[C
     return {**summary(list(parts.values())), "parts": parts}
 
 
+BUSY_FOR = 10.0  # 1.9.20: seconds a count of the tasks at work is kept for the update line of /api/ready (it reads every open task; the answer waits for nothing)
+UPDATE_WHY = ("network", "timeout", "git", "badzip", "version", "write", "mixed", "busy")  # the failure codes of the self-update (.harness/contracts/update/README.md)
+
+
 class Ready:
     REQUIRED = ("setup", "paired", "doctor", "copilot")  # Harness & Local: every one must be ok before Enter (1.7.38; 1.8.34: VS Code is no line of its own, the Copilot line holds it)
 
@@ -280,6 +284,9 @@ class Ready:
         self.misses = 0  # doctor runs in a row that failed or found errors: the wait before the next one grows (RETRY_FAILED)
         self.at = 0.0
         self.running = False
+        self.busy_of: Optional[Callable[[], List[str]]] = None  # 1.9.20 (self-update): the tasks at work now (the board sets `working_tasks`); read for the update line only while a release is offered or an upgrade runs
+        self.code_of: Optional[Callable[[], str]] = None  # 1.9.20: the pairing code of the restart (the board sets it)
+        self.busy_kept: Optional[tuple] = None  # 1.9.20: (when, count) of the last `busy_of`: it reads every open task, so a count up to BUSY_FOR s old is used
         self.started = ""  # 1.8.23: the release number this board process started with (the board sets it); "" in a test without a board
         self.kept: Optional[Dict[str, Any]] = None  # 1.8.13: the last answer of `keep_fresh`
         self.confirmed = 0  # bumped by `setup_now_done`: an answer worked out before that read `setup_done` too early
@@ -853,6 +860,47 @@ class Ready:
             out.append({"key": key, "level": "red" if state == "fail" else "yellow", "code": why, "text": plain(text), "why": plain(short(reason)), "fix": fix})
         return out
 
+    def busy_count(self) -> int:
+        """1.9.20: how many tasks are at work, from `busy_of`, at most BUSY_FOR s old (the real clock: this is a look at files, not a check). 0 when the board gave no way to ask; never raises."""
+        if self.busy_of is None:
+            return 0
+        now = time.monotonic()
+        with self.lock:
+            kept = self.busy_kept
+        if kept is not None and now - kept[0] < BUSY_FOR:
+            return kept[1]
+        try:
+            count = len(self.busy_of())
+        except Exception:  # noqa: BLE001 - a look that fails is not an update that cannot be offered
+            count = 0
+        with self.lock:
+            self.busy_kept = (now, count)
+        return count
+
+    def update_view(self) -> Dict[str, Any]:
+        """1.9.20 (self-update): the `update` key of /api/ready, every field always there: `version` (the release on offer, `""` for none; while an upgrade has a stage, the one it installs), `have` (this process's
+        release), `busy` (tasks at work, counted only while there is something to offer or an upgrade has a stage: else 0), `stage`, `percent` (a number during the download, else null), `why` (a failure code, only
+        at the stage `failed`), `words` (that failure in the person's language), `code` (the pairing code of the restart, only at the stage `install`). A check older than this process is not an offer. Never raises."""
+        try:
+            found = updatestate.read(self.root)
+            check, apply = found["check"], found["apply"]
+            have = self.started or str(check.get("have") or "")
+            stage = str(apply.get("stage") or "")
+            offered = str(check.get("version") or "") if check.get("state") == "new" else ""
+            if offered and updatecheck.newest([offered], have) != offered:
+                offered = ""
+            version = str(apply.get("version") or "") if stage else offered
+            percent = apply.get("percent") if stage == "download" and isinstance(apply.get("percent"), int) and not isinstance(apply.get("percent"), bool) else None
+            why = str(apply.get("why") or "write") if stage == "failed" else ""
+            if why and why not in UPDATE_WHY:
+                why = "write"
+            busy = self.busy_count() if version else 0
+            words = messages.text(f"update.why.{why}", n=busy) if why else ""
+            code = str(self.code_of() or "") if stage == "install" and self.code_of is not None else ""
+            return {"version": version, "have": have, "busy": busy, "stage": stage, "percent": percent, "why": why, "words": words, "code": code}
+        except Exception:  # noqa: BLE001 - the Enter screen must not fail for a line about updates
+            return {"version": "", "have": self.started, "busy": 0, "stage": "", "percent": None, "why": "", "words": "", "code": ""}
+
     def latest(self, paired: bool, live: bool = False, block: bool = True) -> Dict[str, Any]:
         """1.8.13: what `/api/ready` sends: the last answer a thread of its own worked out, at once. On a work computer one answer took more than the page's 8 s, the page
         counted that as "the board did not answer" and turned Enter off, with every line green. Until the first answer is there: every line is still being checked.
@@ -882,7 +930,7 @@ class Ready:
                     kept = None
         if kept is None:
             checking = [{"id": name, "blocking": True, "group": "required", "kind": "setup" if name == "setup" else "run", "state": "check", "why": "running", "level": "grey"} for name in self.REQUIRED]
-            return {"ready": False, "checks": checking, "optional": {"items": [], "problems": [], "count": 0, "notes": []}, "problems": {"required": [], "optional": []}, "button": self.button(checking, False), "notes": []}
+            return {"ready": False, "checks": checking, "optional": {"items": [], "problems": [], "count": 0, "notes": []}, "problems": {"required": [], "optional": []}, "button": self.button(checking, False), "notes": [], "update": self.update_view()}
         out = copy.deepcopy(kept)
         out["bundle"] = self.bundle.view()  # (1.8.34) live, not from the kept answer: the wizard's line follows it
         if isinstance(out.get("button"), dict) and isinstance(out.get("checks"), list):
@@ -895,6 +943,7 @@ class Ready:
             out["ready"] = False
             out["problems"]["required"] = self.required_problems(out["checks"])
             out["button"] = self.button(out["checks"], False)
+        out["update"] = self.update_view()  # 1.9.20: live, not from the kept answer
         return out
 
     def keep_fresh(self) -> None:

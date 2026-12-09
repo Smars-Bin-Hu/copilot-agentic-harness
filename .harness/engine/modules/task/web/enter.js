@@ -73,7 +73,16 @@
   const subDot = h("i", {class: "en-dot", hidden: "hidden"}), subText = h("span");
   const sub = h("div", {class: "en-sub", hidden: "hidden"}, subDot, subText);  // under the button: one short line
   const errLine = h("p", {class: "en-err", role: "status", hidden: "hidden"});
-  const cta = h("div", {class: "en-cta", "aria-live": "polite"}, card, go, sub, errLine);
+  // (self-update) the small upgrade button: a pill to the right of the main button (under it when narrow), shown only when the board offers a newer version. Its hover is a panel of its own (not `title`).
+  const upBtn = h("button", {type: "button", class: "en-up", "aria-describedby": "en-uptip"}, h("i", {class: "en-dot en-up-dot", "aria-hidden": "true"}), h("span", {class: "en-up-v"}));
+  const upArrow = el("svg", {viewBox: "0 0 16 16", class: "en-up-a", "aria-hidden": "true"});
+  el("path", {d: "M8 13V3M3.5 7.5L8 3l4.5 4.5", fill: "none", stroke: "currentColor", "stroke-width": 1.8, "stroke-linecap": "round", "stroke-linejoin": "round"}, upArrow);
+  upBtn.append(upArrow);
+  const upVer = upBtn.querySelector(".en-up-v");
+  const upTip = h("div", {id: "en-uptip", class: "en-uptip", role: "tooltip"});
+  const upWrap = h("div", {class: "en-upw", hidden: "hidden"}, upBtn, upTip);
+  const row = h("div", {class: "en-row"}, go, upWrap);  // the main button keeps the middle: the pill is placed beside or under it, never in the flow that moves it
+  const cta = h("div", {class: "en-cta", "aria-live": "polite"}, card, row, sub, errLine);
   const hint = h("div", {class: "en-cap en-hint", "aria-hidden": "true"}, t("board.enter.hint"));
   const enter = h("div", {id: "enter", class: (isTask ? "pending" : "") + (DATA.serve.fresh ? " fresh" : ""), role: "dialog", tabindex: "-1", "aria-label": t("board.enter.label")},
     h("div", {class: "en-ground"}), h("div", {class: "en-top"}, name ? hi : null), h("div", {class: "en-stage"}, svg, ref), canvas, bot, say, h("div", {class: "en-foot"}, legal, cta, hint));
@@ -338,12 +347,24 @@
   // ---------- readiness: one button ----------
   // `/api/ready` gives `button` (O1): {kind, label, off, code, url, left, percent, program, download, detail, n}. The label is already in the person's language. The screen is the wordmark, the robot and this button;
   // the lists of what is set up live in the setup page (/setup) and the gear (dock.js), not here. An older server that has no `button` yet: `enter` when `ready`, else `check`.
+  // (self-update) `update` of /api/ready: {version, have, busy, stage, percent, why, words, code}. `upd0` is what this page itself did: the click is running, the new board is awaited, the refusal of a start, the close of a failed card.
+  const upd0 = {starting: false, at: 0, restarting: false, error: "", dismissing: false, version: "", have: "", live: false};
+  const RUNNING = ["download", "check", "install"];
+  const upd = () => { const u = chk0.last && chk0.last.update; return u && typeof u === "object" ? u : {}; };
+  const upgrading = () => upd0.starting || upd0.restarting || RUNNING.includes(upd().stage);
+  function failure() {  // the words of a failed upgrade (the server's, or the refusal of a start), or null
+    if (upgrading()) return null;
+    if (upd0.error) return {words: upd0.error};
+    const u = upd();
+    return u.stage === "failed" && !upd0.dismissing ? {words: String(u.words || u.why || "")} : null;
+  }
   const chk0 = {t0: 0, last: null, at: 0, error: "", inflight: false, timer: 0, tick: 0, ready: false, kind: "", fail: "", docOpen: false, acting: false, said: ""};
   const setText = (node, text) => { if (node.textContent !== text) node.textContent = text; };
   const setClass = (node, cls) => { if (node.className !== cls) node.className = cls; };
   const mmss = (s) => { const n = Math.max(0, Math.round(Number(s) || 0)); return Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0"); };
   function view() {
     const data = chk0.last;
+    if (upgrading()) return {kind: "upgrading", label: t("board.enter.update.label"), off: true};  // the main button is off while the board upgrades
     if (!data) return {kind: "check", label: t("board.enter.checking"), off: true};
     if (data.button && data.button.kind) return data.button;
     return data.ready ? {kind: "enter", label: t("board.enter.go"), off: false} : {kind: "check", label: t("board.enter.checking"), off: true};
@@ -399,10 +420,93 @@
       for (const node of acts.querySelectorAll(".en-link,.en-open")) node.className = "en-mini" + (node === acts.lastChild ? " en-mini-go" : "");
     }
   }
+  function paintUpgrade() {  // title, four segments (done filled, the current one marked), the names under them; the percent of the download in place
+    const u = upd();
+    if (u.version) upd0.version = u.version;
+    if (u.have) upd0.have = u.have;
+    const cur = upd0.restarting ? 3 : Math.max(0, RUNNING.indexOf(u.stage));
+    const pct = cur === 0 && u.percent !== null && u.percent !== undefined && u.percent !== "" ? clamp(Math.round(Number(u.percent) || 0), 0, 100) : -1;
+    const key = ["upgrade", upd0.version, cur, pct, root.lang].join("|");
+    if (card.dataset.k === key) return;
+    card.dataset.k = key;
+    const names = [t("board.enter.update.stage.download"), t("board.enter.update.stage.check"), t("board.enter.update.stage.install"), t("board.enter.update.stage.restart")];
+    const bars = names.map((name, i) => { const bar = h("i", {class: "en-seg" + (i < cur ? " done" : i === cur ? " cur" : "")}); if (i === cur && pct >= 0) bar.style.setProperty("--p", pct + "%"); return bar; });
+    const labels = names.map((name, i) => h("span", {class: i === cur ? "on" : null, "aria-current": i === cur ? "step" : null}, name, i === cur && pct >= 0 ? h("small", null, pct + "%") : null));
+    card.replaceChildren(h("div", {class: "en-card-t"}, t("board.enter.update.title", {version: upd0.version})), h("div", {class: "en-steps"}, ...bars), h("div", {class: "en-stepn"}, ...labels));
+  }
+  function paintFailed() {  // the words of the failure, and the two ways on
+    const f = failure(), words = f && f.words ? f.words : t("board.enter.update.failed.fallback");
+    const key = ["failed", words, root.lang].join("|");
+    if (card.dataset.k === key) return;
+    card.dataset.k = key;
+    const retry = h("button", {type: "button", class: "en-mini en-mini-go"}, t("board.enter.update.retry"));
+    retry.addEventListener("click", () => { retry.disabled = true; startUpgrade(upd().stage === "failed"); });
+    const close = h("button", {type: "button", class: "en-mini en-mini-end"}, t("board.enter.update.close"));
+    close.addEventListener("click", () => { close.disabled = true; closeFailed(); });
+    card.replaceChildren(h("div", {class: "en-card-t"}, t("board.enter.update.failed.title")), h("div", {class: "en-upwhy"}, h("i", {class: "en-dot bad"}), h("span", null, plainWords(words))), h("div", {class: "en-card-acts"}, retry, close));
+  }
+  function startUpgrade(dismissFirst) {  // one click, no confirm window; a refusal (409) comes back as the words of the failed card
+    if (upd0.starting || upd0.restarting) return;
+    upd0.error = ""; upd0.starting = true; upd0.at = Date.now(); render();
+    const start = () => ask("/api/update", {op: "start"});
+    (dismissFirst ? ask("/api/update", {op: "dismiss"}).then(start, start) : start()).then(() => poll(), (error) => {
+      upd0.starting = false;
+      upd0.error = plainWords((error && error.data && error.data.error) || (error && error.message) || String(error)).slice(0, 400);
+      render(); poll();
+    });
+  }
+  function closeFailed() {
+    const server = upd().stage === "failed";
+    upd0.error = ""; if (server) upd0.dismissing = true;
+    render();
+    if (server) ask("/api/update", {op: "dismiss"}).then(poll, () => { upd0.dismissing = false; poll(); });
+  }
+  // The new board: the server closes about 4 s after `install`, installs the files and a new process starts. As Restart board does (shell.js): ask /api/status until it answers again, then reload with the pairing code.
+  // Only an answer after the old process has stopped counts, so this waits for one miss first. A board that does not come back in time shows the same words as Restart board.
+  function awaitBoard(code) {
+    if (upd0.restarting) return;
+    upd0.restarting = true; upd0.starting = false;
+    const until = Date.now() + 180 * Math.max(1, Number(DATA.pace) || 1) * 1000;
+    let gone = false;
+    const step = () => {
+      if (!open) return;
+      SERVE.call("/api/status", {}, 2).then(() => {
+        if (gone) { if (code) location.hash = "pair=" + code; location.reload(); } else later();
+      }, () => { gone = true; later(); });
+    };
+    const later = () => {
+      if (Date.now() < until) setTimeout(step, 500);
+      else { upd0.restarting = false; upd0.error = t("board.shell.restart.failed"); render(); }
+    };
+    render(); setTimeout(step, 800);
+  }
+  function paintPill(b) {  // the small button: only when a version is offered and nothing else of the upgrade is on view
+    const u = upd();
+    const offered = Boolean(u.version) && !u.stage && !upgrading() && !failure() && b.kind !== "signing" && b.kind !== "doctor";
+    if (!offered) { if (!upWrap.hidden) { upWrap.hidden = true; cta.classList.remove("has-up"); } return; }
+    const busy = Math.max(0, Number(u.busy) || 0), key = [u.version, u.have, busy, root.lang].join("|");
+    if (upWrap.dataset.k !== key) {
+      upWrap.dataset.k = key;
+      setText(upVer, u.version);
+      upBtn.setAttribute("aria-label", t("board.enter.update.aria", {version: u.version}));
+      upBtn.setAttribute("aria-disabled", busy > 0 ? "true" : "false");
+      upBtn.classList.toggle("off", busy > 0);
+      const list = h("ul", {class: "en-uptip-l"}, h("li", null, t("board.enter.update.keeps")), h("li", null, t("board.enter.update.restarts")), h("li", null, t("board.enter.update.time")));
+      const why = h("p", {class: "en-uptip-w"}, t(busy === 1 ? "board.enter.update.busy.one" : "board.enter.update.busy", {n: busy}));
+      upTip.replaceChildren(h("div", {class: "en-uptip-in"}, h("div", {class: "en-card-t"}, t("board.enter.update.new")),
+        h("div", {class: "en-uptip-v"}, u.have ? u.have : null, u.have ? h("i", null, " \u2192 ") : null, u.version), busy > 0 ? why : list));
+    }
+    if (upWrap.hidden) {
+      upWrap.hidden = false; cta.classList.add("has-up");
+      if (shown && !still() && typeof MOTION !== "undefined") MOTION.play(upWrap, [{opacity: 0}, {opacity: 1}], {ms: 160});
+    }
+  }
+  upBtn.addEventListener("click", () => { if (upBtn.getAttribute("aria-disabled") !== "true") startUpgrade(false); });
   function paintCard(b) {
-    const kind = b.kind === "signing" && b.code ? "code" : b.kind === "doctor" && chk0.docOpen ? "doctor" : "";
+    const base = b.kind === "signing" && b.code ? "code" : b.kind === "doctor" && chk0.docOpen ? "doctor" : "";
+    const kind = upgrading() ? "upgrade" : base || (failure() ? "failed" : "");  // a running upgrade always shows its card; a failed one gives way to the sign-in code and to doctor
     if (!kind) { if (!card.hidden) { card.hidden = true; card.dataset.k = ""; } return; }
-    if (kind === "code") paintCode(b); else paintDoctor();
+    if (kind === "code") paintCode(b); else if (kind === "doctor") paintDoctor(); else if (kind === "upgrade") paintUpgrade(); else paintFailed();
     card.hidden = false;
   }
   // (1.8.34, E4) The label of the button changes with MOTION.swap when the kind of the button changes (the old out in 100 ms, the new in over 160 ms, never both); a new percent or time inside one kind
@@ -435,7 +539,7 @@
   }
   function render() {  // in place: the nodes are made once; only their class and text change, so nothing blinks
     const data = chk0.last, b = view();
-    const down = Boolean(chk0.error) && (chk0.misses || 0) >= 2;  // 1.8.13: one late answer is not a board that is down
+    const down = Boolean(chk0.error) && (chk0.misses || 0) >= 2 && !upgrading();  // 1.8.13: one late answer is not a board that is down
     // 1.8.13: a slow computer is not a broken one. While the last answer that came was ready (KEEP_READY s ago at most), Enter stays on and the line says the board is slow, in amber; only after that is it red and Enter off.
     const lastOk = chk0.readyAt ? Math.round((Date.now() - chk0.readyAt) / 1000) : -1;
     const slowOnly = down && lastOk >= 0 && lastOk <= KEEP_READY;
@@ -444,7 +548,7 @@
     chk0.ready = ready; chk0.kind = b.kind;
     errLine.hidden = !down; setText(errLine, slowOnly ? t("board.enter.slow", {s: lastOk}) : down ? t("board.enter.noanswer", {error: chk0.error}) : "");
     errLine.classList.toggle("soft", slowOnly);
-    root.classList.toggle("en-notready", b.kind !== "enter" && b.kind !== "check");  // the reflection of the wordmark goes when the button has something to say (1.7.29)
+    root.classList.toggle("en-notready", b.kind !== "enter" && b.kind !== "check" && b.kind !== "upgrading");  // the reflection of the wordmark goes when the button has something to say (1.7.29)
     const off = Boolean(b.off) || chk0.acting || (down && !slowOnly && b.kind === "enter");
     go.disabled = off;
     const percent = b.kind === "preparing" ? clamp(Number(b.percent) || 0, 0, 100) : 0;
@@ -452,14 +556,15 @@
     // (E4) the look of the kind (colour, key, spinner, fill) changes with the label: when the label is swapped it changes at the moment the old one is gone
     label0.look = () => {
       setClass(go, "en-go k-" + b.kind + (b.kind === "enter" ? "" : " plain") + (off ? " off" : ""));
+      label.dataset.k = b.kind + (off ? " off" : "");  // the words take their colour from the button: Chrome kept the grey of an off button on them after a swap (upgrade failed, Enter on again) until their own style was worked out again; a rule on this attribute makes that happen
       if (fill.style.width !== width) fill.style.width = width;
-      goSpin.hidden = !(b.kind === "signing" || b.kind === "wait" || b.kind === "check");
+      goSpin.hidden = !(b.kind === "signing" || b.kind === "wait" || b.kind === "check" || b.kind === "upgrading");
       kbd.hidden = b.kind !== "enter";
     };
     paintLabel(b);
     if (!label0.moving) label0.look();
     go.title = b.kind === "check" || b.kind === "wait" ? "" : go.title;
-    paintCard(b); paintSub(b);
+    paintCard(b); paintSub(b); paintPill(b);
     roomForCard();
     return ready;
   }
@@ -482,12 +587,18 @@
       .then(() => {
         chk0.inflight = false; settle();
         // A doctor that is still running is asked again after a second, not at the next 3 s poll. Still one cheap read.
-        if (open && chk0.last && (view().kind === "check" || checkOf("doctor").state === "check")) { clearTimeout(chk0.soon); chk0.soon = setTimeout(poll, 1000); }
+        if (open && chk0.last && (view().kind === "check" || checkOf("doctor").state === "check" || RUNNING.includes(upd().stage))) { clearTimeout(chk0.soon); chk0.soon = setTimeout(poll, 1000); }
       });
   }
   let pendingUntil = isTask ? Date.now() + 2500 : 0;
   function settle() {  // after each answer
     if (!open) return;
+    const u = upd();
+    if (u.stage !== "failed") upd0.dismissing = false;
+    if (RUNNING.includes(u.stage)) upd0.live = true; else if (!upd0.restarting) upd0.live = false;
+    if (upd0.starting && upd0.at && (RUNNING.includes(u.stage) || (u.stage === "failed" && Date.now() - upd0.at > 4000) || Date.now() - upd0.at > 15000)) upd0.starting = false;
+    if (u.stage === "install" && u.code) awaitBoard(u.code);  // the code of the new board's pairing: wait for the process and pair with it
+    else if (upd0.live && chk0.error && (chk0.misses || 0) >= 2) awaitBoard("");  // the board went away during an upgrade
     const ready = render();
     if ((chk0.last && view().kind !== "check") || chk0.error) releaseButton();  // a board still saying `check` (a cold doctor) keeps the dots
     if (!shown) {  // a task page opened from a link: skip when ready, show when something needs the person, wait a moment while it is only checking
@@ -600,7 +711,7 @@
     if (document.body.classList.contains("has-dialog")) return;  // a window opened from the dock over this screen owns the keys (1.7.32)
     if (["Shift", "Control", "Alt", "Meta", "Tab", "Escape", "CapsLock", "Dead", "Process"].includes(event.key) || /^F\d+$/.test(event.key)) return;
     const target = event.target;
-    if (target && target.closest && target.closest("input,textarea,select,[contenteditable='true'],.en-card,.en-link")) return;
+    if (target && target.closest && target.closest("input,textarea,select,[contenteditable='true'],.en-card,.en-link,.en-up")) return;
     if (document.querySelector(".dock-panel:not([hidden])")) return;  // the ? panel is open: its words are read, its text is typed in (1.7.34)
     if (target && target.closest && target.closest(".dock-btn") && (event.key === "Enter" || event.key === " ")) return;  // a dock button keeps its own Enter and Space; after its window closed, any other key goes in
     if (tryEnter()) event.preventDefault();  // any key goes in, but only when everything is ready (the kind `enter`)

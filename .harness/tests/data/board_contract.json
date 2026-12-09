@@ -78,7 +78,9 @@
   "enter.js": {
    "/api/gh": 2,
    "/api/host": 1,
-   "/api/reopen": 1
+   "/api/reopen": 1,
+   "/api/status": 1,
+   "/api/update": 3
   },
   "framemeter.js": {},
   "help.js": {
@@ -344,6 +346,10 @@
    "/api/host": {
     "count": 1,
     "reason": "the person waits for the answer before anything moves (rows: enter.go.restarthost)"
+   },
+   "/api/update": {
+    "count": 3,
+    "reason": "the Enter screen runs before the board's scripts (no ACTIONS there): start is sent at once and the person waits for the outcome on the card, which follows `/api/ready`; dismiss closes the failed card (rows: enter.update.start, enter.update.retry, enter.update.close)"
    }
   },
   "help.js": {
@@ -1049,6 +1055,7 @@
    },
    "/api/status": {
     "callers": [
+     "enter.js",
      "serve.js",
      "shell.js",
      "stop.js",
@@ -1205,6 +1212,11 @@
    "/api/unqueue": {
     "callers": [
      "reply.js"
+    ]
+   },
+   "/api/update": {
+    "callers": [
+     "enter.js"
     ]
    },
    "/api/verdict": {

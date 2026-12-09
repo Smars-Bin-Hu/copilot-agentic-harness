@@ -355,6 +355,25 @@ Change them in `task.override.json`; the fields are in the [Reference](04-refere
 
 The templates of the task files are in `.harness/contracts/templates/task/`, one folder per language (`en/`, `zh/`), each with `TASK.md`, `REQ.md`, `TODO.md` and `LOG.md`. They are ordinary files outside the guardrails, and you can change them to suit the team. Keep the label of the confirmation line in `REQ.md` ("User confirmed", or "用户确认" in the Chinese one): the review looks for it.
 
+## Updates
+
+When the board starts, it asks the source for its release tags (`git ls-remote`, no clone) and offers a newer release on the Enter screen ([Upgrading the harness](01-quickstart.md#common-cases)). The source is in the policy `task`, key `update`; change it in `.harness/policies/task.override.json`:
+
+```json
+{"update": {"enabled": false}}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `enabled` | `false`: the board never asks and never offers an upgrade |
+| `repo` | What is asked for the release tags: the address of a Git repository, or the path of one on a drive |
+| `zip` | Where the package of a release is, with `{tag}` where its number goes: an `https://` address, or a path |
+
+- Only a tag that is a plain release number (`1.9.20`) is offered; a tag with a word after it (`1.9.20-beta`) is not.
+- The check uses Git and the download uses the proxy and the certificates of **Settings → Advanced → Network**. When the download cannot get through, the board fetches the release with Git instead.
+- A copy with a `.git` folder is a checkout: it is never asked and never upgraded this way.
+- What an upgrade keeps for a way back is in `.harness/runtime/update/`: the files it replaced (`backup-<version>/`, the newest only) and the list of the files of the installed release.
+
 ## Logs and cleaning up
 
 - The logs are in `.harness/runtime/` and are not in git. The board deletes old runtime records by itself (1.9.8): at its start and once a day, what is older than 30 days. **Settings › This computer › Storage** turns it off or changes the days (kept in `.harness/runtime/cleanup.json`). It deletes session logs, Super history days, `capture/`, old lines of `board-chats.jsonl`, `board.log.1` and the agent host's own logs. It never deletes task state, settings, approvals, sign-ins, today's Super day, or anything of a task that is still open. A task copies the hook logs of its sessions into its own folder (`.task/hooklogs/`) when it is closed, before it is archived and before a log of it is deleted; its Agent actions, report and review read the copy. `logs prune --days <N>` deletes the session logs not written for N days by hand; look first with `--dry-run`. Run it yourself: the gate refuses it when the agent does, because the logs are the record of what the gate decided.

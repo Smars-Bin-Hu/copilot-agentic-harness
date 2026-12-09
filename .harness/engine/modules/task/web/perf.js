@@ -14,7 +14,8 @@ const PERF = (function () {
   // The review row of the key points card (report rebuild, 2026-12): icons and numbers, and the review's one line, which the rule allows as a sentence (it is the conclusion of the review).
   // The facts are the code's own accounts (same try again, the person stepped in); the failed / refused / held counts are the report's own KPI and are not repeated. `person`: the person icon of task.js.
   // A saved copy has no buttons: the page of the review and the button that starts one are the board's. `perf` is perfreview.summary_view.
-  function row(perf, servedPage, person) {
+  function row(perf, servedPage, person, pc) {
+    const pct = pc || percent;  // the report's one percent formatter, when it gives it
     if (!perf) return null;
     const total = perf.totals, review = perf.review, web = /^https?:$/.test(location.protocol);
     if (!total) return servedPage ? h("div", {class: "pf"}, h("p", {class: "soft"}, t("report.perf.norecord"))) : null;
@@ -23,9 +24,9 @@ const PERF = (function () {
     const mark = (icon, value, key) => h("span", {class: "n", ...hv(t(key))}, icon, h("b", null, value));
     const nodes = [h("span", {class: "ti", ...hv(t("report.perf.title.tip") + (review ? "\n" + t("report.perf.by") + " " + review.name : ""))}, uiIcon("search-l", 15), t("report.perf.title")),
       mark(uiIcon("loop", 14), again, "report.perf.kpi.again.tip"), mark(person ? person() : uiIcon("agent", 14), total.interventions || 0, "report.perf.kpi.interventions.tip")];
-    if (waste) nodes.push(mark(uiIcon("warn", 14), percent(waste.share_aiu || 0), "report.perf.kpi.waste.tip"));
+    if (waste) nodes.push(mark(uiIcon("warn", 14), pct(waste.share_aiu || 0), "report.perf.kpi.waste.tip"));
     if (review && review.findings && review.ok === false) nodes.push(h("span", {class: "rp-tag bad", ...hv(t("report.perf.unchecked", {n: review.problems}))}, uiIcon("warn", 11), review.problems));
-    const spent = review && chip(review, total);
+    const spent = review && chip(review, total, pct);
     if (spent) nodes.push(spent);
     if (servedPage) {
       const buttons = h("span", {class: "ibs"});
@@ -50,10 +51,10 @@ const PERF = (function () {
   }
 
   // The same, as the small mark of the report's review row: the Credits icon and the number.
-  function chip(review, total) {
+  function chip(review, total, pct) {
     const spent = review.cost && review.cost.aiu;
     if (!spent) return null;
-    const share = total && total.aiu ? percent(spent / total.aiu) : "";
+    const share = total && total.aiu ? pct(spent / total.aiu) : "";
     return h("span", {class: "rp-chip", title: t("report.perf.cost.tip", {aiu: amount(spent), share: share || "?", time: clock(review.cost.active_s)}), tabindex: "0"}, uiIcon("credits", 13), amount(spent) + (share ? " (" + share + ")" : ""));
   }
 

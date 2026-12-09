@@ -43,6 +43,7 @@
   const lines = (...parts) => parts.flat().filter((part) => part !== null && part !== undefined && part !== false && part !== "").join("\n");
   const ic = (name, size) => uiIcon(name, size || 14);
   const callsText = (n) => t(n === 1 ? "report.model.call" : "report.model.calls", {n});
+  const limitOf = (count, limit) => (count - limit >= 3 ? limit : count);  // a fold hides 3 rows or more; 1 or 2 rows are shown
   const missing = (value) => value === null || value === undefined;
   const n0 = (value) => (missing(value) ? DASH : Math.round(value).toLocaleString("en-US"));
   const clockD = (seconds) => (missing(seconds) ? DASH : clock(seconds));
@@ -70,15 +71,13 @@
     for (let index = 0; left > 0 && index < order.length; index++, left--) floors[order[index][1]] += 1;
     return floors.map((unit) => unit / scale);
   }
-  // Rows of a split, each {lead, label, value, tip, strong}; `total` is the number they add up to. Draws the value (rounded together) and its share (rounded together to 100%).
+  // Rows of a split, each {lead, label, value, tip, strong}; `total` is the number they add up to. Draws the value (rounded together by `fit`) and its own share, plainly rounded by `pc` (the same number has the same percent everywhere).
   function rowList(entries, total, opts) {
     const options = opts || {}, digits = options.seconds ? 0 : digitsOf(total), step = options.seconds ? 1 : Math.pow(10, -digits);
     const values = fit(entries.map((entry) => entry.value || 0), total, step);
-    const shares = total ? fit(entries.map((entry) => (entry.value || 0) / total * 100), 100, 1) : entries.map(() => null);
     const out = entries.map((entry, index) => {
-      const share = shares[index], real = total ? (entry.value || 0) / total : null;
       return h("div", {class: "rp-r", ...tp(entry.tip)}, entry.lead || h("span"), h("span", {class: "ell"}, entry.label),
-        h("span", {class: "v"}, options.seconds ? clock(values[index]) : cr(values[index], digits)), h("span", {class: "p"}, share === null ? "" : (share === 0 && real > 0 ? "<1%" : Math.round(share) + "%")));
+        h("span", {class: "v"}, options.seconds ? clock(values[index]) : cr(values[index], digits)), h("span", {class: "p"}, total ? pc((entry.value || 0) / total) : ""));
     });
     if (options.total) out.push(h("div", {class: "rp-r t", ...tp(options.totalTip)}, h("span"), h("span", null, options.total), h("span", {class: "v"}, options.seconds ? clock(Math.round(total)) : cr(total, digits)), h("span", {class: "p"}, total ? "100%" : "")));
     return h("div", {class: "rp-rows"}, out);
@@ -213,15 +212,15 @@
     const empty = !info.prompts.length;
     const whole_s = (active || 0) + (waiting || 0);
     const cells = [
-      empty ? null : kpi("clock", t("report.kpi.active"), clockD(active), t("report.kpi.active.tip")),
+      kpi("clock", t("report.kpi.active"), clockD(active), t("report.kpi.active.tip")),
       kpi("hourglass", t("report.kpi.waiting"), clockD(waiting), t("report.kpi.waiting.tip", {share: whole_s ? pc(waiting / whole_s) : DASH})),
       kpi("list", t("report.kpi.prompts"), n0(totals.prompts), t("report.kpi.prompts.tip"), totals.compacts ? t("report.kpi.compacts", {n: totals.compacts}) : null),
     ];
-    if (!empty) {
-      cells.push(priced ? kpi("credits", "Credits", cr(credits.total), lines(t("report.kpi.credits.tip"), missing(totals.premium_requests) ? "" : t("report.kpi.premium") + ": " + n0(totals.premium_requests)))
+    {  // all six cells also with no prompt: a number the record does not give is a dash
+      cells.push(empty ? kpi("credits", "Credits", DASH, t("report.kpi.credits.tip")) : priced ? kpi("credits", "Credits", cr(credits.total), lines(t("report.kpi.credits.tip"), missing(totals.premium_requests) ? "" : t("report.kpi.premium") + ": " + n0(totals.premium_requests)))
         : hasTotal ? kpi("credits", "Credits", cr(totals.aiu), lines(t("report.kpi.credits.tip"), t("report.nosplit.tip"))) : kpi("credits", "Credits", t("report.noprice"), t("report.noprice.tip")));
       cells.push(priced ? kpi("history", t("report.kpi.reread"), cr(credits.reread.total), lines(t("report.kpi.reread.tip"), t("report.cause.read") + ": " + cr(credits.reread.read), t("report.cause.expired") + ": " + cr(credits.reread.expired),
-        t("report.cause.warm") + ": " + cr(credits.reread.warm), t("report.kpi.reread.subs")), pc(credits.reread.share)) : kpi("history", t("report.kpi.reread"), DASH, t("report.kpi.reread.none")));
+        t("report.cause.warm") + ": " + cr(credits.reread.warm), t("report.kpi.reread.subs")), pc(credits.reread.share)) : kpi("history", t("report.kpi.reread"), DASH, t(empty ? "report.kpi.reread.tip" : "report.kpi.reread.none")));
       const part = (icon, value, cls) => h("span", {class: value ? cls : null}, ic(icon, 13), n0(value));
       cells.push(h("div", {class: "rp-kpi", ...tp(t("report.kpi.problems.tip"))}, h("span", {class: "l"}, ic("warn", 14), t("report.kpi.problems")),
         h("div", {class: "tri"}, part("x", totals.failed_tool_calls, "bad"), part("ban", totals.denied, "hot"), part("pause", totals.held, "hot"))));
@@ -239,7 +238,7 @@
   }
   function keyPoints() {
     const items = info.findings || [];
-    const row = typeof PERF !== "undefined" ? PERF.row(whole.perf, served(), personIcon) : null;
+    const row = typeof PERF !== "undefined" ? PERF.row(whole.perf, served(), personIcon, pc) : null;
     const nodes = items.length ? [h("ol", null, items.map((item) => h("li", {class: findingClass(item)}, ic(FINDING_ICON[item.kind] || "info", 15), h("span", null, item.text))))] : [];
     if (!info.prompts.length) nodes.unshift(h("ol", null, h("li", null, ic("info", 15), h("span", null, t("report.empty")))));
     return h("details", {class: "rp-kp", open: ""}, h("summary", null, ic("info", 16), t("report.findings"), h("span", {class: "soft", ...tp(t("report.findings.tip"))}, items.length || "")), nodes, row);
@@ -253,7 +252,8 @@
     }
     const cause = credits.cause, who = credits.who, total = credits.total;
     const subs = info.subagents.length;
-    const summary = [sbar(CAUSES.map((key) => [key, cause[key], CAUSE_COLOR[key]]), t("report.credits.bar")), who.subagents ? figure(pc(portion(who.subagents, total)), t("report.who.subagents.short"), "", t("report.credits.subs.tip")) : null];
+    const top = CAUSES.map((key) => [key, cause[key] || 0]).sort((a, b) => b[1] - a[1])[0];  // the largest segment of the bar drawn beside it
+    const summary = [sbar(CAUSES.map((key) => [key, cause[key], CAUSE_COLOR[key]]), t("report.credits.bar")), figure(pc(portion(cause[top[0]], total)), t("report.cause." + top[0]), "", t("report.cause." + top[0] + ".tip"))];
     const body = [heading(null, t("report.by.cause")), rowList(CAUSES.map((key) => ({lead: swatch(CAUSE_COLOR[key]), label: t("report.cause." + key), value: cause[key], tip: t("report.cause." + key) + ": " + t("report.cause." + key + ".tip")})), total, {total: t("report.total")}),
       heading(null, t("report.by.who")), rowList([
         {lead: ic("agent", 12), label: t("report.who.main"), value: who.main, tip: t("report.who.main") + ": " + t("report.who.main.tip")},
@@ -346,8 +346,8 @@
       dear ? figure("#" + dear.n, cr(dear.aiu), "", t("report.prompts.dear", {n: dear.n, aiu: cr(dear.aiu), share: pc(portion(dear.aiu, credits.total))}))
         : slow ? figure("#" + slow.n, clockD(slow.active_s), "", t("report.prompts.slow", {n: slow.n, time: clock(slow.active_s)})) : null];
     const body = [];
-    const LIMIT = 20;
-    if (rows.length > LIMIT && priced) {
+    const LIMIT = limitOf(rows.length, 20);
+    if (rows.length > 20 && priced) {
       body.push(heading("credits", t("report.prompts.top")), real.filter((entry) => entry.aiu).sort((a, b) => b.aiu - a.aiu).slice(0, 5).map((entry) => promptRow(entry, longest, dearest, false)), heading("list", t("report.prompts.bytime")));
     }
     body.push(rows.slice(0, LIMIT).map((entry) => promptRow(entry, longest, dearest, false)));
@@ -391,7 +391,7 @@
       h("span", {class: "v num"}, priced && !missing(entry.aiu) ? cr(fitted[index], digits) : DASH));
     const summary = [priced ? sbar(subs.map((entry, index) => [entry.agent, entry.aiu || 0, gray(index)]), t("report.subs.bar")) : null, figure(subs.length, t("report.subs.n")),
       priced ? figure(cr(total), "Credits · " + pc(portion(total, credits.total)), "", t("report.subs.sum.tip")) : null];
-    const LIMIT = 25;
+    const LIMIT = limitOf(subs.length, 25);
     const body = [h("div", {class: "rp-rows"}, subs.slice(0, LIMIT).map((entry, index) => rowOf(entry, index, false)))];
     if (subs.length > LIMIT) body.push(h("details", {class: "rp-more"}, h("summary", null, ic("chevron-down", 13), t("report.more.subagents", {n: subs.length - LIMIT})), h("div", {class: "rp-rows"}, subs.slice(LIMIT).map((entry, index) => rowOf(entry, index + LIMIT, false)))));
     return card("subs", "columns", t("report.subagents"), t("report.subagents.tip"), summary, body);
@@ -405,8 +405,8 @@
     const squeezed = (entry) => Boolean(entry.compact) || (entry.compactions || []).length > 0;
     const ring = window && peak ? Math.round(peak / window * 100) : null;
     const summary = [spark(points.slice(0, 300).map((entry) => entry.context_tokens), points.slice(0, 300).map(squeezed), t("report.context.spark")), figure(n0(peak), t("report.context.peak"), "", lines(t("report.context.peak.tip"),
-      info.ran && info.ran.end && !missing(info.ran.end.tokens) ? t("report.ran.end.tip", {tokens: n0(info.ran.end.tokens)}) + (!missing(info.ran.end.percent) ? " (" + Math.round(info.ran.end.percent) + "%)" : "") : "")),
-      ring !== null ? h("span", {class: "n" + (ring > 70 ? " bad" : ring >= 50 ? " warn" : ""), ...tp(t("report.context.ring.tip", {peak: n0(peak), window: n0(window)}))}, ringIcon(ring), h("b", null, ring + "%")) : null];
+      info.ran && info.ran.end && !missing(info.ran.end.tokens) ? t("report.ran.end.tip", {tokens: n0(info.ran.end.tokens)}) + (!missing(info.ran.end.percent) ? " (" + pc(info.ran.end.percent / 100) + ")" : "") : "")),
+      ring !== null ? h("span", {class: "n" + (ring > 70 ? " bad" : ring >= 50 ? " warn" : ""), ...tp(t("report.context.ring.tip", {peak: n0(peak), window: n0(window)}))}, ringIcon(ring), h("b", null, pc(peak / window))) : null];
     let before = null;
     const bars = h("div", {class: "rp-bars s ctx" + (points.length > 100 ? " many" : ""), role: "group", "aria-label": t("report.context")}, points.slice(0, 300).map((entry) => {
       const change = before === null ? "" : " (" + (entry.context_tokens >= before ? "+" : "−") + n0(Math.abs(entry.context_tokens - before)) + ")";
@@ -448,11 +448,11 @@
     if (info.cache.calls_total > calls.length) body.push(note(h("span", null, t("report.cache.more", {shown: calls.length, total: info.cache.calls_total}))));
     if (priced && credits.reread) {
       const reread = credits.reread, total = credits.total, subs = info.subagents.filter((entry) => entry.reread);
-      const subSum = sum(subs, "reread");
+      const subSum = sum(subs, "reread"), shownSubs = limitOf(subs.length, 12);
       const entries = [{lead: ic("agent", 12), label: t("report.who.main"), value: reread.main, tip: lines(t("report.who.main") + ": " + t("report.reread.main.tip"), t("report.reread.main.read", {aiu: cr(reread.read - sum(subs.map((entry) => (entry.cause ? entry.cause.read : 0))))}),
         t("report.reread.main.expired", {aiu: cr(reread.expired - sum(subs.map((entry) => (entry.cause ? entry.cause.expired : 0)))), n: expired}), t("report.reread.main.warm", {aiu: cr(reread.warm - sum(subs.map((entry) => (entry.cause ? entry.cause.warm : 0)))), n: warm}))}]
-        .concat(subs.slice(0, 12).map((entry) => ({lead: ic("columns", 12), label: entry.agent + " #" + entry.n, value: entry.reread, tip: t("report.reread.sub.tip", {name: entry.agent, aiu: cr(entry.reread), cold: cr(entry.cause ? entry.cause.expired + entry.cause.warm : 0)})})));
-      body.push(heading("history", t("report.reread")), rowList(entries.concat(subs.length > 12 ? [{lead: ic("dots", 12), label: t("report.reread.others", {n: subs.length - 12}), value: sum(subs.slice(12), "reread"), tip: ""}] : []), reread.total, {total: t("report.total"), totalTip: t("report.reread.total.tip")}));
+        .concat(subs.slice(0, shownSubs).map((entry) => ({lead: ic("columns", 12), label: entry.agent + " #" + entry.n, value: entry.reread, tip: t("report.reread.sub.tip", {name: entry.agent, aiu: cr(entry.reread), cold: cr(entry.cause ? entry.cause.expired + entry.cause.warm : 0)})})));
+      body.push(heading("history", t("report.reread")), rowList(entries.concat(subs.length > shownSubs ? [{lead: ic("dots", 12), label: t("report.reread.others", {n: subs.length - shownSubs}), value: sum(subs.slice(shownSubs), "reread"), tip: ""}] : []), reread.total, {total: t("report.total"), totalTip: t("report.reread.total.tip")}));
       void subSum; void total;
     }
     return card("cache", "db", t("report.cache"), t("report.cache.tip"), summary, body);
@@ -462,20 +462,22 @@
   function toolsCard() {
     const tools = info.tools;
     if (!tools.length) return null;
-    const LIMIT = 15, slowest = Math.max(...tools.map((tool) => tool.total_s || 0)) || 1, calls = sum(tools, "calls");
+    const LIMIT = limitOf(tools.length, 15), slowest = Math.max(...tools.map((tool) => tool.total_s || 0)) || 1, calls = sum(tools, "calls");
     const top = tools.slice().sort((a, b) => b.total_s - a.total_s)[0];
     const summary = [figure(n0(calls), t("report.tools.calls"), "", t("report.tools.calls.tip")), figure(top.name, clock(top.total_s), "", t("report.tools.time.tip"))];
+    const L = {calls: t("report.col.calls"), time: t("report.col.total"), longest: t("report.col.longest"), outcome: t("report.tools.outcome"), tokens: t("report.col.result_tokens")};  // at a narrow width a row is stacked and each number carries its label (data-l)
+    const lab = (node, label) => { node.setAttribute("data-l", label); return node; };
     const head = h("tr", null, h("th", null, t("report.col.tool")), th(t("report.col.calls"), true), h("th", {class: "num", ...tp(t("report.tools.time.tip"))}, t("report.col.total"), " ", ic("info", 11)), th(t("report.col.longest"), true),
       h("th", {class: "num", ...tp(t("report.tools.outcome.tip"))}, t("report.tools.outcome")), th(t("report.col.result_tokens"), true));
-    const second = (tool) => h("td", {class: "num"}, h("span", {class: tool.failed ? "bad" : null, ...tp(t("report.tip.failed"))}, tool.failed), " / ", h("span", {class: tool.denied ? "hot" : null, ...tp(t("report.tip.refused"))}, tool.denied), " / ", h("span", {class: tool.held ? "hot" : null, ...tp(t("report.tip.held"))}, tool.held));
+    const second = (tool) => lab(h("td", {class: "num"}, h("span", {class: tool.failed ? "bad" : null, ...tp(t("report.tip.failed"))}, tool.failed), " / ", h("span", {class: tool.denied ? "hot" : null, ...tp(t("report.tip.refused"))}, tool.denied), " / ", h("span", {class: tool.held ? "hot" : null, ...tp(t("report.tip.held"))}, tool.held)), L.outcome);
     const seconds = fit(tools.map((tool) => tool.total_s || 0), sum(tools, "total_s"), 1);  // the rows shown add up to the total shown
     const rowOf = (tool, hidden, index) => h("tr", {hidden: hidden ? "" : null, class: hidden ? "extra" : null}, h("td", {class: "ell", ...tp(tool.name + (tool.subagent ? "\n" + t("report.tools.subagent") : ""))}, h("b", null, tool.name), h("span", {class: "bar1"}, h("i", {style: `width:${((tool.total_s || 0) / slowest * 100).toFixed(1)}%`}))),
-      num(n0(tool.calls)), num(clock(seconds[index])), num(clock(tool.max_s)), second(tool), num(n0(tool.result_tokens)));
+      lab(num(n0(tool.calls)), L.calls), lab(num(clock(seconds[index])), L.time), lab(num(clock(tool.max_s)), L.longest), second(tool), lab(num(n0(tool.result_tokens)), L.tokens));
     const rows = tools.map((tool, index) => rowOf(tool, index >= LIMIT, index));
-    const total = h("tr", {class: "tot"}, h("td", null, h("b", null, t("report.tools.total"))), num(n0(calls)), num(clock(Math.round(sum(tools, "total_s")))), num(clock(Math.max(...tools.map((tool) => tool.max_s || 0)))),
-      h("td", {class: "num"}, sum(tools, "failed"), " / ", sum(tools, "denied"), " / ", sum(tools, "held")), num(n0(sum(tools, "result_tokens"))));
+    const total = h("tr", {class: "tot"}, h("td", null, h("b", null, t("report.tools.total"))), lab(num(n0(calls)), L.calls), lab(num(clock(Math.round(sum(tools, "total_s")))), L.time), lab(num(clock(Math.max(...tools.map((tool) => tool.max_s || 0)))), L.longest),
+      lab(h("td", {class: "num"}, sum(tools, "failed"), " / ", sum(tools, "denied"), " / ", sum(tools, "held")), L.outcome), lab(num(n0(sum(tools, "result_tokens"))), L.tokens));
     const inSubs = {failed: sum(info.subagents, "failed"), denied: sum(info.subagents, "denied"), held: sum(info.subagents, "held")};
-    const subsLine = inSubs.failed || inSubs.denied || inSubs.held ? h("tr", {class: "tot sub", ...tp(t("report.tools.insubs.tip"))}, h("td", {class: "soft"}, ic("columns", 12), " ", t("report.tools.insubs")), num(""), num(""), num(""), h("td", {class: "num"}, inSubs.failed, " / ", inSubs.denied, " / ", inSubs.held), num("")) : null;
+    const subsLine = inSubs.failed || inSubs.denied || inSubs.held ? h("tr", {class: "tot sub", ...tp(t("report.tools.insubs.tip"))}, h("td", {class: "soft"}, ic("columns", 12), " ", t("report.tools.insubs")), num(""), num(""), num(""), lab(h("td", {class: "num"}, inSubs.failed, " / ", inSubs.denied, " / ", inSubs.held), L.outcome), num("")) : null;
     const body = [h("div", {class: "scroll"}, h("table", {class: "rp-table"}, head, rows, total, subsLine))];
     if (tools.length > LIMIT) {
       const button = h("button", {type: "button", class: "rp-link", "aria-expanded": "false"}, ic("chevron-down", 13), t("report.more.tools", {n: tools.length - LIMIT}));
@@ -564,7 +566,7 @@
     if (!gate) return null;
     const can = served();
     const judged = gate.items.filter((item) => item.verdict).length;
-    const summary = [figure(gate.count, t("report.gate.short"), gate.count ? "hot" : "", lines(t("report.gate.tip"), gate.held ? t("report.gate.held", {n: gate.held}) : "")), gate.count ? figure(judged + "/" + gate.count, t("report.gate.judged"), "", t(can ? "report.gate.judged.tip" : "report.gate.judged.tip.static")) : null];
+    const summary = [figure(gate.count, t("report.gate.short"), gate.count ? "hot" : "", lines(t("report.gate.tip"), gate.held ? t("report.gate.held", {n: gate.held}) : "")), gate.held ? h("span", {class: "n hot", ...tp(t("report.gate.held", {n: gate.held}))}, ic("pause", 13), h("b", null, gate.held)) : null, gate.count ? figure(judged + "/" + gate.count, t("report.gate.judged"), "", t(can ? "report.gate.judged.tip" : "report.gate.judged.tip.static")) : null];
     const body = [];
     if (!gate.count) body.push(note(ic("info", 13), t("report.gate.none")));
     const verdictWord = (item) => (item.verdict ? t("report.gate.v." + item.verdict) : t("report.gate.unjudged"));
@@ -576,11 +578,11 @@
           button.addEventListener("click", () => judge(item, name));
           return button;
         })) : null));
-    const LIMIT = 10;
+    const LIMIT = limitOf(gate.items.length, 10);
     body.push(gate.items.slice(0, LIMIT).map((item) => rowOf(item, can)));
     if (gate.items.length > LIMIT) body.push(h("details", {class: "rp-more"}, h("summary", null, ic("chevron-down", 13), t("report.more.gate", {n: gate.items.length - LIMIT})), gate.items.slice(LIMIT).map((item) => rowOf(item, can))));
     if (gate.count > gate.shown) body.push(note(h("span", null, t("report.gate.more", {shown: gate.shown, total: gate.count}))));
-    if (can && gate.count) {
+    if (can && gate.count && gate.wrong_open) {
       const button = h("button", {type: "button", class: "rp-ib", "aria-label": t("report.gate.export", {n: gate.wrong_open}), disabled: gate.wrong_open && !gateBusy ? null : "disabled", ...tp(lines(t("report.gate.export", {n: gate.wrong_open}), t("report.gate.export.where", {path: gate.path})))}, ic("arrow-up", 12));
       button.classList.add("flip");
       button.addEventListener("click", () => exportWrong(button));

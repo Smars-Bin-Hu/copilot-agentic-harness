@@ -438,10 +438,10 @@ html[data-theme="dark"] body.report-page{--c-read:rgba(160,164,173,.34);--c-new:
 .rp-kpi b small{font-size:12px;font-weight:500;color:var(--soft)}
 .rp-kpi .tri{display:flex;gap:8px;align-items:center;margin-top:2px;font-size:17px;font-weight:700;white-space:nowrap}.rp-kpi .tri span{display:inline-flex;gap:3px;align-items:center}
 details.rp-card{background:var(--card);border:1px solid var(--line);border-radius:12px}
-details.rp-card>summary{list-style:none;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;padding:9px 12px;cursor:pointer;min-height:44px}
+details.rp-card>summary{list-style:none;display:flex;flex-wrap:nowrap;gap:4px 14px;align-items:center;padding:9px 12px;cursor:pointer;min-height:44px}
 details.rp-card>summary::-webkit-details-marker{display:none}
-details.rp-card>summary .ti{display:inline-flex;gap:7px;align-items:center;font-weight:650;min-width:5.5em}
-.rp-card .sum{display:flex;flex-wrap:wrap;gap:3px 14px;align-items:center;flex:1 1 200px;min-width:0}
+details.rp-card>summary .ti{flex:none;display:inline-flex;gap:7px;align-items:center;font-weight:650;min-width:5.5em}
+.rp-card .sum{display:flex;flex-wrap:wrap;gap:3px 14px;align-items:center;flex:1 1 0;min-width:0}
 .rp-card .n,.rp-kp .n{display:inline-flex;gap:4px;align-items:baseline;white-space:nowrap}
 .rp-card .n b,.rp-kp .n b{font-size:15px;font-variant-numeric:tabular-nums}.rp-card .n small{color:var(--soft);font-size:12px}
 .rp-card .n .ran-ring{align-self:center}
@@ -506,3 +506,13 @@ details.rp-more>summary{cursor:pointer;color:var(--soft);padding:8px 0;list-styl
  .rp-gcard{grid-template-columns:3.2em minmax(0,1fr)}.rp-gcard .vd{grid-column:2}
 }
 .report-page svg:not([style]){width:13px;height:13px}.report-page svg.ran-ring{width:18px;height:18px}
+
+/* narrow: the tools table is stacked (name and bar, then each number under it with its label) so that every number can be read without sideways scrolling */
+@media(max-width:560px){
+ .rp-table,.rp-table tbody{display:block}.rp-table tr:first-child{display:none}
+ .rp-table tr{display:flex;flex-wrap:wrap;gap:2px 14px;padding:6px 0;border-bottom:1px solid var(--line)}
+ .rp-table td{display:block;border:0;padding:0}.rp-table td:empty{display:none}
+ .rp-table td.ell{flex:1 0 100%;max-width:none;min-width:0}
+ .rp-table td.num{text-align:left;font-size:12.5px}.rp-table td[data-l]::before{content:attr(data-l) " ";color:var(--soft);font-size:11.5px}
+ .rp-table tr[hidden]{display:none}
+}

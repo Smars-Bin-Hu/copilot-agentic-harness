@@ -426,7 +426,7 @@ html[data-theme="dark"] body.report-page{--c-read:rgba(160,164,173,.34);--c-new:
 .rp-ib:hover{background:var(--hover);text-decoration:none}.rp-ib.flip svg{transform:rotate(180deg)}.rp-ib.sm{width:22px;height:22px;border-radius:6px}.rp-ib.live{border-color:var(--ink)}.rp-ib:disabled{opacity:.5;cursor:default}
 .rp-marks{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;color:var(--soft);font-size:12.5px;width:100%}
 .rp-chip{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border:1px solid var(--line);border-radius:999px;background:var(--card);max-width:100%;white-space:nowrap}
-.rp-chip.hot{background:var(--hot-bg);border-color:var(--hot-line);color:var(--hot)}.rp-chip .ell{max-width:22ch}
+.rp-chip.hot{background:var(--hot-bg);border-color:var(--hot-line);color:var(--hot)}.rp-chip .ell{max-width:34ch}
 .rp-chip .dot{width:8px;height:8px;border-radius:50%;background:var(--good-dot);display:inline-block}.rp-chip .dot.off{background:var(--other)}
 .rp-head select.pick{font:inherit;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--ink);padding:2px 8px;max-width:100%}
 .rp-kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
@@ -500,8 +500,8 @@ details.rp-more>summary{cursor:pointer;color:var(--soft);padding:8px 0;list-styl
 .rp-gcard code{font-family:var(--mono);font-size:12px;color:var(--code-ink);background:var(--code-bg);border-radius:4px;padding:0 4px}
 .rp-foot{display:flex;gap:6px;align-items:center;color:var(--soft);font-size:12px;padding:2px 4px}
 @media(max-width:560px){
- .rp-r{grid-template-columns:12px minmax(0,1fr) auto}.rp-r .p{display:none}
- .rp-prow>summary{grid-template-columns:2.4em 3.2em minmax(0,1fr) auto}.rp-prow .ptook{display:none}
+ .rp-r{gap:2px 6px}.rp-r .p{width:2.8em}.rp-r>.ell,.rp-r2>.ell{white-space:normal;overflow-wrap:anywhere}  /* a label wraps instead of being cut: its number may be in it */  /* the share stays at a narrow width: the row has room */
+ .rp-prow>summary{grid-template-columns:2.4em 3.2em minmax(0,1fr) auto auto;gap:3px 6px}
  .rp-prow .pb{grid-template-columns:1fr;gap:3px}.rp-prow .pt{grid-column:1/-1}
  .rp-gcard{grid-template-columns:3.2em minmax(0,1fr)}.rp-gcard .vd{grid-column:2}
 }
@@ -516,3 +516,4 @@ details.rp-more>summary{cursor:pointer;color:var(--soft);padding:8px 0;list-styl
  .rp-table td.num{text-align:left;font-size:12.5px}.rp-table td[data-l]::before{content:attr(data-l) " ";color:var(--soft);font-size:11.5px}
  .rp-table tr[hidden]{display:none}
 }
+.rp-tag.wrapt{white-space:normal;overflow:visible;text-overflow:clip;border-radius:10px;overflow-wrap:anywhere}  /* a chain of stages wraps instead of being cut */

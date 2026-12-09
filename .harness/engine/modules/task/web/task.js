@@ -304,7 +304,7 @@
     const compact = Boolean(entry.compact);
     const hv = (text) => (light ? {} : tp(text));
     const tags = [];
-    if (entry.stage_label) tags.push(h("span", {class: "rp-tag", ...hv(t("report.stage.tip"))}, entry.stage_labels && entry.stage_labels.length > 1 ? entry.stage_labels.join(" → ") : entry.stage_label));
+    if (entry.stage_label) tags.push(h("span", {class: "rp-tag wrapt", ...hv(t("report.stage.tip"))}, entry.stage_labels && entry.stage_labels.length > 1 ? entry.stage_labels.join(" → ") : entry.stage_label));
     if (compact && !(entry.compactions || []).length) tags.push(tag("squeeze", t("report.tag.compact"), "", light ? "" : t("report.tag.compact.tip")));
     for (const item of entry.compactions || []) tags.push(tag("squeeze", n0(item.before) + "→" + n0(item.after), "", light ? "" : lines(compactedWords(item), priced && !missing(item.aiu) ? t("report.compaction.cost", {aiu: cr(item.aiu)}) : "")));
     if (entry.failed_tool_calls) tags.push(tag("x", entry.failed_tool_calls, "bad", light ? "" : t("report.tip.failed")));

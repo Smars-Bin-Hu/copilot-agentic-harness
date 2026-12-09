@@ -9,6 +9,24 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.19 (2026-12-09)
+
+### Added
+
+- **A Stop reminder for the files the agent just wrote** (1.9.19): when an agent stops, the harness looks at the task files it wrote in this prompt and tells it once what the person would refuse: REQ.md still holding template text, a confirmation or approval that lapsed because the file changed after it, a promote plan that no longer holds, an autorun that cannot start. It is on by default (policy `files_reminder`). `task handoff tests` now refuses when TEST-GUIDE.md has no part for the environment, and says what to add.
+- **Super replies to a task in its own card** (1.9.19): the reply-to-task window is rebuilt. The task page's approval row sits in the card, Expand shows the agent's last turn, and the reasons are in the hover. A message can be withdrawn, and a running Super turn can be stopped (`/api/super/stop`). A reply that is held waits for the person.
+- **The task report page is rebuilt** (1.9.19): a row of key numbers and short points, then cards that open. Credits are shown by reason, by who and by model, and the re-read of the cache has its own line; every cut name has its whole text on hover, and each evidence item names the prompt it belongs to. The review text's overview gets a `credits` part.
+
+### Changed
+
+- **A new thinking level and the large window go with the next message** (1.9.19): on the same model a changed thinking level takes effect on the next message, up or down, also in autorun. When Copilot compacted a stage twice, the running chat gets the large window on its next message instead of waiting for a new chat. When the model changes while the cache is warm and the history is long, the change still waits for the pause; until then the current model runs on its nearest level (Sonnet medium to Opus medium: Sonnet high first; Opus high to Sonnet: Opus medium first).
+- **The agent is no longer taught where the person presses** (1.9.19): the agent stops saying `[review]=n`, no longer points the person to buttons on the board, and gives the task page address only when asked. REQ.md's Done when cells each say "none" if there is nothing to write.
+
+### Retired
+
+- **Super's one-to-one pane, direct send and filters** (1.9.19): the 1:1 pane, the To row, the direct send and the filter and pet toggles of the Super view are gone; replies go through the card. The message `task.step.page` and 23 other unused message keys are removed.
+- **Evaluation records are not comparable with older ones** (1.9.19): `totals.failed_tool_calls` now counts only real failures, and `context_tokens_max` is larger; perfdata VERSION is 4.
+
 ## 1.9.18 (2026-12-08)
 
 ### Added

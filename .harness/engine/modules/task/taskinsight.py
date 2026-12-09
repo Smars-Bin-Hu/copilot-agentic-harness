@@ -24,13 +24,14 @@ from core import copilot_events, messages, render, tasks
 from core.logs import read_session
 from core.paths import utc_now
 
-from . import common, taskstages
+from . import callmatch, common, taskstages
 
 ATTACH_EVENTS = ("start", "resume", "new-round")
 SESSION_IN_DETAIL = re.compile(r"(?:会话|session) (\S+)")  # the note of either language (`task.note.session`)
 MATCH_SECONDS = 5.0  # a user message in Copilot's record and its UserPromptSubmit in the hook log are the same prompt
 HOOK_EARLY_SECONDS = 30.0  # the hook may log a prompt this much before Copilot writes its message: 6 s on a work PC (2026-11-17), and the second prompt was taken for a queued one
 TOP = 5
+WAIT_LISTED = 60.0  # a wait of this many seconds or more is in `waits`, with its reason
 FINDINGS_KEPT = 8
 CACHE_CALLS_KEPT = 500  # the model calls the cache chart draws: the latest ones
 CACHE_COLD_WRITE_MIN = 20000  # tokens written again after a cache ran out: fewer is not worth a finding
@@ -128,9 +129,9 @@ def mark_owned(task: str, prompts: List[Dict[str, Any]], picked_up: List[float],
 def merge(into: Dict[str, Any], other: Dict[str, Any]) -> None:
     """A message Copilot queued by itself (the reason of a blocked Stop) goes on with the prompt before it."""
     into["end"] = max(into["end"], other["end"])
-    for key in ("turns", "model_s", "turn_s", "approval_s", "hook_s", "subagent_s"):
+    for key in ("turns", "model_s", "turn_s", "approval_s", "hook_s", "hook_calls", "subagent_s"):
         into[key] += other[key]
-    for key in ("tools", "subagents", "skills", "compactions", "cache_calls", "thinks", "spends", "docs", "calls"):
+    for key in ("tools", "subagents", "skills", "compactions", "cache_calls", "thinks", "spends", "docs", "calls", "usage", "sub_tools"):
         into[key].extend(other.get(key) or [])
     for name in other["models"]:
         if name not in into["models"]:
@@ -240,7 +241,8 @@ def session_prompts(root: Path, task: str, session_id: str, surface: str, picked
         prompt["session_id"] = session_id
         prompt["next_at"] = prompts[index + 1]["at"] if index + 1 < len(prompts) else None
     children = common.child_sessions(root, surface, session_id, "")
-    return {"session_id": session_id, "surface": surface, "source": source, "prompts": prompts, "rows": rows + [row for child in children for row in child["rows"]]}
+    return {"session_id": session_id, "surface": surface, "source": source, "prompts": prompts, "rows": rows + [row for child in children for row in child["rows"]],
+            "main_rows": [row for row in rows if not row.get("from_subagent")], "child_rows": {child["session_id"]: child["rows"] for child in children}}  # the main agent's own gate lines: `denied` and `held` count the calls it made
 
 
 # --- numbers -------------------------------------------------------------------------------------
@@ -371,7 +373,7 @@ def shares(prompt: Dict[str, Any], entry: Dict[str, Any], parts: List[Tuple[str,
         return None
     biggest = max(range(len(parts)), key=lambda number: parts[number][2] - parts[number][1])
     fraction = [((stop - start) / whole) if whole > 0 else (1.0 if number == biggest else 0.0) for number, (_stage, start, stop) in enumerate(parts)]
-    out = [{"n": entry["n"], "stage": stage, "active_s": (entry["active_s"] or 0.0) * fraction[number], "tool_calls": 0, "failed_tool_calls": 0, "subagents": 0,
+    out = [{"n": entry["n"], "stage": stage, "active_s": (entry["active_s"] or 0.0) * fraction[number], "tool_calls": 0, "failed_tool_calls": 0, "denied": 0, "held": 0, "subagents": 0,
             "model_s": None, "subagent_s": None, "aiu": None, "input_tokens": None, "output_tokens": None} for number, (stage, _start, _stop) in enumerate(parts)]
     def spread(key: str, total: Optional[float], marks: List[Tuple[Any, float]]) -> None:
         if total is None:
@@ -392,7 +394,16 @@ def shares(prompt: Dict[str, Any], entry: Dict[str, Any], parts: List[Tuple[str,
     for tool in prompt.get("tools") or []:
         share = out[index(tool.get("at")) if index(tool.get("at")) is not None else biggest]
         share["tool_calls"] += 1
-        share["failed_tool_calls"] += 0 if tool["ok"] else 1
+        verdict = tool.get("verdict")
+        share["failed_tool_calls"] += 1 if verdict == "failed" else 0
+        share["denied"] += 1 if verdict == "denied" else 0
+        share["held"] += 1 if verdict == "held" else 0
+    for tool in prompt.get("sub_tools") or []:  # a subagent's calls count in the three, not in `tool_calls`
+        share = out[index(tool.get("at")) if index(tool.get("at")) is not None else biggest]
+        verdict = tool.get("verdict")
+        share["failed_tool_calls"] += 1 if verdict == "failed" else 0
+        share["denied"] += 1 if verdict == "denied" else 0
+        share["held"] += 1 if verdict == "held" else 0
     for run in prompt.get("subagents") or []:
         out[index(run.get("at")) if index(run.get("at")) is not None else biggest]["subagents"] += 1
     for share in out:
@@ -492,6 +503,60 @@ def count_rows(rows: List[Dict[str, Any]], start: float, end: float) -> Dict[str
     return found
 
 
+CAUSE_KEYS = copilot_events.CAUSES
+
+
+def cause_sum(causes: List[Dict[str, float]], compaction: bool) -> Dict[str, float]:
+    """The Credits of several calls by cause, added: the five of `copilot_events.CAUSES`, and `compaction` when asked for (a prompt has it, a call and a subagent do not). Not rounded to less than a nano AIU."""
+    found = {key: round(sum(item.get(key, 0.0) for item in causes), 9) for key in CAUSE_KEYS}
+    if compaction:
+        found["compaction"] = round(sum(item.get("compaction", 0.0) for item in causes), 9)
+    return found
+
+
+def pair_gate(hooks: List[Tuple[Optional[float], Any]], calls: List[Tuple[Optional[float], Any]]) -> Dict[int, int]:
+    """`{hook line index: call index}`: which call of Copilot's record each PreToolUse line of the hook log is the Gate's word on (A5). `callmatch.pair` with two changes, found on real records:
+    a line is written after its call started, so a call that started before the line comes first (the one that started last, calls that start together oldest first), and only when there is none
+    does a call that started up to HOOK_EARLY_S after the line count (two clocks); and the record's `task` is the hook's `Agent`. Before it, two refused calls that started 2 s apart were given
+    each other's line. Lines and calls: `(seconds or None, tool name)`, oldest first."""
+    named = lambda name: "Agent" if str(name or "").lower() in SUBAGENT_TOOLS else name  # noqa: E731
+    used: set = set()
+    out: Dict[int, int] = {}
+    families = [callmatch.family(named(name)) for _at, name in calls]
+    for index, (at, name) in enumerate(hooks):
+        mine = [number for number in range(len(calls)) if number not in used and families[number] == callmatch.family(named(name))]
+        timed = [number for number in mine if calls[number][0] is not None]
+        if at is not None and timed:
+            near = [number for number in timed if at - callmatch.HOOK_LAG_S <= calls[number][0] <= at] or [number for number in timed if at < calls[number][0] <= at + callmatch.HOOK_EARLY_S]
+            if near:
+                last = max(calls[number][0] for number in near)
+                chosen = min((number for number in near if calls[number][0] >= last - callmatch.PARALLEL_S), key=lambda number: (calls[number][0], number))
+                used.add(chosen)
+                out[index] = chosen
+            continue
+        untimed = [number for number in mine if calls[number][0] is None] if at is not None else mine
+        if untimed:
+            used.add(untimed[0])
+            out[index] = untimed[0]
+    return out
+
+
+def judge(tools: List[Dict[str, Any]], rows: List[Dict[str, Any]], start: float, end: float) -> None:
+    """Say what became of each tool call of a prompt, on `tool["verdict"]`: `denied` or `held` when the Gate's line for it says so (the hook log, first), else `failed` when the result says
+    `success: false`, else None. A call is in one of the three or in none (contract rule 5). The two sources can disagree (a refused call whose line was not written, a line whose call the
+    record lacks): nothing is made to fit; `denied` and `held` of a prompt are counted from the lines (`count_rows`), `failed` from the calls that no line took as its own."""
+    lines = sorted(((copilot_events.seconds(row.get("at")), row) for row in rows if row.get("event") == "PreToolUse"
+                    and copilot_events.seconds(row.get("at")) is not None and start <= (copilot_events.seconds(row.get("at")) or 0.0) < end), key=lambda pair: pair[0] or 0.0)
+    ordered = sorted(tools, key=lambda tool: (tool.get("at") is None, tool.get("at") or 0.0))
+    pairs = pair_gate([(at, row.get("tool_name")) for at, row in lines], [(tool.get("at"), tool.get("name")) for tool in ordered])
+    gate: Dict[int, str] = {}
+    for line, number in pairs.items():
+        row = lines[line][1]
+        gate[number] = "held" if common.is_held(row) else "denied" if row.get("decision") == "deny" else ""
+    for number, tool in enumerate(ordered):
+        tool["verdict"] = gate.get(number) or ("failed" if not tool["ok"] else None)
+
+
 def add(total: Dict[str, Any], key: str, value: Optional[float]) -> None:
     if value is not None:
         total[key] = (total.get(key) or 0.0) + value
@@ -501,15 +566,18 @@ def tool_table(prompts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     table: Dict[str, Dict[str, Any]] = {}
     for prompt in prompts:
         for tool in prompt["tools"]:
-            entry = table.setdefault(tool["name"] or "?", {"name": tool["name"] or "?", "calls": 0, "total_s": 0.0, "max_s": 0.0, "failed": 0, "result_tokens": None})
+            entry = table.setdefault(tool["name"] or "?", {"name": tool["name"] or "?", "calls": 0, "total_s": 0.0, "max_s": 0.0, "failed": 0, "denied": 0, "held": 0,
+                                                           "subagent": (tool["name"] or "") in SUBAGENT_TOOLS, "result_tokens": None})
             entry["calls"] += 1
             entry["total_s"] += tool["seconds"]
             entry["max_s"] = max(entry["max_s"], tool["seconds"])
-            entry["failed"] += 0 if tool["ok"] else 1
+            verdict = tool.get("verdict")  # the Gate's word first, then the result (`judge`): a call is in one of the three, or in none
+            for word, key in (("failed", "failed"), ("denied", "denied"), ("held", "held")):
+                entry[key] += 1 if verdict == word else 0
             add(entry, "result_tokens", tool["result_tokens"])
     rows = sorted(table.values(), key=lambda item: (-item["total_s"], -item["calls"], item["name"]))
     for entry in rows:
-        entry["total_s"], entry["max_s"] = round(entry["total_s"], 1), round(entry["max_s"], 1)
+        entry["total_s"], entry["max_s"] = round(entry["total_s"], 3), round(entry["max_s"], 3)
     return rows
 
 
@@ -546,14 +614,14 @@ def stage_table(parts: List[Dict[str, Any]], totals: Dict[str, Any]) -> List[Dic
         time_spent = sum(part["active_s"] for part in inside)
         usage = sum(part["aiu"] for part in inside if part["aiu"] is not None) if totals["aiu"] is not None else None
         row: Dict[str, Any] = {
-            "stage": name, "label": stage_label(name), "prompts": len({part["n"] for part in inside}), "active_s": round(time_spent, 1),
-            "aiu": round(usage, 2) if usage is not None else None, "share_time": share(time_spent, totals["active_s"]), "share_aiu": share(usage, totals["aiu"]),
+            "stage": name, "label": stage_label(name), "prompts": len({part["n"] for part in inside}), "active_s": round(time_spent, 3),
+            "aiu": round(usage, 9) if usage is not None else None, "share_time": share(time_spent, totals["active_s"]), "share_aiu": share(usage, totals["aiu"]),
             "tool_calls": sum(entry["tool_calls"] for entry in inside), "failed_tool_calls": sum(entry["failed_tool_calls"] for entry in inside),
-            "subagents": sum(entry["subagents"] for entry in inside),
+            "denied": sum(entry["denied"] for entry in inside), "held": sum(entry["held"] for entry in inside), "subagents": sum(entry["subagents"] for entry in inside),
         }
         for key in ("model_s", "subagent_s", "input_tokens", "output_tokens"):  # None when no prompt of the stage has it (the hook log alone)
             values = [entry.get(key) for entry in inside if entry.get(key) is not None]
-            row[key] = (round(sum(values), 1) if key.endswith("_s") else int(sum(values))) if values else None
+            row[key] = (round(sum(values), 3) if key.endswith("_s") else int(sum(values))) if values else None
         out.append(row)
     return out
 
@@ -589,6 +657,8 @@ def build(root: Path, task: str, data: Dict[str, Any], use_events: bool = True, 
 
     mine: List[Dict[str, Any]] = sorted((prompt for found in sessions for prompt in found["prompts"] if prompt["mine"]), key=lambda prompt: prompt["at"])
     rows_of = {found["session_id"]: found["rows"] for found in sessions}
+    main_rows_of = {found["session_id"]: found["main_rows"] for found in sessions}
+    child_rows_of = {found["session_id"]: found["child_rows"] for found in sessions}
     starts = round_starts(data)
     if kind in taskstages.WRITES_BACK:
         points = timeline(marked, task_doc_writes(data, mine, str(data.get("name") or task.rsplit("/", 1)[-1])), [prompt["at"] for prompt in mine])
@@ -612,6 +682,19 @@ def build(root: Path, task: str, data: Dict[str, Any], use_events: bool = True, 
         parts = split(prompt)
         until = prompt["next_at"] if prompt["next_at"] is not None else float("inf")
         counted = count_rows(rows_of[prompt["session_id"]], prompt["at"] - 1, until - 1)
+        # contract rule 5: the whole task counts, the main agent's calls and the subagents'. `denied` and `held` are the Gate lines of the session and of its child sessions (as the Gate block counts them);
+        # `failed` is the calls whose result says success false and that no line took, the subagents' too. A line with no call, and a call with no line, are counted where they are; nothing is made to fit.
+        judge(prompt["tools"], main_rows_of[prompt["session_id"]], prompt["at"] - 1, until - 1)
+        sub_counts: Dict[str, Dict[str, int]] = {}
+        for agent_id in sorted({tool["agent"] for tool in prompt.get("sub_tools") or []}):
+            own = [tool for tool in prompt["sub_tools"] if tool["agent"] == agent_id]
+            lines = child_rows_of[prompt["session_id"]].get(agent_id, [])
+            judge(own, lines, prompt["at"] - 1, until - 1)
+            by_lines = count_rows(lines, prompt["at"] - 1, until - 1)
+            sub_counts[agent_id] = {"failed": sum(1 for tool in own if tool.get("verdict") == "failed"), "denied": by_lines["denied"], "held": by_lines["held"]}
+        mains = [call for call in prompt.get("usage") or [] if call["who"] == "main" and call.get("input") is not None]
+        compacted_to = next((item["after"] for item in reversed(prompt["compactions"]) if item.get("after") is not None), None) if prompt.get("compact") else None
+        caused = [call["cause"] for call in prompt.get("usage") or [] if call.get("cause") is not None]
         # The wait runs to the next prompt of the task, in whatever session: a person who opens a new chat was away in between.
         following = mine[number]["at"] if number < len(mine) else None
         put_aside = aside(paused, prompt["end"], following) if following is not None else 0.0
@@ -619,10 +702,11 @@ def build(root: Path, task: str, data: Dict[str, Any], use_events: bool = True, 
         slowest = max(prompt["tools"], key=lambda tool: tool["seconds"], default=None)
         entry = {
             "n": number, "session_id": prompt["session_id"], "at": utc_text(prompt["at"]), "stage": "",
-            "waited_after_s": round(waited, 1) if waited is not None else None,
-            "aiu": round(prompt["aiu"], 2) if prompt["aiu"] is not None else None, "premium_requests": prompt["premium_requests"], "context_tokens": prompt["context_tokens"],
-            "turns": prompt["turns"], "tool_calls": len(prompt["tools"]), "failed_tool_calls": len([tool for tool in prompt["tools"] if not tool["ok"]]),
-            "slowest_tool": {"name": slowest["name"], "seconds": round(slowest["seconds"], 1)} if slowest and slowest["seconds"] >= 1 else None,
+            "waited_after_s": round(waited, 3) if waited is not None else None,
+            "aiu": round(prompt["aiu"], 9) if prompt["aiu"] is not None else None, "cause": cause_sum(caused, True) if caused else None,
+            "premium_requests": prompt["premium_requests"], "context_tokens": compacted_to if prompt.get("compact") else (mains[-1]["input"] if mains else None),
+            "turns": prompt["turns"], "tool_calls": len(prompt["tools"]), "failed_tool_calls": len([tool for tool in prompt["tools"] if tool.get("verdict") == "failed"]) + sum(item["failed"] for item in sub_counts.values()),
+            "slowest_tool": {"name": slowest["name"], "seconds": round(slowest["seconds"], 3)} if slowest and slowest["seconds"] >= 1 else None,
             "input_tokens": prompt.get("input_tokens"), "output_tokens": prompt.get("output_tokens"),
             "subagents": len(prompt["subagents"]), "skills": sorted(set(prompt["skills"])), "models": prompt["models"], "model_calls": model_runs(prompt.get("calls") or []), **counted,
             "compactions": [{key: value for key, value in item.items() if key != "at"} for item in prompt["compactions"]],
@@ -635,9 +719,9 @@ def build(root: Path, task: str, data: Dict[str, Any], use_events: bool = True, 
             entry["think"]["check"] = thinkfacts.ran_check(entry["think"], (entry["model_calls"] or {}).get("runs"))  # (1.9) what the board asked against what Copilot's record says ran
         if steps:
             entry["until"] = utc_text(prompt["next_at"]) if prompt["next_at"] is not None else ""
-            entry["thinks"] = [{"at": utc_text(think["at"]), "seconds": round(think["seconds"], 1)} for think in prompt["thinks"]]
-            entry["refused"] = [{"at": tool["at"], "name": str(tool.get("name") or ""), "seconds": round(tool["seconds"], 1), "error": tool.get("error", "")} for tool in prompt["tools"] if not tool["ok"] and tool.get("at") is not None]
-        entry.update({key: round(value, 1) if value is not None else None for key, value in parts.items()})
+            entry["thinks"] = [{"at": utc_text(think["at"]), "seconds": round(think["seconds"], 3)} for think in prompt["thinks"]]
+            entry["refused"] = [{"at": tool["at"], "name": str(tool.get("name") or ""), "seconds": round(tool["seconds"], 3), "error": tool.get("error", "")} for tool in prompt["tools"] if not tool["ok"] and tool.get("at") is not None]
+        entry.update({key: round(value, 3) if value is not None else None for key, value in parts.items()})
         by_stage = shares(prompt, entry, prompt_parts(prompt, stage_now, cuts))  # 1.6.109: a prompt that runs through several stages counts in each
         entry["stage"] = max(by_stage, key=lambda share: share["active_s"])["stage"]  # where most of its time went
         entry["stages"] = [share["stage"] for share in by_stage]
@@ -645,14 +729,16 @@ def build(root: Path, task: str, data: Dict[str, Any], use_events: bool = True, 
         entry["stage_labels"] = [stage_label(stage) for stage in entry["stages"]]
         wait = None
         if waited is not None and waited >= 1:
-            wait = {"after_prompt": number, "from": utc_text(prompt["end"]), "seconds": round(waited, 1), "reason": wait_reason(events, prompt["end"], following)}
+            wait = {"after_prompt": number, "from": utc_text(prompt["end"]), "seconds": round(waited, 3), "reason": wait_reason(events, prompt["end"], following)}
         items.append({
-            "round": round_of(starts, prompt["end"]), "prompt": prompt, "entry": entry, "parts": parts, "shares": by_stage, "put_aside": put_aside, "wait": wait,
+            "sub_counts": sub_counts, "round": round_of(starts, prompt["end"]), "prompt": prompt, "entry": entry, "parts": parts, "shares": by_stage, "put_aside": put_aside, "wait": wait,
             "cache_calls": [{
                 "n": number, "at": utc_text(call["at"]), "model": call["model"], "input": call["input"], "read": call["read"], "write": call["write"],
                 "state": call["state"], "gap_s": call["gap_s"], "life_s": round(call["expires"] - call["at"]) if call["expires"] is not None else None,
+                "aiu": round(call["aiu"], 9) if call.get("aiu") is not None else None, "cause": cause_sum([call["cause"]], False) if call.get("cause") is not None else None, "warm_rewrite": bool(call.get("warm_rewrite")),
             } for call in prompt["cache_calls"]],
-            "subagents": [{"prompt": number, "agent": run["agent"], "model": run["model"], "at": run["at"], "seconds": round(run["seconds"], 1), "tokens": run["tokens"], "tool_calls": run["tool_calls"]} for run in prompt["subagents"]],
+            "subagents": [{"prompt": number, "agent": run["agent"], "model": run["model"], "at": run["at"], "seconds": round(run["seconds"], 3), "tokens": run["tokens"], "tool_calls": run["tool_calls"], "id": run.get("id") or ""}
+                          for run in prompt["subagents"]],
         })
 
     reviews = review_rounds(data)
@@ -707,7 +793,9 @@ def assemble(task: str, data: Dict[str, Any], items: List[Dict[str, Any]], revie
         "tool_calls": 0, "failed_tool_calls": 0, "denied": 0, "held": 0, "asked": 0, "stop_blocks": 0, "external_calls": 0, "external_denied": 0,
         "aiu": None, "premium_requests": None, "subagent_tokens": None, "context_tokens_first": None, "context_tokens_max": None, "compactions": 0,
         "cache_input_tokens": None, "cache_read_tokens": None, "cache_write_tokens": None, "cache_cold_calls": 0, "cache_cold_write_tokens": 0,
+        "hook_s": None, "hook_calls": 0, "model_calls": {"main": 0, "subagents": 0, "small": 0}, "cache_warm_rewrite_calls": 0,
     }
+    peak: Optional[Tuple[int, int]] = None  # (tokens, prompt n) of the largest prompt the main agent sent
     cache_calls: List[Dict[str, Any]] = []
     prompts: List[Dict[str, Any]] = []
     waits: List[Dict[str, Any]] = []
@@ -721,9 +809,16 @@ def assemble(task: str, data: Dict[str, Any], items: List[Dict[str, Any]], revie
             totals[key] += entry[key]
         add(totals, "aiu", prompt["aiu"])
         add(totals, "premium_requests", prompt["premium_requests"])
-        if prompt["context_tokens"] is not None:
-            totals["context_tokens_first"] = totals["context_tokens_first"] or prompt["context_tokens"]
-            totals["context_tokens_max"] = max(totals["context_tokens_max"] or 0, prompt["context_tokens"])
+        if item["parts"]["model_s"] is not None:  # the hook log alone has no record of the hooks' time
+            totals["hook_s"] = (totals["hook_s"] or 0.0) + (prompt.get("hook_s") or 0.0)  # an "of which" figure: all hook time, in no split
+            totals["hook_calls"] += prompt.get("hook_calls") or 0
+        for call in prompt.get("usage") or []:  # contract: the context is the largest prompt the main agent sent (an `inputTokens`), not what a checkpoint says
+            if call["who"] != "compaction":  # a compaction's own cost is a line of the Credits, not a model call of the agent
+                totals["model_calls"]["main" if call["who"] == "main" else "subagents" if call["who"] == "sub" else "small"] += 1
+            if call["who"] == "main" and call.get("input") is not None:
+                totals["context_tokens_first"] = totals["context_tokens_first"] if totals["context_tokens_first"] is not None else call["input"]
+                if peak is None or call["input"] > peak[0]:
+                    peak = (call["input"], entry["n"])
         totals["compactions"] += len(prompt["compactions"])
         for call, shown in zip(prompt["cache_calls"], item["cache_calls"]):
             for key, name in (("cache_input_tokens", "input"), ("cache_read_tokens", "read"), ("cache_write_tokens", "write")):
@@ -731,20 +826,23 @@ def assemble(task: str, data: Dict[str, Any], items: List[Dict[str, Any]], revie
             if call["state"] == "expired":
                 totals["cache_cold_calls"] += 1
                 totals["cache_cold_write_tokens"] += call["write"]
+            totals["cache_warm_rewrite_calls"] += 1 if shown.get("warm_rewrite") else 0
             cache_calls.append(shown)
         totals["paused_s"] += item["put_aside"]
         if item["wait"] is not None:
             totals["waiting_s"] += item["wait"]["seconds"]
-            waits.append(item["wait"])
+            if item["wait"]["seconds"] >= WAIT_LISTED:
+                waits.append(item["wait"])
         for run in item["subagents"]:
             add(totals, "subagent_tokens", run["tokens"])
             subagents.append(run)
 
     stages = stage_table([share for item in items for share in item["shares"]], totals)
 
-    for key in ("active_s", "waiting_s", "paused_s", "model_s", "tool_s", "approval_s", "subagent_s", "other_s", "aiu"):
+    for key in ("active_s", "waiting_s", "paused_s", "model_s", "tool_s", "approval_s", "subagent_s", "other_s", "hook_s", "aiu"):
         if totals[key] is not None:
-            totals[key] = round(totals[key], 2 if key == "aiu" else 1)
+            totals[key] = round(totals[key], 9 if key == "aiu" else 3)
+    totals["context_tokens_max"] = peak[0] if peak is not None else None
     mine = [item["prompt"] for item in items]
     first = mine[0]["at"] if mine else created
     last = max((prompt["end"] for prompt in mine), default=first)
@@ -756,26 +854,30 @@ def assemble(task: str, data: Dict[str, Any], items: List[Dict[str, Any]], revie
         "sessions": [],
         "span": {"from": utc_text(first) if first is not None else "", "to": utc_text(last) if last is not None else "", "wall_s": round(last - first, 1) if first is not None and last is not None else 0.0},
         "totals": totals, "prompts": prompts, "stages": stages, "tools": tool_table(mine), "subagents": subagents, "reviews": reviews,
-        "waits": sorted(waits, key=lambda item: -item["seconds"])[:TOP],
+        "waits": sorted(waits, key=lambda item: -item["seconds"]),
         "cache": {"calls": cache_calls[-CACHE_CALLS_KEPT:], "calls_total": len(cache_calls)},
     }
+    numbered_subagents(subagents, [call for item in items for call in item["prompt"].get("usage") or []], items)
     result["totals"]["reviews"] = len([item for item in reviews if item["verdict"]])
     from . import thinkfacts  # loaded here, as in `build`
 
     result["totals"]["think_extra_aiu"] = thinkfacts.extra_credits(prompts)  # (1.9) what the raised thinking levels cost over the default: an estimate from each prompt's credits and the multiplier the board worked out; None: no such prompt
     result["totals"]["review_fails"] = len([item for item in reviews if item["verdict"] and item["verdict"] != "PASS"])
+    result["ran"] = ran_of(prompts, peak)
+    result["credits"] = credits_of([call for item in items for call in item["prompt"].get("usage") or []], result["ran"], totals["aiu"])
+    add_ran_models(result["ran"], result["credits"])
     result["findings"] = findings(result)
-    result["ran"] = ran_of(prompts)
     return result
 
 
-def ran_of(prompts: List[Dict[str, Any]]) -> Dict[str, Any]:
+def ran_of(prompts: List[Dict[str, Any]], peak_of: Optional[Tuple[int, int]] = None) -> Dict[str, Any]:
     """(1.9.2, U1) What the task ran on, from the prompts of one report: `{models, latest, peak, end}`. Nothing is guessed: a figure the record does not give is None.
 
-    `models`: each model a prompt ran on, in the order it first ran, with its prompts and the credits of those prompts. A prompt counts for the model that made most of its calls (the first one on a tie), the way the
-    mark of a prompt says it; a prompt with no record of its calls counts for the model the record names for it, if it names one. A /compact the person asked for is not a prompt. `latest`: the model and the effort of the newest
-    prompt that has one. `peak`: the largest context the record gives (`tokens`), the round of that prompt, and what share of the window it was (`percent`: None when no window is known: the board's decision of a prompt
-    carries the window of its chat, a compaction carries the limit of the model). `end`: the context of the newest prompt that has one."""
+    `models`: each model a prompt ran on, in the order it first ran, with its prompts; `aiu` is filled in by `add_ran_models` (the real total of the model, all its calls, a subagent's too).
+    A prompt counts for the model that made most of its calls (the first one on a tie), the way the mark of a prompt says it; a prompt with no record of its calls counts for the model the record
+    names for it, if it names one. A /compact the person asked for is not a prompt. `latest`: the model and the effort of the newest prompt that has one. `peak`: the largest prompt the main
+    agent sent (`peak_of`: tokens and the number of the prompt it was in; from the prompts' own `context_tokens` when not given), and what share of the window it was (`percent`: None when no window
+    is known: the board's decision of a prompt carries the window of its chat, a compaction carries the limit of the model). `end`: the context of the newest prompt that has one."""
     order: List[str] = []
     seen: Dict[str, Dict[str, Any]] = {}
     latest: Optional[Dict[str, Any]] = None
@@ -800,20 +902,6 @@ def ran_of(prompts: List[Dict[str, Any]]) -> Dict[str, Any]:
                 order.append(model)
                 seen[model] = {"model": model, "prompts": 0, "aiu": None}
             seen[model]["prompts"] += 1
-            if entry.get("aiu") is not None:
-                # 1.9.7 (C7): the credits go to the model of each call (a subagent's calls name theirs); what no call names (a checkpoint's rest, an old record) stays with the prompt's own model
-                by_call: Dict[str, float] = {}
-                for spend in entry.get("spends") or []:
-                    if spend.get("model") and spend.get("aiu") is not None and not spend.get("rest"):
-                        by_call[spend["model"]] = by_call.get(spend["model"], 0.0) + float(spend["aiu"])
-                rest = float(entry["aiu"]) - sum(by_call.values())
-                shares = dict(by_call)
-                shares[model] = shares.get(model, 0.0) + rest
-                for name, value in shares.items():
-                    if name not in seen:
-                        order.append(name)
-                        seen[name] = {"model": name, "prompts": 0, "aiu": None}
-                    seen[name]["aiu"] = round((seen[name]["aiu"] or 0.0) + max(0.0, value), 2)
         think = entry.get("think") or {}
         for found in [think.get("window")] + [item.get("limit") for item in entry.get("compactions") or []]:
             if isinstance(found, int) and not isinstance(found, bool) and found > 0:
@@ -821,13 +909,87 @@ def ran_of(prompts: List[Dict[str, Any]]) -> Dict[str, Any]:
         tokens = entry.get("context_tokens")
         if isinstance(tokens, int) and not isinstance(tokens, bool):
             end = tokens
-            if peak is None or tokens > peak["tokens"]:
+            if peak_of is None and (peak is None or tokens > peak["tokens"]):
                 peak = {"tokens": tokens, "n": entry["n"], "window": window, "percent": None}
+        if peak_of is not None and entry["n"] == peak_of[1]:
+            peak = {"tokens": peak_of[0], "n": entry["n"], "window": window, "percent": None}
     if peak is not None and window:
         peak["window"] = window if peak["window"] is None else peak["window"]
         peak["percent"] = round(peak["tokens"] * 100.0 / peak["window"], 1)
     return {"models": [seen[name] for name in order], "latest": latest, "peak": peak,
             "end": {"tokens": end, "percent": round(end * 100.0 / window, 1) if end is not None and window else None} if end is not None else None, "window": window}
+
+
+def add_ran_models(ran: Dict[str, Any], credits: Optional[Dict[str, Any]]) -> None:
+    """A1: the credits of a model in `ran.models` are everything its calls cost (the main agent's, a subagent's, Copilot's small ones, a compaction), as `credits.models` says. A model that only a
+    subagent used is listed too, with no prompts of its own."""
+    by_name = {item["model"]: item for item in (credits or {}).get("models") or []}
+    listed = {item["model"] for item in ran["models"]}
+    for item in ran["models"]:
+        item["aiu"] = by_name[item["model"]]["total"] if item["model"] in by_name else None
+    for name, item in by_name.items():
+        if name and name not in listed:
+            ran["models"].append({"model": name, "prompts": 0, "aiu": item["total"]})
+    for item in (credits or {}).get("models") or []:
+        item["prompts"] = next((found["prompts"] for found in ran["models"] if found["model"] == item["model"]), 0)
+
+
+def credits_of(calls: List[Dict[str, Any]], ran: Dict[str, Any], total: Optional[float]) -> Optional[Dict[str, Any]]:
+    """The Credits of a report from its calls, by cause, by who and by model (the one place that adds them up; the evidence uses it too). None when no call has a price. Not rounded to
+    less than a nano AIU, so every split adds up to the total. `makeup` is filled in by the evidence (`perfdata.makeup`)."""
+    real = [call for call in calls if call["who"] != "compaction"]
+    if not any(call.get("aiu") is not None for call in real):
+        return None
+    priced = [call for call in calls if call.get("aiu") is not None]
+    names = {"main": "main", "sub": "subagents", copilot_events.SMALL: "small", "compaction": "compaction"}
+    cause = {key: 0.0 for key in CAUSE_KEYS + ("compaction",)}
+    who = {name: 0.0 for name in names.values()}
+    models: Dict[str, Dict[str, Any]] = {}
+    for call in priced:
+        for key, value in (call.get("cause") or {}).items():
+            cause[key] = cause.get(key, 0.0) + value
+        who[names[call["who"]]] += call["aiu"]
+        found = models.setdefault(call["model"], {"model": call["model"], "total": 0.0, **{name: 0.0 for name in names.values()}, "calls": 0, "prompts": 0})
+        found["total"] += call["aiu"]
+        found[names[call["who"]]] += call["aiu"]
+    for call in real:
+        models.setdefault(call["model"], {"model": call["model"], "total": 0.0, **{name: 0.0 for name in names.values()}, "calls": 0, "prompts": 0})["calls"] += 1
+    reread = {key: cause[key] for key in ("read", "expired", "warm")}
+    whole = sum(call["aiu"] for call in priced)
+    rows = sorted(models.values(), key=lambda item: (-item["total"], item["model"]))
+    for item in rows:
+        for key in ("total",) + tuple(names.values()):
+            item[key] = round(item[key], 9)
+    return {
+        "total": round(whole, 9), "unpriced_calls": sum(1 for call in real if call.get("aiu") is None),
+        "cause": {key: round(value, 9) for key, value in cause.items()}, "who": {key: round(value, 9) for key, value in who.items()}, "models": rows,
+        "reread": {"total": round(sum(reread.values()), 9), "share": round(sum(reread.values()) / whole, 6) if whole else 0.0, **{key: round(value, 9) for key, value in reread.items()},
+                   "main": round(sum(sum((call.get("cause") or {}).get(key, 0.0) for key in reread) for call in priced if call["who"] == "main"), 9)},
+        "makeup": None,
+    }
+
+
+def numbered_subagents(runs: List[Dict[str, Any]], calls: List[Dict[str, Any]], items: List[Dict[str, Any]]) -> None:
+    """The subagents of a report in the order they started, each with its number, what its model calls cost and why, and its own failed, refused and held calls: `{n, id, aiu, model_calls, cause,
+    reread, failed, denied, held}`. A subagent whose calls have no price has None (never 0). A subagent that has model calls but no `subagent.completed` row (still running, or the chat was stopped)
+    gets a row too, with `seconds` and `tokens` None, so the rows always add up to the Credits of the subagents."""
+    known = {run.get("id") for run in runs}
+    for item in items:
+        for call in item["prompt"].get("usage") or []:
+            if call["who"] == "sub" and call["agent"] and call["agent"] not in known:
+                known.add(call["agent"])
+                runs.append({"prompt": item["entry"]["n"], "agent": "", "model": call["model"], "at": utc_text(call["at"]), "seconds": None, "tokens": None, "tool_calls": None, "id": call["agent"]})
+    runs.sort(key=lambda run: run["at"])
+    for number, run in enumerate(runs, 1):
+        mine = [call for call in calls if call["who"] == "sub" and run.get("id") and call["agent"] == run["id"]]
+        priced = [call for call in mine if call.get("aiu") is not None]
+        run["n"] = number
+        run["aiu"] = round(sum(call["aiu"] for call in priced), 9) if priced else None
+        run["model_calls"] = len(mine)
+        run["cause"] = cause_sum([call["cause"] for call in priced if call.get("cause") is not None], False) if priced else None
+        run["reread"] = round(run["cause"]["read"] + run["cause"]["expired"] + run["cause"]["warm"], 9) if run["cause"] is not None else None
+        for key in ("failed", "denied", "held"):
+            run[key] = sum(item["sub_counts"].get(run.get("id"), {}).get(key, 0) for item in items)
 
 
 # What the task waits for now (tasklife.waiting) -> the reason of a wait (insight.wait.*). Anything else: the agent stopped.
@@ -848,11 +1010,11 @@ def add_open_wait(result: Dict[str, Any], now: Optional[Dict[str, Any]]) -> Dict
         if part is None:
             continue
         totals = part["totals"]
-        totals["waiting_s"] = round(totals["waiting_s"] + seconds, 1)
-        entry = {"after_prompt": len(result["prompts"]), "from": now.get("since") or "", "seconds": round(seconds, 1), "reason": WAIT_OF_NOW.get(now.get("why") or "", "reply"), "open": True}
-        part["waits"] = sorted(part["waits"] + [entry], key=lambda item: -item["seconds"])[:TOP]
+        totals["waiting_s"] = round(totals["waiting_s"] + seconds, 3)
+        entry = {"after_prompt": len(result["prompts"]), "from": now.get("since") or "", "seconds": round(seconds, 3), "reason": WAIT_OF_NOW.get(now.get("why") or "", "reply"), "open": True}
+        part["waits"] = sorted(part["waits"] + [entry], key=lambda item: -item["seconds"])
         if part["prompts"]:
-            part["prompts"][-1]["waited_after_s"] = round(seconds, 1)
+            part["prompts"][-1]["waited_after_s"] = round(seconds, 3)
         part["findings"] = findings(part)
     return result
 
@@ -875,11 +1037,11 @@ def findings(result: Dict[str, Any]) -> List[Dict[str, Any]]:
     if not prompts:
         return found
     active, waiting = totals["active_s"], totals["waiting_s"]
-    asked = totals.get("approval_s") or 0.0  # inside a turn the agent also waited for an answer or an approval: that is the person's time too, and it is not the agent's work (C12 RB-N6)
-    if waiting >= 60 and result["waits"]:
+    credits = result.get("credits")
+    if waiting >= 60 and result["waits"]:  # B7: one share everywhere, waiting / (working + waiting); waiting for an approval is working time
         longest = result["waits"][0]
         note(
-            "waiting", share(waiting + asked, active + waiting), waiting=clock(waiting + asked), active=clock(max(active - asked, 0.0)), share=percent(share(waiting + asked, active + waiting)),
+            "waiting", share(waiting, active + waiting), waiting=clock(waiting), active=clock(active), share=percent(share(waiting, active + waiting)),
             longest=clock(longest["seconds"]), prompt=longest["after_prompt"], reason=say(f"insight.wait.{longest['reason']}"),
         )
     if (totals.get("paused_s") or 0) >= 60:
@@ -900,6 +1062,12 @@ def findings(result: Dict[str, Any]) -> List[Dict[str, Any]]:
             "dear_prompt", share(dearest["aiu"], totals["aiu"]), prompt=dearest["n"], aiu=amount(dearest["aiu"]), share=percent(share(dearest["aiu"], totals["aiu"])),
             turns=dearest["turns"], context=amount(dearest["context_tokens"]),
         )
+    if credits and credits["total"] and credits["reread"]["total"]:
+        reread = credits["reread"]
+        note("reread", reread["share"], aiu=amount(reread["total"]), share=percent(reread["share"]), expired=amount(reread["expired"]), warm=amount(reread["warm"]),
+             sub=amount(reread["total"] - reread["main"]), sub_share=percent(share(reread["total"] - reread["main"], reread["total"])))
+        if credits["cause"]["warm"] >= 0.05 * credits["total"]:
+            note("warm_rewrite", share(credits["cause"]["warm"], credits["total"]), calls=totals["cache_warm_rewrite_calls"], aiu=amount(credits["cause"]["warm"]), share=percent(share(credits["cause"]["warm"], credits["total"])))
     review = next((stage for stage in result["stages"] if stage["stage"] == CHECK), None)
     if totals["reviews"]:
         counted = {"checks": totals["reviews"], "fails": totals["review_fails"]}
@@ -910,29 +1078,21 @@ def findings(result: Dict[str, Any]) -> List[Dict[str, Any]]:
         else:
             note(
                 "review", max(review["share_time"], review["share_aiu"]), time=clock(review["active_s"]), share=percent(review["share_time"]),
-                aiu_share=percent(review["share_aiu"]), tokens=amount(totals["subagent_tokens"]), **counted,
+                aiu_share=percent(review["share_aiu"]), tokens=amount(sum(run["tokens"] or 0 for run in result["subagents"] if str(run["agent"]).lower() == "reviewer")), **counted,
             )
     squeezed = [entry for entry in prompts if entry["compactions"]]
     if squeezed:
         last = squeezed[-1]["compactions"][-1]
-        note("compacted", 0.25, times=totals["compactions"], prompts=messages.joined([str(entry["n"]) for entry in squeezed]), before=amount(last["before"]), after=amount(last["after"]))
+        spent = (credits or {}).get("cause", {}).get("compaction") if credits else None
+        note("compacted", 0.25, times=totals["compactions"], prompts=messages.joined([str(entry["n"]) for entry in squeezed]), before=amount(last["before"]), after=amount(last["after"]),
+             cost=say("insight.finding.compacted_cost", aiu=amount(spent)) if spent else "")
     if totals["cache_cold_calls"] and totals["cache_cold_write_tokens"] >= CACHE_COLD_WRITE_MIN:
         note("cache_expired", 0.2, calls=totals["cache_cold_calls"], tokens=amount(totals["cache_cold_write_tokens"]))
     first, largest = totals["context_tokens_first"], totals["context_tokens_max"]
     if first and largest and largest >= first * 1.5 and largest - first >= 10000:
         note("context", 0.3, first=amount(first), largest=amount(largest), times=f"{largest / first:.1f}")
-    heavy = max((tool for tool in result["tools"] if tool["result_tokens"]), key=lambda tool: tool["result_tokens"], default=None)
-    if heavy and heavy["result_tokens"] >= 5000:
-        note("tool_results", 0.2, tool=heavy["name"], calls=heavy["calls"], tokens=amount(heavy["result_tokens"]))
-    slow_tool = next((tool for tool in result["tools"] if tool["name"] not in SUBAGENT_TOOLS), None)  # a subagent has its own line
-    if slow_tool and slow_tool["total_s"] >= 30 and totals["tool_s"]:
-        note("slow_tool", share(slow_tool["total_s"], active) * 0.8, tool=slow_tool["name"], calls=slow_tool["calls"], time=clock(slow_tool["total_s"]), longest=clock(slow_tool["max_s"]))
-    if totals["denied"] or totals["stop_blocks"]:
-        note("refused", min(0.3, 0.03 * (totals["denied"] + totals["stop_blocks"])), denied=totals["denied"], blocks=totals["stop_blocks"])
-    if totals["held"]:
-        note("held", 0.0, held=totals["held"])
-    if totals["failed_tool_calls"]:
-        note("failed", min(0.3, 0.03 * totals["failed_tool_calls"]), failed=totals["failed_tool_calls"], calls=totals["tool_calls"])
+    if totals["failed_tool_calls"] or totals["denied"] or totals["held"]:
+        note("problems", min(0.3, 0.03 * (totals["failed_tool_calls"] + totals["denied"] + totals["held"])), failed=totals["failed_tool_calls"], denied=totals["denied"], held=totals["held"])
     if result["source"] != SOURCE_EVENTS:
         note("no_usage", 0.0)
     return sorted(found, key=lambda item: -item["weight"])[:FINDINGS_KEPT]
@@ -991,7 +1151,12 @@ def of_task(root: Path, task: str, use_events: Optional[bool] = None, steps: boo
         raise common.CommandError(say("insight.not_started", task=task))
     if use_events is None:
         use_events = events_allowed(root)
-    return build(root, task, data, use_events, steps)
+    result = build(root, task, data, use_events, steps)
+    if not steps and result.get("credits") is not None and use_events:  # the input side of the Credits by who added it: the evidence's own function (`perfdata.makeup`), for the whole task
+        from . import perfdata
+
+        result["credits"]["makeup"] = perfdata.makeup_of(root, task, result)
+    return result
 
 
 def events_allowed(root: Path) -> bool:

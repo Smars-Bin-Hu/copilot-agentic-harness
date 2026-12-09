@@ -160,7 +160,7 @@ def span(evidence: Dict[str, Any], text: str) -> Dict[str, Any]:
     used = sum(item["aiu"] for item in spent)
     return {"span": f"c{first}..c{last}", "calls": len(calls), "seconds": round(end - start, 1), "work_s": round(max(0.0, end - start - person), 1), "person_s": round(person, 1),
             "tool_s": round(sum(call["seconds"] or 0.0 for call in calls if not call.get("person")), 1), "model_calls": len(spent), "aiu": round(used, 4),
-            "share_aiu": share(used, total.get("aiu")), "share_time": share(max(0.0, end - start - person), total.get("work_s")),
+            "share_aiu": share(used, total.get("aiu")), "share_time": share(max(0.0, end - start - person), total.get("net_work_s") or total.get("work_s")),
             "outcomes": {word: sum(1 for call in calls if call["outcome"] == word) for word in ("ok", "failed", "refused", "held") if any(call["outcome"] == word for call in calls)}}
 
 
@@ -251,12 +251,12 @@ def overview(evidence: Dict[str, Any]) -> Dict[str, Any]:
     worth = evidence["worth"]
     read = sum(len("\n".join(notes(evidence, item["prompt"]))) for item in worth) // 4
     account = (f"{total['prompts']} prompts, {total['calls']} calls ({total['failed']} failed, {total['refused']} refused, {total['held']} held), {aiu(total.get('aiu'))}, "
-               f"work {clock(total.get('work_s'))} (model {clock(total.get('model_s'))}, tools {clock(total.get('tool_s'))}, subagents {clock(total.get('subagent_s'))}), person {clock(total.get('person_s'))}")
+               f"work {clock(total.get('work_s'))}, with the person's approvals in it (model {clock(total.get('model_s'))}, tools {clock(total.get('tool_s'))}, subagents {clock(total.get('subagent_s'))}, waiting for the person {clock(total.get('person_s'))})")
     shape = evidence.get("makeup") or {}
     context = [f"{item['part']} ({item['owner']}): {item['per_call']:,} tokens a call, {aiu(item['aiu'])} ({round(item['share'] * 100)}%)" for item in shape.get("parts") or []]
     if shape:
-        context.insert(0, f"{shape['calls']} calls of the main agent, prompt {shape['prompt']['first']:,} → {shape['prompt']['last']:,} tokens, {aiu(shape['aiu'])} for the prompts"
-                       + ("" if shape["priced"] else " (no prices on the record: shared by tokens)") + (f"; {shape['left_out']} subagent calls left out" if shape["left_out"] else ""))
+        context.insert(0, f"{shape['calls']} calls of the main agent, prompt {shape['prompt']['first']:,} → {shape['prompt']['last']:,} tokens, {aiu(shape['aiu'])} for the input of these calls"
+                       + (f"; {shape['left_out']} other calls left out (subagents, or no prices)" if shape["left_out"] else ""))
         if shape.get("tools"):
             context.append("tools: " + ", ".join(f"{name} {count}" for name, count in shape["tools"]["groups"].items()))
         if shape.get("system"):
@@ -459,7 +459,7 @@ def waste_of(evidence: Dict[str, Any], segments: Dict[str, Dict[str, Any]], blam
             mine["aiu"] = round(mine["aiu"] + cost["aiu"] / len(owners), 4)
             mine["work_s"] = round(mine["work_s"] + cost["work_s"] / len(owners), 1)
     out["aiu"], out["work_s"] = round(out["aiu"], 4), round(out["work_s"], 1)
-    out["share_aiu"], out["share_time"] = share(out["aiu"], total.get("aiu")), share(out["work_s"], total.get("work_s"))
+    out["share_aiu"], out["share_time"] = share(out["aiu"], total.get("aiu")), share(out["work_s"], total.get("net_work_s") or total.get("work_s"))  # a segment's time is without the waiting for an approval: the same in the total (`net_work_s`)
     return out
 
 

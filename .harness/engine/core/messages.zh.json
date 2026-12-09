@@ -6846,6 +6846,7 @@
   "ui.brain.ctx.default": "上下文：{size}（新 chat 或换了模型）",
   "ui.brain.ctx.big_start": "上下文：{size}，新 chat 一开始就大（要重读约 {reread}）",
   "ui.brain.ctx.compacted": "上下文：下一条消息起用 {size}（这个阶段 Copilot 压缩了 {n} 次）",
+  "ui.brain.ctx.stage": "上下文：下一条消息起回到 {size}（进入了新阶段，chat 放得下）",
   "ui.brain.ctx.none": "上下文：这个模型没有可选的大小",
   "ui.brain.why.default": "chat 留在默认模型上。",
   "ui.brain.why.same_model": "模型不变，只改思考强度。",

@@ -684,3 +684,20 @@ const SERVE = (function () {
 
   return {call, wire, read, stay, pairMark, pairControl, runs: (action) => serve.actions.includes(action), running, act, archive, start, banner, post, ready, dialog, head, foot, waiting, readLink, disclose, reasons, failed, done, busy: () => busy, open: () => stack.length > 0, onChange: (call) => { after = call; }};
 })();
+
+// 1.9.21: a served page without the store (the setup page) holds no stream, so the board did not count it as a page that looks (`boardlook.Looks`) and kept nothing fresh for it: on a copy
+// that is not set up the wizard's "Sign in with GitHub" did nothing, the answer of /api/ready stayed "checking". Such a page says by itself that it is here and in front (`here`), at each
+// change of that and every HERE_EVERY ms while it is in front; the board counts it for POLL_KEEP_S (45 s) after each word, and not at all once it says it is hidden.
+(function () {
+  const HERE_EVERY = 20000;
+  if (typeof window === "undefined" || typeof document === "undefined" || !DATA.serve || DATA.snapshot) return;
+  window.addEventListener("load", () => {
+    if (typeof STORE !== "undefined" || typeof fetch !== "function") return;  // a page with the store says so on its stream
+    const page = Math.random().toString(36).slice(2, 12) + Date.now().toString(36).slice(-4);
+    let n = 0;
+    const say = () => { try { SERVE.wire("/api/look", {page, visible: document.visibilityState !== "hidden", here: true, n: ++n}).catch(() => {}); } catch (error) { /* the next word tries again */ } };
+    say();
+    document.addEventListener("visibilitychange", say);
+    setInterval(() => { if (document.visibilityState !== "hidden") say(); }, HERE_EVERY);
+  });
+})();

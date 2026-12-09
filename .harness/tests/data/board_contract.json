@@ -145,6 +145,7 @@
    "/api/act": 6,
    "/api/archive": 3,
    "/api/close": 5,
+   "/api/look": 1,
    "/api/pair": 1,
    "/api/reopen": 1,
    "/api/send": 1,
@@ -906,6 +907,7 @@
    },
    "/api/look": {
     "callers": [
+     "serve.js",
      "store.js"
     ]
    },
@@ -1342,7 +1344,12 @@
     "reason": "inFront (common.js:171) or a document.hidden check: a hidden page asks nothing and asks once when it shows... (rows: run.panel.poll)"
    }
   },
-  "serve.js": {},
+  "serve.js": {
+   "setInterval": {
+    "count": 1,
+    "reason": "a page without the store (the setup page) holds no stream: it tells the board every 20 s that it is in front, so the board keeps the ready answer fresh for it (1.9.21)"
+   }
+  },
   "servers.js": {},
   "settings.js": {
    "setInterval": {

@@ -9,6 +9,12 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.21 (2026-12-09)
+
+### Fixed
+
+- **"Sign in with GitHub" in the setup wizard did nothing on a new copy** (1.9.21; there since 1.9.0): the board keeps the sign-in state fresh only while a page looks, and it counted only pages that hold its stream. The setup page holds none, so on a copy that is not set up the state stayed "checking": the click started the sign-in, and the page never showed the one-time code. A page without a stream now tells the board that it is open and in front.
+
 ## 1.9.20 (2026-12-09)
 
 ### Added

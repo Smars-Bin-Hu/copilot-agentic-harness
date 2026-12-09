@@ -197,6 +197,16 @@ class StreamLookTests(WiredCase):
         self.request("POST", "/api/state", {"topics": ["rows"], "since": 0, "page": "p9", "visible": True, "wait": 0}, cookie=cookie)
         self.assertTrue(self.board.looks.watching())
 
+    def test_a_page_without_a_stream_that_says_it_is_here_counts_until_it_hides(self) -> None:
+        """1.9.21: the setup page holds no stream. Without its own word no page looked on a copy that is not set up, and the wizard's sign-in button did nothing."""
+        cookie = self.pair()
+        self.request("POST", "/api/look", {"page": "s1", "visible": True}, cookie=cookie)
+        self.assertFalse(self.board.looks.watching(), "a look of a page with no stream and no `here` counts no page, as before")
+        self.request("POST", "/api/look", {"page": "s1", "visible": True, "here": True, "n": 1}, cookie=cookie)
+        self.assertTrue(self.board.looks.watching())
+        self.request("POST", "/api/look", {"page": "s1", "visible": False, "here": True, "n": 2}, cookie=cookie)
+        self.assertFalse(self.board.looks.watching())
+
     def test_look_needs_a_paired_page_and_the_header_and_changes_no_task(self) -> None:
         self.assertEqual(self.request("POST", "/api/look", {"page": "p", "visible": True})[0], 403)
         self.assertFalse(self.board.looks.watching())

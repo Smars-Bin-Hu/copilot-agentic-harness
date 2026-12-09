@@ -190,10 +190,11 @@ def stream(handler: Any, board: Any, data: Dict[str, Any]) -> None:
 
 
 def look(handler: Any, board: Any, data: Dict[str, Any]) -> None:
-    """`POST /api/look` (1.9.x): a page says whether it is in front (the person left its tab or came back). No change of any task."""
+    """`POST /api/look` (1.9.x): a page says whether it is in front (the person left its tab or came back). `here` (1.9.21): the word of a page that holds no stream. No change of any task."""
     looks = board.looks
     page_report(data)
-    looks.seen(page_of(handler, data), data.get("visible") is not False, number=data.get("n"))  # a repeat of the same state is no new look: `seen` fires only when the page comes in front
+    here = data.get("here") is True  # 1.9.21: a page without a stream (the setup page) says it is here; it counts as a page that polls does, POLL_KEEP_S after each word
+    looks.seen(page_of(handler, data), data.get("visible") is not False, poll=here, number=data.get("n"))  # a repeat of the same state is no new look: `seen` fires only when the page comes in front
     return handler.answer(200, {"ok": True})
 
 

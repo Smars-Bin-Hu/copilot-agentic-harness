@@ -74,9 +74,12 @@ class FeedWordsTests(unittest.TestCase):
     def test_the_chat_is_a_minimal_chat_app_no_name_no_time_on_a_message_two_faces_and_a_line_under_an_answer(self) -> None:
         # 1.9.2 (N4; R1, R4): the person is the round account avatar on the right, the Super agent its square mark on the left; the "Super agent 12:25" line and the time on each message are gone
         page = source("super.js")
-        you = page.split("    function addYou(text, at, task) {")[1].split("    function dropYou(row) {")[0]
+        you = page.split("    function addYou(text, at, about) {")[1].split("    function drawBack() {")[0]
         self.assertIn("SUPERFEED.personAvatar()", you)
         self.assertNotIn("when(at", you)  # no time on a message
+        self.assertIn("bub.title = timeExact(at);", you)  # its exact time is the hover of the bubble
+        self.assertIn('class: "sa-at"', you)  # "@task" at the start of a relay is a chip
+        self.assertIn('class: "sa-back", hidden: ""', you)  # the withdraw key: shown only on the newest unanswered words (`drawBack`)
         agent = page.split("    function addAgent(message) {")[1].split("    // The proposal card (1.8.3)")[0]
         self.assertIn("SUPERFEED.botAvatar()", agent)
         self.assertIn("SUPERFEED.markOf(message)", agent)  # the credits line is under the bubble, not in it
@@ -111,7 +114,8 @@ class FeedWordsTests(unittest.TestCase):
         page = source("super.js")
         self.assertIn("if (talkOff()) return;  // while it answers the server queues the words", page)
         self.assertNotIn("if (talkOff() || thinkingNow()) return;", page)
-        self.assertIn("blocked = routing ? false : Boolean(off), quickOff = Boolean(talkOff()) || thinkingNow();", page)
+        self.assertIn("const off = talkOff(), quickOff = Boolean(off) || thinkingNow();", page)
+        self.assertIn("const stopKey = () => thinkingNow() && !talkOff() && !field.value.trim() && !direct.count();", page)  # the send key stops the answer only while nothing is typed
         self.assertIn("SUPERFEED.queued({id: result.id", page)  # one bubble for queued words: the typed one is replaced by the queued one
         self.assertIn("dropYou(bubble);", page)
 
@@ -249,7 +253,14 @@ SF.under(used);
 assert.strictEqual(SF.markOf(used).title, "The super agent answered this. It cost 0.4 Credits.\nModel: claude-haiku-5.5\n3,100 tokens in \u00b7 180 out\n2,600 of the input came from the cache");
 const bare = Object.assign({}, message, {id: "t3:agent", credits: null, use: {out: 5}});
 SF.under(bare);
-assert.strictEqual(SF.markOf(bare).textContent, "\u25c7");  // no Credits yet: the judgment mark only
+assert.strictEqual(SF.markOf(bare).textContent, "\u25c75 tokens");  // no Credits yet: the judgment mark and what is known
+const timed = Object.assign({}, message, {id: "t4:agent", took: 6.2, began: "2026-12-08T09:00:00Z", at: "2026-12-08T09:00:06Z", use: {in: 1700, out: 100}});
+SF.under(timed);
+assert.strictEqual(SF.markOf(timed).textContent, "\u25c76 s1.8k tokens0.4");  // time, tokens, Credits
+assert.ok(/\n\d\d:\d\d:\d\d \u2192 \d\d:\d\d:\d\d$/.test(SF.markOf(timed).title));  // the hover ends with when it began and ended
+const slow = Object.assign({}, timed, {id: "t5:agent", took: 125, use: {in: 2400000}});
+SF.under(slow);
+assert.strictEqual(SF.markOf(slow).textContent, "\u25c72 min 5 s2.4M tokens0.4");
 assert.strictEqual(SF.markOf(bare).title, "The super agent answered this.\n5 out");  // a part the host did not give is left out, never a 0
 assert.strictEqual(SF.markOf({id: "nobody"}), null);
 assert.strictEqual(node.byClass("sf-open").length, 0);   // 1.9.5: no "Open" button beside an unknown outcome: the task's link in the row does what it did

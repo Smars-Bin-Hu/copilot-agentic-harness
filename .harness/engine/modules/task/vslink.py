@@ -278,7 +278,7 @@ class Job:
 
 
 # "": any state: a setting of the chat holds from its next turn; a Withdraw stops a running turn first (1.6.99); Try again and taking back a queued message are checked by the thread
-NEEDS = {"send": "idle", "steer": "busy", "queue": "busy", "stop": "busy", "confirm": "input", "answer": "input", "say": "input", "retake": "input", "config": "", "undo": "", "resume": "", "unqueue": "", "rewind": "idle", "relay": "", "super": "", "help": "", "helpstop": "", "bgstop": "", "guard-on": ""}  # bgstop (B16): stop a shell that runs in the background; relay (1.8, autorun): the board wakes the agent or sends `/compact`; the chat must be idle or in error, which `_do` checks
+NEEDS = {"send": "idle", "steer": "busy", "queue": "busy", "stop": "busy", "confirm": "input", "answer": "input", "say": "input", "retake": "input", "config": "", "undo": "", "resume": "", "unqueue": "", "rewind": "idle", "relay": "", "super": "", "help": "", "helpstop": "", "superstop": "", "bgstop": "", "guard-on": ""}  # bgstop (B16): stop a shell that runs in the background; relay (1.8, autorun): the board wakes the agent or sends `/compact`; the chat must be idle or in error, which `_do` checks
 
 
 class VsLink:
@@ -1015,6 +1015,21 @@ class VsLink:
         self.jobs.put(job)
         self.wake.set()
         job.done.wait()  # 1.8.7: making the chat is never given up (an empty chat would be left); the view shows the agent at work meanwhile
+        if job.error is not None:
+            raise _reraise(job.error)
+        return job.result
+
+    def super_stop(self) -> Dict[str, Any]:
+        """Stop the turn of the super agent chat that runs (the person's stop key, or the withdraw of their newest words). Refused `no-turn` when none does."""
+        why = self.create_blocked()
+        if why:
+            raise Refused(why)
+        job = Job("superstop", "", "", None, {})
+        self.jobs.put(job)
+        self.wake.set()
+        if not job.done.wait(pace.scaled(JOB_WAIT)):
+            job.cancelled = True
+            raise Refused("timeout")
         if job.error is not None:
             raise _reraise(job.error)
         return job.result
@@ -2700,10 +2715,10 @@ class VsLink:
         self._guard_clear(key)
         job.result = {"session": resource, "chat": chat, "turn": str(action["turnId"])}
 
-    def _help_stop(self, link: ahp.Connection, job: Job) -> None:
-        """1.9.8: cancel the turn of the Help chat that runs (the chat is held while it runs, so the active turn is read from the cache)."""
+    def _help_stop(self, link: ahp.Connection, job: Job, super_chat: bool = False) -> None:
+        """1.9.8: cancel the turn of the Help chat that runs (the chat is held while it runs, so the active turn is read from the cache). `super_chat`: the same for the super agent chat."""
         with self.lock:
-            binding = dict(self.help_chat or {})
+            binding = dict((self.super_chat if super_chat else self.help_chat) or {})
             held = self.chats.get(binding.get("chat", ""))
             active = held["state"].get("activeTurn") if held and isinstance(held["state"].get("activeTurn"), dict) else None
         if not active or not active.get("id"):
@@ -2726,6 +2741,8 @@ class VsLink:
                 return self._super(link, job, help_chat=True)
             if job.kind == "helpstop":
                 return self._help_stop(link, job)
+            if job.kind == "superstop":
+                return self._help_stop(link, job, super_chat=True)
             if job.kind == "guard-on":
                 return self._guard_turn_on(link, job)
             if job.cancelled:

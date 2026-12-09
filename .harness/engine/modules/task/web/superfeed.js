@@ -258,12 +258,25 @@ const SUPERFEED = (function () {
   // 1.9.2 (N4): the quiet line under an answer, outside its bubble: the judgment mark and the Credits it cost (an icon and a number). The hover says the model, the tokens in and out and how much came from the cache (`message.use`,
   // the host's numbers; a part the host did not give is left out). An answer with no Credits yet shows the judgment mark only.
   const tokens = (value) => (typeof value === "number" && isFinite(value) && value >= 0 ? Math.round(value).toLocaleString("en-US") : "");
+  const clockOf = (ms) => { const d = new Date(ms); return two(d.getHours()) + ":" + two(d.getMinutes()) + ":" + two(d.getSeconds()); };
+  const tookWord = (seconds) => (seconds < 60 ? Math.max(1, Math.round(seconds)) + " s" : Math.floor(seconds / 60) + " min " + Math.round(seconds % 60) + " s");
+  const shortCount = (n) => (n < 1000 ? String(Math.round(n)) : n < 1000000 ? (n / 1000).toFixed(n < 10000 ? 1 : 0).replace(/\.0$/, "") + "k" : (n / 1000000).toFixed(1).replace(/\.0$/, "") + "M");
+  // The line under an answer, in full: "6 s · 1.8k tokens · <credits> 0.2" (each part only when known).
+  function useParts(message) {
+    const use = obj(message.use), out = [];
+    if (typeof message.took === "number" && isFinite(message.took) && message.took >= 0) out.push(h("span", {class: "sf-took"}, tookWord(message.took)));
+    const total = (typeof use.in === "number" && isFinite(use.in) ? use.in : 0) + (typeof use.out === "number" && isFinite(use.out) ? use.out : 0);
+    if (total > 0) out.push(h("span", {class: "sf-tok"}, t("super.feed.tokens", {n: shortCount(total)})));
+    return out;
+  }
   function markTip(message, cost) {
     const use = obj(message.use), lines = [cost === null ? t("super.feed.mark.tip.plain") : t("super.feed.mark.tip", {n: amount(cost)})];
     if (str(use.model)) lines.push(t("super.feed.cost.model", {model: str(use.model)}));
     const sent = tokens(use.in), out = tokens(use.out), cached = tokens(use.cache);
     if (sent || out) lines.push([sent ? t("super.feed.cost.in", {n: sent}) : "", out ? t("super.feed.cost.out", {n: out}) : ""].filter(Boolean).join(" \u00b7 "));
     if (cached && sent) lines.push(t("super.feed.cost.cache", {n: cached}));
+    const began = Date.parse(str(message.began)), ended = Date.parse(str(message.at));
+    if (isFinite(began) && isFinite(ended) && ended >= began) lines.push(clockOf(began) + " \u2192 " + clockOf(ended));  // when the words went out and when the answer ended
     return lines.join("\n");
   }
   function markParts(message) {  // `{title, nodes}` or null (not an answer of the super agent)
@@ -271,7 +284,7 @@ const SUPERFEED = (function () {
     if (!String(message.text || "").trim() && !list(message.proposals).length) return null;  // 1.9.8: no answer, so no "it answered this" and no judgment mark
     const cost = typeof message.credits === "number" && isFinite(message.credits) && message.credits >= 0 ? message.credits : null;
     const judgment = h("span", {class: "sf-judg", title: t("super.judgment.tip"), "aria-label": t("super.judgment.tip")}, "\u25c7");
-    return {title: markTip(message, cost), nodes: [judgment, ...(cost === null ? [] : [h("span", {class: "sf-cost"}, uiIcon("credits", 12), String(amount(cost)))])]};
+    return {title: markTip(message, cost), nodes: [judgment, ...useParts(message), ...(cost === null ? [] : [h("span", {class: "sf-cost"}, uiIcon("credits", 12), String(amount(cost)))])]};
   }
   // The rows of what a routine pressed (superlines.js): the same rows as under an answer, each with its own Undo. `items`: the results the server kept (`{n, cid, task, action, status, said, undo, ...}`).
   function stepRows(items) {
@@ -300,7 +313,7 @@ const SUPERFEED = (function () {
   }
   const sigOf = (message) => {
     const acting = Boolean(talkNow().acting);
-    return JSON.stringify([typeof SUPERGROW !== "undefined" ? SUPERGROW.sig(message) : "", message.layer, message.credits, message.more, acting, list(message.proposals).map((one) => { const p = obj(one); return [p.kind, p.action, p.task, p.auto, p.why, p.did, p.text, p.tasks, p.ref, p.n, p.title, p.card, p.steps, p.trial]; })]);
+    return JSON.stringify([typeof SUPERGROW !== "undefined" ? SUPERGROW.sig(message) : "", message.layer, message.credits, message.took, obj(message.use).in, obj(message.use).out, message.more, acting, list(message.proposals).map((one) => { const p = obj(one); return [p.kind, p.action, p.task, p.auto, p.why, p.did, p.text, p.tasks, p.ref, p.n, p.title, p.card, p.steps, p.trial]; })]);
   };
   function draw(entry, message) {
     const opened = new Set([...entry.node.querySelectorAll(".sf-full")].filter((node) => node.open).map((node) => node.getAttribute("data-at")));

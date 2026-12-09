@@ -80,7 +80,7 @@ class ReplyBoxTests(unittest.TestCase):
         self.assertIn('src: taskUrl(task) + "?embed=1&part=round"', script)  # the task page's own drawing of the round, in a frame: nothing of Live is drawn by super.js
         self.assertIn('root.classList.add("embed-round")', source("theme.js"))
         self.assertIn("html.embed-round .tk-hdr,", source("desk.css"))
-        self.assertIn("function openOne(entry)", script)
+        self.assertNotIn("function openOne(entry)", script)  # the 1:1 pane is gone: a task's avatar and name open its page
         self.assertIn("(REPLIES(item) || SAYS(item)) ? known.get(item.id) : null", script)  # the pop-out too
         self.assertIn('"super.reply.go.ph"', script)
         self.assertIn('ACTIONS.call("/api/send", {task: entry.item.task, kind: "answer"', script)  # the words go to that task as the reply box always sent them
@@ -194,7 +194,7 @@ class QueuedAtOnceTests(unittest.TestCase):
 
     def test_the_queued_bubble_is_drawn_before_the_server_answers_and_is_rebound(self) -> None:
         page = (WEB / "super.js").read_text(encoding="utf-8")
-        ask = page.split("async function ask(body, text) {", 1)[1].split("\n    }\n", 1)[0]
+        ask = page.split("async function ask(body, text, relay) {", 1)[1].split("\n    }\n", 1)[0]
         self.assertLess(ask.index("SUPERFEED.queued({id: local"), ask.index('SERVE.call("/api/super/ask"'))
         self.assertIn("SUPERFEED.rebind(local, result.id)", ask)
         self.assertIn("SUPERFEED.unlocal(local)", ask)

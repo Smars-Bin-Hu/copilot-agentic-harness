@@ -89,6 +89,8 @@ def holdable(path: str, data: Dict[str, Any]) -> bool:
         return str(data.get("action", "")) in HOLD_ACTS and str(data.get("step", "act")) == "act"
     if path == "/api/send":
         return str(data.get("kind", "")) in HOLD_SEND_KINDS and str(data.get("step", "act")) == "act"
+    if path == "/api/super/send":
+        return data.get("relay") is True  # the Send of a relay card of the Super view (words the person asked the super agent to pass on): the other sends of that path are not held
     return path in HOLD_PATHS and str(data.get("step", "act")) == "act"
 
 

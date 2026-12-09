@@ -91,7 +91,7 @@ class CenterOneRowTests(unittest.TestCase):
         page = source("super.js")
         self.assertIn("SAYS_SHOWN.get(entry.item.id)", page)  # the card's words are the whole last message when there is one
         show = page.split("function showSay(item) {", 1)[1].split("\n    }\n", 1)[0]
-        self.assertLess(show.index("if (inCentre)"), show.index("setFilter"))  # in the centre it never scrolls to the hidden row
+        self.assertLess(show.index("if (inCentre)"), show.index("scrollIntoView"))  # in the centre it never scrolls to the hidden row
 
 
 class CenterLogicTests(unittest.TestCase):

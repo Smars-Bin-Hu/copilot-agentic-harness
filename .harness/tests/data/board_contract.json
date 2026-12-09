@@ -198,6 +198,7 @@
    "/api/super/preview": 3,
    "/api/super/pulse": 1,
    "/api/super/settings": 2,
+   "/api/super/stop": 1,
    "/api/super/talk": 1,
    "/api/title": 1
   },
@@ -455,6 +456,10 @@
    "/api/super/settings": {
     "count": 2,
     "reason": "the stop-summary switch of the super agent's home: a setting, no task changes; the switch shows the answer"
+   },
+   "/api/super/stop": {
+    "count": 1,
+    "reason": "the stop key and the withdraw key of the super agent's own answer: no task changes; the answer is the result and is drawn at once (the answer reads Stopped, or the words go back into the input)"
    }
   },
   "superdirect.js": {
@@ -1144,6 +1149,11 @@
     ]
    },
    "/api/super/settings": {
+    "callers": [
+     "super.js"
+    ]
+   },
+   "/api/super/stop": {
     "callers": [
      "super.js"
     ]

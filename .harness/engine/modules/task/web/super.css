@@ -365,19 +365,7 @@ a.sa-task:hover{text-decoration:underline}
 /* a held call: the code as a chip, the command in the code font, cut to one line; View, the code box, Approve in one row */
 .sa-acts.sa-calls{flex-direction:column;flex-wrap:nowrap;align-items:stretch;gap:6px}  /* nowrap: a wrapping column is as wide as its widest line, and a long command would push the card out */
 .sa-row.item.err .sa-bub.fwd{border-color:var(--bad-line,var(--bad))}
-.sa-callgo .sa-open{margin-left:auto}
-.sa-call{display:flex;flex-direction:column;gap:4px;min-width:0}
-.sa-callh{display:flex;align-items:center;gap:6px;min-width:0;font-size:12.5px}
-.sa-sys{font-size:11.5px;color:var(--soft);flex:none;white-space:nowrap}
-.sa-ctitle{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
-.sa-callgo{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.sa-callgo .act{margin:0}
-.sa-code{width:9.5em;min-width:0;font:12.5px var(--mono);padding:3px 7px;box-sizing:border-box}
-.sa-seen{color:var(--good-dot);font-weight:700;font-size:13px;margin-left:-2px}
-.sa-seen[hidden]{display:none}
-.sa-code.wrong{border-color:var(--bad,#c0392b);outline:1px solid var(--bad,#c0392b)}
-.sa-view.pulse,.sa-code.pulse{animation:sapulse 1.4s ease-in-out infinite}
-@keyframes sapulse{50%{box-shadow:0 0 0 3px var(--hot-bg)}}
+.sa-call{display:block;min-width:0}.sa-call .tk-call-facts{margin:2px 0 6px}.sa-call .tk-cmd-peek{margin:0 0 6px}.sa-call .tk-call-say{font-size:13.5px;margin:0 0 2px}.sa-call .tk-code-in .sub{display:none}  /* the held call's card is the task page's (callview.js); in the narrow bubble the code box says its own placeholder */
 .sa-actbad{flex:1 1 100%;min-width:0}
 .sa-actbad:empty{display:none}
 .sa-steerrow{flex:1 1 100%;display:flex;align-items:center;gap:6px;min-width:0}
@@ -528,12 +516,6 @@ a.sa-task:hover{text-decoration:underline}
 @media (prefers-reduced-motion:reduce){.sa-row.note.sa-nflash .sa-bub{animation:none}}
 .sa-row.note .sa-ntask{font-weight:600;max-width:min(260px,60%)}
 /* Step 9b, what is inside a card: Do not approve, Read all, the file of a saved report, the go-on button */
-.sa-norow{flex:1 1 100%;display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;font-size:12.5px}
-.sa-norow[hidden]{display:none}
-.sa-norow .sa-noline{flex:1 1 180px;width:auto;min-width:0;box-sizing:border-box}
-.sa-norow .sa-noline:disabled{opacity:.5}
-.sa-nochip{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:999px;padding:1px 10px}
-.sa-nochip.on{border-color:var(--hot-line);background:var(--hot-bg);color:var(--hot)}
 .sa-pvall{margin:2px 0 4px;font-size:12px;padding:1px 10px;border-radius:999px}
 .sa-pvfull{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:12.5px var(--mono);line-height:1.5}
 .sa-pvfoot{align-items:center;gap:8px;flex-wrap:wrap}
@@ -639,3 +621,8 @@ a.sa-task:hover{text-decoration:underline}
 .sa-md blockquote{margin:.5em 0;padding:.1em .9em;border-left:3px solid var(--line);color:var(--soft)}
 .sa-md .hp-tw{overflow-x:auto;margin:.5em 0}.sa-md table{border-collapse:collapse;font-size:12.5px;min-width:100%}.sa-md th,.sa-md td{padding:4px 10px 4px 0;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}.sa-md th{font-weight:650}
 .sa-md a{color:var(--run)}.sa-md a.sa-place code{text-decoration:underline;text-underline-offset:2px}
+
+/* Expand (a wait card): the task page's own drawing of the agent's last turn, in a frame inside the card; the corner sizes it */
+.sa-round{resize:vertical;overflow:hidden;height:300px;min-height:110px;max-height:75vh;margin:6px 0 8px;padding-bottom:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);box-sizing:border-box}
+.sa-roundframe{display:block;width:100%;height:100%;border:0;background:transparent}
+.sa-acts.sa-calls > .sa-expand{align-self:flex-start;width:auto;flex:0 0 auto}

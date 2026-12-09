@@ -37,8 +37,8 @@ class CallViewTests(unittest.TestCase):
 
     def test_the_super_view_marks_the_call_seen_and_fills_the_code(self) -> None:
         sup = source("super.js")
-        self.assertRegex(sup, r"CALLVIEW\.open\(result\.call, \{\s*onOpen: \(call\) => \{ VIEWED\.set\(code, call\.seen \|\| \{\}\)")
-        self.assertIn("onCode: (typed) =>", sup)
+        self.assertIn("CALLVIEW.open(result.call, {onOpen: (call) => row.seen(call.seen), onCode: row.fill})", sup)
+        self.assertIn("seen: (files) => { keep.viewed.set(code, files || {});", source("callview.js"))  # the shared row marks it seen
         self.assertIn("/api/super/preview", sup)  # the call is asked at View, with the files as they are now: no cost at every refresh
         desk = source("desk.js")
         self.assertIn("viewedCalls.set(item.code, item.seen || {})", desk)
@@ -57,8 +57,9 @@ class CallViewTests(unittest.TestCase):
 
     def test_a_command_with_line_breaks_is_shown_with_them_on_the_card_and_in_the_window(self) -> None:
         """1.9.2 (F1b): the card's peek of a command that has a line break is a scrolling block of the lines as written (not one clipped line), and the window says "with its line breaks"."""
-        desk = source("desk.js")
-        self.assertRegex(desk, r'item\.command\.includes\("\\n"\) \? h\("div", \{class: "tk-cmd-peek multi"\}, h\("pre", \{class: "tk-cmd-lines"[^)]*item\.command\)\)')
+        self.assertIn('command.includes("\\n") ? h("div", {class: "tk-cmd-peek multi"}, h("pre", {class: "tk-cmd-lines", tabindex: "0"}, command))', source("callview.js"))  # `peek`, for the task page's card and the Super view's
+        self.assertIn("CALLVIEW.peek(item)", source("desk.js"))
+        self.assertIn("CALLVIEW.peek(one)", source("super.js"))
         self.assertIn('h("pre", {class: "cmd-script"}, item.command)', source("callview.js"))  # the window: the stored text, as written
         css = source("callview.css")
         self.assertRegex(css, r"\.tk-cmd-lines\{[^}]*overflow:auto[^}]*white-space:pre")
@@ -75,7 +76,7 @@ class CallViewTests(unittest.TestCase):
         en = json.loads((CORE / "messages.en.json").read_text(encoding="utf-8"))
         zh = json.loads((CORE / "messages.zh.json").read_text(encoding="utf-8"))
         for name in ("callview.js",):
-            for key in set(re.findall(r't\("([a-z0-9_.]+)"', source(name))):
+            for key in set(re.findall(r't\("([a-z0-9_.]+)"', source(name))) - {"desk.outbox.reason."}:  # the reasons are built from the engine's list (test_approval_wake checks them)
                 self.assertIn(key, en, key)
                 self.assertIn(key, zh, key)
 

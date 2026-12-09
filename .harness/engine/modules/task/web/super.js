@@ -909,6 +909,10 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
           if (file) { state.files = state.files || new Map(); state.files.set(at, file); }
           return got;
         })));
+      } else if (one.action === "approve-action") {  // a held call is approved on the task page's own card (callview.js), drawn here for each call that waits; with none listed, the way is the task page
+        const held = [...known.values()].map((entry) => entry.item).find((item) => item && item.task === one.task && callsOf(item).length);
+        if (held) return h("div", {class: "sa-actrow"}, h("div", {class: "sa-acthead"}, taskLink(one.task)), ...callsOf(held).map((call) => callRow(held, call)));
+        button = taskLink(one.task, t("super.open"), "act hot");
       } else if (NEW_ACT[one.action]) {
         button = h("button", {type: "button", class: "act hot live", title: actLabel(one)}, actLabel(one));
         button.addEventListener("click", () => post(button, () => actCall(one).then((result) => { SERVE.done(); poll(); return result; })));
@@ -949,7 +953,12 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const modeSigOf = (list) => JSON.stringify((list || []).filter((one) => one && one.kind === "reopen").map((one) => reopenOf(one.task)));
     function actDraw(state) {
       state.modes = modeSigOf(state.list);
-      const rows = (state.list || []).map((one, at) => actRow(state, one, at)).filter(Boolean);
+      const rows = (state.list || []).map((one, at) => {
+        const row = actRow(state, one, at), tip = row ? SUPERFEED.cardTip(one) : "";  // why the board did not press it itself is the hover of the row's button, never a line under the card
+        const button = tip ? row.querySelector("button.act.hot, a.act.hot, button.act") : null;
+        if (button) button.title = [button.title, tip].filter(Boolean).join("\n");
+        return row;
+      }).filter(Boolean);
       const all = actAll(state);
       state.box.replaceChildren(...rows, ...(all ? [all] : []));  // no hint line: the buttons say what they do
       state.box.hidden = !rows.length;  // all of it was pressed by the board: the card has nothing left ("Nothing happens until you press" would be untrue)
@@ -1022,115 +1031,34 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     // ---------- the held call (1.8.4): its command and code on the card, View, the typed code, Approve ----------
     // The same three guards as the task page: Approve works only after View (the call is drawn from the server's copy and its `seen` is what Approve sends), the person types the code, and a command that
     // changed since View is refused by the server (`changed`): "viewed" is taken back and View is asked for again. What was viewed and typed is kept by the call's code, so a card drawn again (here or in the pop-out) keeps it.
-    const NOWAY = new Map();  // call code -> {kind, line}: the "Do not approve" row is open (and what it holds), so a card drawn again keeps it
-    const NO_REASONS = [["later", "super.call.no.later"], ["command", "super.call.no.command"], ["other_way", "super.call.no.other"]];  // the three chips: the task page's own reasons (`outbox.REASONS`); only the last two may carry a line
-    const NO_LINE = ["command", "other_way"];
-    const VIEWED = new Map(), TYPED = new Map(), CHANGED = new Map();  // call code -> the files pinned at View / the code typed / why the last Approve was refused
-    const CTL = new Set();  // the controls of the cards on show: {code, node, arm}
-    function armAll(code) {
-      for (const ctl of [...CTL]) {
-        if (!ctl.node.isConnected && Date.now() - ctl.born > 3000) { CTL.delete(ctl); continue; }
-        if (ctl.code === code) ctl.arm();
-      }
-    }
-    // The window View opens is the task page's, whole (callview.js): the call as the server shows it (`/api/super/preview`, taskdesk.outbox_view). View marks it as seen; the code chip fills the card's box.
+    const CALLKEEP = {viewed: new Map(), typed: new Map(), changed: new Map(), reasons: new Map(), lines: new Map()};  // by the call's code: the files pinned at View, the code typed, why the last Approve was refused, the open "Why not?" row and its line
+    // The card of a held call is the task page's (callview.js): what it does and where (`callFacts`), the command's first words, and the row View, code, Approve, Do not approve (`goRow`).
+    // The window View opens is the task page's too, whole: the call as the server shows it (`/api/super/preview`, taskdesk.outbox_view). View marks it as seen; the code chip fills the card's box.
     function callRow(item, one) {
-      const can = SERVE.runs("approve-action");
       const code = one.code;
-      const input = h("input", {class: "code sa-code", autocomplete: "off", spellcheck: "false", placeholder: t("desk.outbox.code"), "aria-label": t("board.serve.code")});
-      input.value = TYPED.get(code) || "";
-      const view = h("button", {type: "button", class: "act sa-view"}, t("desk.outbox.view"));
-      const seen = h("span", {class: "sa-seen", title: t("super.call.viewed"), hidden: ""}, "✓");
-      const yes = h("button", {type: "button", class: "act hot sa-approve", disabled: "disabled", "data-act": "approve-action", "data-label": t("desk.outbox.approve")}, t("desk.outbox.approve"));
-      const no = h("button", {type: "button", class: "act sa-no", "aria-expanded": NOWAY.has(code) ? "true" : "false", disabled: can && !ACTIONS.marked(item.task, "dismiss", code) ? null : "disabled"}, t("desk.outbox.dismiss"));
-      const said = h("div", {class: "bad sa-actbad"});
-      const ready = () => can && VIEWED.has(code) && input.value.trim().length > 0;
-      const arm = () => {
-        const viewed = VIEWED.has(code);
-        yes.disabled = !ready();
-        yes.title = ready() || !can ? "" : viewed ? t("desk.outbox.type_code") : t("desk.outbox.view_first");
-        seen.hidden = !viewed;
-        view.classList.toggle("pulse", can && !viewed);  // the order is View, then the code: View pulses until it was opened, then the box until a code is typed
-        input.classList.toggle("pulse", can && viewed && !input.value.trim());
-        if (!viewed && CHANGED.has(code) && !said.textContent) said.textContent = CHANGED.get(code);
+      let node = null;
+      const settled = (word) => {
+        const entry = known.get(item.id);
+        if (entry) entry.clicked = word;
+        CALLKEEP.typed.delete(code); CALLKEEP.viewed.delete(code);
+        SERVE.done(); poll(); emit();
       };
-      // "Do not approve" opens one line: three reasons (none chosen is fine), a free line, then Confirm. It posts the call the task page's Dismiss posts, with the call's code, the reason and the line.
-      const noRow = h("div", {class: "sa-norow", hidden: NOWAY.has(code) ? null : ""});
-      const paintNo = () => {
-        const open = NOWAY.get(code);
-        noRow.hidden = !open;
-        no.setAttribute("aria-expanded", open ? "true" : "false");
-        if (!open) { noRow.replaceChildren(); return; }
-        const line = h("input", {class: "sa-noline", type: "text", maxlength: 500, autocomplete: "off", placeholder: t("super.call.no.ph"), "aria-label": t("super.call.no.ph")});
-        line.value = open.line || "";
-        line.disabled = open.kind === "later";  // that reason takes no line: the server would drop it
-        line.addEventListener("input", () => { open.line = line.value; });
-        const chips = NO_REASONS.map(([kind, key]) => {
-          const chip = h("button", {type: "button", class: "act sa-nochip" + (open.kind === kind ? " on" : ""), "data-reason": kind, "aria-pressed": open.kind === kind ? "true" : "false"}, t(key));
-          chip.addEventListener("click", () => { open.kind = open.kind === kind ? "" : kind; paintNo(); });
-          return chip;
-        });
-        const go = h("button", {type: "button", class: "act hot sa-nogo"}, t("super.call.no.go"));
-        const confirm = () => {
-          const words = open.line ? open.line.trim() : "";
-          const kind = open.kind === "later" ? "later" : words && !NO_LINE.includes(open.kind) ? "other_way" : open.kind || "";  // a line with no reason is "do it another way"
-          const note = NO_LINE.includes(kind) ? words : "";
-          go.disabled = true; no.disabled = true; said.replaceChildren();
-          ACTIONS.call("/api/act", {action: "dismiss action", task: item.task, step: "act", code, reason: kind, note}, {act: "dismiss", key: code}).then(() => {
-            NOWAY.delete(code); TYPED.delete(code); VIEWED.delete(code);
-            const entry = known.get(item.id);
-            if (entry) entry.clicked = t("super.done.dismissed");
-            SERVE.done(); poll(); emit();
-          }, (error) => { INTENT.collapse(node, item.task, "dismiss", code); go.disabled = false; no.disabled = false; said.replaceChildren(...actBad(error)); });
-          INTENT.collapse(node, item.task, "dismiss", code);
-        };
-        go.addEventListener("click", confirm);
-        line.addEventListener("keydown", (event) => { if (isEnter(event)) confirm(); });
-        noRow.replaceChildren(h("span", {class: "sub sa-nowhy", title: t("desk.outbox.reason.tip")}, t("super.call.no.title")), ...chips, line, go);
-      };
-      no.addEventListener("click", () => { if (NOWAY.has(code)) NOWAY.delete(code); else NOWAY.set(code, {kind: "", line: ""}); paintNo(); if (NOWAY.has(code)) { const line = noRow.querySelector(".sa-noline"); if (line) line.focus(); } });
-      // 1.9.4 (D6): before View the row says only what the call does and where (the title, the system and place); the code and the command are in View, as on the task page's card.
-      const lead = !one.title || String(one.command || "").startsWith(plain(one.title));  // a title that is only the start of the command says nothing more: the row then names only the system
-      const node = h("div", {class: "sa-call", "data-code": code},
-        h("div", {class: "sa-callh"}, lead ? null : h("span", {class: "sa-ctitle", title: one.title || ""}, one.title || ""), (one.system && one.system !== "git" && one.system !== "terminal") || (one.verb && lead) ? h("span", {class: "sa-sys", title: one.verb || ""}, [one.verb && lead ? one.verb : "", one.system && one.system !== "git" ? one.system + (one.env && one.env !== "none" ? " · " + one.env : "") : ""].filter(Boolean).join(" · ")) : null),
-        h("div", {class: "sa-callgo dz-slot"}, view, seen, input, yes, no), said, noRow);
-      CTL.add({code, node, arm, born: Date.now()});
-      input.addEventListener("input", () => { TYPED.set(code, input.value); input.classList.remove("wrong"); input.removeAttribute("aria-invalid"); arm(); });
-      view.addEventListener("click", () => {
-        view.disabled = true;
-        said.replaceChildren();
-        SERVE.post("/api/super/preview", {task: item.task, kind: "call", code}).then((result) => {
-          view.disabled = false;
-          if (!result || result.ok !== true || !result.call) { said.textContent = t("super.call.gone"); return; }
-          CALLVIEW.open(result.call, {
-            onOpen: (call) => { VIEWED.set(code, call.seen || {}); CHANGED.delete(code); armAll(code); },  // seen: Approve is held to the files as they are now
-            onCode: (typed) => { TYPED.set(code, typed); input.value = typed; armAll(code); yes.focus(); }});
-        }, (error) => { view.disabled = false; said.replaceChildren(...actBad(error)); });
-      });
-      const send = () => {
-        if (!ready()) return;
-        yes.disabled = true; yes.textContent = t("board.serve.working"); said.replaceChildren();
-        ACTIONS.call("/api/act", {action: "approve-action", task: item.task, step: "act", code: input.value.trim(), seen: {code, files: VIEWED.get(code) || {}}}, {act: "approve", key: code}).then(() => {  // 1.9.x: the same mark as the task page's Approve (its card shows "working" too)
-          const entry = known.get(item.id);
-          if (entry) { entry.clicked = receiptFor("approve-action"); }
-          TYPED.delete(code); VIEWED.delete(code);
-          SERVE.done(); poll(); emit();
-        }, (error) => {
-          INTENT.collapse(node, item.task, "approve", code);  // refused: the card is open again, with the reason
-          if (error && error.data && error.data.changed) { VIEWED.delete(code); CHANGED.set(code, error.message); }  // a file changed since View: View is asked for again
-          said.replaceChildren(...actBad(error));
-          input.classList.toggle("wrong", Boolean(error && error.data && error.data.wrong));  // 1.9.4 (D7): a wrong code marks the box
-          input.setAttribute("aria-invalid", error && error.data && error.data.wrong ? "true" : "false");
-          yes.textContent = t("desk.outbox.approve");
-          armAll(code);
-        });
-        INTENT.collapse(node, item.task, "approve", code);  // the decision is on its way: the card is one line, "Sent: Approve", until the board confirms (intent.js)
-      };
-      yes.addEventListener("click", send);
-      input.addEventListener("keydown", (event) => { if (isEnter(event) && !yes.disabled) send(); });
-      arm();
-      paintNo();
-      INTENT.collapse(node, item.task, "approve", code);  // a card drawn while its decision is on its way is the one line too
+      const go = CALLVIEW.goRow({task: item.task, item: one, can: SERVE.runs("approve-action"), card: () => node, bad: actBad, keep: CALLKEEP,
+        view: (row) => {
+          row.view.disabled = true;
+          row.said.replaceChildren();
+          SERVE.post("/api/super/preview", {task: item.task, kind: "call", code}).then((result) => {
+            row.view.disabled = false;
+            if (!result || result.ok !== true || !result.call) { row.said.textContent = t("super.call.gone"); return; }
+            CALLVIEW.open(result.call, {onOpen: (call) => row.seen(call.seen), onCode: row.fill});  // seen: Approve is held to the files as they are now
+          }, (error) => { row.view.disabled = false; row.said.replaceChildren(...actBad(error)); });
+        },
+        approved: () => settled(receiptFor("approve-action")),  // the same mark as the task page's Approve (its card shows "working" too)
+        dismissed: () => settled(t("super.done.dismissed"))});
+      const lead = !one.title || String(one.command || "").startsWith(plain(one.title));  // a title that is only the start of the command says nothing more
+      node = h("div", {class: "sa-call tk-call", "data-code": code}, lead ? null : h("div", {class: "tk-call-say"}, one.title), CALLVIEW.callFacts(one), CALLVIEW.peek(one), go);
+      INTENT.collapse(node, item.task, "approve", code);  // a card drawn while its decision is on its way is the one line
+      INTENT.collapse(node, item.task, "dismiss", code);
       return node;
     }
 
@@ -1254,7 +1182,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (item.why === "asking") nodes.push(...askStop(item));  // the board cannot answer this question (its words say so): the way out here is Stop, then one sentence to the task
       for (const one of item.actions) {
         if (one.action === "answer") continue;  // 1.8.4: the reply box of a stopped item is on the card; a link to the task page beside "Open task" said the same
-        if (one.action === "approve-action" && calls.length) { nodes.push(...calls.map((call) => callRow(item, call))); continue; }
+        if (one.action === "approve-action") { nodes.push(...(calls.length ? calls.map((call) => callRow(item, call)) : [taskLink(item.task, t("super.open"), "act hot")])); continue; }  // never the board's generic form here: the calls are not listed, so the task page's card is the way
         if (one.action === "accept") { nodes.push(acceptNode(item)); continue; }
         if (one.action === "autorun on") { nodes.push(autorunStart(row, one)); continue; }
         const button = actionButton(row, one);
@@ -1265,17 +1193,42 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       }
       return nodes;
     }
+    // Expand (a wait card): the agent's last turn, whole, in the card. It is the task page's own Live drawing in a frame (`/task/<name>?embed=1&part=round`, theme.js and desk.css `embed-round`): the steps folded,
+    // every text of the turn, the round's numbers. Nothing of it is drawn by this file. The corner sizes it; what is open and how tall is kept by the task while the page lives, so a card drawn again keeps it.
+    const EXPANDED = new Map();  // task -> the height the person gave it (0: the default)
+    function paintExpand(entry) {
+      const task = entry.item.task, open = EXPANDED.has(task);
+      if (entry.expand) { entry.expand.textContent = t(open ? "super.expand.close" : "super.expand"); entry.expand.setAttribute("aria-expanded", open ? "true" : "false"); }
+      if (!open) { if (entry.round) entry.round.remove(); entry.round = null; return; }
+      if (entry.round && entry.round.isConnected) return;
+      if (!entry.acts.parentNode) return;
+      const box = h("div", {class: "sa-round"}, h("iframe", {class: "sa-roundframe", src: taskUrl(task) + "?embed=1&part=round", "aria-label": t("super.expand.label", {task})}));
+      // As tall as the turn, up to 60 % of the window, until the person sizes it (the frame is this server's own page, so its height can be read); the turn may still grow, so it is read for a while.
+      let fitted = 0, tries = 0;
+      const fit = () => {
+        if (!box.isConnected || EXPANDED.get(task)) return;
+        let tall = 0;
+        try { const doc = box.firstChild.contentDocument; const feed = doc && doc.querySelector(".lv-feed"), main = doc && doc.querySelector("main"); tall = feed && feed.children.length && main ? Math.ceil(main.getBoundingClientRect().height) : 0; } catch (error) { tall = 0; }
+        if (tall > 0) { fitted = Math.max(110, Math.min(Math.round(innerHeight * 0.6), tall + 14)); box.style.height = fitted + "px"; }
+        if ((tries += 1) < 12) setTimeout(fit, 700);
+      };
+      if (EXPANDED.get(task)) box.style.height = EXPANDED.get(task) + "px";
+      else box.firstChild.addEventListener("load", fit);
+      if (typeof ResizeObserver === "function") new ResizeObserver(() => { if (box.isConnected && box.offsetHeight > 0 && EXPANDED.has(task) && fitted && Math.abs(box.offsetHeight - fitted) > 3) EXPANDED.set(task, box.offsetHeight); }).observe(box);
+      entry.round = box;
+      entry.acts.parentNode.insertBefore(box, entry.acts);
+    }
     function drawActs(entry) {
       const buttons = buttonsFor(entry.item);
       const open = taskLink(entry.item.task, t("super.open") + " ↗", "act sa-open");
-      const goes = buttons.filter((node) => node.classList && node.classList.contains("sa-call")).map((node) => node.querySelector(".sa-callgo")).filter(Boolean);
+      const goes = buttons.filter((node) => node.classList && node.classList.contains("sa-call")).map((node) => node.querySelector(".tk-call-go")).filter(Boolean);
       entry.acts.classList.toggle("sa-calls", goes.length > 0);
       void open;  // 1.9: Open task is the icon in the card's head
-      const toChat = hasSay(entry.item) && !REPLIES(entry.item) ? h("button", {type: "button", class: "act" + (entry.item.why === "stopped" ? " hot" : ""), title: t("super.say.tip")}, t(entry.item.why === "stopped" ? "super.say.reply" : "super.say.show")) : null;
-      if (toChat) toChat.addEventListener("click", () => showSay(entry.item));
-      const reply = SAYS(entry.item) || REPLIES(entry.item) ? h("button", {type: "button", class: "act primary hot sa-replybtn", title: t("super.one.reply.tip")}, t("super.one.reply")) : null;
-      if (reply) reply.addEventListener("click", () => openOne(entry));
-      entry.acts.replaceChildren(...(reply ? [reply] : []), ...(toChat && !reply ? [toChat] : []), ...buttons);
+      // Expand, first in the row (it was Reply and "Show in chat"): the agent's last turn opens in the card. Words for the task go through the super agent (`@task`) or on the task page.
+      entry.expand = entry.item.task ? h("button", {type: "button", class: "act sa-expand"}) : null;
+      if (entry.expand) entry.expand.addEventListener("click", () => { const task = entry.item.task; if (EXPANDED.has(task)) EXPANDED.delete(task); else EXPANDED.set(task, 0); paintExpand(entry); });
+      entry.acts.replaceChildren(...(entry.expand ? [entry.expand] : []), ...buttons);
+      paintExpand(entry);
       entry.acts.hidden = !entry.acts.children.length;
       entry.sig = sigOf(entry);
     }

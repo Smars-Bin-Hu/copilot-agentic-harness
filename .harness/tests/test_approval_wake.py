@@ -457,7 +457,7 @@ class PageTests(WakeCase):
 
         from modules.task import taskhtml
 
-        desk = (taskhtml.WEB / "desk.js").read_text(encoding="utf-8")
+        desk = (taskhtml.WEB / "callview.js").read_text(encoding="utf-8")  # the row of a held call is callview.js's, for the task page and the Super view
         found = re.search(r'const REASONS = (\[[^\]]*\]), LINE_REASONS = (\[[^\]]*\]);', desk)
         self.assertTrue(found)
         self.assertEqual(json.loads(found.group(1)), list(outbox.REASONS))

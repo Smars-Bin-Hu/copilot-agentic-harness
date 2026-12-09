@@ -519,9 +519,12 @@ class PageWords(unittest.TestCase):
         """1.9.x batch b: none of the view's own controls posts a call that changes something with `SERVE.post`/`SERVE.call` any more."""
         page = self.source("super.js")
         for call in ('ACTIONS.call("/api/steer", {task, text, lang: ""}, {act: "steer"})', 'ACTIONS.call("/api/stop", {task}, {act: "stop"})',
-                     'ACTIONS.call("/api/act", {action: "approve-action"', '{act: "approve", key: code}', 'ACTIONS.call("/api/act", {action: "accept", task: item.task, step: "act"}, {act: "accept"})',
+                     'ACTIONS.call("/api/act", {action: "accept", task: item.task, step: "act"}, {act: "accept"})',
                      'ACTIONS.call("/api/send", {task: entry.item.task, kind: "answer"', '{act: "reply"}', '{act: "review set"}'):
             self.assertIn(call, page)
+        for call in ('ACTIONS.call("/api/act", {action: "approve-action"', '{act: "approve", key: code}'):  # the held call's row is callview.js's (the task page's own), drawn in the view
+            self.assertIn(call, self.source("callview.js"))
+        self.assertIn("CALLVIEW.goRow({", page)
         self.assertIn('ACTIONS.raw("/api/super/send"', self.source("superdirect.js"))
         self.assertIn('ACTIONS.raw("/api/super/history/act"', self.source("superhist.js"))
         posted = sorted(set(re.findall(r'SERVE\.(?:post|call)\("(/api/[a-z/]+)"', page)))

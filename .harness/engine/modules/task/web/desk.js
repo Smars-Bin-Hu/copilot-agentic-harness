@@ -1766,7 +1766,7 @@
   const enteredCodes = new Map();  // what the person typed or clicked into a card's code box, kept when the card is drawn again
   const reasonRows = new Map();  // code -> {kind}: the "Why not?" row of a card is open, and which of the two reasons that take a line is chosen (1.7.38); the line itself is a `data-keep` field
   const reasonLines = new Map();  // code -> the line typed in the reason box, kept when the card is drawn again
-  const REASONS = ["command", "connection", "later", "other_way"], LINE_REASONS = ["command", "other_way"];
+  const {REASONS, LINE_REASONS} = CALLVIEW;  // the reasons of "Do not approve": callview.js owns them (the card's row and the box over several calls use the same)
   // After the person's yes: the board tells the agent by itself, in the background (its `harness wait` hears it, a steer goes into its turn while it works, a message wakes it when its chat is idle). 1.9.2 (N5): the yes is
   // HELD first (the card turns green with its seal and Undo ring, intent.js), and the 15 s green card that counted down after the send is gone: it looked like an Undo window and was none. What stays is the card that has
   // something to say or press: the board is telling the agent now, or could not (`failed`, and why), or the agent left the call when it delivered its work (`left`, 1.8.31), with the button.
@@ -1944,103 +1944,21 @@
 
   function outboxCard(item, notes) {
     const can = served() && canAct() && SERVE.runs("approve-action");
-    const input = h("input", {class: "code", autocomplete: "off", spellcheck: "false", placeholder: t("desk.outbox.code"), "aria-label": t("board.serve.code")});
-    const working = () => ACTIONS.marked(desk.name, "approve", item.code);  // 1.9.x: a call on this card is on its way (the store's mark): a drawing made meanwhile shows it as working too
-    const ready_ = () => can && !working() && viewedCalls.has(item.code) && input.value.trim().length > 0;  // the window was opened and a code was typed (the one the agent gave, in the draft's name)
-    const yes = h("button", {type: "button", class: "act hot big", disabled: "disabled", title: t("desk.outbox.view_first")}, t("desk.outbox.approve"));
-    // Why Approve is grey is shown by motion, not words: View pulses until it was opened, then the code box until a code is typed (hand test: the tip alone was not seen).
     const gone = Boolean(item.moved_on);  // the agent ran other commands after this call: it does not wait for it, so nothing pulses and Approve keeps its look in every state and Dismiss is never the solid button (1.9.7, A2)
-    const opens = gone ? [] : (item.offers || []).map((offer) => {  // 1.7.38: one button for each connection of the line that the card may open for the task; it needs the same code as Approve
-      const tip = t(offer.scope === "items" ? "desk.outbox.open.tip.items" : "desk.outbox.open.tip.all", {name: offer.system, refs: (offer.refs || []).join(", ")});
-      const open = h("button", {type: "button", class: "act tk-open", "data-conn": offer.system, disabled: "disabled", title: tip}, t(offer.scope === "items" ? "desk.outbox.open.items" : "desk.outbox.open", {name: offer.system}));  // ado opens only the items the task is linked to: the button says so
-      open.dataset.tip = tip;
-      return open;
-    });
-    const scopeNote = item.git || item.term ? t("desk.git.once", {minutes: TELL_MINUTES}) : t("desk.outbox.same_as");
-    const arm = () => {
-      yes.disabled = !ready_();
-      yes.textContent = working() ? t("board.serve.working") : t("desk.outbox.approve");
-      yes.title = [ready_() || !can ? "" : viewedCalls.has(item.code) ? t("desk.outbox.type_code") : t("desk.outbox.view_first"), scopeNote].filter(Boolean).join("\n");  // 1.9.5 (U-h): "the approval is for this exact command only" is the hover of Approve, not a line beside the buttons
-      opens.forEach((open) => { open.disabled = !ready_(); open.title = ready_() || !can ? open.dataset.tip : yes.title; });
-      view.classList.toggle("pulse", can && !gone && !viewedCalls.has(item.code));
-      input.classList.toggle("pulse", can && !gone && viewedCalls.has(item.code) && !input.value.trim());
-    };
-    input.addEventListener("input", () => { input.classList.remove("wrong"); input.removeAttribute("aria-invalid"); arm(); });
-    const no = h("button", {type: "button", class: "act", disabled: can && !ACTIONS.marked(desk.name, "dismiss", item.code) ? null : "disabled", "aria-expanded": reasonRows.has(item.code) ? "true" : "false"}, t("desk.outbox.dismiss"));
-    const view = h("button", {type: "button", class: "act big tk-view"}, t("desk.outbox.view"));
-    const said = h("div", {class: "bad"}, !viewedCalls.has(item.code) && changedCalls.has(item.code) ? changedCalls.get(item.code) : null);
-    view.addEventListener("click", () => { callWindow(item, (code) => { input.value = code; enteredCodes.set(item.code, code); arm(); yes.focus(); }); arm(); });  // the code is not filled in by opening View: the person types it, or clicks it in View (1.7.29)
-    input.addEventListener("input", () => enteredCodes.set(item.code, input.value));
-    input.addEventListener("focus", arm);
-    const send = () => {
-      if (!ready_()) return;
-      yes.disabled = true; yes.textContent = t("board.serve.working");
-      said.replaceChildren();  // the reason of the call before is not the answer to this one
-      ACTIONS.call("/api/act", {action: "approve-action", task: desk.name, step: "act", code: input.value.trim(), seen: {code: item.code, files: viewedCalls.get(item.code) || {}}}, {act: "approve", key: item.code}).then((data) => { approvedCalls.set(String(item.code).toUpperCase(), {at: Date.now(), how: agentWord(data && data.result && data.result.agent), title: shortTitle(item), command: item.command}); landed([item.code]); SERVE.done(); }, (error) => { INTENT.collapse(card, desk.name, "approve", item.code); if (error.data && error.data.changed) { viewedCalls.delete(item.code); changedCalls.set(item.code, error.message); } said.replaceChildren(...SERVE.reasons(error.message)); input.classList.toggle("wrong", Boolean(error.data && error.data.wrong)); input.setAttribute("aria-invalid", error.data && error.data.wrong ? "true" : "false"); arm(); yes.textContent = t("desk.outbox.approve"); });  // 1.9.4 (D7): a wrong code marks the box; a file changed since View: View pulses again
-      INTENT.collapse(card, desk.name, "approve", item.code);  // the press is a decision on its way: the card shrinks to "Sent: Approve" at once; a refusal opens it again (above)
-    };
-    yes.addEventListener("click", send);
-    opens.forEach((open) => open.addEventListener("click", () => {
-      if (!ready_()) return;
-      opens.forEach((one) => { one.disabled = true; }); yes.disabled = true;
-      said.replaceChildren();
-      ACTIONS.call("/api/act", {action: "task allow", task: desk.name, step: "act", env: open.dataset.conn, runner: "on", code: input.value.trim()}, {act: "approve", key: item.code}).then((data) => {
+    let card = null;
+    // The row View, code, Approve, Do not approve is callview.js's (`goRow`): the Super view's card draws the same one.
+    const go = CALLVIEW.goRow({task: desk.name, item, can, minutes: TELL_MINUTES, card: () => card,
+      keep: {viewed: viewedCalls, typed: enteredCodes, changed: changedCalls, reasons: reasonRows, lines: reasonLines},
+      view: (row) => callWindow(item, row.fill),
+      approved: (data) => { approvedCalls.set(String(item.code).toUpperCase(), {at: Date.now(), how: agentWord(data && data.result && data.result.agent), title: shortTitle(item), command: item.command}); landed([item.code]); SERVE.done(); },
+      opened: (data, conn) => {
         const agent = (data && data.result && data.result.agent) || {};
-        if (agent[item.code]) { openedCalls.set(String(item.code).toUpperCase(), {at: Date.now(), how: agentWord(agent[item.code]), title: shortTitle(item), command: item.command, names: [open.dataset.conn]}); landed([item.code]); }  // 1.8.55: green where it was, as for Approve
+        if (agent[item.code]) { openedCalls.set(String(item.code).toUpperCase(), {at: Date.now(), how: agentWord(agent[item.code]), title: shortTitle(item), command: item.command, names: [conn]}); landed([item.code]); }  // 1.8.55: green where it was, as for Approve
         SERVE.done();
-      }, (error) => { said.replaceChildren(...SERVE.reasons(error.message)); arm(); });
-    }));
-    input.addEventListener("keydown", (event) => { if (isEnter(event) && !yes.disabled) send(); });
-    // Dismiss opens a row "Why not?" (1.7.38): one click on a reason dismisses the call with it; the two reasons that take a line open a box first. "No reason" dismisses with none. The agent is told the reason:
-    // at once by its wait, or woken with it; with none it stops that path and tells what was not done.
-    const reasonBox = h("div", {class: "tk-reasons", role: "group", "aria-label": t("desk.outbox.reason.title")});
-    const dismiss = (reason, note) => {
-      reasonBox.querySelectorAll("button").forEach((one) => { one.disabled = true; });
-      no.disabled = true;
-      ACTIONS.call("/api/act", {action: "dismiss action", task: desk.name, step: "act", code: item.code, reason, note: note || ""}, {act: "dismiss", key: item.code}).then(() => { reasonRows.delete(item.code); reasonLines.delete(item.code); SERVE.done(); }, (error) => { INTENT.collapse(card, desk.name, "dismiss", item.code); said.replaceChildren(...SERVE.reasons(error.message)); no.disabled = false; reasonBox.querySelectorAll("button").forEach((one) => { one.disabled = false; }); });
-      INTENT.collapse(card, desk.name, "dismiss", item.code);
-    };
-    const paintReasons = () => {
-      const open = reasonRows.get(item.code);
-      reasonBox.hidden = !open;
-      no.setAttribute("aria-expanded", open ? "true" : "false");
-      if (!open || reasonBox.firstChild) return;
-      const line = h("input", {class: "tk-reason-line", type: "text", maxlength: 500, autocomplete: "off", placeholder: t("desk.outbox.reason.line.ph"), "aria-label": t("desk.outbox.reason.line.ph"), "data-keep": "reason." + item.code});
-      line.value = reasonLines.get(item.code) || "";
-      line.addEventListener("input", () => reasonLines.set(item.code, line.value));
-      const go = h("button", {type: "button", class: "act hot", "data-act": "reason-go"}, t("desk.outbox.reason.go"));
-      const lineRow = h("span", {class: "tk-reason-line-row"}, line, go);
-      lineRow.hidden = !LINE_REASONS.includes(open.kind);
-      const chips = REASONS.map((kind) => {
-        const chip = h("button", {type: "button", class: "act tk-reason" + (open.kind === kind ? " on" : ""), "data-reason": kind}, t("desk.outbox.reason." + kind));
-        chip.addEventListener("click", () => {
-          if (!LINE_REASONS.includes(kind)) return dismiss(kind, "");
-          reasonRows.set(item.code, {kind});
-          chips.forEach((one) => one.classList.toggle("on", one === chip));
-          lineRow.hidden = false;
-          line.focus();
-        });
-        return chip;
-      });
-      const none = h("button", {type: "button", class: "act tk-reason", "data-reason": "none"}, t("desk.outbox.reason.none"));
-      none.addEventListener("click", () => dismiss("", ""));
-      const send = () => { const kind = (reasonRows.get(item.code) || {}).kind; if (LINE_REASONS.includes(kind)) dismiss(kind, line.value); };
-      go.addEventListener("click", send);
-      line.addEventListener("keydown", (event) => { if (isEnter(event)) send(); });
-      reasonBox.replaceChildren(h("span", {class: "sub", title: t("desk.outbox.reason.tip")}, t("desk.outbox.reason.title")), ...chips, none, lineRow);
-      if (ACTIONS.marked(desk.name, "dismiss", item.code)) reasonBox.querySelectorAll("button").forEach((one) => { one.disabled = true; });  // the call is on its way: drawn again meanwhile, the chips stay off
-    };
-    no.addEventListener("click", () => {
-      if (reasonRows.has(item.code)) reasonRows.delete(item.code); else reasonRows.set(item.code, {kind: ""});
-      reasonBox.replaceChildren();
-      paintReasons();
-    });
-    paintReasons();
-    input.value = enteredCodes.get(item.code) || "";  // the card was drawn again: what the person put in stays
-    arm();
-    const peek = item.command.length > 110 ? item.command.slice(0, 110) + "…" : item.command;
+      },
+      dismissed: () => SERVE.done()});
     const words = Boolean(item.say || item.body);  // the type says it in words: the card shows that and folds the command
-    const card = h("section", {class: "tk-need tk-call" + (gone ? " moved" : " strong"), "data-action": "approve-action", "data-code": item.code},
+    card = h("section", {class: "tk-need tk-call" + (gone ? " moved" : " strong"), "data-action": "approve-action", "data-code": item.code},
       h("div", {class: "tk-need-h"}, tipped(tag(t(gone ? "desk.outbox.moved" : item.git ? (item.git.push ? "desk.git.tag.push" : "desk.git.tag") : item.term ? "task.waiting.outbox.terminal" : "task.waiting.outbox"), gone ? "" : "hot"), gone ? t("desk.outbox.moved.note") : ""), h("span", {class: "sub", title: [item.draft ? t("desk.outbox.draft.tip", {file: item.draft}) : "", timeFull(item.created_at)].filter(Boolean).join("\n") || null}, t("desk.outbox.since", {at: timeWords(item.created_at)}))),  // the draft's file name is on hover, not on the card (1.7.26)
       sayLine(item),
       callFacts(item),
@@ -2048,11 +1966,11 @@
       gitBody(item),  // 1.9.4: a git change: why it waits, the commits a push sends
       manyWrites(item) ? null : bodyBlock(item),
       typeof STMTS !== "undefined" ? STMTS.block(item.stmts) : null,  // F3 AP: the statements of a call that carries many, each judged by its type's lists
-      item.git || item.term ? gitCommand(item) : words ? rawFold(item) : item.command.includes("\n") ? h("div", {class: "tk-cmd-peek multi"}, h("pre", {class: "tk-cmd-lines", tabindex: "0"}, item.command)) : h("div", {class: "tk-cmd-peek"}, h("code", null, peek)),  // 1.9.2 (F1b): a command of several lines is shown with its line breaks, scrolling, never cut: a line break is not a space in a shell, and what the person reads is what runs
+      item.git || item.term ? gitCommand(item) : words ? rawFold(item) : CALLVIEW.peek(item),  // 1.9.2 (F1b): a command of several lines is shown with its line breaks, scrolling, never cut: a line break is not a space in a shell, and what the person reads is what runs
       item.agent === "wait" || item.agent === "ended" ? h("p", {class: "sub tk-agent", "data-agent": item.agent}, t("desk.outbox.agent." + item.agent)) : null,  // 1.7.38: where the agent stands: it waits here, or it stopped on this call
       stuckNote(item),
       notes,
-      h("div", {class: "tk-need-go tk-call-go dz-slot"}, view, h("span", {class: "tk-code-in"}, h("span", {class: "sub"}, t("board.serve.code")), input, yes), ...opens, no, reasonBox, said));  // View first in the row: the eye goes View, code, Approve
+      go);  // View first in the row: the eye goes View, code, Approve
     if (can) {  // a saved copy has no store and no intent.js
       INTENT.collapse(card, desk.name, "approve", item.code);  // a decision on its way (this page's press, or a drawing made meanwhile): the card is one line, "Sent: Approve" (intent.js)
       INTENT.collapse(card, desk.name, "dismiss", item.code);

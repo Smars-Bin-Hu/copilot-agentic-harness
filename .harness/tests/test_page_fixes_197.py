@@ -21,11 +21,11 @@ def source(name: str) -> str:
 
 class PageFixes197(unittest.TestCase):
     def test_a2_do_not_approve_is_never_the_solid_button(self) -> None:
-        desk = source("desk.js")
+        desk = source("callview.js")  # the row of a held call, shared by the task page and the Super view
         line = [row for row in desk.splitlines() if 'const no = h("button"' in row and "desk.outbox.dismiss" in row][0]
         self.assertIn('class: "act"', line)
         self.assertNotIn("hot big", line)
-        self.assertIn('class: "act hot big", disabled: "disabled", title: t("desk.outbox.view_first")', desk)  # Approve keeps its look in every state
+        self.assertIn('class: "act hot big", disabled: "disabled", "data-act": "approve-action", title: t("desk.outbox.view_first")', desk)  # Approve keeps its look in every state
 
     def test_a4_the_board_subtitle_does_not_say_the_page_loads_again(self) -> None:
         for language in ("en", "zh"):

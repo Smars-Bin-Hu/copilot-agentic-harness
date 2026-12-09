@@ -167,13 +167,6 @@ ol.timeline.trace li.tr-in .what{padding-left:16px}
 .rv-pop .open-grp{margin:6px 0 0;font-size:11.5px;color:var(--soft);overflow-wrap:anywhere}.rv-pop .open-grp:first-child{margin-top:0}
 .rv-pop .open-envs{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:0 0 4px}
 .rv-pop .open-foot{display:flex;align-items:center;gap:8px;margin-top:8px}.rv-pop .open-foot .open-count{flex:1 1 auto;min-width:0}
-.tk-call-go .tk-open{max-width:100%;overflow-wrap:anywhere;white-space:normal;text-align:left}
-/* a call held in the outbox (1.7.7): the facts in one line, the command's first words, the code on the card; the window lays the command out and scrolls both ways */
-.tk-cmd-peek{display:flex;align-items:center;gap:8px;min-width:0;margin:0 0 8px}.tk-cmd-peek code{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--soft)}
-.tk-call-go{flex-wrap:wrap;gap:8px}.tk-code-in{display:inline-flex;align-items:center;gap:8px}.tk-code-in input.code{width:11ch;font-family:ui-monospace,Menlo,monospace;letter-spacing:2px;text-transform:uppercase}.tk-code-in input.code::placeholder{text-transform:none;letter-spacing:0;font-family:inherit}
-/* Dismiss with a reason (1.7.38): a row of reasons under the buttons; the two that take a line show a box */
-.tk-reasons{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;flex:1 1 100%;padding-top:6px;border-top:1px dashed var(--line)}.tk-reasons[hidden]{display:none}
-.tk-reasons .tk-reason.on{background:var(--track);border-color:var(--line2);font-weight:600}.tk-reason-line-row{display:flex;flex-wrap:wrap;flex:1 1 100%;min-width:0;gap:8px;align-items:center}.tk-reason-line-row[hidden]{display:none}.tk-reason-line{flex:1 1 10em;min-width:0;max-width:100%}.tk-reasons{min-width:0;max-width:100%}
 .tk-agent{margin:0 0 6px}
 /* the work delivered, to accept (1.7.38): the agent's summary as it wrote it, then the two answers */
 .tk-accept-sum{margin:6px 0 10px}.tk-accept-text{white-space:pre-wrap;overflow-wrap:anywhere;max-height:min(40vh,320px);overflow:auto;margin-top:4px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--track);font-size:13.5px;line-height:1.5}
@@ -182,7 +175,6 @@ ol.timeline.trace li.tr-in .what{padding-left:16px}
 .ev-step{border-top:1px solid var(--line);padding-top:10px;margin-top:12px}.ev-step:first-child{border-top:0;margin-top:0;padding-top:0}.ev-step h3{font-size:14px;margin:0 0 4px;display:flex;align-items:center;gap:8px}.ev-step-n{display:inline-flex;width:20px;height:20px;border-radius:50%;align-items:center;justify-content:center;background:var(--track);font-size:11px;color:var(--soft)}
 .step-cmd{margin:6px 0 8px}.step-cmd .code-bar{display:flex;justify-content:space-between;align-items:center}.step-cmd .cmd-scroll{margin:4px 0 0}.step-out{margin:0 0 14px}.step-out>p:first-child{margin:4px 0}
 .reach-dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:1px;background:var(--line2)}.reach-dot.ok{background:var(--good-dot)}.reach-dot.bad{background:var(--hot-dot)}.reach-dot.pill{margin:0 0 0 2px;vertical-align:0}
-.tk-call .bad{color:var(--bad);font-size:12.5px;flex:1 1 100%}
 .act.big{font-size:13px;padding:5px 14px}
 /* an evidence citation (1.7.8): a chip in the text, the window on a click; the table's row tools */
 .ico{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--soft);font:inherit;font-size:12px;cursor:pointer;vertical-align:middle}.ico:hover{color:var(--ink);border-color:var(--line2)}
@@ -194,13 +186,6 @@ ol.timeline.trace li.tr-in .what{padding-left:16px}
 .out-notes{border:1px solid var(--line);border-radius:8px;padding:6px 12px;font-size:13px;max-height:min(50vh,520px);overflow:auto}.out-note{padding:4px 0}.out-note .pre{white-space:pre-wrap;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}.out-note.bad{color:var(--bad)}
 .subtab.bad{color:var(--bad)}
 .evidence{display:block;min-width:0;max-width:100%;overflow:hidden}.evidence>.scroll{display:block;min-width:0;max-width:100%;overflow-x:auto;overscroll-behavior-x:contain}.evidence table{width:max-content;min-width:100%}
-/* the next thing to press on a held-call card pulses: View until it was opened, the code box until a code is typed; still under Lite and reduced motion */
-.tk-call .tk-view.pulse{background:var(--hot-dot);color:#fff;border-color:var(--hot-dot);font-weight:600;animation:callbeat 1.6s ease-in-out infinite}
-@keyframes callbeat{0%,100%{transform:scale(1);box-shadow:0 0 0 0 rgba(224,138,0,.55)}50%{transform:scale(1.07);box-shadow:0 0 0 10px rgba(224,138,0,0)}}
-.tk-call input.wrong,.tk-batch input.wrong{border-color:var(--bad,#c0392b);outline:1px solid var(--bad,#c0392b)}
-.tk-call input.pulse{animation:callpulse 1.8s ease-in-out infinite;border-color:var(--hot-dot)}
-@keyframes callpulse{0%,100%{box-shadow:0 0 0 0 var(--hot-line)}50%{box-shadow:0 0 0 6px transparent}}
-html.lite .tk-call .pulse{animation:none}@media (prefers-reduced-motion:reduce){.tk-call .pulse{animation:none}}
 
 .tk-link-a{color:inherit;text-decoration:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}a.tk-link-a{cursor:pointer}
 .tk-link-x{border:0;background:none;color:inherit;font:inherit;line-height:1;padding:0 2px;opacity:.6;cursor:pointer}.tk-link-x:hover,.tk-link-x:focus-visible{opacity:1}
@@ -279,6 +264,9 @@ li .tr-call>summary:hover .tr-cmdline{color:var(--ink)}li .tr-call[open] .tr-cmd
 /* Embed mode (`?embed=1`, class `embed` on <html> from theme.js): the task page inside the board's workbench frame. The frame has its own tabs with the name; the fixed buttons and the banner are the board's, not the frame's. */
 html.embed .sh-pill,html.embed .hd-menu,html.embed .setp,html.embed .dock-btn,html.embed .term-toggle,html.embed .hd-acct,html.embed #sp,html.embed .vs-banner,html.embed .tk-back,html.embed .tk-tools .vs-pill{display:none!important}  /* 1.9.8: the context ring (.tk-ctx) shows in the frame too: since 1.9.2 it lives in the head and the frame has none of its own; .tk-stage and .tk-checks are gone from the page */
 html.embed body{background:var(--bg)}
+/* the last round only (theme.js `embed-round`): the frame a Super card opens with Expand. Only what the agent did and wrote in its last turn and the round's numbers; the card around it has the name, the wait and the buttons */
+html.embed-round .tk-hdr,html.embed-round .tk-forks,html.embed-round .vs-banner,html.embed-round .tk-wait,html.embed-round .ar-card,html.embed-round .tk-foot,html.embed-round .lv-h,html.embed-round .rd,html.embed-round .lv-rbwrap,html.embed-round .lv-toolswrap,html.embed-round .lv-wbwrap,html.embed-round .lv-life,html.embed-round .lv-feed > .fi-need,html.embed-round .lv-feed > .fi-me,html.embed-round .lv-since,html.embed-round .rp-bar,html.embed-round .rp,html.embed-round .term{display:none!important}
+html.embed.embed-round main{padding:8px 8px 4px}html.embed-round .tk,html.embed-round .lv{padding-bottom:0!important}html.embed-round body{background:transparent}
 html.embed main{max-width:none;padding:0 12px 28px}
 html.embed .tk-head{min-height:34px;margin:0 -12px;padding:4px 12px;gap:8px}
 html.embed .tk-name{font-size:14px;max-width:none;flex:0 1 auto}

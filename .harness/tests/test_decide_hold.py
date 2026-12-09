@@ -306,7 +306,7 @@ class HeldDecisionSourceTests(unittest.TestCase):
     def test_do_all_dismisses_with_no_reason_like_the_cards_no_reason_choice_and_stop_is_the_same_call_everywhere(self) -> None:
         sup, desk = source("super.js"), source("desk.js")
         self.assertIn('action: "dismiss action", task, step: "act", code, reason: "", note: ""', sup)
-        self.assertIn('dismiss("", "")', desk)                         # the task page's "No reason" is the same body
+        self.assertIn('dismiss("", "")', source("callview.js"))        # the card's "No reason" (the task page's and the Super view's) is the same body
         for name in ("super.js", "chat.js"):
             self.assertIn('"/api/stop"', source(name))
         self.assertNotIn('"/api/stop"', source("serve.js"))            # one call: CHAT.stop for the board, `mateStop` for Super: both ACTIONS with the same mark, both held

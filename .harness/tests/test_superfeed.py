@@ -229,11 +229,15 @@ const message = {id: "t1:agent", role: "agent", text: "ok", layer: "super", cred
 ]};
 const node = SF.under(message);
 const text = node.textContent;
-for (const part of ["✓", "✗", "–", "?", "Failed: one held call waits for you", "report-2026-11-29.html", "Not pressed: an earlier step of this task did not end done", "12 more tasks were not in this report", "Not done: it would start a new chat.", "The full text that was sent"]) assert.ok(text.includes(part), part + " in " + text);
+for (const part of ["✓", "✗", "–", "?", "Failed: one held call waits for you", "report-2026-11-29.html", "Not pressed: an earlier step of this task did not end done", "12 more tasks were not in this report", "The full text that was sent"]) assert.ok(text.includes(part), part + " in " + text);
 assert.strictEqual(node.byClass("sf-full").length, 1);
 assert.ok(node.byClass("sf-full")[0].textContent.includes("Goal: fix the column names."));
 assert.ok(node.byClass("sf-out").some((n) => n.title.endsWith("report-2026-11-29.html")));  // the full path on hover
-assert.ok(node.byClass("sf-chip")[0].title.includes("Starting a new one"));
+assert.strictEqual(node.byClass("sf-chip").length, 0);  // why the board did not press a card is the hover of the card's button, not a line under the answer
+assert.ok(!text.includes("Not done:"));
+assert.ok(SF.cardTip(message.proposals[5]).startsWith("Not done: it would start a new chat.") && SF.cardTip(message.proposals[5]).includes("Starting a new one"));
+assert.strictEqual(SF.cardTip(message.proposals[0]), "");
+assert.strictEqual(SF.cardTip({kind: "action", action: "close", ok: true, task: "x", auto: "card", why: "not-pressable"}), "");
 // 1.9.2 (N4): the line with what the answer cost is under the bubble, not in it: the judgment mark and the Credits (an icon and the number); the hover adds what the host said of the turn
 assert.strictEqual(node.byClass("sf-mark").length, 0);
 const mark = SF.markOf(message);

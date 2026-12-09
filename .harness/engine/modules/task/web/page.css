@@ -362,7 +362,7 @@ html[data-theme="dark"],:where(.wb-root){--dz-yes:#3ecf8e;--dz-yes-ink:#06210f;-
 .dz-edge i{display:block;height:100%;background:var(--dz-yes);transform-origin:left center;transition:transform .25s linear}  /* the look of desk.css's former `.tk-count` bar (3 px, the good track, a fill that shrinks), now on every card */
 .dz-no>.dz-edge i{background:var(--dz-no)}
 .dz-box.is-paused>.dz-edge i{opacity:.45}
-.is-held .tk-call-go,.is-held .sa-callgo{align-items:center}
+.is-held .tk-call-go{align-items:center}
 .dec-tray{position:fixed;left:12px;bottom:12px;z-index:60;display:flex;align-items:center;gap:8px;max-width:calc(100vw - 24px);pointer-events:none}
 .dec-tray>*{pointer-events:auto}
 .dec-today{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);border-radius:999px;padding:3px 10px;background:var(--card);color:var(--soft);font-size:12.5px;cursor:default}

@@ -35,3 +35,20 @@
 .tk-git-note{margin:0 0 8px}
 .tk-git-cmd .tk-body-text{max-height:6em;white-space:pre-wrap}
 @media (max-width:560px){.tk-commits li{flex-wrap:wrap}.tk-commits .subject{white-space:normal;overflow-wrap:anywhere}}
+/* the card of a held call (the task page's card and the Super view's card draw the same row, callview.js `goRow`): the facts in one line, the command's first words, then View, the code, Approve, Do not approve */
+.tk-call-go{display:flex;align-items:center}.tk-call-go .act{margin:0}
+.tk-call-go .tk-open{max-width:100%;overflow-wrap:anywhere;white-space:normal;text-align:left}
+/* a call held in the outbox (1.7.7): the facts in one line, the command's first words, the code on the card; the window lays the command out and scrolls both ways */
+.tk-cmd-peek{display:flex;align-items:center;gap:8px;min-width:0;margin:0 0 8px}.tk-cmd-peek code{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--soft)}
+.tk-call-go{flex-wrap:wrap;gap:8px}.tk-code-in{display:inline-flex;align-items:center;gap:8px}.tk-code-in input.code{width:11ch;font-family:ui-monospace,Menlo,monospace;letter-spacing:2px;text-transform:uppercase}.tk-code-in input.code::placeholder{text-transform:none;letter-spacing:0;font-family:inherit}
+/* Dismiss with a reason (1.7.38): a row of reasons under the buttons; the two that take a line show a box */
+.tk-reasons{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;flex:1 1 100%;padding-top:6px;border-top:1px dashed var(--line)}.tk-reasons[hidden]{display:none}
+.tk-reasons .tk-reason.on{background:var(--track);border-color:var(--line2);font-weight:600}.tk-reason-line-row{display:flex;flex-wrap:wrap;flex:1 1 100%;min-width:0;gap:8px;align-items:center}.tk-reason-line-row[hidden]{display:none}.tk-reason-line{flex:1 1 10em;min-width:0;max-width:100%}.tk-reasons{min-width:0;max-width:100%}
+.tk-call .bad{color:var(--bad);font-size:12.5px;flex:1 1 100%}
+/* the next thing to press on a held-call card pulses: View until it was opened, the code box until a code is typed; still under Lite and reduced motion */
+.tk-call .tk-view.pulse{background:var(--hot-dot);color:#fff;border-color:var(--hot-dot);font-weight:600;animation:callbeat 1.6s ease-in-out infinite}
+@keyframes callbeat{0%,100%{transform:scale(1);box-shadow:0 0 0 0 rgba(224,138,0,.55)}50%{transform:scale(1.07);box-shadow:0 0 0 10px rgba(224,138,0,0)}}
+.tk-call input.wrong,.tk-batch input.wrong{border-color:var(--bad,#c0392b);outline:1px solid var(--bad,#c0392b)}
+.tk-call input.pulse{animation:callpulse 1.8s ease-in-out infinite;border-color:var(--hot-dot)}
+@keyframes callpulse{0%,100%{box-shadow:0 0 0 0 var(--hot-line)}50%{box-shadow:0 0 0 6px transparent}}
+html.lite .tk-call .pulse{animation:none}@media (prefers-reduced-motion:reduce){.tk-call .pulse{animation:none}}

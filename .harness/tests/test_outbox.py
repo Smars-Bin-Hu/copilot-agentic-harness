@@ -600,10 +600,13 @@ class OutboxOnThePageTests(OutboxCase):
         from modules.task import taskhtml
 
         desk = (taskhtml.WEB / "desk.js").read_text(encoding="utf-8")
-        self.assertIn('ACTIONS.call("/api/act", {action: "approve-action", task: desk.name, step: "act", code: input.value.trim(), seen: {code: item.code, files: viewedCalls.get(item.code) || {}}}, {act: "approve", key: item.code})', desk)  # the code must be typed (hand test B90-b: an empty box approved)
-        self.assertIn('const ready_ = () => can && !working() && viewedCalls.has(item.code) && input.value.trim().length > 0;', desk)
-        self.assertNotIn("placeholder: item.code", desk)  # the box does not show the code
-        self.assertIn('ACTIONS.call("/api/act", {action: "dismiss action", task: desk.name, step: "act", code: item.code, reason, note: note || ""}, {act: "dismiss", key: item.code})', desk)  # 1.7.38: with the reason the person chose
+        row = (taskhtml.WEB / "callview.js").read_text(encoding="utf-8")  # the row of the card (View, code, Approve, Do not approve) is callview.js's `goRow`, shared with the Super view
+        self.assertIn("CALLVIEW.goRow({task: desk.name, item, can,", desk)
+        self.assertIn('ACTIONS.call("/api/act", {action: "approve-action", task, step: "act", code: input.value.trim(), seen: {code, files: keep.viewed.get(code) || {}}}, {act: "approve", key: code})', row)  # the code must be typed (hand test B90-b: an empty box approved)
+        self.assertIn('const ready = () => can && !working() && keep.viewed.has(code) && input.value.trim().length > 0;', row)
+        self.assertNotIn("placeholder: item.code", row)
+        self.assertNotIn("placeholder: code", row)  # the box does not show the code
+        self.assertIn('ACTIONS.call("/api/act", {action: "dismiss action", task, step: "act", code, reason, note: note || ""}, {act: "dismiss", key: code})', row)  # 1.7.38: with the reason the person chose
         self.assertIn("shade.addEventListener(\"click\"", (taskhtml.WEB / "serve.js").read_text(encoding="utf-8"))  # a click beside the window closes it
         self.assertIn('view.box.classList.add("wide")', desk)
         self.assertIn(".cmd-scroll{max-height:min(50vh,520px);overflow:auto", (taskhtml.WEB / "callview.css").read_text(encoding="utf-8"))  # the window scrolls both ways

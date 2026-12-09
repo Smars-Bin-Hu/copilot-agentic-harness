@@ -113,7 +113,7 @@ class SuperEmptyAnswerTests(unittest.TestCase):
 
     def test_an_answer_with_no_text_says_why_in_words(self) -> None:
         source = (WEB / "super.js").read_text(encoding="utf-8")
-        self.assertIn('answerText(message), actCard(message)', source)
+        self.assertIn('const text = answerText(message);\n      const bub = h("div", {class: "sa-bub agent"}, text, actCard(message), under);', source)
         for key in ("super.answer.stopped", "super.answer.error", "super.hist.noanswer"):
             self.assertIn(f'"{key}"', source)
             for language in ("en", "zh"):

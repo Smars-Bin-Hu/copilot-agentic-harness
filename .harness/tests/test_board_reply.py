@@ -831,8 +831,8 @@ class PageTests(unittest.TestCase):
     def test_a_new_call_clears_the_reason_of_the_one_before(self) -> None:
         """Item 7: Approve (the card's, the connection buttons', the batch box's) wipes the old red reason when the new call starts."""
         desk, batch = source("desk.js"), source("batch.js")
-        self.assertIn('yes.disabled = true; yes.textContent = t("board.serve.working");\n      said.replaceChildren();', desk)
-        self.assertIn('opens.forEach((one) => { one.disabled = true; }); yes.disabled = true;\n      said.replaceChildren();', desk)
+        self.assertIn('yes.disabled = true; yes.textContent = t("board.serve.working");\n      said.replaceChildren();', source("callview.js"))  # the card's row is callview.js's (the task page and the Super view)
+        self.assertIn('opens.forEach((one) => { one.disabled = true; }); yes.disabled = true;\n      said.replaceChildren();', source("callview.js"))
         self.assertIn('st.said = ""; said.replaceChildren();  // the reason of the call before', batch)
 
     def test_not_yet_is_off_while_accept_runs_and_on_again_when_it_ends(self) -> None:

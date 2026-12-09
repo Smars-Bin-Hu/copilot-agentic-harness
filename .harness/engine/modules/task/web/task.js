@@ -96,7 +96,7 @@
     return h("span", {class: "rp-spark" + (values.length > 60 ? " many" : ""), role: "img", "aria-label": tip ? tip.split("\n")[0] : null, ...tp(tip)},
       values.map((value, index) => h("i", {class: flags && flags[index] ? "on" : null, style: "height:" + (missing(value) ? 6 : Math.max(6, Math.round(value / top * 100))) + "%"})));
   }
-  const figure = (value, small, cls, tip) => h("span", {class: "n" + (cls ? " " + cls : ""), ...tp(tip)}, h("b", null, value), small ? h("small", null, small) : null);
+  const figure = (value, small, cls, tip) => h("span", {class: "n" + (cls ? " " + cls : ""), ...tp(typeof value === "string" && value.length > 24 ? lines(tip, value) : tip)}, h("b", {class: typeof value === "string" && value.length > 24 ? "nm" : null}, value), small ? h("small", null, small) : null);  // a long name is cut (the whole of it is on hover) and the number beside it stays whole
   const tag = (icon, text, cls, tip) => h("span", {class: "rp-tag" + (cls ? " " + cls : ""), ...tp(tip)}, icon ? ic(icon, 11) : null, text);
 
   // A card: closed, with its title, a small picture and one or two numbers; the body is what opening it shows.
@@ -209,18 +209,18 @@
     return h("div", {class: "rp-kpi", ...tp(tip)}, h("span", {class: "l"}, ic(icon, 14), label), h("b", null, value, small ? [" ", h("small", null, small)] : null));
   }
   function kpis() {
-    const empty = !info.prompts.length;
+    const empty = !info.prompts.length, noRecord = info.source === "none";  // no session record: the work time was not measured (a dash, not 0 s)
     const whole_s = (active || 0) + (waiting || 0);
     const cells = [
-      kpi("clock", t("report.kpi.active"), clockD(active), t("report.kpi.active.tip")),
+      noRecord ? kpi("clock", t("report.kpi.active"), DASH, t("report.nodata.tip")) : kpi("clock", t("report.kpi.active"), clockD(active), t("report.kpi.active.tip")),
       kpi("hourglass", t("report.kpi.waiting"), clockD(waiting), t("report.kpi.waiting.tip", {share: whole_s ? pc(waiting / whole_s) : DASH})),
       kpi("list", t("report.kpi.prompts"), n0(totals.prompts), t("report.kpi.prompts.tip"), totals.compacts ? t("report.kpi.compacts", {n: totals.compacts}) : null),
     ];
     {  // all six cells also with no prompt: a number the record does not give is a dash
-      cells.push(empty ? kpi("credits", "Credits", DASH, t("report.kpi.credits.tip")) : priced ? kpi("credits", "Credits", cr(credits.total), lines(t("report.kpi.credits.tip"), missing(totals.premium_requests) ? "" : t("report.kpi.premium") + ": " + n0(totals.premium_requests)))
+      cells.push(empty ? kpi("credits", "Credits", DASH, t("report.nodata.tip")) : priced ? kpi("credits", "Credits", cr(credits.total), lines(t("report.kpi.credits.tip"), missing(totals.premium_requests) ? "" : t("report.kpi.premium") + ": " + n0(totals.premium_requests)))
         : hasTotal ? kpi("credits", "Credits", cr(totals.aiu), lines(t("report.kpi.credits.tip"), t("report.nosplit.tip"))) : kpi("credits", "Credits", t("report.noprice"), t("report.noprice.tip")));
       cells.push(priced ? kpi("history", t("report.kpi.reread"), cr(credits.reread.total), lines(t("report.kpi.reread.tip"), t("report.cause.read") + ": " + cr(credits.reread.read), t("report.cause.expired") + ": " + cr(credits.reread.expired),
-        t("report.cause.warm") + ": " + cr(credits.reread.warm), t("report.kpi.reread.subs")), pc(credits.reread.share)) : kpi("history", t("report.kpi.reread"), DASH, t(empty ? "report.kpi.reread.tip" : "report.kpi.reread.none")));
+        t("report.cause.warm") + ": " + cr(credits.reread.warm), t("report.kpi.reread.subs")), pc(credits.reread.share)) : kpi("history", t("report.kpi.reread"), DASH, t(empty ? "report.nodata.tip" : "report.kpi.reread.none")));
       const part = (icon, value, cls) => h("span", {class: value ? cls : null}, ic(icon, 13), n0(value));
       cells.push(h("div", {class: "rp-kpi", ...tp(t("report.kpi.problems.tip"))}, h("span", {class: "l"}, ic("warn", 14), t("report.kpi.problems")),
         h("div", {class: "tri"}, part("x", totals.failed_tool_calls, "bad"), part("ban", totals.denied, "hot"), part("pause", totals.held, "hot"))));
@@ -331,7 +331,7 @@
     const wait = (info.waits || []).find((item) => item.after_prompt === entry.n);
     if (entry.waited_after_s && entry.waited_after_s >= 60) body.push(h("div", {class: "l"}, h("span", null, ic("hourglass", 12), " " + t(wait && wait.open ? "report.gap.open" : "report.gap", {time: clock(entry.waited_after_s), reason: t("insight.wait." + (wait ? wait.reason : "reply"))}))));
     return h("details", {class: "rp-prow"}, h("summary", null, h("span", {class: "pn"}, "#" + entry.n), h("span", {class: "num soft", ...hv(t("report.col.at") + ": " + full(entry.at))}, timeWords(entry.at).replace(/^.* /, "")),
-      h("span", {class: "pg"}, tags), h("span", {class: "ptook num soft"}, clockD(entry.active_s)), priced ? h("span", {class: "num"}, h("b", null, cr(entry.aiu))) : h("span", {class: "soft"}, DASH),
+      h("span", {class: "pg"}, tags), h("span", {class: "ptook num soft"}, clockD(entry.active_s)), priced && !missing(entry.aiu) ? h("span", {class: "num"}, h("b", null, cr(entry.aiu))) : h("span", {class: "soft", ...hv(t(priced ? "report.dash.tip" : "report.noprice.tip"))}, DASH),
       h("span", {class: "pb"}, timeBar, creditBar), h("span", {class: "pt ell", ...hv(text ? t("report.prompt.text") + ": " + text : "")}, text)), h("div", {class: "pbody"}, body));
   }
 
@@ -363,10 +363,11 @@
     const key = priced ? "aiu" : "active_s";
     const totalTime = sum(stages, "active_s") || 1;
     const aiuFit = priced ? fit(stages.map((stage) => stage.aiu || 0), credits.total, Math.pow(10, -digitsOf(credits.total))) : null;
-    const rows = stages.map((stage, index) => h("div", {class: "rp-r2"},
+    const rows = stages.map((stage, index) => h("div", {class: "rp-r2 st"},
       h("span", {class: "ell"}, h("b", null, stage.label), h("span", {class: "soft"}, " · " + t("report.stage.prompts", {n: stage.prompts}))),
       h("span", {class: "v num", ...tp(lines(stage.label + ": " + clock(stage.active_s) + " · " + pc(stage.share_time), !missing(stage.model_s) ? t("report.col.thinking") + ": " + clock(stage.model_s) : ""))}, clockD(stage.active_s)),
-      h("span", {class: "v num"}, priced ? cr(aiuFit[index], digitsOf(credits.total)) : DASH), h("span", {class: "bar1"}, h("i", {style: `width:${((stage.active_s || 0) / totalTime * 100).toFixed(1)}%`})),
+      h("span", {class: "v num", ...(priced ? {} : tp(t("report.noprice.tip")))}, priced ? cr(aiuFit[index], digitsOf(credits.total)) : DASH),
+      h("span", {class: "v num p", ...tp(priced ? t("report.stage.share.tip", {stage: stage.label}) : t("report.noprice.tip"))}, priced ? pc(portion(stage.aiu, credits.total)) : DASH), h("span", {class: "bar1"}, h("i", {style: `width:${((stage.active_s || 0) / totalTime * 100).toFixed(1)}%`})),
       h("span", {class: "rp-note full"}, h("span", {...tp(t("report.stage.calls"))}, ic("run", 12), stage.tool_calls),
         stage.failed_tool_calls ? tag("x", stage.failed_tool_calls, "bad", t("report.tip.failed")) : null, stage.denied ? tag("ban", stage.denied, "hot", t("report.tip.refused")) : null, stage.held ? tag("pause", stage.held, "hot", t("report.tip.held")) : null,
         h("span", {...tp(t("report.stage.subagents"))}, ic("columns", 12), stage.subagents + (stage.subagents ? " · " + clock(stage.subagent_s) : "")),
@@ -387,8 +388,8 @@
     const gray = (index) => `hsl(0 0% ${20 + (index * 9) % 60}%)`;
     const rowOf = (entry, index, light) => h("div", {class: "rp-r2"}, h("span", {class: "ell", ...(light ? {} : tp(lines(entry.agent + ": " + t("report.sub.from", {n: entry.prompt, time: timeWords(entry.at)}), t("report.sub.model", {model: entry.model}),
       t("report.sub.run", {time: clockD(entry.seconds), tokens: n0(entry.tokens), calls: n0(entry.tool_calls)}), priced && entry.model_calls ? t("report.sub.reread", {calls: entry.model_calls, aiu: cr(entry.reread), cold: cr((entry.cause ? entry.cause.expired + entry.cause.warm : 0))}) : "")))},
-      h("b", null, "#" + entry.n), " " + entry.agent, h("span", {class: "soft"}, " · " + t("report.sub.prompt", {n: entry.prompt})), " ", marks(entry)), h("span", {class: "v num"}, clockD(entry.seconds)),
-      h("span", {class: "v num"}, priced && !missing(entry.aiu) ? cr(fitted[index], digits) : DASH));
+      h("b", null, "#" + entry.n), " " + entry.agent, h("span", {class: "soft"}, " · " + t("report.sub.prompt", {n: entry.prompt})), " ", marks(entry)), h("span", {class: "v num", ...(missing(entry.seconds) ? tp(t("report.dash.tip")) : {})}, clockD(entry.seconds)),
+      h("span", {class: "v num", ...(priced && !missing(entry.aiu) ? {} : tp(t(priced ? "report.dash.tip" : "report.noprice.tip")))}, priced && !missing(entry.aiu) ? cr(fitted[index], digits) : DASH));
     const summary = [priced ? sbar(subs.map((entry, index) => [entry.agent, entry.aiu || 0, gray(index)]), t("report.subs.bar")) : null, figure(subs.length, t("report.subs.n")),
       priced ? figure(cr(total), "Credits · " + pc(portion(total, credits.total)), "", t("report.subs.sum.tip")) : null];
     const LIMIT = limitOf(subs.length, 25);
@@ -466,13 +467,14 @@
     const top = tools.slice().sort((a, b) => b.total_s - a.total_s)[0];
     const summary = [figure(n0(calls), t("report.tools.calls"), "", t("report.tools.calls.tip")), figure(top.name, clock(top.total_s), "", t("report.tools.time.tip"))];
     const L = {calls: t("report.col.calls"), time: t("report.col.total"), longest: t("report.col.longest"), outcome: t("report.tools.outcome"), tokens: t("report.col.result_tokens")};  // at a narrow width a row is stacked and each number carries its label (data-l)
+    const dashCell = () => h("td", {class: "num", ...tp(t("report.dash.tip"))}, DASH);
     const lab = (node, label) => { node.setAttribute("data-l", label); return node; };
     const head = h("tr", null, h("th", null, t("report.col.tool")), th(t("report.col.calls"), true), h("th", {class: "num", ...tp(t("report.tools.time.tip"))}, t("report.col.total"), " ", ic("info", 11)), th(t("report.col.longest"), true),
       h("th", {class: "num", ...tp(t("report.tools.outcome.tip"))}, t("report.tools.outcome")), th(t("report.col.result_tokens"), true));
     const second = (tool) => lab(h("td", {class: "num"}, h("span", {class: tool.failed ? "bad" : null, ...tp(t("report.tip.failed"))}, tool.failed), " / ", h("span", {class: tool.denied ? "hot" : null, ...tp(t("report.tip.refused"))}, tool.denied), " / ", h("span", {class: tool.held ? "hot" : null, ...tp(t("report.tip.held"))}, tool.held)), L.outcome);
     const seconds = fit(tools.map((tool) => tool.total_s || 0), sum(tools, "total_s"), 1);  // the rows shown add up to the total shown
     const rowOf = (tool, hidden, index) => h("tr", {hidden: hidden ? "" : null, class: hidden ? "extra" : null}, h("td", {class: "ell", ...tp(tool.name + (tool.subagent ? "\n" + t("report.tools.subagent") : ""))}, h("b", null, tool.name), h("span", {class: "bar1"}, h("i", {style: `width:${((tool.total_s || 0) / slowest * 100).toFixed(1)}%`}))),
-      lab(num(n0(tool.calls)), L.calls), lab(num(clock(seconds[index])), L.time), lab(num(clock(tool.max_s)), L.longest), second(tool), lab(num(n0(tool.result_tokens)), L.tokens));
+      lab(num(n0(tool.calls)), L.calls), lab(num(clock(seconds[index])), L.time), lab(num(clock(tool.max_s)), L.longest), second(tool), lab(missing(tool.result_tokens) ? dashCell() : num(n0(tool.result_tokens)), L.tokens));
     const rows = tools.map((tool, index) => rowOf(tool, index >= LIMIT, index));
     const total = h("tr", {class: "tot"}, h("td", null, h("b", null, t("report.tools.total"))), lab(num(n0(calls)), L.calls), lab(num(clock(Math.round(sum(tools, "total_s")))), L.time), lab(num(clock(Math.max(...tools.map((tool) => tool.max_s || 0)))), L.longest),
       lab(h("td", {class: "num"}, sum(tools, "failed"), " / ", sum(tools, "denied"), " / ", sum(tools, "held")), L.outcome), lab(num(n0(sum(tools, "result_tokens"))), L.tokens));
@@ -605,7 +607,7 @@
 
   function footer(withNote) {
     const source = t("report.source." + info.source.replace("-", "_"));
-    return h("div", {class: "rp-foot"}, h("span", {...tp(lines(t("report.footer", {source}), withNote ? t("report.footer.note") : ""))}, ic("info", 14)), h("span", {class: "ell"}, source));
+    return h("footer", {class: "rp-foot"}, h("span", {...tp(lines(t("report.footer", {source}), withNote ? t("report.footer.note") : ""))}, ic("info", 14)), h("span", {class: "ell"}, source), copyright());  // the line sits inside the footer, as on the other pages: the shared rule `footer:has(>.copyright)` makes room for it
   }
 
   function draw() {
@@ -613,7 +615,7 @@
     const nodes = [header(), kpis(), keyPoints()];
     if (info.prompts.length) nodes.push(creditsCard(), timeCard(), promptsCard(), stagesCard(), subagentsCard(), contextCard(), cacheCard(), toolsCard(), routingCard(), gateCard(), reviewsCard());
     else nodes.push(gateCard());
-    nodes.push(footer(Boolean(info.prompts.length)), copyright());
+    nodes.push(footer(Boolean(info.prompts.length)));
     app.replaceChildren(...nodes.filter(Boolean));  // a part with nothing to show is left out, not drawn as "null"
   }
 

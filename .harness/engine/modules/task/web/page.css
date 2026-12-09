@@ -517,3 +517,6 @@ details.rp-more>summary{cursor:pointer;color:var(--soft);padding:8px 0;list-styl
  .rp-table tr[hidden]{display:none}
 }
 .rp-tag.wrapt{white-space:normal;overflow:visible;text-overflow:clip;border-radius:10px;overflow-wrap:anywhere}  /* a chain of stages wraps instead of being cut */
+.rp-card .n b.nm{max-width:min(20ch,45vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rp-prow .pbody .l>span,.rp-note>span,.rp-r2>.ell,.rp-gcard .rule{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.rp-r2.st{grid-template-columns:minmax(0,1fr) auto auto auto}.rp-r2 .p{width:3.2em;text-align:right;color:var(--soft)}

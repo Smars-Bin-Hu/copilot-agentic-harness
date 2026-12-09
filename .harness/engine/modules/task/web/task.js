@@ -364,7 +364,7 @@
     const totalTime = sum(stages, "active_s") || 1;
     const aiuFit = priced ? fit(stages.map((stage) => stage.aiu || 0), credits.total, Math.pow(10, -digitsOf(credits.total))) : null;
     const rows = stages.map((stage, index) => h("div", {class: "rp-r2 st"},
-      h("span", {class: "ell"}, h("b", null, stage.label), h("span", {class: "soft"}, " · " + t("report.stage.prompts", {n: stage.prompts}))),
+      h("span", {class: "ell", ...tp(lines(stage.label, t("report.stage.prompts", {n: stage.prompts}), t("report.stage.counted")))}, h("b", null, stage.label), h("span", {class: "soft"}, " · " + t("report.stage.prompts", {n: stage.prompts}))),
       h("span", {class: "v num", ...tp(lines(stage.label + ": " + clock(stage.active_s) + " · " + pc(stage.share_time), !missing(stage.model_s) ? t("report.col.thinking") + ": " + clock(stage.model_s) : ""))}, clockD(stage.active_s)),
       h("span", {class: "v num", ...(priced ? {} : tp(t("report.noprice.tip")))}, priced ? cr(aiuFit[index], digitsOf(credits.total)) : DASH),
       h("span", {class: "v num p", ...tp(priced ? t("report.stage.share.tip", {stage: stage.label}) : t("report.noprice.tip"))}, priced ? pc(portion(stage.aiu, credits.total)) : DASH), h("span", {class: "bar1"}, h("i", {style: `width:${((stage.active_s || 0) / totalTime * 100).toFixed(1)}%`})),
@@ -386,7 +386,7 @@
     const digits = priced ? digitsOf(credits.total) : 2;
     const fitted = priced ? fit(subs.map((entry) => entry.aiu || 0), total, Math.pow(10, -digits)) : null;
     const gray = (index) => `hsl(0 0% ${20 + (index * 9) % 60}%)`;
-    const rowOf = (entry, index, light) => h("div", {class: "rp-r2"}, h("span", {class: "ell", ...(light ? {} : tp(lines(entry.agent + ": " + t("report.sub.from", {n: entry.prompt, time: timeWords(entry.at)}), t("report.sub.model", {model: entry.model}),
+    const rowOf = (entry, index, light) => h("div", {class: "rp-r2"}, h("span", {class: "ell", ...(light ? {} : tp(lines("#" + entry.n + " " + entry.agent + ": " + t("report.sub.from", {n: entry.prompt, time: timeWords(entry.at)}), t("report.sub.model", {model: entry.model}),
       t("report.sub.run", {time: clockD(entry.seconds), tokens: n0(entry.tokens), calls: n0(entry.tool_calls)}), priced && entry.model_calls ? t("report.sub.reread", {calls: entry.model_calls, aiu: cr(entry.reread), cold: cr((entry.cause ? entry.cause.expired + entry.cause.warm : 0))}) : "")))},
       h("b", null, "#" + entry.n), " " + entry.agent, h("span", {class: "soft"}, " · " + t("report.sub.prompt", {n: entry.prompt})), " ", marks(entry)), h("span", {class: "v num", ...(missing(entry.seconds) ? tp(t("report.dash.tip")) : {})}, clockD(entry.seconds)),
       h("span", {class: "v num", ...(priced && !missing(entry.aiu) ? {} : tp(t(priced ? "report.dash.tip" : "report.noprice.tip")))}, priced && !missing(entry.aiu) ? cr(fitted[index], digits) : DASH));
@@ -452,7 +452,7 @@
       const subSum = sum(subs, "reread"), shownSubs = limitOf(subs.length, 12);
       const entries = [{lead: ic("agent", 12), label: t("report.who.main"), value: reread.main, tip: lines(t("report.who.main") + ": " + t("report.reread.main.tip"), t("report.reread.main.read", {aiu: cr(reread.read - sum(subs.map((entry) => (entry.cause ? entry.cause.read : 0))))}),
         t("report.reread.main.expired", {aiu: cr(reread.expired - sum(subs.map((entry) => (entry.cause ? entry.cause.expired : 0)))), n: expired}), t("report.reread.main.warm", {aiu: cr(reread.warm - sum(subs.map((entry) => (entry.cause ? entry.cause.warm : 0)))), n: warm}))}]
-        .concat(subs.slice(0, shownSubs).map((entry) => ({lead: ic("columns", 12), label: entry.agent + " #" + entry.n, value: entry.reread, tip: t("report.reread.sub.tip", {name: entry.agent, aiu: cr(entry.reread), cold: cr(entry.cause ? entry.cause.expired + entry.cause.warm : 0)})})));
+        .concat(subs.slice(0, shownSubs).map((entry) => ({lead: ic("columns", 12), label: entry.agent + " #" + entry.n, value: entry.reread, tip: t("report.reread.sub.tip", {name: entry.agent + " #" + entry.n, aiu: cr(entry.reread), cold: cr(entry.cause ? entry.cause.expired + entry.cause.warm : 0)})})));
       body.push(heading("history", t("report.reread")), rowList(entries.concat(subs.length > shownSubs ? [{lead: ic("dots", 12), label: t("report.reread.others", {n: subs.length - shownSubs}), value: sum(subs.slice(shownSubs), "reread"), tip: ""}] : []), reread.total, {total: t("report.total"), totalTip: t("report.reread.total.tip")}));
       void subSum; void total;
     }
@@ -572,7 +572,7 @@
     const body = [];
     if (!gate.count) body.push(note(ic("info", 13), t("report.gate.none")));
     const verdictWord = (item) => (item.verdict ? t("report.gate.v." + item.verdict) : t("report.gate.unjudged"));
-    const rowOf = (item, buttons) => h("div", {class: "rp-gcard"}, h("span", {class: "num soft", ...tp(full(item.at))}, shown(item.at).replace(/^.* /, "")), h("span", {class: "cmd ell"}, h("code", {...tp(t("report.gate.what") + ": " + (item.command || item.paths.join(", ") || item.tool))}, item.command || item.paths.join(", ") || item.tool)),
+    const rowOf = (item, buttons) => h("div", {class: "rp-gcard"}, h("span", {class: "num soft", ...tp(full(item.at))}, shown(item.at).replace(/^.* /, "")), h("span", {class: "cmd ell", ...tp(t("report.gate.what") + ": " + (item.command || item.paths.join(", ") || item.tool))}, h("code", null, item.command || item.paths.join(", ") || item.tool)),
       h("span", {class: "why", ...tp(lines(ruleWords(item.rule) + ": " + item.reason))}, h("span", {class: "rule"}, ruleWords(item.rule)), " · " + reasonSummary(item.reason)),
       h("span", {class: "vd"}, tag(null, verdictWord(item), item.verdict === "wrong" ? "bad" : item.verdict === "right" ? "good" : ""), item.exported ? tag("check", "", "good", t("report.gate.exported")) : null,
         buttons ? h("span", {class: "vb"}, VERDICTS.map(([name, icon]) => {

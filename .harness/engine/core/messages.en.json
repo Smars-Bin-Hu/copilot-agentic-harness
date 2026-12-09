@@ -5670,6 +5670,7 @@
   "report.model.reasoning": "{n} reasoning tokens",
   "report.model.more": "{n} more runs not listed",
   "report.model.call": "1 call",
+  "report.stage.counted": "A prompt that runs across stages is counted in each of them.",
   "report.nodata.tip": "Not measured: there is no session record for this task, so there is no number (it is not 0).",
   "report.dash.tip": "Not in the record: the number is not known (it is not 0).",
   "report.stage.share.tip": "{stage}: its share of the task's Credits.",

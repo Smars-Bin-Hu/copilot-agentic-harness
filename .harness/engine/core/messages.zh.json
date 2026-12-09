@@ -5670,6 +5670,7 @@
   "report.model.reasoning": "{n} 个推理 token",
   "report.model.more": "另有 {n} 段没有列出",
   "report.model.call": "1 次调用",
+  "report.stage.counted": "一条指令跨几个阶段时，每个阶段各算一次。",
   "report.nodata.tip": "没有测量：这个任务没有会话记录，所以没有这个数（不是 0）。",
   "report.dash.tip": "记录里没有：这个数不知道（不是 0）。",
   "report.stage.share.tip": "{stage}：占这个任务 Credits 的比例。",

@@ -353,6 +353,41 @@ class OnePromptTests(ReviewCase):
         self.assertEqual([item["prompt"] for item in added], [2])
 
 
+class WhyTheCreditsTests(ReviewCase):
+    def priced(self, seconds: float, read: int, written: int) -> Dict[str, Any]:
+        details = [{"tokenType": "cache_read", "tokenCount": read, "costPerBatch": 10 * NANO, "batchSize": 1_000_000},
+                   {"tokenType": "cache_write", "tokenCount": written, "costPerBatch": 250 * NANO, "batchSize": 1_000_000}]
+        total = (read * 10 + written * 250) * 1000
+        return {"cacheReadTokens": read, "cacheWriteTokens": written, "cacheExpiresAt": zulu(self.at(seconds + 300)), "inputTokens": read + written, "copilotUsage": {"totalNanoAiu": total, "tokenDetails": details}}
+
+    def test_the_overview_and_the_prompt_view_say_why_the_credits_were_spent(self) -> None:
+        """The first answer of the page (re-reading, after an expired cache) was in the evidence and in none of the text the review agent reads."""
+        self.prompt(1, OPENING, sent="create")
+        self.turn(2, NANO, cache=self.priced(2, 0, 20_000))
+        self.turn(5, NANO, [("a0", "ado --help", True, "usage", "")], said="Which ticket?", cache=self.priced(5, 20_000, 1_000))
+        self.prompt(600, "Ticket 300104.", sent="answer")
+        self.turn(601, NANO, [("a1", "ado item show 300104", True, "Ticket 300104", "")], cache=self.priced(601, 0, 21_000))  # the cache ran out: all of it written again
+        self.write()
+        evidence = self.collect()
+        lines = self.overview["credits"]
+        self.assertTrue(lines[0].endswith("Credits in all"), lines)
+        by_cause = next(line for line in lines if line.startswith("by cause: "))
+        self.assertIn("written again after the cache ran out", by_cause)
+        self.assertIn("cache read", by_cause)
+        self.assertTrue(any(line.startswith("re-reading in all") for line in lines))
+        view = perfreview.notes(evidence, 2)
+        self.assertTrue(view[1].startswith("Credits by cause: "), view[:2])
+        self.assertIn("written again after the cache ran out", view[1])
+
+    def test_a_record_with_no_price_says_so_and_gives_no_zero_causes(self) -> None:
+        self.prompt(1, OPENING, sent="create")
+        self.turn(2, NANO, cache={"copilotUsage": {}, "inputTokens": 1000})
+        self.turn(5, NANO, [("a0", "ado --help", True, "usage", "")], cache={"copilotUsage": {}, "inputTokens": 1000})
+        self.write()
+        self.collect()
+        self.assertEqual(self.overview["credits"], ["no price in the record: the Credits cannot be told by cause"])
+
+
 class ColdCacheTests(ReviewCase):
     def test_a_cache_that_ran_out_is_a_fact_with_what_it_cost_more(self) -> None:
         """The person came back after the cache had run out: the first call read the whole context again. A fact names it with the wait and the extra over a warm call."""

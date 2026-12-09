@@ -752,7 +752,7 @@ def totals(root: Path, task: str, out: Dict[str, Any], report: Dict[str, Any]) -
     found["main_outcomes"] = {word: sum(1 for call in mine if call["outcome"] == word) for word in ("ok", "failed", "refused", "held", "running")}
     found["subagent_calls"] = len(calls) - len(mine)
     found["tool_calls"], found["running_calls"] = top["tool_calls"], top["running_calls"]  # the report's: the main agent's ended calls and its calls with no result; `calls` = those two + `subagent_calls`
-    for key, source in (("seconds", "active_s"), ("work_s", "active_s"), ("model_s", "model_s"), ("tool_s", "tool_s"), ("person_s", "approval_s"), ("subagent_s", "subagent_s"), ("aiu", "aiu")):
+    for key, source in (("seconds", "active_s"), ("work_s", "active_s"), ("model_s", "model_s"), ("tool_s", "tool_s"), ("person_s", "approval_s"), ("subagent_s", "subagent_s"), ("other_s", "other_s"), ("aiu", "aiu")):
         found[key] = top.get(source)
     values = [item["net_work_s"] for item in prompts if item.get("net_work_s") is not None]
     found["net_work_s"] = round(sum(values), 3) if values else None  # the working time without the waiting for an approval in it

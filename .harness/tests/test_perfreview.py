@@ -388,6 +388,58 @@ class WhyTheCreditsTests(ReviewCase):
         self.assertEqual(self.overview["credits"], ["no price in the record: the Credits cannot be told by cause"])
 
 
+class OverviewWordsTests(ReviewCase):
+    def priced_task(self) -> None:
+        details = lambda read, written: [{"tokenType": "cache_read", "tokenCount": read, "costPerBatch": 10 * NANO, "batchSize": 1_000_000},  # noqa: E731
+                                          {"tokenType": "cache_write", "tokenCount": written, "costPerBatch": 250 * NANO, "batchSize": 1_000_000}]
+        cache = lambda seconds, read, written: {"cacheReadTokens": read, "cacheWriteTokens": written, "cacheExpiresAt": zulu(self.at(seconds + 300)), "inputTokens": read + written,  # noqa: E731
+                                                "copilotUsage": {"totalNanoAiu": (read * 10 + written * 250) * 1000, "tokenDetails": details(read, written)}}
+        self.prompt(1, OPENING, sent="create")
+        self.turn(2, NANO, cache=cache(2, 0, 20_000))
+        self.turn(5, NANO, [("a0", "ado --help", True, "usage", "")], said="Which ticket?", cache=cache(5, 20_000, 3_000))
+        self.prompt(600, "Ticket 300104.", sent="answer")
+        self.turn(601, NANO, [("a1", "ado item show 300104", True, "Ticket 300104", "")], cache=cache(601, 0, 24_000))
+        self.write()
+        self.collect()
+
+    def test_the_account_and_the_context_say_which_calls_and_which_sizes(self) -> None:
+        self.priced_task()
+        over = self.overview
+        account, context = over["account"], over["context"]
+        self.assertRegex(account, r"\d+ tool calls in the whole task \(\d+ finished by the main agent, \d+ by subagents\)")  # the three parts of the brackets add to the whole
+        self.assertIn(", other ", account)  # the page's time card has an "other" part: the parts add to the work time
+        self.assertIn("model calls of the main agent, prompt size first ", context[0])
+        for word in ("first ", "largest ", "last "):
+            self.assertIn(word, context[0])
+        self.assertTrue(all(" tokens over the task (" in line and " in the middle call)" in line for line in context[1:] if "tokens over" in line or "tokens a call" in line) or len(context) == 1)
+
+    def test_the_reread_line_names_its_parts_and_the_list_and_the_view_use_one_label(self) -> None:
+        self.priced_task()
+        lines = self.overview["credits"]
+        self.assertTrue(any("= cache read + written again after the cache ran out + rewritten while the cache was alive" in line for line in lines), lines)
+        listed = next(line for line in self.overview["prompts"] if line.startswith("P2 "))
+        self.assertIn("tool calls", listed)
+
+    def test_a_prompt_that_answers_is_labelled_so_in_the_list_as_in_its_own_view(self) -> None:
+        self.priced_task()  # the agent asks "Which ticket?" and the person answers
+        evidence = json.loads((self.root / ".workspace/sandbox/tasks/apr-subject" / perfreview.EVIDENCE).read_text(encoding="utf-8"))
+        answering = [row for row in evidence["prompts"] if row.get("answers")]
+        self.assertTrue(answering, "the task has a prompt that answers a question")
+        for row in answering:
+            listed = next(line for line in self.overview["prompts"] if line.startswith(f"P{row['n']} "))
+            self.assertIn(" answer", listed)
+            self.assertIn(" · answer", perfreview.prompt_head(row))
+
+    def test_a_record_with_no_price_says_credits_unknown_in_the_account(self) -> None:
+        self.prompt(1, OPENING, sent="create")
+        self.turn(2, NANO, cache={"copilotUsage": {}, "inputTokens": 1000})
+        self.turn(5, NANO, [("a0", "ado --help", True, "usage", "")], cache={"copilotUsage": {}, "inputTokens": 1000})
+        self.write()
+        self.collect()
+        self.assertIn("Credits unknown (no price in the record)", self.overview["account"])
+        self.assertNotIn(", -,", self.overview["account"])
+
+
 class ColdCacheTests(ReviewCase):
     def test_a_cache_that_ran_out_is_a_fact_with_what_it_cost_more(self) -> None:
         """The person came back after the cache had run out: the first call read the whole context again. A fact names it with the wait and the extra over a warm call."""
@@ -469,7 +521,7 @@ class ContextTests(ReviewCase):
         self.assertEqual(shape["tools"]["groups"], {"demo": 3, "copilot": 2}, "an MCP server's tools are named <server>-<tool>")
         self.assertEqual([(item["fact"], item["prompt"]) for item in evidence["facts"]], [("context", 0)], "the task's, not a prompt's")
         self.assertTrue(evidence["totals"]["quiet"], "what the calls carried is a fact, not trouble")
-        self.assertTrue(self.overview["context"][0].startswith("2 calls of the main agent"))
+        self.assertTrue(self.overview["context"][0].startswith("2 model calls of the main agent"))
 
 
 class RollupTests(ReviewCase):

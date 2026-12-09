@@ -6002,7 +6002,7 @@
   "perf.fact.person": "Waited {seconds} s for the person.",
   "perf.fact.slow": "The call ran {seconds} s.",
   "perf.fact.compaction": "Copilot summed up the chat: {before} → {after} tokens. What came before is now only in the summary.",
-  "perf.fact.context": "Each call of the main agent ({calls} calls) carried {fixed} tokens before any work: Copilot's tools {tools} ({n} tools: {groups}), Copilot's instructions {platform}, the harness's instructions {harness}; the harness added {added} more and the skills {skills}. Over the task: the tools cost {tools_aiu}, Copilot's instructions {platform_aiu}, all the harness's parts {harness_aiu}, of the {aiu} Credits the prompts cost.",
+  "perf.fact.context": "Each model call of the main agent ({calls} calls) carried about {fixed} tokens before any work (the sizes of the middle call): Copilot's tools {tools} ({n} tools: {groups}), Copilot's instructions {platform}, the harness's instructions {harness}; the harness added {added} more and the skills {skills}. Over the task: the tools cost {tools_aiu}, Copilot's instructions {platform_aiu}, all the harness's parts {harness_aiu}, of the {aiu} Credits the prompts cost.",
   "perf.fact.cold": "The cache had run out ({model}, {wait} after this model's call before it): the call sent {tokens} tokens of context and cost {aiu} Credits in all.",
   "perf.fact.cold.priced": " Writing {written} tokens into the cache instead of reading them from it cost {extra} Credits more (Copilot's own prices).",
   "perf.fact.cold.extra": " A warm call of this model in the task costs about {usual}: about {extra} more.",

@@ -2,15 +2,22 @@
 // DATA.now: what the task waits for at this moment ({text, why, since, seconds}), or null. That wait is counted in the numbers of info.
 // A task with several rounds: info.by_round has the same report for each round ({"1": {...}, "2": {...}}) and info.current_round the open one.
 // The page draws one of them, or info (all rounds), as the person picks; the pick is kept per task in this browser.
+// The page is layered (report rebuild, 2026-12): on the surface only icons, numbers and the key points; every card is closed and holds a title, one small picture and one or two numbers;
+// the rest is on opening it. Every hover is a plain `title` (the board's HOVER draws it; a saved copy shows the same words) on an element that takes focus. A number the data does not
+// have (`null`) is drawn as a dash or as "no price", never as 0 and never as a bar. A split shown as rows is rounded once, by `fit`, so that the rows add up to the shown total.
 "use strict";
 
 (function () {
   const whole = DATA.info;
   const rounds = whole.by_round ? Object.keys(whole.by_round).sort((a, b) => a - b) : [];
-  let info, totals, active, waiting, hasSplit, hasUsage;  // the report on show: set by show()
+  let info, totals, credits, priced, hasTotal, active, waiting, hasSplit;  // the report on show: set by show()
   const app = document.getElementById("app");
   const PARTS = ["model", "tool", "subagent", "approval", "other"];
+  const CAUSES = ["read", "expired", "warm", "new", "output", "compaction"];
+  const CAUSE_COLOR = {read: "var(--c-read)", expired: "var(--bad)", warm: "var(--hot-dot)", new: "var(--c-new)", output: "var(--ink)", compaction: "var(--run)"};
+  const PART_COLOR = {model: "var(--model)", tool: "var(--tool)", subagent: "var(--c-sub)", approval: "var(--approval)", other: "var(--other)"};
   const KEY = "harness.report.rounds." + whole.task;
+  const DASH = "–";
   let pick = "all";
   try { pick = localStorage.getItem(KEY) || "all"; } catch (error) { /* not allowed here: the pick lasts until the page closes */ }
   if (pick !== "all" && !rounds.includes(pick)) pick = "all";
@@ -18,64 +25,113 @@
   function show() {
     info = pick === "all" ? whole : whole.by_round[pick];
     totals = info.totals;
+    credits = info.credits || null;
+    hasTotal = totals.aiu !== null && totals.aiu !== undefined;  // an old record can have a total and no split (credits is null)
+    priced = Boolean(credits) && hasTotal;
     active = totals.active_s;
     waiting = totals.waiting_s;
-    hasSplit = totals.model_s !== null;
-    hasUsage = totals.aiu !== null;
+    hasSplit = totals.model_s !== null && totals.model_s !== undefined;
   }
   const partLabel = (name) => t("insight.part." + name);
-
-  function timeParts(entry) {
-    if (entry.model_s === null) return [["work", entry.active_s, t("report.active") + " " + clock(entry.active_s)]];
-    return PARTS.map((name) => [name, entry[name + "_s"] || 0, partLabel(name) + " " + clock(entry[name + "_s"])]);
-  }
 
   // Served by the board (its server sent this page with DATA.serve): the Gate verdicts have buttons. A file on disk, or a saved copy, shows them only.
   const served = () => typeof SERVE !== "undefined" && Boolean(DATA.serve);
 
-  // Served by the board: the way back to the task page and to the board, and a link to save this page as one file. A file on disk has no server to go back to.
-  function crumbs() {
-    if (!/^https?:$/.test(location.protocol)) return null;
-    return h("div", {class: "crumbs sub"}, h("a", {href: "/"}, "\u2190 " + t("desk.back")), " \u00b7 ",
-      h("a", {href: "/task/" + encodeURIComponent(info.name)}, t("report.back")),
-      served() ? [" \u00b7 ", h("a", {href: "/report-save/" + encodeURIComponent(info.name), download: "", title: t("report.save.hint")}, t("report.save")),
-        " \u00b7 ", h("a", {href: "/snapshot/" + encodeURIComponent(info.name), download: "", title: t("desk.save.hint")}, t("report.save.task"))] : null);  // F10: the task page's own copy is saved from here (it left the task page's menu)
+  // ---- small helpers ---------------------------------------------------------------------------------------------------------------------------------------------------------
+  const tp = (text) => (text ? {title: text, tabindex: "0"} : {});  // a hover is a `title` on an element that takes focus
+  const focusable = (node) => { if (node.getAttribute("title")) node.setAttribute("tabindex", "0"); return node; };  // a time with its full stamp on hover
+  const lines = (...parts) => parts.flat().filter((part) => part !== null && part !== undefined && part !== false && part !== "").join("\n");
+  const ic = (name, size) => uiIcon(name, size || 14);
+  const callsText = (n) => t(n === 1 ? "report.model.call" : "report.model.calls", {n});
+  const missing = (value) => value === null || value === undefined;
+  const n0 = (value) => (missing(value) ? DASH : Math.round(value).toLocaleString("en-US"));
+  const clockD = (seconds) => (missing(seconds) ? DASH : clock(seconds));
+  const fixed = (value, digits) => value.toLocaleString("en-US", {minimumFractionDigits: digits, maximumFractionDigits: digits});
+  const digitsOf = (total) => (Math.abs(total || 0) >= 100 ? 1 : 2);
+  const cr = (value, digits) => (missing(value) ? DASH : fixed(value, digits === undefined ? digitsOf(value) : digits));
+  const pc = (value) => {
+    if (missing(value)) return DASH;
+    if (value > 0 && value < 0.005) return "<1%";
+    if (value > 0.995 && value < 1) return ">99%";
+    return Math.round(value * 100) + "%";
+  };
+  const portion = (part, total) => (missing(part) || !total ? null : part / total);
+  const sum = (list, field) => list.reduce((total, item) => total + (Number(field ? item[field] : item) || 0), 0);
+  const shown = (stamp) => (stamp ? timeWords(stamp) : DASH);
+  const full = (stamp) => when(stamp, 0, 19);  // the full local stamp of a hover; the words of the page are timeWords / timeSpan
+
+  // The one rounding of a split (CONTRACT, rule 4). Every value is cut down to `step`; the units still missing from the rounded total go, one each, to the rows with the largest part cut off.
+  // So the rows shown add up to the total shown. A split that does not add up to its total (a record that is wrong) is only rounded, row by row.
+  function fit(values, total, step) {
+    const scale = Math.round(1 / step), units = values.map((value) => (Number(value) || 0) * scale), floors = units.map((unit) => Math.floor(unit + 1e-9));
+    let left = Math.round((Number(total) || 0) * scale) - sum(floors);
+    if (left < 0 || left > values.length) return units.map((unit) => Math.round(unit) / scale);
+    const order = units.map((unit, index) => [unit - floors[index], index]).sort((a, b) => b[0] - a[0] || a[1] - b[1]);
+    for (let index = 0; left > 0 && index < order.length; index++, left--) floors[order[index][1]] += 1;
+    return floors.map((unit) => unit / scale);
+  }
+  // Rows of a split, each {lead, label, value, tip, strong}; `total` is the number they add up to. Draws the value (rounded together) and its share (rounded together to 100%).
+  function rowList(entries, total, opts) {
+    const options = opts || {}, digits = options.seconds ? 0 : digitsOf(total), step = options.seconds ? 1 : Math.pow(10, -digits);
+    const values = fit(entries.map((entry) => entry.value || 0), total, step);
+    const shares = total ? fit(entries.map((entry) => (entry.value || 0) / total * 100), 100, 1) : entries.map(() => null);
+    const out = entries.map((entry, index) => {
+      const share = shares[index], real = total ? (entry.value || 0) / total : null;
+      return h("div", {class: "rp-r", ...tp(entry.tip)}, entry.lead || h("span"), h("span", {class: "ell"}, entry.label),
+        h("span", {class: "v"}, options.seconds ? clock(values[index]) : cr(values[index], digits)), h("span", {class: "p"}, share === null ? "" : (share === 0 && real > 0 ? "<1%" : Math.round(share) + "%")));
+    });
+    if (options.total) out.push(h("div", {class: "rp-r t", ...tp(options.totalTip)}, h("span"), h("span", null, options.total), h("span", {class: "v"}, options.seconds ? clock(Math.round(total)) : cr(total, digits)), h("span", {class: "p"}, total ? "100%" : "")));
+    return h("div", {class: "rp-rows"}, out);
+  }
+  const swatch = (color) => h("span", {class: "sw", style: "background:" + color});
+
+  // A bar of segments [name, value, color]; the width of a segment is its share of the sum of all of them.
+  function sbar(parts, tip) {
+    const total = sum(parts.map((part) => part[1]));
+    return h("span", {class: "rp-sbar", role: "img", "aria-label": tip ? tip.split("\n")[0] : null, ...tp(tip)},
+      parts.filter((part) => part[1] > 0 && total).map((part) => h("i", {style: `width:${(part[1] / total * 100).toFixed(2)}%;background:${part[2]}`})));
+  }
+  // The small column picture of a card: one column per item, its height the item's share of the largest.
+  function spark(values, flags, tip) {
+    const top = Math.max(...values.filter((value) => !missing(value)), 0) || 1;
+    return h("span", {class: "rp-spark" + (values.length > 60 ? " many" : ""), role: "img", "aria-label": tip ? tip.split("\n")[0] : null, ...tp(tip)},
+      values.map((value, index) => h("i", {class: flags && flags[index] ? "on" : null, style: "height:" + (missing(value) ? 6 : Math.max(6, Math.round(value / top * 100))) + "%"})));
+  }
+  const figure = (value, small, cls, tip) => h("span", {class: "n" + (cls ? " " + cls : ""), ...tp(tip)}, h("b", null, value), small ? h("small", null, small) : null);
+  const tag = (icon, text, cls, tip) => h("span", {class: "rp-tag" + (cls ? " " + cls : ""), ...tp(tip)}, icon ? ic(icon, 11) : null, text);
+
+  // A card: closed, with its title, a small picture and one or two numbers; the body is what opening it shows.
+  function card(id, icon, title, titleTip, summary, body) {
+    return h("details", {class: "rp-card", id: "c-" + id}, h("summary", null, h("span", {class: "ti", ...tp(titleTip)}, ic(icon, 16), title), h("span", {class: "sum"}, summary), ic("chevron-down", 15)),
+      h("div", {class: "body"}, body));
+  }
+  const heading = (icon, text) => h("h4", null, icon ? ic(icon, 12) : null, text);
+  const note = (...parts) => h("div", {class: "rp-note"}, parts);
+
+  // A row of bars, one tab stop: the arrow keys move between them (500 columns would be 500 stops).
+  function rove(group) {
+    const items = Array.from(group.children);
+    items.forEach((item, index) => { item.tabIndex = index ? -1 : 0; });
+    group.addEventListener("keydown", (event) => {
+      const at = items.indexOf(document.activeElement);
+      if (at < 0) return;
+      const to = event.key === "ArrowRight" ? at + 1 : event.key === "ArrowLeft" ? at - 1 : event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : -1;
+      if (to < 0 || to >= items.length) return;
+      event.preventDefault();
+      items[at].tabIndex = -1; items[to].tabIndex = 0; items[to].focus();
+    });
+    return group;
   }
 
-  function header() {
-    const facts = {kind: t("task.kind." + (info.kind || "none")), tier: t("task.tier." + (info.tier || "none")), status: t("report.status." + (info.status === "open" ? "open" : "closed"))};
-    return [
-      brand(),
-      crumbs(),
-      h("h1", null, t("report.title", {name: info.name})),
-      h("div", {class: "sub", title: t("report.subtitle", {...facts, start: when(info.span.from, 0, 19), end: when(info.span.to, 0, 19), as_of: when(info.as_of, 0, 19)})},
-        t("report.subtitle", {...facts, start: timeWords(info.span.from), end: timeWords(info.span.to), as_of: timeWords(info.as_of, true)})),
-      roundPicker(),
-      ranLine(),
-      DATA.now && (pick === "all" || pick === String(whole.current_round)) ? h("div", {class: "now"}, tag(t("report.now", {text: DATA.now.text, time: clock(DATA.now.seconds)}), "hot long")) : null,
-      h("div", {class: "kpis"},
-        kpi(clock(active), t("report.kpi.active")),
-        kpi(clock(waiting), t("report.kpi.waiting")),
-        kpi(totals.prompts, t("report.kpi.prompts")),
-        kpi(amount(totals.aiu), t("report.kpi.aiu")),
-        kpi(amount(totals.premium_requests), t("report.kpi.premium")),
-        totals.cache_input_tokens ? kpi(percent(share(totals.cache_read_tokens, totals.cache_input_tokens)), t("report.kpi.cache")) : null,
-        kpi(reviewsText(totals.reviews, totals.review_fails), t("report.kpi.reviews")),
-        whole.gate ? kpi(whole.gate.count, t("report.kpi.gate")) : null),
-      served() ? SERVE.banner() : null,
-    ];
-  }
-
-  // 1.9.2 (U1; R8): "Ran on": the model mark the task page's head has (a brain and its level when the board's Brain chose the model, else a person), the context peak as a ring with "peak 72%", and "2 models" when it switched (hover:
-  // the prompts and the credits of each). `info.ran` is taskinsight.ran_of; a figure the record does not give is not drawn. The words of a hover are a `title`: a saved copy of this page has no cards.
+  // ---- the head ----------------------------------------------------------------------------------------------------------------------------------------------------------
   const bigK = (value) => (value >= 1e6 ? (Math.round(value / 1e5) / 10).toString().replace(/\.0$/, "") + "M" : value >= 1000 ? Math.round(value / 1000) + "K" : String(Math.round(value)));
   function ringIcon(percentNow) {
-    const radius = 6.2, length = 2 * Math.PI * radius, shown = Math.max(0, Math.min(100, percentNow || 0)), ns = "http://www.w3.org/2000/svg";
+    const radius = 6.2, length = 2 * Math.PI * radius, shownPart = Math.max(0, Math.min(100, percentNow || 0)), ns = "http://www.w3.org/2000/svg";
     const node = document.createElementNS(ns, "svg");
     for (const [name, value] of Object.entries({viewBox: "0 0 16 16", width: 18, height: 18, class: "ran-ring" + (percentNow > 70 ? " bad" : percentNow >= 50 ? " warn" : ""), "aria-hidden": "true"})) node.setAttribute(name, String(value));
     const arc = (cls, extra) => { const part = document.createElementNS(ns, "circle"); for (const [name, value] of Object.entries({cx: 8, cy: 8, r: radius, class: cls, ...extra})) part.setAttribute(name, String(value)); node.append(part); };
     arc("trk", {});
-    if (shown > 0) arc("arc", {"stroke-dasharray": (length * shown / 100).toFixed(2) + " " + length.toFixed(2), transform: "rotate(-90 8 8)"});
+    if (shownPart > 0) arc("arc", {"stroke-dasharray": (length * shownPart / 100).toFixed(2) + " " + length.toFixed(2), transform: "rotate(-90 8 8)"});
     return node;
   }
   function personIcon() {
@@ -84,37 +140,25 @@
     for (const d of ["M8 8a2.7 2.7 0 1 0 0-5.4A2.7 2.7 0 0 0 8 8z", "M2.8 13.8a5.2 5.2 0 0 1 10.4 0"]) { const part = document.createElementNS(ns, "path"); part.setAttribute("d", d); node.append(part); }
     return node;
   }
-  function ranLine() {
+
+  // The model mark of the head: a brain and its level when the board's Brain chose the model, else a person; the model and its effort; on hover the window, the level and the models of the task.
+  function modelChip() {
     const ran = info.ran;
-    if (!ran || (!ran.latest && !(ran.models && ran.models.length) && !ran.peak)) return null;
+    if (!ran || !(ran.latest || (ran.models && ran.models.length))) return null;
     const models = ran.models || [];
-    const main = ran.latest ? ran.latest.model : models.length ? models[models.length - 1].model : "";
+    const main = ran.latest ? ran.latest.model : models[models.length - 1].model;
+    const effort = ran.latest && ran.latest.effort ? ran.latest.effort : "";
     const thought = [...info.prompts].reverse().find((entry) => entry.think);
     const brain = Boolean(thought && thought.think.level > 0);
     const level = brain ? t("desk.rw.brain." + (["off", "deep", "smart", "max"][thought.think.level] || "off")) : "";
-    const parts = [main ? modelLabel(main, "", true) : "", ran.latest && ran.latest.effort ? ran.latest.effort : "", ran.window ? bigK(ran.window) : ""].filter(Boolean);
-    const nodes = [h("span", {class: "k"}, t("report.ran"))];
-    if (parts.length) {
-      const tip = [modelLabel(main), ran.latest && ran.latest.effort ? t("desk.set.thinking") + ": " + ran.latest.effort : "", ran.window ? t("desk.fact.window") + ": " + bigK(ran.window) : "",
-        brain ? t("desk.mark.by") + ": " + t("desk.mark.by.brain", {level}) : ""].filter(Boolean).join("\n");
-      nodes.push(h("span", {class: "ran-mark", title: tip}, brain ? [uiIcon("brain", 13), h("b", {class: "ran-lv"}, level)] : personIcon(), " " + parts.join(" \u00b7 ")));
-    }
-    if (ran.peak) {
-      const peak = ran.peak, line = peak.percent !== null && peak.percent !== undefined;
-      const tip = [t("report.ran.peak.tip", {tokens: amount(peak.tokens), n: peak.n}) + (line ? " " + t("report.ran.peak.of", {window: amount(peak.window), percent: Math.round(peak.percent)}) : ""),
-        ran.end && ran.end.tokens !== null ? t("report.ran.end.tip", {tokens: amount(ran.end.tokens)}) + (ran.end.percent !== null && ran.end.percent !== undefined ? " (" + Math.round(ran.end.percent) + "%)" : "") : ""].filter(Boolean).join("\n");
-      nodes.push(h("span", {class: "ran-peak" + (line && peak.percent > 70 ? " bad" : line && peak.percent >= 50 ? " warn" : ""), title: tip}, ringIcon(line ? peak.percent : 0), h("b", null, line ? t("report.ran.peak", {percent: Math.round(peak.percent)}) : t("report.ran.peak.tokens", {tokens: bigK(peak.tokens)}))));
-    }
-    if (models.length > 1) {
-      const lines = models.map((entry) => modelLabel(entry.model, "", true) + " \u00b7 " + t(entry.prompts === 1 ? "desk.mark.prompt" : "desk.mark.prompts", {n: entry.prompts}) + (typeof entry.aiu === "number" ? " \u00b7 " + t("desk.mark.credits", {n: amount(entry.aiu)}) : ""));
-      nodes.push(h("span", {class: "ran-n tag", title: lines.join("\n")}, t("report.ran.models", {n: models.length})));
-    }
-    return h("div", {class: "ran"}, nodes);
+    const tip = lines(modelLabel(main) + (effort ? " · " + effort : ""), models.length > 1 ? t("report.ran.models", {n: models.length}) + ": " + models.map((entry) => modelLabel(entry.model)).join(", ") : "",
+      ran.window ? t("desk.fact.window") + ": " + bigK(ran.window) : "", brain ? t("desk.mark.by") + ": " + t("desk.mark.by.brain", {level}) : "", t("report.ran.tip"));
+    return h("span", {class: "rp-chip", ...tp(tip)}, brain ? ic("brain", 13) : personIcon(), h("span", {class: "ell"}, modelLabel(main, "", true) + (effort ? " · " + effort : "")));
   }
 
   function roundPicker() {
     if (rounds.length < 2) return null;
-    const box = h("select", {id: "rounds", "aria-label": t("report.rounds")},
+    const box = h("select", {id: "rounds", class: "pick", "aria-label": t("report.rounds")},
       h("option", {value: "all"}, t("report.rounds.all")),
       rounds.map((number) => h("option", {value: number}, t(number === String(whole.current_round) ? "report.rounds.current" : "report.rounds.one", {n: number}))));
     box.value = pick;
@@ -123,78 +167,329 @@
       try { localStorage.setItem(KEY, pick); } catch (error) { /* kept until the page closes */ }
       setTimeout(() => { draw(); const again = document.getElementById("rounds"); if (again) again.focus(); }, 0);  // 1.9.17: the page is drawn again after the change event, not in it: a <select> taken off the page in its own change event froze the browser on the company PC
     });
-    return h("div", {class: "sub"}, t("report.rounds") + " ", box);
+    return box;
   }
 
-  function footer(note) {
-    const line = t("report.footer", {source: t("report.source." + info.source.replace("-", "_"))});
-    return h("footer", null, line, note ? [h("br"), t("report.footer.note")] : null, copyright());
+  const iconButton = (icon, label, tip, attrs, flip) => h("a", {class: "rp-ib" + (flip ? " flip" : ""), "aria-label": label, ...tp(tip), ...attrs}, ic(icon, 15));
+
+  function openAll() {
+    const button = h("button", {type: "button", class: "rp-ib", "aria-label": t("report.openall"), ...tp(t("report.openall.tip"))}, ic("chevron-down", 15));
+    button.addEventListener("click", () => {
+      const cards = Array.from(document.querySelectorAll("details.rp-card")), open = cards.some((item) => !item.open);
+      cards.forEach((item) => { item.open = open; });
+    });
+    return button;
   }
 
-  function findings() {
-    return card(t("report.findings"), h("ol", {class: "findings"}, info.findings.map((item) => h("li", null, item.text))));
-  }
-
-  function timeCard() {
-    const whole = active + waiting;
-    const nodes = [
-      bar([["work", active, t("report.active") + " " + clock(active)], ["wait", waiting, t("report.waiting") + " " + clock(waiting)]], whole),
-      legend([
-        ["work", t("report.active"), clock(active) + " · " + percent(share(active, whole))],
-        ["wait", t("report.waiting"), clock(waiting) + " · " + percent(share(waiting, whole))],
-      ]),
+  function header() {
+    const facts = {kind: t("task.kind." + (info.kind || "none")), tier: t("task.tier." + (info.tier || "none")), status: t("report.status." + (info.status === "open" ? "open" : "closed"))};
+    const from = info.span && info.span.from, to = info.span && info.span.to;
+    const sameDay = from && to && full(from).slice(0, 10) === full(to).slice(0, 10);
+    const marks = [
+      h("span", {class: "rp-chip", ...tp(lines(t("report.subtitle", {...facts, start: full(from), end: full(to), as_of: full(info.as_of)}), t("report.status.tip")))},
+        h("i", {class: "dot" + (info.status === "open" ? "" : " off")}), facts.kind + " · " + facts.tier),
+      info.prompts.length && from ? h("span", {class: "rp-chip", ...tp(lines(full(from) + " – " + full(to), t("report.span.tip")))}, ic("clock", 13), shown(from) + " – " + (sameDay ? timeWords(to).replace(/^.* /, "") : shown(to))) : null,
+      modelChip(),
     ];
-    if (hasSplit) {
-      nodes.push(h("div", {style: "height:16px"}), bar(timeParts(totals), active),
-        legend(PARTS.map((name) => [name, partLabel(name), clock(totals[name + "_s"]) + " · " + percent(share(totals[name + "_s"], active))])));
-    }
-    return card(t("report.time"), nodes);
+    const now = DATA.now && (pick === "all" || pick === String(whole.current_round)) ? DATA.now : null;
+    if (now) marks.push(h("span", {class: "rp-chip hot", ...tp(t("report.now", {text: now.text, time: clock(now.seconds)}))}, ic("hourglass", 13), clock(now.seconds)));
+    const save = served();  // the way back and the two saves need the board: a saved copy or a file has none of them
+    return h("div", {class: "rp-head"}, h("h1", null,
+      save ? backButton() : null,
+      h("span", {class: "ell", ...tp(t("report.title", {name: info.name}))}, info.name)), roundPicker(),
+      save ? iconButton("arrow-up", t("report.save"), t("report.save.hint"), {href: "/report-save/" + encodeURIComponent(info.name), download: ""}, true) : null,  // a stand-in icon (down arrow): the board has no download icon
+      save ? iconButton("reader", t("report.save.task"), t("desk.save.hint"), {href: "/snapshot/" + encodeURIComponent(info.name), download: ""}) : null,  // F10: the task page's own copy is saved from here
+      openAll(), h("div", {class: "rp-marks"}, marks.filter(Boolean)));
+  }
+  function backButton() {
+    return h("a", {class: "rp-ib", href: "/task/" + encodeURIComponent(info.name), "aria-label": t("report.back"), ...tp(t("report.back"))}, "←");
   }
 
-  // The model and the thinking effort of the main agent for one prompt (1.7.38, F3 M): a short mark, `model · effort` (the ones it changed between joined by an arrow), and each run on hover: the model, the effort, how many
-  // calls and how many reasoning tokens. Copilot's own small calls are not in it. A prompt the record gave no call for has no mark: nothing is guessed.
-  function modelMark(entry) {
-    const found = entry.model_calls;
-    if (!found || !found.runs || !found.runs.length) return null;
-    const name = (run) => run.model + (run.effort ? " \u00b7 " + run.effort : "");
-    const pairs = found.runs.filter((run, index, all) => all.findIndex((other) => name(other) === name(run)) === index);
-    const brief = pairs.slice(0, 2).map((run, index) => (index && run.model === pairs[index - 1].model && run.effort ? run.effort : name(run)));  // the second, on the same model, is only its effort
-    const shown = brief.join(" \u2192 ") + (pairs.length > 2 ? " +" + (pairs.length - 2) : "");
-    const lines = found.runs.map((run) => name(run) + " \u00b7 " + t(run.calls === 1 ? "report.model.call" : "report.model.calls", {n: run.calls}) + (run.reasoning_tokens !== null && run.reasoning_tokens !== undefined ? " \u00b7 " + t("report.model.reasoning", {n: amount(run.reasoning_tokens)}) : ""));
-    if (found.more) lines.push(t("report.model.more", {n: found.more}));
-    return (where) => h("div", {class: "model-line" + (where ? " " + where : "")}, h("span", {class: "tag model", title: lines.join("\n")}, shown));  // a function: the line is made twice, in the cell and under the row (a narrow window)
+  // ---- the six numbers -----------------------------------------------------------------------------------------------------------------------------------------------------
+  function kpi(icon, label, value, tip, small) {
+    return h("div", {class: "rp-kpi", ...tp(tip)}, h("span", {class: "l"}, ic(icon, 14), label), h("b", null, value, small ? [" ", h("small", null, small)] : null));
+  }
+  function kpis() {
+    const empty = !info.prompts.length;
+    const whole_s = (active || 0) + (waiting || 0);
+    const cells = [
+      empty ? null : kpi("clock", t("report.kpi.active"), clockD(active), t("report.kpi.active.tip")),
+      kpi("hourglass", t("report.kpi.waiting"), clockD(waiting), t("report.kpi.waiting.tip", {share: whole_s ? pc(waiting / whole_s) : DASH})),
+      kpi("list", t("report.kpi.prompts"), n0(totals.prompts), t("report.kpi.prompts.tip"), totals.compacts ? t("report.kpi.compacts", {n: totals.compacts}) : null),
+    ];
+    if (!empty) {
+      cells.push(priced ? kpi("credits", "Credits", cr(credits.total), lines(t("report.kpi.credits.tip"), missing(totals.premium_requests) ? "" : t("report.kpi.premium") + ": " + n0(totals.premium_requests)))
+        : hasTotal ? kpi("credits", "Credits", cr(totals.aiu), lines(t("report.kpi.credits.tip"), t("report.nosplit.tip"))) : kpi("credits", "Credits", t("report.noprice"), t("report.noprice.tip")));
+      cells.push(priced ? kpi("history", t("report.kpi.reread"), cr(credits.reread.total), lines(t("report.kpi.reread.tip"), t("report.cause.read") + ": " + cr(credits.reread.read), t("report.cause.expired") + ": " + cr(credits.reread.expired),
+        t("report.cause.warm") + ": " + cr(credits.reread.warm), t("report.kpi.reread.subs")), pc(credits.reread.share)) : kpi("history", t("report.kpi.reread"), DASH, t("report.kpi.reread.none")));
+      const part = (icon, value, cls) => h("span", {class: value ? cls : null}, ic(icon, 13), n0(value));
+      cells.push(h("div", {class: "rp-kpi", ...tp(t("report.kpi.problems.tip"))}, h("span", {class: "l"}, ic("warn", 14), t("report.kpi.problems")),
+        h("div", {class: "tri"}, part("x", totals.failed_tool_calls, "bad"), part("ban", totals.denied, "hot"), part("pause", totals.held, "hot"))));
+    }
+    return h("div", {class: "rp-kpis"}, cells.filter(Boolean));
+  }
+
+  // ---- the key points: the only whole sentences of the page ----------------------------------------------------------------------------------------------------------------
+  const FINDING_ICON = {waiting: "hourglass", approval: "hourglass", reread: "history", warm_rewrite: "snow", cache_expired: "snow", problems: "ban", refused: "ban", held: "pause", failed: "x", review: "shield", review_plain: "shield", review_time: "shield",
+    compacted: "squeeze", paused: "pause", dear_prompt: "credits", slow_prompt: "clock", time_split: "clock", slow_tool: "run", tool_results: "run", context: "reader", no_usage: "info"};
+  function findingClass(item) {
+    if (item.kind === "waiting" || item.kind === "approval" || item.kind === "warm_rewrite") return "w";
+    if (item.kind === "cache_expired" || (item.kind === "review" && totals.review_fails) || (item.kind === "problems" && (totals.failed_tool_calls || totals.denied))) return "b";
+    return "";
+  }
+  function keyPoints() {
+    const items = info.findings || [];
+    const row = typeof PERF !== "undefined" ? PERF.row(whole.perf, served(), personIcon) : null;
+    const nodes = items.length ? [h("ol", null, items.map((item) => h("li", {class: findingClass(item)}, ic(FINDING_ICON[item.kind] || "info", 15), h("span", null, item.text))))] : [];
+    if (!info.prompts.length) nodes.unshift(h("ol", null, h("li", null, ic("info", 15), h("span", null, t("report.empty")))));
+    return h("details", {class: "rp-kp", open: ""}, h("summary", null, ic("info", 16), t("report.findings"), h("span", {class: "soft", ...tp(t("report.findings.tip"))}, items.length || "")), nodes, row);
+  }
+
+  // ---- Credits -------------------------------------------------------------------------------------------------------------------------------------------------------------
+  function creditsCard() {
+    if (!priced) {
+      if (hasTotal) return card("credits", "credits", "Credits", t("report.credits.tip"), [figure(cr(totals.aiu), "Credits"), tag("info", t("report.nosplit"), "", t("report.nosplit.tip"))], note(ic("info", 13), t("report.nosplit.note")));
+      return card("credits", "credits", "Credits", t("report.credits.tip"), tag("info", t("report.noprice"), "", t("report.noprice.tip")), note(ic("info", 13), t("report.noprice.note")));
+    }
+    const cause = credits.cause, who = credits.who, total = credits.total;
+    const subs = info.subagents.length;
+    const summary = [sbar(CAUSES.map((key) => [key, cause[key], CAUSE_COLOR[key]]), t("report.credits.bar")), who.subagents ? figure(pc(portion(who.subagents, total)), t("report.who.subagents.short"), "", t("report.credits.subs.tip")) : null];
+    const body = [heading(null, t("report.by.cause")), rowList(CAUSES.map((key) => ({lead: swatch(CAUSE_COLOR[key]), label: t("report.cause." + key), value: cause[key], tip: t("report.cause." + key) + ": " + t("report.cause." + key + ".tip")})), total, {total: t("report.total")}),
+      heading(null, t("report.by.who")), rowList([
+        {lead: ic("agent", 12), label: t("report.who.main"), value: who.main, tip: t("report.who.main") + ": " + t("report.who.main.tip")},
+        {lead: ic("columns", 12), label: t("report.who.subagents") + (subs ? " · " + subs : ""), value: who.subagents, tip: t("report.who.subagents") + ": " + t("report.who.subagents.tip")},
+        {lead: ic("squeeze", 12), label: t("report.who.compaction"), value: who.compaction, tip: t("report.who.compaction") + ": " + t("report.who.compaction.tip")},
+        who.small ? {lead: ic("dots", 12), label: t("report.who.small"), value: who.small, tip: t("report.who.small") + ": " + t("report.who.small.tip")} : null].filter(Boolean), total, {total: t("report.total")}),
+      heading(null, t("report.by.model")), rowList(credits.models.map((entry) => ({lead: ic("brain", 12), label: modelLabel(entry.model), value: entry.total,
+        tip: lines(entry.model + ": " + cr(entry.total) + " Credits · " + callsText(entry.calls), entry.prompts ? t("report.model.prompts", {n: entry.prompts}) : "", t("report.who.main") + ": " + cr(entry.main),
+          t("report.who.subagents") + ": " + cr(entry.subagents), t("report.who.compaction") + ": " + cr(entry.compaction), entry.small ? t("report.who.small") + ": " + cr(entry.small) : "")})), total, {total: t("report.total")})];
+    const mk = credits.makeup;
+    if (mk && mk.parts && mk.parts.length) {
+      body.push(h("h4", null, t("report.makeup"), h("span", {class: "soft", ...tp(t("report.makeup.tip", {calls: mk.calls, aiu: cr(mk.aiu)}))}, ic("info", 12))));
+      const parts = mk.parts.map((part) => ({lead: swatch(part.owner === "harness" ? "var(--c-new)" : "var(--c-read)"), label: t("report.makeup." + part.part) + " · " + t("report.owner." + part.owner), value: part.aiu,
+        tip: t("report.makeup." + part.part) + " · " + t("report.owner." + part.owner) + ": " + t("report.makeup.tokens", {n: n0(part.tokens)})}));
+      body.push(rowList(parts, mk.aiu));
+      const harness = fit(mk.parts.map((part) => part.aiu), mk.aiu, Math.pow(10, -digitsOf(mk.aiu))).filter((value, index) => mk.parts[index].owner === "harness");
+      body.push(h("div", {class: "rp-rows"}, h("div", {class: "rp-r t", ...tp(t("report.harness.tip"))}, h("span"), h("span", null, t("report.harness")), h("span", {class: "v"}, cr(sum(harness), digitsOf(mk.aiu))), h("span", {class: "p"}, pc(portion(mk.harness_aiu, mk.aiu))))));
+    }
+    return card("credits", "credits", "Credits", t("report.credits.tip"), summary, body);
+  }
+
+  // ---- time ----------------------------------------------------------------------------------------------------------------------------------------------------------------
+  function timeCard() {
+    const whole_s = (active || 0) + (waiting || 0), top = hasSplit ? PARTS.map((name) => [name, totals[name + "_s"] || 0]).sort((a, b) => b[1] - a[1])[0] : null;
+    const summary = hasSplit ? [sbar(PARTS.map((name) => [name, totals[name + "_s"] || 0, PART_COLOR[name]]), t("report.time.bar")), figure(pc(portion(top[1], active)), partLabel(top[0]), "", t("report.time.top", {part: partLabel(top[0]), time: clock(top[1])}))]
+      : [h("span", {class: "soft"}, ic("info", 13), " ", t("report.time.nosplit"))];
+    const body = [heading(null, t("report.time.who")), rowList([
+      {lead: swatch("var(--ink)"), label: t("report.active"), value: active, tip: t("report.active") + ": " + t("report.kpi.active.tip")},
+      {lead: swatch("var(--wait)"), label: t("report.waiting"), value: waiting, tip: t("report.waiting") + ": " + t("report.kpi.waiting.tip", {share: whole_s ? pc(waiting / whole_s) : DASH})}], whole_s, {seconds: true})];
+    if (totals.paused_s) body.push(h("div", {class: "rp-rows"}, h("div", {class: "rp-r", ...tp(t("report.paused.tip"))}, ic("pause", 12), h("span", {class: "ell"}, t("report.paused")), h("span", {class: "v"}, clock(totals.paused_s)), h("span", {class: "p"}))));
+    if (hasSplit) {
+      const rows = rowList(PARTS.map((name) => ({lead: swatch(PART_COLOR[name]), label: partLabel(name), value: totals[name + "_s"] || 0, tip: partLabel(name) + ": " + t("report.part.tip." + name)})), active, {seconds: true});
+      rows.append(h("div", {class: "rp-r", ...tp(t("report.hook.tip"))}, h("span"), h("span", {class: "ell soft"}, t("report.hook")), h("span", {class: "v"}, missing(totals.hook_s) ? DASH : clock(totals.hook_s) + (missing(totals.hook_calls) ? "" : " \u00b7 " + t("report.hook.calls", {n: n0(totals.hook_calls)}))), h("span", {class: "p"})));  // an "of which" figure: not a part of the split, nothing is taken off for it
+      body.push(heading(null, t("report.time.inside")), rows);
+    }
+    const waits = (info.waits || []).slice(0, 5);
+    if (waits.length) {
+      body.push(heading(null, t("report.time.longest")), h("div", {class: "rp-rows"}, waits.map((wait) => h("div", {class: "rp-r", ...tp(t("report.wait.tip", {n: wait.after_prompt, reason: t("insight.wait." + wait.reason)}) + (wait.open ? "\n" + t("report.wait.open") : ""))},
+        ic("hourglass", 12), h("span", {class: "ell"}, t("report.wait.row", {n: wait.after_prompt, reason: t("insight.wait." + wait.reason)})), h("span", {class: "v"}, clock(wait.seconds)), h("span", {class: "p"})))));
+    }
+    return card("time", "clock", t("report.time"), t("report.time.title.tip"), summary, body);
+  }
+
+  // ---- prompts -------------------------------------------------------------------------------------------------------------------------------------------------------------
+  function compactedWords(item) { return t("report.context.compacted", {before: n0(item.before), after: n0(item.after)}); }
+
+  function promptRow(entry, longest, dearest, light) {
+    const compact = Boolean(entry.compact);
+    const hv = (text) => (light ? {} : tp(text));
+    const tags = [];
+    if (entry.stage_label) tags.push(h("span", {class: "rp-tag", ...hv(t("report.stage.tip"))}, entry.stage_labels && entry.stage_labels.length > 1 ? entry.stage_labels.join(" → ") : entry.stage_label));
+    if (compact && !(entry.compactions || []).length) tags.push(tag("squeeze", t("report.tag.compact"), "", light ? "" : t("report.tag.compact.tip")));
+    for (const item of entry.compactions || []) tags.push(tag("squeeze", n0(item.before) + "→" + n0(item.after), "", light ? "" : lines(compactedWords(item), priced && !missing(item.aiu) ? t("report.compaction.cost", {aiu: cr(item.aiu)}) : "")));
+    if (entry.failed_tool_calls) tags.push(tag("x", entry.failed_tool_calls, "bad", light ? "" : t("report.tip.failed")));
+    if (entry.denied) tags.push(tag("ban", entry.denied, "hot", light ? "" : t("report.tip.refused")));
+    if (entry.held) tags.push(tag("pause", entry.held, "hot", light ? "" : t("report.tip.held")));
+    if (entry.stop_blocks) tags.push(tag("shield", entry.stop_blocks, "", light ? "" : t("report.tip.blocks")));
+    const timeBar = h("span", {class: "rp-mini", ...hv(t("report.prompt.tbar")), style: `width:${((entry.active_s || 0) / longest * 100).toFixed(1)}%;min-width:2px`},
+      hasSplit && entry.model_s !== null && entry.model_s !== undefined ? PARTS.map((name) => ((entry[name + "_s"] || 0) ? h("i", {style: `width:${((entry[name + "_s"] || 0) / (entry.active_s || 1) * 100).toFixed(1)}%;background:${PART_COLOR[name]}`}) : null))
+        : h("i", {style: "width:100%;background:var(--model)"}));
+    const creditBar = priced && entry.cause ? h("span", {class: "rp-mini", ...hv(t("report.prompt.cbar")), style: `width:${((entry.aiu || 0) / dearest * 100).toFixed(1)}%;min-width:2px`},
+      CAUSES.map((key) => (entry.cause[key] > 0 ? h("i", {style: `width:${(entry.cause[key] / (sum(Object.values(entry.cause)) || 1) * 100).toFixed(1)}%;background:${CAUSE_COLOR[key]}`}) : null))) : h("span");
+    const text = entry.text || "";
+    const body = [];
+    if (!compact) {
+      body.push(h("div", {class: "l"}, h("span", null, ic("list", 12), " ", t("report.prompt.turns", {n: entry.turns || DASH})), h("span", null, ic("run", 12), " ", t("report.prompt.calls", {n: missing(entry.tool_calls) ? DASH : entry.tool_calls})),
+        h("span", null, ic("columns", 12), " ", t("report.prompt.subagents", {n: entry.subagents || 0})), h("span", null, t("report.prompt.tokens", {input: bigK(entry.input_tokens || 0), output: bigK(entry.output_tokens || 0)}))));
+      const runs = (entry.model_calls && entry.model_calls.runs) || [];
+      if (runs.length) body.push(h("div", {class: "l"}, runs.slice(0, 6).map((run) => h("span", {...hv(lines(modelLabel(run.model) + (run.effort ? " · " + run.effort : ""), callsText(run.calls),
+        missing(run.reasoning_tokens) ? "" : t("report.model.reasoning", {n: n0(run.reasoning_tokens)})))}, ic("brain", 12), " ", modelLabel(run.model, "", true) + (run.effort ? " · " + run.effort : "") + " ×" + run.calls)),
+        runs.length > 6 ? h("span", {class: "soft"}, t("report.model.more", {n: runs.length - 6})) : null));
+    }
+    if (priced && entry.cause) body.push(h("div", {class: "l"}, CAUSES.filter((key) => entry.cause[key] >= 0.005).map((key) => h("span", null, h("i", {class: "sq", style: "background:" + CAUSE_COLOR[key]}), " " + t("report.cause." + key) + " ", h("b", null, cr(entry.cause[key]))))));
+    if (!missing(entry.context_tokens)) body.push(h("div", {class: "l"}, h("span", null, ic("reader", 12), " " + t("report.prompt.context") + " ", h("b", null, n0(entry.context_tokens)), " token")));
+    const wait = (info.waits || []).find((item) => item.after_prompt === entry.n);
+    if (entry.waited_after_s && entry.waited_after_s >= 60) body.push(h("div", {class: "l"}, h("span", null, ic("hourglass", 12), " " + t(wait && wait.open ? "report.gap.open" : "report.gap", {time: clock(entry.waited_after_s), reason: t("insight.wait." + (wait ? wait.reason : "reply"))}))));
+    return h("details", {class: "rp-prow"}, h("summary", null, h("span", {class: "pn"}, "#" + entry.n), h("span", {class: "num soft", ...hv(t("report.col.at") + ": " + full(entry.at))}, timeWords(entry.at).replace(/^.* /, "")),
+      h("span", {class: "pg"}, tags), h("span", {class: "ptook num soft"}, clockD(entry.active_s)), priced ? h("span", {class: "num"}, h("b", null, cr(entry.aiu))) : h("span", {class: "soft"}, DASH),
+      h("span", {class: "pb"}, timeBar, creditBar), h("span", {class: "pt ell", ...hv(text ? t("report.prompt.text") + ": " + text : "")}, text)), h("div", {class: "pbody"}, body));
   }
 
   function promptsCard() {
-    const longest = Math.max(...info.prompts.map((entry) => entry.active_s)) || 1;
-    const dearest = Math.max(...info.prompts.map((entry) => entry.aiu || 0)) || 1;
-    const head = [th("#"), th(t("report.col.at")), th(t("report.col.stage")), th(t("report.col.time")), th("", true),
-      hasUsage ? [th("Credits"), th("", true)] : null, th(t("report.col.turns"), true), th(t("report.col.calls"), true)];
-    const columns = hasUsage ? 9 : 7;
-    const rows = [];
-    for (const entry of info.prompts) {
-      const notes = [["report.tag.denied", "denied"], ["report.tag.held", "held"], ["report.tag.blocks", "stop_blocks"], ["report.tag.failed", "failed_tool_calls"]]
-        .filter(([, field]) => entry[field]).map(([key, field]) => [" ", tag(t(key, {n: entry[field]}), field === "held" ? "" : "bad")]);  // a held call waited for the person: not a fault (C12 RB-N6)
-      if (entry.compactions && entry.compactions.length) notes.push([" ", h("span", {class: "tag", title: compactedText(entry.compactions)}, t("report.tag.compacted", {n: entry.compactions.length}))]);
-      const mark = modelMark(entry);
-      rows.push(h("tr", null,
-        h("td", null, entry.n), h("td", {class: "when"}, timeSpan(entry.at)),
-        h("td", null, tag(entry.stage_labels && entry.stage_labels.length > 1 ? entry.stage_labels.join(" \u2192 ") : entry.stage_label || entry.stage), notes, entry.text ? h("div", {class: "sub said", title: entry.text}, entry.text) : null, mark ? mark("in") : null),
-        h("td", {class: "grow"}, bar(timeParts(entry), longest)), num(clock(entry.active_s)),
-        hasUsage ? [h("td", {style: "width:14%"}, bar([["usage", entry.aiu || 0, "Credits " + amount(entry.aiu)]], dearest, true)), num(amount(entry.aiu))] : null,
-        num(entry.turns || "-"), num(entry.tool_calls)));
-      if (mark) rows.push(h("tr", {class: "tr-model"}, h("td"), h("td", {colspan: columns - 1}, mark(""))));
-      if (entry.waited_after_s && entry.waited_after_s >= 60) {
-        const wait = info.waits.find((item) => item.after_prompt === entry.n);
-        rows.push(h("tr", {class: "gap"}, h("td"), h("td", {colspan: columns - 1},
-          "⏸ " + t(wait && wait.open ? "report.gap.open" : "report.gap", {time: clock(entry.waited_after_s), reason: t("insight.wait." + (wait ? wait.reason : "reply"))}))));
-      }
+    const rows = info.prompts;
+    const longest = Math.max(...rows.map((entry) => entry.active_s || 0)) || 1, dearest = Math.max(...rows.map((entry) => entry.aiu || 0)) || 1;
+    const real = rows.filter((entry) => !entry.compact);
+    const dear = priced ? real.filter((entry) => entry.aiu).sort((a, b) => b.aiu - a.aiu)[0] : null;
+    const slow = real.slice().sort((a, b) => (b.active_s || 0) - (a.active_s || 0))[0];
+    const values = rows.map((entry) => (priced ? (entry.aiu === null ? null : entry.aiu) : entry.active_s));
+    const summary = [spark(values.slice(0, 300), rows.slice(0, 300).map((entry) => entry.compact), priced ? t("report.prompts.spark.credits", {n: totals.compacts || 0}) : t("report.prompts.spark.time")),
+      dear ? figure("#" + dear.n, cr(dear.aiu), "", t("report.prompts.dear", {n: dear.n, aiu: cr(dear.aiu), share: pc(portion(dear.aiu, credits.total))}))
+        : slow ? figure("#" + slow.n, clockD(slow.active_s), "", t("report.prompts.slow", {n: slow.n, time: clock(slow.active_s)})) : null];
+    const body = [];
+    const LIMIT = 20;
+    if (rows.length > LIMIT && priced) {
+      body.push(heading("credits", t("report.prompts.top")), real.filter((entry) => entry.aiu).sort((a, b) => b.aiu - a.aiu).slice(0, 5).map((entry) => promptRow(entry, longest, dearest, false)), heading("list", t("report.prompts.bytime")));
     }
-    return card(t("report.prompts"), table(head, rows), hasSplit ? legend(PARTS.map((name) => [name, partLabel(name), ""])) : null);
+    body.push(rows.slice(0, LIMIT).map((entry) => promptRow(entry, longest, dearest, false)));
+    if (rows.length > LIMIT) body.push(h("details", {class: "rp-more"}, h("summary", null, ic("chevron-down", 13), t("report.more.prompts", {n: rows.length - LIMIT})), rows.slice(LIMIT).map((entry) => promptRow(entry, longest, dearest, false))));
+    return card("prompts", "list", t("report.prompts"), t("report.prompts.tip"), summary, body);
   }
 
-  // (routing record, 1.9.x) What the board decided for each message it sent: what it ran on, how full the context was, whether the cache was cold, and an estimate of what the decision saved.
-  // All of it rides on the report data (`think` of a prompt, `routing` of the task); a prompt typed in the editor has no `think` and is a hollow cell. A missing number leaves its place empty.
+  // ---- stages ------------------------------------------------------------------------------------------------------------------------------------------------------------
+  function stagesCard() {
+    const stages = info.stages;
+    if (!(stages.length > 1 || (stages.length && stages[0].stage !== "doing"))) return null;
+    const gray = ["var(--ink)", "var(--c-new)", "var(--c-sub)", "var(--c-read)", "var(--other)", "var(--track)"];
+    const key = priced ? "aiu" : "active_s";
+    const totalTime = sum(stages, "active_s") || 1;
+    const aiuFit = priced ? fit(stages.map((stage) => stage.aiu || 0), credits.total, Math.pow(10, -digitsOf(credits.total))) : null;
+    const rows = stages.map((stage, index) => h("div", {class: "rp-r2"},
+      h("span", {class: "ell"}, h("b", null, stage.label), h("span", {class: "soft"}, " · " + t("report.stage.prompts", {n: stage.prompts}))),
+      h("span", {class: "v num", ...tp(lines(stage.label + ": " + clock(stage.active_s) + " · " + pc(stage.share_time), !missing(stage.model_s) ? t("report.col.thinking") + ": " + clock(stage.model_s) : ""))}, clockD(stage.active_s)),
+      h("span", {class: "v num"}, priced ? cr(aiuFit[index], digitsOf(credits.total)) : DASH), h("span", {class: "bar1"}, h("i", {style: `width:${((stage.active_s || 0) / totalTime * 100).toFixed(1)}%`})),
+      h("span", {class: "rp-note full"}, h("span", {...tp(t("report.stage.calls"))}, ic("run", 12), stage.tool_calls),
+        stage.failed_tool_calls ? tag("x", stage.failed_tool_calls, "bad", t("report.tip.failed")) : null, stage.denied ? tag("ban", stage.denied, "hot", t("report.tip.refused")) : null, stage.held ? tag("pause", stage.held, "hot", t("report.tip.held")) : null,
+        h("span", {...tp(t("report.stage.subagents"))}, ic("columns", 12), stage.subagents + (stage.subagents ? " · " + clock(stage.subagent_s) : "")),
+        h("span", null, t("report.stage.tokens", {input: bigK(stage.input_tokens || 0), output: bigK(stage.output_tokens || 0)})))));
+    const summary = [sbar(stages.map((stage, index) => [stage.label, stage[key] || 0, gray[index % 6]]), t(priced ? "report.stages.bar.credits" : "report.stages.bar.time")), figure(stages.length, t("report.stages.n"))];
+    return card("stages", "chart", t("report.stages"), t("report.stages.tip"), summary, h("div", {class: "rp-rows"}, rows));
+  }
+
+  // ---- subagents -----------------------------------------------------------------------------------------------------------------------------------------------------------
+  // failed / refused / held of a subagent: the three marks, nothing drawn for 0
+  const marks = (entry) => [entry.failed ? tag("x", entry.failed, "bad", t("report.tip.failed")) : null, entry.denied ? tag("ban", entry.denied, "hot", t("report.tip.refused")) : null, entry.held ? tag("pause", entry.held, "hot", t("report.tip.held")) : null];
+  function subagentsCard() {
+    const subs = info.subagents;
+    if (!subs.length) return null;
+    const total = priced ? credits.who.subagents : null;
+    const digits = priced ? digitsOf(credits.total) : 2;
+    const fitted = priced ? fit(subs.map((entry) => entry.aiu || 0), total, Math.pow(10, -digits)) : null;
+    const gray = (index) => `hsl(0 0% ${20 + (index * 9) % 60}%)`;
+    const rowOf = (entry, index, light) => h("div", {class: "rp-r2"}, h("span", {class: "ell", ...(light ? {} : tp(lines(entry.agent + ": " + t("report.sub.from", {n: entry.prompt, time: timeWords(entry.at)}), t("report.sub.model", {model: entry.model}),
+      t("report.sub.run", {time: clockD(entry.seconds), tokens: n0(entry.tokens), calls: n0(entry.tool_calls)}), priced && entry.model_calls ? t("report.sub.reread", {calls: entry.model_calls, aiu: cr(entry.reread), cold: cr((entry.cause ? entry.cause.expired + entry.cause.warm : 0))}) : "")))},
+      h("b", null, "#" + entry.n), " " + entry.agent, h("span", {class: "soft"}, " · " + t("report.sub.prompt", {n: entry.prompt})), " ", marks(entry)), h("span", {class: "v num"}, clockD(entry.seconds)),
+      h("span", {class: "v num"}, priced && !missing(entry.aiu) ? cr(fitted[index], digits) : DASH));
+    const summary = [priced ? sbar(subs.map((entry, index) => [entry.agent, entry.aiu || 0, gray(index)]), t("report.subs.bar")) : null, figure(subs.length, t("report.subs.n")),
+      priced ? figure(cr(total), "Credits · " + pc(portion(total, credits.total)), "", t("report.subs.sum.tip")) : null];
+    const LIMIT = 25;
+    const body = [h("div", {class: "rp-rows"}, subs.slice(0, LIMIT).map((entry, index) => rowOf(entry, index, false)))];
+    if (subs.length > LIMIT) body.push(h("details", {class: "rp-more"}, h("summary", null, ic("chevron-down", 13), t("report.more.subagents", {n: subs.length - LIMIT})), h("div", {class: "rp-rows"}, subs.slice(LIMIT).map((entry, index) => rowOf(entry, index + LIMIT, false)))));
+    return card("subs", "columns", t("report.subagents"), t("report.subagents.tip"), summary, body);
+  }
+
+  // ---- context -------------------------------------------------------------------------------------------------------------------------------------------------------------
+  function contextCard() {
+    const points = info.prompts.filter((entry) => !missing(entry.context_tokens));
+    if (points.length < 2) return null;
+    const top = Math.max(...points.map((entry) => entry.context_tokens)) || 1, peak = totals.context_tokens_max, window = info.ran && info.ran.window;
+    const squeezed = (entry) => Boolean(entry.compact) || (entry.compactions || []).length > 0;
+    const ring = window && peak ? Math.round(peak / window * 100) : null;
+    const summary = [spark(points.slice(0, 300).map((entry) => entry.context_tokens), points.slice(0, 300).map(squeezed), t("report.context.spark")), figure(n0(peak), t("report.context.peak"), "", lines(t("report.context.peak.tip"),
+      info.ran && info.ran.end && !missing(info.ran.end.tokens) ? t("report.ran.end.tip", {tokens: n0(info.ran.end.tokens)}) + (!missing(info.ran.end.percent) ? " (" + Math.round(info.ran.end.percent) + "%)" : "") : "")),
+      ring !== null ? h("span", {class: "n" + (ring > 70 ? " bad" : ring >= 50 ? " warn" : ""), ...tp(t("report.context.ring.tip", {peak: n0(peak), window: n0(window)}))}, ringIcon(ring), h("b", null, ring + "%")) : null];
+    let before = null;
+    const bars = h("div", {class: "rp-bars s ctx" + (points.length > 100 ? " many" : ""), role: "group", "aria-label": t("report.context")}, points.slice(0, 300).map((entry) => {
+      const change = before === null ? "" : " (" + (entry.context_tokens >= before ? "+" : "−") + n0(Math.abs(entry.context_tokens - before)) + ")";
+      before = entry.context_tokens;
+      return h("span", {class: "b", ...tp(t("report.context.point", {n: entry.n, tokens: n0(entry.context_tokens)}) + change + (squeezed(entry) ? t("report.context.squeezed") : ""))},
+        squeezed(entry) ? h("i", {class: "dotc"}) : null, h("i", {style: `height:${(entry.context_tokens / top * 100).toFixed(1)}%;background:var(--c-new)`}));
+    }));
+    const body = [rove(bars), note(h("span", null, t("report.context.note", {first: n0(totals.context_tokens_first), largest: n0(peak)})), h("span", null, ic("squeeze", 12), t("report.context.hollow")))];
+    const compactions = [];
+    info.prompts.forEach((entry) => (entry.compactions || []).forEach((item) => compactions.push([entry, item])));
+    if (compactions.length) {
+      body.push(heading(null, t("report.context.compactions")), h("div", {class: "rp-rows"}, compactions.map(([entry, item]) => h("div", {class: "rp-r", ...tp(lines(t("report.context.crow", {n: entry.n, before: n0(item.before), after: n0(item.after), less: n0(item.before - item.after)}), priced && !missing(item.aiu) ? t("report.compaction.cost", {aiu: cr(item.aiu)}) : ""))},
+        ic("squeeze", 12), h("span", {class: "ell"}, t("report.context.crow.short", {n: entry.n, before: n0(item.before), after: n0(item.after)})), h("span", {class: "v"}, priced ? cr(item.aiu) : DASH), h("span", {class: "p"})))));
+    }
+    return card("context", "reader", t("report.context"), t("report.context.tip"), summary, body);
+  }
+
+  // ---- the cache and the re-read ---------------------------------------------------------------------------------------------------------------------------------------------
+  function cacheCard() {
+    const calls = (info.cache && info.cache.calls) || [];
+    if (calls.length < 2) return null;
+    const top = Math.max(...calls.map((call) => call.input)) || 1;
+    const hit = portion(totals.cache_read_tokens, totals.cache_input_tokens);
+    const expired = totals.cache_cold_calls || 0, warm = totals.cache_warm_rewrite_calls || 0;
+    const writeColor = (call) => (call.state === "expired" ? "var(--bad)" : call.warm_rewrite ? "var(--hot-dot)" : "var(--other)");
+    const summary = [h("span", {class: "rp-spark many", role: "img", "aria-label": t("report.cache.spark"), ...tp(t("report.cache.spark"))}, calls.slice(-120).map((call) => h("i", {style: `height:${Math.max(6, Math.round(call.input / top * 100))}%;background:${call.state === "expired" ? "var(--bad)" : call.warm_rewrite ? "var(--hot-dot)" : "var(--c-new)"}`}))),
+      missing(hit) ? null : figure(pc(hit), t("report.cache.hit.short"), "", t("report.cache.hit.tip")), figure(expired, t("report.cache.expired.short"), expired ? "bad" : "", t("report.cache.expired.tip")),
+      warm ? figure(warm, t("report.cache.warm.short"), "hot", t("report.cache.warm.tip")) : null];
+    const words = (call) => lines(t("report.cache.point", {n: call.n, at: timeWords(call.at, true), state: ({first: t("report.cache.state.first"), warm: t("report.cache.state.warm"), expired: t("report.cache.state.expired")})[call.state] || call.state}),
+      t("report.cache.sizes", {read: n0(call.read), write: n0(call.write), input: n0(call.input), hit: call.input ? pc(Math.min(1, call.read / call.input)) : DASH}),
+      !missing(call.gap_s) ? t("report.cache.gap", {gap: clock(call.gap_s)}) + (!missing(call.life_s) ? " " + t("report.cache.life", {life: clock(call.life_s)}) : "") : "",
+      call.cause ? t("report.cache.reread", {aiu: cr(call.cause.read + call.cause.expired + call.cause.warm)}) + (call.cause.read + call.cause.expired + call.cause.warm ? " (" + t("report.cause.read") + " " + cr(call.cause.read) + (call.cause.expired ? ", " + t("report.cause.expired") + " " + cr(call.cause.expired) : "") + (call.cause.warm > 0.005 ? ", " + t("report.cause.warm") + " " + cr(call.cause.warm) : "") + ")" : "") : t("report.cache.reread.none"));
+    const bars = h("div", {class: "rp-bars" + (calls.length > 100 ? " many" : ""), role: "group", "aria-label": t("report.cache.title")}, calls.map((call) => {
+      const rest = Math.max(0, call.input - call.read - call.write);
+      return h("span", {class: "b", ...tp(words(call))}, h("i", {style: `height:${(rest / top * 100).toFixed(1)}%;background:var(--c-new)`}), h("i", {style: `height:${(call.write / top * 100).toFixed(1)}%;background:${writeColor(call)}`}), h("i", {style: `height:${(call.read / top * 100).toFixed(1)}%;background:var(--c-read)`}));
+    }));
+    const body = [rove(bars), h("div", {class: "rp-legend"}, [["var(--c-read)", "report.cache.read"], ["var(--other)", "report.cache.write"], ["var(--c-new)", "report.cache.rest"], ["var(--bad)", "report.cache.state.expired.legend"], ["var(--hot-dot)", "report.cache.warm.short"]]
+      .map(([color, key]) => h("span", null, h("i", {style: "background:" + color}), t(key))))];
+    if (info.cache.calls_total > calls.length) body.push(note(h("span", null, t("report.cache.more", {shown: calls.length, total: info.cache.calls_total}))));
+    if (priced && credits.reread) {
+      const reread = credits.reread, total = credits.total, subs = info.subagents.filter((entry) => entry.reread);
+      const subSum = sum(subs, "reread");
+      const entries = [{lead: ic("agent", 12), label: t("report.who.main"), value: reread.main, tip: lines(t("report.who.main") + ": " + t("report.reread.main.tip"), t("report.reread.main.read", {aiu: cr(reread.read - sum(subs.map((entry) => (entry.cause ? entry.cause.read : 0))))}),
+        t("report.reread.main.expired", {aiu: cr(reread.expired - sum(subs.map((entry) => (entry.cause ? entry.cause.expired : 0)))), n: expired}), t("report.reread.main.warm", {aiu: cr(reread.warm - sum(subs.map((entry) => (entry.cause ? entry.cause.warm : 0)))), n: warm}))}]
+        .concat(subs.slice(0, 12).map((entry) => ({lead: ic("columns", 12), label: entry.agent + " #" + entry.n, value: entry.reread, tip: t("report.reread.sub.tip", {name: entry.agent, aiu: cr(entry.reread), cold: cr(entry.cause ? entry.cause.expired + entry.cause.warm : 0)})})));
+      body.push(heading("history", t("report.reread")), rowList(entries.concat(subs.length > 12 ? [{lead: ic("dots", 12), label: t("report.reread.others", {n: subs.length - 12}), value: sum(subs.slice(12), "reread"), tip: ""}] : []), reread.total, {total: t("report.total"), totalTip: t("report.reread.total.tip")}));
+      void subSum; void total;
+    }
+    return card("cache", "db", t("report.cache"), t("report.cache.tip"), summary, body);
+  }
+
+  // ---- tools ---------------------------------------------------------------------------------------------------------------------------------------------------------------
+  function toolsCard() {
+    const tools = info.tools;
+    if (!tools.length) return null;
+    const LIMIT = 15, slowest = Math.max(...tools.map((tool) => tool.total_s || 0)) || 1, calls = sum(tools, "calls");
+    const top = tools.slice().sort((a, b) => b.total_s - a.total_s)[0];
+    const summary = [figure(n0(calls), t("report.tools.calls"), "", t("report.tools.calls.tip")), figure(top.name, clock(top.total_s), "", t("report.tools.time.tip"))];
+    const head = h("tr", null, h("th", null, t("report.col.tool")), th(t("report.col.calls"), true), h("th", {class: "num", ...tp(t("report.tools.time.tip"))}, t("report.col.total"), " ", ic("info", 11)), th(t("report.col.longest"), true),
+      h("th", {class: "num", ...tp(t("report.tools.outcome.tip"))}, t("report.tools.outcome")), th(t("report.col.result_tokens"), true));
+    const second = (tool) => h("td", {class: "num"}, h("span", {class: tool.failed ? "bad" : null, ...tp(t("report.tip.failed"))}, tool.failed), " / ", h("span", {class: tool.denied ? "hot" : null, ...tp(t("report.tip.refused"))}, tool.denied), " / ", h("span", {class: tool.held ? "hot" : null, ...tp(t("report.tip.held"))}, tool.held));
+    const seconds = fit(tools.map((tool) => tool.total_s || 0), sum(tools, "total_s"), 1);  // the rows shown add up to the total shown
+    const rowOf = (tool, hidden, index) => h("tr", {hidden: hidden ? "" : null, class: hidden ? "extra" : null}, h("td", {class: "ell", ...tp(tool.name + (tool.subagent ? "\n" + t("report.tools.subagent") : ""))}, h("b", null, tool.name), h("span", {class: "bar1"}, h("i", {style: `width:${((tool.total_s || 0) / slowest * 100).toFixed(1)}%`}))),
+      num(n0(tool.calls)), num(clock(seconds[index])), num(clock(tool.max_s)), second(tool), num(n0(tool.result_tokens)));
+    const rows = tools.map((tool, index) => rowOf(tool, index >= LIMIT, index));
+    const total = h("tr", {class: "tot"}, h("td", null, h("b", null, t("report.tools.total"))), num(n0(calls)), num(clock(Math.round(sum(tools, "total_s")))), num(clock(Math.max(...tools.map((tool) => tool.max_s || 0)))),
+      h("td", {class: "num"}, sum(tools, "failed"), " / ", sum(tools, "denied"), " / ", sum(tools, "held")), num(n0(sum(tools, "result_tokens"))));
+    const inSubs = {failed: sum(info.subagents, "failed"), denied: sum(info.subagents, "denied"), held: sum(info.subagents, "held")};
+    const subsLine = inSubs.failed || inSubs.denied || inSubs.held ? h("tr", {class: "tot sub", ...tp(t("report.tools.insubs.tip"))}, h("td", {class: "soft"}, ic("columns", 12), " ", t("report.tools.insubs")), num(""), num(""), num(""), h("td", {class: "num"}, inSubs.failed, " / ", inSubs.denied, " / ", inSubs.held), num("")) : null;
+    const body = [h("div", {class: "scroll"}, h("table", {class: "rp-table"}, head, rows, total, subsLine))];
+    if (tools.length > LIMIT) {
+      const button = h("button", {type: "button", class: "rp-link", "aria-expanded": "false"}, ic("chevron-down", 13), t("report.more.tools", {n: tools.length - LIMIT}));
+      button.addEventListener("click", () => {
+        const open = button.getAttribute("aria-expanded") !== "true";
+        button.setAttribute("aria-expanded", String(open));
+        for (const row of document.querySelectorAll("#c-tools tr.extra")) row.hidden = !open;
+      });
+      body.push(button);
+    }
+    return card("tools", "run", t("report.tools"), t("report.tools.tip"), summary, body);
+  }
+
+  // ---- routing record (1.9.x): what the board decided for each message it sent ---------------------------------------------------------------------------------------------------
   const LEVEL_KEYS = ["", "desk.rw.brain.deep", "desk.rw.brain.smart", "desk.rw.brain.max"];
   function savedHow(how) {
     if (!how) return "";
@@ -208,202 +503,36 @@
   function routingCard() {
     const routing = info.routing, sent = info.prompts.filter((entry) => entry.think);
     if (!routing || !sent.length) return null;
-    const typed = info.prompts.length - sent.length;
-    const models = [];
-    for (const entry of sent) if (entry.think.model && !models.includes(entry.think.model)) models.push(entry.think.model);
-    const shade = (model) => "m" + Math.min(3, Math.max(0, models.indexOf(model)));
-    const full = (think) => (think.history !== null && think.history !== undefined && think.window ? Math.min(1, think.history / think.window) : null);
-    const fullTip = (think) => t("report.route.ctx.tip", {used: amount(think.history), window: amount(think.window), pct: percent(full(think))});
+    const full = (think) => (!missing(think.history) && think.window ? Math.min(1, think.history / think.window) : null);
     const levelOf = (think) => (LEVEL_KEYS[think.level] ? t(LEVEL_KEYS[think.level]) : "");
     const placeOf = (think) => (think.place && think.place.chat) || "";
-    const has = {raised: false, compact: false, fresh: false, cold: false, full: false};
-
-    // the headline: one sentence, the counts that are not 0, and the estimate on the right
-    const off = (routing.differs || 0) + (routing.failed || 0);
+    const differs = routing.differs || 0;
     const allSame = sent.every((entry) => entry.think.check === "same");
-    const say = routing.differs ? t("report.route.differs", {k: routing.differs, n: sent.length}) : allSame ? t("report.route.ok", {n: sent.length}) : t("report.route.sent", {n: sent.length});
-    const facts = [routing.failed ? t("report.route.failed", {n: routing.failed}) : "", routing.compactions ? t("report.route.compacted", {n: routing.compactions}) : "",
-      routing.new_chats ? t("report.route.newchat", {n: routing.new_chats}) : "", routing.switches ? t("report.route.switched", {n: routing.switches}) : ""].filter(Boolean);
-    const paidTip = routing.paid ? "\n" + t("report.route.paid.tip", {n: amount(routing.paid)}) : "";
-    const sum = routing.saved ? h("span", {class: "rt-sum good", title: t("report.route.saved.tip") + paidTip, tabindex: "0"}, h("b", null, "≈ " + amount(routing.saved)), " " + t("report.route.saved"))
-      : routing.paid ? h("span", {class: "rt-sum", title: t("report.route.saved.tip"), tabindex: "0"}, h("b", null, "≈ " + amount(routing.paid)), " " + t("report.route.paid")) : null;
-    const head = h("div", {class: "rt-head"}, h("i", {class: "rt-dot" + (off ? " hot" : "")}), h("b", null, say), facts.length ? h("span", {class: "sub"}, facts.join(" · ")) : null, h("span", {class: "rt-grow"}), sum);
-
-    // the strip: one cell a prompt; its height is how full the context was
-    const strip = h("div", {class: "rt-strip", role: "img", "aria-label": t("report.route")});
-    for (const entry of info.prompts) {
-      const think = entry.think;
-      if (!think) { strip.append(h("span", {class: "rt-col"}, h("span", {class: "rt-box"}, h("i", {class: "rt-cell typed", title: t("report.route.cell", {n: entry.n}) + " · " + t("report.route.lg.typed")})), h("span", {class: "rt-under"}))); continue; }
-      const part = full(think), place = placeOf(think), cold = think.cache === "cold";
-      has.raised = has.raised || think.level > 0; has.compact = has.compact || place === "compact"; has.fresh = has.fresh || place === "new"; has.cold = has.cold || cold; has.full = has.full || part !== null;
-      const tip = [t("report.route.cell", {n: entry.n}), think.model + (think.effort ? " · " + think.effort : ""), levelOf(think), part !== null ? fullTip(think) : "", cold ? t("report.route.cold") : ""].filter(Boolean).join(" · ");
-      if (place === "new") strip.append(h("i", {class: "rt-new", title: t("report.route.place.new")}));
-      if (place === "compact") strip.append(h("span", {class: "rt-sq", title: t("report.route.place.compact")}, uiIcon("squeeze", 11)));
-      strip.append(h("span", {class: "rt-col"},
-        h("span", {class: "rt-box"}, h("i", {class: "rt-cell " + shade(think.model) + (think.level > 0 ? " up" : ""), style: "height:" + Math.max(12, Math.round((part === null ? 0.5 : part) * 100)) + "%", title: tip})),
-        h("span", {class: "rt-under"}, cold ? uiIcon("snow", 10) : null)));
-    }
-    const key = (node, label) => h("span", null, node, " " + label);
-    const keys = h("div", {class: "legend rt-keys"},
-      models.map((model) => key(h("i", {class: "rt-cell " + shade(model)}), model)),
-      has.raised ? key(h("i", {class: "rt-line"}), t("report.route.lg.raised")) : null,
-      has.compact ? key(uiIcon("squeeze", 11), t("report.route.lg.compact")) : null,
-      has.fresh ? key(h("i", {class: "rt-new"}), t("report.route.lg.new")) : null,
-      has.full ? key(h("i", {class: "rt-steps"}), t("report.route.lg.full")) : null,
-      has.cold ? key(h("span", {class: "rt-cold"}, uiIcon("snow", 11)), t("report.route.lg.cold")) : null,
-      typed ? key(h("i", {class: "rt-cell typed"}), t("report.route.lg.typed") + " (" + typed + ")") : null);
-
-    // the table: one row a message the board sent
-    const columns = [th("#"), th(t("report.col.at")), th(t("report.route.col.prompt")), th(t("report.route.col.ran")), th(t("report.route.col.context")), th(t("report.route.col.saved"), true), hasUsage ? th("Credits", true) : null];
-    const rows = sent.map((entry) => {
+    const say = differs ? t("report.route.differs", {k: differs, n: sent.length}) : allSame ? t("report.route.ok", {n: sent.length}) : t("report.route.sent", {n: sent.length});  // "as asked" only when every message could be compared
+    const summary = [figure(differs || sent.length, t(differs ? "report.route.differs.short" : "report.route.sent.short"), differs ? "hot" : "", say),
+      routing.saved ? figure("≈ " + cr(routing.saved), t("report.route.saved"), "good", lines(t("report.route.saved.tip"), routing.paid ? t("report.route.paid.tip", {n: amount(routing.paid)}) : "")) : null];
+    const facts = [[routing.failed, "warn", "report.route.failed"], [routing.compactions, "squeeze", "report.route.compacted"], [routing.new_chats, "plus", "report.route.newchat"], [routing.switches, "loop", "report.route.switched"]]
+      .filter(([count]) => count).map(([count, icon, key]) => h("span", null, ic(icon, 12), t(key, {n: count})));
+    if (routing.paid) facts.push(h("span", {...tp(t("report.route.paid.tip", {n: amount(routing.paid)}))}, ic("credits", 12), t("report.route.paid") + " ≈ " + cr(routing.paid)));
+    const body = [facts.length ? note(facts) : null];
+    body.push(h("div", {class: "rp-spark many wide", role: "img", "aria-label": t("report.route"), ...tp(t("report.route.strip"))}, sent.map((entry) => { const part = full(entry.think); return h("i", {class: entry.think.cache === "cold" ? "on" : null, style: "height:" + (part === null ? 50 : Math.max(12, Math.min(100, Math.round(part * 100)))) + "%"}); })));
+    body.push(h("div", {class: "rp-rows"}, sent.map((entry) => {
       const think = entry.think, part = full(think), place = placeOf(think);
-      const why = think.reason && think.reason !== "failed" ? t("ui.brain.why." + think.reason) : "";
-      const ran = [think.model ? h("span", {class: "tag model", title: why || null}, think.model + (think.effort ? " \u00b7 " + think.effort : "")) : null,
-        think.check === "differs" ? h("i", {class: "rt-dot bad", title: t("report.route.asked", {model: think.model}), tabindex: "0"}) : null,
-        think.reason === "failed" || (think.place && think.place.reason === "failed") ? h("i", {class: "rt-dot off", title: t("report.route.failed.one"), tabindex: "0"}) : null,
-        levelOf(think) ? h("span", {class: "badge brain"}, levelOf(think)) : null,
-        place === "compact" ? h("span", {class: "rt-sq", title: t("report.route.place.compact")}, uiIcon("squeeze", 12)) : null,
-        place === "new" ? h("span", {class: "rt-sq", title: t("report.route.place.new")}, uiIcon("plus", 12)) : null];
-      const context = part === null ? null : [h("span", {class: "rt-ctx", title: fullTip(think)}, bar([["usage", part, ""]], 1, true)), h("span", {class: "rt-pct", title: fullTip(think)}, percent(part)),
-        think.cache === "cold" ? h("span", {class: "rt-cold", title: t("report.route.cold")}, uiIcon("snow", 12)) : null];
-      const figure = typeof think.saved === "number" ? think.saved : null;
-      const saved = figure === null ? "" : h("span", {class: figure > 0 ? "rt-saved" : "rt-lost", tabindex: "0",
-        title: [savedHow(think.saved_how), figure < 0 ? t("report.route.lost") : "", t("report.route.saved.tip")].filter(Boolean).join("\n")}, "≈" + (figure < 0 ? "−" : "") + amount(Math.abs(figure)));
-      return h("tr", null, h("td", {title: entry.text || null}, entry.n), h("td", {class: "when"}, timeSpan(entry.at)), h("td", {class: "rt-said", title: entry.text || null}, entry.text || ""),  // the number carries the words too: a narrow window drops the column
-        h("td", {class: "rt-ran"}, ran), h("td", {class: "rt-context"}, context), num(saved), hasUsage ? num(amount(entry.aiu)) : null);
-    });
-    return h("div", {class: "card rt"}, h("h2", null, t("report.route")), head, strip, keys, table(columns, rows));
+      const tags = [levelOf(think) ? tag("brain", levelOf(think), "", t("report.route.level")) : null, think.cache === "cold" ? tag("snow", "", "", t("report.route.cold")) : null,
+        place === "compact" ? tag("squeeze", "", "", t("report.route.place.compact")) : null, place === "new" ? tag("plus", "", "", t("report.route.place.new")) : null,
+        think.check === "differs" ? tag("warn", "", "bad", t("report.route.asked", {model: think.model})) : null, think.reason === "failed" || (think.place && think.place.reason === "failed") ? tag("warn", "", "", t("report.route.failed.one")) : null];
+      const saved = typeof think.saved === "number" ? think.saved : null;
+      return h("div", {class: "rp-r2"}, h("span", {class: "ell", ...tp(think.reason && think.reason !== "failed" ? t("ui.brain.why." + think.reason) : "")}, h("b", null, "#" + entry.n), h("span", {class: "soft"}, " " + think.model + (think.effort ? " · " + think.effort : ""))),
+        h("span", {class: "v num", ...tp(part === null ? t("report.route.ctx.none") : t("report.route.ctx.tip", {used: amount(think.history), window: amount(think.window), pct: pc(part)}))}, part === null ? DASH : pc(part)),
+        h("span", {class: "v num", ...tp(saved === null ? "" : lines(savedHow(think.saved_how), saved < 0 ? t("report.route.lost") : "", t("report.route.saved.tip")))}, saved === null ? "" : "≈" + (saved < 0 ? "−" : "") + cr(Math.abs(saved))),
+        h("span", {class: "rp-note full"}, h("span", null, tags), priced && !missing(entry.aiu) ? h("span", {class: "num"}, cr(entry.aiu) + " Credits") : null));
+    })));
+    return card("route", "agent", t("report.route"), t("report.route.title.tip"), summary, body);
   }
 
-  function stagesCard() {
-    if (!(info.stages.length > 1 || (info.stages.length && info.stages[0].stage !== "doing"))) return null;
-    const has = (key) => info.stages.some((stage) => stage[key] !== null && stage[key] !== undefined);
-    const thinking = has("model_s"), tokens = has("input_tokens");
-    const head = [th(t("report.col.stage")), th(t("report.col.prompts"), true), th(t("report.col.time")), th("", true), hasUsage ? [th("Credits"), th("", true)] : null,
-      thinking ? th(t("report.col.thinking"), true) : null, th(t("report.col.calls"), true), th(t("report.col.subagents"), true), tokens ? th(t("report.col.tokens_io"), true) : null];
-    const rows = info.stages.map((stage) => h("tr", null,
-      h("td", null, stage.label), num(stage.prompts),
-      h("td", {style: "width:20%"}, bar([["work", stage.share_time, percent(stage.share_time)]], 1, true)),
-      num(clock(stage.active_s) + " · " + percent(stage.share_time)),
-      hasUsage ? [h("td", {style: "width:20%"}, bar([["usage", stage.share_aiu, percent(stage.share_aiu)]], 1, true)), num(amount(stage.aiu) + " · " + percent(stage.share_aiu))] : null,
-      thinking ? num(clock(stage.model_s)) : null,
-      num(stage.failed_tool_calls ? t("report.stage.calls_failed", {calls: stage.tool_calls, failed: stage.failed_tool_calls}) : String(stage.tool_calls)),
-      num(stage.subagents ? stage.subagents + " · " + clock(stage.subagent_s) : "-"),
-      tokens ? num(amount(stage.input_tokens) + " / " + amount(stage.output_tokens)) : null));
-    return card(t("report.stages"), table(head, rows));
-  }
-
-  // What Copilot did when it compacted the context during one prompt: tokens before and after, each time.
-  function compactedText(items) {
-    return items.map((item) => t("report.context.compacted", {before: amount(item.before), after: amount(item.after)})).join(" ");
-  }
-
-  // One line over the prompts; a prompt with no number is skipped. A prompt in which the context was compacted has a hollow dot.
-  function contextCard() {
-    const points = info.prompts.map((entry, index) => [index, entry.context_tokens]).filter(([, value]) => value !== null);
-    if (points.length < 2) return null;
-    const NS = "http://www.w3.org/2000/svg";
-    const width = 1000, height = 120, pad = 10;
-    const top = Math.max(...points.map(([, value]) => value)) || 1;
-    const last = Math.max(1, info.prompts.length - 1);
-    const spots = points.map(([index, value]) => [pad + (index / last) * (width - 2 * pad), height - pad - (value / top) * (height - 2 * pad)]);
-    const svg = document.createElementNS(NS, "svg");
-    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
-    svg.setAttribute("preserveAspectRatio", "none");
-    const line = document.createElementNS(NS, "polyline");
-    line.setAttribute("points", spots.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" "));
-    line.setAttribute("class", "line");
-    svg.append(line);
-    const tip = h("div", {class: "tip", role: "tooltip", hidden: ""});
-    const words = (order) => {
-      const [index, value] = points[order];
-      const before = order ? points[order - 1][1] : null;
-      const change = before === null ? "" : t("report.context.change", {delta: (value >= before ? "+" : "-") + amount(Math.abs(value - before))});
-      const squeezed = info.prompts[index].compactions || [];
-      return t("report.context.point", {n: index + 1, at: timeWords(info.prompts[index].at), tokens: amount(value)}) + change +
-        (squeezed.length ? " · " + compactedText(squeezed) : "");
-    };
-    const dots = h("div", {class: "dots"}, spots.map(([x, y], order) => {
-      const squeezed = (info.prompts[points[order][0]].compactions || []).length > 0;
-      const dot = h("i", {class: squeezed ? "compacted" : null, style: `left:${(x / width) * 100}%;top:${(y / height) * 100}%`, tabindex: "0", "aria-label": words(order)});
-      const show = () => {
-        tip.textContent = words(order);
-        tip.style.left = `${(x / width) * 100}%`;
-        tip.style.top = `${(y / height) * 100}%`;
-        tip.classList.toggle("left", x > width * 0.7);
-        tip.hidden = false;
-      };
-      const hide = () => { tip.hidden = true; };
-      dot.addEventListener("mouseenter", show);
-      dot.addEventListener("focus", show);
-      dot.addEventListener("mouseleave", hide);
-      dot.addEventListener("blur", hide);
-      return dot;
-    }));
-    return card(t("report.context"), h("div", {class: "chart"}, svg, dots, tip),
-      h("div", {class: "sub"}, t("report.context.note", {first: amount(totals.context_tokens_first), largest: amount(totals.context_tokens_max)}),
-        totals.compactions ? " " + t("report.context.compactions", {n: totals.compactions}) : null));
-  }
-
-  // One column per model call of the main agent, in time order. Top: the tokens sent, split into read from the cache, written to it
-  // and sent without it. Under it: a red mark where the cache of the call before had run out. Last row: the share read from the cache.
-  function cacheCard() {
-    const calls = (info.cache && info.cache.calls) || [];
-    if (calls.length < 2) return null;
-    const top = Math.max(...calls.map((call) => call.input)) || 1;
-    const bars = h("div", {class: "cache-row tall"}, calls.map((call) => {
-      const part = (kind, value) => h("b", {class: kind, style: `height:${(value / call.input) * 100}%`});
-      return h("div", {class: "cache-col", style: `height:${(call.input / top) * 100}%`},
-        part("cread", call.read), part("crest", Math.max(0, call.input - call.read - call.write)), part("cwrite", call.write));
-    }));
-    const marks = h("div", {class: "cache-row marks"}, calls.map((call) => h("i", {class: call.state === "expired" ? "ccold" : null})));
-    const hits = h("div", {class: "cache-row hits"}, calls.map((call) => h("i", {style: `height:${Math.min(100, (call.read / call.input) * 100)}%`})));
-    const tip = h("div", {class: "tip", role: "tooltip", hidden: ""});
-    const words = (call) => t("report.cache.point", {n: call.n, at: timeWords(call.at), state: ({first: t("report.cache.state.first"), warm: t("report.cache.state.warm"), expired: t("report.cache.state.expired")})[call.state] || call.state, read: amount(call.read), write: amount(call.write), input: amount(call.input)}) +
-      (call.gap_s !== null && call.life_s !== null ? t("report.cache.gap", {gap: clock(call.gap_s), life: clock(call.life_s)}) : "");
-    const chart = h("div", {class: "chart cache"}, bars, marks, h("div", {class: "sub hits-label"}, t("report.cache.hit")), hits, tip);
-    chart.addEventListener("mousemove", (event) => {
-      const box = bars.getBoundingClientRect();
-      const order = Math.min(calls.length - 1, Math.max(0, Math.floor(((event.clientX - box.left) / box.width) * calls.length)));
-      tip.textContent = words(calls[order]);
-      tip.style.left = `${((order + 0.5) / calls.length) * 100}%`;
-      tip.style.top = "24px";
-      tip.classList.toggle("left", order > calls.length * 0.7);
-      tip.hidden = false;
-    });
-    chart.addEventListener("mouseleave", () => { tip.hidden = true; });
-    const more = info.cache.calls_total > calls.length ? t("report.cache.more", {shown: calls.length, total: info.cache.calls_total}) : "";
-    return card(t("report.cache"), chart,
-      legend([["cread", t("report.cache.read")], ["cwrite", t("report.cache.write")], ["crest", t("report.cache.rest")], ["ccold", t("report.cache.state.expired")]]),
-      h("div", {class: "sub"}, t("report.cache.note", {hit: percent(share(totals.cache_read_tokens, totals.cache_input_tokens)), cold: totals.cache_cold_calls}) + more));
-  }
-
-  function toolsCard() {
-    if (!info.tools.length) return null;
-    const slowest = Math.max(...info.tools.map((tool) => tool.total_s)) || 1;
-    const head = [th(t("report.col.tool")), th(t("report.col.calls"), true), th(t("report.col.total")), th("", true), th(t("report.col.longest"), true),
-      th(t("report.col.failed"), true), th(t("report.col.result_tokens"), true)];
-    const rows = info.tools.slice(0, 15).map((tool) => h("tr", null,
-      h("td", null, tool.name), num(tool.calls),
-      h("td", {style: "width:30%"}, bar([["tool", tool.total_s, clock(tool.total_s)]], slowest, true)),
-      num(clock(tool.total_s)), num(clock(tool.max_s)), num(tool.failed || "-"), num(amount(tool.result_tokens))));
-    return card(t("report.tools"), table(head, rows));
-  }
-
-  function reviewsCard() {
-    if (!info.reviews.length) return null;
-    const head = [th(t("report.col.check")), th(t("report.col.at")), th(t("report.col.verdict")), th(t("report.col.time"), true), th(t("report.col.tokens"), true), th(t("report.col.model"))];
-    const rows = info.reviews.map((item) => h("tr", null,
-      h("td", null, "round-" + String(item.number || 0).padStart(3, "0")), h("td", {class: "when"}, timeSpan(item.started_at)),
-      h("td", null, item.verdict ? tag(item.verdict, item.verdict === "PASS" ? "good" : "bad") : tag(t("report.review.none"))),
-      num(clock(item.seconds)), num(amount(item.tokens)), h("td", null, item.model || "-")));
-    return card(t("report.reviews"), table(head, rows));
-  }
-
-  // The Gate section: every deny of this task's log, with the person's verdict. Served: three buttons a row and the export; a file shows the verdicts.
-  const VERDICTS = ["right", "wrong", "unsure"];
+  // ---- Gate: every deny of this task's log, with the person's verdict. Served: three buttons a row and the export; a file shows the verdicts. -----------------------------------------------------------
+  const VERDICTS = [["right", "check"], ["wrong", "x"], ["unsure", "info"]];
   let gateBusy = false;
-
   function judge(item, verdict) {
     if (gateBusy) return;
     gateBusy = true;
@@ -411,7 +540,6 @@
       .then((data) => { whole.gate = data.result.gate; }, (error) => SERVE.failed(error))
       .then(() => { gateBusy = false; draw(); });
   }
-
   function exportWrong(button) {
     if (gateBusy) return;
     gateBusy = true;
@@ -421,67 +549,70 @@
       .then((data) => { whole.gate = data.result.gate; }, (error) => SERVE.failed(error))
       .then(() => { gateBusy = false; draw(); });
   }
-
   // What the hook refused for is a word of the harness, not the name of its rule (`external-unpinned`): the words of the table, else the name with its dashes taken out (1.7.38, C13 FR2 7).
   const ruleWords = (rule) => { const key = "desk.trace.rule." + rule; return Object.prototype.hasOwnProperty.call(TEXT, key) ? t(key) : String(rule).replace(/[-_.]+/g, " "); };
-  // The reason in full may be 1500 characters, and the right way comes last in it: a row shows one line (the start, and where the way begins), the mouse over it and the opened row show the whole.
-  const clipWords = (text, size) => (text.length <= size ? text : text.slice(0, size).replace(/\s+\S*$/, "") + "\u2026");
+  // The reason in full may be 1500 characters, and the right way comes last in it: a row shows one line (the start, and where the way begins), the hover has the whole.
+  const clipWords = (text, size) => (text.length <= size ? text : text.slice(0, size).replace(/\s+\S*$/, "") + "…");
   function reasonSummary(text) {
     const lines = String(text || "").split(/\n+/).map((line) => line.trim()).filter(Boolean);
     const way = lines.find((line, index) => index > 0 && /^(?:The way:|\u6b63\u8def\uff1a)/.test(line));
-    return way ? clipWords(lines[0], 90) + " \u00b7 " + clipWords(way, 90) : clipWords(lines.join(" "), 180);
-  }
-  function reasonCell(text) {
-    const whole = String(text || "");
-    if (whole.length <= 200 && !whole.includes("\n")) return h("span", {class: "sub"}, whole);
-    const short = reasonSummary(whole);
-    const label = h("summary", {class: "sub", title: whole}, short);
-    const node = h("details", {class: "gate-reason"}, label, h("div", {class: "sub gate-reason-full"}, whole));
-    node.addEventListener("toggle", () => { label.textContent = node.open ? t("report.gate.reason.hide") : short; });  // opened, the row shows the whole reason, and its label says how to fold it
-    return node;
+    return way ? clipWords(lines[0], 90) + " · " + clipWords(way, 90) : clipWords(lines.join(" "), 180);
   }
 
   function gateCard() {
     const gate = whole.gate;
     if (!gate) return null;
     const can = served();
-    const title = t("report.gate", {n: gate.count});
-    const heldNote = gate.held ? h("p", {class: "sub"}, t("report.gate.held", {n: gate.held})) : null;  // held for you is not a block (RC-4)
-    if (!gate.count) return card(title, [h("p", {class: "sub"}, t("report.gate.none")), heldNote]);
-    const head = [th(t("report.col.at")), th(t("report.gate.col.what")), th(t("report.gate.col.rule")), th(t("report.gate.col.reason")), th(t("report.gate.col.verdict"))];
-    const rows = gate.items.map((item) => h("tr", null,
-      h("td", {class: "when"}, timeSpan(item.at)),
-      h("td", null, h("code", {class: "gate-what", title: item.command || item.paths.join(", ")}, item.command || item.paths.join(", ") || item.tool)),
-      h("td", null, h("span", {title: item.rule}, tag(ruleWords(item.rule)))),
-      h("td", null, reasonCell(item.reason)),
-      h("td", null, can
-        ? [VERDICTS.map((name) => h("button", {type: "button", class: "act" + (item.verdict === name ? " live" : ""), disabled: gateBusy ? "" : null, "aria-pressed": item.verdict === name ? "true" : "false"}, t("report.gate.v." + name))),
-           item.exported ? [" ", tag(t("report.gate.exported"), "good")] : null]
-        : [item.verdict ? tag(t("report.gate.v." + item.verdict), item.verdict === "wrong" ? "bad" : item.verdict === "right" ? "good" : "") : h("span", {class: "sub"}, t("report.gate.unjudged")),
-           item.exported ? [" ", tag(t("report.gate.exported"), "good")] : null])));
-    if (can) {  // the buttons get their click here: `h` sets attributes only
-      rows.forEach((row, order) => row.querySelectorAll("button").forEach((button, index) => button.addEventListener("click", () => judge(gate.items[order], VERDICTS[index]))));
-    }
-    const nodes = [h("p", {class: "hint top"}, t(can ? "report.gate.hint" : "report.gate.hint.static")), heldNote, table(head, rows)];
-    if (gate.count > gate.shown) nodes.push(h("p", {class: "sub"}, t("report.gate.more", {shown: gate.shown, total: gate.count})));
-    if (can) {
-      const button = h("button", {type: "button", class: "act", disabled: gate.wrong_open && !gateBusy ? null : "disabled"}, t("report.gate.export", {n: gate.wrong_open}));
+    const judged = gate.items.filter((item) => item.verdict).length;
+    const summary = [figure(gate.count, t("report.gate.short"), gate.count ? "hot" : "", lines(t("report.gate.tip"), gate.held ? t("report.gate.held", {n: gate.held}) : "")), gate.count ? figure(judged + "/" + gate.count, t("report.gate.judged"), "", t(can ? "report.gate.judged.tip" : "report.gate.judged.tip.static")) : null];
+    const body = [];
+    if (!gate.count) body.push(note(ic("info", 13), t("report.gate.none")));
+    const verdictWord = (item) => (item.verdict ? t("report.gate.v." + item.verdict) : t("report.gate.unjudged"));
+    const rowOf = (item, buttons) => h("div", {class: "rp-gcard"}, h("span", {class: "num soft", ...tp(full(item.at))}, shown(item.at).replace(/^.* /, "")), h("span", {class: "cmd ell"}, h("code", {...tp(t("report.gate.what") + ": " + (item.command || item.paths.join(", ") || item.tool))}, item.command || item.paths.join(", ") || item.tool)),
+      h("span", {class: "why", ...tp(lines(ruleWords(item.rule) + ": " + item.reason))}, h("span", {class: "rule"}, ruleWords(item.rule)), " · " + reasonSummary(item.reason)),
+      h("span", {class: "vd"}, tag(null, verdictWord(item), item.verdict === "wrong" ? "bad" : item.verdict === "right" ? "good" : ""), item.exported ? tag("check", "", "good", t("report.gate.exported")) : null,
+        buttons ? h("span", {class: "vb"}, VERDICTS.map(([name, icon]) => {
+          const button = h("button", {type: "button", class: "rp-ib sm" + (item.verdict === name ? " live" : ""), disabled: gateBusy ? "" : null, "aria-pressed": item.verdict === name ? "true" : "false", "aria-label": t("report.gate.v." + name), ...tp(t("report.gate.v." + name) + ": " + t("report.gate.v.tip"))}, ic(icon, 12));
+          button.addEventListener("click", () => judge(item, name));
+          return button;
+        })) : null));
+    const LIMIT = 10;
+    body.push(gate.items.slice(0, LIMIT).map((item) => rowOf(item, can)));
+    if (gate.items.length > LIMIT) body.push(h("details", {class: "rp-more"}, h("summary", null, ic("chevron-down", 13), t("report.more.gate", {n: gate.items.length - LIMIT})), gate.items.slice(LIMIT).map((item) => rowOf(item, can))));
+    if (gate.count > gate.shown) body.push(note(h("span", null, t("report.gate.more", {shown: gate.shown, total: gate.count}))));
+    if (can && gate.count) {
+      const button = h("button", {type: "button", class: "rp-ib", "aria-label": t("report.gate.export", {n: gate.wrong_open}), disabled: gate.wrong_open && !gateBusy ? null : "disabled", ...tp(lines(t("report.gate.export", {n: gate.wrong_open}), t("report.gate.export.where", {path: gate.path})))}, ic("arrow-up", 12));
+      button.classList.add("flip");
       button.addEventListener("click", () => exportWrong(button));
-      nodes.push(h("div", {class: "gate-export"}, button, h("span", {class: "sub"}, t("report.gate.export.where", {path: gate.path}))));
+      body.push(h("div", {class: "rp-note gate-export"}, button, h("span", null, t("report.gate.wrong", {n: gate.wrong_open}))));
     }
-    return card(title, nodes);
+    return card("gate", "ban", t("report.gate.title"), t("report.gate.title.tip", {n: gate.count, shown: gate.shown}), summary, body);
+  }
+
+  // ---- independent checks ----------------------------------------------------------------------------------------------------------------------------------------------------------
+  function reviewsCard() {
+    const reviews = info.reviews;
+    if (!reviews.length) return null;
+    const fails = reviews.filter((item) => item.verdict !== "PASS").length;
+    const summary = [figure(reviews.length, t("report.reviews.n")), figure(fails, t("report.reviews.fails"), fails ? "bad" : "good", fails ? t("report.reviews.fails.tip") : "")];
+    const rows = reviews.map((item) => h("div", {class: "rp-r2"}, h("span", {class: "ell"}, h("b", null, "round-" + String(item.number || 0).padStart(3, "0")), " ", h("span", {class: "soft num"}, focusable(timeSpan(item.started_at)))),
+      item.verdict ? tag(item.verdict === "PASS" ? "check" : "x", item.verdict, item.verdict === "PASS" ? "good" : "bad") : tag(null, t("report.review.none")),
+      h("span", {class: "v num", ...tp(lines("round-" + String(item.number || 0).padStart(3, "0") + ": " + clock(item.seconds) + " · " + t("report.review.tokens", {n: n0(item.tokens)}), item.model ? t("report.col.model") + ": " + item.model : t("report.review.nomodel")))}, clock(item.seconds))));
+    return card("reviews", "shield", t("report.reviews"), t("report.reviews.tip"), summary, h("div", {class: "rp-rows"}, rows));
+  }
+
+  function footer(withNote) {
+    const source = t("report.source." + info.source.replace("-", "_"));
+    return h("div", {class: "rp-foot"}, h("span", {...tp(lines(t("report.footer", {source}), withNote ? t("report.footer.note") : ""))}, ic("info", 14)), h("span", {class: "ell"}, source));
   }
 
   function draw() {
     show();
-    app.replaceChildren(...header().filter(Boolean));  // a part with nothing to show is left out, not drawn as "null"
-    if (!info.prompts.length) {
-      app.append(...[h("div", {class: "card empty"}, t("report.empty")), gateCard(), typeof PERF !== "undefined" ? PERF.section(whole.perf, served()) : null, footer(false)].filter(Boolean));
-      return;
-    }
-    for (const node of [findings(), typeof PERF !== "undefined" ? PERF.section(whole.perf, served()) : null, timeCard(), gateCard(), promptsCard(), routingCard(), stagesCard(), contextCard(), cacheCard(), toolsCard(), reviewsCard(), footer(true)]) {
-      if (node) app.append(node);
-    }
+    const nodes = [header(), kpis(), keyPoints()];
+    if (info.prompts.length) nodes.push(creditsCard(), timeCard(), promptsCard(), stagesCard(), subagentsCard(), contextCard(), cacheCard(), toolsCard(), routingCard(), gateCard(), reviewsCard());
+    else nodes.push(gateCard());
+    nodes.push(footer(Boolean(info.prompts.length)), copyright());
+    app.replaceChildren(...nodes.filter(Boolean));  // a part with nothing to show is left out, not drawn as "null"
   }
 
   draw();

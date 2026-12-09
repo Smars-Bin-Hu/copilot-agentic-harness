@@ -5,42 +5,40 @@
 
 const PERF = (function () {
   function start(name, tokens, again) {
-    const go = h("button", {type: "button", class: again ? "first-link" : "act hot", title: t("report.perf.start.hint")}, t(again ? "report.perf.again" : "report.perf.start"));
+    const go = h("button", {type: "button", class: "rp-ib", "aria-label": t(again ? "report.perf.again" : "report.perf.start"), title: t(again ? "report.perf.again" : "report.perf.start") + ": " + t("report.perf.start.hint") + "\n" + t("report.perf.start.note", {tokens: amount(tokens || 0)}), tabindex: "0"}, uiIcon(again ? "loop" : "play", 14));
     go.addEventListener("click", () => CHAT.create({name: ("apr-" + name + (again ? "-2" : "")).slice(0, 80), kind: "rca", skill: "harness-agent-performance-review", text: t("report.perf.start.text", {task: name}),
       note: t("report.perf.start.note", {tokens: amount(tokens || 0)}), thinking: "high"}));
     return go;
   }
 
-  function section(perf, served) {
+  // The review row of the key points card (report rebuild, 2026-12): icons and numbers, and the review's one line, which the rule allows as a sentence (it is the conclusion of the review).
+  // The facts are the code's own accounts (same try again, the person stepped in); the failed / refused / held counts are the report's own KPI and are not repeated. `person`: the person icon of task.js.
+  // A saved copy has no buttons: the page of the review and the button that starts one are the board's. `perf` is perfreview.summary_view.
+  function row(perf, servedPage, person) {
     if (!perf) return null;
-    const title = t("report.perf.title");
-    const total = perf.totals;
-    const review = perf.review;
-    const web = /^https?:$/.test(location.protocol);
-    const nodes = [];
-    if (!total) {
-      if (!served) return null;
-      return card(title, h("p", {class: "sub"}, t("report.perf.norecord")));
+    const total = perf.totals, review = perf.review, web = /^https?:$/.test(location.protocol);
+    if (!total) return servedPage ? h("div", {class: "pf"}, h("p", {class: "soft"}, t("report.perf.norecord"))) : null;
+    const facts = total.facts || {}, again = (facts.retry || 0) + (facts.repeat || 0), waste = review && review.waste;
+    const hv = (text) => ({title: text, tabindex: "0"});
+    const mark = (icon, value, key) => h("span", {class: "n", ...hv(t(key))}, icon, h("b", null, value));
+    const nodes = [h("span", {class: "ti", ...hv(t("report.perf.title.tip") + (review ? "\n" + t("report.perf.by") + " " + review.name : ""))}, uiIcon("search-l", 15), t("report.perf.title")),
+      mark(uiIcon("loop", 14), again, "report.perf.kpi.again.tip"), mark(person ? person() : uiIcon("agent", 14), total.interventions || 0, "report.perf.kpi.interventions.tip")];
+    if (waste) nodes.push(mark(uiIcon("warn", 14), percent(waste.share_aiu || 0), "report.perf.kpi.waste.tip"));
+    if (review && review.findings && review.ok === false) nodes.push(h("span", {class: "rp-tag bad", ...hv(t("report.perf.unchecked", {n: review.problems}))}, uiIcon("warn", 11), review.problems));
+    const spent = review && chip(review, total);
+    if (spent) nodes.push(spent);
+    if (servedPage) {
+      const buttons = h("span", {class: "ibs"});
+      if (web) buttons.append(h("a", {class: "rp-ib", href: "/tasks/" + encodeURIComponent(perf.name) + "/performance", "aria-label": t("report.perf.open"), ...hv(t("report.perf.open") + ": " + t("report.perf.open.hint"))}, uiIcon("search-l", 15)));
+      if (typeof CHAT !== "undefined") buttons.append(start(perf.name, perf.read_tokens, Boolean(review)));
+      if (buttons.childElementCount) nodes.push(buttons);
     }
-    const facts = total.facts || {};
-    const trouble = (facts.failed || 0) + (facts.refused || 0) + (facts.held || 0);
-    const again = (facts.retry || 0) + (facts.repeat || 0);
-    const waste = review && review.waste;
-    nodes.push(h("div", {class: "kpis pf-kpis"},
-      kpi(trouble, t("report.perf.kpi.trouble")), kpi(again, t("report.perf.kpi.again")), kpi(total.interventions || 0, t("report.perf.kpi.interventions")),
-      waste ? kpi(percent(waste.share_aiu || 0), t("report.perf.kpi.waste")) : null));
-    const lines = [];
-    if (review && review.findings && review.findings.summary) lines.push(h("p", {class: "pf-summary"}, review.findings.summary));
-    else if (total.quiet) lines.push(h("p", {class: "sub"}, t("report.perf.quiet")));
-    if (review && !review.findings) lines.push(h("p", {class: "sub"}, t("report.perf.waiting")));
-    if (review && review.findings && review.ok === false) lines.push(h("p", {class: "bad"}, t("report.perf.unchecked", {n: review.problems})));
-    nodes.push(...lines);
-    const row = h("div", {class: "row pf-actions"});
-    if (web) row.append(h("a", {class: "act", href: "/tasks/" + encodeURIComponent(perf.name) + "/performance", title: t("report.perf.open.hint")}, t("report.perf.open")));
-    if (review) row.append(h("span", {class: "sub"}, t("report.perf.by") + " ", web ? h("a", {href: "/task/" + encodeURIComponent(review.name)}, review.name) : h("code", null, review.name), cost(review, total)));
-    if (served && typeof CHAT !== "undefined") row.append(start(perf.name, perf.read_tokens, Boolean(review)));
-    if (row.childElementCount) nodes.push(row);
-    return card(title, nodes);
+    const out = [h("div", {class: "pfrow"}, nodes)];
+    if (review && review.findings && review.findings.summary) out.push(h("p", null, review.findings.summary));
+    else if (total.quiet) out.push(h("p", {class: "soft"}, t("report.perf.quiet")));
+    else if (!review) out.push(h("p", {class: "soft"}, t("report.perf.live")));
+    if (review && !review.findings) out.push(h("p", {class: "soft"}, t("report.perf.waiting")));
+    return h("div", {class: "pf"}, out);
   }
 
   // What the review itself cost, against the task it reviewed: a short mark, the words on hover.
@@ -48,8 +46,16 @@ const PERF = (function () {
     const spent = review.cost && review.cost.aiu;
     if (!spent) return null;
     const share = total && total.aiu ? percent(spent / total.aiu) : "";
-    return h("span", {class: "pf-cost", title: t("report.perf.cost.tip", {aiu: amount(spent), share: share || "?", time: clock(review.cost.active_s)})}, " · " + amount(spent) + " Credits" + (share ? " (" + share + ")" : ""));
+    return h("span", {class: "pf-cost", title: t("report.perf.cost.tip", {aiu: amount(spent), share: share || "?", time: clock(review.cost.active_s)})}, " \u00b7 " + amount(spent) + " Credits" + (share ? " (" + share + ")" : ""));
   }
 
-  return {section, cost};
+  // The same, as the small mark of the report's review row: the Credits icon and the number.
+  function chip(review, total) {
+    const spent = review.cost && review.cost.aiu;
+    if (!spent) return null;
+    const share = total && total.aiu ? percent(spent / total.aiu) : "";
+    return h("span", {class: "rp-chip", title: t("report.perf.cost.tip", {aiu: amount(spent), share: share || "?", time: clock(review.cost.active_s)}), tabindex: "0"}, uiIcon("credits", 13), amount(spent) + (share ? " (" + share + ")" : ""));
+  }
+
+  return {row, cost};
 })();

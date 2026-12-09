@@ -94,7 +94,7 @@ class PageTests(unittest.TestCase):
         """1.9.7: harness-task-report is retired; the report page's Agent Performance Review says why."""
         served = taskhtml.build("task.html", ["common.js", "serve.js", "chat.js", "dock.js", "kbatlas.js", "task.js"], "t", {"info": {}, "serve": {}})
         self.assertNotIn("harness-task-report", served)
-        self.assertIn('served() ? [" \\u00b7 ", h("a", {href: "/report-save/"', (taskhtml.WEB / "task.js").read_text(encoding="utf-8"))
+        self.assertIn('{href: "/report-save/"', (taskhtml.WEB / "task.js").read_text(encoding="utf-8"))  # the icon of the head, served only
 
     def test_the_badge_has_a_place_and_goes_when_it_is_empty(self) -> None:
         self.assertIn(".dock-count[hidden]{display:none}", (taskhtml.WEB / "dock.css").read_text(encoding="utf-8"))

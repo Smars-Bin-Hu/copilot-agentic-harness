@@ -771,7 +771,7 @@ class InsightTests(BoardCase):
         self.assertEqual(taskinsight.prompt_chars(self.root), 300)
         self.assertEqual(len(copilot_events.start_of("a" * 400, taskinsight.prompt_chars(self.root))), 301)  # and the …
         page = (Path(taskinsight.__file__).parent / "web" / "task.js").read_text(encoding="utf-8")
-        self.assertIn('class: "sub said", title: entry.text', page)
+        self.assertIn('t("report.prompt.text") + ": " + text', page)  # the start of the prompt is the hover of its line
 
     def test_the_wait_between_two_prompts_is_the_persons_time(self) -> None:
         self.new()
@@ -1214,7 +1214,7 @@ class PageTests(BoardCase):
         self.assertIn('"report.gap.open"', (taskhtml.WEB / "task.js").read_text(encoding="utf-8"))
         script = (taskhtml.WEB / "task.js").read_text(encoding="utf-8")
         self.assertIn('t("report.now"', script)
-        self.assertIn("as_of: when(info.as_of", script)
+        self.assertIn("as_of: full(info.as_of", script)
 
     def test_the_board_keeps_itself_fresh_for_a_person_and_returns_for_anything_else(self) -> None:
         seconds = taskboard.refresh_seconds

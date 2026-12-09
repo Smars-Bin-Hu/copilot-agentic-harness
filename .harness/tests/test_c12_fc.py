@@ -263,7 +263,7 @@ class ReportCountsHeldApartTests(unittest.TestCase):
                 self.assertIn(key, words["insight.finding.problems"])
             self.assertNotIn("try another way", words["insight.finding.problems"])
             self.assertNotIn("换一种做法", words["insight.finding.problems"])
-            self.assertIn("{n}", words["report.tag.held"])
+            self.assertTrue(words["report.tip.held"])
             for gone in ("refused", "held", "failed", "tool_results", "slow_tool"):
                 self.assertNotIn("insight.finding." + gone, words)
 

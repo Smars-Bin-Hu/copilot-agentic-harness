@@ -34,6 +34,7 @@
     "context_tokens": 200000,
     "big_context_tokens": 1000000,
     "big_start_tokens": 100000,
+    "super_switch_tokens": 70000,
     "big_after_compactions": 2,
     "reread_tokens": 18000,
     "compact_times": 2.5,

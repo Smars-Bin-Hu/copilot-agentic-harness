@@ -80,6 +80,7 @@ DEFAULTS: Dict[str, Any] = {
     "new_times": 2.0,
     "big_context_tokens": 1000000,
     "big_start_tokens": 100000,
+    "super_switch_tokens": 70000,  # 1.9.20: a cold chat of the super agent that holds more goes to its standby chat (`superspare`)
     "big_after_compactions": 2,
     "switch_tokens": 60000,
     "down_payback_calls": 30,

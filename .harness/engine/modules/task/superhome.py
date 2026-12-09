@@ -34,7 +34,12 @@ HOME = ".workspace/super"
 FORMAT = 1
 FINGERPRINTS = "super-home.json"  # in `.harness/runtime/`
 LAST_DIR = "super-home-last"  # in `.harness/runtime/`: the last written version of each free-zone file
-SWITCHES: Dict[str, bool] = {"stop_summary": False}  # `settings.json`: the named switches and their defaults
+SWITCHES: Dict[str, bool] = {  # `settings.json`: the named switches and their defaults
+    "stop_summary": False,  # staff mode: the super agent reads what waits for the person and hands over a draft (it costs Credits). The name is the first thing it did
+    "staff_stopped": True, "staff_req": True, "staff_plan": True, "staff_promote": True, "staff_accept": True,  # what it reads in staff mode, one switch for each kind of wait
+    "staff_confirm": False,  # a held command: a turn for each, while the agent waits. Off until the person wants it
+}
+STAFF = ("stopped", "req", "plan", "promote", "accept", "confirm")
 TEMPLATE_DIR = ".harness/contracts/templates/super"
 NOT_FINGERPRINTED = ("journal/", "memory/archive/")  # appended or archived by code; not acted on
 BIG_FILE = 1024 * 1024  # a file over this is fingerprinted by its size only
@@ -403,6 +408,12 @@ def settings(root: Path) -> Dict[str, bool]:
 
 def setting(root: Path, name: str) -> bool:
     return settings(root).get(name, False)
+
+
+def staff(root: Path, kind: str) -> bool:
+    """Does the super agent read this kind of wait for the person: staff mode is on, and so is the switch of the kind."""
+    found = settings(root)
+    return kind in STAFF and found.get("stop_summary", False) and found.get("staff_" + kind, False)
 
 
 def set_setting(root: Path, name: str, value: Any) -> Outcome:

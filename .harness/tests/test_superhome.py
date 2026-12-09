@@ -23,6 +23,8 @@ def home_file(root: Path, rel: str) -> Path:
     return root / HOME / rel
 
 
+DEFAULTS = {"stop_summary": False, "staff_stopped": True, "staff_req": True, "staff_plan": True, "staff_promote": True, "staff_accept": True, "staff_confirm": False}  # staff mode off; in it every kind of wait is read but a held command
+
 class HomeCase(HarnessTestCase):
     def put(self, rel: str, text: str = "x\n") -> superhome.Outcome:
         return superhome.write_text(self.root, rel, text)
@@ -36,7 +38,7 @@ class FirstWriteTests(HomeCase):
         shipped = Path(support.REPO) / HOME
         self.assertEqual(sorted(p.name for p in shipped.iterdir()), [".gitkeep"])
         self.assertEqual(superhome.read_text(self.root, "INSTRUCTIONS.md").problem, "missing")
-        self.assertEqual(superhome.settings(self.root), {"stop_summary": False})
+        self.assertEqual(superhome.settings(self.root), DEFAULTS)
         self.assertEqual(superhome.changes(self.root), {"adopted": False, "items": []})
         self.assertFalse((self.root / HOME).exists())
 
@@ -215,9 +217,9 @@ class SettingsTests(HomeCase):
     def test_a_bad_settings_file_gives_the_defaults(self) -> None:
         self.put("INSTRUCTIONS.md")
         home_file(self.root, "settings.json").write_text('{"stop_summary": "yes"}', encoding="utf-8")
-        self.assertEqual(superhome.settings(self.root), {"stop_summary": False})
+        self.assertEqual(superhome.settings(self.root), DEFAULTS)
         home_file(self.root, "settings.json").write_text("[1", encoding="utf-8")
-        self.assertEqual(superhome.settings(self.root), {"stop_summary": False})
+        self.assertEqual(superhome.settings(self.root), DEFAULTS)
 
 
 class OutsideChangeTests(HomeCase):
@@ -298,6 +300,27 @@ class OutsideChangeTests(HomeCase):
         self.assertTrue(superhome.write_text(other, "memory/fact-0001.md", "x\n").ok)
         self.assertTrue(superhome.changes(other)["adopted"])
         self.assertEqual(superhome.last_written(other, "INSTRUCTIONS.md"), "brought\n")
+
+
+class StaffTests(HomeCase):
+    def test_a_kind_is_read_only_with_staff_mode_and_its_own_switch_on(self) -> None:
+        self.put("INSTRUCTIONS.md")
+        self.assertFalse(superhome.staff(self.root, "stopped"))  # staff mode is off
+        self.assertTrue(superhome.set_setting(self.root, "stop_summary", True).ok)
+        self.assertEqual([kind for kind in superhome.STAFF if superhome.staff(self.root, kind)], ["stopped", "req", "plan", "promote", "accept"])  # a held command is off until the person turns it on
+        self.assertTrue(superhome.set_setting(self.root, "staff_confirm", True).ok)
+        self.assertTrue(superhome.set_setting(self.root, "staff_plan", False).ok)
+        self.assertTrue(superhome.staff(self.root, "confirm"))
+        self.assertFalse(superhome.staff(self.root, "plan"))
+        self.assertFalse(superhome.staff(self.root, "asking"))  # an agent's own question is never read: it has no switch
+        self.assertTrue(superhome.set_setting(self.root, "stop_summary", False).ok)
+        self.assertFalse(superhome.staff(self.root, "confirm"))
+
+    def test_a_settings_file_of_before_keeps_its_one_switch(self) -> None:
+        self.put("INSTRUCTIONS.md")
+        home_file(self.root, "settings.json").write_text('{"stop_summary": true}', encoding="utf-8")
+        self.assertTrue(superhome.staff(self.root, "stopped"))
+        self.assertTrue(superhome.staff(self.root, "req"))
 
 
 if __name__ == "__main__":

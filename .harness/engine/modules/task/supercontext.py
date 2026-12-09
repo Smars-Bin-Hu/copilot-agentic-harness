@@ -1,6 +1,6 @@
 """What the super agent's chat is given about its home, and when (super agent rework, delivery 2; DESIGN-memory sections 0, 1, 2 and 4).
 
-  new chat    one chat a local day, as before. In the same day a new chat also starts when the last turn ended more than NEW_CHAT_IDLE seconds ago AND the chat has NEW_CHAT_TURNS turns or more (`new_chat_due`).
+  new chat    one chat a local day, as before. In the same day the chat is left by its size and its cache, with the rules a task's chat has (1.9.20: `superspare`; the rule of 20 turns and 5 idle minutes is gone).
               The first turn of a new chat carries the stable block and the last RECENT exchanges (`recent_text`).
   stable      the house rules (without the code's comment lines), the memory index, the names of the skills in the home, the names the person uses (`supernames`), the New task options a `new` proposal may preset (`new_options`, 1.9.18) and the open follow-ups (`superloops`, a few lines at the end). `stable_text` makes it, `fingerprint` hashes it
               WITHOUT the follow-ups: they change at every send and every reply, and a chat that goes on has them in its own talk; a new chat (a new day) gets the block whole.
@@ -28,9 +28,7 @@ from core.paths import runtime_dir
 
 from . import superact, superhome, superjournal, superlearn, superloops, supermemory, supernames, superskills, superview
 
-NEW_CHAT_IDLE = 5 * 60  # seconds without a turn after which a long chat is not continued
-NEW_CHAT_TURNS = 20  # turns a chat has before it can be left
-RECENT = 3  # exchanges a new chat's first turn carries
+RECENT = 8  # exchanges a new chat's first turn carries (1.9.20: 8, was 3; the person's number)
 RECENT_YOU, RECENT_AGENT = 300, 600  # characters of each side of an exchange
 STABLE_CHARS = 6000
 LOOPS_MARK = "\nOpen follow-ups"  # the part of the block that lists the open loops; the fingerprint stops here
@@ -42,22 +40,6 @@ SEEN_FILE = "super-tasks.json"  # in `.harness/runtime/`
 SEEN_MAX = 500
 MARK_ARCHIVED, MARK_CLOSED = "(task archived)", "(task closed)"
 EMPTY_NOW = "Your home is empty now: no house rules, no memory, no names."
-
-
-# --- when a chat is new -------------------------------------------------------------------------------
-
-def new_chat_due(rec: Dict[str, Any], moment: Optional[float] = None) -> bool:
-    """The chat of `rec` is left now: the last turn ended more than NEW_CHAT_IDLE seconds ago and the chat has NEW_CHAT_TURNS turns or more. A turn that has not ended is never left behind."""
-    exchanges = [item for item in rec.get("exchanges") or [] if isinstance(item, dict)]
-    if not rec.get("chat") or not exchanges:
-        return False
-    last = exchanges[-1]
-    ended = last.get("end_ts")
-    if not last.get("end") or not isinstance(ended, (int, float)) or isinstance(ended, bool):
-        return False
-    if (moment if moment is not None else time.time()) - float(ended) <= NEW_CHAT_IDLE:
-        return False
-    return sum(1 for item in exchanges if item.get("chat", rec["chat"]) == rec["chat"]) >= NEW_CHAT_TURNS
 
 
 def _plain(text: Any, size: int) -> str:

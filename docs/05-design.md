@@ -305,6 +305,32 @@ Where the router ends:
 - **It does not judge how hard a request is.** The stage of the task and the model a plan names for a step say that; a light model that meets something its plan does not cover stops and hands it up.
 - **It is a helper, not a guardrail.** When a number cannot be read, the message goes as it goes today: the same chat, the task's model.
 
+### The super agent: reads and drafts beside the cards, in two chats the board keeps
+
+A person who runs many tasks loses time in two places: reading what each task's chat said, and waiting for a summary before deciding. The super agent takes the reading. It never takes the deciding: every approval is a button a person presses, with the code a person types.
+
+**Staff mode: what reaches the person already carries a recommendation.** The model is staff work as an army does it: the officer who decides is not handed raw reports, but a paper that is read, weighed and ends in "approve or not, and why". One switch turns it on, and a list beside it says which kinds of wait the super agent reads, because all of them are the same service at different moments, and all spend Credits. The decision, the button and the code stay with the person. Where the super agent may judge and where it may only relay follows from what it can see. A requirement or a plan is one document it reads whole, so it says pass or hold. A task that stopped is different: the task's own agent knows the work and a small model reading the end of one turn does not, so the super agent relays (where it stands, what it asks, what its own agent recommends) and adds nothing of its own. A write-back and a delivery were judged by the reviewer, so they get points and no verdict. A held command gets `read`, `change` or `unclear`, and in doubt `unclear`: this reading never allows anything, it only tells the person what they are about to allow, and its journal lines are the list of commands the gate may have held for nothing. An agent's own question is never read: a summary of a question that already carries its options only adds words.
+
+**Fast first: a summary never stands in front of a card.** The card and its buttons are drawn from the board's own state, at once. What the super agent adds (the advice on a requirement or a plan, a summary of a stop) arrives later, under the card, and a turn that fails or is late leaves the card as it was. Nothing a person can press waits for a model.
+
+**Code carries the text; the model does not fetch it.** When a person's words name tasks, code puts the end of each task's last turn into the message, from what the board's link already holds: no tool call, no call to the host. A document that waits for a confirmation goes into the message the same way. The whole text is in a file for the rare case the cut does not answer. A tool call would cost a model round and seconds each time.
+
+**Two chats.** A new chat is slow in its first turn (measured on a Mac: 3.3 to 3.9 s against about 1 s for a warm turn; slower on a slow computer), because the chat's own process starts with it. So the board makes the next chat ahead and runs one small turn in it. A chat that was only made, with no turn, was no faster (2.9 to 3.2 s); a warmed one answered its first real turn in 1.0 to 2.3 s. Switching is then code pointing the super agent at the standby, and the hand-over is made by code: the stable block (rules, memory index, names) and the last 8 exchanges.
+
+**The board keeps the context, with the rule a task's chat has** (`thinkroute.place`): a warm cache and a large chat, compact; a cold cache and a large chat, leave it. The numbers are the super agent's own:
+
+| Line | Tokens | Why this number |
+| --- | --- | --- |
+| Leave a cold chat | 70,000 (`think.super_switch_tokens`) | A cold chat is written to the cache again in full at the next turn, at 12.5 times the price of a read. Leaving it for the standby, which starts at about 25,000, is cheaper, but the hand-over keeps only 8 exchanges. The person set the line high (2026-12-09) so that the talk is not cut early |
+| Compact a warm chat | 80,000 | Over 100,000 tokens of input Claude Haiku 5.5 costs five times as much a token. The line is that step less a margin of 20,000 |
+
+- **The large window is a guard against overflow, not room to use.** Both chats ask for the model's large window so that one unusually large turn cannot overflow and Copilot does not sum the chat up at a moment of its own. The price step keeps the chat under 100,000 all the same. The ring on the page is therefore the share of the 80,000 line: a share of the window would always look empty.
+- **The message goes first, the compaction after the turn.** A task's chat is compacted before the message; for the super agent that would make a person wait for the compaction (measured: 4 to 6 s on a small chat, 16 to 27 s on a task's chat). The price of this order, accepted by the person on 2026-12-09: the turn that crosses the line runs on the large chat once, and a single turn that jumps from under 80,000 to over 100,000 is paid at five times the price.
+- **After any compaction the stable block goes again**, since the summary may have dropped a rule. Copilot's own compaction is noticed by the chat's size (it held at least 30,000 and now holds under 70 % of that).
+- **A compaction that dropped nothing** marks the chat: the next turn leaves it for the standby, warm or not.
+- **The super agent stays usable.** No standby, a standby the host lost, a compaction that cannot be sent: the turn goes on as it did before there were two chats.
+- **What it costs.** A warm-up turn writes about 21,000 tokens (about 0.28 Credits) and is counted in the day when it ends. Measured on the real host: a compaction from 44,105 to 33,968 tokens took 5.4 s, the chat went on and still knew a fact from its first turn.
+
 ### The cost of a long task: four layers (planned)
 
 Planned, not built, but for three small parts: the agent file of layer 1, which the board does not use yet; the shorter wait of layer 2; and the three questions of layer 4. The router above is planned too; this replaces its rules. The numbers, and the same plan told as a lesson, are in [06](06-cost-optimization.md#11-a-long-task-where-the-money-goes-and-the-plan).

@@ -36,6 +36,6 @@ The person has put business documents in `REQ/` (turned into Markdown and CSV by
 - **Do not read all of a large CSV into your answer.** Read its header and a sample, count or group with a read-only command, and ask the user which rows matter. Never copy a whole table into `REQ.md`: point to the file and the rows.
 - **Quote numbers, never fix them.** A number that looks wrong is a question, not a correction.
 - **A number that exists only in a picture is not read reliably.** Ask for it as text.
-- **A layout you cannot read is not yours to guess.** Say what you see and ask the user to cut out the part that matters and paste it as a new file (`harness task intake paste`, or the Intake tab of the task page).
+- **A layout you cannot read is not yours to guess.** Say what you see and ask the user to cut out the part that matters and paste it as a new file (`harness task intake paste`).
 - **`REQ/` is read only for you.** When a file needs trimming or replacing, tell the user.
 - **Two sources that disagree are a finding**, not something to settle yourself.

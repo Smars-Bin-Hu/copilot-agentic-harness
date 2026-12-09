@@ -289,6 +289,25 @@ class SubagentTests(ReviewCase):
         self.assertEqual([place["what"] for place in perfreview.find(evidence, "Review round 1", "c3")["places"]], ["subagent brief"])
         self.assertEqual(perfreview.find(evidence, "Review round 1", "c4")["found"], 0, "the main agent never had the subagent's brief")
 
+    def test_the_counts_by_outcome_are_the_whole_tasks_with_the_main_agents_apart(self) -> None:
+        """Report rebuild, rule 5: a subagent's call held for the person is in `held`, as in the report's totals; `main_outcomes` is the main agent's own count."""
+        self.prompt(0, "Check the plan.")
+        self.turn(1, NANO, [("m1", "harness task review start", True, "", "")])
+        self.event(2, "subagent.started", agent=AGENT, toolCallId="m1", agentName="reviewer", agentDisplayName="reviewer")
+        self.event(2.1, "user.message", agent=AGENT, content="Review round 1 of PLAN.md.")
+        self.turn(3, NANO, [("s1", "rm -r old", False, "Denied by preToolUse hook: waits for the user", "denied"), ("s2", "cat PLAN.md", False, "no such file", "failure")], agent=AGENT)
+        self.turn(7, NANO, [("m2", "cat PLAN.md", True, "", "")])
+        self.checkpoint(9)
+        self.write()
+        child = logs.session_log_path(self.root, "vscode", AGENT)  # the subagent's own hook log, as the SDK engine writes it
+        child.parent.mkdir(parents=True, exist_ok=True)
+        child.write_text(json.dumps({"surface": "vscode", "session_id": AGENT, "parent_session_id": SUBJECT_SESSION, "event": "PreToolUse", "at": self.at(3.7).isoformat(), "tool_name": "Bash",
+                                     "decision": "deny", "kind": "terminal-approval", "by": ["gate"]}) + "\n", encoding="utf-8")
+        found = self.collect()["totals"]
+        self.assertEqual((found["failed"], found["refused"], found["held"]), (1, 0, 1))
+        self.assertEqual(found["main_outcomes"]["held"], 0)
+        self.assertEqual((found["calls"], found["subagent_calls"]), (4, 2))
+
 
 class ColdCacheTests(ReviewCase):
     def test_a_cache_that_ran_out_is_a_fact_with_what_it_cost_more(self) -> None:

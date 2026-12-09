@@ -212,7 +212,7 @@ class FindingWordsTests(unittest.TestCase):
         credits = {"total": 10.0, "cause": {"warm": 0.0}, "reread": {"total": 4.0, "share": 0.4, "read": 4.0, "expired": 0.0, "warm": 0.0, "main": 4.0}}
         said = self.text(taskinsight.findings(dict(self.result(), credits=credits)), "reread")
         self.assertIn("4", said)
-        self.assertNotIn(messages.text("insight.finding.reread.sub", aiu="0", share="0%")[:6], said)
+        self.assertNotIn(messages.text("insight.finding.reread.sub", aiu="0.00", share="0%")[:6], said)
         self.assertNotIn(messages.text("insight.finding.reread.expired", aiu="0")[:8], said)
 
     def test_a_share_is_never_100_unless_it_is_all_and_never_0_unless_it_is_none(self) -> None:
@@ -231,13 +231,20 @@ class FindingWordsTests(unittest.TestCase):
 
     def test_a_clause_whose_number_shows_as_zero_is_left_out(self) -> None:
         said = self.text(taskinsight.findings(dict(self.result(), credits=self.credits(warm=0.004, expired=0.003, main=3.007))), "reread")
-        self.assertNotIn(messages.text("insight.finding.reread.warm", aiu="0")[:6], said)
-        self.assertNotIn(messages.text("insight.finding.reread.expired", aiu="0")[:6], said)
-        self.assertNotIn(messages.text("insight.finding.reread.sub", aiu="0", share="0%")[:6], said)
+        self.assertNotIn(messages.text("insight.finding.reread.warm", aiu="0.00")[:6], said)
+        self.assertNotIn(messages.text("insight.finding.reread.expired", aiu="0.00")[:6], said)
+        self.assertNotIn(messages.text("insight.finding.reread.sub", aiu="0.00", share="0%")[:6], said)
+
+    def test_credits_are_written_as_the_page_writes_them(self) -> None:
+        self.assertEqual([taskinsight.credits_text(value) for value in (7.8283, 0.114, 99.994, 123.456, 1234.5, None)], ["7.83", "0.11", "99.99", "123.5", "1,234.5", "-"])
+        said = taskinsight.findings(dict(self.result(), credits=self.credits(warm=0.006, main=3.0)))
+        self.assertIn("0.01", self.text(said, "reread"))  # shows as 0.01: it stays
+        said = taskinsight.findings(dict(self.result(), credits=self.credits(warm=0.004, main=3.0)))
+        self.assertNotIn(messages.text("insight.finding.reread.warm", aiu="0.00")[:6], self.text(said, "reread"))  # shows as 0.00: it goes
 
     def test_a_pair_is_decided_after_the_cut_both_ways(self) -> None:
         credits = self.credits(warm=2.0, main=5.0)  # warm 2 of 10: the warm-rewrite sentence is also given
-        warm = messages.text("insight.finding.reread.warm", aiu="2")
+        warm = messages.text("insight.finding.reread.warm", aiu="2.00")
         both = taskinsight.findings(dict(self.result(), credits=credits))
         self.assertIn("warm_rewrite", [item["kind"] for item in both])
         self.assertNotIn(warm, self.text(both, "reread"))  # told by the other sentence
@@ -253,9 +260,9 @@ class FindingWordsTests(unittest.TestCase):
         found = taskinsight.findings(result)
         self.assertIn("4", self.text(found, "cache_expired"))
         self.assertIn("40%", self.text(found, "cache_expired"))
-        self.assertNotIn(messages.text("insight.finding.reread.expired", aiu="4")[:6], self.text(found, "reread"))
+        self.assertNotIn(messages.text("insight.finding.reread.expired", aiu="4.00")[:6], self.text(found, "reread"))
         with mock.patch.object(taskinsight, "FINDINGS_KEPT", 1):
-            self.assertIn(messages.text("insight.finding.reread.expired", aiu="4"), self.text(taskinsight.findings(result), "reread"))
+            self.assertIn(messages.text("insight.finding.reread.expired", aiu="4.00"), self.text(taskinsight.findings(result), "reread"))
         none = self.text(taskinsight.findings(dict(result, credits=None)), "cache_expired")
         self.assertNotIn("Credits", none)  # no price: no Credits clause
 

@@ -53,22 +53,39 @@ class DecideCase(unittest.TestCase):
         self.assertGreater(self.ran(1, cache="cold")["multiplier"], 1.0)
         self.assertLess(self.ran(1, cache="cold")["multiplier"], self.ran(3)["multiplier"])
 
-    def test_a_new_thinking_level_waits_like_a_model_on_a_warm_long_chat(self) -> None:
-        # U6, measured 2026-12-01: a message with another thinking level made the host write the chat again
-        for cache in ("warm", None):
-            found = self.ran(1, cache=cache, effort_now="medium")
-            self.assertEqual((self.on(found), found["reason"], found["later"]["model"]["id"], found["later"]["effort"]["id"]), ("claude-sonnet-5.5 medium", "cache_warm_wait", "claude-sonnet-5.5", "high"))
-        found = self.ran(1)  # the chat's level is not known: none is named, the chat keeps its own
-        self.assertEqual((self.on(found), found["reason"], found["later"]["effort"]["id"]), ("claude-sonnet-5.5 -", "cache_warm_wait", "high"))
-        self.assertEqual((self.on(self.ran(1, effort_now="high")), self.ran(1, effort_now="high")["reason"], self.ran(1, effort_now="high")["later"]), ("claude-sonnet-5.5 high", "same_model", None))  # already there
-        self.assertEqual((self.on(self.ran(0, effort_now="high")), self.ran(0, effort_now="high")["reason"]), ("claude-sonnet-5.5 high", "cache_warm_wait"))  # back down waits too
-        self.assertEqual(self.ran(0)["reason"], "default")  # not known, level 0: the default is taken as what runs
+    def test_a_new_thinking_level_on_the_same_model_goes_with_the_next_message(self) -> None:
+        # the person's rule, 2026-12-08: the level they set counts at once, on a warm long chat too (it waited for the pause from 2026-12-01)
+        for over in ({"effort_now": "medium"}, {"cache": None, "effort_now": "medium"}, {}, {"effort_now": "high"}, {"autorun": True, "effort_now": "medium"}):
+            found = self.ran(1, **over)
+            self.assertEqual((self.on(found), found["reason"], found["later"], found["switch_credits"]), ("claude-sonnet-5.5 high", "same_model", None, 0.0), over)
+        for over in ({"effort_now": "high"}, {}, {"autorun": True, "effort_now": "high"}):  # back down at once too
+            found = self.ran(0, **over)
+            self.assertEqual((self.on(found), found["reason"], found["later"]), ("claude-sonnet-5.5 medium", "default", None), over)
+        found = self.ran(2, current=OPUS["id"], effort_now="high")  # Max to Smart on the stronger model
+        self.assertEqual((self.on(found), found["reason"], found["later"]), ("claude-opus-5.5 medium", "same_model", None))
 
     def test_smart_waits_while_the_cache_is_warm_and_the_chat_is_long(self) -> None:
         found = self.ran(2)
-        self.assertEqual((self.on(found), found["reason"], found["switch_credits"]), ("claude-sonnet-5.5 -", "cache_warm_wait", 0.0))  # neither the model nor the thinking changes on a warm long chat
+        self.assertEqual((self.on(found), found["reason"], found["switch_credits"]), ("claude-sonnet-5.5 high", "cache_warm_wait", 0.0))  # the model waits; its own model runs the step between meanwhile
         self.assertEqual((found["later"]["model"]["id"], found["later"]["effort"]["id"]), ("claude-opus-5.5", "medium"))
         self.assertGreater(found["later"]["multiplier"], found["multiplier"])
+        self.assertGreater(found["multiplier"], self.ran(0)["multiplier"])  # dearer than the default, cheaper than the level's own model
+        for now in ("medium", "high", "low", ""):  # whatever the chat's newest message named
+            self.assertEqual(self.on(self.ran(2, effort_now=now)), "claude-sonnet-5.5 high", now)
+        self.assertEqual(self.on(self.ran(2, autorun=True)), "claude-sonnet-5.5 high")  # autorun has no pause: the step between is what the run gets
+
+    def test_the_step_between_is_the_nearest_one_the_chats_own_model_has(self) -> None:
+        on_opus = {"current": OPUS["id"]}
+        for level, now in ((0, "high"), (0, "medium"), (1, "high"), (1, "medium")):  # down from the stronger model: it thinks at the default while it waits
+            found = self.ran(level, effort_now=now, **on_opus)
+            self.assertEqual((self.on(found), found["reason"], found["later"]["model"]["id"]), ("claude-opus-5.5 medium", "cache_warm_wait", "claude-sonnet-5.5"), (level, now))
+        self.assertEqual(self.ran(1, **on_opus)["later"]["effort"]["id"], "high")  # what it turns into at the pause is the level itself
+        on_haiku = {"current": HAIKU["id"]}  # a model that is neither: the level's own thinking, as that model has it
+        self.assertEqual([self.on(self.ran(level, **on_haiku)) for level in (0, 1, 2)], ["claude-haiku-5.5 medium", "claude-haiku-5.5 high", "claude-haiku-5.5 medium"])
+        few = model("claude-sonnet-5.5", ("low", "medium"))  # no `high`: the strongest it has
+        self.assertEqual(self.on(brain.decide(2, facts(base=few, models=dict(LISTED, **{few["id"]: few})), RULES)), "claude-sonnet-5.5 medium")
+        bare = model("claude-sonnet-5.5", ())  # no levels: none is named
+        self.assertEqual(self.on(brain.decide(2, facts(base=bare, models=dict(LISTED, **{bare["id"]: bare})), RULES)), "claude-sonnet-5.5 -")
 
     def test_smart_switches_when_the_cache_is_cold(self) -> None:
         found = self.ran(2, cache="cold")
@@ -90,7 +107,7 @@ class DecideCase(unittest.TestCase):
         self.assertEqual(self.ran(2, history=200000)["avoided_credits"], now["switch_credits"])
         self.assertGreater(now["switch_credits"], 0)
         self.assertIsNone(self.ran(2, cache=None, history=None)["avoided_credits"])  # no size: no figure
-        self.assertIsNone(self.ran(1, effort_now="medium")["avoided_credits"])  # a thinking level that waits: the model stays, no rewrite of a price we know is put off
+        self.assertIsNone(self.ran(1, effort_now="medium")["avoided_credits"])  # a new thinking level: the model stays, nothing is put off
         self.assertIsNone(self.ran(2, history=20000)["avoided_credits"])  # switched: nothing was put off
         self.assertIsNone(self.ran(0)["avoided_credits"])
 
@@ -126,8 +143,8 @@ class DecideCase(unittest.TestCase):
 
     def test_going_down_waits_for_a_cheap_moment_too(self) -> None:
         found = self.ran(0, current=OPUS["id"])
-        self.assertEqual((self.on(found), found["reason"], found["later"]["model"]["id"]), ("claude-opus-5.5 -", "cache_warm_wait", "claude-sonnet-5.5"))
-        self.assertEqual(self.on(self.ran(1, current=OPUS["id"], effort_now="medium")), "claude-opus-5.5 medium")  # deep while it waits: the thinking waits too
+        self.assertEqual((self.on(found), found["reason"], found["later"]["model"]["id"]), ("claude-opus-5.5 medium", "cache_warm_wait", "claude-sonnet-5.5"))
+        self.assertEqual(self.on(self.ran(1, current=OPUS["id"], effort_now="medium")), "claude-opus-5.5 medium")  # deep while it waits: the stronger model at the default is the step nearest to it
         self.assertEqual(self.on(self.ran(0, current=OPUS["id"], cache="cold")), "claude-sonnet-5.5 medium")
 
     def test_a_chat_on_a_model_the_host_does_not_list_names_no_model_while_it_waits(self) -> None:
@@ -187,9 +204,31 @@ class WindowCase(unittest.TestCase):
         self.assertEqual(self.size(2, fresh=True, reread=150000), (1000000, "big_start"))  # the stronger model of a new chat too
 
     def test_a_chat_that_goes_on_keeps_its_window(self) -> None:
-        self.assertEqual(self.size(reread=500000, compactions=5), (0, "kept"))  # nothing is named: the chat keeps what it has
-        self.assertEqual(self.size(context_now=1000000, compactions=5), (1000000, "kept"))
-        self.assertEqual(self.size(1, context_now=200000, compactions=5), (200000, "kept"))  # deep: the same model
+        self.assertEqual(self.size(reread=500000), (0, "kept"))  # nothing is named: the chat keeps what it has; what a new chat would read back does not count
+        self.assertEqual(self.size(reread=500000, compactions=1), (0, "kept"))  # once is under the line
+        self.assertEqual(self.size(context_now=200000, compactions=1), (200000, "kept"))
+        self.assertEqual(self.size(context_now=1000000, compactions=5), (1000000, "kept"))  # it has the large window already
+        self.assertEqual(self.size(window=1000000, compactions=5), (0, "kept"))  # so the host says, though no message named a size
+        self.assertEqual(self.size(1, context_now=200000), (200000, "kept"))  # deep: the same model
+
+    def test_a_chat_that_goes_on_gets_the_large_window_with_its_next_message_once_its_stage_was_compacted_twice(self) -> None:
+        # the person's rule, 2026-12-08: the chat that was summed up is the one that needs the window; it does not wait for a new chat
+        self.assertEqual(self.size(context_now=200000, compactions=2), (1000000, "compacted"))
+        self.assertEqual(self.size(compactions=2), (1000000, "compacted"))  # no size named so far, and the host's window not known
+        self.assertEqual(self.size(window=200000, compactions=3), (1000000, "compacted"))
+        self.assertEqual(self.size(window=872000, compactions=3), (0, "kept"))  # the host shows the prompt limit, which is under the size: over 200,000 means it is on the large one already
+        self.assertEqual(self.size(1, context_now=200000, compactions=5), (1000000, "compacted"))  # deep: the same model
+        self.assertEqual(self.size(2, context_now=200000, compactions=2), (1000000, "compacted"))  # the model waits for the pause; the window does not
+        self.assertEqual(self.size(context_now=200000, compactions=2, autorun=True), (1000000, "compacted"))
+        self.assertEqual(self.size(context_now=200000, compactions=None), (200000, "kept"))  # no record: not known is not twice
+        light = model("claude-haiku-5.5", sizes=(100000, 936000))  # the host's own spelling of the large size
+        found = brain.decide(0, facts(base=light, models={light["id"]: light}, current=light["id"], context_now=100000, compactions=2), RULES)
+        self.assertEqual((found["context"], found["context_reason"]), (936000, "compacted"))
+        found = brain.decide(0, facts(base=light, models={light["id"]: light}, current=light["id"], context_now=936000, compactions=2), RULES)
+        self.assertEqual((found["context"], found["context_reason"]), (936000, "kept"))
+        one = model("claude-sonnet-5.5", sizes=(200000,))  # no larger size to give
+        found = brain.decide(0, facts(base=one, models={one["id"]: one}, context_now=200000, compactions=2), RULES)
+        self.assertEqual((found["context"], found["context_reason"]), (200000, "kept"))
 
     def test_a_switch_of_model_takes_the_window_the_task_needs(self) -> None:
         self.assertEqual(self.size(2, cache="cold", compactions=2), (1000000, "compacted"))  # another model: the chat is written again anyway
@@ -207,9 +246,11 @@ class WindowCase(unittest.TestCase):
     def test_the_rules_can_switch_it_off(self) -> None:
         rules = dict(RULES, big_after_compactions=0, big_start_tokens=10 ** 9)
         self.assertEqual(brain.decide(0, facts(fresh=True, reread=500000, compactions=9), rules)["context"], 200000)
+        found = brain.decide(0, facts(context_now=200000, compactions=9), rules)  # the chat that goes on too
+        self.assertEqual((found["context"], found["context_reason"]), (200000, "kept"))
 
     def test_every_answer_names_a_known_reason(self) -> None:
-        for over in ({}, {"fresh": True}, {"fresh": True, "reread": 200000}, {"compactions": 3, "cache": "cold"}, {"base": None}):
+        for over in ({}, {"fresh": True}, {"fresh": True, "reread": 200000}, {"compactions": 3, "cache": "cold"}, {"compactions": 3}, {"base": None}):
             for level in brain.LEVELS:
                 self.assertIn(brain.decide(level, facts(**over), RULES)["context_reason"], brain.CONTEXT_REASONS)
 

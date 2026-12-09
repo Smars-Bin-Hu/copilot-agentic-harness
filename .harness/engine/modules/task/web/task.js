@@ -323,7 +323,7 @@
         missing(run.reasoning_tokens) ? "" : t("report.model.reasoning", {n: n0(run.reasoning_tokens)})))}, ic("brain", 12), " ", modelLabel(run.model, "", true) + (run.effort ? " · " + run.effort : "") + " ×" + run.calls)),
         runs.length > 6 ? h("span", {class: "soft"}, t("report.model.more", {n: runs.length - 6})) : null));
     }
-    if (priced && entry.cause) body.push(h("div", {class: "l"}, CAUSES.filter((key) => entry.cause[key] >= 0.005).map((key) => h("span", null, h("i", {class: "sq", style: "background:" + CAUSE_COLOR[key]}), " " + t("report.cause." + key) + " ", h("b", null, cr(entry.cause[key]))))));
+    if (priced && entry.cause) body.push(h("div", {class: "l", ...hv(roundedTip(CAUSES.map((key) => entry.cause[key]), entry.aiu))}, CAUSES.filter((key) => entry.cause[key] >= 0.005).map((key) => h("span", null, h("i", {class: "sq", style: "background:" + CAUSE_COLOR[key]}), " " + t("report.cause." + key) + " ", h("b", null, cr(entry.cause[key]))))));
     if (!missing(entry.context_tokens)) body.push(h("div", {class: "l"}, h("span", null, ic("reader", 12), " " + t("report.prompt.context") + " ", h("b", null, n0(entry.context_tokens)), " token")));
     const wait = (info.waits || []).find((item) => item.after_prompt === entry.n);
     if (entry.waited_after_s && entry.waited_after_s >= 60) body.push(h("div", {class: "l"}, h("span", null, ic("hourglass", 12), " " + t(wait && wait.open ? "report.gap.open" : "report.gap", {time: clock(entry.waited_after_s), reason: t("insight.wait." + (wait ? wait.reason : "reply"))}))));

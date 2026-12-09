@@ -10,7 +10,6 @@ const SUPERFEED = (function () {
   let ctx = null;  // what super.js hands over once: see `bind`
   const MAX_ROWS = 12;  // did rows drawn for one answer; the rest is "and N more"
   const MAX_PICK = 3;  // candidate buttons (the server sends 3 at most)
-  const MAX_CHIPS = 12;
   const MAX_TEXT = 10000;  // characters of a sent text drawn under its row
   const MAX_WAIT_ROWS = 30;  // tasks listed by the quick answer
   const ONE_SIDE = 8000;  // ms: a queued bubble the server never listed is taken away after this
@@ -139,14 +138,16 @@ const SUPERFEED = (function () {
   }
   // Why the board left a proposal to the person: the short chip and its one sentence (the codes of superexec.py `why`).
   const CARD = {kind: ["super.feed.card.kind", "super.feed.card.kind.tip"],
-    "not-pressable": ["super.feed.card.notpressable", "super.feed.card.notpressable.tip"], doubt: ["super.feed.card.doubt", "super.feed.card.doubt.tip"], unpaired: ["super.feed.card.unpaired", "super.feed.card.unpaired.tip"],
+    doubt: ["super.feed.card.doubt", "super.feed.card.doubt.tip"], unpaired: ["super.feed.card.unpaired", "super.feed.card.unpaired.tip"],
     limit: ["super.feed.card.limit", "super.feed.card.limit.tip"], busy: ["super.feed.card.busy", "super.feed.card.busy.tip"], working: ["super.feed.card.working", "super.feed.card.working.tip"],
     words: ["super.feed.card.words", "super.feed.card.words.tip"], codes: ["super.feed.card.codes", "super.feed.card.codes.tip"], "reopen-new": ["super.feed.card.reopennew", "super.feed.card.reopennew.tip"],
     "reopen-unknown": ["super.feed.card.reopenunknown", "super.feed.card.reopenunknown.tip"], held: ["super.feed.card.held", "super.feed.card.held.tip"], todo: ["super.feed.card.todo", "super.feed.card.todo.tip"],
     "no-folder": ["super.feed.card.nofolder", "super.feed.card.nofolder.tip"],
     "new-chat": ["super.feed.card.newchat", "super.feed.card.newchat.tip"]};
-  const OTHER = ["super.feed.card.other", "super.feed.card.other.tip"];
-  const cardWords = (why) => (Object.prototype.hasOwnProperty.call(CARD, why) ? CARD[why] : OTHER);
+  const CARD_SAYS = new Set(Object.keys(CARD));  // the reasons a chip is drawn for; "only you can press this one" (`not-pressable`) and any other say nothing the button does not
+  const cardWords = (why) => CARD[why];
+  // Why the board did not press a proposal itself: the hover of the card's button (super.js), not a line under the card. "" when there is nothing to say ("you press this one" says nothing the button does not).
+  const cardTip = (one) => { const p = obj(one), words = p.auto === "card" && p.ok !== false && !p.done && CARD_SAYS.has(str(p.why)) ? cardWords(str(p.why)) : null; return words ? t(words[0], {action: str(p.action || p.kind)}) + "\n" + t(words[1]) : ""; };
 
   // super.js calls this once, in `create`, with:
   //   rich(text) -> Node          the view's own drawing of message text
@@ -257,12 +258,25 @@ const SUPERFEED = (function () {
   // 1.9.2 (N4): the quiet line under an answer, outside its bubble: the judgment mark and the Credits it cost (an icon and a number). The hover says the model, the tokens in and out and how much came from the cache (`message.use`,
   // the host's numbers; a part the host did not give is left out). An answer with no Credits yet shows the judgment mark only.
   const tokens = (value) => (typeof value === "number" && isFinite(value) && value >= 0 ? Math.round(value).toLocaleString("en-US") : "");
+  const clockOf = (ms) => { const d = new Date(ms); return two(d.getHours()) + ":" + two(d.getMinutes()) + ":" + two(d.getSeconds()); };
+  const tookWord = (seconds) => (seconds < 60 ? Math.max(1, Math.round(seconds)) + " s" : Math.floor(seconds / 60) + " min " + Math.round(seconds % 60) + " s");
+  const shortCount = (n) => (n < 1000 ? String(Math.round(n)) : n < 1000000 ? (n / 1000).toFixed(n < 10000 ? 1 : 0).replace(/\.0$/, "") + "k" : (n / 1000000).toFixed(1).replace(/\.0$/, "") + "M");
+  // The line under an answer, in full: "6 s · 1.8k tokens · <credits> 0.2" (each part only when known).
+  function useParts(message) {
+    const use = obj(message.use), out = [];
+    if (typeof message.took === "number" && isFinite(message.took) && message.took >= 0) out.push(h("span", {class: "sf-took"}, tookWord(message.took)));
+    const total = (typeof use.in === "number" && isFinite(use.in) ? use.in : 0) + (typeof use.out === "number" && isFinite(use.out) ? use.out : 0);
+    if (total > 0) out.push(h("span", {class: "sf-tok"}, t("super.feed.tokens", {n: shortCount(total)})));
+    return out;
+  }
   function markTip(message, cost) {
     const use = obj(message.use), lines = [cost === null ? t("super.feed.mark.tip.plain") : t("super.feed.mark.tip", {n: amount(cost)})];
     if (str(use.model)) lines.push(t("super.feed.cost.model", {model: str(use.model)}));
     const sent = tokens(use.in), out = tokens(use.out), cached = tokens(use.cache);
     if (sent || out) lines.push([sent ? t("super.feed.cost.in", {n: sent}) : "", out ? t("super.feed.cost.out", {n: out}) : ""].filter(Boolean).join(" \u00b7 "));
     if (cached && sent) lines.push(t("super.feed.cost.cache", {n: cached}));
+    const began = Date.parse(str(message.began)), ended = Date.parse(str(message.at));
+    if (isFinite(began) && isFinite(ended) && ended >= began) lines.push(clockOf(began) + " \u2192 " + clockOf(ended));  // when the words went out and when the answer ended
     return lines.join("\n");
   }
   function markParts(message) {  // `{title, nodes}` or null (not an answer of the super agent)
@@ -270,7 +284,7 @@ const SUPERFEED = (function () {
     if (!String(message.text || "").trim() && !list(message.proposals).length) return null;  // 1.9.8: no answer, so no "it answered this" and no judgment mark
     const cost = typeof message.credits === "number" && isFinite(message.credits) && message.credits >= 0 ? message.credits : null;
     const judgment = h("span", {class: "sf-judg", title: t("super.judgment.tip"), "aria-label": t("super.judgment.tip")}, "\u25c7");
-    return {title: markTip(message, cost), nodes: [judgment, ...(cost === null ? [] : [h("span", {class: "sf-cost"}, uiIcon("credits", 12), String(amount(cost)))])]};
+    return {title: markTip(message, cost), nodes: [judgment, ...useParts(message), ...(cost === null ? [] : [h("span", {class: "sf-cost"}, uiIcon("credits", 12), String(amount(cost)))])]};
   }
   // The rows of what a routine pressed (superlines.js): the same rows as under an answer, each with its own Undo. `items`: the results the server kept (`{n, cid, task, action, status, said, undo, ...}`).
   function stepRows(items) {
@@ -278,7 +292,7 @@ const SUPERFEED = (function () {
   }
   function build(message, opened) {
     const acting = Boolean(talkNow().acting), proposals = list(message.proposals).filter((one) => one && typeof one === "object");
-    const rows = [], chips = [], picksOut = [];
+    const rows = [], picksOut = [];
     let more = 0;
     proposals.forEach((one, at) => {
       if (one.kind === "pick") { const node = pickNodes(message, one, at); if (node) picksOut.push(node); return; }
@@ -286,16 +300,12 @@ const SUPERFEED = (function () {
       if (one.auto === "do") {
         const row = didRow(one, acting, at, opened);
         if (row) { if (rows.length < MAX_ROWS) rows.push(row); else more += 1; }
-      } else if (one.auto === "card" && chips.length < MAX_CHIPS) {
-        const words = cardWords(str(one.why));
-        chips.push(h("span", {class: "sf-chip", title: t(words[1])}, one.task ? h("span", {class: "sf-chip-task"}, str(one.task)) : null, t(words[0], {action: str(one.action || one.kind)})));  // a whole short sentence on the surface (real run 2026-11-29: "No order word" read like code)
       }
     });
     const out = [];
     const home = typeof SUPERGROW !== "undefined" ? SUPERGROW.line(message) : null;  // "it changed its home": the line with Undo and Correct (supergrow.js)
     if (home) out.push(home);
     if (rows.length) out.push(h("div", {class: "sf-did"}, rows, more ? h("div", {class: "sf-rest"}, t("super.feed.did.more", {n: more})) : null));
-    if (chips.length) out.push(h("div", {class: "sf-chips"}, chips));
     out.push(...picksOut);
     const left = Number(message.more);
     if (left > 0 && isFinite(left)) out.push(h("div", {class: "sf-more"}, t("super.feed.more", {n: Math.floor(left)})));
@@ -303,7 +313,7 @@ const SUPERFEED = (function () {
   }
   const sigOf = (message) => {
     const acting = Boolean(talkNow().acting);
-    return JSON.stringify([typeof SUPERGROW !== "undefined" ? SUPERGROW.sig(message) : "", message.layer, message.credits, message.more, acting, list(message.proposals).map((one) => { const p = obj(one); return [p.kind, p.action, p.task, p.auto, p.why, p.did, p.text, p.tasks, p.ref, p.n, p.title, p.card, p.steps, p.trial]; })]);
+    return JSON.stringify([typeof SUPERGROW !== "undefined" ? SUPERGROW.sig(message) : "", message.layer, message.credits, message.took, obj(message.use).in, obj(message.use).out, message.more, acting, list(message.proposals).map((one) => { const p = obj(one); return [p.kind, p.action, p.task, p.auto, p.why, p.did, p.text, p.tasks, p.ref, p.n, p.title, p.card, p.steps, p.trial]; })]);
   };
   function draw(entry, message) {
     const opened = new Set([...entry.node.querySelectorAll(".sf-full")].filter((node) => node.open).map((node) => node.getAttribute("data-at")));
@@ -492,5 +502,5 @@ const SUPERFEED = (function () {
 
   // Other parts of the page draw the same buttons: `undoButton(cid, op, label, tip, main)`; `listen(fn)` is told after an Undo or Redo went through; `redraw()` draws every answer again.
   const listen = (fn) => { if (typeof fn === "function") undone.add(fn); };
-  return {bind, under, markOf, personAvatar, botAvatar, stampWords, stampFull, stampDue, STAMP_GAP_MS, refresh, stepRows, you, queued, rebind, unlocal, settle, quick, waiters, badge, undoButton, listen, redraw: redrawAll};
+  return {bind, under, markOf, cardTip, personAvatar, botAvatar, stampWords, stampFull, stampDue, STAMP_GAP_MS, refresh, stepRows, you, queued, rebind, unlocal, settle, quick, waiters, badge, undoButton, listen, redraw: redrawAll};
 })();

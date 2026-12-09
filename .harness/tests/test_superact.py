@@ -8,7 +8,11 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 import support  # noqa: F401 - puts the engine on the path
-from modules.task import superact, superbrain
+from types import SimpleNamespace
+
+from unittest import mock
+
+from modules.task import boardserve, superact, superbrain, superexec, superjournal
 from test_superbrain import BrainCase
 from test_superview import result, row
 
@@ -100,6 +104,26 @@ class SplitTests(BrainCase):
         self.assertEqual([(item["ok"], item.get("why")) for item in later], [(False, "state"), (True, None)])
         self.rows = result()
         self.assertEqual([item["why"] for item in self.brain.talk()["messages"][-1]["proposals"]], ["unknown", "unknown"])
+
+    def test_a_new_task_made_from_its_own_card_says_created_and_the_board_reason_never_hides_the_real_one(self) -> None:
+        # The real run of 2026-12-08: two new-task cards the board left to the person (`not-pressable`); the person pressed Create on both; the tasks were made.
+        # The cards then read "This proposal could not be read." (the board's reason took the place of `taken`, and the page knows no `not-pressable` sentence).
+        self.rows = result(*rows())
+        self.brain.ask("one task for each domain")
+        self.link.finish("ok\n" + block({"kind": "new", "name": "fresh-one", "text": "t"}, {"kind": "new", "name": "fresh-two", "text": "t"}))
+        rec = self.brain.load()
+        turn = rec["exchanges"][-1]["turn"]
+        rec["exchanges"][-1]["did"] = [{"n": n, "kind": "new", "action": "new", "verdict": "card", "why": "not-pressable", "cid": superexec.cid_of(turn, n), "at": "2026-11-17T10:00:00Z"} for n in (0, 1)]
+        self.brain.save(rec)
+        before = self.brain.talk()["messages"][-1]["proposals"]
+        self.assertEqual([(item["ok"], item.get("why"), item["card"]) for item in before], [(True, "not-pressable", superexec.cid_of(turn, 0)), (True, "not-pressable", superexec.cid_of(turn, 1))])
+        real = superjournal.append
+        with mock.patch.object(superjournal, "append", lambda *args, **kw: real(*args, **dict(kw, moment=self.when))):  # the line on the brain's own day
+            boardserve.Board.journal_card(SimpleNamespace(root=self.root), {"card": before[0]["card"]}, "fresh-one")  # the Create of the first card's form; the second task is made some other way
+            boardserve.Board.journal_card(SimpleNamespace(root=self.root), {"card": "not-a-card"}, "fresh-two")  # a malformed id writes nothing
+        self.rows = result(*rows(), row("fresh-one"), row("fresh-two"))
+        after = self.brain.talk()["messages"][-1]["proposals"]
+        self.assertEqual([(item["ok"], item["why"], item.get("done", {}).get("what")) for item in after], [(False, "taken", "created"), (False, "taken", None)])
 
     def test_rows_that_cannot_be_read_pass_nothing(self) -> None:
         self.brain.ask("pause")

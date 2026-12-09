@@ -141,5 +141,127 @@ const CALLVIEW = (function () {
     close.addEventListener("click", () => { view.close(); if (onClose) onClose(item); });
     codeChip.addEventListener("click", () => { navigator.clipboard.writeText(item.code).then(() => {}, () => {}); view.close(); if (onCode) onCode(item.code); });
   }
-  return {open, callBody, commandNodes, sqlNodes, callFacts, sayLine, bodyBlock, rawFold, manyWrites, scriptsOf, noteLine, gitBody, gitCommand};
+  // --- the row of a held call's card: View, the code, Approve, Do not approve and its reasons (one code for the task page's card and the Super view's card) ---
+  // The three guards are here once: Approve works only after View (`keep.viewed` holds the files pinned then, and Approve sends them back), the person types the code, and a command that changed since View
+  // is refused by the server (`changed`): the mark "viewed" is taken back and View pulses again. What was viewed and typed is kept by the call's code in the page's own maps (`keep`), so a card drawn again keeps it.
+  // The page says: the task, the call, whether it may act (`can`), how View opens (`view`), and what follows an approval, an opened connection and a dismissal.
+  const REASONS = ["command", "connection", "later", "other_way"], LINE_REASONS = ["command", "other_way"];
+  const ROWS = new Set();  // the rows on show: {code, node, arm, born}
+  function arm(code) {
+    for (const row of [...ROWS]) {
+      if (!row.node.isConnected && Date.now() - row.born > 3000) { ROWS.delete(row); continue; }
+      if (code === undefined || row.code === code) row.arm();
+    }
+  }
+  const peek = (item) => { const command = String(item.command || ""); return command.includes("\n") ? h("div", {class: "tk-cmd-peek multi"}, h("pre", {class: "tk-cmd-lines", tabindex: "0"}, command)) : h("div", {class: "tk-cmd-peek"}, h("code", {title: command}, command.length > 110 ? command.slice(0, 110) + "…" : command)); };  // 1.9.2 (F1b): a command of several lines is shown with its line breaks, scrolling, never cut
+  function goRow(o) {
+    const item = o.item, code = item.code, task = o.task, keep = o.keep, can = Boolean(o.can);
+    const bad = o.bad || ((error) => SERVE.reasons((error && error.message) || String(error)));
+    const card = () => (o.card && o.card()) || node;
+    const input = h("input", {class: "code", autocomplete: "off", spellcheck: "false", placeholder: t("desk.outbox.code"), "aria-label": t("board.serve.code")});
+    const working = () => can && ACTIONS.marked(task, "approve", code);  // a call on this card is on its way (the store's mark): a drawing made meanwhile shows it as working too
+    const ready = () => can && !working() && keep.viewed.has(code) && input.value.trim().length > 0;  // the window was opened and a code was typed
+    const yes = h("button", {type: "button", class: "act hot big", disabled: "disabled", "data-act": "approve-action", title: t("desk.outbox.view_first")}, t("desk.outbox.approve"));
+    const gone = Boolean(item.moved_on);  // the agent ran other commands after this call: nothing pulses
+    const opens = gone ? [] : (item.offers || []).map((offer) => {  // 1.7.38: one button for each connection of the line that the card may open for the task; it needs the same code as Approve
+      const tip = t(offer.scope === "items" ? "desk.outbox.open.tip.items" : "desk.outbox.open.tip.all", {name: offer.system, refs: (offer.refs || []).join(", ")});
+      const open = h("button", {type: "button", class: "act tk-open", "data-conn": offer.system, disabled: "disabled", title: tip}, t(offer.scope === "items" ? "desk.outbox.open.items" : "desk.outbox.open", {name: offer.system}));
+      open.dataset.tip = tip;
+      return open;
+    });
+    const scopeNote = item.git || item.term ? t("desk.git.once", {minutes: o.minutes || 0}) : t("desk.outbox.same_as");
+    const no = h("button", {type: "button", class: "act", disabled: can && !ACTIONS.marked(task, "dismiss", code) ? null : "disabled", "aria-expanded": keep.reasons.has(code) ? "true" : "false"}, t("desk.outbox.dismiss"));
+    const view = h("button", {type: "button", class: "act big tk-view"}, t("desk.outbox.view"));
+    const said = h("div", {class: "bad"}, !keep.viewed.has(code) && keep.changed.has(code) ? keep.changed.get(code) : null);
+    const paint = () => {
+      const viewed = keep.viewed.has(code);
+      yes.disabled = !ready();
+      yes.textContent = working() ? t("board.serve.working") : t("desk.outbox.approve");
+      yes.title = [ready() || !can ? "" : viewed ? t("desk.outbox.type_code") : t("desk.outbox.view_first"), scopeNote].filter(Boolean).join("\n");  // 1.9.5 (U-h): "the approval is for this exact command only" is the hover of Approve
+      opens.forEach((open) => { open.disabled = !ready(); open.title = ready() || !can ? open.dataset.tip : yes.title; });
+      view.classList.toggle("pulse", can && !gone && !viewed);  // why Approve is grey is shown by motion, not words: View pulses until it was opened, then the code box until a code is typed
+      input.classList.toggle("pulse", can && !gone && viewed && !input.value.trim());
+      if (!viewed && keep.changed.has(code) && !said.textContent) said.textContent = keep.changed.get(code);
+    };
+    const fill = (typed) => { input.value = typed; keep.typed.set(code, typed); arm(code); yes.focus(); };  // the code is not filled in by opening View: the person types it, or clicks it in View (1.7.29)
+    input.addEventListener("input", () => { keep.typed.set(code, input.value); input.classList.remove("wrong"); input.removeAttribute("aria-invalid"); paint(); });
+    input.addEventListener("focus", paint);
+    view.addEventListener("click", () => { o.view({fill, said, view, seen: (files) => { keep.viewed.set(code, files || {}); keep.changed.delete(code); arm(code); }}); paint(); });
+    const refused = (error) => {
+      INTENT.collapse(card(), task, "approve", code);  // refused: the card is open again, with the reason
+      if (error && error.data && error.data.changed) { keep.viewed.delete(code); keep.changed.set(code, error.message); }  // a file changed since View: View pulses again
+      said.replaceChildren(...bad(error));
+      input.classList.toggle("wrong", Boolean(error && error.data && error.data.wrong));  // 1.9.4 (D7): a wrong code marks the box
+      input.setAttribute("aria-invalid", error && error.data && error.data.wrong ? "true" : "false");
+      yes.textContent = t("desk.outbox.approve");
+      arm(code);
+    };
+    const send = () => {
+      if (!ready()) return;
+      yes.disabled = true; yes.textContent = t("board.serve.working");
+      said.replaceChildren();  // the reason of the call before is not the answer to this one
+      ACTIONS.call("/api/act", {action: "approve-action", task, step: "act", code: input.value.trim(), seen: {code, files: keep.viewed.get(code) || {}}}, {act: "approve", key: code}).then((data) => { o.approved(data); }, refused);
+      INTENT.collapse(card(), task, "approve", code);  // the press is a decision on its way: the card shrinks to "Sent: Approve" at once; a refusal opens it again
+    };
+    yes.addEventListener("click", send);
+    opens.forEach((open) => open.addEventListener("click", () => {
+      if (!ready()) return;
+      opens.forEach((one) => { one.disabled = true; }); yes.disabled = true;
+      said.replaceChildren();
+      ACTIONS.call("/api/act", {action: "task allow", task, step: "act", env: open.dataset.conn, runner: "on", code: input.value.trim()}, {act: "approve", key: code}).then((data) => { if (o.opened) o.opened(data, open.dataset.conn); }, (error) => { said.replaceChildren(...bad(error)); paint(); });
+    }));
+    input.addEventListener("keydown", (event) => { if (isEnter(event) && !yes.disabled) send(); });
+    // Do not approve opens a row "Why not?" (1.7.38): one click on a reason dismisses the call with it; the two reasons that take a line open a box first. "No reason" dismisses with none. The agent is told the reason.
+    const reasonBox = h("div", {class: "tk-reasons", role: "group", "aria-label": t("desk.outbox.reason.title")});
+    const dismiss = (reason, note) => {
+      reasonBox.querySelectorAll("button").forEach((one) => { one.disabled = true; });
+      no.disabled = true;
+      ACTIONS.call("/api/act", {action: "dismiss action", task, step: "act", code, reason, note: note || ""}, {act: "dismiss", key: code}).then(() => { keep.reasons.delete(code); keep.lines.delete(code); o.dismissed(); },
+        (error) => { INTENT.collapse(card(), task, "dismiss", code); said.replaceChildren(...bad(error)); no.disabled = false; reasonBox.querySelectorAll("button").forEach((one) => { one.disabled = false; }); });
+      INTENT.collapse(card(), task, "dismiss", code);
+    };
+    const paintReasons = () => {
+      const open = keep.reasons.get(code);
+      reasonBox.hidden = !open;
+      no.setAttribute("aria-expanded", open ? "true" : "false");
+      if (!open || reasonBox.firstChild) return;
+      const line = h("input", {class: "tk-reason-line", type: "text", maxlength: 500, autocomplete: "off", placeholder: t("desk.outbox.reason.line.ph"), "aria-label": t("desk.outbox.reason.line.ph"), "data-keep": "reason." + code});
+      line.value = keep.lines.get(code) || "";
+      line.addEventListener("input", () => keep.lines.set(code, line.value));
+      const go = h("button", {type: "button", class: "act hot", "data-act": "reason-go"}, t("desk.outbox.reason.go"));
+      const lineRow = h("span", {class: "tk-reason-line-row"}, line, go);
+      lineRow.hidden = !LINE_REASONS.includes(open.kind);
+      const chips = REASONS.map((kind) => {
+        const chip = h("button", {type: "button", class: "act tk-reason" + (open.kind === kind ? " on" : ""), "data-reason": kind}, t("desk.outbox.reason." + kind));
+        chip.addEventListener("click", () => {
+          if (!LINE_REASONS.includes(kind)) return dismiss(kind, "");
+          keep.reasons.set(code, {kind});
+          chips.forEach((one) => one.classList.toggle("on", one === chip));
+          lineRow.hidden = false;
+          line.focus();
+        });
+        return chip;
+      });
+      const none = h("button", {type: "button", class: "act tk-reason", "data-reason": "none"}, t("desk.outbox.reason.none"));
+      none.addEventListener("click", () => dismiss("", ""));
+      const sendLine = () => { const kind = (keep.reasons.get(code) || {}).kind; if (LINE_REASONS.includes(kind)) dismiss(kind, line.value); };
+      go.addEventListener("click", sendLine);
+      line.addEventListener("keydown", (event) => { if (isEnter(event)) sendLine(); });
+      reasonBox.replaceChildren(h("span", {class: "sub", title: t("desk.outbox.reason.tip")}, t("desk.outbox.reason.title")), ...chips, none, lineRow);
+      if (ACTIONS.marked(task, "dismiss", code)) reasonBox.querySelectorAll("button").forEach((one) => { one.disabled = true; });  // the call is on its way: drawn again meanwhile, the chips stay off
+    };
+    no.addEventListener("click", () => {
+      if (keep.reasons.has(code)) keep.reasons.delete(code); else keep.reasons.set(code, {kind: ""});
+      reasonBox.replaceChildren();
+      paintReasons();
+    });
+    paintReasons();
+    input.value = keep.typed.get(code) || "";  // the card was drawn again: what the person put in stays
+    const node = h("div", {class: "tk-need-go tk-call-go dz-slot"}, view, h("span", {class: "tk-code-in"}, h("span", {class: "sub"}, t("board.serve.code")), input, yes), ...opens, no, reasonBox, said);  // View first in the row: the eye goes View, code, Approve
+    ROWS.add({code, node, arm: paint, born: Date.now()});
+    paint();
+    return node;
+  }
+
+  return {open, callBody, commandNodes, sqlNodes, callFacts, sayLine, bodyBlock, rawFold, manyWrites, scriptsOf, noteLine, gitBody, gitCommand, goRow, peek, arm, REASONS, LINE_REASONS};
 })();

@@ -21,11 +21,11 @@ const SUPERDIRECT = (function () {
 
   // ---------- the call ----------
   // One message to one task: {ok: true, how, task} or {ok: false, why}. `options` is what `values()` of a menu gives. `allowEmpty` (1.8.21): a closed task may be reopened, or checked, with no words.
-  async function send(task, text, options, allowEmpty) {
+  async function send(task, text, options, allowEmpty, mark) {  // `mark`: more for the call's mark (a relay card's `key` and `say`: its stamp stands on that card)
     if (!String(text || "").trim() && !allowEmpty) return {ok: false, why: "text.empty"};
     if (String(text).length > MAX) return {ok: false, why: "text.long"};
     try {
-      const result = await ACTIONS.raw("/api/super/send", {task, text, typed: true, ...(options || {})}, {act: "direct"});  // 1.9.x: worked out behind (actions.js): `ok: false` is an answer here, as it was
+      const result = await ACTIONS.raw("/api/super/send", {task, text, typed: true, ...(options || {})}, {act: "direct", ...(mark || {})});  // 1.9.x: worked out behind (actions.js): `ok: false` is an answer here, as it was
       if (!result || result.ok === false) return {ok: false, why: (result && result.why) || "error", error: result && result.error};
       const spent = (options && options.new_chat && state.newChat) || (options && options.checks !== undefined && String(options.checks) === state.checks);
       if (options && options.new_chat && state.newChat) state.newChat = false;  // New chat and Independent checks are for this message only: off again once it went

@@ -475,16 +475,42 @@ class PageWords(unittest.TestCase):
         for name in ("super.js", "superdirect.js", "super.css"):
             self.assertIsNone(re.search("[\u4e00-\u9fff]", self.source(name)), name)
 
-    def test_a_direct_send_keeps_its_words_in_the_box_while_it_runs(self) -> None:
-        """1.9.x (walk 3b, item 1): the box is off with the words in it and Send says "Working…" until the outcome; a slow send (a bubble shows the words) clears the box as before."""
+    def test_the_input_never_sends_to_a_task_and_at_task_asks_the_super_agent_to_pass_words_on(self) -> None:
+        """2026-12: the Super view talks with the person only. "@task words" is a question to the super agent with `about` (it answers with a card); nothing of the old direct send of the input is left."""
         page = self.source("super.js")
-        self.assertIn("const directSlow = (task, options)", page)
-        self.assertIn("function directPending(on)", page)
-        self.assertIn("const keep = !directSlow(target.task, options);", page)
-        self.assertIn('send.textContent = t("board.serve.working"); send.setAttribute("aria-busy", "true");', page)
-        self.assertIn("field.disabled = Boolean(off) || routeBusy;", page)  # a redraw of the input does not switch it on meanwhile
-        self.assertIn("send.disabled = blocked || sendCant || routeBusy;", page)
-        self.assertIn(".sa-send[aria-busy]{width:auto", self.source("super.css"))
+        for gone in ("directSlow", "directPending", "submit_direct", "routeBusy", "setFilter", "function openOne", "sa-dcount", 'class: "sa-to"', "drawMark", "reopenOnly"):
+            self.assertNotIn(gone, page)
+        self.assertIn('ask(null, "", target);', page)
+        self.assertIn("...(relay ? {text: relay.text, about: relay.task} : {})", page)
+        self.assertIn("if (target && !target.text) return;  // only the name so far: nothing to pass on", page)
+        self.assertIn("direct.own(true);", page)  # the options of the input: reply language and files only
+        self.assertIn("if (mate) openTask(mate.dataset.task);", page)  # an avatar opens its task's page
+        self.assertIn('field.value = "@" + task + " " + field.value.replace(', page)  # the pet let go over an avatar
+        self.assertIn("ask(null, typed, target);", page)  # the pop-out goes the same way
+
+    def test_the_relay_card_is_words_send_and_drop_and_its_send_is_held_by_the_board(self) -> None:
+        page = self.source("super.js")
+        self.assertIn('directSend(one.task, text, {relay: true}, false, {key, say: "relay"})', page)
+        self.assertIn('const held = INTENT.decision(one.task, "direct", key);', page)
+        self.assertIn("INTENT.stamp(held, {rank: 1})", page)  # the board's own stamp and Undo, no countdown of the view's own
+        self.assertIn('t("super.relay.drop")', page)
+        self.assertIn('t(got ? "super.relay.got" : "super.relay.sent")', page)
+        self.assertNotIn("SUPERDIRECT.menu(box", page)  # no options menu on a card
+        self.assertIn('{act: "direct", ...(mark || {})}', self.source("superdirect.js"))
+        actions = self.source("actions.js")
+        self.assertIn('if (path === API + "super/send") return data.relay === true;', actions)
+        from modules.task import boardacts
+        self.assertTrue(boardacts.holdable("/api/super/send", {"task": "a", "text": "b", "relay": True}))
+        for body in ({"task": "a", "text": "b"}, {"task": "a", "text": "b", "relay": "yes"}):
+            self.assertFalse(boardacts.holdable("/api/super/send", body))
+
+    def test_the_stop_key_and_the_withdraw_key_post_the_one_stop_call(self) -> None:
+        page = self.source("super.js")
+        self.assertEqual(page.count('SERVE.call("/api/super/stop", withdraw ? {withdraw: true} : {}, 30)'), 1)
+        self.assertIn("if (button && stopKey()) { halt(false); return; }", page)  # only the key, never Enter
+        self.assertIn('back.addEventListener("click", () => halt(true, row));', page)
+        self.assertIn("const now = last && last.saBack && last.isConnected && thinkingNow() && !talkOff() ? last : null;", page)  # only the newest words, only while they have no answer
+        self.assertIn(".sa-send.stop{", self.source("super.css"))
 
     def test_a_failed_card_call_gives_its_reason_and_words_back_when_the_card_is_gone(self) -> None:
         """Items 2 and 3: the Steer line and the question card's reply box hand the words and the reason to the view (a red line and the input) when their box left the page."""
@@ -501,7 +527,6 @@ class PageWords(unittest.TestCase):
         self.assertIn("const SETTLE_MS = 3000;", page)
         self.assertIn('if (typeof STORE === "undefined" || !STORE.on()) { then(); return; }', page)  # a page with no store: as it always was
         self.assertIn("restWhenSettled(node, () => { busy = false; });", page)
-        self.assertIn("afterSettled(() => !isClosed(task), () => { reopening = \"\"; toSig = \"\"; drawDirect(); });", page)
         self.assertEqual(page.count("button.dataset.settle = String(SETTLE_MS);"), 2)
         self.assertEqual(page.count("holdAfterMark(button,"), 3)  # defined once, called by the two button kinds
         self.assertIn("function release(task, action, later)", serve)
@@ -512,20 +537,23 @@ class PageWords(unittest.TestCase):
         page = self.source("super.js")
         self.assertEqual(len(re.findall(r'action: "reopen"', page)), 1)  # one place posts it: reopenCall
         self.assertIn('ACTIONS.call("/api/act", {action: "reopen", task, step: "act", ...(info ? {seen: {mode: info.mode, round: info.round}} : {})}, {act: "reopen"})', page)
-        self.assertEqual(len(re.findall(r"reopenCall\(", page)), 3)  # its definition, the mark's click and the card's click
+        self.assertEqual(len(re.findall(r"reopenCall\(", page)), 2)  # its definition and the card's click
         self.assertNotIn("/api/act", self.source("superdirect.js"))
 
     def test_the_calls_of_the_view_are_worked_out_behind_the_page_and_leave_a_mark(self) -> None:
         """1.9.x batch b: none of the view's own controls posts a call that changes something with `SERVE.post`/`SERVE.call` any more."""
         page = self.source("super.js")
         for call in ('ACTIONS.call("/api/steer", {task, text, lang: ""}, {act: "steer"})', 'ACTIONS.call("/api/stop", {task}, {act: "stop"})',
-                     'ACTIONS.call("/api/act", {action: "approve-action"', '{act: "approve", key: code}', 'ACTIONS.call("/api/act", {action: "accept", task: item.task, step: "act"}, {act: "accept"})',
+                     'ACTIONS.call("/api/act", {action: "accept", task: item.task, step: "act"}, {act: "accept"})',
                      'ACTIONS.call("/api/send", {task: entry.item.task, kind: "answer"', '{act: "reply"}', '{act: "review set"}'):
             self.assertIn(call, page)
+        for call in ('ACTIONS.call("/api/act", {action: "approve-action"', '{act: "approve", key: code}'):  # the held call's row is callview.js's (the task page's own), drawn in the view
+            self.assertIn(call, self.source("callview.js"))
+        self.assertIn("CALLVIEW.goRow({", page)
         self.assertIn('ACTIONS.raw("/api/super/send"', self.source("superdirect.js"))
         self.assertIn('ACTIONS.raw("/api/super/history/act"', self.source("superhist.js"))
         posted = sorted(set(re.findall(r'SERVE\.(?:post|call)\("(/api/[a-z/]+)"', page)))
-        self.assertEqual(posted, ["/api/act", "/api/live", "/api/super", "/api/super/ask", "/api/super/preview", "/api/super/pulse", "/api/super/settings", "/api/super/talk"])  # 1.9 front-end rework: /api/live (the 1:1 view reads the agent's words) is a read (1.9.2, N5: /api/super/day is read by superday.js only: a handled card no longer looks up its Undo, the held call's own is the Undo)  # reads (Accept's preview), the super agent's own chat; batch c took Compact, Try again, Rename and Autorun off behind
+        self.assertEqual(posted, ["/api/act", "/api/live", "/api/super", "/api/super/ask", "/api/super/preview", "/api/super/pulse", "/api/super/settings", "/api/super/stop", "/api/super/talk"])  # /api/live (a relay card looks whether the task's chat shows the words) is a read; /api/super/stop ends the super agent's own turn, no task's (1.9.2, N5: /api/super/day is read by superday.js only: a handled card no longer looks up its Undo, the held call's own is the Undo)  # reads (Accept's preview), the super agent's own chat; batch c took Compact, Try again, Rename and Autorun off behind
 
     def test_the_checks_of_a_closed_task_are_named_checks_after_the_close(self) -> None:
         menu = self.source("superdirect.js")
@@ -535,14 +563,12 @@ class PageWords(unittest.TestCase):
 
     def test_the_mark_and_the_card_keep_the_send_off_for_a_reopen_that_cannot_happen(self) -> None:
         page = self.source("super.js")
-        self.assertIn('sendCant = shut && !after && Boolean(info) && info.mode === "refused"', page)
-        self.assertIn("if (target && sendCant) return;", page)
         self.assertIn("go.disabled = cant;", page)  # the card
 
     def test_the_closed_list_shows_the_mode_and_the_page_never_sends_nothing_to_an_open_task(self) -> None:
         page = self.source("super.js")
         self.assertIn('h("span", {class: "sa-cl-top"}, h("span", {class: "sa-cl-name"}, one.task), modeTag(one.reopen))', page)
-        self.assertIn("if (!typed && !bare && !filesOnly) return;", page)  # Enter on an empty box sends nothing; only the Send button of a closed task does (1.9.2, N1: and a box of files for the Super agent itself)
+        self.assertIn("if (!typed && !filesOnly) return;", page)  # an empty box sends nothing (1.9.2, N1: but a box of files for the Super agent itself)
         self.assertIn("submit(true)", page)
         self.assertEqual(superdirect.MAX_TEXT, 10000)
 

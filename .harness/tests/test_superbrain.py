@@ -76,6 +76,13 @@ class FakeLink:
         self.busy_status = "busy"
         return {"session": plan["session"], "chat": plan["chat"], "turn": turn}
 
+    def super_stop(self) -> Dict[str, Any]:
+        self.stops = getattr(self, "stops", 0) + 1
+        if self.state["activeTurn"] is None:
+            raise vslink.Refused("no-turn")
+        self.finish("", credits=None, end="cancelled")
+        return {"stopped": True}
+
     def finish(self, reply: str, credits: Optional[float] = 0.24, end: str = "complete", sdk: str = "sdk-1") -> None:
         active = self.state["activeTurn"]
         meta: Dict[str, Any] = {"vscode.modelCall": {"sdkSessionId": sdk}}
@@ -205,7 +212,7 @@ class ChatTests(BrainCase):
     def test_the_summary_is_a_fixed_request(self) -> None:
         self.assertEqual(self.brain.summary(), {"ok": True})
         self.assertTrue(self.link.sent[0]["text"].endswith(superbrain.SUMMARY_ASK))
-        self.assertEqual(self.brain.talk()["messages"][0], {"id": "turn-1:you", "role": "you", "text": superbrain.SUMMARY_SHOWN, "at": mock.ANY, "kind": "summary"})
+        self.assertEqual(self.brain.talk()["messages"][0], {"id": "turn-1:you", "role": "you", "text": superbrain.SUMMARY_SHOWN, "at": mock.ANY, "kind": "summary", "open": True})
 
     def test_one_chat_a_day_and_a_new_one_the_next_day(self) -> None:
         self.brain.ask("one")
@@ -757,7 +764,7 @@ class OptionsTests(BrainCase):
 
     def test_the_board_server_passes_the_language_and_the_files_on_and_takes_a_big_body(self) -> None:
         source = (REPO / ".harness" / "engine" / "modules" / "task" / "boardserve.py").read_text(encoding="utf-8")
-        self.assertIn('board.brain.ask(data.get("text"), self.token(), data.get("picked"), data.get("redo"), data.get("lang"), data.get("files"))', source)
+        self.assertIn('board.brain.ask(data.get("text"), self.token(), data.get("picked"), data.get("redo"), data.get("lang"), data.get("files"), data.get("about"))', source)
         self.assertIn('"/api/super/send", "/api/super/ask") else MAX_EDIT_BODY', source)
 
 
@@ -932,6 +939,93 @@ class SentTextTests(unittest.TestCase):
         self.assertEqual([one.get("sent") for one in kept], ["yes, write a small SQL example", None, None])
 
 
+NAME = "task-002-" + "n" * 40  # a task of `many(4)`
+
+
+class RelayTests(BrainCase):
+    """`@task words`: the super agent is asked to pass the words on; the answer always ends in a card for that task, which only the person presses. The stop key and the withdraw of the newest words."""
+
+    def test_a_relay_names_its_task_in_the_request_and_in_the_messages(self) -> None:
+        self.assertEqual(self.brain.ask("run the nightly load again", about=NAME), {"ok": True})
+        sent = self.link.sent[-1]["text"]
+        self.assertTrue(sent.endswith(superbrain.RELAY_ASK.format(task=NAME, kind="send") + "run the nightly load again"))
+        self.assertNotIn("Person asks:", sent)
+        item = self.brain.load()["exchanges"][-1]
+        self.assertEqual((item["about"], item["words"], item["you"]), (NAME, "run the nightly load again", "@" + NAME + " run the nightly load again"))
+        you = self.brain.talk()["messages"][0]
+        self.assertEqual((you["text"], you["about"], you["open"]), ("@" + NAME + " run the nightly load again", NAME, True))
+
+    def test_a_name_that_is_no_task_is_a_plain_question(self) -> None:
+        for about in ("no-such-task", "", 7, "x" * 300):
+            self.brain.ask("hello", about=about)
+            self.assertIn("Person asks: hello", self.link.sent[-1]["text"])
+            self.assertNotIn("about", self.brain.load()["exchanges"][-1])
+            self.link.finish("Hi.")
+
+    def test_an_answer_with_no_card_gets_one_with_the_person_s_own_words(self) -> None:
+        self.brain.ask("run it again", about=NAME)
+        self.link.finish("I will pass it on.")
+        agent = self.brain.talk()["messages"][-1]
+        self.assertEqual(agent["text"], "I will pass it on.")
+        self.assertEqual([(one["kind"], one["task"], one["text"]) for one in agent["proposals"]], [("send", NAME, "run it again")])
+
+    def test_the_agent_s_own_card_for_the_task_is_kept(self) -> None:
+        self.brain.ask("run it again", about=NAME)
+        self.link.finish('Ok.\n<harness-proposals>\n[{"kind": "send", "task": "%s", "text": "Please run the nightly load once more."}]\n</harness-proposals>' % NAME)
+        agent = self.brain.talk()["messages"][-1]
+        self.assertEqual([(one["kind"], one["task"], one["text"]) for one in agent["proposals"]], [("send", NAME, "Please run the nightly load once more.")])
+
+    def test_a_relay_is_never_run_as_the_person_s_own_ask(self) -> None:
+        calls: List[tuple] = []
+        brain = superbrain.Brain(self.root, self.link, lambda: self.rows, now=lambda: self.when, run=lambda *args: calls.append(args) or [], threaded=False)
+        brain.ask("run it again", token="tok", about=NAME)
+        self.link.finish("Ok.")
+        brain.tick()
+        self.assertEqual([(args[1], args[2]) for args in calls], [("relay", "run it again")])  # not `ask`: `superexec.guard` makes every proposal of it a card
+
+    def test_a_queued_relay_is_a_turn_of_its_own(self) -> None:
+        self.brain.ask("first")
+        self.assertTrue(self.brain.ask("run it again", about=NAME)["queued"])
+        self.assertTrue(self.brain.ask("and then")["queued"])
+        self.link.finish("One.")
+        self.brain.tick()
+        self.assertTrue(self.link.sent[-1]["text"].endswith(superbrain.RELAY_ASK.format(task=NAME, kind="send") + "run it again"))
+        self.assertEqual(self.brain.load()["exchanges"][-1]["about"], NAME)
+        self.assertEqual(len(self.brain.load()["queued"]), 1)
+
+    def test_stop_ends_the_answer_that_is_being_written(self) -> None:
+        self.assertEqual(self.brain.halt(), {"ok": False, "why": "gone"})  # nothing runs
+        self.brain.ask("a long question")
+        self.assertEqual(self.brain.halt(), {"ok": True})
+        self.assertEqual(self.link.stops, 1)
+        agent = self.brain.talk()["messages"][-1]
+        self.assertEqual((agent["role"], agent["end"], agent["text"]), ("agent", "cancelled", ""))
+        self.assertEqual(self.brain.halt(), {"ok": False, "why": "gone"})  # answered (stopped) already
+
+    def test_withdraw_takes_the_newest_words_back(self) -> None:
+        self.brain.ask("first")
+        self.link.finish("One.")
+        self.brain.ask("run it again", about=NAME)
+        self.assertEqual(self.brain.halt(True), {"ok": True, "text": "@" + NAME + " run it again"})
+        self.assertEqual([one["text"] for one in self.brain.talk()["messages"]], ["first", "One."])
+        self.assertEqual(self.brain.halt(True), {"ok": False, "why": "gone"})  # the one before it has its answer
+        self.assertEqual(self.brain.ask("again"), {"ok": True})  # the chat takes words again
+
+    def test_a_host_that_is_away_refuses_the_stop(self) -> None:
+        self.brain.ask("a question")
+        with mock.patch.object(self.link, "super_stop", side_effect=vslink.Refused("not-ready")):
+            self.assertEqual(self.brain.halt(), {"ok": False, "why": "asleep"})
+            self.assertEqual(self.brain.halt(True), {"ok": False, "why": "asleep"})
+        self.assertEqual(len(self.brain.talk()["messages"]), 1)
+
+    def test_an_answer_says_how_long_it_took(self) -> None:
+        self.brain.ask("a question")
+        self.link.finish("An answer.")
+        agent = self.brain.talk()["messages"][-1]
+        self.assertTrue(0 <= agent["took"] < 60)
+        self.assertEqual(agent["began"], self.brain.talk()["messages"][0]["at"])
+
+
 class RunTests(BrainCase):
     """`tick()` carries out what the person's words asked (`run`), outside the lock, and only then sends the queued words."""
 
@@ -1094,7 +1188,7 @@ class RunTests(BrainCase):
         proposals = self.brain.talk()["messages"][1]["proposals"]
         self.assertEqual(len(proposals), 2)
         self.assertEqual((proposals[0]["auto"], proposals[0]["did"]), ("do", {"status": "done", "said": "ok", "at": "2026-11-17T09:31:00Z", "cid": "c-0000000000000000", "undo": {"can": "none", "due": "", "via": ""}}))
-        self.assertEqual((proposals[1]["auto"], proposals[1]["why"], "did" in proposals[1]), ("card", "needs-word", False))
+        self.assertEqual((proposals[1]["ok"], proposals[1]["auto"], proposals[1]["why"], "did" in proposals[1]), (False, "card", "unknown", False))  # 2026-12-08: the check's own reason (task-002 is no row) stays; the board's reason is only for an ok proposal
 
     def test_a_turn_with_no_results_yet_has_none_of_the_keys(self) -> None:
         self.make(self.recorder())
@@ -1204,7 +1298,17 @@ class RouteTests(ServeCase):
             self.assertEqual(self.request("POST", "/api/super/ask", {"text": "hi", "picked": pick}, cookie=cookie)[1]["ok"], True)
             self.assertEqual(self.request("POST", "/api/super/ask", {"text": "hi"})[0], 403)  # no cookie: not asked
         self.assertEqual(spy.call_count, 1)
-        self.assertEqual(spy.call_args[0], ("hi", cookie.split("=", 1)[1], pick, None, None, None))  # 1.9.2 (N1): the reply language and the files of the options menu follow
+        self.assertEqual(spy.call_args[0], ("hi", cookie.split("=", 1)[1], pick, None, None, None, None))  # 1.9.2 (N1): the reply language and the files of the options menu follow
+
+    def test_stop_needs_a_paired_browser_and_says_whether_it_is_a_withdraw(self) -> None:
+        cookie = self.pair()
+        with mock.patch.object(superbrain.Brain, "halt", return_value={"ok": True}) as spy:
+            self.assertEqual(self.request("POST", "/api/super/stop", {})[0], 403)  # no cookie: an agent's request stops nothing
+            self.assertEqual(self.request("POST", "/api/super/stop", {}, header=False)[0], 403)
+            self.assertEqual(self.request("POST", "/api/super/stop", {}, cookie=cookie)[1]["ok"], True)
+            self.request("POST", "/api/super/stop", {"withdraw": True}, cookie=cookie)
+            self.request("POST", "/api/super/stop", {"withdraw": "yes"}, cookie=cookie)
+        self.assertEqual([call[0] for call in spy.call_args_list], [(False,), (True,), (False,)])
 
     def test_guardon_for_the_super_chat_turns_the_extension_on_and_sends_the_words_that_wait(self) -> None:
         cookie = self.pair()

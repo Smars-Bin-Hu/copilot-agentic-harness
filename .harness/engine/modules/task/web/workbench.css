@@ -5,6 +5,7 @@
 .sp *{box-sizing:border-box}
 .sp-head{position:relative;flex:none;border-bottom:1px solid var(--line);padding:4px 8px 0}
 .sp-hbar{position:relative;z-index:2;display:flex;align-items:center;gap:6px;min-width:0;height:40px}
+.sp-hbar{pointer-events:none}.sp-hbar > *{pointer-events:auto}.sp-hbar > .sp-hsp{pointer-events:none}  /* the bar lies over the graph (the Super node rises into it when the pane is wide): only its controls take a click, the gap between them lets it through to the node */
 .sp-hsp{flex:1 1 auto;min-width:8px}
 .sp-graph{height:150px;min-width:0}
 .sp-head.sp-wide .sp-graph{margin-top:-40px}  /* wide: the Super node rises between the two groups of marks */

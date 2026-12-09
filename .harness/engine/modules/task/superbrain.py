@@ -34,7 +34,7 @@ import time
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core import ahp, config, copilot_events, meter
 from core import messages as core_messages
@@ -65,6 +65,8 @@ LANG_LINES = {"en": "The person chose English for this reply: answer in English.
 FILES_DIR = superfiles.FILES_DIR  # in `.harness/runtime/`: the files the person attached to words for the super agent, one folder a day; the words name them by path
 FILES_KEEP_DAYS = 7
 FILES_ONLY = "Please look at the attached files."
+RELAY_ASK = "The person asks you to pass these words on to the task `{task}`. Answer with one `{kind}` proposal for that task that gives `\"text\"`: what the person means, in clear and short words for the task's agent. Add nothing of your own. Their words: "  # the words follow; the card is the person's to press (never pressed by the board)
+MAX_ABOUT = 200  # characters of the task name a relay names
 SUMMARY_ASK = "Give a short summary of what waits for me now, most urgent first."
 SUMMARY_SHOWN = "Summary of what waits"
 REPORT_ASK = "Give a progress report of the tasks that have a brief above."
@@ -93,15 +95,30 @@ def messages_of(exchanges: List[Dict[str, Any]], partial: str = "") -> List[Dict
     `partial`: the running turn's text so far, for the last exchange that has no answer yet."""
     messages: List[Dict[str, Any]] = []
     for item in exchanges:
-        if item.get("kind") in (superstops.KIND, superlearn.KIND):
-            continue  # a stop summary and the daily tidy are not part of the conversation: the sentence hangs under the note, the tidy is one line of the centre (`superlearn.home_line`)
+        if item.get("kind") in (superstops.KIND, superlearn.KIND) or item.get("withdrawn"):
+            continue  # a stop summary and the daily tidy are not part of the conversation: the sentence hangs under the note, the tidy is one line of the centre (`superlearn.home_line`). Words the person took back are not shown either
         parts = item.get("parts") if isinstance(item.get("parts"), list) and all(isinstance(one, str) for one in item["parts"]) and item["parts"] else [item["you"]]
         for index, text in enumerate(parts):  # words sent together after a wait are shown as the person typed them, one by one
-            messages.append({"id": item["turn"] + ":you" + (f":{index + 1}" if index else ""), "role": "you", "text": text, "at": item["you_at"], **({"kind": item["kind"]} if item.get("kind") != "ask" else {})})
+            messages.append({"id": item["turn"] + ":you" + (f":{index + 1}" if index else ""), "role": "you", "text": text, "at": item["you_at"], **({"kind": item["kind"]} if item.get("kind") != "ask" else {}), **({"about": item["about"]} if isinstance(item.get("about"), str) and item["about"] else {}),
+                             **({"open": True} if not item.get("end") else {})})  # `open`: not answered yet (the person can still take the words back); `about`: the task a relay names
         text = (item.get("agent") if item.get("end") else partial) or ""
         if item.get("end") or text:
-            messages.append({"id": item["turn"] + ":agent", "role": "agent", "text": text, "at": item.get("agent_at") or item["you_at"], **({"end": item["end"]} if item.get("end") not in ("", "complete", None) else {}), **({"more": item["more"]} if isinstance(item.get("more"), int) and item["more"] > 0 else {})})
+            messages.append({"id": item["turn"] + ":agent", "role": "agent", "text": text, "at": item.get("agent_at") or item["you_at"], **({"end": item["end"]} if item.get("end") not in ("", "complete", None) else {}), **({"more": item["more"]} if isinstance(item.get("more"), int) and item["more"] > 0 else {}), **took_of(item)})
     return messages
+
+
+def took_of(item: Dict[str, Any]) -> Dict[str, Any]:
+    """What the line under an answer says of its time: `{began, took}` (when the words went out, UTC; the seconds until the answer ended), each only when known."""
+    out: Dict[str, Any] = {}
+    if isinstance(item.get("you_at"), str) and item["you_at"]:
+        out["began"] = item["you_at"]
+    try:
+        took = float(item["end_ts"]) - float(item["sent_ts"])
+        if item.get("end") and 0 <= took < 86400:
+            out["took"] = round(took, 1)
+    except (KeyError, TypeError, ValueError):
+        pass
+    return out
 
 
 PICK_REF = 80  # characters of the `ref` of a candidate button the person pressed
@@ -339,7 +356,8 @@ class Brain:
         base.update({key: found[key] for key in base if key in found})
         base["asks"] = [item for item in base["asks"] if superroute.valid(item)] if isinstance(base["asks"], list) else []
         base["says"] = [item for item in base["says"] if superroute.valid_say(item)] if isinstance(base["says"], list) else []
-        base["queued"] = [{"id": item["id"], "text": item["text"], "at": str(item.get("at") or ""), **({"picked": picked_of(item.get("picked"))} if picked_of(item.get("picked")) else {}), **({"redo": item["redo"]} if isinstance(item.get("redo"), str) and supermemory.CHANGE_ID.match(item["redo"]) else {}), **({"extra": item["extra"][:MAX_EXTRA]} if isinstance(item.get("extra"), str) and item["extra"] else {})} for item in base["queued"] if isinstance(item, dict) and isinstance(item.get("id"), str) and isinstance(item.get("text"), str) and item["text"].strip()][:MAX_QUEUED] if isinstance(base["queued"], list) else []
+        base["queued"] = [{"id": item["id"], "text": item["text"], "at": str(item.get("at") or ""), **({"picked": picked_of(item.get("picked"))} if picked_of(item.get("picked")) else {}), **({"redo": item["redo"]} if isinstance(item.get("redo"), str) and supermemory.CHANGE_ID.match(item["redo"]) else {}), **({"extra": item["extra"][:MAX_EXTRA]} if isinstance(item.get("extra"), str) and item["extra"] else {}),
+                           **({"about": item["about"][:MAX_ABOUT], "relay": "reopen" if item.get("relay") == "reopen" else "send", "words": str(item.get("words") or "")[:MAX_TEXT]} if isinstance(item.get("about"), str) and item["about"] else {})} for item in base["queued"] if isinstance(item, dict) and isinstance(item.get("id"), str) and isinstance(item.get("text"), str) and item["text"].strip()][:MAX_QUEUED] if isinstance(base["queued"], list) else []
         self.sent &= {item["id"] for item in base["queued"]}  # dropped from the file: nothing to remember any more
         base["queued"] = [item for item in base["queued"] if item["id"] not in self.sent]  # sent, and the file could not be written: not waiting, and never sent twice by this board
         base["extra"] = self.extra_of(base)
@@ -426,6 +444,8 @@ class Brain:
                 turn = ended.get(item["turn"])
                 if turn is not None:
                     item.update(agent=turn_text(turn), agent_at=utc_now(), end=str(turn.get("state") or "complete"), end_ts=time.time())
+                    if item.get("about") and item["end"] == "complete":
+                        item["agent"] = self.relay_card(item)  # a relay always ends in its card: the person's own words when the answer proposed none
                     nano = turn_nano(turn)
                     if nano is not None:
                         rec["turn_nano"][item["turn"]] = nano
@@ -471,10 +491,10 @@ class Brain:
         if self.running(rec) or (self.held not in ("", "asleep", "limit", "busy") and time.time() < self.retry_at):
             return False
         queued = list(rec["queued"])
-        if queued[0].get("redo"):
-            queued = queued[:1]  # a correction is a turn of its own: never joined with other words
+        if queued[0].get("redo") or queued[0].get("about"):
+            queued = queued[:1]  # a correction is a turn of its own: never joined with other words. So is a relay to a task
         else:
-            queued = [item for item in queued[:next((place for place, item in enumerate(queued) if item.get("redo")), len(queued))]]  # the words before the first correction go together
+            queued = [item for item in queued[:next((place for place, item in enumerate(queued) if item.get("redo") or item.get("about")), len(queued))]]  # the words before the first correction or relay go together
         texts = [item["text"] for item in queued]
         extras = [str(item.get("extra") or "") for item in queued]  # 1.9.2 (N1): a sentence's reply-language line and file paths go to the agent with it
         request = "Person asks: " + texts[0] + extras[0] if len(texts) == 1 else SEVERAL + "\n" + "\n".join(f"{index}) {text}{extra}" for index, (text, extra) in enumerate(zip(texts, extras), 1))
@@ -483,6 +503,9 @@ class Brain:
         picks = [item["picked"] for item in queued if item.get("picked")]
         if queued[0].get("redo"):
             got = self.launch(rec, "redo", supermemory.redo_request(self.root, queued[0]["redo"], texts[0]), "/redo " + texts[0], texts[0], None, [queued[0]["id"]], None, queued[0]["redo"])
+        elif queued[0].get("about"):
+            got = self.launch(rec, "ask", RELAY_ASK.format(task=queued[0]["about"], kind=queued[0].get("relay") or "send") + str(queued[0].get("words") or "") + extras[0], texts[0], str(queued[0].get("words") or ""), None, [queued[0]["id"]],
+                              files=superfiles.of_turn(extras[0]), about=str(queued[0]["about"]))
         else:
             got = self.launch(rec, "ask", request, "\n".join(texts), "\n".join(texts), texts if len(texts) > 1 else None, [item["id"] for item in queued], picks[-1] if picks else None,
                               files=[path for extra in extras for path in superfiles.of_turn(extra)][:superfiles.MAX_REFS])
@@ -544,7 +567,7 @@ class Brain:
             base, extra, spent = limit_of(self.root), self.extra_of(rec), self.spent(rec)
             limit = base + extra
             messages = self.shown(messages_of(rec["exchanges"], self.partial), True, self.undoable({item["turn"]: item["did"] for item in rec["exchanges"] if isinstance(item.get("did"), list)}),
-                                  {item["turn"]: str(item.get("you") or "") for item in rec["exchanges"]},
+                                  {item["turn"]: str((item.get("words") if item.get("about") else item.get("you")) or "") for item in rec["exchanges"]},
                                   {item["turn"]: superfiles.refs_of(item.get("files")) for item in rec["exchanges"] if item.get("files")})
             homes = {item["turn"]: item["home"] for item in rec["exchanges"] if isinstance(item.get("home"), dict)}
             fixes = supermemory.corrections(self.root) if homes else {}
@@ -603,6 +626,14 @@ class Brain:
             pass
         return out
 
+    def made(self) -> Dict[str, str]:
+        """The Super cards whose press worked, from today's journal: `{card: at}` of the `pressed` lines with a `card` and `result: done` (a new task made from a card's form). A journal that cannot be read gives {}."""
+        try:
+            found = superjournal.read(self.root, superhome.local_day(self.now()))
+        except Exception:  # noqa: BLE001 - the journal is a helper
+            return {}
+        return {str(line["card"]): str(line.get("at") or "") for line in found.get("lines") or [] if line.get("kind") == "pressed" and line.get("result") == "done" and isinstance(line.get("card"), str)}
+
     def undoable(self, did: Dict[str, List[Dict[str, Any]]]) -> Dict[str, List[Dict[str, Any]]]:
         """The results of the turns with `undo` (and the state the journal says now: held, how it ended, undone), worked out from today's journal each time, so a page that was reloaded shows the right state.
         The journal is read only when a result has a press to look up. A journal that cannot be read leaves the results as they are, each with `undo: none`."""
@@ -655,6 +686,7 @@ class Brain:
         `said`: the person's words of each turn id; the `text` of a `send` that came as `fields` is the message `superprompt` composes with them (what the board sends when it acts itself, and what the card sends when the person presses).
         `files` (1.9.11): the paths of the files the person attached, by turn id. A `new` proposal's `files` become `[{path, name, ok, why?}]` (`superfiles.view`): those it named, or the turn's when it named none."""
         found: Optional[Dict[str, Any]] = None
+        made: Optional[Dict[str, str]] = None
         out: List[Dict[str, Any]] = []
         for message in messages:
             if message["role"] != "agent":
@@ -677,6 +709,13 @@ class Brain:
                 message["proposals"] = superact.check(raw, found.get("rows") if isinstance(found, dict) else None, list(served) if served is not None else None, max_checks=top)
                 turn = message["id"][:-len(":agent")] if message["id"].endswith(":agent") else ""
                 for place, one in enumerate(message["proposals"]):
+                    if one.get("kind") == "new" and turn:
+                        one["card"] = superexec.cid_of(turn, place)  # the id the form's Create carries, so the journal says this card made it
+                        if not one.get("ok") and one.get("why") == "taken":
+                            if made is None:
+                                made = self.made()
+                            if one["card"] in made:
+                                one["done"] = {"what": "created", "at": made[one["card"]]}
                     if one.get("kind") == "new" and one.get("ok"):
                         refs = one.get("files") or (files or {}).get(turn) or []
                         one["files"] = superfiles.view(self.root, refs) if refs else []
@@ -700,7 +739,7 @@ class Brain:
                         if got is None:
                             continue
                         one["auto"] = got.get("verdict")
-                        if got.get("why"):
+                        if got.get("why") and one.get("ok"):  # the board's reason for leaving an ok proposal to the person; a proposal the check refuses keeps the check's reason (it was `taken` after the person's own Create)
                             one["why"] = got["why"]
                         if isinstance(got.get("sent"), str) and got["sent"]:
                             one["text"] = got["sent"]  # what really went to the task; a text composed now could differ (the task's wait changed since)
@@ -801,7 +840,66 @@ class Brain:
             return out
         return out
 
-    def ask(self, text: Any, token: Any = None, picked: Any = None, redo: Any = None, lang: Any = None, files: Any = None) -> Dict[str, Any]:
+    def relay_card(self, item: Dict[str, Any]) -> str:
+        """The answer of a relay turn, with a `send` (or, for a closed task, `reopen`) proposal for its task: the agent's own when it gave one, else one made here from the person's words. Never raises."""
+        text, task = str(item.get("agent") or ""), str(item.get("about") or "")
+        try:
+            shown, raw = superact.split(text)
+            items = [one for one in raw if isinstance(one, dict)] if isinstance(raw, list) else []
+            if any(one.get("kind") in ("send", "reopen") and one.get("task") == task for one in items):
+                return text
+            row = superact.row_of((self.rows() or {}).get("rows") or [], task)
+            kind = "reopen" if isinstance(row, dict) and row.get("status") == "closed" else "send"
+            made = [{"kind": kind, "task": task, "text": str(item.get("words") or "")[:superact.MAX_SEND]}] + items[:superact.MAX_ITEMS - 1]
+            return (shown + "\n" if shown else "") + superact.OPEN + json.dumps(made, ensure_ascii=False) + superact.CLOSE
+        except Exception:  # noqa: BLE001 - a helper: the answer as it came
+            return text
+
+    def about_of(self, about: Any) -> Tuple[str, str]:
+        """The task a relay names, as the board lists it, and the proposal kind for it (`send`, or `reopen` for a closed one): ("", "") when it is no task of the board."""
+        if not isinstance(about, str) or not about.strip() or len(about) > MAX_ABOUT:
+            return "", ""
+        try:
+            row = superact.row_of((self.rows() or {}).get("rows") or [], about.strip())
+        except Exception:  # noqa: BLE001 - no rows: no relay
+            row = None
+        if not isinstance(row, dict) or row.get("status") not in ("open", "closed"):
+            return "", ""
+        return superview.name_of(row) or about.strip(), "reopen" if row.get("status") == "closed" else "send"
+
+    def halt(self, withdraw: Any = False) -> Dict[str, Any]:
+        """The person stops the answer that is being written (the stop key), or takes their newest words back (`withdraw`: the turn is stopped and the exchange is not shown any more; the words come back for the input).
+        `{ok: true, text?}` or `{ok: false, why: gone | asleep | timeout | error}`. Only the newest exchange, and only while it has no answer."""
+        with self.lock:
+            rec = self.load()
+            if self.sync(rec):
+                self.save(rec)
+            last = next((item for item in reversed(rec["exchanges"]) if item.get("kind") not in (superstops.KIND, superlearn.KIND) and not item.get("withdrawn")), None)
+            if last is None or last.get("end"):
+                return {"ok": False, "why": "gone"}
+            turn, words = last["turn"], str(last.get("you") or "")
+        why = ""
+        try:
+            self.link.super_stop()
+        except vslink.Refused as error:
+            why = "asleep" if error.why in ("off", "not-ready") else "gone" if error.why == "no-turn" else error.why
+        except Exception:  # noqa: BLE001 - the host's words are not for the page
+            why = "error"
+        if why and not (withdraw and why == "gone"):
+            return {"ok": False, "why": why}
+        with self.lock:
+            rec = self.load()
+            for item in rec["exchanges"]:
+                if item.get("turn") == turn and withdraw:
+                    item["withdrawn"] = True
+                    item.pop("act", None)
+            if self.sync(rec) or withdraw:
+                self.save(rec)
+            self.poke(rec)
+        self.wake.set()
+        return {"ok": True, **({"text": words} if withdraw else {})}
+
+    def ask(self, text: Any, token: Any = None, picked: Any = None, redo: Any = None, lang: Any = None, files: Any = None, about: Any = None) -> Dict[str, Any]:
         """The person's words go to the agent with the digest. `{ok: true}` or `{ok: false, why}`. Words the link refused because nobody could judge the turn (GUARDED) wait in the queue:
         `{ok: true, queued: true, id, why: unguarded, guard}`; `/api/guardon` sends them.
         `token`: the pairing token of the browser that typed; the newest is kept in memory only (`self.pairing`) for `run`. `picked`: `{ref, task}` when the person pressed a candidate button; anything else is dropped.
@@ -821,11 +919,12 @@ class Brain:
             return {"ok": False, "why": "long"}
         if isinstance(token, str) and token:
             self.pairing = token
-        extra, shown = "", words
+        task, relay = self.about_of(about) if words else ("", "")  # a relay: the words are for one task, and the answer is a card the person presses
+        extra, shown = "", ("@" + task + " " + words if task else words)
         if attached:
             kept = self.keep_files(attached)
             names = ", ".join(item["name"] for item in kept) or ", ".join(str(item["label"])[:80] for item in attached)
-            shown = (words + "\n" if words else "") + core_messages.text("super.ask.files", names=names)
+            shown = (shown + "\n" if shown else "") + core_messages.text("super.ask.files", names=names)
             if kept:
                 extra += "\n" + superfiles.ATTACHED_LINE + "; ".join(f"{item['path']} ({item['type']})" for item in kept)
         if lang in LANG_LINES:
@@ -841,7 +940,7 @@ class Brain:
             waiting = bool(rec["queued"])  # words already wait (they could not go out): these come after them
         guarded = False
         if not waiting:
-            done = self.turn("ask", "Person asks: " + (shown or words) + extra, shown, words, pick, files=superfiles.of_turn(extra))
+            done = self.turn("ask", (RELAY_ASK.format(task=task, kind=relay) + words if task else "Person asks: " + (shown or words)) + extra, shown, words, pick, files=superfiles.of_turn(extra), about=task)
             guarded = done.get("why") == GUARDED  # nobody could judge the turn: the words wait (`/api/guardon` sends them once the person turned the extension on)
             if done.get("why") != "busy" and not guarded:
                 if done.get("ok"):
@@ -851,7 +950,7 @@ class Brain:
             rec = self.load()
             if len(rec["queued"]) >= MAX_QUEUED or sum(len(item["text"]) for item in rec["queued"]) + len(shown) > MAX_QUEUE_CHARS:
                 return {"ok": False, "why": "queue-full"}
-            item = {"id": "q-" + uuid.uuid4().hex[:10], "text": shown, "at": utc_now(), **({"picked": pick} if pick else {}), **({"extra": extra} if extra else {})}
+            item = {"id": "q-" + uuid.uuid4().hex[:10], "text": shown, "at": utc_now(), **({"picked": pick} if pick else {}), **({"extra": extra} if extra else {}), **({"about": task, "relay": relay, "words": words} if task else {})}
             rec["queued"].append(item)
             self.save(rec)
             if guarded:
@@ -992,17 +1091,17 @@ class Brain:
         chosen = superbrief.chosen(words, rows or [], str(items[0]["task"]) if items else "", only_waiting=not words, everyone=superexec.all_said(words), order=[str(item["task"]) for item in items])
         return "\n\n".join(f"Brief of {superview.name_of(row)}:\n{superbrief.brief(self.root, row)}" for row in chosen)
 
-    def turn(self, kind: str, request: str, shown: str, words: str = "", picked: Optional[Dict[str, str]] = None, redo: str = "", files: Optional[List[str]] = None) -> Dict[str, Any]:
+    def turn(self, kind: str, request: str, shown: str, words: str = "", picked: Optional[Dict[str, str]] = None, redo: str = "", files: Optional[List[str]] = None, about: str = "") -> Dict[str, Any]:
         with self.lock:
             rec = self.load()
             if self.sync(rec):
                 self.save(rec)
-            return self.launch(rec, kind, request, shown, words, picked=picked, redo=redo, files=files)
+            return self.launch(rec, kind, request, shown, words, picked=picked, redo=redo, files=files, about=about)
 
-    def launch(self, rec: Dict[str, Any], kind: str, request: str, shown: str, words: str = "", parts: Optional[List[str]] = None, drop: Optional[List[str]] = None, picked: Optional[Dict[str, str]] = None, redo: str = "", files: Optional[List[str]] = None) -> Dict[str, Any]:
+    def launch(self, rec: Dict[str, Any], kind: str, request: str, shown: str, words: str = "", parts: Optional[List[str]] = None, drop: Optional[List[str]] = None, picked: Optional[Dict[str, str]] = None, redo: str = "", files: Optional[List[str]] = None, about: str = "") -> Dict[str, Any]:
         """The checks and the send of one turn on `rec` (already synced and saved; no `sync` here, so `ended` can use it). `parts`: the sentences shown one by one; `drop`: the ids of the queued words this turn carries, removed in the same write that adds the exchange.
         `picked`: the candidate button the person pressed, kept on the exchange. `files` (1.9.11): the paths of the files the person attached to these words, kept on the exchange: a `new` proposal of
-        this turn that names none takes them (`shown`)."""
+        this turn that names none takes them (`shown`). `about`: the task a relay names (its words are kept as `words`): the proposals of such a turn are cards, never pressed by the board (`carry`)."""
         with self.lock:
             if not self.link.status().get("ready"):
                 return {"ok": False, "why": "asleep"}
@@ -1061,7 +1160,7 @@ class Brain:
                 rec.update(prior_nano=float(rec.get("prior_nano") or 0) + float((rec.get("cost") or {}).get("nano") or 0), sdk="", cost={"session": "", "pos": 0, "nano": 0})
             rec.update(session=done["session"], chat=done["chat"])
             rec["stable"] = {"fp": context["fp"]}  # what the chat has been told of its home (it was in this turn when it changed or the chat is new)
-            rec["exchanges"].append({"turn": done["turn"], "chat": done["chat"], "kind": kind, "you": shown, "you_at": utc_now(), "sent_ts": time.time(), "agent": None, "agent_at": "", "end": "", **({"parts": list(parts)} if parts else {}), **({"picked": dict(picked)} if picked else {}), **({"redo": redo} if redo else {}), **({"files": list(files)} if files else {})})
+            rec["exchanges"].append({"turn": done["turn"], "chat": done["chat"], "kind": kind, "you": shown, "you_at": utc_now(), "sent_ts": time.time(), "agent": None, "agent_at": "", "end": "", **({"parts": list(parts)} if parts else {}), **({"picked": dict(picked)} if picked else {}), **({"redo": redo} if redo else {}), **({"files": list(files)} if files else {}), **({"about": about, "words": words} if about else {})})
             if drop:
                 self.sent.update(drop)
                 rec["queued"] = [item for item in rec["queued"] if item["id"] not in drop]
@@ -1107,7 +1206,7 @@ class Brain:
         """The ended `ask` turns that are not carried out yet, oldest first."""
         if self.run is None:
             return []
-        return [item for item in rec["exchanges"] if item.get("act") and "did" not in item and item["turn"] not in self.acted and item.get("kind") == "ask" and item.get("end") == "complete"]
+        return [item for item in rec["exchanges"] if item.get("act") and "did" not in item and item["turn"] not in self.acted and item.get("kind") == "ask" and item.get("end") == "complete" and not item.get("withdrawn")]
 
     def tick(self) -> bool:
         """One round of the work that must not hold the lock. (a) under the lock: load, `sync`, save; (b) outside it: for each ended `ask` turn that is not carried out, `run(turn_id, "ask", words, agent_text, picked, token)`
@@ -1156,7 +1255,8 @@ class Brain:
     def carry(self, item: Dict[str, Any]) -> None:
         """Run one ended turn and keep what came back. `run` failing is an empty `did`; the turn is not run again by this process either way."""
         try:
-            got = self.run(item["turn"], "ask", str(item.get("you") or ""), str(item.get("agent") or ""), picked_of(item.get("picked")), self.tokens.pop(str(item["turn"]), "") or None)  # type: ignore[misc]
+            relay = bool(item.get("about"))  # a relay: its kind is not `ask`, so every proposal of it is a card (`superexec.guard`)
+            got = self.run(item["turn"], "relay" if relay else "ask", str((item.get("words") if relay else item.get("you")) or ""), str(item.get("agent") or ""), picked_of(item.get("picked")), self.tokens.pop(str(item["turn"]), "") or None)  # type: ignore[misc]
         except Exception:  # noqa: BLE001 - what the board could not do is not an error of the chat
             got = None
         did = results_of(got)

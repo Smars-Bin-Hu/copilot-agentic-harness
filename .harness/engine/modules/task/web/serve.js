@@ -686,7 +686,7 @@ const SERVE = (function () {
 })();
 
 // 1.9.21: a served page without the store (the setup page) holds no stream, so the board did not count it as a page that looks (`boardlook.Looks`) and kept nothing fresh for it: on a copy
-// that is not set up the wizard's "Sign in with GitHub" did nothing, the answer of /api/ready stayed "checking". Such a page says by itself that it is here and in front (`here`), at each
+// that is not set up the wizard's "Sign in with GitHub" did nothing, the board's ready answer stayed "checking". Such a page says by itself that it is here and in front (`here`), at each
 // change of that and every HERE_EVERY ms while it is in front; the board counts it for POLL_KEEP_S (45 s) after each word, and not at all once it says it is hidden.
 (function () {
   const HERE_EVERY = 20000;

@@ -9,6 +9,17 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.22 (2026-12-09)
+
+### Added
+
+- **A new copy finds the company proxy by itself** (1.9.22): the proxy the board gives the GitHub sign-in, the agent host and the check for a new version now also comes from what the system answers for GitHub when its proxy is set by an automatic configuration script (Windows; Python reads only a fixed setting), and from `http.proxy` of your Git settings. Before, a copy with no knowledge base yet had no proxy behind such a network, and the sign-in timed out.
+- **The Copilot step of the setup wizard tries the way to GitHub first** (1.9.22): when GitHub is reachable the page is as before. When it is not, a line says so before the sign-in, with a field for the proxy (filled in when the computer names one), **Test** and **Check again**; the sign-in button is grey until GitHub is reached. An address that works is kept on the Network page. A sign-in that fails on the network says so, apart from one that failed at the account.
+
+### Fixed
+
+- **Four test files of the self-update were not in the registry's list** (1.9.22; there since 1.9.20).
+
 ## 1.9.21 (2026-12-09)
 
 ### Fixed

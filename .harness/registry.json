@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": "1.9.21",
+  "version": "1.9.22",
   "released": "2026-12-09",
   "copyright": "Smars Hu",
   "contributors": [
@@ -257,6 +257,11 @@
         ".harness/tests/test_boardstream.py",
         ".harness/tests/test_boardacts.py",
         ".harness/tests/test_boardlook.py",
+        ".harness/tests/test_netway.py",
+        ".harness/tests/test_boardupdate.py",
+        ".harness/tests/test_enterupdate.py",
+        ".harness/tests/test_updateapply.py",
+        ".harness/tests/test_updatecheck.py",
         ".harness/tests/test_hubscan.py",
         ".harness/tests/test_boardtopics.py",
         ".harness/tests/test_page_assets.py",

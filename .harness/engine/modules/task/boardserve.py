@@ -2895,6 +2895,11 @@ class Board:
             return dict(launchenv.state(self.root), made=made, vscode_open=bool(self.link.status().get("ready", False)), agent_host=self.apply_local())
         elif step == "drop":
             launchenv.drop_bundle(self.root)
+        elif step == "way":  # 1.9.22, the wizard's Copilot step: is GitHub reachable from here; a typed proxy that works is kept, and the agent host follows
+            from core import netway
+
+            found = netway.way(self.root, data.get("proxy") if isinstance(data.get("proxy"), str) else None, fresh=bool(data.get("fresh")))
+            return dict(found, agent_host=self.apply_local() if found["saved"] else None)
         elif step == "mcp":  # the person says whether MCP may be used here (1.7.17); the tool packs' MCP servers follow
             done = launchenv.set_mcp(self.root, bool(data.get("allowed")))
             return dict(launchenv.state(self.root), mcp_done=done, vscode_open=bool(self.link.status().get("ready", False)))
@@ -4469,7 +4474,7 @@ def handler_for(board: Board) -> type:
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 try:
                     result = board.machine(data)
-                    if str(data.get("step", "")) not in ("state", "toolpacks"):  # a read leaves no line; an update or a removal does
+                    if str(data.get("step", "")) not in ("state", "toolpacks", "way"):  # a read leaves no line; an update or a removal does
                         print(say("serve.did", action="machine " + str(data.get("step")), task="-"), flush=True)
                     return self.answer(200, {"result": result})
                 except Exception as error:  # noqa: BLE001 - a refusal is shown on the page

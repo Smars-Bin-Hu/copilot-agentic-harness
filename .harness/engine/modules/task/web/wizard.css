@@ -152,6 +152,15 @@ html.lite .wz-cert .mini.ind i{animation:none}@media (prefers-reduced-motion:red
 .wz-ic .pi-gh{color:var(--ink)}  /* the GitHub mark is dark on light and light on dark */
 .wz-ic .pi-harness{width:24px;height:auto}
 .wz-cp .wz-under{margin-top:0}  /* the line about the one-time code sits under the button, not a screen away (1.8.32) */
+/* (1.9.22) the way to GitHub, above the sign-in button: one line with a dot, and the proxy field when the way is closed */
+.wz-cp .wz-fix{margin:0;width:100%}
+.wz-cp .wz-net{display:flex;gap:10px;align-items:flex-start;font-size:14px;color:var(--ink);line-height:1.45}
+.wz-cp .wz-net .dot{flex:none;width:8px;height:8px;border-radius:50%;margin-top:7px;background:var(--bad)}
+.wz-cp .wz-net.ok .dot{background:var(--good-dot)}
+.wz-cp .wz-net.wait{color:var(--soft)}.wz-cp .wz-net.wait .wz-spin{margin-top:4px}
+.wz-cp .wz-net small{display:block;font-size:12.5px;color:var(--faint);overflow-wrap:anywhere}
+.wz-cp .wz-fix .cap{font-size:13px;color:var(--soft);font-weight:500;cursor:help;border-bottom:1px dotted var(--line2)}
+.wz-cp .wz-fix .wz-in{max-width:320px}
 .wz-codebox{width:100%;border:1px solid var(--line);border-radius:16px;background:var(--card);padding:26px 26px 22px}
 .wz-codebox .cap{font-size:12px;color:var(--faint);letter-spacing:.06em;text-transform:uppercase;font-weight:600}
 .wz-code{display:flex;align-items:center;gap:16px;margin:12px 0 20px;flex-wrap:wrap}

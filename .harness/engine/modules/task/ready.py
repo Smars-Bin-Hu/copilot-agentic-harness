@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from core import config, ghauth, launchenv, messages, meter, pace, readyitems, shortcmd, targets, tasks, treewatch, updatecheck, updatestate
+from core import config, ghauth, launchenv, messages, meter, netway, pace, readyitems, shortcmd, targets, tasks, treewatch, updatecheck, updatestate
 from core import connections as conn_core
 from core import reach, setup as setup_core, systems as outside
 
@@ -483,6 +483,8 @@ class Ready:
             out: Dict[str, Any] = {"state": "fail", "why": "signin", "gh": gh["gh"], "gh_version": gh["version"]}
             if login.get("state") in ("failed", "expired", "cancelled"):
                 out.update(last=login["state"], detail=short(login.get("why", "")))  # how the sign-in the page started ended
+                if login["state"] == "failed" and netway.about_network(login.get("why", "")):
+                    out["net"] = True  # 1.9.22: gh could not reach GitHub: the page asks for the way, not for another sign-in
             return out
         about = {"login": gh["login"], "gh": gh["gh"], "gh_version": gh["version"], "host_version": host.get("version", ""), "host_seconds": host.get("seconds"), "host_last": host.get("last_took"), "host_starts": host.get("starts")}
         state = host.get("state")

@@ -274,10 +274,78 @@ class ProxyForTheHost(LaunchEnvCase):
         self.assertEqual(launchenv.extra(self.root, {"PATH": ""}), {})
 
     def test_the_system_setting_when_looked_at(self) -> None:
-        with mock.patch.object(launchenv, "detect_proxy", return_value="sys.example:8080"), mock.patch.object(launchenv, "system_bypass", return_value=["*.local", "localhost"]):
+        with mock.patch.object(launchenv, "_system_proxies", return_value={"https": "http://sys.example:8080"}), mock.patch.object(launchenv, "system_bypass", return_value=["*.local", "localhost"]):
             found = launchenv.proxy_extra(self.root, {}, look=True)
         self.assertEqual(found["HTTPS_PROXY"], "http://sys.example:8080")
         self.assertEqual(found["NO_PROXY"].split(","), ["localhost", "127.0.0.1", "::1", "*.local"])
+
+    def test_the_systems_answer_by_its_script_is_asked_on_windows_only(self) -> None:
+        asked = []
+        self.assertEqual(launchenv.script_proxy(platform="darwin", ask=lambda url: asked.append(url) or "p.example:1"), "")
+        self.assertEqual(asked, [], "off Windows nothing is asked")
+        self.assertEqual(launchenv.script_proxy(platform="win32", ask=lambda url: asked.append(url) or "127.0.0.1:9000;backup.example:8080"), "127.0.0.1:9000")
+        self.assertEqual(asked, ["https://github.com/"])
+        self.assertEqual(launchenv.script_proxy(platform="win32", ask=lambda url: ""), "", "direct, or no script")
+
+        def broken(url: str) -> str:
+            raise OSError("no such library")
+
+        self.assertEqual(launchenv.script_proxy(platform="win32", ask=broken), "", "a call that fails is no proxy, never an error")
+
+    def test_an_answer_that_never_comes_is_given_up(self) -> None:
+        import threading
+
+        gate = threading.Event()
+        with mock.patch.object(launchenv, "LOOK_WAIT_S", 0.05):
+            self.assertEqual(launchenv.script_proxy(platform="win32", ask=lambda url: gate.wait(5) and "late.example:1" or ""), "")
+        gate.set()
+
+    def test_the_first_proxy_of_a_system_answer(self) -> None:
+        self.assertEqual(launchenv.first_proxy("http=a.example:80;https=b.example:443"), "b.example:443")
+        self.assertEqual(launchenv.first_proxy("PROXY 10.0.0.1:8080; DIRECT"), "10.0.0.1:8080")
+        self.assertEqual(launchenv.first_proxy("DIRECT"), "")
+        self.assertEqual(launchenv.first_proxy(""), "")
+
+    def test_the_proxy_of_the_persons_git_settings_is_read_from_the_file(self) -> None:
+        one, two = self.root / "xdg-config", self.root / "gitconfig"
+        self.assertEqual(launchenv.git_proxy([one, two]), "", "no file is no proxy")
+        one.write_text("[user]\n\tname = A\n[http]\n\tproxy = http://old.example:3128\n", encoding="utf-8")
+        self.assertEqual(launchenv.git_proxy([one, two]), "old.example:3128")
+        two.write_text('[HTTP]\r\n\tsslBackend = schannel\r\n\tProxy = "http://127.0.0.1:9000"  # the local one\r\n[https]\r\n\tproxy = http://not-a-git-key.example:1\r\n', encoding="utf-8")
+        self.assertEqual(launchenv.git_proxy([one, two]), "127.0.0.1:9000", "the later file wins; Windows line ends and a comment are read")
+        two.write_text('[http "https://github.com"] proxy = http://gh.example:8080\n[http "https://other.example"]\n\tproxy = http://o.example:1\n[http]\n\tproxy = http://plain.example:2\n', encoding="utf-8")
+        self.assertEqual(launchenv.git_proxy([one, two]), "gh.example:8080", "the one named for GitHub wins over the plain one")
+        two.write_text("[http]\n\tproxy = socks5://127.0.0.1:1080\n", encoding="utf-8")
+        one.unlink()
+        self.assertEqual(launchenv.git_proxy([one, two]), "", "a SOCKS proxy is not given as an HTTP one")
+        two.write_bytes(b"\xff\xfe[http]\x00 proxy")
+        self.assertEqual(launchenv.git_proxy([one, two]), "", "a file that is not text is no proxy")
+        self.assertEqual(launchenv.git_config_files({"GIT_CONFIG_GLOBAL": "/x/y"}, Path("/h")), [Path("/x/y")])
+        self.assertEqual(launchenv.git_config_files({}, Path("/h")), [Path("/h/.config/git/config"), Path("/h/.gitconfig")])
+
+    def test_the_slower_sources_are_asked_in_order_and_kept(self) -> None:
+        calls = []
+        with mock.patch.dict(launchenv._LOOKED, {"at": 0.0, "found": "", "by": ""}), \
+                mock.patch.object(launchenv, "script_proxy", side_effect=lambda: calls.append("script") or ""), \
+                mock.patch.object(launchenv, "git_proxy", side_effect=lambda: calls.append("git") or "g.example:9"):
+            self.assertEqual(launchenv.looked_up(now=100.0), {"found": "g.example:9", "by": "git"})
+            self.assertEqual(launchenv.looked_up(now=100.0 + launchenv.LOOK_KEEP_S - 1), {"found": "g.example:9", "by": "git"})
+            self.assertEqual(calls, ["script", "git"], "kept: not asked again")
+            launchenv.looked_up(now=100.0 + launchenv.LOOK_KEEP_S + 1)
+            self.assertEqual(calls, ["script", "git"] * 2)
+            launchenv.looked_up(now=100.0 + launchenv.LOOK_KEEP_S + 2, fresh=True)
+            self.assertEqual(len(calls), 6, "`fresh` asks again")
+
+    def test_the_lookup_goes_environment_then_system_then_the_slower_sources(self) -> None:
+        with mock.patch.object(launchenv.procenv, "environ", return_value={}), mock.patch.object(launchenv, "_system_proxies", return_value={}), \
+                mock.patch.object(launchenv, "looked_up", return_value={"found": "127.0.0.1:9000", "by": "script"}) as slow:
+            self.assertEqual(launchenv.detect_proxy(), "127.0.0.1:9000")
+            self.assertEqual(launchenv.detect_proxy({}), "", "an environment that is passed looks at no system")
+            self.assertEqual(slow.call_count, 1)
+        with mock.patch.object(launchenv.procenv, "environ", return_value={}), mock.patch.object(launchenv, "_system_proxies", return_value={"https": "http://fixed.example:8080"}), \
+                mock.patch.object(launchenv, "looked_up") as slow:
+            self.assertEqual(launchenv.detect_proxy(), "fixed.example:8080")
+            slow.assert_not_called()
 
     def test_a_bypass_list_that_cannot_be_read_is_empty(self) -> None:
         self.assertEqual(launchenv.system_bypass("plan9"), [])

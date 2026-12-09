@@ -316,7 +316,7 @@ class TooManyWaitingAtTheGateTests(English, ListedCase):
         before = self.pending()
         reason = self.refused(f'{SERVER} -Q "UPDATE t SET a = 1 WHERE b = 2"')
         self.assertIn(str(approvals.MAX_PENDING), reason)
-        self.assertIn("handle", reason)
+        self.assertIn("decision", reason)
         self.assertEqual(self.pending(), before, "nothing new waits, nothing old is gone")
 
     def test_another_task_that_is_full_does_not_stop_this_one(self) -> None:

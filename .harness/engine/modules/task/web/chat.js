@@ -725,7 +725,7 @@ const CHAT = (function () {
     files.zone(view.box);
     const body = (step) => ({step, name: name.value.trim(), kind: kind.value, source: source.value, text: grill.checked ? text.value.trimEnd() + "\n\nFirst use the skill generic-grill-me: ask me what is unclear." : text.value,
       ...(harness() ? {think: slider.level()} : {model: model.value, thinking: thinking.value, context: sizes.chosen()}), lang: state.lang, domains: Array.from(state.domains), links: linksOf(), settings: settingsBody(), title: display.value.trim(), skill: state.skill,
-      super_files: files.refList().map((item) => item.path), file_names: files.names()});
+      super_files: files.refList().map((item) => item.path), file_names: files.names(), ...(preset && preset.card ? {card: preset.card} : {})});  // the Super card the form came from: that card then says "Task created"
     // The draft (1.9.2, N3): what is typed and chosen, in this browser, a moment after the last change and when the dialog closes; one draft, the line at the top says since when and has Clear. A form that a skill, Super or Retry filled
     // in is not the draft (it is neither read from nor written to it). The attachments are not kept.
     const draftNow = () => ({name: name.value, named: state.named, display: display.value, text: text.value, kind: kind.value, source: source.value, domains: Array.from(state.domains), lang: state.lang, grill: grill.checked,

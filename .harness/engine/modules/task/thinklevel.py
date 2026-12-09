@@ -7,7 +7,12 @@
 
 Why the cache decides. Thinking longer costs only output tokens. A stronger model costs more on every token, the whole chat it reads on each call included, and a switch while the
 cache is warm writes the whole chat again at the new model's price. So a change of model waits for a moment it costs nothing extra (the cache is cold, the chat is new) or little
-(the chat is short); until then the level raises thinking on the model the chat already runs. Only `max` switches up at once, and says what that costs.
+(the chat is short). Only `max` switches up at once, and says what that costs.
+
+What does not wait (the person's rule, 2026-12-08): the thinking and the window, which the host takes with the next message.
+  thinking  on the same model a new level goes with the next message. While a change of model waits, the chat's own model runs the step of the ladder nearest to the level
+            (default model medium, default model high, stronger model medium, stronger model high): it thinks longer while it waits to go up, at the default while it waits to go down.
+  window    a chat that goes on gets the large window with its next message once Copilot summed up the chats of this stage `big_after_compactions` times.
 
 `facts`: `{base, strong, models, current, cache, history, fresh, prices, cap}`.
   base, strong   an entry of the host's model list (`ahp.models_of`: `{id, name, thinking, context}`) or None: the default model of this kind of task, and the stronger one.
@@ -16,9 +21,10 @@ cache is warm writes the whole chat again at the new model's price. So a change 
   cache          "warm", "cold", or None when it is not known (taken as warm: a rewrite is not paid on a guess).
   history        the tokens the chat holds, or None.
   fresh          True when the message opens a new chat: nothing is read again whatever the model.
-  context_now    the context size the chat's newest message asked for (None: it named none). A message on the same model repeats it: the window changes only with the model or a new chat.
+  context_now    the context size the chat's newest message asked for (None: it named none). A message on the same model repeats it, unless the stage was compacted often enough (below).
+  window         the window the chat has now, as the host says it (tokens), or None: read where `context_now` names none.
   reread         what a new chat of this task holds once it can work again (the fixed start and what it reads back), tokens, or None. Over `big_start_tokens`: a new chat opens on the large window.
-  compactions    how often Copilot summed up a chat of this task by itself in the stage the task is in (its window was full). `big_after_compactions` or more: the next new chat opens large.
+  compactions    how often Copilot summed up a chat of this task by itself in the stage the task is in (its window was full). `big_after_compactions` or more: the next message asks for the large window, in the chat that goes on too.
   cap            the highest level the person allows (Preference), or None: the slider and every decision stop there.
   prices         model id -> {read, write, output} as the session's record billed them (optional; the rules' prices are the fallback).
 `rules`: the `think` part of the policy `task` over `DEFAULTS` (`thinkfacts.rules`).
@@ -26,10 +32,10 @@ cache is warm writes the whole chat again at the new model's price. So a change 
 The answer of `decide`: `{level, model, effort, context, context_reason, multiplier, switch_credits, later, reason}`.
   model, effort  `{id, name}`; None when the host's list is not known (the chat then keeps what it has).
   context        the context size to ask for (as the host spells it), 0 for none.
-  context_reason one of `CONTEXT_REASONS`: why this size. The window is changed only where the chat is new or its model changes (it holds then nothing to lose); a chat that goes on keeps its own.
+  context_reason one of `CONTEXT_REASONS`: why this size. A chat that goes on keeps its own, unless its stage was compacted `big_after_compactions` times: the large window then comes with the next message.
   multiplier     what a call costs against the default of this task, at the chat's size; None when a price is missing.
   switch_credits what the switch itself costs once (the chat written again); 0 when there is none; None when the size is not known.
-  later          `{model, effort, multiplier}`: what the level turns into at the next cheap moment; None when the message already runs on it.
+  later          `{model, effort, multiplier}`: what the level turns into at the next cheap moment (a change of model only); None when the message already runs on it.
   reason         one of `REASONS`.
 """
 
@@ -47,7 +53,7 @@ REASONS = (
     "fresh_chat",       # a new chat: no switch to pay
     "cache_cold",       # the chat is read again anyway: the switch costs nothing extra
     "history_short",    # warm, but the chat is short: the switch is cheap
-    "cache_warm_wait",  # warm and long: the model and the thinking change at the next pause (a new thinking level rewrites the chat too, measured 2026-12-01)
+    "cache_warm_wait",  # warm and long: the model changes at the next pause; until then the chat's own model runs the nearest step of the ladder
     "switch_now",       # max: switched at once, the chat is written again
     "autorun_down",     # autorun keeps the cache warm, so there is no pause: a lower level goes back to the cheaper model at once when the calls ahead pay for the rewrite
     "no_models",        # the host's model list is not known: the chat keeps its model
@@ -55,10 +61,10 @@ REASONS = (
 )
 MAX_REASONS = ("", "no_stronger", "no_models", "capped")  # why the slider ends below 3; `capped`: the person set a highest level in Preference
 CONTEXT_REASONS = (
-    "kept",         # the chat goes on on its model: the size its messages asked for, or none
+    "kept",         # the chat goes on on its model and its stage was not compacted often: the size its messages asked for, or none
     "default",      # a new chat or another model: `context_tokens`
     "big_start",    # a new chat that reads back more than `big_start_tokens`: the large window
-    "compacted",    # Copilot had to sum up the chats of this stage `big_after_compactions` times: the next new chat is large
+    "compacted",    # Copilot had to sum up the chats of this stage `big_after_compactions` times: the next message asks for the large window, in a chat that goes on too
     "none",         # the model offers no sizes (or no model is named)
 )
 
@@ -250,7 +256,6 @@ def decide(level: Any, facts: Dict[str, Any], rules: Dict[str, Any]) -> Dict[str
     model, effort, reason, later, once = goal, goal_effort, "default" if level == OFF else "same_model", None, 0.0
     avoided: Optional[float] = None  # what a change of model now would have cost and did not, because it waits (credits); None: nothing was put off, or the size or the price is not known
     short = history is not None and history - (number(rules.get("fresh_tokens")) or 0) <= rules.get("switch_tokens", 0)  # H, the history beyond the fixed start, as layer 2 counts it
-    effort_now = str(facts.get("effort_now") or "")  # the level the chat's newest message named; "": not known
     if fresh:
         reason = "default" if level == OFF else "fresh_chat"
     elif current_id != goal.get("id"):
@@ -264,13 +269,11 @@ def decide(level: Any, facts: Dict[str, Any], rules: Dict[str, Any]) -> Dict[str
             reason, once = "history_short", rewrite
         elif facts.get("autorun") and down_pays(current_id, goal, goal_effort, history, facts, rules):
             reason, once = "autorun_down", rewrite
-        else:  # warm (or not known) and long: the chat stays on its model and its thinking until the next pause
+        else:  # warm (or not known) and long: the chat stays on its model until the next pause, and thinks at the nearest step meanwhile
             model = (facts.get("models") or {}).get(current_id)  # None: the host does not list it, so the message names no model and the chat keeps its own
-            effort = effort_now  # "": not known, none is named and the chat keeps its own
+            effort = between(model, current_id, base, strong, plain, deep, raised)
             reason, later, avoided = "cache_warm_wait", {"model": goal, "effort": goal_effort}, rewrite
-    elif facts.get("cache") != "cold" and wanted != MAX and not short and (effort_now or effort_for(goal, plain, False)) != goal_effort:
-        # the same model, another thinking level: a new level makes the host write the chat again (U6, measured 2026-12-01), so it waits for the pause as a model would
-        effort, reason, later = effort_now, "cache_warm_wait", {"model": goal, "effort": goal_effort}
+    # the same model, another thinking level: it goes with this message (2026-12-08; it waited for the pause from 2026-12-01, when 5 of 11 changes lost a part of the cache)
     usual = call_cost(base, effort_for(base, plain, False), facts, rules)
 
     def times(one: Optional[Dict[str, Any]], with_effort: str) -> Optional[float]:
@@ -284,25 +287,59 @@ def decide(level: Any, facts: Dict[str, Any], rules: Dict[str, Any]) -> Dict[str
     return out
 
 
+def between(held: Optional[Dict[str, Any]], current: str, base: Optional[Dict[str, Any]], strong: Optional[Dict[str, Any]], plain: str, deep: str, raised: bool) -> str:
+    """The thinking of a chat whose model waits to change: the step of the ladder (default model plain, default model deep, stronger model plain, stronger model deep) that its own
+    model has and that lies nearest to the level. On the default model that is deep (it waits to go up); on the stronger one plain (it waits to go down); on any other model the
+    level's own thinking (`raised`: deep), as that model has it. "": the host does not list the model, or it has no such level: none is named and the chat keeps its own."""
+    if not held:
+        return ""
+    if base and current == base.get("id"):
+        return effort_for(held, deep, True)
+    if strong and current == strong.get("id"):
+        return effort_for(held, plain, False)
+    return effort_for(held, deep if raised else plain, raised)
+
+
 def number(value: Any) -> Optional[float]:
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
+def crowded(facts: Dict[str, Any], rules: Dict[str, Any]) -> bool:
+    """True when Copilot summed up the chats of this stage `big_after_compactions` times or more: the task needs the large window. 0 in the rules turns it off."""
+    times, limit = number(facts.get("compactions")), number(rules.get("big_after_compactions"))
+    return times is not None and limit is not None and limit > 0 and times >= limit
+
+
+def has_size(model: Dict[str, Any], large: Any, facts: Dict[str, Any]) -> bool:
+    """True when the chat is on the size `large` of its model already, or on a larger one. Its newest message says so where it named a size. Where it named none (a chat opened in
+    the editor), the window the host shows decides: that is the prompt limit, which is under the size by the output limit (measured: 872,000 for a size of 936,000), so it is on
+    `large` when the window is over the next smaller size the model offers. Nothing known: not on it, and asking again for a size a chat has changes nothing."""
+    asked, shown = number(facts.get("context_now")), number(facts.get("window"))
+    if asked:
+        return asked >= large
+    sizes = [item.get("id") for item in ((model.get("context") or {}).get("sizes") or []) if isinstance(item, dict)]
+    below = max((item for item in sizes if isinstance(item, int) and not isinstance(item, bool) and item < large), default=0)
+    return bool(shown) and shown > below
+
+
 def window(model: Optional[Dict[str, Any]], fresh: bool, current: str, facts: Dict[str, Any], rules: Dict[str, Any]) -> Tuple[Any, str]:
     """`(the context size to ask for, why)`. The price follows the tokens, not the window: the window decides how far a chat may grow before Copilot sums it up by itself, which is
-    the only stop inside a turn. So the default stays small, and a new chat opens large only where the task is known to need it: it reads back much at its start, or the chats of this stage
-    were summed up because they were full. A chat that goes on on its model keeps its window."""
+    the only stop inside a turn. So the default stays small, and a chat gets the large window only where the task is known to need it: a new chat that reads back much at its start,
+    or any chat, the one that goes on too, once the chats of this stage were summed up `big_after_compactions` times because they were full (2026-12-08: the host takes a new size
+    with the next message, and the chat that was summed up is the one that needs it). Else a chat that goes on on its model keeps its window."""
     if not model:
         return 0, "none"
     if not fresh and current == model.get("id"):
+        large = context_for(model, rules.get("big_context_tokens")) if crowded(facts, rules) else 0
+        if large and not has_size(model, large, facts):
+            return large, "compacted"
         return facts.get("context_now") or 0, "kept"
     big, why = False, "default"
     reread, start = number(facts.get("reread")), number(rules.get("big_start_tokens"))
     stepped = price_step(str(model.get("id") or ""), rules) is not None  # 1.9.6 (Q12): a model whose price steps up opens large only when this stage was compacted twice, not for a big start
     if fresh and reread is not None and start is not None and reread > start and not stepped:
         big, why = True, "big_start"
-    times, limit = number(facts.get("compactions")), number(rules.get("big_after_compactions"))
-    if times is not None and limit is not None and limit > 0 and times >= limit:
+    if crowded(facts, rules):
         big, why = True, "compacted"
     size = context_for(model, rules.get("big_context_tokens") if big else rules.get("context_tokens"))
     return size, (why if size else "none")

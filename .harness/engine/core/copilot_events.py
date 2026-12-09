@@ -112,7 +112,7 @@ def new_prompt(at: float) -> Dict[str, Any]:
         "at": at, "end": at, "turns": 0, "model_s": 0.0, "turn_s": 0.0, "approval_s": 0.0, "hook_s": 0.0, "subagent_s": 0.0,
         "tools": [], "subagents": [], "skills": [], "models": [], "calls": [], "aiu": None, "premium_requests": None, "context_tokens": None,
         "input_tokens": None, "output_tokens": None, "queued": False, "text": "", "compactions": [], "cache_calls": [], "thinks": [],
-        "spends": [], "docs": [], "commands": [],  # commands: the terminal command of each call as it started, only when asked (1.8.22, the Agent actions tab). When the usage came (`at`, aiu, premium, input, output) and when REQ.md or PLAN.md of a task was written: a report splits a prompt by stage with them
+        "spends": [], "docs": [], "commands": [], "usage": [], "sub_tools": [], "hook_calls": 0, "running": 0,  # usage (report rebuild): every model call and compaction of this prompt, as `usage_call` makes them. commands: the terminal command of each call as it started, only when asked (1.8.22, the Agent actions tab). When the usage came (`at`, aiu, premium, input, output) and when REQ.md or PLAN.md of a task was written: a report splits a prompt by stage with them
     }
 
 
@@ -239,6 +239,66 @@ def context_tokens(data: Dict[str, Any]) -> Optional[int]:
     return best
 
 
+# ONE READING OF THE RECORD (report rebuild): `read` keeps one full record per model call (`usage_call`), a subagent's and Copilot's own small calls too, and a compaction's own cost as a call of its own
+# (`pseudo_call`). The task report and the Agent Performance Review take their calls from it and do not read `session.usage_record` again. The Credits of a call by cause:
+#   the bill (`copilotUsage.tokenDetails`) is laid out in the order of the prompt: cache_read, cache_write, input. The first `old` tokens are what the call before of the same agent already
+#   sent (`old` = min(its inputTokens, this one's inputTokens)); of those, what was billed as a cache read is `read`; the rest is `expired` when this call came after the other's `cacheExpiresAt`,
+#   else `warm` (rewritten while the cache was still alive). What lies beyond `old` is `new`. The output is `output`. The first call of an agent, the first one after a model change and the
+#   first one after a compaction have `old` = 0 (all new). A compaction's own cost is `compaction`. The five of a call add up to its Credits (`totalNanoAiu`).
+CAUSES = ("read", "expired", "warm", "new", "output")
+REWRITE_MIN = 2000  # a call in a warm cache that read this many tokens less than the call before had sent: the cache was alive and still the old content was written again
+SMALL = "small"  # `who` of a call that is not the main agent's own conversation (a title for the chat, a summary Copilot asks for itself)
+
+
+def bill_of(spent: Dict[str, Any]) -> Dict[str, Tuple[float, float]]:
+    """How one model call was billed (`copilotUsage.tokenDetails`): token type -> (tokens, nano AIU per token). A type seen twice is added. `{}` when the record gives no prices."""
+    used = spent.get("copilotUsage") if isinstance(spent.get("copilotUsage"), dict) else {}
+    paid: Dict[str, List[float]] = {}
+    for item in used.get("tokenDetails") or []:
+        if not isinstance(item, dict):
+            continue
+        count, cost, batch = number(item.get("tokenCount")), number(item.get("costPerBatch")), number(item.get("batchSize"))
+        if count is not None and cost is not None and batch:
+            kind = str(item.get("tokenType") or "")
+            found = paid.setdefault(kind, [0.0, 0.0, cost / batch])  # tokens, nano AIU, the price of one token (kept when the count is 0: a price is still a price)
+            found[0] += count
+            found[1] += count * cost / batch
+            found[2] = cost / batch
+    return {kind: (tokens, money / tokens if tokens else price) for kind, (tokens, money, price) in paid.items()}
+
+
+def cause_of(bill: Dict[str, Tuple[float, float]], aiu: Optional[float], inp: int, old: int, state: str) -> Optional[Dict[str, float]]:
+    """The Credits of one call by cause (see CAUSES above). None when the call has no price. A priced call that has no bill (`tokenDetails`) cannot be cut: all of it is `new`."""
+    if aiu is None:
+        return None
+    found = {name: 0.0 for name in CAUSES}
+    if not bill:
+        found["new"] = aiu
+        return found
+    at = 0.0
+    for kind in ("cache_read", "cache_write", "input"):
+        tokens, price = bill.get(kind, (0.0, 0.0))
+        old_part = max(0.0, min(float(old), at + tokens) - at)
+        found["read" if kind == "cache_read" else ("expired" if state == "expired" else "warm")] += old_part * price / NANO
+        found["new"] += (tokens - old_part) * price / NANO
+        at += tokens
+    found["output"] += bill.get("output", (0.0, 0.0))[0] * bill.get("output", (0.0, 0.0))[1] / NANO
+    for kind, (tokens, price) in bill.items():
+        if kind not in ("cache_read", "cache_write", "input", "output"):
+            found["new"] += tokens * price / NANO  # a kind of token this code does not know: it is part of what the call paid, and it was not sent before
+    paid = sum(found.values())
+    if paid > 0 and abs(paid - aiu) > 1e-12:
+        found = {name: value * aiu / paid for name, value in found.items()}  # Copilot's own total is the one number: the bill's parts are scaled to it
+    return found
+
+
+def pseudo_call(source: str, at: float, agent: str, model: str, aiu: float) -> Dict[str, Any]:
+    """What a compaction cost (`compactionTokensUsed`), or what a checkpoint counts that no call and no compaction explains: a call of its own, `who` = compaction."""
+    return {"src": source, "at": at, "agent": agent, "who": "compaction", "model": model, "effort": "", "reasoning": None, "input": None, "output": None, "read": None, "write": None, "seconds": 0.0,
+            "aiu": aiu, "priced": True, "bill": {}, "expires": None, "state": "", "gap_s": None, "old": 0, "prev_input": None, "warm_rewrite": False, "tools_n": None, "tools_tokens": None,
+            "cause": dict({name: 0.0 for name in CAUSES}, compaction=aiu)}
+
+
 MAIN_CALL = "conversation-agent"  # the `interactionType` of a model call of the main agent; Copilot's own small calls (a title for the chat, say) have another one
 
 
@@ -255,15 +315,65 @@ def model_call(spent: Dict[str, Any], at: float) -> Optional[Dict[str, Any]]:
     return {"at": at, "model": model.strip(), "effort": effort.strip() if isinstance(effort, str) else "", "reasoning": whole_number(spent.get("reasoningTokens"))}
 
 
-def cache_call(spent: Dict[str, Any], at: float, before: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+class UsageTracker:
+    """The call before, by agent: what `usage_call` needs to know to say what the next call re-sent. The first call of an agent, the first one after a model change and the first one after
+    a compaction know nothing before them (`old` = 0)."""
+
+    def __init__(self) -> None:
+        self.before: Dict[str, Dict[str, Any]] = {}
+        self.squeezed: set = set()  # agents whose context a compaction rewrote and that have not called since
+
+    def call(self, row_kind: str, data: Dict[str, Any], at: float, agent: str) -> Dict[str, Any]:
+        """The full record of one `session.usage_record`: `{src, at, agent, who, model, effort, reasoning, input, output, read, write, seconds, aiu, priced, bill, expires, state, gap_s, old, prev_input,
+        warm_rewrite, tools_n, tools_tokens, cause}`. `aiu` and `cause` are None when the call has no price (never 0)."""
+        spent = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        nano = call_nano(data)
+        aiu = nano / NANO if nano is not None else None
+        kind = spent.get("interactionType")
+        who = "sub" if agent else "main" if kind in (None, "", MAIN_CALL) else SMALL
+        key = agent or ("" if who == "main" else "\0small")
+        model = str(spent.get("model") or "").strip()
+        sent, read_tokens, written = whole_number(spent.get("inputTokens")), whole_number(spent.get("cacheReadTokens")), whole_number(spent.get("cacheWriteTokens"))
+        before = self.before.get(key)
+        same = before is not None and before["model"] == model
+        old = min(before["input"], sent or 0) if same and before is not None else 0
+        expires = seconds(spent.get("cacheExpiresAt"))
+        state = ("first" if key not in self.squeezed else "compacted") if not same or before is None else "expired" if before["expires"] is not None and at > before["expires"] else "warm"
+        self.squeezed.discard(key)
+        bill = bill_of(spent)
+        effort = spent.get("reasoningEffort")
+        found = {
+            "src": row_kind, "at": at, "agent": agent, "who": who, "model": model, "effort": effort.strip() if isinstance(effort, str) else "", "reasoning": whole_number(spent.get("reasoningTokens")),
+            "input": sent, "output": whole_number(spent.get("outputTokens")), "read": read_tokens, "write": written, "seconds": (number(spent.get("duration")) or 0.0) / 1000,
+            "aiu": aiu, "priced": aiu is not None, "bill": bill, "expires": expires, "state": state,
+            "gap_s": round(at - before["at"], 3) if same and before is not None else None, "old": old, "prev_input": before["input"] if same and before is not None else None,
+            "tools_n": whole_number(spent.get("availableToolCount")), "tools_tokens": whole_number(spent.get("toolTokenCount")),
+            "cause": cause_of(bill, aiu, sent or 0, old, state),
+        }
+        found["rewritten"] = max(0, old - (read_tokens or 0)) if state in ("expired", "warm") else 0  # tokens sent before that were billed again (written, not read from the cache): the part `expired` / `warm` of the cause is their price
+        found["warm_rewrite"] = bool(who != SMALL and state == "warm" and before is not None and read_tokens is not None and before["input"] - read_tokens > REWRITE_MIN)
+        if sent is not None:
+            self.before[key] = {"input": sent, "model": model, "expires": expires, "at": at}
+        return found
+
+    def compacted(self, agent: str) -> None:
+        """A compaction rewrote the agent's context: the next call has nothing before it."""
+        self.before.pop(agent, None)
+        self.squeezed.add(agent)
+
+
+CALL_STATES = ("first", "compacted", "warm", "expired")  # the one word for a call's cache, from `UsageTracker.call`: report and evidence both read it
+
+
+def cache_call(spent: Dict[str, Any], at: float, before: Optional[Dict[str, Any]], state: str) -> Optional[Dict[str, Any]]:
     """The cache numbers of one model call, or None when Copilot gave none (a missing number is not 0%).
 
-    `state`: `first` (no earlier call of this model in the session), `expired` (the earlier call's cache had run out when
-    this one came) or `warm`. The time a cache lives is read from the record, not assumed: it is not the same for every model."""
+    `state` is the call's, as `UsageTracker.call` says it (one place): `first` (the first call of this agent's context, or the first one on another model), `compacted` (the first call after a
+    compaction: its history was replaced by the summary, so all of it counts as new), `expired` (the call before had its cache run out when this one came) or `warm`. The time a cache lives
+    is read from the record, not assumed: it is not the same for every model."""
     sent, read_tokens, written = number(spent.get("inputTokens")), number(spent.get("cacheReadTokens")), number(spent.get("cacheWriteTokens"))
     if not sent or read_tokens is None or written is None:
         return None
-    state = "first" if before is None else "expired" if before["expires"] is not None and at > before["expires"] else "warm"
     return {
         "at": at, "model": str(spent.get("model") or ""), "input": int(sent), "read": int(read_tokens), "write": int(written),
         "expires": seconds(spent.get("cacheExpiresAt")), "state": state, "gap_s": round(at - before["at"], 1) if before is not None else None,
@@ -318,7 +428,9 @@ def _read(path: Path, text_chars: int, commands: bool = False) -> Optional[Dict[
     asked_in_turn = 0.0  # a permission that waited for a person before the model's message came: not the model's time
     tools: Dict[str, Dict[str, Any]] = {}
     permissions: Dict[str, float] = {}
-    hooks: Dict[str, float] = {}
+    hooks: Dict[str, Tuple[float, str]] = {}  # hook invocation -> (when it started, its type)
+    hook_list: List[Tuple[float, float, str]] = []  # every hook of the file, the main agent's and the subagents' (start, end, type)
+    sub_open: Dict[str, Tuple[str, str, float]] = {}  # a subagent's tool call that started: toolCallId -> (agentId, name, when)
     compacting: Dict[str, Any] = {}  # the start of a compaction; its numbers go with the complete event
     usage = {"premium": 0.0}
     credits = Credits()
@@ -326,6 +438,9 @@ def _read(path: Path, text_chars: int, commands: bool = False) -> Optional[Dict[
     model = ""
     version = ""
     sub_nano: Dict[str, float] = {}  # 1.9.8: each subagent's own credits, by its `agentId`
+    tracker = UsageTracker()
+    usage_calls: List[Dict[str, Any]] = []  # every model call of the file in order (a subagent's and Copilot's small ones too), and each compaction's own cost
+    agents: Dict[str, Dict[str, Any]] = {}  # `agentId` -> {id, name, at, by}: the subagents the file names
     sub_call: Dict[str, str] = {}  # `agentId` -> the tool call of the main chat that started it (`subagent.started`)
     try:
         handle = path.open(encoding="utf-8", errors="replace")
@@ -344,8 +459,11 @@ def _read(path: Path, text_chars: int, commands: bool = False) -> Optional[Dict[
                 continue
             agent = row.get("agentId")
             if agent and isinstance(agent, str):
+                if agent not in agents:
+                    agents[agent] = {"id": agent, "name": "subagent", "at": at, "by": ""}
                 if kind == "subagent.started" and isinstance(data.get("toolCallId"), str):
                     sub_call[agent] = data["toolCallId"]
+                    agents[agent].update(name=str(data.get("agentDisplayName") or data.get("agentName") or "subagent"), at=at, by=data["toolCallId"])
                 elif kind == "session.usage_record":
                     nano = call_nano(data)
                     if nano is not None:
@@ -359,14 +477,43 @@ def _read(path: Path, text_chars: int, commands: bool = False) -> Optional[Dict[
                 current["subagent_s"] += spent
                 current["subagents"].append({
                     "agent": str(data.get("agentName") or ""), "model": str(data.get("model") or ""), "at": at - spent, "seconds": spent,
-                    "tokens": number(data.get("totalTokens")), "tool_calls": number(data.get("totalToolCalls")),
+                    "tokens": number(data.get("totalTokens")), "tool_calls": number(data.get("totalToolCalls")), "id": agent if isinstance(agent, str) else "",
                 })
                 continue
             added = credits.row(kind, data)  # every model call's credits, a subagent's too, and a checkpoint's rest (CREDITS)
+            made_call: Optional[Dict[str, Any]] = None
+            if kind == "session.usage_record":
+                made_call = tracker.call(kind, data, at, agent if isinstance(agent, str) else "")
+            elif added is not None and added[1] == "rest":
+                made_call = pseudo_call(kind, at, "", "", added[0])
+            elif kind == "session.compaction_complete":
+                used = data.get("compactionTokensUsed") if isinstance(data.get("compactionTokensUsed"), dict) else {}
+                cost = call_nano({"usage": used})
+                if cost is not None:  # a compaction's own cost is a call of its own, counted when it is done (the checkpoint after it then has nothing left over)
+                    credits.counted += cost / NANO
+                    made_call = pseudo_call(kind, at, agent if isinstance(agent, str) else "", str(used.get("model") or ""), cost / NANO)
+                    added = (cost / NANO, "compaction")
+                tracker.compacted(agent if isinstance(agent, str) else "")
+            if made_call is not None:
+                usage_calls.append(made_call)
+            if made_call is not None and current is not None:
+                current["usage"].append(made_call)
             if added is not None and current is not None:
                 current["aiu"] = (current["aiu"] or 0.0) + added[0]
-                called = str((data.get("usage") or {}).get("model") or "") if kind == "session.usage_record" and isinstance(data.get("usage"), dict) else ""  # 1.9.7 (C7): the model that made this call (a subagent's too)
-                current["spends"].append({"at": at, "aiu": added[0], **({"rest": True} if added[1] == "rest" else {}), **({"model": called} if called else {})})
+                current["spends"].append({"at": at, "aiu": added[0], **({"rest": True} if added[1] == "rest" else {})})
+            if kind == "hook.start":  # every hook counts, whoever's it is (report rebuild, D7)
+                hooks[str(data.get("hookInvocationId"))] = (at, str(data.get("hookType") or ""))
+            elif kind == "hook.end":
+                began = hooks.pop(str(data.get("hookInvocationId")), None)
+                if began is not None:
+                    hook_list.append((began[0], max(at, began[0]), began[1]))
+            if isinstance(agent, str) and agent:  # a subagent's tool calls: its prompt's report counts them (failed, refused, held), the rest of its work is not in the prompts
+                if kind == "tool.execution_start":
+                    sub_open[str(data.get("toolCallId"))] = (agent, str(data.get("toolName") or ""), at)
+                elif kind == "tool.execution_complete":
+                    began_call = sub_open.pop(str(data.get("toolCallId")), None)
+                    if began_call is not None and current is not None:
+                        current["sub_tools"].append({"agent": began_call[0], "name": began_call[1], "at": began_call[2], "seconds": max(0.0, at - began_call[2]), "ok": data.get("success") is not False})
             if row.get("agentId"):
                 continue  # a subagent's own work
             if kind == "user.message":
@@ -404,7 +551,8 @@ def _read(path: Path, text_chars: int, commands: bool = False) -> Optional[Dict[
                     current["turn_s"] += max(0.0, at - turn_started)
                 turn_started = message_at = None
             elif kind == "tool.execution_start":
-                tools[str(data.get("toolCallId"))] = {"name": str(data.get("toolName") or ""), "at": at, "asked": 0.0, "person": waits_for_person(str(data.get("toolName") or ""), data.get("arguments"))}
+                tools[str(data.get("toolCallId"))] = {"name": str(data.get("toolName") or ""), "at": at, "asked": 0.0, "owner": current, "person": waits_for_person(str(data.get("toolName") or ""), data.get("arguments"))}
+                current["running"] += 1  # started and no result yet: a call with no end in the record (`running_calls`)
                 current["docs"].extend(dict(found, at=at) for found in task_docs(str(data.get("toolName") or ""), data.get("arguments")))
                 said = command_of(data.get("arguments")) if commands else ""
                 if said:
@@ -412,6 +560,7 @@ def _read(path: Path, text_chars: int, commands: bool = False) -> Optional[Dict[
             elif kind == "tool.execution_complete":
                 started = tools.pop(str(data.get("toolCallId")), None)
                 if started is not None:
+                    started["owner"]["running"] -= 1
                     metrics = ((data.get("toolTelemetry") or {}).get("metrics") or {}) if isinstance(data.get("toolTelemetry"), dict) else {}
                     ran = max(0.0, at - started["at"] - started["asked"])
                     if started.get("person"):  # the agent waited for a person in this call: that is waiting for the person, as a permission is (1.7.38, C12 TB-04)
@@ -434,12 +583,6 @@ def _read(path: Path, text_chars: int, commands: bool = False) -> Optional[Dict[
                         call["asked"] += waited  # the tool was not running while the person decided
                     elif turn_started is not None and message_at is None:
                         asked_in_turn += waited
-            elif kind == "hook.start":
-                hooks[str(data.get("hookInvocationId"))] = at
-            elif kind == "hook.end":
-                began = hooks.pop(str(data.get("hookInvocationId")), None)
-                if began is not None:
-                    current["hook_s"] += max(0.0, at - began)
             elif kind == "skill.invoked":
                 current["skills"].append(str(data.get("name") or ""))
             elif kind == "session.compaction_start":
@@ -463,8 +606,10 @@ def _read(path: Path, text_chars: int, commands: bool = False) -> Optional[Dict[
                 made = model_call(spent, at)
                 if made is not None:
                     current["calls"].append(made)
-                call = cache_call(spent, at, last_call.get(str(spent.get("model") or "")))
+                call = cache_call(spent, at, last_call.get(str(spent.get("model") or "")), made_call["state"] if made_call is not None else "warm")
                 if call is not None:
+                    if made_call is not None:  # what the call cost and why (the one reading of the record)
+                        call.update(aiu=made_call["aiu"], cause=made_call["cause"], warm_rewrite=made_call["warm_rewrite"], rewritten=made_call["rewritten"], agent=made_call["agent"], who=made_call["who"])
                     current["cache_calls"].append(call)
                     last_call[call["model"]] = call
             elif kind == "session.usage_checkpoint":
@@ -481,8 +626,27 @@ def _read(path: Path, text_chars: int, commands: bool = False) -> Optional[Dict[
                     current["context_tokens"] = tokens
     if not prompts:
         return None
+    give_hooks(prompts, hook_list)
     sub_credits = {sub_call[agent]: nano / NANO for agent, nano in sub_nano.items() if agent in sub_call}
-    return {"path": str(path), "model": model, "copilot_version": version, "prompts": prompts, "sub_credits": sub_credits}
+    return {"path": str(path), "model": model, "copilot_version": version, "prompts": prompts, "sub_credits": sub_credits, "usage_calls": usage_calls, "agents": agents}
+
+
+def give_hooks(prompts: List[Dict[str, Any]], hook_list: List[Tuple[float, float, str]]) -> None:
+    """Put the time and the number of every hook (start to end, a subagent's too) on a prompt. A hook goes to the prompt that began last before it started; but the hook that runs when a message is
+    sent (`userPromptSubmitted`) starts before the message is in the record, and goes to the prompt that follows it, and any hook before the first prompt goes to the first. It is an "of which" figure:
+    no time split has it taken out, and a hook inside a turn is in the tool or model time as well."""
+    starts = [prompt["at"] for prompt in prompts]
+    for began, ended, kind in hook_list:
+        later = [index for index, at in enumerate(starts) if at >= began]
+        before = [index for index, at in enumerate(starts) if at <= began]
+        if kind.lower() == "userpromptsubmitted" and later:
+            index = later[0]
+        elif before:
+            index = before[-1]
+        else:
+            index = 0
+        prompts[index]["hook_s"] += ended - began
+        prompts[index]["hook_calls"] += 1
 
 
 def sub_credits(session_ids: Any) -> Dict[str, float]:

@@ -135,7 +135,7 @@ assert.ok(timeWords(at(2026, 11, 24, 9, 10), false, now).includes("11\u670824\u6
 KEPT = {
     "callrows.js": ("`title: timeFull(call.at) || when(call.at, 0, 19)`: the hover, and the full stamp of a record page", 1),
     "desk.js": ("the footer of a saved copy keeps the full stamp: `saved ? when(stamp || desk.as_of, 0, 19)` (it is a record): one line", 1),
-    "task.js": ("the hover of the report's subtitle holds the three full stamps", 1),
+    "task.js": ("`full(stamp)`: the full stamp in the hovers of the report", 1),
     "superday.js": ("the clock of a row under its day tag (the diary groups by day); the full stamp is its hover", 1),
 }
 PERSON_FACING = re.compile(r"\bwhen\(|\.slice\(\s*\d+\s*,\s*(10|16|19)\s*\)\.replace\(\s*[\"']T[\"']|toLocaleTimeString")
@@ -163,7 +163,7 @@ class NoRawStampTests(unittest.TestCase):
             "callrows.js": ["timeWords(at)"],
             "callview.js": ["timeWords(item.created_at)"],
             "lobby.js": ["timeWords(item.since, true)"],
-            "task.js": ["timeSpan(entry.at)", "timeSpan(item.started_at)", "timeWords(info.as_of, true)"],
+            "task.js": ["timeWords(entry.at)", "timeSpan(item.started_at)", "timeWords(call.at, true)"],
             "super.js": ["timeWords(item.deliver.at)", "timeWords(status.as_of)", "timeWords(one.closed_at)", "timeFull(one.at)"],
             "superloop.js": ["timeSpan(str(note.at)", "timeSpan(str(one.at)", "timeWords(str(one.due))"],
             "live.js": ["timeWords(item.t1)", "timeWords(item.okAt)", "timeWords(since.ms)"],

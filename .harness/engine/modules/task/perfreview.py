@@ -28,6 +28,7 @@ from core import tasks
 from core.state import atomic_write
 
 from . import common, perfdata, task as task_ops
+from .taskinsight import credits_text, percent as percent_text
 from .perfdata import clip, flat, say
 
 EVIDENCE = "EVIDENCE.json"
@@ -56,7 +57,8 @@ def clock(seconds: Optional[float]) -> str:
 
 
 def aiu(value: Optional[float]) -> str:
-    return "-" if value is None else f"{value:.2f} Credits"
+    """Credits as the page and the key points write them (`taskinsight.credits_text`: 2 decimals under 100, 1 from 100)."""
+    return "Credits unknown" if value is None else f"{credits_text(value)} Credits"
 
 
 def share(part: Optional[float], whole: Optional[float]) -> float:
@@ -78,6 +80,37 @@ def call_line(call: Dict[str, Any], facts: Dict[str, List[str]]) -> List[str]:
     return lines
 
 
+CAUSE_WORDS = (("read", "cache read"), ("expired", "written again after the cache ran out"), ("warm", "rewritten while the cache was alive"), ("new", "new content"), ("output", "output"),
+               ("compaction", "compaction"))
+
+
+def cause_line(cause: Optional[Dict[str, float]], whole: Optional[float]) -> str:
+    """Where Credits went, by cause, largest first, a cause that shows as 0.00 left out; the share is of `whole` (the page's words and digits: `credits_text`, `percent`)."""
+    if not cause:
+        return ""
+    rows = sorted(((value, word) for key, word in CAUSE_WORDS for value in [cause.get(key) or 0.0] if credits_text(value) != "0.00"), reverse=True)
+    return ", ".join(f"{word} {credits_text(value)} ({percent_text(value / whole if whole else 0.0)})" for value, word in rows)
+
+
+def credits_lines(evidence: Dict[str, Any]) -> List[str]:
+    """Why the Credits were spent, from the evidence's own `credits` (the page's first answer): the total, by cause, the re-reading with its parts, by who, by model. A record with no price says so."""
+    found = evidence.get("credits")
+    if not found:
+        return ["no price in the record: the Credits cannot be told by cause"]
+    pct = percent_text
+    total, reread = found["total"], found["reread"]
+    lines = [f"{credits_text(total)} Credits in all" + (f"; {found['unpriced_calls']} calls have no price and are in none of the lines below" if found.get("unpriced_calls") else ""),
+             "by cause: " + cause_line(found["cause"], total)]
+    sub = reread["total"] - reread["main"]
+    lines.append(f"re-reading in all {credits_text(reread['total'])} ({pct(reread['share'])}) = cache read + written again after the cache ran out + rewritten while the cache was alive; the main agent's {credits_text(reread['main'])}"
+                 + (f", the subagents' {credits_text(sub)}" if credits_text(sub) != "0.00" else ""))
+    who = [(found["who"][key], word) for key, word in (("main", "main agent"), ("subagents", "subagents"), ("small", "Copilot's small calls"), ("compaction", "compaction")) if credits_text(found["who"][key]) != "0.00"]
+    lines.append("by who: " + ", ".join(f"{word} {credits_text(value)} ({pct(value / total if total else 0.0)})" for value, word in sorted(who, reverse=True)))
+    if len(found["models"]) > 1:
+        lines.append("by model: " + ", ".join(f"{item['model'] or '?'} {credits_text(item['total'])} ({pct(item['total'] / total if total else 0.0)})" for item in found["models"]))
+    return lines
+
+
 def prompt_head(prompt: Dict[str, Any]) -> str:
     parts = [f"Prompt {prompt['n']}", prompt["origin"]] + (["intervention"] if prompt.get("intervention") else []) + (["answer"] if prompt.get("answers") else [])
     parts += [f"work {clock(prompt.get('work_s'))}", aiu(prompt.get("aiu"))]
@@ -96,6 +129,8 @@ def notes(evidence: Dict[str, Any], n: int) -> List[str]:
         for ident in fact["calls"][-1:]:
             facts.setdefault(ident, []).append(f"{fact['id']} {fact['fact']}")
     lines = [prompt_head(prompt)]
+    if prompt.get("cause"):  # the model calls themselves are not listed here (a line is a tool call): the prompt's Credits by cause say why it cost what it did
+        lines.append("Credits by cause: " + cause_line(prompt["cause"], prompt.get("aiu")))
     lines.append(("Person: " if prompt["origin"] in ORIGIN_PERSON else f"Sent ({prompt['origin']}): ") + (prompt["words"] if prompt["origin"] in ORIGIN_PERSON and prompt["words"] else prompt["text"] or "-"))
     if prompt["origin"] == "create" and prompt["words"] != prompt["text"]:
         lines.append("    (the board's opening of the task; the person's words are the part above)")
@@ -116,7 +151,7 @@ def notes(evidence: Dict[str, Any], n: int) -> List[str]:
             lines_of = call_line(call, facts)
             if call["id"] in started:
                 agent = started[call["id"]]
-                lines_of.append(f"    started subagent {agent['name']}: {agent['calls']} calls, {aiu(agent.get('aiu'))}")
+                lines_of.append(f"    started subagent {agent['name']}: {agent['calls']} tool calls, {aiu(agent.get('aiu'))}")
             entries.append((call["at"], 2, lines_of))
     for item in evidence["said"]:
         if item["prompt"] == n:
@@ -127,7 +162,7 @@ def notes(evidence: Dict[str, Any], n: int) -> List[str]:
     starts = [item["at"] for item in evidence["prompts"]]
     for item in evidence.get("decisions") or []:
         at = perfdata.copilot_events.seconds(item.get("at"))
-        if at is not None and sum(1 for start in starts if start <= at + 0.5) == n:
+        if at is not None and perfdata.prompt_at(starts, at, perfdata.HOOK_EARLY_S) == n:  # the person decides just before the message that carries it on
             entries.append((at, 4, ["Person decided: " + " ".join(str(item.get(key)) for key in ("what", "code", "system", "env", "reason", "note", "command", "outcome") if item.get(key))]))
     for fact in evidence["facts"]:
         if fact["prompt"] == n and not fact["calls"]:
@@ -157,10 +192,10 @@ def span(evidence: Dict[str, Any], text: str) -> Dict[str, Any]:
     spent = [item for item in evidence["models"] if start - 0.5 <= item["at"] <= end + 0.5]
     person = sum(call["seconds"] or 0.0 for call in calls if call.get("person"))
     total = evidence.get("totals") or {}
-    used = sum(item["aiu"] for item in spent)
+    used = sum(item["aiu"] or 0.0 for item in spent)
     return {"span": f"c{first}..c{last}", "calls": len(calls), "seconds": round(end - start, 1), "work_s": round(max(0.0, end - start - person), 1), "person_s": round(person, 1),
             "tool_s": round(sum(call["seconds"] or 0.0 for call in calls if not call.get("person")), 1), "model_calls": len(spent), "aiu": round(used, 4),
-            "share_aiu": share(used, total.get("aiu")), "share_time": share(max(0.0, end - start - person), total.get("work_s")),
+            "share_aiu": share(used, total.get("aiu")), "share_time": share(max(0.0, end - start - person), total.get("net_work_s") or total.get("work_s")),
             "outcomes": {word: sum(1 for call in calls if call["outcome"] == word) for word in ("ok", "failed", "refused", "held") if any(call["outcome"] == word for call in calls)}}
 
 
@@ -203,6 +238,8 @@ def find(evidence: Dict[str, Any], text: str, before: str) -> Dict[str, Any]:
             if own(item["session"]) and item["at"] < until:
                 places.append((item["at"], item["id"], what, item["text"]))
     found: List[Dict[str, Any]] = []
+    own_prompt = {item["id"]: item["prompt"] for key in ("context", "thoughts", "said") for item in evidence[key]}  # the prompt each place was given in `perfdata.number`: one rule
+    own_prompt.update({f"p{item['n']}": item["n"] for item in evidence["prompts"]})
     for at, ident, what, body in sorted(places):
         haystack = flat(body)
         where = haystack.lower().find(needle)
@@ -210,7 +247,7 @@ def find(evidence: Dict[str, Any], text: str, before: str) -> Dict[str, Any]:
             continue
         lo, hi = max(0, where - FIND_AROUND), min(len(haystack), where + len(needle) + FIND_AROUND)
         compacted = what not in ("Copilot's system prompt",) and any(at < cut for cut in cuts) and not what.startswith("compaction")
-        prompt = sum(1 for item in evidence["prompts"] if item["at"] <= at + 0.5)
+        prompt = own_prompt.get(ident, perfdata.prompt_at([item["at"] for item in evidence["prompts"]], at))
         found.append({"id": ident, "what": what, "prompt": prompt, "compacted": compacted, "text": ("…" if lo else "") + haystack[lo:hi] + ("…" if hi < len(haystack) else "")})
     return {"text": text, "before": before or "-", "found": len(found), "places": found[:FIND_MAX], "note": say("perf.find_note")}
 
@@ -246,24 +283,29 @@ def overview(evidence: Dict[str, Any]) -> Dict[str, Any]:
     for item in evidence["prompts"]:
         marks = ", ".join(f"{count} {name}" for name, count in sorted(by_prompt.get(item["n"], {}).items()))
         words = flat(item["words"] if item["origin"] in ORIGIN_PERSON else "")
-        lines.append(f"P{item['n']} {item['origin']}" + (" INTERVENTION" if item.get("intervention") else "") + f" · {clock(item.get('work_s'))} · {aiu(item.get('aiu'))} · {calls_in.get(item['n'], 0)} calls"
+        lines.append(f"P{item['n']} {item['origin']}" + (" INTERVENTION" if item.get("intervention") else "") + (" answer" if item.get("answers") else "") + f" · {clock(item.get('work_s'))} · {aiu(item.get('aiu'))} · {item.get('tool_calls', 0)} tool calls"
+                     + (f" +{item['subagent_calls']} by subagents" if item.get("subagent_calls") else "") + (f", {item['running_calls']} with no result" if item.get("running_calls") else "")
                      + (f" ({marks})" if marks else "") + (f" · \"{clip(words, 90)}\"" if words else ""))
     worth = evidence["worth"]
     read = sum(len("\n".join(notes(evidence, item["prompt"]))) for item in worth) // 4
-    account = (f"{total['prompts']} prompts, {total['calls']} calls ({total['failed']} failed, {total['refused']} refused, {total['held']} held), {aiu(total.get('aiu'))}, "
-               f"work {clock(total.get('work_s'))} (model {clock(total.get('model_s'))}, tools {clock(total.get('tool_s'))}, subagents {clock(total.get('subagent_s'))}), person {clock(total.get('person_s'))}")
+    other = total.get("other_s")
+    calls_text = (f"{total['tool_calls']} finished by the main agent" + (f", {total['running_calls']} of the main agent's with no result" if total.get("running_calls") else "") + f", {total['subagent_calls']} by subagents")
+    credits_part = f"{credits_text(total['aiu'])} Credits" if total.get("aiu") is not None else "Credits unknown (no price in the record)"
+    account = (f"{total['prompts']} prompts" + (f", {total['compacts']} compactions" if total.get("compacts") else "") + f", {total['calls']} tool calls in the whole task ({calls_text}), of them {total['failed']} failed, {total['refused']} refused, {total['held']} held, {credits_part}, "
+               f"work {clock(total.get('work_s'))}, with the person's approvals in it (model {clock(total.get('model_s'))}, tools {clock(total.get('tool_s'))}, subagents {clock(total.get('subagent_s'))}, waiting for the person {clock(total.get('person_s'))}"
+               + (f", other {clock(other)}" if other is not None else "") + ")")
     shape = evidence.get("makeup") or {}
-    context = [f"{item['part']} ({item['owner']}): {item['per_call']:,} tokens a call, {aiu(item['aiu'])} ({round(item['share'] * 100)}%)" for item in shape.get("parts") or []]
+    context = [f"{item['part']} ({item['owner']}): {item['tokens']:,} tokens over the task ({item['per_call']:,} in the middle call), {aiu(item['aiu'])} ({round(item['share'] * 100)}%)" for item in shape.get("parts") or []]
     if shape:
-        context.insert(0, f"{shape['calls']} calls of the main agent, prompt {shape['prompt']['first']:,} → {shape['prompt']['last']:,} tokens, {aiu(shape['aiu'])} for the prompts"
-                       + ("" if shape["priced"] else " (no prices on the record: shared by tokens)") + (f"; {shape['left_out']} subagent calls left out" if shape["left_out"] else ""))
+        context.insert(0, f"{shape['calls']} model calls of the main agent, prompt size first {shape['prompt']['first']:,}, largest {shape['prompt']['largest']:,}, last {shape['prompt']['last']:,} tokens, {aiu(shape['aiu'])} for the input of these calls"
+                       + (f"; {shape['left_out']} other model calls left out (subagents, or no prices)" if shape["left_out"] else ""))
         if shape.get("tools"):
             context.append("tools: " + ", ".join(f"{name} {count}" for name, count in shape["tools"]["groups"].items()))
         if shape.get("system"):
             context.append("system: " + ", ".join(f"{item['part']} {item['tokens']:,}" for item in shape["system"][:6]))
     return {
-        "task": evidence["task"], "source": evidence["source"], "models": total.get("models") or [], "account": account, "context": context,
-        "prompts": lines, "subagents": [f"{item['name']} (by {item['by'] or '?'}): {item['calls']} calls, {aiu(item.get('aiu'))}" for item in evidence["agents"]],
+        "task": evidence["task"], "source": evidence["source"], "models": total.get("models") or [], "account": account, "credits": credits_lines(evidence), "context": context,
+        "prompts": lines, "subagents": [f"{item['name']} (by {item['by'] or '?'}): {item['calls']} tool calls, {aiu(item.get('aiu'))}" for item in evidence["agents"]],
         "facts": total.get("facts") or {}, "quiet": total["quiet"],
         "worth": [f"P{item['prompt']} ({', '.join(item['why'])}) · {aiu(item['aiu'])} · {clock(item['seconds'])}" for item in worth], "read_tokens": read,
         "next": say("perf.next.quiet" if total["quiet"] else "perf.next.overview"),
@@ -459,7 +501,7 @@ def waste_of(evidence: Dict[str, Any], segments: Dict[str, Dict[str, Any]], blam
             mine["aiu"] = round(mine["aiu"] + cost["aiu"] / len(owners), 4)
             mine["work_s"] = round(mine["work_s"] + cost["work_s"] / len(owners), 1)
     out["aiu"], out["work_s"] = round(out["aiu"], 4), round(out["work_s"], 1)
-    out["share_aiu"], out["share_time"] = share(out["aiu"], total.get("aiu")), share(out["work_s"], total.get("work_s"))
+    out["share_aiu"], out["share_time"] = share(out["aiu"], total.get("aiu")), share(out["work_s"], total.get("net_work_s") or total.get("work_s"))  # a segment's time is without the waiting for an approval: the same in the total (`net_work_s`)
     return out
 
 

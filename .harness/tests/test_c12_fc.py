@@ -255,13 +255,18 @@ class ReportCountsHeldApartTests(unittest.TestCase):
         counted = taskinsight.count_rows(rows, start, start + 60)
         self.assertEqual((counted["held"], counted["denied"], counted["external_calls"], counted["external_denied"]), (2, 2, 3, 1))
 
-    def test_the_words_do_not_send_the_agent_to_another_way_and_the_held_have_their_own_line(self) -> None:
+    def test_the_problems_line_counts_failed_refused_and_held_apart_and_does_not_send_the_agent_to_another_way(self) -> None:
+        """The three sentences (failed, refused, held) are one (`insight.finding.problems`, report rebuild); each of the three counts has its own place in it."""
         for language in ("en", "zh"):
-            refused = json.loads((ENGINE / "core" / f"messages.{language}.json").read_text(encoding="utf-8"))
-            self.assertNotIn("try another way", refused["insight.finding.refused"])
-            self.assertIn("{held}", refused["insight.finding.held"])
-            self.assertIn("{n}", refused["report.tag.held"])
-        self.assertNotIn("换一种做法", json.loads((ENGINE / "core" / "messages.zh.json").read_text(encoding="utf-8"))["insight.finding.refused"])
+            words = json.loads((ENGINE / "core" / f"messages.{language}.json").read_text(encoding="utf-8"))
+            for part in ("failed", "denied", "held"):  # one part for each count, told only when it is not 0
+                self.assertIn("{n}", words["insight.finding.problems." + part])
+            for key in ("insight.finding.problems", "insight.finding.problems.closing"):
+                self.assertNotIn("try another way", words[key])
+                self.assertNotIn("换一种做法", words[key])
+            self.assertTrue(words["report.tip.held"])
+            for gone in ("refused", "held", "failed", "tool_results", "slow_tool"):
+                self.assertNotIn("insight.finding." + gone, words)
 
 
 class SmallThingsTests(unittest.TestCase):
@@ -296,8 +301,8 @@ class SmallThingsTests(unittest.TestCase):
             system, env, verb = "ado", "none", "write"
 
         reason = rules.external_outbox(Action(), "ado update 1", "ABC123", 10, "", [{"system": "ado", "scope": "items"}, {"system": "acmedw-dev", "scope": "all"}])
-        self.assertIn(messages.text("desk.outbox.open.items", name="ado"), reason)
-        self.assertIn(messages.text("desk.outbox.open", name="acmedw-dev"), reason)
+        self.assertNotIn(messages.text("desk.outbox.open.items", name="ado"), reason)  # the agent is told no button name: the card shows them
+        self.assertNotIn(messages.text("desk.outbox.open", name="acmedw-dev"), reason)
 
     def test_the_agent_is_not_told_to_run_a_command_to_approve(self) -> None:
         """RB-N8: the agent told the person to run `harness task approve-plan --with-req` in a terminal; the board has the button."""
@@ -306,7 +311,7 @@ class SmallThingsTests(unittest.TestCase):
             for key in ("task.step.plan", "task.step.approve", "task.step.approve_req", "gate.task.plan_first", "gate.task.plan_req", "promote.dry.ask", "promote.not_approved"):
                 self.assertNotIn("task approve-", table[key], key)  # a command to run
                 self.assertNotIn("{approve}", table[key], key)
-                self.assertIn("{@board.action.approve-", table[key], key)
+                self.assertNotIn("{@board.action.", table[key], key)  # no button name: the board shows the card
         root = ENGINE.parents[1]
         for relative in ("AGENTS.md", ".github/instructions/workspace.instructions.md"):
             self.assertNotIn("approve-plan", (root / relative).read_text(encoding="utf-8"), relative)

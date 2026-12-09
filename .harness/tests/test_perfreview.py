@@ -55,6 +55,8 @@ class ReviewCase(HarnessTestCase):
         if added:
             self.event(seconds - 0.2, "hook.end", hookType="userPromptSubmitted", output={"additionalContext": added})
         self.event(seconds, "user.message", content=content)
+        # a real message has its UserPromptSubmit in the hook log; the report counts a message with none as one Copilot queued and goes on with the prompt before it (B2: the evidence has the same prompts)
+        self.hooks.append({"event": "UserPromptSubmit", "kind": "task", "at": self.at(seconds - 0.1).isoformat()})
         if sent:
             self.sent.append({"at": self.at(seconds - 0.5).isoformat(), "kind": sent, "text": content, **({"by": by} if by else {})})
 
@@ -263,7 +265,7 @@ class FindingsTests(ReviewCase):
         found = perfreview.latest_review(self.root, SUBJECT)
         self.assertEqual(found["task"], ".workspace/sandbox/tasks/apr-subject")
         self.assertIsNone(found["findings"])
-        self.assertEqual(found["evidence"]["version"], 2)
+        self.assertEqual(found["evidence"]["version"], perfreview.perfdata.VERSION)  # 3: the evidence took the report's prompts and Credits (report rebuild)
         self.assertIsNone(perfreview.latest_review(self.root, ".workspace/sandbox/tasks/apr-subject"))
 
 
@@ -286,6 +288,156 @@ class SubagentTests(ReviewCase):
         self.assertEqual(repeats, [("reviewer", ["c2", "c3"])], "a repeat is within one agent")
         self.assertEqual([place["what"] for place in perfreview.find(evidence, "Review round 1", "c3")["places"]], ["subagent brief"])
         self.assertEqual(perfreview.find(evidence, "Review round 1", "c4")["found"], 0, "the main agent never had the subagent's brief")
+
+    def test_the_counts_by_outcome_are_the_whole_tasks_with_the_main_agents_apart(self) -> None:
+        """Report rebuild, rule 5: a subagent's call held for the person is in `held`, as in the report's totals; `main_outcomes` is the main agent's own count."""
+        self.prompt(0, "Check the plan.")
+        self.turn(1, NANO, [("m1", "harness task review start", True, "", "")])
+        self.event(2, "subagent.started", agent=AGENT, toolCallId="m1", agentName="reviewer", agentDisplayName="reviewer")
+        self.event(2.1, "user.message", agent=AGENT, content="Review round 1 of PLAN.md.")
+        self.turn(3, NANO, [("s1", "rm -r old", False, "Denied by preToolUse hook: waits for the user", "denied"), ("s2", "cat PLAN.md", False, "no such file", "failure")], agent=AGENT)
+        self.turn(7, NANO, [("m2", "cat PLAN.md", True, "", "")])
+        self.checkpoint(9)
+        self.write()
+        child = logs.session_log_path(self.root, "vscode", AGENT)  # the subagent's own hook log, as the SDK engine writes it
+        child.parent.mkdir(parents=True, exist_ok=True)
+        child.write_text(json.dumps({"surface": "vscode", "session_id": AGENT, "parent_session_id": SUBJECT_SESSION, "event": "PreToolUse", "at": self.at(3.7).isoformat(), "tool_name": "Bash",
+                                     "decision": "deny", "kind": "terminal-approval", "by": ["gate"]}) + "\n", encoding="utf-8")
+        found = self.collect()["totals"]
+        self.assertEqual((found["failed"], found["refused"], found["held"]), (1, 0, 1))
+        self.assertEqual(found["main_outcomes"]["held"], 0)
+        self.assertEqual((found["calls"], found["subagent_calls"]), (4, 2))
+
+
+class OnePromptTests(ReviewCase):
+    def evidence_now(self) -> Dict[str, Any]:
+        """The evidence of the subject, built IN this process (not through the command line), so a test can change the code it runs."""
+        from modules.task import perfdata
+
+        with mock.patch.dict(os.environ, {"COPILOT_HOME": self.env["COPILOT_HOME"]}):
+            return perfdata.collect(self.root, SUBJECT)
+
+    def by_prompt(self, evidence: Dict[str, Any]) -> Dict[int, float]:
+        found: Dict[int, float] = {}
+        for item in evidence["models"]:
+            found[item["prompt"]] = found.get(item["prompt"], 0.0) + item["aiu"]
+        return found
+
+    def test_a_compaction_that_ends_just_before_the_next_prompt_belongs_to_the_prompt_it_happened_in(self) -> None:
+        """Round 5: a half-second tolerance moved it to the next prompt, so the evidence and the report gave its Credits to two different prompts. The moment of a compaction in the evidence is
+        when it is done (`compaction_complete`); here it ends 0.3 s before the next message (0.37 s in the real record of sample large)."""
+        self.prompt(1, OPENING, sent="create")
+        self.turn(2, NANO)
+        self.event(5, "session.compaction_start", currentTokens=90000, tokenLimit=100000, trigger="threshold")
+        self.event(6, "session.compaction_complete", success=True, preCompactionTokens=90000, postCompactionTokens=9000, summaryContent="<overview>x</overview>",
+                   compactionTokensUsed={"model": "model-a", "copilotUsage": {"totalNanoAiu": NANO // 2}})
+        self.prompt(6.3, "Go on.", sent="answer")
+        self.turn(7, NANO)
+        self.write()
+        evidence = self.evidence_now()
+        self.assertEqual([item["prompt"] for item in evidence["compactions"]], [1])
+        found = self.by_prompt(evidence)
+        for row in evidence["prompts"]:
+            self.assertAlmostEqual(found.get(row["n"], 0.0), row["aiu"], places=6, msg=row["n"])
+        self.assertEqual((evidence["totals"]["prompts"], evidence["totals"]["compacts"]), (2, 0))
+
+    def test_what_a_hook_added_just_before_its_message_belongs_to_that_message(self) -> None:
+        """The one thing the half second protects: `hook.end` `additionalContext` is written 0.2 s before the `user.message` of its prompt, and is that prompt's context."""
+        self.prompt(1, OPENING, sent="create")
+        self.turn(2, NANO)
+        self.prompt(10, "Go on.", added="Task level: standard. Connections: ado.", sent="answer")
+        self.turn(11, NANO)
+        self.write()
+        evidence = self.evidence_now()
+        added = [item for item in evidence["context"] if item["kind"] == "harness" and "Connections: ado" in item["text"]]
+        self.assertEqual([item["prompt"] for item in added], [2])
+
+
+class WhyTheCreditsTests(ReviewCase):
+    def priced(self, seconds: float, read: int, written: int) -> Dict[str, Any]:
+        details = [{"tokenType": "cache_read", "tokenCount": read, "costPerBatch": 10 * NANO, "batchSize": 1_000_000},
+                   {"tokenType": "cache_write", "tokenCount": written, "costPerBatch": 250 * NANO, "batchSize": 1_000_000}]
+        total = (read * 10 + written * 250) * 1000
+        return {"cacheReadTokens": read, "cacheWriteTokens": written, "cacheExpiresAt": zulu(self.at(seconds + 300)), "inputTokens": read + written, "copilotUsage": {"totalNanoAiu": total, "tokenDetails": details}}
+
+    def test_the_overview_and_the_prompt_view_say_why_the_credits_were_spent(self) -> None:
+        """The first answer of the page (re-reading, after an expired cache) was in the evidence and in none of the text the review agent reads."""
+        self.prompt(1, OPENING, sent="create")
+        self.turn(2, NANO, cache=self.priced(2, 0, 20_000))
+        self.turn(5, NANO, [("a0", "ado --help", True, "usage", "")], said="Which ticket?", cache=self.priced(5, 20_000, 1_000))
+        self.prompt(600, "Ticket 300104.", sent="answer")
+        self.turn(601, NANO, [("a1", "ado item show 300104", True, "Ticket 300104", "")], cache=self.priced(601, 0, 21_000))  # the cache ran out: all of it written again
+        self.write()
+        evidence = self.collect()
+        lines = self.overview["credits"]
+        self.assertTrue(lines[0].endswith("Credits in all"), lines)
+        by_cause = next(line for line in lines if line.startswith("by cause: "))
+        self.assertIn("written again after the cache ran out", by_cause)
+        self.assertIn("cache read", by_cause)
+        self.assertTrue(any(line.startswith("re-reading in all") for line in lines))
+        view = perfreview.notes(evidence, 2)
+        self.assertTrue(view[1].startswith("Credits by cause: "), view[:2])
+        self.assertIn("written again after the cache ran out", view[1])
+
+    def test_a_record_with_no_price_says_so_and_gives_no_zero_causes(self) -> None:
+        self.prompt(1, OPENING, sent="create")
+        self.turn(2, NANO, cache={"copilotUsage": {}, "inputTokens": 1000})
+        self.turn(5, NANO, [("a0", "ado --help", True, "usage", "")], cache={"copilotUsage": {}, "inputTokens": 1000})
+        self.write()
+        self.collect()
+        self.assertEqual(self.overview["credits"], ["no price in the record: the Credits cannot be told by cause"])
+
+
+class OverviewWordsTests(ReviewCase):
+    def priced_task(self) -> None:
+        details = lambda read, written: [{"tokenType": "cache_read", "tokenCount": read, "costPerBatch": 10 * NANO, "batchSize": 1_000_000},  # noqa: E731
+                                          {"tokenType": "cache_write", "tokenCount": written, "costPerBatch": 250 * NANO, "batchSize": 1_000_000}]
+        cache = lambda seconds, read, written: {"cacheReadTokens": read, "cacheWriteTokens": written, "cacheExpiresAt": zulu(self.at(seconds + 300)), "inputTokens": read + written,  # noqa: E731
+                                                "copilotUsage": {"totalNanoAiu": (read * 10 + written * 250) * 1000, "tokenDetails": details(read, written)}}
+        self.prompt(1, OPENING, sent="create")
+        self.turn(2, NANO, cache=cache(2, 0, 20_000))
+        self.turn(5, NANO, [("a0", "ado --help", True, "usage", "")], said="Which ticket?", cache=cache(5, 20_000, 3_000))
+        self.prompt(600, "Ticket 300104.", sent="answer")
+        self.turn(601, NANO, [("a1", "ado item show 300104", True, "Ticket 300104", "")], cache=cache(601, 0, 24_000))
+        self.write()
+        self.collect()
+
+    def test_the_account_and_the_context_say_which_calls_and_which_sizes(self) -> None:
+        self.priced_task()
+        over = self.overview
+        account, context = over["account"], over["context"]
+        self.assertRegex(account, r"\d+ tool calls in the whole task \(\d+ finished by the main agent, \d+ by subagents\)")  # the three parts of the brackets add to the whole
+        self.assertIn(", other ", account)  # the page's time card has an "other" part: the parts add to the work time
+        self.assertIn("model calls of the main agent, prompt size first ", context[0])
+        for word in ("first ", "largest ", "last "):
+            self.assertIn(word, context[0])
+        self.assertTrue(all(" tokens over the task (" in line and " in the middle call)" in line for line in context[1:] if "tokens over" in line or "tokens a call" in line) or len(context) == 1)
+
+    def test_the_reread_line_names_its_parts_and_the_list_and_the_view_use_one_label(self) -> None:
+        self.priced_task()
+        lines = self.overview["credits"]
+        self.assertTrue(any("= cache read + written again after the cache ran out + rewritten while the cache was alive" in line for line in lines), lines)
+        listed = next(line for line in self.overview["prompts"] if line.startswith("P2 "))
+        self.assertIn("tool calls", listed)
+
+    def test_a_prompt_that_answers_is_labelled_so_in_the_list_as_in_its_own_view(self) -> None:
+        self.priced_task()  # the agent asks "Which ticket?" and the person answers
+        evidence = json.loads((self.root / ".workspace/sandbox/tasks/apr-subject" / perfreview.EVIDENCE).read_text(encoding="utf-8"))
+        answering = [row for row in evidence["prompts"] if row.get("answers")]
+        self.assertTrue(answering, "the task has a prompt that answers a question")
+        for row in answering:
+            listed = next(line for line in self.overview["prompts"] if line.startswith(f"P{row['n']} "))
+            self.assertIn(" answer", listed)
+            self.assertIn(" · answer", perfreview.prompt_head(row))
+
+    def test_a_record_with_no_price_says_credits_unknown_in_the_account(self) -> None:
+        self.prompt(1, OPENING, sent="create")
+        self.turn(2, NANO, cache={"copilotUsage": {}, "inputTokens": 1000})
+        self.turn(5, NANO, [("a0", "ado --help", True, "usage", "")], cache={"copilotUsage": {}, "inputTokens": 1000})
+        self.write()
+        self.collect()
+        self.assertIn("Credits unknown (no price in the record)", self.overview["account"])
+        self.assertNotIn(", -,", self.overview["account"])
 
 
 class ColdCacheTests(ReviewCase):
@@ -369,7 +521,7 @@ class ContextTests(ReviewCase):
         self.assertEqual(shape["tools"]["groups"], {"demo": 3, "copilot": 2}, "an MCP server's tools are named <server>-<tool>")
         self.assertEqual([(item["fact"], item["prompt"]) for item in evidence["facts"]], [("context", 0)], "the task's, not a prompt's")
         self.assertTrue(evidence["totals"]["quiet"], "what the calls carried is a fact, not trouble")
-        self.assertTrue(self.overview["context"][0].startswith("2 calls of the main agent"))
+        self.assertTrue(self.overview["context"][0].startswith("2 model calls of the main agent"))
 
 
 class RollupTests(ReviewCase):

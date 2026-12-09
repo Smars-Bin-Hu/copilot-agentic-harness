@@ -33,7 +33,7 @@ board-step: keep
 
 1. **List**: `harness kb stale --domain <d> --diff --json`. Nothing in `changed` or `gone`: tell the user and stop.
 2. **Fetch** into the task: `objects/index.jsonl`, the card files that hold the stale cards, and `architecture.md` of the domain (`harness task fetch --task <task> <kb repo>/domains/<d>/...`).
-3. **Plan** (`PLAN.md`): one line per card: its id, what changed in the source in a few words (from the diff), and what you expect to change in the card. The user approves it on the task page.
+3. **Plan** (`PLAN.md`): one line per card: its id, what changed in the source in a few words (from the diff), and what you expect to change in the card. The user approves it.
 4. **For each `changed` card**, read its diff and its card section only:
    - The change does not touch what the card says (formatting, a comment, a part the card does not cover): leave the text.
    - It does: change only the lines it touches. A fact you read in the current code is `verified`.
@@ -42,7 +42,7 @@ board-step: keep
 5. **For each `gone` source**: look for a rename (`harness kb near <name>`, `harness target refs <name>`). Renamed: change the `path` in the index line. Removed: ask the user whether to drop the object (its index line and card section) or keep the card. Never decide that alone. **Kept**: the source is gone, so the card is no longer "checked against the code". Change its index line to the standard form for a missing source: `"sources": []`, `"level": "unknown"`, and `"source_missing": {"seen_in": "<what still runs or uses it: its config, its SQL, the other code that calls it>", "last_in_git": "<repo>/<path>@<last commit that had it>"}` (`harness kb gaps` lists a deleted source with its last commit). Start the card with one line, `Source gone: ...`, and write `Level: unknown (source deleted in <repo> at <commit>)`. `kb stale` stops listing it, and `kb gaps` lists it as a source that is missing. Do not leave it `verified`.
 6. **Stamp only what you checked**: `harness kb stamp --path <task>/DEV/<kb repo>/domains/<d> --id <id> --id <id> ...`. Set `updated:` in `domain.yaml` to today if you changed any card. In a card you changed, the line `Level: verified (read in <repo> at <commit>)` gets the **commit** of the base branch as it is now (the base commit that `harness target list` shows for the repository), not the sha of the file.
 7. **Check**: `harness kb check --path <same folder>` until no error.
-8. **Hand over**: `harness task diff`, `harness task promote --dry-run`; the write-back waits for the user to approve the promote on the task page. After it, `harness kb stale --domain <d>` lists only what you left.
+8. **Hand over**: `harness task diff`, `harness task promote --dry-run`; the write-back waits for the user to approve the promote. After it, `harness kb stale --domain <d>` lists only what you left.
 
 ## Gotchas
 

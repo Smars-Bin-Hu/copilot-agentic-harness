@@ -92,7 +92,7 @@ You need not remember commands. Say what you want done, and the agent asks until
 | "This task has to change the repository now" | Raises the task to the tier that has `DEV/` |
 | Just a question | Answers directly, with no task |
 
-For an independent check, click **Independent review** on the task page of the board and pick 1 (2 for more certainty), or write `[review]=1` in a prompt. Once per task is enough. The details are in [Core features](02-features.md).
+For an independent check, click **Independent review** on the task page of the board and pick 1 (2 for more certainty). Once per task is enough. The details are in [Core features](02-features.md).
 
 ### The board: where you follow and approve
 
@@ -128,7 +128,7 @@ More ways to write it are in [Configure and customise](03-configure.md).
 
 One agent; you confirm the requirement, you approve the plan, and you approve the write-back. The board is running (step 3).
 
-1. In Copilot Chat, with the default agent, say clearly what you want done and which target repository changes. Add `[review]=1` for an independent check.
+1. In Copilot Chat, with the default agent, say clearly what you want done and which target repository changes. For an independent check, switch it on in the **Subagents** window of the board.
 2. The agent asks you a few questions, then makes a new task, writes the requirement as it understands it into `REQ.md`, and gives you the address of the task's page. If the requirement came as documents (Word, Excel, PDF), drop them on the **Intake** tab of the page: they are turned into small Markdown and CSV files with no AI, you trim them, and the agent reads those (see [Preparing an intake](09-intake.md)). Reference code goes in `REF/`.
 3. On the page, open the **Requirement** tab and read it. If it says what you meant, press **Confirm requirement** at the top of the page and type the code the page shows. If not, tell the agent what is wrong.
 4. The agent reads the knowledge base, writes the plan, then stops. The page shows it in the **Plan** tab.
@@ -175,19 +175,13 @@ Material such as requirement documents and logs goes into `REQ/` and `REF/` of t
 | One more round after a write-back | "Task <task name> needs more changes: <the new request>" |
 | Changing the requirement | "The requirement changed: <the new condition>". It changes `REQ.md` first, then the work |
 | An analysis turns into a repository change | "This task has to change <repository> now" |
-| Only checking existing work | "`[review]=1` check the work of <task name>; do not change files" |
+| Only checking existing work | "Check the work of <task name>; do not change files" |
 | Something big over many days | One task with a plan, run by autorun; in a new session "go on with <task name>" |
 | Building the knowledge base from your code | `/harness-rookie-new-knowledgebase`; later "continue the knowledge base" |
 
-A mark can stand anywhere in a prompt, and once per task is enough:
+Independent checks are set in the **Subagents** window of the board or on the task page: 1 means the work has to pass 1 independent check before it can be written back; 2 means it has to pass 2 in a row, each with a new reviewer (more certain, and more expensive); 0 switches the checks off.
 
-| Mark | What it does |
-| --- | --- |
-| `[review]=1` | The work has to pass 1 independent check before it can be written back |
-| `[review]=2` | It has to pass 2 in a row, each with a new reviewer. More certain, and more expensive |
-| `[review]=0` | Switches off the independent checks of this task |
-
-Without a mark nothing is checked.
+Until you set them, nothing is checked.
 
 ## Language
 

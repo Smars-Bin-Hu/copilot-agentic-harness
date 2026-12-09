@@ -168,6 +168,10 @@ class RanTests(unittest.TestCase):
         small = {"model": "claude-haiku-5-5", "effort": "low", "calls": 1, "reasoning_tokens": None}
         big = {"model": "claude-sonnet-5-5", "effort": "high", "calls": 3, "reasoning_tokens": None}
         got = taskinsight.ran_of([self.entry(1, [small], aiu=2.1), self.entry(2, [small, big], aiu=20.0), self.entry(3, [big], aiu=16.9)])
+        self.assertEqual([(item["model"], item["prompts"], item["aiu"]) for item in got["models"]], [("claude-haiku-5-5", 1, None), ("claude-sonnet-5-5", 2, None)])  # the Credits of a model are what its calls cost (add_ran_models), not its prompts'
+        calls = [{"who": "main", "model": "claude-haiku-5-5", "aiu": 2.1, "cause": {}, "agent": ""}, {"who": "main", "model": "claude-sonnet-5-5", "aiu": 30.0, "cause": {}, "agent": ""},
+                 {"who": "sub", "model": "claude-sonnet-5-5", "aiu": 6.9, "cause": {}, "agent": "a"}]
+        taskinsight.add_ran_models(got, taskinsight.credits_of(calls, got, 39.0))
         self.assertEqual([(item["model"], item["prompts"], item["aiu"]) for item in got["models"]], [("claude-haiku-5-5", 1, 2.1), ("claude-sonnet-5-5", 2, 36.9)])
         self.assertEqual(got["latest"], {"model": "claude-sonnet-5-5", "effort": "high"})  # the last run of the newest prompt
 
@@ -200,7 +204,7 @@ class RanTests(unittest.TestCase):
                   "source": "events", "ran": ran}
         self.assertEqual(taskinsight.brief(result)["models"], ran["models"])
         self.assertEqual(taskinsight.brief(dict(result, ran=None))["models"], [])
-        self.assertIn('result["ran"] = ran_of(prompts)', (Path(taskinsight.__file__)).read_text(encoding="utf-8"))  # every report of a round has it, not only the whole task
+        self.assertIn('result["ran"] = ran_of(prompts, peak)', (Path(taskinsight.__file__)).read_text(encoding="utf-8"))  # every report of a round has it, not only the whole task
 
 
 class PageTests(unittest.TestCase):
@@ -289,14 +293,16 @@ class PageTests(unittest.TestCase):
                 self.assertIn(key, messages.table(language))
         self.assertNotIn("Task folder", js)  # no row of the list is made for a worker's message: the server nests it
 
-    def test_the_report_head_has_the_ran_on_line(self) -> None:
+    def test_the_report_head_has_the_model_mark_and_the_context_ring_is_in_its_card(self) -> None:
+        # report rebuild: the head keeps the model mark (`modelChip`); the peak ring moved to the Context card's closed row
         task = source("task.js")
-        self.assertIn("function ranLine()", task)
-        self.assertLess(task.index("      roundPicker(),\n      ranLine(),"), task.index("DATA.now &&"))
-        for key in ("report.ran", "report.ran.models", "report.ran.peak"):
+        self.assertIn("function modelChip()", task)
+        self.assertLess(task.index("modelChip(),\n    ];"), task.index("DATA.now &&"))
+        for key in ("report.ran.models", "report.ran.tip", "report.context.ring.tip"):
+            self.assertIn('"' + key + '"', task)
             for language in ("en", "zh"):
                 self.assertIn(key, messages.table(language))
-        self.assertIn(".ran-peak svg{", source("page.css"))  # the report page gives every svg the width of a chart: the ring has its own size
+        self.assertIn("svg.ran-ring{", source("page.css"))  # the report page gives every svg the width of a chart: the ring has its own size
 
 
 if __name__ == "__main__":

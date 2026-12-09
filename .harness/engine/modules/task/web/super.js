@@ -200,11 +200,10 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const field = h("textarea", {class: "sa-field", rows: 1, maxlength: 2000, placeholder: t("super.input.ph"), "aria-label": t("super.input.ph")});
     const newTask = SERVE.runs("create") ? h("button", {type: "button", class: "sa-new", title: t("super.new.tip")}, t("super.new.go")) : null;
     const send = h("button", {type: "button", class: "sa-send", title: t("super.send"), "aria-label": t("super.send")}, "↑");
-    // The direct message (superdirect.js): under an avatar (or after "@name") the words go to that task. The counter, the options menu (an icon next to Send) and the files it holds show only then.
-    const counter = h("span", {class: "sa-dcount", hidden: "", title: t("super.direct.count.tip")});
-    const direct = SUPERDIRECT.menu(field, sv, (task) => isClosed(task));  // the task is closed: its checks are "Checks after the close"
-    direct.button.hidden = true;
-    direct.onchange = () => { drawHolder(); drawDirect(); };  // the checks were changed in the menu: the placeholder and the mark above the input follow (a closed task: checks after the close)
+    // The options of the input (superdirect.js, its `own` form): the reply language and the files, nothing of a task. The words are always for the Super agent; "@task words" asks it to pass them on.
+    const direct = SUPERDIRECT.menu(field, sv, () => false);
+    direct.own(true);
+    direct.onchange = () => { drawHolder(); drawDirect(); };
     // The correction of a change of its home (supergrow.js `Correct`): a tag above the box says which change, the box is empty and its placeholder says what to type; sending gives the change to `/api/super/ask` (`redo`), the words go as `/redo <words>`.
     let fixing = null;  // {change, say}: the change the person corrects
     const fixSay = h("span", {class: "sg-fixsay"});
@@ -216,8 +215,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const tallBtn = h("button", {type: "button", class: "sa-tall", "aria-pressed": "false"});
     const grip = h("div", {class: "sa-grip", role: "separator", "aria-orientation": "horizontal", title: t("super.input.drag")});
     const help = h("span", {class: "fm-help sa-help", tabindex: "0", role: "img"}, "?");  // 1.9.2 (U4): the hint (the placeholder in full) shows on this mark only, not on the box: its card covered the quick buttons above
-    const box = h("div", {class: "sa-box"}, grip, field, help, newTask, counter, direct.button, tallBtn, send);
-    const to = h("div", {class: "sa-to", hidden: "", title: t("super.direct.to.tip")});  // "To: <task>": where the words go while a task is targeted
+    const box = h("div", {class: "sa-box"}, grip, field, help, newTask, direct.button, tallBtn, send);
     const complete = h("div", {class: "sa-comp", role: "listbox", hidden: "", "aria-label": t("super.route.pick")});
     // The pop-out (companion.js): a small window that stays on top of every other window. Only where the browser can open one (Document Picture-in-Picture: Chrome, Edge).
     const popUp = typeof COMPANION !== "undefined" ? h("button", {type: "button", class: "sa-pop"}, "⇱") : null;
@@ -253,22 +251,16 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     backlog.append(blEmpty);
     queue.append(backlog);
     queue.insertBefore(backlog, doneBox);
-    // F26 (1.9 front-end rework): a card that wants the person's reply has a Reply button; it turns the Super tab into the 1:1 view of that task: its name (a click opens its page beside),
-    // a back arrow, the task agent's latest words (the Live items `/api/live` gives the task page) and the card's question, highlighted. The input under it sends to that task only (the path of @task).
-    const oneBack = h("button", {type: "button", class: "sa-oneback"});
-    const oneName = h("button", {type: "button", class: "sa-onename"});
-    const oneBody = h("div", {class: "sa-onebody", role: "log"});
-    const onePane = h("section", {class: "sa-one", hidden: "", "aria-label": t("super.one.label")}, h("div", {class: "sa-onehead"}, oneBack, oneName), oneBody);
     const hist = typeof SUPERHIST !== "undefined" ? SUPERHIST.create(streamWrap, (text) => rich(text)) : null;  // the earlier days (superhist.js)
     const robot = typeof ROBOT !== "undefined" ? ROBOT.svg({glow: true}) : null;  // the robot's own drawing (robot.js); the tray and its letters are drawn by superloop.js in CSS
     const stage = h("div", {class: "sg-stage"}, h("div", {class: "sg-bot"}, h("span", {class: "sg-robot"}, robot), SUPERLOOP.tray), SUPERGROW.button, SUPERLOOP.pop);
     sv.append(h("div", {class: "sa-head"}, h("div", {class: "sa-who"}, h("div", {class: "sa-name"}, t("super.name")), lineEl), topEl, hbar, costEl, hist ? hist.button : null, popUp), stage, team, filterEl, banner,
-      onePane, h("div", {class: "sa-body"}, queue, streamWrap), SUPERDAY.node, quick, h("div", {class: "sa-input"}, complete, direct.tray, to, fixTag, box));
+      h("div", {class: "sa-body"}, queue, streamWrap), SUPERDAY.node, quick, h("div", {class: "sa-input"}, complete, direct.tray, fixTag, box));
 
     foldBtn.addEventListener("click", () => setFold(!chatFolded, true));
     foldLine.addEventListener("click", () => setFold(false, true));
     drawFold();
-    let shown = false, pet = null, data = null, talk = null, heard = false, talkGone = 0, first = true, vsDown = false, filter = "";
+    let shown = false, pet = null, data = null, talk = null, heard = false, talkGone = 0, first = true, vsDown = false;
     let teamSig = "", bannerSig = "", mates = [], making = [], served = [], closedList = [], closedMore = 0, localThink = 0, failed = "";
     const PULSE_MS = 1500, PULSE_POLL_MS = 2500, PULSE_QUICK_MS = 15000;
     let pulseTimer = 0, pulseLast = "", pulseQuick = 0, pulseOff = 0;
@@ -288,6 +280,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const SUMMARY_ASKED = "\u0000summary";  // stands for a summary request in pendingYou: the server writes its own words for it
     const REPORT_ASKED = "\u0000report";  // the same for the header's Report button (the server writes "Progress report")
     const asked = (kind) => (kind === "summary" ? SUMMARY_ASKED : kind === "report" ? REPORT_ASKED : "");
+    // A task's own page (a click on its avatar, its name, a closed task of the list): the board's task window where it has one.
+    const openTask = (task) => { if (!task) return; if (typeof TASKWIN !== "undefined" && TASKWIN.open) TASKWIN.open(task); else if (options.front) options.front(task); else window.open(taskUrl(task), "_blank", "noopener"); };
     const pendingYou = [];  // what the person typed, until the agent's list has it too
 
     // ---------- small helpers ----------
@@ -404,29 +398,27 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       making = typeof STORE !== "undefined" && STORE.on() ? STORE.read().making(served) : served;
       if (shut) closedList = shut;
       closedMore = Number(more) > 0 ? Number(more) : 0;
-      const sig = JSON.stringify([list, making, closedList, closedMore, list.map((mate) => INTENT.sigOf(mate.task))], (key, value) => (MATE_QUIET.has(key) ? undefined : value)) + "|" + filter;
+      const sig = JSON.stringify([list, making, closedList, closedMore, list.map((mate) => INTENT.sigOf(mate.task))], (key, value) => (MATE_QUIET.has(key) ? undefined : value));
       if (sig === teamSig) return;
       teamSig = sig;
-      if (filter && !list.some((mate) => mate.task === filter) && !isClosed(filter)) filter = "";
-      const all = h("button", {type: "button", class: "sa-mate all" + (filter ? "" : " on"), "data-task": "", title: t("super.team.all.tip")}, h("span", {class: "sa-ring"}, t("super.team.all")), h("span", {class: "sa-nm"}, t("super.team.all")));
       const nodes = list.map((mate, at) => {
         const state = MATE[mate.state] ? mate.state : "idle";
         const ring = h("span", {class: "sa-ring"}, state === "start" ? spinner("sa-spin") : faceFor("t:" + mate.task, state === "you" || state === "error" ? "you" : state === "work" || state === "stuck" ? "work" : "idle", mate.kind));
         const late = Boolean(mate.starting && mate.starting.late);  // 1.8.5: the board sent something and has not seen the agent start
         const tip = t("super.mate.tip", {task: mate.task, state: mateWords(mate, state)}) + (nameTip(mate) ? "\n" + nameTip(mate) : "") + (mate.starting ? "\n" + startingTip(mate.starting) : "");
-        const avatar = h("button", {type: "button", class: "sa-mate " + state + (late ? " late" : "") + (filter === mate.task ? " on" : ""), "data-task": mate.task, "data-state": state, title: tip},
+        const avatar = h("button", {type: "button", class: "sa-mate " + state + (late ? " late" : ""), "data-task": mate.task, "data-state": state, title: tip},
           ring, mate.count ? h("span", {class: "sa-cnt"}, mate.count) : null, late ? h("span", {class: "sa-late", "aria-hidden": "true"}) : null, h("span", {class: "sa-nm"}, shownName(mate)));
         SUPERFEED.badge(avatar, mate.task);  // the board holds a press for this task: "Sending in N s…" on hover
         INTENT.badge(avatar, mate.task);  // a turning dot while a state change of this task is on its way (the avatar's own state stays the confirmed one)
         return avatar;
       });
-      // One avatar for each task the board is still making: a spinner and its name; not a filter, no menu.
+      // One avatar for each task the board is still making: a spinner and its name; no menu.
       const makes = making.map((one) => h("span", {class: "sa-mk", "data-making": one.name, title: makingTip(one)},
         h("span", {class: "sa-ring"}, makingInfo(one).stage === "refused" || makingInfo(one).stage === "lost" ? h("span", {class: "mk-dot", "aria-hidden": "true"}) : spinner("sa-spin")), h("span", {class: "sa-nm"}, one.name), h("span", {class: "sa-mkst"}, makingMarks(one, true))));
       const shutList = closedOnly(), shutN = shutList.length + (closedMore ? "+" : "");
-      const closedBtn = shutList.length ? h("button", {type: "button", class: "sa-closed" + (isClosed(filter) ? " on" : ""), "aria-haspopup": "true", "aria-expanded": closedMenuNode ? "true" : "false", title: t("super.closed.tip", {n: shutN}), "aria-label": t("super.closed.tip", {n: shutN})},
+      const closedBtn = shutList.length ? h("button", {type: "button", class: "sa-closed", "aria-haspopup": "true", "aria-expanded": closedMenuNode ? "true" : "false", title: t("super.closed.tip", {n: shutN}), "aria-label": t("super.closed.tip", {n: shutN})},
         h("span", {class: "sa-ring", "aria-hidden": "true"}, h("span", {class: "sa-clico"}, "\u25A4")), h("span", {class: "sa-nm"}, t("super.closed", {n: shutN}))) : null;
-      team.replaceChildren(all, ...nodes, ...makes, ...(closedBtn ? [closedBtn] : []));
+      team.replaceChildren(...nodes, ...makes, ...(closedBtn ? [closedBtn] : []));
       faceKeep("t:", new Set(list.map((mate) => "t:" + mate.task)));
       actModes();
     }
@@ -434,9 +426,9 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const shut = event.target.closest(".sa-closed");
       if (shut) { if (closedMenuNode) closedMenuClose(true); else closedMenuOpen(shut); return; }
       const mate = event.target.closest(".sa-mate");
-      if (mate) setFilter(mate.dataset.task === filter ? "" : mate.dataset.task);
+      if (mate) openTask(mate.dataset.task);  // an avatar opens its task's page: the Super view talks with the person only
     });
-    // ---------- the list of the closed tasks: a small menu under the control; picking one sets the filter to it (the input then reopens it) ----------
+    // ---------- the list of the closed tasks: a small menu under the control; picking one opens its page ----------
     let closedMenuNode = null, closedMenuFrom = null;
     function closedMenuClose(back) {
       if (!closedMenuNode) return;
@@ -463,7 +455,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const items = closedOnly().map((one) => {
         const node = h("button", {type: "button", role: "menuitem", class: "sa-skin sa-cl-item", "data-closed": one.task, title: one.task + (closedTitle(one) ? "\n" + closedTitle(one) : "") + (one.closed_at ? "\n" + t("super.closed.at", {when: timeWords(one.closed_at)}) : "") + (modeLine(one.reopen) ? "\n" + modeLine(one.reopen) : "")},
           h("span", {class: "sa-cl-top"}, h("span", {class: "sa-cl-name"}, one.task), modeTag(one.reopen)), closedTitle(one) && closedTitle(one) !== one.task ? h("span", {class: "sa-cl-title"}, closedTitle(one)) : null);
-        node.addEventListener("click", () => { closedMenuClose(false); setFilter(one.task); field.focus(); });
+        node.addEventListener("click", () => { closedMenuClose(false); openTask(one.task); });
         return node;
       });
       closedMenuNode = h("div", {class: "sa-skins sa-closedmenu", role: "menu", "aria-label": t("super.closed.menu")}, h("div", {class: "sa-skins-head"}, t("super.closed.head")), ...items);
@@ -567,64 +559,43 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       event.preventDefault();
       mateMenuOpen(mate);
     });
-    // S14 (1.9 front-end rework): the Super node of the graph shows only the super agent's own words, its answers and its lines (no task rows); again: everything. Picking a task ends it.
+    // S14 (1.9 front-end rework): the Super node of the graph shows only the super agent's own words, its answers and its lines (no task rows); again: everything.
     let superOnly = false;
     function setSuperOnly(on) {
       superOnly = Boolean(on);
-      if (superOnly && filter) { setFilter(""); return; }
       drawOnly();
       applyFilter();
     }
     function drawOnly() {
-      if (filter) return;
       filterEl.hidden = !superOnly;
       filterEl.title = superOnly ? t("super.only.tip") : "";
       filterEl.replaceChildren(...(superOnly ? [t("super.only") + " ", h("button", {type: "button", class: "sa-x", title: t("super.filter.clear"), "aria-label": t("super.filter.clear")}, "×")] : []));
       const clear = filterEl.querySelector(".sa-x");
       if (clear) clear.addEventListener("click", () => setSuperOnly(false));
     }
-    function setFilter(task) {
-      if (task) superOnly = false;
-      filter = task;
-      teamSig = "";
-      drawTeam(mates, served);
-      filterEl.hidden = !task;
-      filterEl.replaceChildren(...(task ? [t("super.filter.only") + " ", taskLink(task, undefined, undefined, mates.find((mate) => mate.task === task)), " ", h("button", {type: "button", class: "sa-x", title: t("super.filter.clear"), "aria-label": t("super.filter.clear")}, "×")] : []));
-      const clear = filterEl.querySelector(".sa-x");
-      if (clear) clear.addEventListener("click", () => setFilter(""));
-      drawOnly();
-      applyFilter();
-      drawInput();
-    }
     const MANY = 3;
     function applyFilter() {
       let chat = 0, open = 0;
       for (const node of stream.children) {
         if (node === empty || node === earlier) continue;
-        node.hidden = (Boolean(filter) && node.dataset.task !== filter) || (superOnly && !filter && Boolean(node.dataset.task));
+        node.hidden = superOnly && Boolean(node.dataset.task);
         if (!node.hidden) chat++;
       }
-      for (const node of queueList.children) {
-        node.hidden = Boolean(filter) && node.dataset.task !== filter;
-        if (!node.hidden) open++;
-      }
-      let settled = 0;
-      for (const node of doneList.children) {
-        node.hidden = Boolean(filter) && node.dataset.task !== filter;
-        if (!node.hidden) settled++;
-      }
+      for (const node of queueList.children) { node.hidden = false; open++; }
+      const settled = doneList.children.length;
+      for (const node of doneList.children) node.hidden = false;
       doneBox.hidden = !settled;
       doneHead.replaceChildren(h("span", {class: "sa-qcheck", "aria-hidden": "true"}, "\u2713"), " " + t("super.done.head", {n: settled}));
-      for (const node of backlog.children) { if (node.dataset && node.dataset.task) { node.hidden = Boolean(filter) && node.dataset.task !== filter; if (!node.hidden) open++; } }
+      for (const node of backlog.children) { if (node.dataset && node.dataset.task) { node.hidden = false; open++; } }
       queue.hidden = !open && !settled && blEmpty.hidden;
       sv.classList.toggle("sa-many", queueList.children.length >= MANY);  // 3 or more waiting: the queue may take more room (changes only when the count crosses the line)
       sv.classList.toggle("sa-nochat", !chat);  // no chat yet: the queue takes the room
       empty.hidden = chat + open > 0;
-      empty.replaceChildren(...[h("b", null, filter ? t("super.empty.filter") : mates.length ? t("super.empty.title") : t("super.empty.notasks")), filter || !mates.length ? null : h("div", null, t("super.empty.text"))].filter(Boolean));
+      empty.replaceChildren(...[h("b", null, mates.length ? t("super.empty.title") : t("super.empty.notasks")), !mates.length ? null : h("div", null, t("super.empty.text"))].filter(Boolean));
     }
 
     // ---------- the messages ----------
-    // A line of the chat. With a task it belongs to that task's thread (the filter of another task hides it, the filter of this one and All show it); `title`: the words it is about.
+    // A line of the chat. With a task it belongs to that task's thread; `title`: the words it is about.
     function addSys(text, task, bad, title) { const node = h("div", {class: "sa-sys" + (bad ? " bad" : ""), "data-task": task || null, title: title || null}, text); add(node, true); return node; }
     // A long day: the chat shows its last FOLD messages; the older ones are behind "Show earlier" (the task items are never folded).
     const FOLD = 40, chatRows = [];
@@ -636,30 +607,59 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       earlier.textContent = hide ? t("super.earlier", {n: hide}) : "";
     }
     earlier.addEventListener("click", () => { unfolded = true; foldChat(); });
-    // The person's words. With a `task` they are a message to that task (a direct one): the row belongs to its thread, and long words fold after FOLD_LINES lines behind "Show more".
-    const FOLD_LINES = 8;
+    // The person's words. `about`: they began with "@task" (a relay): the name is drawn as a chip. Each row has a small withdraw key, shown only on the newest words while they have no answer (`drawBack`).
+    let backRow = null, halting = false;
     const youWords = (text) => (/^\/redo\s+\S/.test(String(text)) ? t("super.grow.fix.said", {say: String(text).replace(/^\/redo\s+/, "")}) : text);  // a correction is shown as "Correction: <words>", never as the command
-    function addYou(text, at, task) {
-      const body = h("div", {class: "sa-ytext"}, youWords(text)), bub = h("div", {class: "sa-bub"}, body);  // 1.9.2 (N4): no time on the message: the line between messages says it
+    const timeExact = (at) => String(timeFull(at) || "").split(" \u00b7 ")[0];  // the date and the clock; no "ago", which a hover that stays would get wrong
+    function addYou(text, at, about) {
+      const shown = String(youWords(text)), named = about && shown.startsWith("@" + about) ? about : "";
+      const body = h("div", {class: "sa-ytext"}, ...(named ? [h("span", {class: "sa-at", title: named}, "@" + (shownName(rowFor(named)) || named)), shown.slice(named.length + 1)] : [shown])), bub = h("div", {class: "sa-bub"}, body);
+      const back = h("button", {type: "button", class: "sa-back", hidden: "", title: t("super.withdraw"), "aria-label": t("super.withdraw")}, "\u21a9");
+      back.addEventListener("click", () => halt(true, row));  // 1.9.2 (N4): no time on the message: the line between messages says it
       const copy = h("button", {type: "button", class: "sa-copy", title: t("super.copy"), "aria-label": t("super.copy")}, "\u29c9");  // S4: the person's own words can be selected and copied
       copy.addEventListener("click", () => {
         const done = () => { copy.textContent = "\u2713"; setTimeout(() => { copy.textContent = "\u29c9"; }, 1200); };
-        try { navigator.clipboard.writeText(body.textContent).then(done, () => undefined); } catch (error) { /* no clipboard: the text can still be selected */ }
+        try { navigator.clipboard.writeText(String(text)).then(done, () => undefined); } catch (error) { /* no clipboard: the text can still be selected */ }
       });
-      if (task && routeEstimate(text) > FOLD_LINES) {
-        const more = h("button", {type: "button", class: "sa-askmore sa-ymore"}, t("super.more"));
-        body.classList.add("sa-clip");
-        more.addEventListener("click", () => { body.classList.remove("sa-clip"); more.remove(); });
-        bub.append(more);
-      }
-      const row = h("div", {class: "sa-row me", "data-task": task || null}, copy, bub, SUPERFEED.personAvatar());
-      if (Number.isFinite(Date.parse(at || ""))) row.dataset.ms = String(Date.parse(at));
+      const row = h("div", {class: "sa-row me"}, back, copy, bub, SUPERFEED.personAvatar());
+      row.saBack = back; row.saSaid = String(text);
+      if (Number.isFinite(Date.parse(at || ""))) { row.dataset.ms = String(Date.parse(at)); bub.title = timeExact(at); }  // the hover of a message is its exact time
       chatRows.push(row);
       add(row, true);
       foldChat();
       return row;
     }
+    // The withdraw key stands beside the newest words of the person while the Super agent has not answered them; nowhere else.
+    function drawBack() {
+      const last = chatRows[chatRows.length - 1];
+      const now = last && last.saBack && last.isConnected && thinkingNow() && !talkOff() ? last : null;
+      if (backRow && backRow !== now) backRow.saBack.hidden = true;
+      if (now) now.saBack.hidden = false;
+      backRow = now;
+    }
+    // The stop key (the answer that is being written ends: it then reads "Stopped"), or the withdraw of the newest words (`row`: they come back into the input and the row goes). Only a good end is shown; a stop that came too late changes nothing.
+    async function halt(withdraw, row) {
+      if (halting) return;
+      halting = true;
+      if (row && row.saBack) row.saBack.disabled = true;
+      let result;
+      try { result = await SERVE.call("/api/super/stop", withdraw ? {withdraw: true} : {}, 30); } catch (error) { result = {ok: false}; }
+      halting = false;
+      if (row && row.saBack) row.saBack.disabled = false;
+      if (result && result.ok !== false) {
+        localThink = 0;
+        if (withdraw && row) {
+          const at = pendingYou.indexOf(row.saSaid); if (at >= 0) pendingYou.splice(at, 1);
+          dropYou(row); typingBubble(false);
+          if (!field.value.trim()) { field.value = /^\/redo\s/.test(row.saSaid) ? "" : row.saSaid; field.dispatchEvent(new Event("input")); }
+          field.focus();
+        }
+      }
+      applyMood(); drawInput();
+      poll().then(schedule, schedule);
+    }
     function dropYou(row) {
+      if (backRow === row) backRow = null;
       const at = chatRows.indexOf(row);
       if (at >= 0) chatRows.splice(at, 1);
       row.remove();
@@ -698,10 +698,11 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       AGENT.set(message.id, {text, sig: agentSig(message)});
       const row = h("div", {class: "sa-row"}, SUPERFEED.botAvatar(),
         h("div", {class: "sa-col"}, bub, SUPERFEED.markOf(message)));
-      if (Number.isFinite(Date.parse(message.at || ""))) row.dataset.ms = String(Date.parse(message.at));
+      if (Number.isFinite(Date.parse(message.at || ""))) { row.dataset.ms = String(Date.parse(message.at)); bub.title = timeExact(message.at); }
       chatRows.push(row);
       add(row);
       foldChat();
+      drawBack();
     }
     // The proposal card (1.8.3) under an agent message: one row per proposal the server checked (`proposals`, superact.py). The card presses nothing by itself.
     // Each button is the board's own (`actionButton`) or posts the one endpoint the board posts; a refused proposal shows its reason and no button.
@@ -749,6 +750,15 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       : NEW_ACT[one.action] ? actLabel(one) + " \u00b7 " + one.task
       : t("board.action." + String(one.action).replace(" ", "-")) + " · " + one.task);
     const actBad = (error) => SERVE.reasons((error && error.message) || String(error));
+    // A card whose press worked: one line, a green check and what happened ("Task created", "Paused"); its time on hover. Nothing else stays: no button, no chip.
+    const DONE_KIND = {new: "super.act.done.new", send: "super.act.done.send", reopen: "super.act.done.reopen"};
+    const DONE_ACT = {pause: "super.act.done.pause", resume: "super.act.done.resume", close: "super.act.done.close", accept: "super.act.done.accept", archive: "super.act.done.archive", stop: "super.act.done.stop", steer: "super.act.done.steer", "review set": "super.act.done.checks",
+      rename: "super.act.done.rename", compact: "super.act.done.compact", retry: "super.act.done.retry", "autorun off": "super.act.done.autorun", "task link": "super.act.done.link", "dismiss action": "super.act.done.dismiss", "save report": "super.act.done.report"};
+    const doneWords = (one) => (DONE_KIND[one.kind] ? t(DONE_KIND[one.kind], {name: one.name || "", task: one.task || ""})
+      : DONE_ACT[one.action] ? t(DONE_ACT[one.action], {task: one.task || "", n: one.n, title: one.title || ""}) : actWhat(one));
+    // `how`: what a send or reopen card's call said happened ("Sent", "Queued", "New chat"): then the line is that and the task, never a word that may not be true.
+    const doneRow = (one, when, file, how) => h("div", {class: "sa-actrow done", title: when || ""}, h("span", {class: "sa-donemark", "aria-hidden": "true"}, "\u2713"), h("span", null, how ? how + " \u00b7 " + (one.task || "") : doneWords(one)),
+      file ? h("span", {class: "sa-actfile", title: file}, file) : null);
     // A call of a card failed with words the person typed in it (the Steer line, the reply box). The card may go before the person has read the reason (the turn ended, the question went): when `node` (the box) is off
     // the page, now or within 15 s, the reason is a red line of the thread ("Not sent to X. ...") and the words are back in the input of this view (before what is typed there now). While the card stays, it shows both itself.
     function cardFailed(node, task, text, error) {
@@ -770,9 +780,15 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (one && one.auto === "do") return null;  // the board pressed it for the person: superfeed.js draws what happened; no button is left to press again  // a question "which task": superfeed.js draws its candidate buttons; the proposal card has nothing to press
       const mark = () => { state.done.set(at, stamp()); actDraw(state); emit(); };
       const said = h("div", {class: "bad sa-actbad"});
-      if (state.done.has(at)) return h("div", {class: "sa-actrow done"}, "✓ " + actWhat(one) + " · " + state.done.get(at), state.files && state.files.has(at) ? [" · ", h("span", {class: "sa-actfile", title: state.files.get(at)}, state.files.get(at))] : null);
+      if (state.done.has(at) && state.sent.has(at)) {  // a relay that went out: "Sent to <task>", then "Received by <task>" once its chat shows the words
+        const got = state.got.has(at);
+        return h("div", {class: "sa-actrow done sa-relayed" + (got ? " got" : ""), title: [state.done.get(at), state.how && state.how.get(at)].filter(Boolean).join(" \u00b7 ")}, h("span", {class: "sa-donemark", "aria-hidden": "true"}, got ? "\u2713\u2713" : "\u2713"),
+          h("span", null, t(got ? "super.relay.got" : "super.relay.sent") + " "), taskLink(one.task));
+      }
+      if (state.done.has(at)) return doneRow(one, state.done.get(at), state.files && state.files.has(at) ? state.files.get(at) : "", state.how && state.how.get(at));
+      if (one.done && typeof one.done === "object") return doneRow(one, timeWords(String(one.done.at || "")) || "");  // the server knows this card's own press worked (a new task made from its form)
       if (one.ok === false) {
-        if (state.pressed.has(at) && one.kind === "action") return h("div", {class: "sa-actrow done"}, "✓ " + actWhat(one) + " · " + state.pressed.get(at));  // pressed on the board's button; the state it needed is gone now
+        if (state.pressed.has(at) && one.kind === "action") return doneRow(one, state.pressed.get(at));  // pressed on the board's button; the state it needed is gone now
         return h("div", {class: "sa-actrow no"}, one.task ? taskLink(one.task) : null, h("span", {class: "sa-actwhy"}, t(ACT_WHY[one.why] || ACT_WHY.bad)));
       }
       const post = (button, call) => {
@@ -791,7 +807,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         const files = Array.isArray(one.files) ? one.files : [];
         const go = h("button", {type: "button", class: "act hot live"}, t("super.act.new.go"));
         const form = one.form && typeof one.form === "object" ? one.form : {};  // 1.9.18: the presets the board judged usable, as the form's preset takes them; the person presses Create in the form
-        go.addEventListener("click", () => { state.pressed.set(at, stamp()); CHAT.create({...form, ...(Object.keys(form).length ? {note: t("super.act.preset.note")} : {}), name: one.name, kind: one.task_kind, text: one.text, files: files.filter((item) => item.ok).map((item) => ({name: item.name, path: item.path}))}); });
+        go.addEventListener("click", () => { state.pressed.set(at, stamp()); CHAT.create({...form, ...(Object.keys(form).length ? {note: t("super.act.preset.note")} : {}), ...(one.card ? {card: one.card} : {}), name: one.name, kind: one.task_kind, text: one.text, files: files.filter((item) => item.ok).map((item) => ({name: item.name, path: item.path}))}); });
         return h("div", {class: "sa-actrow"}, h("div", {class: "sa-acthead"}, h("span", {class: "sa-actwhat"}, actWhat(one)), h("span", {class: "sa-actkind"}, one.task_kind || "dev"), filesClip(files), go), h("div", {class: "sa-acttext"}, one.text), presetChips(one.presets));
       }
       if (one.kind === "send" || one.kind === "reopen") {  // a reopen card is a send card for a closed task: the same editable message and menu, its checks from the proposal, and the button says Reopen; the same options menu as the input; the receipt says how it went (sent, queued, said, new chat)
@@ -799,9 +815,33 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         const box = h("textarea", {class: "sa-reply-box sa-acttextbox", rows: "3", maxlength: SUPERDIRECT.MAX, "aria-label": t("super.act.send.tip")});
         box.value = state.drafts.has(at) ? state.drafts.get(at) : (one.text || "");
         box.addEventListener("input", () => state.drafts.set(at, box.value));
-        const options = SUPERDIRECT.menu(box, sv, (task) => shut || isClosed(task));
-        options.bind(one.task);
-        options.presetChecks(state.picked.has(at) ? state.picked.get(at) : shut && Number.isInteger(one.checks) ? one.checks : "");  // the card holds its own checks: the box's are not its
+        const key = state.id + ":" + at;
+        const dropBtn = () => { const drop = h("button", {type: "button", class: "act live sa-drop"}, t("super.relay.drop")); drop.addEventListener("click", () => { state.dropped.add(at); dropKeep(key); actDraw(state); emit(); }); return drop; };
+        if (state.dropped.has(at)) return h("div", {class: "sa-actrow done sa-dropped"}, h("span", null, t("super.relay.dropped")), taskLink(one.task));
+        const checksOf = shut && Number.isInteger(one.checks) ? one.checks : null;  // a reopen card: the checks the proposal names (checks after the close); the card has no menu
+        const options = {checks: () => checksOf, values: () => (checksOf !== null ? {checks: checksOf} : {}), reading: () => false, clear: () => undefined};
+        if (!shut && !(Array.isArray(one.steps) && one.steps.length > 1) && !(state.chain && state.chain.get(at))) {
+          // The relay card: the words (the person may change them), Send and Drop. Send is held by the board for a moment (its own stamp and Undo stand where the buttons were); then "Sent", and "Received" once the task's chat shows the words.
+          const held = INTENT.decision(one.task, "direct", key);
+          const fail = state.fail.get(at);
+          if (fail) said.replaceChildren(...refusalNodes(one.task, fail.why, fail.error, () => { state.fail.delete(at); actDraw(state); }));
+          const go = h("button", {type: "button", class: "act hot live"}, t("super.act.send.go"));
+          go.addEventListener("click", () => {
+            const text = box.value.trim();
+            if (!text) return;
+            state.fail.delete(at);
+            directSend(one.task, text, {relay: true}, false, {key, say: "relay"}).then((result) => {
+              if (result.ok) { state.sent.set(at, text); (state.how = state.how || new Map()).set(at, SUPERDIRECT.howWord(result.how, result)); state.done.set(at, stamp()); relayWatch(state, at, one.task, text); }
+              else if (result.why !== "not-applied") state.fail.set(at, result);
+              actDraw(state); emit();
+            });
+            actDraw(state); emit();
+            relayLook(state, one.task, key, at);
+          });
+          if (held) { box.readOnly = true; box.classList.add("sa-ro"); }
+          return h("div", {class: "sa-actrow sa-relay" + (held ? " is-held" : "")}, h("div", {class: "sa-acthead"}, h("span", {class: "sa-actwhat"}, t("super.relay.head")), taskLink(one.task)), box,
+            h("div", {class: "sa-relaygo dz-slot"}, ...(held ? [INTENT.stamp(held, {rank: 1})] : [go, dropBtn()])), said);
+        }
         state.chain = state.chain || new Map();  // chain of a send card: {steps, mark: {step: run|done|fail}, fail, text}; it lives in the state so a redraw in the middle (the check gives other steps once it resumed) keeps it
         const chain = shut ? null : state.chain.get(at);
         const plan = chain ? chain.steps : !shut && Array.isArray(one.steps) && one.steps.length > 1 ? one.steps : null;
@@ -830,7 +870,6 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
           const link = modeBox.querySelector(".sa-to-link");
           if (link) link.title = t("super.reopen.recover.tip");
         };
-        options.onchange = drawMode;
         drawMode();
         // Press: the steps in order. Resume (then wait until the task is not paused), then the send, which makes the chat too when New chat is a step (`/api/super/send` with `new_chat`). The first failure stops the chain; Try again goes on from there.
         const runChain = async (steps, again) => {
@@ -850,11 +889,11 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
               if (!result.ok) return failed(step, result.text);
               now.mark[step] = "done";
             } else {
-              const result = await directSend(one.task, text, {...values, ...(fresh ? {new_chat: true} : {})}, true, false);
+              const result = await directSend(one.task, text, {...values, ...(fresh ? {new_chat: true} : {})}, false);
               if (!result.ok && result.why === "paused" && now.steps.includes("resume")) delete now.mark.resume;  // paused again since the resume: Try again resumes again
               if (!result.ok) { const bad = SUPERDIRECT.whyText(result.why, result.error); return fresh && !String(result.why).startsWith("text") ? (delete now.mark.send, failed("new-chat", bad)) : failed(step, bad); }
               state.chain.delete(at);
-              state.done.set(at, SUPERDIRECT.howWord(result.how, result) + " \u00b7 " + stamp()); actDraw(state); emit(); return;
+              (state.how = state.how || new Map()).set(at, SUPERDIRECT.howWord(result.how, result)); state.done.set(at, stamp()); actDraw(state); emit(); return;
             }
           }
         };
@@ -867,20 +906,20 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
           if ((!text && !shut) || options.reading()) return;
           go.disabled = true; said.replaceChildren();
           if (only) only.disabled = true;
-          const result = await directSend(one.task, text, options.values(), true, shut);
-          if (result.ok) { options.clear(); state.done.set(at, SUPERDIRECT.howWord(result.how, result) + " \u00b7 " + stamp()); actDraw(state); emit(); return; }
+          const result = await directSend(one.task, text, options.values(), shut);
+          if (result.ok) { (state.how = state.how || new Map()).set(at, SUPERDIRECT.howWord(result.how, result)); state.done.set(at, stamp()); actDraw(state); emit(); return; }
           drawMode();
           said.replaceChildren(...refusalNodes(one.task, result.why, result.error, (words) => said.replaceChildren(words)));
         });
         if (only) only.addEventListener("click", async () => {
           go.disabled = true; only.disabled = true; said.replaceChildren();
           const result = await reopenCall(one.task);
-          if (result.ok) { state.done.set(at, t("super.reopen.how") + " \u00b7 " + stamp()); actDraw(state); emit(); return; }
+          if (result.ok) { (state.how = state.how || new Map()).set(at, t("super.reopen.how")); state.done.set(at, stamp()); actDraw(state); emit(); return; }
           drawMode();
           said.replaceChildren(...actBad(result.error));
         });
         if (chain && chain.fail) said.replaceChildren(...(chain.fail === "resume" ? SERVE.reasons(chain.text) : [chain.text]));
-        return h("div", {class: "sa-actrow"}, h("div", {class: "sa-acthead"}, h("span", {class: "sa-actwhat", title: actWhat(one)}, actWhat(one)), taskLink(one.task)), stepsLine, modeBox, h("div", {class: "sa-reply"}, box, options.button, go, alt, only), options.tray, said);
+        return h("div", {class: "sa-actrow"}, h("div", {class: "sa-acthead"}, h("span", {class: "sa-actwhat", title: actWhat(one)}, actWhat(one)), taskLink(one.task)), stepsLine, modeBox, h("div", {class: "sa-reply"}, box, go, alt, only, dropBtn()), said);
       }
       let button;
       if (one.action === "review set") {
@@ -899,6 +938,10 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
           if (file) { state.files = state.files || new Map(); state.files.set(at, file); }
           return got;
         })));
+      } else if (one.action === "approve-action") {  // a held call is approved on the task page's own card (callview.js), drawn here for each call that waits; with none listed, the way is the task page
+        const held = [...known.values()].map((entry) => entry.item).find((item) => item && item.task === one.task && callsOf(item).length);
+        if (held) return h("div", {class: "sa-actrow"}, h("div", {class: "sa-acthead"}, taskLink(one.task)), ...callsOf(held).map((call) => callRow(held, call)));
+        button = taskLink(one.task, t("super.open"), "act hot");
       } else if (NEW_ACT[one.action]) {
         button = h("button", {type: "button", class: "act hot live", title: actLabel(one)}, actLabel(one));
         button.addEventListener("click", () => post(button, () => actCall(one).then((result) => { SERVE.done(); poll(); return result; })));
@@ -937,17 +980,52 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       return h("div", {class: "sa-actrow sa-actall"}, go, said);
     }
     const modeSigOf = (list) => JSON.stringify((list || []).filter((one) => one && one.kind === "reopen").map((one) => reopenOf(one.task)));
+    // The cards the person dropped, kept in this browser so a reload does not offer them again (the newest 200).
+    const DROP_KEY = "harness.super-dropped";
+    const dropList = () => { try { const found = JSON.parse(localStorage.getItem(DROP_KEY) || "[]"); return Array.isArray(found) ? found.filter((one) => typeof one === "string") : []; } catch (error) { return []; } };
+    const dropKept = (key) => dropList().includes(key);
+    const dropKeep = (key) => { try { localStorage.setItem(DROP_KEY, JSON.stringify([...dropList().filter((one) => one !== key), key].slice(-200))); } catch (error) { /* no storage: dropped until the page is loaded again */ } };
+    // A relay that is held: the card is drawn again when its stamp goes (Undo gives the buttons back; the end is drawn by the send's own answer).
+    function relayLook(state, task, key, at) {
+      const began = Date.now();
+      const look = () => {
+        if (!state.box.isConnected || state.done.has(at) || Date.now() - began > 180000) return;
+        if (Date.now() - began > 400 && !INTENT.decision(task, "direct", key)) { actDraw(state); emit(); return; }
+        setTimeout(look, 250);
+      };
+      setTimeout(look, 250);
+    }
+    // "Received": the task's chat shows the words as a message of its own (the Live items the task page draws). Asked a few times after the send; a chat that never shows them leaves the card at "Sent".
+    function relayWatch(state, at, task, text) {
+      const head = String(text).trim().slice(0, 60);
+      let tries = 0;
+      const look = () => {
+        if (!state.box.isConnected || ++tries > 30) return;
+        SERVE.post("/api/live", {task: rowFor(task).task || task}).then((answer) => {
+          const items = (answer && answer.live && answer.live.items) || [];
+          if (items.some((one) => one && one.k === "me" && String(one.shown || one.text || "").includes(head))) { state.got.add(at); actDraw(state); emit(); return; }
+          setTimeout(look, 3000);
+        }, () => setTimeout(look, 3000));
+      };
+      setTimeout(look, 1500);
+    }
     function actDraw(state) {
       state.modes = modeSigOf(state.list);
-      const rows = (state.list || []).map((one, at) => actRow(state, one, at)).filter(Boolean);
+      const rows = (state.list || []).map((one, at) => {
+        const row = actRow(state, one, at), tip = row ? SUPERFEED.cardTip(one) : "";  // why the board did not press it itself is the hover of the row's button, never a line under the card
+        const button = tip ? row.querySelector("button.act.hot, a.act.hot, button.act") : null;
+        if (button) button.title = [button.title, tip].filter(Boolean).join("\n");
+        return row;
+      }).filter(Boolean);
       const all = actAll(state);
-      state.box.replaceChildren(h("div", {class: "sa-acthd"}, t("super.act.head")), ...rows, ...(all ? [all] : []));
+      state.box.replaceChildren(...rows, ...(all ? [all] : []));  // no hint line: the buttons say what they do
       state.box.hidden = !rows.length;  // all of it was pressed by the board: the card has nothing left ("Nothing happens until you press" would be untrue)
       state.sig = actSig(state.list);
     }
     function actCard(message) {
       if (!message || !Array.isArray(message.proposals) || !message.proposals.some((one) => one && one.kind !== "pick")) return null;  // only candidate buttons (superfeed.js): no proposal card
-      const state = {box: h("div", {class: "sa-act"}), sig: "", modes: "", list: message.proposals, drafts: new Map(), pressed: new Map(), done: new Map(), picked: new Map()};
+      const state = {id: String(message.id), box: h("div", {class: "sa-act"}), sig: "", modes: "", list: message.proposals, drafts: new Map(), pressed: new Map(), done: new Map(), picked: new Map(), sent: new Map(), got: new Set(), fail: new Map(), dropped: new Set()};
+      message.proposals.forEach((one, at) => { if (dropKept(state.id + ":" + at)) state.dropped.add(at); });
       ACT.set(message.id, state);
       actDraw(state);
       return state.box;
@@ -978,7 +1056,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
           if (SUPERFEED.you(message)) continue;  // words typed while it answered: superfeed.js draws them, with an undo
           const at = pendingYou.indexOf(asked(message.kind) || message.text);  // a summary request is shown with the button's own label
           if (at >= 0) { pendingYou.splice(at, 1); continue; }
-          typingBubble(false); addYou(message.kind === "summary" ? t("super.quick.summary") : message.kind === "report" ? t("super.head.report") : message.text, message.at);
+          typingBubble(false); addYou(message.kind === "summary" ? t("super.quick.summary") : message.kind === "report" ? t("super.head.report") : message.text, message.at, message.about);
         } else {
           typingBubble(false);
           if (localThink && Date.parse(message.at || "") >= localThink - 5000) localThink = 0;
@@ -1012,115 +1090,34 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     // ---------- the held call (1.8.4): its command and code on the card, View, the typed code, Approve ----------
     // The same three guards as the task page: Approve works only after View (the call is drawn from the server's copy and its `seen` is what Approve sends), the person types the code, and a command that
     // changed since View is refused by the server (`changed`): "viewed" is taken back and View is asked for again. What was viewed and typed is kept by the call's code, so a card drawn again (here or in the pop-out) keeps it.
-    const NOWAY = new Map();  // call code -> {kind, line}: the "Do not approve" row is open (and what it holds), so a card drawn again keeps it
-    const NO_REASONS = [["later", "super.call.no.later"], ["command", "super.call.no.command"], ["other_way", "super.call.no.other"]];  // the three chips: the task page's own reasons (`outbox.REASONS`); only the last two may carry a line
-    const NO_LINE = ["command", "other_way"];
-    const VIEWED = new Map(), TYPED = new Map(), CHANGED = new Map();  // call code -> the files pinned at View / the code typed / why the last Approve was refused
-    const CTL = new Set();  // the controls of the cards on show: {code, node, arm}
-    function armAll(code) {
-      for (const ctl of [...CTL]) {
-        if (!ctl.node.isConnected && Date.now() - ctl.born > 3000) { CTL.delete(ctl); continue; }
-        if (ctl.code === code) ctl.arm();
-      }
-    }
-    // The window View opens is the task page's, whole (callview.js): the call as the server shows it (`/api/super/preview`, taskdesk.outbox_view). View marks it as seen; the code chip fills the card's box.
+    const CALLKEEP = {viewed: new Map(), typed: new Map(), changed: new Map(), reasons: new Map(), lines: new Map()};  // by the call's code: the files pinned at View, the code typed, why the last Approve was refused, the open "Why not?" row and its line
+    // The card of a held call is the task page's (callview.js): what it does and where (`callFacts`), the command's first words, and the row View, code, Approve, Do not approve (`goRow`).
+    // The window View opens is the task page's too, whole: the call as the server shows it (`/api/super/preview`, taskdesk.outbox_view). View marks it as seen; the code chip fills the card's box.
     function callRow(item, one) {
-      const can = SERVE.runs("approve-action");
       const code = one.code;
-      const input = h("input", {class: "code sa-code", autocomplete: "off", spellcheck: "false", placeholder: t("desk.outbox.code"), "aria-label": t("board.serve.code")});
-      input.value = TYPED.get(code) || "";
-      const view = h("button", {type: "button", class: "act sa-view"}, t("desk.outbox.view"));
-      const seen = h("span", {class: "sa-seen", title: t("super.call.viewed"), hidden: ""}, "✓");
-      const yes = h("button", {type: "button", class: "act hot sa-approve", disabled: "disabled", "data-act": "approve-action", "data-label": t("desk.outbox.approve")}, t("desk.outbox.approve"));
-      const no = h("button", {type: "button", class: "act sa-no", "aria-expanded": NOWAY.has(code) ? "true" : "false", disabled: can && !ACTIONS.marked(item.task, "dismiss", code) ? null : "disabled"}, t("desk.outbox.dismiss"));
-      const said = h("div", {class: "bad sa-actbad"});
-      const ready = () => can && VIEWED.has(code) && input.value.trim().length > 0;
-      const arm = () => {
-        const viewed = VIEWED.has(code);
-        yes.disabled = !ready();
-        yes.title = ready() || !can ? "" : viewed ? t("desk.outbox.type_code") : t("desk.outbox.view_first");
-        seen.hidden = !viewed;
-        view.classList.toggle("pulse", can && !viewed);  // the order is View, then the code: View pulses until it was opened, then the box until a code is typed
-        input.classList.toggle("pulse", can && viewed && !input.value.trim());
-        if (!viewed && CHANGED.has(code) && !said.textContent) said.textContent = CHANGED.get(code);
+      let node = null;
+      const settled = (word) => {
+        const entry = known.get(item.id);
+        if (entry) entry.clicked = word;
+        CALLKEEP.typed.delete(code); CALLKEEP.viewed.delete(code);
+        SERVE.done(); poll(); emit();
       };
-      // "Do not approve" opens one line: three reasons (none chosen is fine), a free line, then Confirm. It posts the call the task page's Dismiss posts, with the call's code, the reason and the line.
-      const noRow = h("div", {class: "sa-norow", hidden: NOWAY.has(code) ? null : ""});
-      const paintNo = () => {
-        const open = NOWAY.get(code);
-        noRow.hidden = !open;
-        no.setAttribute("aria-expanded", open ? "true" : "false");
-        if (!open) { noRow.replaceChildren(); return; }
-        const line = h("input", {class: "sa-noline", type: "text", maxlength: 500, autocomplete: "off", placeholder: t("super.call.no.ph"), "aria-label": t("super.call.no.ph")});
-        line.value = open.line || "";
-        line.disabled = open.kind === "later";  // that reason takes no line: the server would drop it
-        line.addEventListener("input", () => { open.line = line.value; });
-        const chips = NO_REASONS.map(([kind, key]) => {
-          const chip = h("button", {type: "button", class: "act sa-nochip" + (open.kind === kind ? " on" : ""), "data-reason": kind, "aria-pressed": open.kind === kind ? "true" : "false"}, t(key));
-          chip.addEventListener("click", () => { open.kind = open.kind === kind ? "" : kind; paintNo(); });
-          return chip;
-        });
-        const go = h("button", {type: "button", class: "act hot sa-nogo"}, t("super.call.no.go"));
-        const confirm = () => {
-          const words = open.line ? open.line.trim() : "";
-          const kind = open.kind === "later" ? "later" : words && !NO_LINE.includes(open.kind) ? "other_way" : open.kind || "";  // a line with no reason is "do it another way"
-          const note = NO_LINE.includes(kind) ? words : "";
-          go.disabled = true; no.disabled = true; said.replaceChildren();
-          ACTIONS.call("/api/act", {action: "dismiss action", task: item.task, step: "act", code, reason: kind, note}, {act: "dismiss", key: code}).then(() => {
-            NOWAY.delete(code); TYPED.delete(code); VIEWED.delete(code);
-            const entry = known.get(item.id);
-            if (entry) entry.clicked = t("super.done.dismissed");
-            SERVE.done(); poll(); emit();
-          }, (error) => { INTENT.collapse(node, item.task, "dismiss", code); go.disabled = false; no.disabled = false; said.replaceChildren(...actBad(error)); });
-          INTENT.collapse(node, item.task, "dismiss", code);
-        };
-        go.addEventListener("click", confirm);
-        line.addEventListener("keydown", (event) => { if (isEnter(event)) confirm(); });
-        noRow.replaceChildren(h("span", {class: "sub sa-nowhy", title: t("desk.outbox.reason.tip")}, t("super.call.no.title")), ...chips, line, go);
-      };
-      no.addEventListener("click", () => { if (NOWAY.has(code)) NOWAY.delete(code); else NOWAY.set(code, {kind: "", line: ""}); paintNo(); if (NOWAY.has(code)) { const line = noRow.querySelector(".sa-noline"); if (line) line.focus(); } });
-      // 1.9.4 (D6): before View the row says only what the call does and where (the title, the system and place); the code and the command are in View, as on the task page's card.
-      const lead = !one.title || String(one.command || "").startsWith(plain(one.title));  // a title that is only the start of the command says nothing more: the row then names only the system
-      const node = h("div", {class: "sa-call", "data-code": code},
-        h("div", {class: "sa-callh"}, lead ? null : h("span", {class: "sa-ctitle", title: one.title || ""}, one.title || ""), (one.system && one.system !== "git" && one.system !== "terminal") || (one.verb && lead) ? h("span", {class: "sa-sys", title: one.verb || ""}, [one.verb && lead ? one.verb : "", one.system && one.system !== "git" ? one.system + (one.env && one.env !== "none" ? " · " + one.env : "") : ""].filter(Boolean).join(" · ")) : null),
-        h("div", {class: "sa-callgo dz-slot"}, view, seen, input, yes, no), said, noRow);
-      CTL.add({code, node, arm, born: Date.now()});
-      input.addEventListener("input", () => { TYPED.set(code, input.value); input.classList.remove("wrong"); input.removeAttribute("aria-invalid"); arm(); });
-      view.addEventListener("click", () => {
-        view.disabled = true;
-        said.replaceChildren();
-        SERVE.post("/api/super/preview", {task: item.task, kind: "call", code}).then((result) => {
-          view.disabled = false;
-          if (!result || result.ok !== true || !result.call) { said.textContent = t("super.call.gone"); return; }
-          CALLVIEW.open(result.call, {
-            onOpen: (call) => { VIEWED.set(code, call.seen || {}); CHANGED.delete(code); armAll(code); },  // seen: Approve is held to the files as they are now
-            onCode: (typed) => { TYPED.set(code, typed); input.value = typed; armAll(code); yes.focus(); }});
-        }, (error) => { view.disabled = false; said.replaceChildren(...actBad(error)); });
-      });
-      const send = () => {
-        if (!ready()) return;
-        yes.disabled = true; yes.textContent = t("board.serve.working"); said.replaceChildren();
-        ACTIONS.call("/api/act", {action: "approve-action", task: item.task, step: "act", code: input.value.trim(), seen: {code, files: VIEWED.get(code) || {}}}, {act: "approve", key: code}).then(() => {  // 1.9.x: the same mark as the task page's Approve (its card shows "working" too)
-          const entry = known.get(item.id);
-          if (entry) { entry.clicked = receiptFor("approve-action"); }
-          TYPED.delete(code); VIEWED.delete(code);
-          SERVE.done(); poll(); emit();
-        }, (error) => {
-          INTENT.collapse(node, item.task, "approve", code);  // refused: the card is open again, with the reason
-          if (error && error.data && error.data.changed) { VIEWED.delete(code); CHANGED.set(code, error.message); }  // a file changed since View: View is asked for again
-          said.replaceChildren(...actBad(error));
-          input.classList.toggle("wrong", Boolean(error && error.data && error.data.wrong));  // 1.9.4 (D7): a wrong code marks the box
-          input.setAttribute("aria-invalid", error && error.data && error.data.wrong ? "true" : "false");
-          yes.textContent = t("desk.outbox.approve");
-          armAll(code);
-        });
-        INTENT.collapse(node, item.task, "approve", code);  // the decision is on its way: the card is one line, "Sent: Approve", until the board confirms (intent.js)
-      };
-      yes.addEventListener("click", send);
-      input.addEventListener("keydown", (event) => { if (isEnter(event) && !yes.disabled) send(); });
-      arm();
-      paintNo();
-      INTENT.collapse(node, item.task, "approve", code);  // a card drawn while its decision is on its way is the one line too
+      const go = CALLVIEW.goRow({task: item.task, item: one, can: SERVE.runs("approve-action"), card: () => node, bad: actBad, keep: CALLKEEP,
+        view: (row) => {
+          row.view.disabled = true;
+          row.said.replaceChildren();
+          SERVE.post("/api/super/preview", {task: item.task, kind: "call", code}).then((result) => {
+            row.view.disabled = false;
+            if (!result || result.ok !== true || !result.call) { row.said.textContent = t("super.call.gone"); return; }
+            CALLVIEW.open(result.call, {onOpen: (call) => row.seen(call.seen), onCode: row.fill});  // seen: Approve is held to the files as they are now
+          }, (error) => { row.view.disabled = false; row.said.replaceChildren(...actBad(error)); });
+        },
+        approved: () => settled(receiptFor("approve-action")),  // the same mark as the task page's Approve (its card shows "working" too)
+        dismissed: () => settled(t("super.done.dismissed"))});
+      const lead = !one.title || String(one.command || "").startsWith(plain(one.title));  // a title that is only the start of the command says nothing more
+      node = h("div", {class: "sa-call tk-call", "data-code": code}, lead ? null : h("div", {class: "tk-call-say"}, one.title), CALLVIEW.callFacts(one), CALLVIEW.peek(one), go);
+      INTENT.collapse(node, item.task, "approve", code);  // a card drawn while its decision is on its way is the one line
+      INTENT.collapse(node, item.task, "dismiss", code);
       return node;
     }
 
@@ -1244,7 +1241,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (item.why === "asking") nodes.push(...askStop(item));  // the board cannot answer this question (its words say so): the way out here is Stop, then one sentence to the task
       for (const one of item.actions) {
         if (one.action === "answer") continue;  // 1.8.4: the reply box of a stopped item is on the card; a link to the task page beside "Open task" said the same
-        if (one.action === "approve-action" && calls.length) { nodes.push(...calls.map((call) => callRow(item, call))); continue; }
+        if (one.action === "approve-action") { nodes.push(...(calls.length ? calls.map((call) => callRow(item, call)) : [taskLink(item.task, t("super.open"), "act hot")])); continue; }  // never the board's generic form here: the calls are not listed, so the task page's card is the way
         if (one.action === "accept") { nodes.push(acceptNode(item)); continue; }
         if (one.action === "autorun on") { nodes.push(autorunStart(row, one)); continue; }
         const button = actionButton(row, one);
@@ -1255,17 +1252,42 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       }
       return nodes;
     }
+    // Expand (a wait card): the agent's last turn, whole, in the card. It is the task page's own Live drawing in a frame (`/task/<name>?embed=1&part=round`, theme.js and desk.css `embed-round`): the steps folded,
+    // every text of the turn, the round's numbers. Nothing of it is drawn by this file. The corner sizes it; what is open and how tall is kept by the task while the page lives, so a card drawn again keeps it.
+    const EXPANDED = new Map();  // task -> the height the person gave it (0: the default)
+    function paintExpand(entry) {
+      const task = entry.item.task, open = EXPANDED.has(task);
+      if (entry.expand) { entry.expand.textContent = t(open ? "super.expand.close" : "super.expand"); entry.expand.setAttribute("aria-expanded", open ? "true" : "false"); }
+      if (!open) { if (entry.round) entry.round.remove(); entry.round = null; return; }
+      if (entry.round && entry.round.isConnected) return;
+      if (!entry.acts.parentNode) return;
+      const box = h("div", {class: "sa-round"}, h("iframe", {class: "sa-roundframe", src: taskUrl(task) + "?embed=1&part=round", "aria-label": t("super.expand.label", {task})}));
+      // As tall as the turn, up to 60 % of the window, until the person sizes it (the frame is this server's own page, so its height can be read); the turn may still grow, so it is read for a while.
+      let fitted = 0, tries = 0;
+      const fit = () => {
+        if (!box.isConnected || EXPANDED.get(task)) return;
+        let tall = 0;
+        try { const doc = box.firstChild.contentDocument; const feed = doc && doc.querySelector(".lv-feed"), main = doc && doc.querySelector("main"); tall = feed && feed.children.length && main ? Math.ceil(main.getBoundingClientRect().height) : 0; } catch (error) { tall = 0; }
+        if (tall > 0) { fitted = Math.max(110, Math.min(Math.round(innerHeight * 0.6), tall + 14)); box.style.height = fitted + "px"; }
+        if ((tries += 1) < 12) setTimeout(fit, 700);
+      };
+      if (EXPANDED.get(task)) box.style.height = EXPANDED.get(task) + "px";
+      else box.firstChild.addEventListener("load", fit);
+      if (typeof ResizeObserver === "function") new ResizeObserver(() => { if (box.isConnected && box.offsetHeight > 0 && EXPANDED.has(task) && fitted && Math.abs(box.offsetHeight - fitted) > 3) EXPANDED.set(task, box.offsetHeight); }).observe(box);
+      entry.round = box;
+      entry.acts.parentNode.insertBefore(box, entry.acts);
+    }
     function drawActs(entry) {
       const buttons = buttonsFor(entry.item);
       const open = taskLink(entry.item.task, t("super.open") + " ↗", "act sa-open");
-      const goes = buttons.filter((node) => node.classList && node.classList.contains("sa-call")).map((node) => node.querySelector(".sa-callgo")).filter(Boolean);
+      const goes = buttons.filter((node) => node.classList && node.classList.contains("sa-call")).map((node) => node.querySelector(".tk-call-go")).filter(Boolean);
       entry.acts.classList.toggle("sa-calls", goes.length > 0);
       void open;  // 1.9: Open task is the icon in the card's head
-      const toChat = hasSay(entry.item) && !REPLIES(entry.item) ? h("button", {type: "button", class: "act" + (entry.item.why === "stopped" ? " hot" : ""), title: t("super.say.tip")}, t(entry.item.why === "stopped" ? "super.say.reply" : "super.say.show")) : null;
-      if (toChat) toChat.addEventListener("click", () => showSay(entry.item));
-      const reply = SAYS(entry.item) || REPLIES(entry.item) ? h("button", {type: "button", class: "act primary hot sa-replybtn", title: t("super.one.reply.tip")}, t("super.one.reply")) : null;
-      if (reply) reply.addEventListener("click", () => openOne(entry));
-      entry.acts.replaceChildren(...(reply ? [reply] : []), ...(toChat && !reply ? [toChat] : []), ...buttons);
+      // Expand, first in the row (it was Reply and "Show in chat"): the agent's last turn opens in the card. Words for the task go through the super agent (`@task`) or on the task page.
+      entry.expand = entry.item.task ? h("button", {type: "button", class: "act sa-expand"}) : null;
+      if (entry.expand) entry.expand.addEventListener("click", () => { const task = entry.item.task; if (EXPANDED.has(task)) EXPANDED.delete(task); else EXPANDED.set(task, 0); paintExpand(entry); });
+      entry.acts.replaceChildren(...(entry.expand ? [entry.expand] : []), ...buttons);
+      paintExpand(entry);
       entry.acts.hidden = !entry.acts.children.length;
       entry.sig = sigOf(entry);
     }
@@ -1483,68 +1505,6 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (["question", "asking"].includes(entry.item.why) && found.kind === "answer") return found.text ? t("super.done.answered", {text: found.text}) : t("super.done.answered.none");
       return "";
     }
-    let oneTask = "", oneScroll = 0, oneToken = 0;
-    // 1.9.8 (the person): a file of the task named in the agent's words is a link: it opens the task in the board's task window, on the Files tab at that file. A place counts as the task's when it is
-    // written with the task folder in front, or starts with a folder of the task (DEV/, REQ/, …), or is one of the task's own documents; anything else (the repository, docs) stays words.
-    const TASK_DIRS = /^(DEV|REQ|REF|RUNS|INBOX|TEST)\//;
-    const TASK_DOCS = ["TASK.md", "REQ.md", "PLAN.md", "TODO.md", "LOG.md", "DESIGN.md", "RCA.md", "REVIEW.md"];
-    function placeFor(task, folder) {
-      const root = String(folder || "").replace(/\\/g, "/").replace(/\/+$/, "");
-      return (text, label) => {
-        const found = /^(.*?)(?::\d+(?:-\d+)?)?$/.exec(String(text || "").trim().replace(/^<(.*)>$/, "$1"));
-        let path = (found ? found[1] : "").replace(/^file:\/\//, "").replace(/\\/g, "/");
-        const at = root ? path.indexOf(root + "/") : -1;
-        const inside = at >= 0;
-        if (inside) path = path.slice(at + root.length + 1);
-        path = path.replace(/^\.\//, "");
-        if (!path || path.startsWith("/") || path.split("/").includes("..")) return null;
-        if (!inside && !TASK_DIRS.test(path) && !TASK_DOCS.includes(path)) return null;
-        if (typeof TASKWIN === "undefined" || !TASKWIN.open) return null;
-        const a = h("a", {href: "/task/" + encodeURIComponent(task) + "#files/" + path, class: "sa-place", title: t("desk.path.open", {path})}, label);
-        a.addEventListener("click", (event) => { event.preventDefault(); TASKWIN.open(task, "files/" + path); });
-        return a;
-      };
-    }
-    const agentWords = (one, place) => (Array.isArray(one.blocks) && one.blocks.length ? h("div", {class: "sa-md"}, MDLITE.blocks(one.blocks, place)) : h("div", {class: "sa-text"}, rich(String(one.text))));  // done: as Live draws it (headings, lists, code, tables), whole
-    function openOne(entry) {
-      const item = entry.item, task = item.task, row = rowFor(task), mine = ++oneToken;
-      oneScroll = stream.scrollTop;
-      oneTask = task;
-      oneBack.textContent = "\u2190";
-      oneBack.title = t("super.one.back");
-      oneBack.setAttribute("aria-label", oneBack.title);
-      oneName.textContent = shownName(row) || task;
-      oneName.title = t("super.one.name.tip", {task});
-      const qText = h("div", {class: "sa-text"}, rich(String(fullOf(item) || mainOf(item) || "")));
-      const question = h("div", {class: "sa-oneq"}, h("div", {class: "sa-oneqh"}, ...whyNodes(item), item.waited_s ? h("span", {class: "sa-when", title: t("super.waited", {time: clock(item.waited_s)})}, shortWait(item.waited_s)) : null), qText);
-      oneBody.replaceChildren(h("div", {class: "sa-onewait"}, spinner()), question);
-      onePane.hidden = false;
-      sv.classList.add("sa-one-on");
-      setFilter(task);  // the input sends to this task, as @task does
-      field.focus();
-      SERVE.post("/api/live", {task: row.task || task}).then((answer) => {
-        if (mine !== oneToken) return;
-        const items = ((answer && answer.live && answer.live.items) || []).filter((one) => one && (one.k || one.kind) === "text" && String(one.text || "").trim()).slice(-ONE_TEXTS);  // 1.9.8: the items say `k` (chatlive.py); `kind` found none, so only the card's clipped line showed
-        const words = items.length ? items.map((one) => h("div", {class: "sa-row"}, h("span", {class: "sa-mini"}, PET.face("calm", "", 0)), h("div", {class: "sa-bub agent"}, h("div", {class: "sa-fw"}, h("b", null, shownName(row) || task)), agentWords(one, placeFor(task, row && row.task)))))
-          : [h("div", {class: "sa-onenone"}, t("super.one.none"))];
-        if (items.length && !fullOf(item)) qText.hidden = true;  // 1.9.8: the card's line is the agent's last words cut short (the row's `recent`): they stand whole in the bubble above
-        oneBody.replaceChildren(...words, question);
-        oneBody.scrollTop = oneBody.scrollHeight;
-      }, () => { if (mine === oneToken) oneBody.replaceChildren(h("div", {class: "sa-onenone"}, t("super.one.none")), question); });
-    }
-    function closeOne() {
-      if (!oneTask) return;
-      oneTask = "";
-      oneToken++;
-      onePane.hidden = true;
-      sv.classList.remove("sa-one-on");
-      setFilter("");
-      stream.scrollTop = oneScroll;
-    }
-    const ONE_TEXTS = 4;  // the agent's latest words and a few before them
-    oneBack.addEventListener("click", closeOne);
-    oneName.addEventListener("click", () => { if (typeof TASKWIN !== "undefined" && TASKWIN.open) TASKWIN.open(oneTask); else if (options.front) options.front(oneTask); });
-    document.addEventListener("keydown", (event) => { if (oneTask && event.key === "Escape" && !event.defaultPrevented && sv.isConnected && !sv.hidden && !document.querySelector(".shade")) { event.preventDefault(); closeOne(); } });
     // 1.9.2 (N5): the F27 fold of a handled wait (a green word that counted down 5 s, 10 s after a code, with an Undo looked up in Today's record) is gone: it looked like an Undo window and was none (the Undo was never offered:
     // the record carried it only for the super agent's own presses). The person's press is held by the board now, the Undo is the held call's own (intent.js), and a wait that is handled goes straight to its dim line.
     function fold(entry, next) {
@@ -1770,7 +1730,6 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     function jumpTo(task) {
       const row = [...noteRows.values()].find((one) => one.live && one.entry && one.entry.item.task === task);
       if (!row || !row.node.isConnected) return;
-      if (filter && filter !== task) setFilter("");
       if (chatFolded) setFold(false, false);
       row.node.scrollIntoView({block: "center", behavior: still() ? "auto" : "smooth"});
       row.node.classList.remove("sa-nflash"); void row.node.offsetWidth; row.node.classList.add("sa-nflash");
@@ -1879,7 +1838,6 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         else { pet.hop(); pet.wave(1100); pet.say(t("super.pet.clear"), 2200); }
         return;
       }
-      if (entry.node.hidden) setFilter("");
       queueList.scrollTop = Math.min(queueList.scrollTop, entry.node.offsetTop);  // the queue's own scroll shows it (scrollIntoView below does the rest)
       pointing = {id: entry.item.id, until: Date.now() + 8000};
       holdUntil = pointing.until;
@@ -1906,7 +1864,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       pet.say(t("super.pet.summing"), 1500);
       ask({kind: "summary"}, t("super.quick.summary"));
     }
-    // Let go over an avatar: only that task's messages ("All" shows all again). Then it flies back to its corner.
+    // Let go over an avatar: "@task " stands in the input (the words that follow are for the Super agent to pass on). Then it flies back to its corner.
     function petDrop(x, y) {
       pet.node.style.pointerEvents = "none";
       const under = document.elementFromPoint(x, y);
@@ -1914,9 +1872,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const mate = under && under.closest ? under.closest(".sa-mate") : null;
       if (mate && team.contains(mate)) {
         const task = mate.dataset.task || "";
-        setFilter(task);
+        if (task && !field.disabled) { field.value = "@" + task + " " + field.value.replace(/^@[^\s]*\s*/, ""); field.dispatchEvent(new Event("input")); field.focus(); }
         pet.hop();
-        pet.say(task ? t("super.pet.only", {task}) : t("super.pet.all"), 1800);
       }
       holdUntil = Date.now() + 2500;
       const back = home();
@@ -2057,73 +2014,42 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       return {left: left / talk.limit, full: moodNow() === "tired", tip: t("super.cost.tip", numbers), label: t("super.cost.label", numbers)};
     }
     const talkOff = () => (!talk ? (heard ? "none" : "") : moodNow() === "sleep" ? "asleep" : moodNow() === "tired" ? "limit" : "");
-    // The placeholder of the box; a closed task with checks above 0 gets the words of a note for the checks (1.8.21).
-    function drawHolder(off, routing) {
-      if (off === undefined) { routing = Boolean(filter); off = routing ? "" : talkOff(); }
-      const after = routing && isClosed(filter) && direct.checks() > 0;
-      field.placeholder = fixing && !off ? t("super.grow.fix.hint") : off ? t(OFF[off]) : routing ? t(isClosed(filter) ? (after ? "super.direct.after.ph" : "super.direct.reopen.ph") : "super.direct.ph", {task: filter}) : t("super.input.ph");
+    // The placeholder of the box.
+    function drawHolder(off) {
+      if (off === undefined) off = talkOff();
+      field.placeholder = fixing && !off ? t("super.grow.fix.hint") : off ? t(OFF[off]) : t("super.input.ph");
       help.title = field.placeholder; help.setAttribute("aria-label", field.placeholder);  // 1.9.2 (U4): not on the box
     }
-    let routeBusy = false;  // a direct message is on its way: its words stay in the box (disabled) with Send saying "Working…" until the outcome
-    let sendOff = false, sendCant = false, toSig = "", reopening = "";  // sendCant: the target is a closed task that cannot be reopened (and no checks after the close are asked): Send waits
+    let sendOff = false;
+    // The send key is the stop key while the Super agent answers and nothing is typed (typed words are queued, as before).
+    const stopKey = () => thinkingNow() && !talkOff() && !field.value.trim() && !direct.count();
+    function drawSendKey() {
+      const stop = stopKey(), word = t(stop ? "super.stop" : "super.send");
+      if (send.classList.contains("stop") !== stop) { send.classList.toggle("stop", stop); send.textContent = stop ? "\u25a0" : "\u2191"; }
+      send.title = word; send.setAttribute("aria-label", word);
+      drawBack();
+    }
     function drawInput() {
-      const routing = Boolean(filter);  // one task's avatar is on: the input asks that task, whatever the super chat's state
-      const off = routing ? "" : talkOff(), blocked = routing ? false : Boolean(off), quickOff = Boolean(talkOff()) || thinkingNow();  // words typed while it answers are queued by the server (superfeed.js draws them)
-      field.disabled = Boolean(off) || routeBusy;
-      sendOff = blocked;
-      send.disabled = blocked || sendCant || routeBusy;
-      drawHolder(off, routing);
+      const off = talkOff(), quickOff = Boolean(off) || thinkingNow();  // words typed while it answers are queued by the server (superfeed.js draws them)
+      field.disabled = Boolean(off);
+      sendOff = Boolean(off);
+      send.disabled = sendOff;
+      drawHolder(off);
       box.classList.toggle("off", Boolean(off));
-      quick.hidden = Boolean(talkOff());
       if (!quick.children.length) quick.append(reportBtn, sumBtn, SUPERDAY.button, h("i", {class: "sa-qsep", "aria-hidden": "true"}), ...SUPERFEED.quick(), SUPERLINES.quick);
       quick.hidden = false;  // S3: Today and Who waits for me work while the agent cannot talk; Report says why it is off
       for (const button of quick.children) if (button.tagName === "BUTTON" && button !== reportBtn && button !== sumBtn && button !== SUPERDAY.button) button.disabled = button.classList.contains("sf-quick") ? false : quickOff;  // "who waits for me" is answered by the page: it works while the agent thinks
-      sv.classList.toggle("sa-off-talk", Boolean(talkOff()));
+      sv.classList.toggle("sa-off-talk", Boolean(off));
       routeComplete();
       drawDirect();
     }
-    // The direct message: the counter, the options menu and the length limit follow the target of the words (the avatar, or "@name" in All).
+    // The options of the input (reply language, files) show while the Super agent can take words; the board's own New task only while it cannot.
     function drawDirect() {
-      const typed = field.value.trim(), target = routeTarget(typed), on = Boolean(target) && !talkOff() || Boolean(filter);
-      const mine = !on && !talkOff();  // 1.9.2 (N1): the words are for the Super agent itself: the same small menu (reply language, files), nothing of a task's own options
-      direct.own(mine);
-      direct.button.hidden = !(on || mine);
-      if (newTask) newTask.hidden = on || !talkOff();  // S11: the board's own New task, only while the super agent cannot take the words
-      counter.hidden = !on;
-      to.hidden = !on;
-      direct.tray.classList.toggle("sa-off", !(on || mine));
-      if (!on) { field.maxLength = 2000; sendCant = false; send.disabled = sendOff || routeBusy; return; }
-      const name = target ? target.task : filter;
-      const shut = isClosed(name), info = shut ? reopenOf(name) : null, n = shut ? direct.checks() : null;
-      const after = shut && n !== null && n > 0;  // checks after the close: the task stays closed (1.8.20)
-      sendCant = shut && !after && Boolean(info) && info.mode === "refused";
-      send.disabled = sendOff || sendCant || routeBusy;
-      drawMark(name, shut, info, after, n);
-      direct.bind(name);
-      const used = target ? target.text.length : 0;
-      field.maxLength = SUPERDIRECT.MAX + (target ? typed.length - target.text.length : 0);
-      counter.textContent = t("super.direct.count", {n: used, max: SUPERDIRECT.MAX});
-      counter.classList.toggle("over", used >= SUPERDIRECT.MAX);
-    }
-    // The mark above the input (1.8.21): "To: task"; for a closed task "Reopen: task · what the reopen will be" with a Reopen only link (no chat, no message), a red "Cannot reopen" with the reason (and Open Recover when a promote wrote part), or "Checks after the close".
-    function drawMark(name, shut, info, after, n) {
-      const cant = shut && !after && Boolean(info) && info.mode === "refused", key = modeKey(info);
-      const sig = JSON.stringify([name, shut, after, n, info, reopening === name]);
-      if (sig === toSig) return;
-      toSig = sig;
-      to.className = "sa-to" + (shut ? " sa-reopen " + (after ? "new" : key === "same" ? "same" : cant ? "no" : "new") : "");
-      if (!shut) { to.textContent = t("super.direct.to", {task: name}); to.title = t("super.direct.to.tip"); return; }
-      const rest = after ? t(n === 1 ? "super.reopen.after.one" : "super.reopen.after.many", {n}) : modeLine(info);
-      const nodes = [h("b", {class: "sa-to-main"}, t(after ? "super.reopen.after.mark" : cant ? "super.reopen.cannot" : "super.direct.reopen", {task: name})), ...(rest ? [h("span", {class: "sa-to-rest"}, " \u00b7 " + rest)] : [])];
-      if (cant && key === "partial") { const link = taskLink(name, t("super.reopen.recover"), "sa-to-link"); link.title = t("super.reopen.recover.tip"); nodes.push(" ", link); }
-      else if (!after && !cant) {
-        const only = h("button", {type: "button", class: "sa-to-link", title: t("super.reopen.only.tip")}, t("super.reopen.only"));
-        only.disabled = reopening === name;
-        only.addEventListener("click", () => reopenOnly(name));
-        nodes.push(" ", only);
-      }
-      to.title = after ? t("super.direct.checks.after.hint") : cant ? rest : t("super.direct.reopen.tip");
-      to.replaceChildren(...nodes);
+      const off = Boolean(talkOff());
+      direct.button.hidden = off;
+      if (newTask) newTask.hidden = !off;  // S11
+      direct.tray.classList.toggle("sa-off", off);
+      drawSendKey();
     }
     // The person opens a closed task again with no chat (the board's `reopen` action, paired page only): the same call for the mark and the card. {ok, text, new_round} or {ok: false, error}.
     async function reopenCall(task) {
@@ -2135,22 +2061,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         return {ok: true, new_round: Boolean(found.new_round), text: found.new_round ? t("super.reopen.done.new", {task, n: found.round}) : t("super.reopen.done.same", {task})};
       } catch (error) { return {ok: false, error}; }
     }
-    async function reopenOnly(task) {
-      if (reopening) return;
-      reopening = task;
-      drawDirect();
-      const result = await reopenCall(task);
-      if (result.ok) {
-        addSys(result.text, task).classList.add("sa-dl");
-        afterSettled(() => !isClosed(task), () => { reopening = ""; toSig = ""; drawDirect(); });  // "Reopen only" stays off until the task shows as open
-      } else { reopening = ""; addSys(actBad(result.error), task, true).classList.add("sa-dl"); }
-      toSig = "";
-      drawDirect();
-      toBottom();
-    }
     function fixOn(change, say) {
       if (!change) return;
-      if (filter) setFilter("");  // the words go to the super agent, never to a task
       fixing = {change, say: String(say || "")};
       fixSay.textContent = t("super.grow.fix.tag", {say: fixing.say});
       fixTag.title = t("super.grow.fix.tag.tip");
@@ -2169,10 +2081,10 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       drawHolder();
     }
     fixX.addEventListener("click", fixOff);
-    async function ask(body, text) {
+    async function ask(body, text, relay) {  // `relay`: {task, text}: the words began with "@task": the Super agent is asked to pass them on, and answers with a card for that task
       if (talkOff()) return;  // while it answers the server queues the words: superfeed.js draws them with an undo
       let typed = text || field.value.trim();
-      const own = !body && !text && !filter && direct.isOwn() ? direct.values() : null;  // 1.9.2 (N1): the reply language and the files of the options menu
+      const own = !body && !text ? direct.values() : null;  // 1.9.2 (N1): the reply language and the files of the options menu
       if (own && direct.reading()) return;  // a file is still being read
       if (!typed && !(own && own.files)) return;
       const words = typed;  // what the person typed: the server adds the line "Attached: names" itself, and the bubble here says the same
@@ -2181,16 +2093,15 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (redo && !/^\/redo\b/.test(typed)) typed = "/redo " + typed;  // the server takes `/redo <words>`; the person's bubble says "Correction: <words>"
       if (redo) body = {text: typed, redo};
       if (!text) { field.value = ""; setTall(false); }
-      if (filter) setFilter("");
       const mine = (body && asked(body.kind)) || typed;
       const local = !body && thinkingNow() ? "local-" + Date.now().toString(36) : "";  // it answers now: the words will queue, so they show as queued at the keypress (GOAL item 9)
       let bubble = null;
       if (local) SUPERFEED.queued({id: local, text: typed, at: new Date().toISOString(), local: true});
-      else { pendingYou.push(mine); bubble = addYou(typed, new Date().toISOString()); }
+      else { pendingYou.push(mine); bubble = addYou(typed, new Date().toISOString(), relay ? relay.task : ""); }
       localThink = Date.now();
       applyMood(); drawInput(); schedule(); emit();
       let result;
-      try { result = await SERVE.call("/api/super/ask", body || (own ? {text: words, ...own} : {text: typed}), 30); } catch (error) { result = (error && error.data && typeof error.data === "object" && error.data.why) ? error.data : {ok: false, why: "none"}; }
+      try { result = await SERVE.call("/api/super/ask", body || {...(own ? {text: words, ...own} : {text: typed}), ...(relay ? {text: relay.text, about: relay.task} : {})}, 30); } catch (error) { result = (error && error.data && typeof error.data === "object" && error.data.why) ? error.data : {ok: false, why: "none"}; }
       if (result && result.ok !== false && result.queued && typeof result.id === "string") {  // queued: one bubble, the queued one (the talk that lists these words finds it and draws nothing more)
         if (local) SUPERFEED.rebind(local, result.id);
         else {
@@ -2201,7 +2112,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         drawInput();
       } else if (local) {  // not queued after all (the turn ended meanwhile, or a refusal): the plain bubble of before
         SUPERFEED.unlocal(local);
-        if (!result || result.ok !== false) { pendingYou.push(mine); addYou(typed, new Date().toISOString()); }
+        if (!result || result.ok !== false) { pendingYou.push(mine); addYou(typed, new Date().toISOString(), relay ? relay.task : ""); }
       }
       if (own && result && result.ok !== false) { direct.clear(); drawInput(); }  // the files went with the words; the reply language stays as chosen
       if (redo && result && result.ok !== false) { SUPERGROW.corrected(redo); fixOff(); }
@@ -2218,7 +2129,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       }
       poll();
     }
-    // ---------- asking one task (1.8.2): the filter, or "@name" in the first words ----------
+    // ---------- "@name" in the first words: the words are for that task, through the Super agent ----------
     const ROUTE_ASKS = new Map();  // ask id -> the row of an ask: {ask, sig, open, node, line, answer, more}
     const ROUTE_WHY = {unknown: "super.route.why.unknown", paused: "super.route.why.paused", nochat: "super.route.why.nochat", asleep: "super.route.why.asleep", asking: "super.route.why.asking", empty: "super.route.why.empty",
       long: "super.route.why.long", error: "super.route.why.error", lost: "super.route.why.lost", cancelled: "super.route.why.cancelled", unpaired: "super.route.why.unpaired"};  // written out: a search for a key finds its place
@@ -2226,9 +2137,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const routeEstimate = (text) => String(text).split("\n").reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / 60)), 0);  // the lines an answer takes, about
     let routePick = -1, routeNames = [];
     const routeNamesAll = () => [...mates.map((mate) => mate.task), ...closedOnly().map((one) => one.task)];  // the open tasks, then the closed ones (a message to one of those reopens it)
-    // Where the typed words go: the task of the filter, or the task named after "@" (the name ends at a space or a mark, not inside a longer name), else the super chat (null).
+    // The task named after "@" at the start of the words (the name ends at a space or a mark, not inside a longer name) and the words for it; null when they name none.
     function routeTarget(typed) {
-      if (filter) return {task: filter, text: typed};
       if (!typed.startsWith("@")) return null;
       for (const name of routeNamesAll().sort((a, b) => b.length - a.length)) {
         if (!typed.startsWith("@" + name) || !/^($|[\s,:;])/.test(typed.slice(name.length + 1))) continue;  // the name ends at a space, the end or , : ; (not inside a longer name such as job.v2)
@@ -2253,68 +2163,23 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       }
       return out;
     }
-    // One direct message to one task (the input's, the card's and the pop-out's): {ok, how, text} with the line to show, or {ok: false, why, text}. Said in the task's thread, so the filter never hides it.
-    // Not quiet: the person's words show as their own bubble (after the send, or at once when it may make a new chat: that takes long), then one line under it with the result. A refusal shows no bubble.
-    const directSlow = (task, options) => Boolean(options && options.new_chat) || chatGone(rowFor(task)) || isClosed(task);  // the words show as a bubble at once (a chat may be made: that takes long)
-    async function directSend(task, text, options, quiet, empty) {  // `empty`: a closed task may be reopened, or checked, with no words (1.8.21)
-      const slow = !quiet && directSlow(task, options);
-      let bubble = null, line = null;
-      if (slow) {
-        bubble = text ? addYou(text, new Date().toISOString(), task) : null;
-        line = addSys(t(isClosed(task) ? "super.direct.reopening" : "super.direct.making", {task}), task, false, String(text).slice(0, 300));
-        line.classList.add("sa-dl", "sa-pend");
-      }
-      const info = isClosed(task) ? reopenOf(task) : null;  // what the mark said (1.8.21 review 1): another state now is refused before a chat is made
-      const result = await SUPERDIRECT.send(task, text, info ? {...(options || {}), seen: {mode: info.mode, round: info.round}} : options, empty || isClosed(task));
-      if (!quiet) {
-        const ok = result.ok;
-        const nodes = ok ? [SUPERDIRECT.receipt(result.how, task, result) + (result.how === "said" ? " " + t("super.direct.skipped") : "")] : refusalNodes(task, result.why, result.error, (words) => { if (line && line.isConnected) { line.classList.remove("bad"); line.replaceChildren(words); } });
-        if (ok && !bubble && text) bubble = addYou(text, new Date().toISOString(), task);
-        if (!ok && bubble) { dropYou(bubble); bubble = null; }
-        if (line) { line.className = "sa-sys sa-dl" + (ok ? "" : " bad"); line.replaceChildren(...nodes); line.title = String(text).slice(0, 300); }
-        else line = addSys(nodes, task, !ok, String(text).slice(0, 300));
-        line.classList.add("sa-dl");
-        if (bubble || !ok) toBottom();
-      }
+    // One message to one task, from a card the person pressed: {ok, how, ...} or {ok: false, why, error}. The card shows how it went; nothing is added to the chat. `mark`: more for the call's mark (a relay's key).
+    async function directSend(task, text, options, empty, mark) {  // `empty`: a closed task may be reopened, or checked, with no words (1.8.21)
+      const info = isClosed(task) ? reopenOf(task) : null;  // what the card said (1.8.21 review 1): another state now is refused before a chat is made
+      const result = await SUPERDIRECT.send(task, text, info ? {...(options || {}), seen: {mode: info.mode, round: info.round}} : options, empty || isClosed(task), mark);
       if (result.ok) { SERVE.done(); poll().then(schedule, schedule); }  // 1.8.50: the board's rows too (the bridge draws from them): a task just handed shows at once
       return result;
     }
-    // The words stay in the box, which is off, and Send says "Working…" until the outcome (a bubble shows them at once when the send is slow, so then the box is cleared as before). Done: they are in the thread.
-    // Refused: the box is on again with the same words and the red line says why.
-    function directPending(on) {
-      routeBusy = on;
-      field.disabled = on || drawInputOff();
-      send.disabled = on || sendOff || sendCant;
-      if (on) { send.dataset.was = send.textContent; send.textContent = t("board.serve.working"); send.setAttribute("aria-busy", "true"); }
-      else { if (send.dataset.was !== undefined) send.textContent = send.dataset.was; delete send.dataset.was; send.removeAttribute("aria-busy"); }
-    }
-    const drawInputOff = () => Boolean(!filter && talkOff());
-    async function submit_direct(target, typed) {
-      const options = direct.values();
-      const keep = !directSlow(target.task, options);
-      if (keep) directPending(true);
-      else { routeBusy = true; field.value = ""; setTall(false); }
-      routeComplete();
-      drawDirect();
-      let result;
-      try { result = await directSend(target.task, target.text, options); } finally { if (keep) directPending(false); else routeBusy = false; }
-      if (result.ok) { if (keep) { field.value = ""; setTall(false); } direct.clear(); routeComplete(); drawInput(); return; }
-      if (!field.value) field.value = typed;  // refused: the words come back into the input
-      field.dispatchEvent(new Event("input"));
-    }
     function submit(button) {
       const typed = field.value.trim();
-      if (routeBusy) return;
-      const bare = Boolean(button) && !typed && Boolean(filter) && isClosed(filter);  // the Send button with an empty box on a closed task: reopen it and hand it to the agent (1.8.21; Enter never does)
-      const filesOnly = !typed && !filter && direct.isOwn() && direct.count() > 0;  // 1.9.2 (N1): only files for the Super agent
-      if (!typed && !bare && !filesOnly) return;
-      const target = bare ? {task: filter, text: ""} : routeTarget(typed);
-      if (target && sendCant) return;  // a closed task that cannot be reopened
-      if (target && direct.reading()) return;  // a file is still being read
-      if (target) { submit_direct(target, typed); return; }
-      const named = filter ? null : /^@([^\s,:;]+)/.exec(typed);  // "@name" that is no open task: never a question to the super agent (it costs Credits); the words stay in the box
+      if (button && stopKey()) { halt(false); return; }
+      const filesOnly = !typed && direct.count() > 0;  // 1.9.2 (N1): only files for the Super agent
+      if (!typed && !filesOnly) return;
+      const target = routeTarget(typed);
+      if (target && !target.text) return;  // only the name so far: nothing to pass on
+      const named = target ? null : /^@([^\s,:;]+)/.exec(typed);  // "@name" that is no task: never a question to the super agent (it costs Credits); the words stay in the box
       if (named) { addSys(t("super.route.noname", {name: named[1]}), "", true, typed.slice(0, 300)).classList.add("sa-dl"); return; }
-      ask(null);
+      ask(null, "", target);
     }
     // The ask rows: one per ask, drawn again in place when its state changes (never added twice).
     function routeBuild(item) {
@@ -2414,7 +2279,6 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       }
       setFold(false, false);
       stream.dispatchEvent(new CustomEvent("sa-showchat", {bubbles: true}));  // the Workbench closes a panel that covers the chat (Tall: the Queue sheet)
-      if (filter !== item.task) setFilter(item.task);
       const entry = SAYS_SHOWN.get(item.id);
       if (entry) {
         entry.node.classList.remove("sa-flash"); void entry.node.offsetWidth; entry.node.classList.add("sa-flash");
@@ -2426,14 +2290,15 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     }
     // "@" completion: the open task names, filtered as the person types; ArrowUp/ArrowDown move, Enter or Tab pick, Esc closes, a click picks.
     const label = (task) => String((mates.find((mate) => mate.task === task) || closedOnly().find((one) => one.task === task) || {}).label || (closedOnly().find((one) => one.task === task) || {}).title || "");
+    const hint = (task) => { const mate = mates.find((one) => one.task === task); return [label(task), mate ? mateWords(mate, MATE[mate.state] ? mate.state : "idle") : ""].filter(Boolean).join(" \u00b7 "); };  // its title, and what it does or waits for now
     function routeComplete() {
       const word = /^@([^\s]*)$/.exec(field.value);
       const fits = (name, extra) => (name + " " + (extra || "")).toLowerCase().includes(word[1].toLowerCase());
-      routeNames = !filter && word ? [...mates.filter((mate) => fits(mate.task, mate.label)).map((mate) => mate.task), ...closedOnly().filter((one) => fits(one.task, closedTitle(one))).map((one) => one.task)].slice(0, 8) : [];  // open tasks first, then the closed ones
+      routeNames = word ? [...mates.filter((mate) => fits(mate.task, mate.label)).map((mate) => mate.task), ...closedOnly().filter((one) => fits(one.task, closedTitle(one))).map((one) => one.task)].slice(0, 8) : [];  // open tasks first, then the closed ones
       if (routePick >= routeNames.length) routePick = routeNames.length - 1;
       if (routePick < 0 && routeNames.length) routePick = 0;
       complete.hidden = !routeNames.length;
-      complete.replaceChildren(...routeNames.map((name, at) => h("div", {class: "sa-opt" + (at === routePick ? " on" : ""), role: "option", "aria-selected": String(at === routePick), "data-task": name}, ...[name, ...(label(name) ? [h("span", {class: "sa-optl"}, " \u00b7 " + label(name))] : []), ...(isClosed(name) ? [h("span", {class: "sa-optx", title: t("super.direct.reopen.tip")}, t("super.closed.mark"))] : [])])));
+      complete.replaceChildren(...routeNames.map((name, at) => h("div", {class: "sa-opt" + (at === routePick ? " on" : ""), role: "option", "aria-selected": String(at === routePick), "data-task": name}, ...[name, ...(hint(name) ? [h("span", {class: "sa-optl"}, " \u00b7 " + hint(name))] : []), ...(isClosed(name) ? [h("span", {class: "sa-optx", title: t("super.direct.reopen.tip")}, t("super.closed.mark"))] : [])])));
     }
     function routeChoose(name) {
       field.value = "@" + name + " ";
@@ -2450,7 +2315,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       else if (isEnter(event) || event.key === "Tab") { event.preventDefault(); event.stopImmediatePropagation(); routeChoose(routeNames[Math.max(0, routePick)]); }
       else if (event.key === "Escape") { event.preventDefault(); routePick = -1; routeNames = []; complete.hidden = true; }
     });
-    field.addEventListener("input", () => { routePick = -1; routeComplete(); drawDirect(); });
+    field.addEventListener("input", () => { routePick = -1; routeComplete(); drawSendKey(); });
     send.addEventListener("click", () => submit(true));
     field.addEventListener("keydown", (event) => { if (isEnter(event) && !event.shiftKey) { event.preventDefault(); submit(); } });
     field.addEventListener("input", () => { setFold(false, false); if (tallOn) return; field.style.height = "auto"; field.style.height = Math.min(120, field.scrollHeight) + "px"; });
@@ -2711,20 +2576,13 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       pendingYou.forEach((text, at) => out.push({id: "p" + at + text, role: "you", text: text === SUMMARY_ASKED ? t("super.quick.summary") : text === REPORT_ASKED ? t("super.head.report") : text, at: "", pending: true}));
       return out;
     }
-    // What the person types in the pop-out goes the way the view's own input sends it: "@task words" is a direct message (directSend), any other words ask the super agent (ask). {ok, text}: the line to show.
+    // What the person types in the pop-out goes the way the view's own input sends it: "@task words" asks the super agent to pass them on, any other words ask it. {ok, text}: the line to show.
     async function popSend(text) {
       const typed = String(text || "").trim();
       if (!typed) return {ok: false, text: ""};
-      if (typed.startsWith("@")) {
-        const saved = filter;
-        filter = "";  // the words name their task: the avatar the view has picked is not the target here
-        const target = routeTarget(typed);
-        filter = saved;
-        if (!target) { const named = /^@([^\s,:;]+)/.exec(typed); return {ok: false, text: t("super.route.noname", {name: named ? named[1] : ""})}; }
-        const result = await directSend(target.task, target.text, SUPERDIRECT.valuesFor(target.task), false);
-        return {ok: result.ok, text: result.ok ? SUPERDIRECT.receipt(result.how, target.task, result) : SUPERDIRECT.refusal(target.task, result.why, result.error)};
-      }
-      ask(null, typed);
+      const target = routeTarget(typed);
+      if (typed.startsWith("@") && (!target || !target.text)) { const named = /^@([^\s,:;]+)/.exec(typed); return {ok: false, text: target ? "" : t("super.route.noname", {name: named ? named[1] : ""})}; }
+      ask(null, typed, target);
       return {ok: true, text: ""};
     }
     function watch(on) {

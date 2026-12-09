@@ -103,7 +103,7 @@ class SuperTests(unittest.TestCase):
 
     def test_robots_are_made_once_for_what_they_show(self) -> None:
         text = source("super.js")
-        self.assertEqual(text.count("PET.face("), 2)  # the cache and the one-line words of a task
+        self.assertEqual(text.count("PET.face("), 1)  # the cache (1.9.19: the one-line words of a task no longer draw their own)
         self.assertIn('faceFor("t:" + mate.task,', text)
         self.assertIn('faceFor("b:" + item.task, "you"', text)
         self.assertIn("MATE_QUIET.has(key)", text)  # the version stamp of a state is no change of the picture

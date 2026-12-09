@@ -167,7 +167,7 @@ class AsRcaTests(lists.ListedCase):
         write = f'{self.AS}{self.DEV} -Q "UPDATE dbo.orders SET status = 1 WHERE id = 5"'
         action, decision = external.classify(write, self.systems(), unseen=True, root=self.root, cwd=str(self.root))[0]
         self.assertEqual((action.zone, action.verb, decision), ("write", "write", "outbox"))
-        self.assertIn(messages.text("desk.outbox.open", name="acmedw-dev"), self.held(write))
+        self.assertIn("wait --approval", self.held(write))
         self.open_connection()
         self.runs(write)
         self.runs(f'{self.AS}{self.DEV} -Q "USE AcmeDW; INSERT INTO dbo.log SELECT 1"')
@@ -1115,21 +1115,20 @@ class ReportAndBoardWordsTests(unittest.TestCase):
     def test_the_table_shows_a_summary_with_the_way_and_the_whole_reason_on_demand(self) -> None:
         js = (self.web / "task.js").read_text(encoding="utf-8")
         css = (self.web / "page.css").read_text(encoding="utf-8")
-        self.assertIn("reasonCell(item.reason)", js)
+        self.assertIn("reasonSummary(item.reason)", js)  # one line in the row, the whole reason on hover (title)
         self.assertIn("ruleWords(item.rule)", js)  # `external-unpinned` is no word of a person
         self.assertNotIn('tag(item.rule)', js)
         self.assertIn("The way:", js)  # the summary keeps the start of the way, which comes last in the reason
         self.assertIn("\\u6b63\\u8def", js)  # and in Chinese
-        self.assertIn(".gate-reason", css)
+        self.assertIn(".rp-gcard .why", css)
         self.assertIn("-webkit-line-clamp:2", css)
-        self.assertIn("min-width:18em", css)  # an opened reason does not shrink to a column of letters in a narrow table
 
     def test_the_words_exist_in_both_languages_and_the_rule_words_cover_the_rules_the_hook_writes(self) -> None:
         from core import messages
 
         for language in ("en", "zh"):
             table = messages.table(language)
-            self.assertTrue(table["report.gate.reason.hide"], language)
+            self.assertTrue(table["report.gate.title"], language)
             for rule in ("external-unpinned", "external-blocked", "integrity", "engine", "script-guardrail", "task-scope"):
                 self.assertTrue(table["desk.trace.rule." + rule], (language, rule))
 

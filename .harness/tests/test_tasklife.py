@@ -671,6 +671,7 @@ class ListTests(LifeCase):
 
     def test_a_handoff_of_tests_is_what_the_board_says_until_it_is_cleared(self) -> None:
         self.new("job", "test")
+        (self.folder() / "TEST-GUIDE.md").write_text("# guide\n\n## DEV\n\nRun it.\n", encoding="utf-8")  # the hand-over needs the part of its environment
         found = self.cli_json("task", "handoff", "tests", "--env", "DEV", "--task", "job")
         self.assertEqual((found["handoff"], found["env"]), ("tests", "DEV"))
         row = self.listed()["tasks"][0]
@@ -688,6 +689,7 @@ class ListTests(LifeCase):
         self.refused("task", "handoff", "tests", "--env", " ", "--task", "job")
         self.refused("task", "handoff", "tests", "--env", "x" * 41, "--task", "job")
         self.refused("task", "handoff", "clear", "--task", "job")
+        (self.folder() / "TEST-GUIDE.md").write_text("# guide\n\n## UAT\n\nRun it.\n", encoding="utf-8")
         self.cli_json("task", "handoff", "tests", "--env", "UAT", "--task", "job")
         with task_ops.locked(self.root, f"{BASE}/job") as data:
             data["paused"] = {"since": "2026-10-20T00:00:00+00:00"}
@@ -1364,6 +1366,7 @@ class MessageTests(unittest.TestCase):
             "desk.accept.pushed.tip.", "super.why.accept.",  # 1.9.4: desk.js and common.js build the key from where a promoted task's work is (pushed, committed, failed, secret)
             "br.group.", "br.sort.", "br.needs.", "br.all.",
             "ui.form.kind.",  # front-end rework (forms): chat.js builds the short word of a kind chip from the kind  # front-end rework: board.js builds the group tip, the sort word and the Needs you / All tips from a key
+            "report.cause.", "report.makeup.", "report.owner.", "report.part.tip.",  # report rebuild: the Credits card builds the key from the cause, the part of the input side, its owner; the time card from the part of the time
             "report.perf.owner.","report.perf.confidence.", "report.perf.metric.", "report.perf.origin.", "report.perf.why.", "report.perf.chain.", "report.perf.priority.", "report.perf.outcome.", "report.perf.fact.",  # 1.7.41: the review page builds the key from an owner, an origin, a fact and so on (perfpage.js)
         )
         source = source.replace('messages.text(\n            "', 'messages.text("')

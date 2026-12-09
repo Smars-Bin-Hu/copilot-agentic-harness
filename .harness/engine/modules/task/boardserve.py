@@ -104,7 +104,7 @@ KNOWN_POST = frozenset((
     "/api/reach", "/api/ready", "/api/reboard", "/api/reopen", "/api/report/save", "/api/resume", "/api/retake", "/api/rewind", "/api/rounds", "/api/run", "/api/send", "/api/setting",
     "/api/setup", "/api/shutdown", "/api/skill", "/api/status", "/api/storage", "/api/steer", "/api/stop", "/api/subagents", "/api/super", "/api/super/ask", "/api/super/history",
     "/api/super/history/act", "/api/think", "/api/super/learned", "/api/super/loops", "/api/super/preview", "/api/super/pulse", "/api/super/recharge", "/api/super/route", "/api/super/seen", "/api/super/send",
-    "/api/super/settings", "/api/super/day", "/api/super/talk", "/api/super/undo", "/api/super/unqueue", "/api/tell", "/api/term", "/api/title", "/api/undo", "/api/unqueue", "/api/verdict", "/api/void",
+    "/api/super/settings", "/api/super/day", "/api/super/stop", "/api/super/talk", "/api/super/undo", "/api/super/unqueue", "/api/tell", "/api/term", "/api/title", "/api/undo", "/api/unqueue", "/api/verdict", "/api/void",
     "/api/stream", "/api/state", "/api/notice", "/api/numbers", "/api/part", "/api/look",
 ))  # 1.9.x: the POST paths the handler answers; the meter names any other path `http POST other` (test_meter checks this list against the handler)
 READ_ONLY = frozenset((
@@ -3758,11 +3758,22 @@ class Board:
             tasklife.stash_start(self.root, plan["name"], None)
             superfiles.drop(self.root, plan["name"])
             raise CommandError(say("create.refused.host", why=host_words(error))) from None
+        self.journal_card(data, plan["name"])
         if done.get("pending"):  # 1.8.7: handed to VS Code; the board's "being created" shows how it goes, with no time limit
             return {"created": True, "pending": True, "name": plan["name"], "initiator": "", "warn": "", "unchecked": False, "text": text, "then": plan.get("then") or "", "model": plan["model"] or {}}
         initiator = str(done.get("initiator") or "")
         warn = say("create.warn.initiator", initiator=initiator) if initiator and initiator != "vscode" else ""
         return {"created": True, "name": plan["name"], "initiator": initiator, "warn": warn, "unchecked": not initiator, "text": text, "then": plan.get("then") or "", "model": plan["model"] or {}}
+
+    def journal_card(self, data: Dict[str, Any], name: str) -> None:
+        """A new task made from a Super card's form (`card`: `superexec.cid_of` of that proposal): one `pressed` line, so that the card shows "Task created" from then on, after a reload too (`SuperBrain.made`). A helper."""
+        card = vslink.clean_cid(data.get("card"))
+        if not card:
+            return
+        try:
+            superjournal.append(self.root, "pressed", by="you", task=name, act="create", result="done", card=card)
+        except Exception:  # noqa: BLE001 - a helper
+            pass
 
     def stash_files(self, plan: Dict[str, Any], files: List[Dict[str, Any]], data: Dict[str, Any]) -> None:
         """1.9.11: the files of a new task, kept for `task new` (`superfiles.stash`): the form's own (`files`, checked by `chatsend.attachments`), then the super agent's files the form names
@@ -4522,7 +4533,7 @@ def handler_for(board: Board) -> type:
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 try:
-                    return self.answer(200, board.brain.summary() if data.get("kind") == "summary" else board.brain.report(data.get("tasks") if isinstance(data.get("tasks"), list) and len(data["tasks"]) <= 8 and all(isinstance(one, str) for one in data["tasks"]) else None) if data.get("kind") == "report" else board.brain.ask(data.get("text"), self.token(), data.get("picked"), data.get("redo"), data.get("lang"), data.get("files")))
+                    return self.answer(200, board.brain.summary() if data.get("kind") == "summary" else board.brain.report(data.get("tasks") if isinstance(data.get("tasks"), list) and len(data["tasks"]) <= 8 and all(isinstance(one, str) for one in data["tasks"]) else None) if data.get("kind") == "report" else board.brain.ask(data.get("text"), self.token(), data.get("picked"), data.get("redo"), data.get("lang"), data.get("files"), data.get("about")))
                 except Exception as error:  # noqa: BLE001 - the page shows the refusal
                     return self.answer(500, {"error": str(error)})
             if path == "/api/super/learned":  # 2026-11-30: what the super agent has learned (its house rules, facts and skills): {op: list} reads; {op: undo | redo, change: "H<n>"} takes back or repeats one change it made to its home; {op: restore, item, version} puts an old version back; {op: delete, item} takes one item away; {op: restore-written, file} puts a file of the home back to what the board last wrote after an outside edit; {op: keep, item} pushes the review date of a rule or fact 90 days on; {op: unname, ref} removes a name noted; {op: trust-names} takes the names file as it is; {op: routine, name, task} uses a routine the agent learned (a card in trial, the steps at once when it is on) and {op: routine-go, name, task, card} presses the card. No model is called. {ok: true, ...} or {ok: false, why, reason}. It changes files of the home: the paired browser only, as /api/super/history/act is
@@ -4544,6 +4555,13 @@ def handler_for(board: Board) -> type:
                         board.brain.nudge()
                         print(say("serve.did", action="super loop drop", task=str(data.get("id"))), flush=True)
                     return self.answer(200, result)
+                except Exception as error:  # noqa: BLE001 - the page shows the refusal
+                    return self.answer(500, {"error": str(error)})
+            if path == "/api/super/stop":  # the person stops the answer the super agent is writing, or ({withdraw: true}) takes their newest words back while they have no answer: {ok: true, text?} or {ok: false, why: gone | asleep | timeout | error}. The paired browser only, as /api/super/ask is
+                if not board.paired(self.token()):
+                    return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
+                try:
+                    return self.answer(200, board.brain.halt(data.get("withdraw") is True))
                 except Exception as error:  # noqa: BLE001 - the page shows the refusal
                     return self.answer(500, {"error": str(error)})
             if path == "/api/super/unqueue":  # words typed while the super agent answered and not sent yet ({id}): take one back. {ok: true} or {ok: false, why: gone}. The paired browser only, as /api/super/ask is

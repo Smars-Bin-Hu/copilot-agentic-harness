@@ -675,7 +675,9 @@ class InsightTests(BoardCase):
         self.new()  # in the first prompt of S1
         self.prompt()
         first, second = self.prompt_times()
-        self.copilot_record(S1, one_prompt(first, 10, 1, 40000) + one_prompt(second, 30, 2, 70000))
+        # the context is the largest prompt the main agent sent (an `inputTokens`), not what a checkpoint says (A2): a record with no model call has none
+        calls = lambda start, tokens: [row("session.usage_record", start, 59, usage={"model": "m1", "inputTokens": tokens, "outputTokens": 10, "interactionType": "conversation-agent"})]  # noqa: E731
+        self.copilot_record(S1, one_prompt(first, 10, 1, 40000) + calls(first, 40000) + one_prompt(second, 30, 2, 70000) + calls(second, 70000))
         info = taskinsight.of_task(self.root, f"{BASE}/job")
         totals = info["totals"]
         self.assertEqual((info["source"], totals["prompts"], totals["aiu"], totals["premium_requests"], totals["subagent_tokens"]), ("copilot-events", 2, 30.0, 2.0, 6000.0))
@@ -769,7 +771,7 @@ class InsightTests(BoardCase):
         self.assertEqual(taskinsight.prompt_chars(self.root), 300)
         self.assertEqual(len(copilot_events.start_of("a" * 400, taskinsight.prompt_chars(self.root))), 301)  # and the …
         page = (Path(taskinsight.__file__).parent / "web" / "task.js").read_text(encoding="utf-8")
-        self.assertIn('class: "sub said", title: entry.text', page)
+        self.assertIn('t("report.prompt.text") + ": " + text', page)  # the start of the prompt is the hover of its line
 
     def test_the_wait_between_two_prompts_is_the_persons_time(self) -> None:
         self.new()
@@ -847,9 +849,9 @@ class InsightTests(BoardCase):
 
     def test_the_stage_table_sums_each_stage_in_the_order_reached(self) -> None:
         prompts = [
-            {"n": 1, "stage": "requirement", "active_s": 10.0, "aiu": 1.0, "tool_calls": 3, "failed_tool_calls": 1, "subagents": 0, "model_s": 6.0, "subagent_s": 0.0, "input_tokens": 100, "output_tokens": 5},
-            {"n": 2, "stage": "check", "active_s": 20.0, "aiu": 2.0, "tool_calls": 2, "failed_tool_calls": 0, "subagents": 1, "model_s": 8.0, "subagent_s": 7.0, "input_tokens": 200, "output_tokens": 9},
-            {"n": 3, "stage": "requirement", "active_s": 5.0, "aiu": 0.5, "tool_calls": 1, "failed_tool_calls": 0, "subagents": 0, "model_s": None, "subagent_s": None, "input_tokens": None, "output_tokens": None},
+            {"n": 1, "stage": "requirement", "active_s": 10.0, "aiu": 1.0, "tool_calls": 3, "failed_tool_calls": 1, "denied": 0, "held": 0, "subagents": 0, "model_s": 6.0, "subagent_s": 0.0, "input_tokens": 100, "output_tokens": 5},
+            {"n": 2, "stage": "check", "active_s": 20.0, "aiu": 2.0, "tool_calls": 2, "failed_tool_calls": 0, "denied": 0, "held": 0, "subagents": 1, "model_s": 8.0, "subagent_s": 7.0, "input_tokens": 200, "output_tokens": 9},
+            {"n": 3, "stage": "requirement", "active_s": 5.0, "aiu": 0.5, "tool_calls": 1, "failed_tool_calls": 0, "denied": 0, "held": 0, "subagents": 0, "model_s": None, "subagent_s": None, "input_tokens": None, "output_tokens": None},
         ]
         rows = taskinsight.stage_table(prompts, {"active_s": 35.0, "aiu": 3.5})
         self.assertEqual([row["stage"] for row in rows], ["requirement", "check"])
@@ -885,7 +887,7 @@ class InsightTests(BoardCase):
 
     def test_the_numbers_of_a_prompt_go_to_the_part_they_happened_in(self) -> None:
         prompt = {"at": 0.0, "end": 100.0, "aiu": 10.0, "input_tokens": 400, "output_tokens": 100, "thinks": [{"at": 5.0, "seconds": 10.0}, {"at": 60.0, "seconds": 30.0}],
-                  "tools": [{"at": 10.0, "ok": True}, {"at": 70.0, "ok": False}, {"ok": True}], "subagents": [{"at": 80.0, "seconds": 15.0}],
+                  "tools": [{"at": 10.0, "ok": True}, {"at": 70.0, "ok": False, "verdict": "failed"}, {"ok": True}], "subagents": [{"at": 80.0, "seconds": 15.0}],
                   "spends": [{"at": 20.0, "input_tokens": 300, "output_tokens": 50}, {"at": 90.0, "input_tokens": 100, "output_tokens": 50}, {"at": 99.0, "aiu": 10.0, "rest": True}]}
         entry = {"n": 1, "active_s": 100.0, "model_s": 40.0, "subagent_s": 15.0}
         first, second = taskinsight.shares(prompt, entry, [("requirement", 0.0, 40.0), ("plan", 40.0, 100.0)])
@@ -1212,7 +1214,7 @@ class PageTests(BoardCase):
         self.assertIn('"report.gap.open"', (taskhtml.WEB / "task.js").read_text(encoding="utf-8"))
         script = (taskhtml.WEB / "task.js").read_text(encoding="utf-8")
         self.assertIn('t("report.now"', script)
-        self.assertIn("as_of: when(info.as_of", script)
+        self.assertIn("as_of: full(info.as_of", script)
 
     def test_the_board_keeps_itself_fresh_for_a_person_and_returns_for_anything_else(self) -> None:
         seconds = taskboard.refresh_seconds

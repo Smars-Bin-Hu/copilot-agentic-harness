@@ -29,7 +29,9 @@
   "callrows.js": {
    "/api/callrecord": 1
   },
-  "callview.js": {},
+  "callview.js": {
+   "/api/act": 3
+  },
   "chat.js": {
    "/api/answer": 2,
    "/api/confirm": 2,
@@ -49,7 +51,7 @@
   "companion.js": {},
   "companytab.js": {},
   "desk.js": {
-   "/api/act": 9,
+   "/api/act": 6,
    "/api/chatconfig": 1,
    "/api/desk": 1,
    "/api/draft": 3,
@@ -180,7 +182,7 @@
    "/api/subagents": 2
   },
   "super.js": {
-   "/api/act": 10,
+   "/api/act": 8,
    "/api/autorun/stop": 1,
    "/api/compact": 1,
    "/api/guardon": 1,
@@ -196,6 +198,7 @@
    "/api/super/preview": 3,
    "/api/super/pulse": 1,
    "/api/super/settings": 2,
+   "/api/super/stop": 1,
    "/api/super/talk": 1,
    "/api/title": 1
   },
@@ -453,6 +456,10 @@
    "/api/super/settings": {
     "count": 2,
     "reason": "the stop-summary switch of the super agent's home: a setting, no task changes; the switch shows the answer"
+   },
+   "/api/super/stop": {
+    "count": 1,
+    "reason": "the stop key and the withdraw key of the super agent's own answer: no task changes; the answer is the result and is drawn at once (the answer reads Stopped, or the words go back into the input)"
    }
   },
   "superdirect.js": {
@@ -665,7 +672,6 @@
      "chat.js",
      "desk.js",
      "dock.js",
-     "perf.js",
      "perfpage.js",
      "serve.js",
      "shell.js",
@@ -691,6 +697,7 @@
     "callers": [
      "batch.js",
      "board.js",
+     "callview.js",
      "desk.js",
      "reopen.js",
      "serve.js",
@@ -1141,6 +1148,11 @@
     ]
    },
    "/api/super/settings": {
+    "callers": [
+     "super.js"
+    ]
+   },
+   "/api/super/stop": {
     "callers": [
      "super.js"
     ]

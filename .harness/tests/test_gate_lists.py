@@ -239,8 +239,8 @@ class OpenedConnectionTests(ListedCase):
         self.runs(f"{SERVER} -i {self.script(':listvar' + chr(10) + 'UPDATE t SET a = 1 WHERE b = 2;' + chr(10), 'o.sql')}")
 
     def test_the_card_of_a_held_call_offers_to_open_its_connection(self) -> None:
-        self.assertIn(messages.text("desk.outbox.open", name="acmedw-dev"), self.held(f'{SERVER} -Q "SELECT a INTO b FROM c"'))  # 1.8.51: opening passes it now
-        self.assertIn(messages.text("desk.outbox.open", name="acmedw-dev"), self.held(f'{SERVER} -Q "UPDATE dbo.orders SET a = 1 WHERE id = 3"'))
+        self.assertIn("wait --approval", self.held(f'{SERVER} -Q "SELECT a INTO b FROM c"'))  # 1.8.51: opening passes it now
+        self.assertIn("wait --approval", self.held(f'{SERVER} -Q "UPDATE dbo.orders SET a = 1 WHERE id = 3"'))
 
 
 class ProtocolTests(unittest.TestCase):

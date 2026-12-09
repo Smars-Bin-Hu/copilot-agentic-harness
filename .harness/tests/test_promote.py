@@ -116,7 +116,8 @@ class PlanTests(PromoteCase):
         self.assertEqual(result["repos"][0]["name"], "repo_b")
         self.assertEqual(result["repos"][0]["base_commit"], before)
         self.assertEqual((result["files"][0]["added"], result["files"][0]["removed"]), (1, 1))
-        self.assertIn(messages.text("board.action.approve-promote"), result["next"])  # the button of the task page (C12 RB-N8)
+        self.assertNotIn(messages.text("board.action.approve-promote"), result["next"])  # no button name for the agent: the board shows the card
+        self.assertIn("PROMOTE-PLAN.diff", result["next"])
         self.assert_untouched(self.repo_b)
         self.assert_untouched(self.repo_a)
         self.assertEqual((self.repo_b / "src" / "a.sql").read_text(encoding="utf-8"), "select 1;\n")
@@ -540,7 +541,7 @@ class RecoverTests(FailureBase):
         with self.fail_on(self.repo_b / "src" / "a.sql"):
             with self.assertRaises(CommandError) as raised:
                 task_ops.run_promote(self.root, request_id, False)
-        self.assertIn("还原仓库", str(raised.exception))
+        self.assertIn("由用户在看板上还原", str(raised.exception))
         record = self.request(request_id)["promote"]
         self.assertEqual(len(record["recovery_steps"]), len(record["recovery"]))
         self.assertEqual({key: value for key, value in record["recovery_steps"][0].items() if key != "wrote"}, {"repo": str(self.repo_a), "git": ["restore", "--", "a.sql"]})

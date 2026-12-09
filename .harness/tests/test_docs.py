@@ -365,5 +365,48 @@ class LauncherTests(unittest.TestCase):
         self.assertIn(".harness/bin/**", policy["guardrail_paths"])
 
 
+class NoReviewMarkHint(unittest.TestCase):
+    """Nothing tells the agent or the person to write `[review]=n`: checks are switched on in the Subagents window or on the task page.
+    The mark is still read by the hook (a silent shortcut), so the parser and the reference table of marks are not covered here."""
+
+    def test_no_hint_in_shipped_text(self) -> None:
+        root = REPO / ".github"
+        files = [p for p in root.rglob("*") if p.is_file() and p.suffix in (".md", ".json")]
+        files += [REPO / "AGENTS.md", REPO / "README.md"]
+        files += [p for p in (REPO / "docs").glob("*.md") if p.name not in ("07-release-notes.md", "04-reference.md")]
+        bad = [str(p.relative_to(REPO)) for p in files if "[review]=" in p.read_text(encoding="utf-8", errors="replace")]
+        self.assertEqual(bad, [])
+        for lang in ("en", "zh"):
+            msgs = json.loads((ENGINE / "core" / ("messages.%s.json" % lang)).read_text(encoding="utf-8"))
+            for key, text in msgs.items():
+                # rules.review.no_task states a fact about the prompt the person wrote (the shortcut is still read); it is no hint
+                if key != "rules.review.no_task":
+                    self.assertNotIn("[review]=", text, key)
+
+
+class NoBoardHowToForTheAgent(unittest.TestCase):
+    """The board shows every decision as a card, so what the agent is told never names the buttons or the page to press them on."""
+
+    KEYS = ("promote.not_approved", "task.step.approve", "task.step.approve_req", "task.step.plan", "gate.task.plan_first", "gate.task.plan_req",
+            "outbox.draft.how", "gate.external.outbox", "gate.git.needs_approval", "gate.terminal.needs_approval", "task.handoff.next", "task.handoff.next.run",
+            "task.test.next.fail", "review.runs_marked", "review.limit", "review.limit.changed", "promote.dry.ask", "autorun.next.promote",
+            "task.promote.partial.first", "task.promote.partial.open", "promote.partial.before", "promote.partial.recover", "wait.approval.timeout", "wait.approval.spent",
+            "gate.action.terminal_only", "gate.person.button", "gate.approvals.too_many",
+            "files.req.template", "files.lapsed.req", "files.lapsed.req.plan", "files.lapsed.plan", "files.guide.part", "files.promote.stale", "files.autorun.need", "files.autorun.plan",
+            "files.autorun.todo", "task.handoff.no_part")
+
+    def test_no_button_name_and_no_task_page_in_the_agent_texts(self) -> None:
+        for lang in ("en", "zh"):
+            msgs = json.loads((ENGINE / "core" / ("messages.%s.json" % lang)).read_text(encoding="utf-8"))
+            for key in self.KEYS:
+                text = msgs[key]
+                self.assertNotIn("{@board.action.", text, (lang, key))
+                self.assertNotIn("{@desk.outbox.approve}", text, (lang, key))
+                self.assertNotIn("{url}", text, (lang, key))
+                self.assertNotIn("task page", text.lower(), (lang, key))
+                self.assertNotIn("任务页", text, (lang, key))
+            self.assertNotIn("task.step.page", msgs)
+
+
 if __name__ == "__main__":
     unittest.main()

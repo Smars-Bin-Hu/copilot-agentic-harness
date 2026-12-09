@@ -88,6 +88,7 @@ class SpendByModelTests(unittest.TestCase):
                 {"type": "assistant.turn_end", "timestamp": "2026-01-01T00:00:06Z", "data": {}}]
         found = copilot_events.read(self.record(rows))
         ran = taskinsight.ran_of([dict(prompt, n=index + 1) for index, prompt in enumerate(found["prompts"])])
+        taskinsight.add_ran_models(ran, taskinsight.credits_of([call for prompt in found["prompts"] for call in prompt["usage"]], ran, None))  # the real total of a model: all its calls, a subagent's too
         spend = {item["model"]: item["aiu"] for item in ran["models"]}
         self.assertEqual(spend, {"main-small": 2.0, "review-big": 3.0})
 

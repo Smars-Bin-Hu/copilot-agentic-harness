@@ -728,6 +728,10 @@ def handoff(root: Path, raw_task: str, what: str, env: str, detail: str = "") ->
     if not env or len(env) > ENV_LENGTH:
         raise CommandError(say("task.handoff.env", limit=ENV_LENGTH))
     task = task_ops.resolve(root, raw_task)
+    if what == "tests":
+        guide = taskstages.read(tasks.task_dir(root, task) / taskstages.GUIDE)  # the person is sent to a part of the guide: it has to be there
+        if not taskstages.guide_parts(guide, [env]).get(env.upper(), "").strip():
+            raise CommandError(say("task.handoff.no_part", guide=f"{task}/{taskstages.GUIDE}", env=env.upper()))
     with task_ops.locked(root, task) as data:
         task_ops.require_open(data)
         data["handoff"] = {"what": what, "env": env, "since": utc_now(), **({"detail": detail} if detail else {})}

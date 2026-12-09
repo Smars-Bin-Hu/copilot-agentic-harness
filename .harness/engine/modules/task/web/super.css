@@ -342,7 +342,8 @@ a.sa-task:hover{text-decoration:underline}
 .sa-clipnm{min-width:0;overflow-wrap:anywhere}
 .sa-acttext{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;opacity:.85;max-height:7.5em;overflow:auto}
 .sa-actrow button.act{display:inline-block;max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}  /* a long title or ref in a label ("Rename to ...") is cut, never past the card */
-.sa-actrow.done{opacity:.65}
+.sa-actrow.done{flex-direction:row;align-items:center;gap:6px}
+.sa-donemark{color:var(--good-dot);font-weight:700}
 .sa-actrow.no{flex-direction:row;flex-wrap:wrap;gap:6px;opacity:.75}
 .sa-actwhy{font-size:13px;overflow-wrap:anywhere}
 .sa-actbad{flex:1 1 100%}
@@ -364,19 +365,7 @@ a.sa-task:hover{text-decoration:underline}
 /* a held call: the code as a chip, the command in the code font, cut to one line; View, the code box, Approve in one row */
 .sa-acts.sa-calls{flex-direction:column;flex-wrap:nowrap;align-items:stretch;gap:6px}  /* nowrap: a wrapping column is as wide as its widest line, and a long command would push the card out */
 .sa-row.item.err .sa-bub.fwd{border-color:var(--bad-line,var(--bad))}
-.sa-callgo .sa-open{margin-left:auto}
-.sa-call{display:flex;flex-direction:column;gap:4px;min-width:0}
-.sa-callh{display:flex;align-items:center;gap:6px;min-width:0;font-size:12.5px}
-.sa-sys{font-size:11.5px;color:var(--soft);flex:none;white-space:nowrap}
-.sa-ctitle{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
-.sa-callgo{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.sa-callgo .act{margin:0}
-.sa-code{width:9.5em;min-width:0;font:12.5px var(--mono);padding:3px 7px;box-sizing:border-box}
-.sa-seen{color:var(--good-dot);font-weight:700;font-size:13px;margin-left:-2px}
-.sa-seen[hidden]{display:none}
-.sa-code.wrong{border-color:var(--bad,#c0392b);outline:1px solid var(--bad,#c0392b)}
-.sa-view.pulse,.sa-code.pulse{animation:sapulse 1.4s ease-in-out infinite}
-@keyframes sapulse{50%{box-shadow:0 0 0 3px var(--hot-bg)}}
+.sa-call{display:block;min-width:0}.sa-call .tk-call-facts{margin:2px 0 6px}.sa-call .tk-cmd-peek{margin:0 0 6px}.sa-call .tk-call-say{font-size:13.5px;margin:0 0 2px}.sa-call .tk-code-in .sub{display:none}  /* the held call's card is the task page's (callview.js); in the narrow bubble the code box says its own placeholder */
 .sa-actbad{flex:1 1 100%;min-width:0}
 .sa-actbad:empty{display:none}
 .sa-steerrow{flex:1 1 100%;display:flex;align-items:center;gap:6px;min-width:0}
@@ -398,9 +387,7 @@ a.sa-task:hover{text-decoration:underline}
 
 /* the direct message (superdirect.js): the counter and the options icon next to Send, the files under the box, and the options menu (a small popover over the page, kept inside the view) */
 .sa-off{display:none!important}
-.sa-dcount{align-self:center;flex:none;font-size:11px;color:var(--soft);white-space:nowrap}
-.sa-dcount.over{color:var(--bad,#c0392b)}
-.sa-dcount[hidden],.sa-dopt[hidden]{display:none}
+.sa-dopt[hidden]{display:none}
 .sa-dopt{position:relative;border:0;background:transparent;color:var(--soft);border-radius:9px;width:30px;height:30px;flex:none;font:inherit;font-size:18px;line-height:1;cursor:pointer}
 .sa-dopt:hover,.sa-dopt[aria-expanded="true"]{background:var(--hover);color:var(--ink)}
 .sa-ddot{position:absolute;top:5px;right:5px;width:7px;height:7px;border-radius:50%;background:var(--hot-dot)}
@@ -422,8 +409,6 @@ a.sa-task:hover{text-decoration:underline}
 .sa-ytext.sa-clip{max-height:calc(8 * 1.45em);overflow:hidden}
 .sa-ymore{display:block}
 .sa-row.me .sa-ymore{color:inherit;border-color:currentColor;opacity:.85}
-.sa-to{padding:0 4px 4px;font-size:11.5px;color:var(--hot);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sa-to[hidden]{display:none}
 .sa-reply .sa-dopt{align-self:flex-end}
 
 /* the closed tasks (1.8.17): one control at the end of the avatar strip, its small list, the "closed" mark in the "@" list, and the "Reopen" mark above the input */
@@ -446,12 +431,6 @@ a.sa-task:hover{text-decoration:underline}
 .sa-cl-title{font-size:11.5px;color:var(--soft)}
 .sa-optx{margin-left:6px;border:1px solid var(--line2);border-radius:999px;padding:0 7px;font-size:11px;color:var(--soft)}
 .sa-opt.on .sa-optx,.sa-opt:hover .sa-optx{color:inherit;border-color:currentColor}
-.sa-to.sa-reopen{white-space:normal;overflow:visible;overflow-wrap:anywhere;line-height:1.45}
-.sa-to.sa-reopen.new{color:var(--hot)}
-.sa-to.sa-reopen.same{color:var(--good)}
-.sa-to.sa-reopen.no{color:var(--bad)}
-.sa-to-main{font-weight:600}
-.sa-to-rest{font-weight:400}
 .sa-to-link{display:inline;border:0;background:none;padding:0;margin:0 0 0 2px;font:inherit;font-weight:600;color:var(--ink);text-decoration:underline;cursor:pointer;vertical-align:baseline}
 .sa-to-link:disabled{opacity:.5;cursor:default}
 .sa-to-link:focus-visible{outline:2px solid var(--ink);outline-offset:2px;border-radius:3px}
@@ -527,12 +506,6 @@ a.sa-task:hover{text-decoration:underline}
 @media (prefers-reduced-motion:reduce){.sa-row.note.sa-nflash .sa-bub{animation:none}}
 .sa-row.note .sa-ntask{font-weight:600;max-width:min(260px,60%)}
 /* Step 9b, what is inside a card: Do not approve, Read all, the file of a saved report, the go-on button */
-.sa-norow{flex:1 1 100%;display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;font-size:12.5px}
-.sa-norow[hidden]{display:none}
-.sa-norow .sa-noline{flex:1 1 180px;width:auto;min-width:0;box-sizing:border-box}
-.sa-norow .sa-noline:disabled{opacity:.5}
-.sa-nochip{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:999px;padding:1px 10px}
-.sa-nochip.on{border-color:var(--hot-line);background:var(--hot-bg);color:var(--hot)}
 .sa-pvall{margin:2px 0 4px;font-size:12px;padding:1px 10px;border-radius:999px}
 .sa-pvfull{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:12.5px var(--mono);line-height:1.5}
 .sa-pvfoot{align-items:center;gap:8px;flex-wrap:wrap}
@@ -581,20 +554,6 @@ a.sa-task:hover{text-decoration:underline}
 .sa-bub.fwd .sa-fw>.sa-task{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto}
 .sa-bub.fwd .sa-fw>.sa-why,.sa-bub.fwd .sa-fw>.sa-when,.sa-openic{flex:none;white-space:nowrap}
 /* F26: the 1:1 view of one task inside the Super tab: its name and a back arrow, the agent's latest words, the question highlighted; the input sends to it */
-.sa-one{flex:1 1 0;min-height:0;display:flex;flex-direction:column}
-.sa-one[hidden]{display:none}
-.sa-one-on .sa-body,.sa-one-on .sa-filter,.sa-one-on .sa-to{display:none!important}
-.sa-onehead{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line);flex:none;min-width:0}
-.sa-oneback{width:30px;height:30px;border:0;border-radius:8px;background:none;color:var(--soft);cursor:pointer;font-size:16px;flex:none}
-.sa-oneback:hover,.sa-oneback:focus-visible{background:var(--hover);color:var(--ink)}
-.sa-onename{border:0;background:none;padding:2px 6px;border-radius:6px;font:600 14px var(--mono);color:var(--ink);cursor:pointer;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sa-onename:hover,.sa-onename:focus-visible{background:var(--hover);text-decoration:underline}
-.sa-onebody{flex:1 1 0;min-height:0;overflow:auto;padding:12px 0 6px;display:flex;flex-direction:column;gap:10px;overscroll-behavior:contain}
-.sa-onebody .sa-bub{user-select:text}
-.sa-oneq{border:1px solid var(--hot-line);background:var(--hot-row);box-shadow:inset 3px 0 0 var(--hot-dot);border-radius:10px;padding:10px 12px}
-.sa-oneqh{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--hot);margin-bottom:4px}
-.sa-oneqh .sa-when{font-weight:400;color:var(--soft)}
-.sa-onenone,.sa-onewait{color:var(--soft);font-size:12.5px}
 /* F27: a handled wait: a green word, the countdown, Undo while the record allows one */
 .sa-bub.fwd .sa-why.ok{color:var(--good)}
 .sa-bub.fwd .sa-why.ok .sa-wdot{background:var(--good-dot)}
@@ -638,3 +597,25 @@ a.sa-task:hover{text-decoration:underline}
 .sa-md blockquote{margin:.5em 0;padding:.1em .9em;border-left:3px solid var(--line);color:var(--soft)}
 .sa-md .hp-tw{overflow-x:auto;margin:.5em 0}.sa-md table{border-collapse:collapse;font-size:12.5px;min-width:100%}.sa-md th,.sa-md td{padding:4px 10px 4px 0;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}.sa-md th{font-weight:650}
 .sa-md a{color:var(--run)}.sa-md a.sa-place code{text-decoration:underline;text-underline-offset:2px}
+
+/* Expand (a wait card): the task page's own drawing of the agent's last turn, in a frame inside the card; the corner sizes it */
+.sa-round{resize:vertical;overflow:hidden;height:300px;min-height:110px;max-height:75vh;margin:6px 0 8px;padding-bottom:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);box-sizing:border-box}
+.sa-roundframe{display:block;width:100%;height:100%;border:0;background:transparent}
+.sa-acts.sa-calls > .sa-expand{align-self:flex-start;width:auto;flex:0 0 auto}
+/* The Super view talks with the person only (2026-12): "@task" asks it to pass words on. The chip of the name in the person's bubble; the withdraw key beside the newest unanswered words; the send key as a stop key;
+   the relay card (words, Send, Drop; the board's own stamp while the send is held; Sent, then Received). */
+.sa-at{display:inline-block;max-width:16em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom;padding:0 7px;margin-right:5px;border-radius:9px;background:color-mix(in srgb,currentColor 18%,transparent);font-weight:600}
+.sa-back{align-self:center;border:1px solid var(--line2);background:var(--card);color:var(--soft);cursor:pointer;font-size:13px;line-height:1;width:24px;height:24px;padding:0;border-radius:50%;flex:none}
+.sa-back[hidden]{display:none}
+.sa-back:hover,.sa-back:focus-visible{color:var(--ink);background:var(--hover)}
+.sa-back:disabled{opacity:.5;cursor:default}
+.sa-send.stop{background:var(--card);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line2);font-size:11px}
+.sa-send.stop:hover{background:var(--hover)}
+.sa-relay .sa-acttextbox{flex:none;width:100%;box-sizing:border-box;margin-top:6px;max-height:40vh}
+.sa-relay .sa-acttextbox.sa-ro{background:none;border-color:transparent;resize:none;color:var(--soft)}
+.sa-relaygo{display:flex;align-items:center;gap:6px;margin-top:6px;min-height:30px}
+.sa-drop{color:var(--soft)}
+.sa-actrow.sa-dropped{color:var(--soft)}
+.sa-relayed.got .sa-donemark{letter-spacing:-.35em;padding-right:.35em}
+.sa-actrow.done .sa-task{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sf-took,.sf-tok{white-space:nowrap}

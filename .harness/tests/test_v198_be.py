@@ -64,11 +64,7 @@ class SuperWordsAndFileLinksTests(unittest.TestCase):
 
     def test_the_1_1_view_reads_the_items_as_chatlive_writes_them(self) -> None:
         source = (TASK_DIR / "chatlive.py").read_text(encoding="utf-8")
-        self.assertIn('"k": "text"', source)  # what the items say
-        sup = (WEB / "super.js").read_text(encoding="utf-8")
-        self.assertIn('(one.k || one.kind) === "text"', sup)
-        self.assertIn("MDLITE.blocks(one.blocks, place)", sup)
-        self.assertIn('TASKWIN.open(task, "files/" + path)', sup)
+        self.assertIn('"k": "text"', source)  # what the items say (1.9.19: Super's 1:1 pane is gone; MDLITE below is what Live still draws with)
 
     def test_mdlite_links_only_the_places_the_caller_takes(self) -> None:
         import json as _json
@@ -113,9 +109,7 @@ class SuperEmptyAnswerTests(unittest.TestCase):
 
     def test_an_answer_with_no_text_says_why_in_words(self) -> None:
         source = (WEB / "super.js").read_text(encoding="utf-8")
-        # 1.9.18: the bubble keeps its text node so a later redraw can replace it (agentRefresh); it is still answerText's.
-        self.assertIn('const text = answerText(message);', source)
-        self.assertIn('h("div", {class: "sa-bub agent"}, text, actCard(message), under)', source)
+        self.assertIn('const text = answerText(message);\n      const bub = h("div", {class: "sa-bub agent"}, text, actCard(message), under);', source)
         for key in ("super.answer.stopped", "super.answer.error", "super.hist.noanswer"):
             self.assertIn(f'"{key}"', source)
             for language in ("en", "zh"):

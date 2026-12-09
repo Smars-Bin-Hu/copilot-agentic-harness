@@ -56,6 +56,7 @@ const ACTIONS = (function () {
     if (String(data.step === undefined ? "act" : data.step) !== "act") return false;
     if (path === API + "act") return HOLD_ACTS.includes(String(data.action || ""));
     if (path === API + "send") return HOLD_SEND_KINDS.includes(String(data.kind || ""));
+    if (path === API + "super/send") return data.relay === true;  // the Send of a relay card of the Super view; the other sends of that path are not held (boardacts.py `holdable`)
     return HOLD_PATHS.includes(path);
   };
   let holdOn = true;  // false once the board answered a held kind of call without a `due` (the policy says 0): the next press is drawn the old way from the start

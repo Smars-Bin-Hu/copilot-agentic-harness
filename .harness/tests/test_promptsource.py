@@ -34,7 +34,7 @@ class TableTests(unittest.TestCase):
 
     def test_every_block_of_the_stop_hook_is_in_the_table(self) -> None:
         blocks = re.findall(r"Decision\(block=True, reason=([^\n]*)", HANDLER)
-        self.assertEqual(len(blocks), 9, "a new `block=True` in handler.py: register its key in promptsource.MESSAGE_KEYS and count it here")
+        self.assertEqual(len(blocks), 10, "a new `block=True` in handler.py: register its key in promptsource.MESSAGE_KEYS and count it here")
         named = {key for line in blocks for key in re.findall(r'say\("([a-z0-9_.]+)"', line)} | set(re.findall(r'say\("(task\.done\.[a-z]+)"', HANDLER))
         named.add("autorun.push")  # the autorun block is `autorun.on_stop`'s text: `say("autorun.push") + the next step`
         self.assertGreaterEqual(len(named), 9)

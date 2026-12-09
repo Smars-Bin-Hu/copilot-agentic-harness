@@ -1,0 +1,192 @@
+"""The files the agent wrote in this prompt, judged at Stop (the files push).
+
+The board sees a problem in a task file at once (REQ.md still holds template text, a plan edited after its approval, a guide with no part for the environment
+the person is sent to) and the person is refused a step; the agent only learns it at the start of the next prompt, one wasted round later. Here the agent is told
+once per prompt, at Stop, in one block with one line per problem: the file, what is wrong, how to fix it.
+
+Only files written in this prompt are judged: the edit tools record them (`relay["docs"]`, see `doc_of`); a file written by a shell command is found by its time
+(not before the prompt began, `relay["at"]`). The five checks:
+
+  1. REQ.md holds template text (`tasks.req_unfilled_sections`), in every tier.
+  2. PLAN.md was written after its approval, or REQ.md after the person confirmed it: the approval lapsed. Not after a delivery.
+  3. A hand-over of tests waits for an environment that TEST-GUIDE.md has no part for (`task handoff tests` refuses this itself; this is the backup).
+  4. DEV/ or COMMIT-MESSAGE.md changed after the promote dry run: its plan no longer holds. Looked at by time first; only a file newer than the dry run makes the
+     plan again (`task.make_plan` runs git).
+  5. "Autorun after the plan is approved" is set and PLAN.md or TODO.md was written, but the run could not start for what the agent can write.
+
+Nothing is said for a delivered task, a run that is on, a turn that asks the person a question, or with `files_reminder` off (`policy.py`).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from core import messages, procenv, tasks
+from core.paths import cli_command, repo_root
+
+from . import commitmsg, taskstages
+
+DOCS = {tasks.REQ_FILE.lower(): "req", tasks.PLAN_NAME.lower(): "plan", taskstages.GUIDE.lower(): "guide", commitmsg.FILE.lower(): "commit", tasks.TODO_FILE.lower(): "todo"}
+TEMPLATE_FOLDER = Path(".harness") / "contracts" / "templates" / "task"
+LANGUAGES = ("en", "zh")
+
+
+def say(key: str, /, **values: Any) -> str:
+    return messages.text(key, command=cli_command(), **values)
+
+
+def doc_of(name: str, relative: str) -> str:
+    """Which file of the task a write was, by its path relative to the repository (lower case): `req`, `plan`, `guide`, `commit`, `todo`, `dev` (anything under DEV/), or empty."""
+    prefix = name.lower().rstrip("/") + "/"
+    if not relative.startswith(prefix):
+        return ""
+    rest = relative[len(prefix):]
+    return "dev" if rest.startswith(tasks.DEV_NAME.lower() + "/") else DOCS.get(rest, "")
+
+
+def _stamp(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def _epoch(text: Any) -> float:
+    """An ISO moment of the task's records as seconds, 0 when it is not one."""
+    try:
+        moment = datetime.fromisoformat(str(text))
+        return (moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)).timestamp()
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _templates(root: Path, name: str) -> List[str]:
+    found = []
+    for folder in ("", messages.language(), messages.DEFAULT_LANGUAGE, *LANGUAGES):
+        for base in (root, repo_root()):
+            try:
+                found.append((base / TEMPLATE_FOLDER / folder / name).read_text(encoding="utf-8"))
+            except OSError:
+                continue
+    return found
+
+
+def untouched(root: Path, task: str, name: str) -> bool:
+    """The file is the template as `task new` made it, in either language (a shell write that did not change it; a task made in this prompt has its template written in it)."""
+    from . import task as task_ops, tasklife
+
+    try:
+        text = (tasks.task_dir(root, task) / name).read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return False
+    mine = "\n".join(text.replace("\r\n", "\n").split("\n")).strip()
+    values = {"name": task_ops.name_of(task)}
+    return any(mine == tasklife.fill(item, values).replace("\r\n", "\n").strip() for item in _templates(root, name))
+
+
+def written(root: Path, task: str, state: Dict[str, Any]) -> set:
+    """The files of the task written in this prompt: what the edit tools recorded, and the files whose time is not before the prompt began (a shell write). `dev` is only by the record here;
+    a check that needs DEV/ looks at its files itself."""
+    found = set(state.get("docs") or [])
+    since = float(state.get("at") or 0)
+    folder = tasks.task_dir(root, task)
+    if since:
+        for file, doc in ((tasks.REQ_FILE, "req"), (tasks.PLAN_NAME, "plan"), (taskstages.GUIDE, "guide"), (commitmsg.FILE, "commit"), (tasks.TODO_FILE, "todo")):
+            if doc not in found and _stamp(folder / file) >= since and not untouched(root, task, file):
+                found.add(doc)
+    return found
+
+
+def req_template(root: Path, task: str) -> List[str]:
+    sections = [heading for heading, _count in tasks.req_unfilled_sections(root, task)]
+    if not sections:
+        return []
+    return [say("files.req.template", req=f"{task}/{tasks.REQ_FILE}", sections=", ".join(item for item in sections if item) or tasks.REQ_FILE)]
+
+
+def lapsed(root: Path, task: str, data: Dict[str, Any], docs: set) -> List[str]:
+    """The approval of the plan or the confirmation of the requirement no longer holds after a write of the file in this prompt."""
+    from . import task as task_ops
+
+    out: List[str] = []
+    plan_was = bool((data.get("plan") or {}).get("approved_sha256"))
+    plan_lapsed = plan_was and data.get("kind") != "test" and not tasks.plan_approved(root, task, data)  # a test task writes nothing back: its plan is not asked for
+    if "req" in docs and task_ops.req_state(root, task) == "changed":
+        also = say("files.lapsed.req.plan") if plan_lapsed and "plan" not in docs else ""
+        out.append(say("files.lapsed.req", req=f"{task}/{tasks.REQ_FILE}", plan=also))
+    if "plan" in docs and plan_lapsed:
+        out.append(say("files.lapsed.plan", plan=f"{task}/{tasks.PLAN_NAME}"))
+    return out
+
+
+def guide_part(root: Path, task: str, data: Dict[str, Any], docs: set, since: float) -> List[str]:
+    """The task waits for the person's tests in an environment and the guide has no part for it (this prompt wrote the guide or made the hand-over)."""
+    handoff = data.get("handoff") if isinstance(data.get("handoff"), dict) else {}
+    env = str(handoff.get("env") or "").strip()
+    if handoff.get("what") != "tests" or not env:
+        return []
+    if "guide" not in docs and not (since and _epoch(handoff.get("since")) >= since):
+        return []
+    guide = taskstages.read(tasks.task_dir(root, task) / taskstages.GUIDE)
+    if taskstages.guide_parts(guide, [env]).get(env.upper(), "").strip():
+        return []
+    return [say("files.guide.part", guide=f"{task}/{taskstages.GUIDE}", env=env.upper())]
+
+
+def promote_stale(root: Path, task: str, data: Dict[str, Any], docs: set, since: float) -> List[str]:
+    """DEV/ or COMMIT-MESSAGE.md changed after the dry run. Time first (one stat for each file); the plan is made again (git) only when a file is newer than the dry run."""
+    from . import task as task_ops
+
+    record = data.get("promote") if isinstance(data.get("promote"), dict) else {}
+    at = _epoch(record.get("at"))
+    if record.get("state") != "dry_run" or not at or not record.get("plan_sha256"):
+        return []
+    floor_dev = at if "dev" in docs else max(at, since)  # a file the edit tools wrote counts from the dry run; any other only when it was touched in this prompt
+    floor_commit = at if "commit" in docs else max(at, since)
+    newer = _stamp(tasks.task_dir(root, task) / commitmsg.FILE) > floor_commit
+    if not newer:
+        try:
+            newer = any(_stamp(path) > floor_dev for _key, path in task_ops.dev_files(root, task))
+        except OSError:
+            return []
+    if not newer:
+        return []
+    try:
+        with procenv.using({**procenv.environ(), "GIT_OPTIONAL_LOCKS": "0"}, procenv.cwd()):  # a Stop hook only looks: `git status` must not refresh the index of the person's repository
+            same = task_ops.make_plan(root, task, data)["plan_sha256"] == record["plan_sha256"]
+        if same:
+            return []
+    except Exception:  # noqa: BLE001 - a plan that cannot be made is the promote's to say; a reminder is not worth a failed Stop
+        return []
+    return [say("files.promote.stale", task=task)]
+
+
+def autorun_need(root: Path, task: str, data: Dict[str, Any], docs: set) -> List[str]:
+    """"Autorun after the plan is approved" is set, the agent wrote the plan or the steps, and what it can write is still missing. The approval is the person's: not named."""
+    from . import autorun, tasklife, task as task_ops
+
+    if not data.get(tasklife.AUTORUN_PLAN_KEY) or not ({"plan", "todo"} & docs):
+        return []
+    found = autorun.needs(root, task, data)
+    missing = []
+    if "plan" in found:
+        missing.append(say("files.autorun.plan"))
+    if "todo" in found:
+        missing.append(say("files.autorun.todo", todo=f"{task}/{tasks.TODO_FILE}", task=task_ops.name_of(task)))
+    return [say("files.autorun.need", missing="; ".join(missing))] if missing else []
+
+
+def problems(root: Path, task: str, data: Dict[str, Any], state: Dict[str, Any]) -> List[str]:
+    """One line for each problem of the files written in this prompt, in the order of the five checks."""
+    docs = written(root, task, state)
+    since = float(state.get("at") or 0)
+    out: List[str] = []
+    if "req" in docs:
+        out += req_template(root, task)
+    out += lapsed(root, task, data, docs)
+    out += guide_part(root, task, data, docs, since)
+    out += promote_stale(root, task, data, docs, since)
+    out += autorun_need(root, task, data, docs)
+    return out

@@ -27,7 +27,7 @@ _HEADING = re.compile(r"^(#{1,6})\s*(.*?)\s*$")
 _ITEM = re.compile(r"\[([TRA])(\d{1,3})\]")
 _RUN_ENV = re.compile(r"\[R(\d{1,3})\]\s*`?([A-Za-z][A-Za-z0-9_-]{0,39})`?\s*[:：]")
 _CITED = re.compile(r"(?<![A-Za-z0-9])\[?([TRA])(\d{1,3})\]?(?![A-Za-z0-9])")  # an item named in a basis, with or without its brackets
-_PLACEHOLDER = re.compile(r"\[[TRA]\d{1,3}\]\s*<")
+_PLACEHOLDER = re.compile(r"\[[TRA]\d{1,3}\]\s*<")  # an item that opens with `<`: still the template's (wider than `tasks.PLACEHOLDER`, which also takes the nested `<ENV>` line: the two agree on every line of the template)
 _BULLET = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*)$")
 _BASIS = re.compile(r"\|\s*(?:basis|依据)\s*[:：]", re.IGNORECASE)
 _PLACE = re.compile(r"^\s*[`*]*([^\s`*|]+?):(\d+)(?:\s*[-–]\s*\d+)?[`*]*(?=[\s,;:)]|$)")  # markdown marks around it are allowed
@@ -57,9 +57,12 @@ def done_items(root: Path, task: str) -> Dict[str, Any]:
             continue  # a line of the template left as it was is not an item
         for group, number in _ITEM.findall(line):
             name = f"{group}{int(number)}"
+            words = _ITEM.sub("", _BULLET.sub(r"\1", line), count=1).strip(" :：")
+            if tasks._NOTHING.match(words):
+                continue  # `- [A1] none`: the template's slot, answered with "none": no item
             if name not in found[group]:
                 found[group].append(name)
-                found["text"][name] = _ITEM.sub("", _BULLET.sub(r"\1", line), count=1).strip(" :：")
+                found["text"][name] = words
         for number, env in _RUN_ENV.findall(line):
             found["envs"][f"R{int(number)}"] = env.upper()
     return found

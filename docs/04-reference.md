@@ -216,6 +216,7 @@ The defaults are in `.harness/policies/<file>`; overrides go in the `.override.j
 | gate.json | `circuit_breaker.repeat_limit` | After how many times the same refusal is replaced with one that says to stop retrying |
 | task.json | `fetch.max_files` | How many files one `task fetch` may fetch at most |
 | task.json | `task_file_reminder` | When files were written in a task and `TASK.md` was not updated, the agent is reminded once before it ends |
+| task.json | `files_reminder` | The files the agent wrote in a prompt are checked once, before it ends, for what you would be refused for (`REQ.md` with template text left, a plan or requirement changed after its approval, `TEST-GUIDE.md` with no part for the environment you are sent to, `DEV/` or `COMMIT-MESSAGE.md` changed after the promote dry run, an armed autorun that cannot start), and the agent is told what to fix. Default true; `false` turns it off |
 | task.json | `kb_offer` | While a registered knowledge base is not built (`kb status`), the agent offers the next step once per session, at a stop of a task that is not a `kb` task and not in autorun. `false` turns it off |
 | task.json | `review.extra_checks` | For a task with n checks, how many checks beyond the n are possible. When they are used up, you have to decide in the terminal |
 | task.json | `review.max_n` | The largest n a task can take |
@@ -298,7 +299,7 @@ They are answered by [the Copilot extension](../.github/extensions/harness/) (no
 | `PostToolUseFailure` | observe (when a tool call fails there is only this event, no `PostToolUse`; the log records the tool name and the error the platform gives) |
 | `SubagentStart` | task (tells the reviewer where the review package is; tells the mapper it is read only and hands in a summary only) |
 | `SubagentStop` | No module handles it; the core uses it to note the end of a subagent |
-| `Stop` | task (blocks once when the work does not have enough passes, or when task files were written and `TASK.md` was not updated; with autorun on for the task, makes the scheduler go on with the next step by the facts, or lets it stop and records the reason; after `stop_cap` blocks in a row it lets go and the board relays) |
+| `Stop` | task (blocks once when the work does not have enough passes, or when task files were written and `TASK.md` was not updated, or, once per prompt, when a file written in this prompt has a problem you would be refused for (`REQ.md` still holding template text, a plan or requirement changed after its approval, `TEST-GUIDE.md` with no part for the environment of a hand-over, `DEV/` or `COMMIT-MESSAGE.md` changed after the promote dry run, an armed autorun that cannot start); with autorun on for the task, makes the scheduler go on with the next step by the facts, or lets it stop and records the reason; after `stop_cap` blocks in a row it lets go and the board relays) |
 
 **Which tools get a `PostToolUse`.** The extension is asked after every tool call; nothing filters them by name. `post_kinds` in `.harness/engine/adapters/tool_kinds.json` lists the kinds of tool that something is done after (read, search, terminal, edit, create, subagent, ask).
 

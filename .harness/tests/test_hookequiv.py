@@ -95,6 +95,7 @@ EXCLUDED: Dict[str, str] = {
     "test_open_connection": "1 minute (42 calls of one card)",
     "test_intake": "1 minute (42 calls; it starts boards)",
     "test_taskstages": "1 minute (34 calls of the stages of a task)",
+    "test_files_stop": "3 minutes (about 100 calls of the Stop hook and the edit hooks: the files push); run it with HOOKEQUIV_FILES=test_files_stop when the Stop hook or filesstop.py changes",
     "test_replay": "one of its tests asserts that the median hook process takes under 300 ms, which the routed run (two judgments of every call, and several files at once) does not keep on a busy computer; run it alone with HOOKEQUIV_FILES=test_replay",
     # not routed: these send their calls another way, so the service cannot be asked about the same ones here
     "test_copilot_sdk": "calls `hook.process` in its own process (the recorded Copilot payloads), not the hook process",

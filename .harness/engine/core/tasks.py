@@ -135,8 +135,9 @@ _HEADING = re.compile(r"^#{1,6}\s*(.*?)\s*$")
 _CONFIRM_WORDS = re.compile(r"用户确认|user confirmed", re.IGNORECASE)
 
 
-# A line of REQ.md that is still the template's: only `<...>` (after a list mark and an item number, like `- [R1] <ENV>: <...>`). Real text that holds an angle bracket is not the whole line.
-PLACEHOLDER = re.compile(r"^(?:[-*]\s+)?(?:\[[TRA]\d+\]\s+)?<[^<>\n]+>(?::\s*<[^<>\n]+>)?\s*$")
+# A line of REQ.md that is still the template's: only `<...>` (after a list mark and an item number), or `<...>: <...>` (`- [R1] <ENV>: <... RUNS/<ENV>/>`: the second part may hold a `<...>` of its own, so it runs to the last `>` of the line).
+# Real text that holds an angle bracket is not the whole line.
+PLACEHOLDER = re.compile(r"^(?:[-*]\s+)?(?:\[[TRA]\d+\]\s+)?<[^<>\n]+>(?:[:\uff1a]\s*<[^\n]+>)?\s*$")
 _OPEN_ASKS = ("not clear yet", "没问清的")  # the section of REQ.md that holds the questions for the person
 _NOTHING = re.compile(r"^(?:none|nothing|n/?a|无|没有|暂无)[.。]?$", re.IGNORECASE)
 

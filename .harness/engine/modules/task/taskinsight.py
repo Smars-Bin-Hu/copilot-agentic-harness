@@ -61,6 +61,11 @@ def share(part: Optional[float], whole: Optional[float]) -> float:
 
 
 def percent(value: float) -> str:
+    """A share for a sentence: never 100% unless it is all of it, never 0% unless it is none (a share from 0.995 to under 1 reads >99%, one above 0 and under 0.005 reads <1%)."""
+    if 0.995 <= value < 1:
+        return ">99%"
+    if 0 < value < 0.005:
+        return "<1%"
     return f"{value * 100:.0f}%"
 
 
@@ -1032,7 +1037,10 @@ def findings(result: Dict[str, Any]) -> List[Dict[str, Any]]:
     found: List[Dict[str, Any]] = []
 
     def note(kind: str, weight: float, **values: Any) -> None:
-        found.append({"kind": kind, "weight": round(weight, 4), "text": say(f"insight.finding.{kind}", **values)})
+        found.append({"kind": kind, "weight": round(weight, 4), "values": values})  # worded last: what a sentence leaves out depends on the sentences that are kept
+
+    def pct(part: Optional[float], whole: Optional[float]) -> str:
+        return percent(part / whole if part and whole else 0.0)  # not rounded before the test: 0.99996 is not "100%"
 
     if not prompts:
         return found
@@ -1041,33 +1049,34 @@ def findings(result: Dict[str, Any]) -> List[Dict[str, Any]]:
     if waiting >= 60 and result["waits"]:  # B7: one share everywhere, waiting / (working + waiting); waiting for an approval is working time
         longest = result["waits"][0]
         note(
-            "waiting", share(waiting, active + waiting), waiting=clock(waiting), active=clock(active), share=percent(share(waiting, active + waiting)),
+            "waiting", share(waiting, active + waiting), waiting=clock(waiting), active=clock(active), share=pct(waiting, active + waiting),
             longest=clock(longest["seconds"]), prompt=longest["after_prompt"], reason=say(f"insight.wait.{longest['reason']}"),
         )
     if (totals.get("paused_s") or 0) >= 60:
         note("paused", 0.0, time=clock(totals["paused_s"]))
     slowest = max(prompts, key=lambda entry: entry["active_s"])
     if len(prompts) > 1 and slowest["active_s"] >= 30:
-        note("slow_prompt", share(slowest["active_s"], active), prompt=slowest["n"], time=clock(slowest["active_s"]), share=percent(share(slowest["active_s"], active)), why=where_time_went(slowest))
+        note("slow_prompt", share(slowest["active_s"], active), prompt=slowest["n"], time=clock(slowest["active_s"]), share=pct(slowest["active_s"], active), why=where_time_went(slowest))
     if totals["model_s"] is not None and active:
         parts = [(totals[key] or 0.0, say(f"insight.part.{key[:-2]}")) for key in ("model_s", "tool_s", "approval_s", "subagent_s")]
-        top = max(parts)
-        note("time_split", share(top[0], active) * 0.5, part=top[1], time=clock(top[0]), share=percent(share(top[0], active)))
-        if (totals["approval_s"] or 0) >= 30:
-            note("approval", share(totals["approval_s"], active), time=clock(totals["approval_s"]), share=percent(share(totals["approval_s"], active)))
+        top = max(zip((totals[key] or 0.0 for key in ("model_s", "tool_s", "approval_s", "subagent_s")), ("model", "tool", "approval", "subagent"), (item[1] for item in parts)))
+        says_approval = (totals["approval_s"] or 0) >= 30
+        note("time_split", share(top[0], active) * 0.5, part=top[2], time=clock(top[0]), share=pct(top[0], active), twin="approval" if says_approval and top[1] == "approval" else "")
+        if says_approval:
+            note("approval", share(totals["approval_s"], active), time=clock(totals["approval_s"]), share=pct(totals["approval_s"], active))
     priced = [entry for entry in prompts if entry["aiu"]]
     if totals["aiu"] and len(priced) > 1:
         dearest = max(priced, key=lambda entry: entry["aiu"])
         note(
-            "dear_prompt", share(dearest["aiu"], totals["aiu"]), prompt=dearest["n"], aiu=amount(dearest["aiu"]), share=percent(share(dearest["aiu"], totals["aiu"])),
+            "dear_prompt", share(dearest["aiu"], totals["aiu"]), prompt=dearest["n"], aiu=amount(dearest["aiu"]), share=pct(dearest["aiu"], totals["aiu"]),
             turns=dearest["turns"], context=amount(dearest["context_tokens"]),
         )
     if credits and credits["total"] and credits["reread"]["total"]:
         reread = credits["reread"]
-        note("reread", reread["share"], aiu=amount(reread["total"]), share=percent(reread["share"]), expired=amount(reread["expired"]), warm=amount(reread["warm"]),
-             sub=amount(reread["total"] - reread["main"]), sub_share=percent(share(reread["total"] - reread["main"], reread["total"])))
+        sub = reread["total"] - reread["main"]
+        note("reread", reread["share"], aiu=amount(reread["total"]), share=percent(reread["share"]), expired=reread["expired"], warm=reread["warm"], sub=sub, sub_share=pct(sub, reread["total"]))
         if credits["cause"]["warm"] >= 0.05 * credits["total"]:
-            note("warm_rewrite", share(credits["cause"]["warm"], credits["total"]), calls=totals["cache_warm_rewrite_calls"], aiu=amount(credits["cause"]["warm"]), share=percent(share(credits["cause"]["warm"], credits["total"])))
+            note("warm_rewrite", share(credits["cause"]["warm"], credits["total"]), calls=totals["cache_warm_rewrite_calls"], aiu=amount(credits["cause"]["warm"]), share=pct(credits["cause"]["warm"], credits["total"]))
     review = next((stage for stage in result["stages"] if stage["stage"] == CHECK), None)
     if totals["reviews"]:
         counted = {"checks": totals["reviews"], "fails": totals["review_fails"]}
@@ -1087,15 +1096,39 @@ def findings(result: Dict[str, Any]) -> List[Dict[str, Any]]:
         note("compacted", 0.25, times=totals["compactions"], prompts=messages.joined([str(entry["n"]) for entry in squeezed]), before=amount(last["before"]), after=amount(last["after"]),
              cost=say("insight.finding.compacted_cost", aiu=amount(spent)) if spent else "")
     if totals["cache_cold_calls"] and totals["cache_cold_write_tokens"] >= CACHE_COLD_WRITE_MIN:
-        note("cache_expired", 0.2, calls=totals["cache_cold_calls"], tokens=amount(totals["cache_cold_write_tokens"]))
+        gone = (credits or {}).get("cause", {}).get("expired") if credits else None  # the same thing in Credits, when the record has prices
+        note("cache_expired", 0.2, calls=totals["cache_cold_calls"], tokens=amount(totals["cache_cold_write_tokens"]),
+             cost=say("insight.finding.cache_expired.cost", aiu=amount(gone), share=pct(gone, credits["total"])) if gone and amount(gone) != "0" else "")
     first, largest = totals["context_tokens_first"], totals["context_tokens_max"]
     if first and largest and largest >= first * 1.5 and largest - first >= 10000:
         note("context", 0.3, first=amount(first), largest=amount(largest), times=f"{largest / first:.1f}")
     if totals["failed_tool_calls"] or totals["denied"] or totals["held"]:
-        note("problems", min(0.3, 0.03 * (totals["failed_tool_calls"] + totals["denied"] + totals["held"])), failed=totals["failed_tool_calls"], denied=totals["denied"], held=totals["held"])
+        counts = [(word, totals[key]) for word, key in (("failed", "failed_tool_calls"), ("denied", "denied"), ("held", "held")) if totals[key] > 0]  # only what is not 0
+        note("problems", min(0.3, 0.03 * sum(count for _word, count in counts)),
+             parts=(lambda text: text[:1].upper() + text[1:])(messages.joined([say(f"insight.finding.problems.{word}", n=count) for word, count in counts])),
+             closing=say("insight.finding.problems.closing") if totals["denied"] or totals["held"] else "")
     if result["source"] != SOURCE_EVENTS:
         note("no_usage", 0.0)
-    return sorted(found, key=lambda item: -item["weight"])[:FINDINGS_KEPT]
+    ordered = sorted(found, key=lambda item: -item["weight"])
+    kept = ordered[:FINDINGS_KEPT]
+    if any(item["kind"] == "approval" for item in kept):  # the approval sentence tells what the biggest part of the time is: the split is not told twice, and its place goes to the next finding
+        ordered = [item for item in ordered if not (item["kind"] == "time_split" and item["values"].get("twin") == "approval")]
+        kept = ordered[:FINDINGS_KEPT]
+    told = {item["kind"] for item in kept}
+    out = []
+    for item in kept:
+        values = dict(item["values"])
+        values.pop("twin", None)
+        if item["kind"] == "reread":  # a clause a kept sentence already gives is left out, and so is one whose number shows as 0
+            clauses = [("expired", "expired", "cache_expired", {}), ("warm", "warm", "warm_rewrite", {}), ("sub", "sub", "", {"share": values.pop("sub_share")})]
+            text = ""
+            for key, name, twin, extra in clauses:
+                value = values.pop(key)
+                if value > 0 and amount(value) != "0" and twin not in told:
+                    text += say(f"insight.finding.reread.{name}", aiu=amount(value), **extra)
+            values["parts"] = text
+        out.append({"kind": item["kind"], "weight": item["weight"], "text": say(f"insight.finding.{item['kind']}", **values)})
+    return out
 
 
 def where_time_went(entry: Dict[str, Any]) -> str:

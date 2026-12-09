@@ -259,10 +259,11 @@ class ReportCountsHeldApartTests(unittest.TestCase):
         """The three sentences (failed, refused, held) are one (`insight.finding.problems`, report rebuild); each of the three counts has its own place in it."""
         for language in ("en", "zh"):
             words = json.loads((ENGINE / "core" / f"messages.{language}.json").read_text(encoding="utf-8"))
-            for key in ("{failed}", "{denied}", "{held}"):
-                self.assertIn(key, words["insight.finding.problems"])
-            self.assertNotIn("try another way", words["insight.finding.problems"])
-            self.assertNotIn("换一种做法", words["insight.finding.problems"])
+            for part in ("failed", "denied", "held"):  # one part for each count, told only when it is not 0
+                self.assertIn("{n}", words["insight.finding.problems." + part])
+            for key in ("insight.finding.problems", "insight.finding.problems.closing"):
+                self.assertNotIn("try another way", words[key])
+                self.assertNotIn("换一种做法", words[key])
             self.assertTrue(words["report.tip.held"])
             for gone in ("refused", "held", "failed", "tool_results", "slow_tool"):
                 self.assertNotIn("insight.finding." + gone, words)

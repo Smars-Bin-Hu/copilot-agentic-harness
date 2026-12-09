@@ -36,6 +36,7 @@ from core.logs import read_session
 from core.paths import cli_command, utc_now
 
 from . import callmatch, common
+from .taskinsight import credits_text
 
 VERSION = 4
 NANO = copilot_events.NANO
@@ -273,12 +274,13 @@ def read_rows(path: Path, session: str, out: Dict[str, Any]) -> bool:
                 if made is None:
                     continue
                 bill = made["bill"]
-                item = {"id": "", "at": at, "session": where, "agent": agent, "model": made["model"], "aiu": made["aiu"] if made["aiu"] is not None else 0.0, "priced": made["priced"],
+                item = {"id": "", "at": at, "session": where, "agent": agent, "model": made["model"], "aiu": made["aiu"], "priced": made["priced"],  # None: no price (not 0)
                         "seconds": round(made["seconds"], 3), "input": made["input"], "output": made["output"], "cache_read": made["read"], "kind": "call", "calls": [], "who": made["who"],
                         "cause": {key: round(value, 9) for key, value in made["cause"].items()} if made["cause"] is not None else None, "warm_rewrite": made["warm_rewrite"]}
                 if made["input"] and made["read"] is not None and made["write"] is not None:
                     item["cache"], item["gap_s"] = made["state"], made["gap_s"]
                     item["cache_extra"] = cache_extra(bill)
+                    item["cache_write"] = made["write"]
                 item["tools_n"], item["tools_tokens"] = made["tools_n"], made["tools_tokens"]
                 item["billed"] = billed(bill)
                 out["models"].append(item)
@@ -472,6 +474,7 @@ def timed(out: Dict[str, Any], entries: List[Dict[str, Any]]) -> None:
         item["model_s"], item["tool_s"], item["person_s"], item["subagent_s"] = entry["model_s"], entry["tool_s"], entry["approval_s"], entry["subagent_s"]
         item["net_work_s"] = round(max(0.0, entry["active_s"] - entry["approval_s"]), 3) if entry["approval_s"] is not None else None
         item["aiu"], item["cause"] = entry["aiu"], entry.get("cause")
+        item["tool_calls"], item["running_calls"] = entry["tool_calls"], entry["running_calls"]  # the main agent's ended calls and its calls with no result: the report's numbers
 
 
 # --- one task --------------------------------------------------------------------------------------------------------------------------------------------------
@@ -592,16 +595,16 @@ def facts(out: Dict[str, Any]) -> List[Dict[str, Any]]:
     for item in out["models"]:  # a cache that ran out: the whole context read again at full price
         if item.get("cache") != "expired":
             continue
-        warm = sorted(other["aiu"] for other in out["models"] if other.get("cache") == "warm" and other["model"] == item["model"] and other["session"] == item["session"])
+        warm = sorted(other["aiu"] for other in out["models"] if other["aiu"] is not None and other.get("cache") == "warm" and other["model"] == item["model"] and other["session"] == item["session"])
         usual = warm[len(warm) // 2] if warm else None  # the middle of this model's warm calls in the task: what the call costs with its cache
-        note = say("perf.fact.cold", model=item["id"], wait=render.duration(item.get("gap_s")), tokens=item["input"] or 0, aiu=round(item["aiu"], 2))
+        note = say("perf.fact.cold", model=item["id"], wait=render.duration(item.get("gap_s")), tokens=item["input"] or 0, aiu=credits_text(item["aiu"]))
         if item.get("cache_extra") is not None:  # Copilot's own prices: what writing the context again cost over reading it from the cache
             extra = round(item["cache_extra"], 2)
-            note += say("perf.fact.cold.priced", extra=extra)
+            note += say("perf.fact.cold.priced", extra=credits_text(item["cache_extra"]), written=item.get("cache_write") or 0)
         else:  # an older record with no prices: against the middle of this model's warm calls in the task
-            extra = round(item["aiu"] - usual, 2) if usual is not None and item["aiu"] > usual else None
+            extra = round(item["aiu"] - usual, 2) if usual is not None and item["aiu"] is not None and item["aiu"] > usual else None
             if extra is not None:
-                note += say("perf.fact.cold.extra", usual=round(usual, 2), extra=extra)
+                note += say("perf.fact.cold.extra", usual=credits_text(usual), extra=credits_text(extra))
         found.append((item["at"], {"id": "", "fact": "cold", "calls": list(item["calls"]), "prompt": item["prompt"], "agent": item["agent"], "note": note, "model": item["id"], "extra": extra}))
     shape = out.get("makeup")
     part = {(item["part"], item["owner"]): item for item in (shape or {}).get("parts") or []}
@@ -611,8 +614,8 @@ def facts(out: Dict[str, Any]) -> List[Dict[str, Any]]:
         add(float("inf"), "context", [], 0, "", say(
             "perf.fact.context", calls=shape["calls"], fixed=tools["per_call"] + platform["per_call"] + harness["per_call"], tools=tools["per_call"],
             n=(shape.get("tools") or {}).get("n") or "?", groups=groups or "?", platform=platform["per_call"], harness=harness["per_call"],
-            added=part[("added", "harness")]["per_call"], skills=part[("skills", "harness")]["per_call"], tools_aiu=round(tools["aiu"], 2), platform_aiu=round(platform["aiu"], 2),
-            harness_aiu=round(sum(item["aiu"] for item in shape["parts"] if item["owner"] == "harness"), 2), aiu=round(shape["aiu"], 2)))
+            added=part[("added", "harness")]["per_call"], skills=part[("skills", "harness")]["per_call"], tools_aiu=credits_text(tools["aiu"]), platform_aiu=credits_text(platform["aiu"]),
+            harness_aiu=credits_text(sum(item["aiu"] for item in shape["parts"] if item["owner"] == "harness")), aiu=credits_text(shape["aiu"])))
     for item in out["compactions"]:
         add(item["at"], "compaction", [], item["prompt"], "", say("perf.fact.compaction", before=item.get("before") or "?", after=item.get("after") or "?"))
     for prompt in out["prompts"]:
@@ -748,6 +751,7 @@ def totals(root: Path, task: str, out: Dict[str, Any], report: Dict[str, Any]) -
         found[word] = sum(1 for call in calls if call["outcome"] == word)
     found["main_outcomes"] = {word: sum(1 for call in mine if call["outcome"] == word) for word in ("ok", "failed", "refused", "held", "running")}
     found["subagent_calls"] = len(calls) - len(mine)
+    found["tool_calls"], found["running_calls"] = top["tool_calls"], top["running_calls"]  # the report's: the main agent's ended calls and its calls with no result; `calls` = those two + `subagent_calls`
     for key, source in (("seconds", "active_s"), ("work_s", "active_s"), ("model_s", "model_s"), ("tool_s", "tool_s"), ("person_s", "approval_s"), ("subagent_s", "subagent_s"), ("aiu", "aiu")):
         found[key] = top.get(source)
     values = [item["net_work_s"] for item in prompts if item.get("net_work_s") is not None]
@@ -835,6 +839,9 @@ def collect(root: Path, task: str, report: Optional[Dict[str, Any]] = None) -> D
         out["fixed"] += part["fixed"]  # what the session's prompt was made of: all of it, the calls of the task find the nearest
         out["sessions"].append({"id": session, "source": source})
     number(out)
+    for item in out["prompts"]:  # every call started in the prompt (the whole task: the main agent's and the subagents') and the subagents' own
+        item["calls"] = sum(1 for call in out["calls"] if call["prompt"] == item["n"])
+        item["subagent_calls"] = sum(1 for call in out["calls"] if call["prompt"] == item["n"] and call.get("agent"))
     entries = report["prompts"]
     if len(entries) == len(out["prompts"]):
         timed(out, entries)

@@ -260,7 +260,7 @@ class ReportCountsHeldApartTests(unittest.TestCase):
             refused = json.loads((ENGINE / "core" / f"messages.{language}.json").read_text(encoding="utf-8"))
             self.assertNotIn("try another way", refused["insight.finding.refused"])
             self.assertIn("{held}", refused["insight.finding.held"])
-            self.assertIn("{n}", refused["report.tag.held"])
+            self.assertTrue(refused["report.tip.held"])
         self.assertNotIn("换一种做法", json.loads((ENGINE / "core" / "messages.zh.json").read_text(encoding="utf-8"))["insight.finding.refused"])
 
 

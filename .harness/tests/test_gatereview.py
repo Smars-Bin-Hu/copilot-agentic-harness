@@ -251,6 +251,6 @@ class PageTests(GateCase):
         text = self.whole(self.request("GET", "/tasks/job1/report.html")[1]["text"])
         self.assertIn("/report-save/", text)
         en, zh = (json.loads((Path(__file__).resolve().parents[1] / "engine" / "core" / f"messages.{name}.json").read_text(encoding="utf-8")) for name in ("en", "zh"))
-        for key in [key for key in en if key.startswith(("report.gate", "report.save", "report.kpi.gate", "gate.refused", "event.gate"))]:
+        for key in [key for key in en if key.startswith(("report.gate", "report.save", "gate.refused", "event.gate"))]:
             self.assertIn(key, zh)
-        self.assertIn(messages.text("report.kpi.gate"), text)  # the texts are in the file the page links
+        self.assertIn(messages.text("report.gate.title"), text)  # the texts are in the file the page links

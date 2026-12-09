@@ -289,14 +289,16 @@ class PageTests(unittest.TestCase):
                 self.assertIn(key, messages.table(language))
         self.assertNotIn("Task folder", js)  # no row of the list is made for a worker's message: the server nests it
 
-    def test_the_report_head_has_the_ran_on_line(self) -> None:
+    def test_the_report_head_has_the_model_mark_and_the_context_ring_is_in_its_card(self) -> None:
+        # report rebuild: the head keeps the model mark (`modelChip`); the peak ring moved to the Context card's closed row
         task = source("task.js")
-        self.assertIn("function ranLine()", task)
-        self.assertLess(task.index("      roundPicker(),\n      ranLine(),"), task.index("DATA.now &&"))
-        for key in ("report.ran", "report.ran.models", "report.ran.peak"):
+        self.assertIn("function modelChip()", task)
+        self.assertLess(task.index("modelChip(),\n    ];"), task.index("DATA.now &&"))
+        for key in ("report.ran.models", "report.ran.tip", "report.context.ring.tip"):
+            self.assertIn('"' + key + '"', task)
             for language in ("en", "zh"):
                 self.assertIn(key, messages.table(language))
-        self.assertIn(".ran-peak svg{", source("page.css"))  # the report page gives every svg the width of a chart: the ring has its own size
+        self.assertIn("svg.ran-ring{", source("page.css"))  # the report page gives every svg the width of a chart: the ring has its own size
 
 
 if __name__ == "__main__":

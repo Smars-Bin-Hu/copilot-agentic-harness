@@ -55,6 +55,8 @@ class ReviewCase(HarnessTestCase):
         if added:
             self.event(seconds - 0.2, "hook.end", hookType="userPromptSubmitted", output={"additionalContext": added})
         self.event(seconds, "user.message", content=content)
+        # a real message has its UserPromptSubmit in the hook log; the report counts a message with none as one Copilot queued and goes on with the prompt before it (B2: the evidence has the same prompts)
+        self.hooks.append({"event": "UserPromptSubmit", "kind": "task", "at": self.at(seconds - 0.1).isoformat()})
         if sent:
             self.sent.append({"at": self.at(seconds - 0.5).isoformat(), "kind": sent, "text": content, **({"by": by} if by else {})})
 
@@ -263,7 +265,7 @@ class FindingsTests(ReviewCase):
         found = perfreview.latest_review(self.root, SUBJECT)
         self.assertEqual(found["task"], ".workspace/sandbox/tasks/apr-subject")
         self.assertIsNone(found["findings"])
-        self.assertEqual(found["evidence"]["version"], 2)
+        self.assertEqual(found["evidence"]["version"], perfreview.perfdata.VERSION)  # 3: the evidence took the report's prompts and Credits (report rebuild)
         self.assertIsNone(perfreview.latest_review(self.root, ".workspace/sandbox/tasks/apr-subject"))
 
 

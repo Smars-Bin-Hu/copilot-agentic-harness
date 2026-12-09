@@ -168,6 +168,10 @@ class RanTests(unittest.TestCase):
         small = {"model": "claude-haiku-5-5", "effort": "low", "calls": 1, "reasoning_tokens": None}
         big = {"model": "claude-sonnet-5-5", "effort": "high", "calls": 3, "reasoning_tokens": None}
         got = taskinsight.ran_of([self.entry(1, [small], aiu=2.1), self.entry(2, [small, big], aiu=20.0), self.entry(3, [big], aiu=16.9)])
+        self.assertEqual([(item["model"], item["prompts"], item["aiu"]) for item in got["models"]], [("claude-haiku-5-5", 1, None), ("claude-sonnet-5-5", 2, None)])  # the Credits of a model are what its calls cost (add_ran_models), not its prompts'
+        calls = [{"who": "main", "model": "claude-haiku-5-5", "aiu": 2.1, "cause": {}, "agent": ""}, {"who": "main", "model": "claude-sonnet-5-5", "aiu": 30.0, "cause": {}, "agent": ""},
+                 {"who": "sub", "model": "claude-sonnet-5-5", "aiu": 6.9, "cause": {}, "agent": "a"}]
+        taskinsight.add_ran_models(got, taskinsight.credits_of(calls, got, 39.0))
         self.assertEqual([(item["model"], item["prompts"], item["aiu"]) for item in got["models"]], [("claude-haiku-5-5", 1, 2.1), ("claude-sonnet-5-5", 2, 36.9)])
         self.assertEqual(got["latest"], {"model": "claude-sonnet-5-5", "effort": "high"})  # the last run of the newest prompt
 
@@ -200,7 +204,7 @@ class RanTests(unittest.TestCase):
                   "source": "events", "ran": ran}
         self.assertEqual(taskinsight.brief(result)["models"], ran["models"])
         self.assertEqual(taskinsight.brief(dict(result, ran=None))["models"], [])
-        self.assertIn('result["ran"] = ran_of(prompts)', (Path(taskinsight.__file__)).read_text(encoding="utf-8"))  # every report of a round has it, not only the whole task
+        self.assertIn('result["ran"] = ran_of(prompts, peak)', (Path(taskinsight.__file__)).read_text(encoding="utf-8"))  # every report of a round has it, not only the whole task
 
 
 class PageTests(unittest.TestCase):

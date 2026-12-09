@@ -23,8 +23,11 @@ Text is passed through `redact` and cut: a command, a result or a thought may ho
 
 from __future__ import annotations
 
+import copy
 import json
+import pickle
 import re
+import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -34,7 +37,7 @@ from core.paths import cli_command, utc_now
 
 from . import callmatch, common
 
-VERSION = 2
+VERSION = 3
 NANO = copilot_events.NANO
 
 ARGS_CHARS = 600
@@ -112,34 +115,24 @@ def writes(call: Dict[str, Any]) -> bool:
 
 # --- reading Copilot's record ----------------------------------------------------------------------------------------------------------------------------------
 
-def cache_extra(spent: Dict[str, Any]) -> Optional[float]:
-    """What the tokens this model call wrote to the cache cost more than reading them from it, by Copilot's own prices (`copilotUsage.tokenDetails`: count, cost per batch,
-    batch size, by token type). None when the record gives no prices. For a call whose cache had run out, that is what the wait cost."""
-    price = prices(spent)
-    if "cache_write" not in price or "cache_read" not in price:
+def cache_extra(bill: Dict[str, Tuple[float, float]]) -> Optional[float]:
+    """What the tokens a model call wrote to the cache cost more than reading them from it, by Copilot's own prices (`copilot_events.bill_of`: token type -> tokens, nano AIU per token).
+    None when the record gives no prices. For a call whose cache had run out, that is what the wait cost."""
+    if "cache_write" not in bill or "cache_read" not in bill:
         return None
-    written, write_price = price["cache_write"]
-    return round(max(0.0, written * (write_price - price["cache_read"][1])) / NANO, 4)
+    written, write_price = bill["cache_write"]
+    return round(max(0.0, written * (write_price - bill["cache_read"][1])) / NANO, 4)
 
 
 def prices(spent: Dict[str, Any]) -> Dict[str, Tuple[float, float]]:
     """Copilot's own prices of one model call (`copilotUsage.tokenDetails`): token type -> (tokens, nano AIU per token)."""
-    used = spent.get("copilotUsage") if isinstance(spent.get("copilotUsage"), dict) else {}
-    price: Dict[str, Tuple[float, float]] = {}
-    for item in used.get("tokenDetails") or []:
-        if not isinstance(item, dict):
-            continue
-        count, cost, batch = (copilot_events.number(item.get(key)) for key in ("tokenCount", "costPerBatch", "batchSize"))
-        if count is not None and cost is not None and batch:
-            price[str(item.get("tokenType") or "")] = (count, cost / batch)
-    return price
+    return copilot_events.bill_of(spent)
 
 
-def billed(spent: Dict[str, Any]) -> List[List[float]]:
+def billed(bill: Dict[str, Tuple[float, float]]) -> List[List[float]]:
     """How the prompt of one model call was billed, in the order of the prompt: [tokens, nano AIU per token] read from the cache, then written to it, then plain input.
     The prompt is a prefix (tools, system, conversation), and the cache holds its start: so the tools and the system are mostly read from the cache."""
-    price = prices(spent)
-    return [[price[kind][0], price[kind][1]] for kind in ("cache_read", "cache_write", "input") if kind in price and price[kind][0]]
+    return [[bill[kind][0], bill[kind][1]] for kind in ("cache_read", "cache_write", "input") if kind in bill and bill[kind][0]]
 
 
 def segments_of(data: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -166,25 +159,76 @@ def blank() -> Dict[str, Any]:
     return {"messages": [], "thoughts": [], "said": [], "calls": [], "models": [], "context": [], "compactions": [], "agents": {}, "blocks": [], "fixed": []}
 
 
+_ids = [0]  # a counter: an id of a model call that no other has in this process (a record read before and kept comes back with its own)
+
+
+def next_id() -> str:
+    with _kept_lock:
+        _ids[0] += 1
+        return f"u{_ids[0]}"
+
+
+KEPT = 16  # how many sessions' readings `read_events` keeps: the report page reads a task twice (its makeup, and its review line)
+_kept: Dict[Tuple[str, int, int, str], bytes] = {}
+_kept_lock = threading.Lock()
+
+
 def read_events(path: Path, session: str, out: Dict[str, Any]) -> bool:
-    """Add what one session's Copilot record holds to `out` (see `blank`). False when the file gives nothing."""
+    """Add what one session's Copilot record holds to `out` (see `blank`). False when the file gives nothing. A file whose time and size did not change gives what it gave before."""
+    try:
+        info = path.stat()
+    except OSError:
+        return False
+    key = (str(path), info.st_mtime_ns, info.st_size, session)
+    with _kept_lock:
+        kept = _kept.get(key)
+    if kept is not None:
+        found = pickle.loads(kept)
+    else:
+        found = blank()
+        found["_any"] = read_rows(path, session, found)
+        with _kept_lock:
+            _kept[key] = pickle.dumps(found, pickle.HIGHEST_PROTOCOL)
+            while len(_kept) > KEPT:
+                _kept.pop(next(iter(_kept)))
+    any_row = bool(found.pop("_any"))
+    for name, value in found.items():
+        if isinstance(value, dict):
+            out[name].update(value)
+        else:
+            out[name].extend(value)
+    return any_row
+
+
+def read_rows(path: Path, session: str, out: Dict[str, Any]) -> bool:
+    """`read_events` for one file, not kept. The model calls are not read from the rows: `copilot_events.read` has them (one full record of each, the Credits by cause among them), and the
+    rows of the file only say which message asked for which tool call."""
     try:
         handle = path.open(encoding="utf-8", errors="replace")
     except OSError:
         return False
+    record = copilot_events.read(path)
+    calls = list((record or {}).get("usage_calls") or [])
+    place = 0
     started: Dict[str, Dict[str, Any]] = {}
     model_of: Dict[str, str] = {}  # toolCallId -> the model call whose message asked for it
     thought_of: Dict[str, str] = {}
     last_usage: Dict[str, Dict[str, Any]] = {}  # per agent: the latest model call, not yet tied to its message
     last_hook: Dict[Tuple[str, str], str] = {}  # (agent session, hook type) -> the text last added: the same text again is not kept
-    credits = copilot_events.Credits()  # the one rule of the credits (copilot_events CREDITS)
-    caches: Dict[Tuple[str, str], Dict[str, Any]] = {}  # (agent session, model) -> its latest model call's cache, as the task report reads it (copilot_events.cache_call)
     compacting: Dict[str, Any] = {}
     any_row = False
 
     def context(at: float, where: str, agent: str, kind: str, ref: str, text: str, limit: int = CONTEXT_CHARS) -> None:
         if text.strip():
             out["context"].append({"at": at, "session": where, "agent": agent, "kind": kind, "ref": ref, "text": clip(text, limit)})
+
+    def taken(kind: str, at: float) -> Optional[Dict[str, Any]]:
+        """The call of `copilot_events.read` that this row made, when the next one in the list is it (same row kind, same moment)."""
+        nonlocal place
+        if place < len(calls) and calls[place]["src"] == kind and calls[place]["at"] == at:
+            place += 1
+            return calls[place - 1]
+        return None
 
     with handle:
         for line in handle:
@@ -225,26 +269,34 @@ def read_events(path: Path, session: str, out: Dict[str, Any]) -> bool:
             elif kind == "skill.invoked":
                 context(at, where, agent, "skill", str(data.get("name") or ""), str(data.get("content") or ""))
             elif kind == "session.usage_record":
-                spent = data.get("usage") if isinstance(data.get("usage"), dict) else {}
-                added = credits.row(kind, data)
-                item = {"id": "", "at": at, "session": where, "agent": agent, "model": str(spent.get("model") or ""), "aiu": added[0] if added else 0.0, "priced": added is not None,
-                        "seconds": round((copilot_events.number(spent.get("duration")) or 0.0) / 1000, 1), "input": copilot_events.whole_number(spent.get("inputTokens")),
-                        "output": copilot_events.whole_number(spent.get("outputTokens")), "cache_read": copilot_events.whole_number(spent.get("cacheReadTokens")), "kind": "call", "calls": []}
-                cache = copilot_events.cache_call(spent, at, caches.get((where, item["model"])))
-                if cache is not None:
-                    caches[(where, item["model"])] = cache
-                    item["cache"], item["gap_s"] = cache["state"], cache["gap_s"]
-                    item["cache_extra"] = cache_extra(spent)
-                item["tools_n"], item["tools_tokens"] = copilot_events.whole_number(spent.get("availableToolCount")), copilot_events.whole_number(spent.get("toolTokenCount"))
-                item["billed"] = billed(spent)
+                made = taken(kind, at)
+                if made is None:
+                    continue
+                bill = made["bill"]
+                item = {"id": "", "at": at, "session": where, "agent": agent, "model": made["model"], "aiu": made["aiu"] if made["aiu"] is not None else 0.0, "priced": made["priced"],
+                        "seconds": round(made["seconds"], 3), "input": made["input"], "output": made["output"], "cache_read": made["read"], "kind": "call", "calls": [], "who": made["who"],
+                        "cause": {key: round(value, 9) for key, value in made["cause"].items()} if made["cause"] is not None else None, "warm_rewrite": made["warm_rewrite"]}
+                if made["input"] and made["read"] is not None and made["write"] is not None:
+                    item["cache"], item["gap_s"] = made["state"], made["gap_s"]
+                    item["cache_extra"] = cache_extra(bill)
+                item["tools_n"], item["tools_tokens"] = made["tools_n"], made["tools_tokens"]
+                item["billed"] = billed(bill)
                 out["models"].append(item)
                 last_usage[where] = item
-            elif kind == "session.usage_checkpoint":
-                out["fixed"] += [dict(item, at=at, session=session) for item in segments_of(data)]
-                added = credits.row(kind, data)
-                if added is not None:  # counted by Copilot but by no model call of the record: a compaction's summing-up, or an older record with no usage_record
-                    out["models"].append({"id": "", "at": at, "session": session, "agent": "", "model": "", "aiu": added[0], "priced": True, "seconds": 0.0,
-                                          "input": None, "output": None, "cache_read": None, "kind": "compaction", "calls": []})
+            elif kind in ("session.usage_checkpoint", "session.compaction_complete"):
+                if kind == "session.usage_checkpoint":
+                    out["fixed"] += [dict(item, at=at, session=session) for item in segments_of(data)]
+                made = taken(kind, at)
+                if made is not None:  # counted by Copilot but by no model call of the record: a compaction's own cost, or what a checkpoint says on top (an older record with no usage_record)
+                    out["models"].append({"id": "", "at": at, "session": where if agent_id else session, "agent": "", "model": made["model"], "aiu": made["aiu"], "priced": True, "seconds": 0.0,
+                                          "input": None, "output": None, "cache_read": None, "kind": "compaction", "calls": [], "who": "compaction", "cause": None, "warm_rewrite": False})
+                if kind == "session.compaction_complete":
+                    if agent_id:
+                        continue
+                    done = copilot_events.compaction(compacting, data, at)
+                    out["compactions"].append(dict(done, session=session))
+                    context(at, session, "", "summary", "", str(data.get("summaryContent") or ""))
+                    compacting = {}
             elif kind == "assistant.message":
                 usage = last_usage.pop(where, None)
                 said = str(data.get("reasoningText") or "").strip()
@@ -259,9 +311,10 @@ def read_events(path: Path, session: str, out: Dict[str, Any]) -> bool:
                             thought_of[ident] = thought["id"]
                         if usage is not None:
                             usage["calls"].append(ident)
-                            model_of[ident] = str(id(usage))
+                            usage["id"] = usage["id"] or next_id()
+                            model_of[ident] = usage["id"]
                 if usage is not None:
-                    usage["id"] = str(id(usage))
+                    usage["id"] = usage["id"] or next_id()
                 content = str(data.get("content") or "").strip()
                 if content:
                     out["said"].append({"at": at, "session": where, "agent": agent, "text": clip(content, PROMPT_CHARS)})
@@ -282,40 +335,38 @@ def read_events(path: Path, session: str, out: Dict[str, Any]) -> bool:
                 call["seconds"] = round(max(0.0, at - call["at"]), 1)
                 call["ok"] = data.get("success") is not False
                 call["error"] = clip(str(error.get("message") or ""), ERROR_CHARS)
-                call["outcome"] = "ok" if call["ok"] else ("refused" if error.get("code") == "denied" else "failed")
+                call["outcome"] = "ok" if call["ok"] else "failed"  # `join_gate` gives a refused or held call its word from the Gate's line: the Gate first, then the result (contract rule 5)
                 whole = result_text(data) if call["ok"] else str(error.get("message") or "")
                 call["result"] = clip(whole, RESULT_CHARS) if call["ok"] else ""
                 call["result_tokens"] = copilot_events.whole_number(metrics.get("result_token_count")) if isinstance(metrics, dict) else None
                 context(at, where, agent, "result", call["id"], whole)
             elif kind == "session.compaction_start" and not agent_id:
                 compacting = data
-            elif kind == "session.compaction_complete" and not agent_id:
-                done = copilot_events.compaction(compacting, data, at)
-                out["compactions"].append(dict(done, session=session))
-                context(at, session, "", "summary", "", str(data.get("summaryContent") or ""))
-                compacting = {}
     for model in out["models"]:
         if not model["id"]:
-            model["id"] = str(id(model))
+            model["id"] = next_id()
     return any_row
 
 
 def join_gate(root: Path, surface: str, session: str, calls: List[Dict[str, Any]]) -> None:
-    """Put the gate's decision of the hook log on the calls of this session: refused, held (it waits for the person), asked (VS Code asked the person); the rule and the system."""
+    """Put the gate's decision of the hook log on the calls of this session: refused, held (it waits for the person), asked (VS Code asked the person); the rule and the system.
+    The Gate's word comes first (contract rule 5): a call its line refused is `refused`, one it holds for the person is `held`, whatever the result says; a call with another word that
+    did not succeed is `failed`. A line is given its call by `taskinsight.pair_gate` (the one that started last before it; A5)."""
+    from . import taskinsight
+
     rows = [row for row in read_session(root, surface, session) if row.get("event") == "PreToolUse"]
     mine = [call for call in calls if call["session"] == session]
     rows = sorted((row for row in rows if copilot_events.seconds(row.get("at")) is not None), key=lambda row: copilot_events.seconds(row.get("at")) or 0.0)
     mine.sort(key=lambda call: call["at"])
-    # by family and order (1.8.43): the hook line comes seconds after its call on a slow PC, so the closest pair in time is not the same call
-    pairs = callmatch.pair([(copilot_events.seconds(row.get("at")), row.get("tool_name")) for row in rows], [(call["at"], call["tool"]) for call in mine])
+    pairs = taskinsight.pair_gate([(copilot_events.seconds(row.get("at")), row.get("tool_name")) for row in rows], [(call["at"], call["tool"]) for call in mine])
     for index, number in sorted(pairs.items()):
         row, call = rows[index], mine[number]
         external = row.get("external") if isinstance(row.get("external"), dict) else {}
         decision = str(row.get("decision") or "allow")
         word = "held" if common.is_held(row) else "refused" if decision == "deny" else "asked" if decision == "ask" else "passed"
         call["gate"] = {"decision": word, "rule": str(row.get("kind") or "") or ".".join(str(item) for item in (row.get("by") or [])), "system": str(external.get("system") or ""), "env": str(external.get("env") or "")}
-        if word == "held" and call["outcome"] == "refused":
-            call["outcome"] = "held"
+        if word in ("held", "refused") and call["outcome"] != "running":
+            call["outcome"] = word
 
 
 def from_hook_log(root: Path, surface: str, session: str, out: Dict[str, Any]) -> None:
@@ -395,31 +446,32 @@ def asked(text: str) -> bool:
     return "?" in tail or "？" in tail
 
 
-def prompts_of(path: Optional[Path], session: str, part: Dict[str, Any], sent: List[Dict[str, Any]], used: set) -> List[Dict[str, Any]]:
-    """The prompts of one session with their time and cost (`copilot_events.read` and `taskinsight.split`, as the task report counts them), their origin and the person's words."""
-    from . import taskinsight
-
-    record = copilot_events.read(path) if path is not None else None
+def prompts_of(prompts: List[Dict[str, Any]], session: str, part: Dict[str, Any], sent: List[Dict[str, Any]], used: set) -> List[Dict[str, Any]]:
+    """The prompts of one session that are the task's, with their origin and the person's words. `prompts`: what `taskinsight.task_sessions` gives for the session, merged the way the task report
+    counts them (a message Copilot queued goes on with the one before it; a `/compact` is a row of its own). Their time and cost are the report's: `collect` puts them on."""
     texts = {round(item["at"], 3): item["content"] for item in part["messages"]}
     out: List[Dict[str, Any]] = []
-    if record is None:
-        for item in part["messages"]:
-            out.append({"n": 0, "at": item["at"], "end": item["at"], "session": session, "origin": "editor", "words": "", "text": "", "seconds": None, "work_s": None, "model_s": None,
-                        "tool_s": None, "person_s": None, "subagent_s": None, "aiu": None, "models": [], "skills": [], "compact": False})
-        return out
-    for item in record["prompts"]:
+    for item in prompts:
         content = texts.get(round(item["at"], 3), "")
         if item.get("compact"):
             origin, said = "compact", ""
         else:
             origin, said = origin_of(content, item["at"], sent, used, part["blocks"])
-        parts = taskinsight.split(item)  # the time by what it went to, as the task report splits it
         out.append({"n": 0, "at": item["at"], "end": item["end"], "session": session, "origin": origin, "words": clip(said, PROMPT_CHARS), "text": clip(content, PROMPT_CHARS),
-                    "seconds": round(parts["active_s"], 1), "work_s": round(max(0.0, parts["active_s"] - parts["approval_s"]), 1), "model_s": round(parts["model_s"], 1),
-                    "tool_s": round(parts["tool_s"], 1), "person_s": round(parts["approval_s"], 1), "subagent_s": round(parts["subagent_s"], 1),
-                    "aiu": round(item["aiu"], 4) if item["aiu"] is not None else None,
-                    "models": item["models"], "skills": [name for name in item["skills"] if name], "compact": bool(item.get("compact"))})
+                    "models": list(item.get("models") or []), "skills": [name for name in item.get("skills") or [] if name], "compact": bool(item.get("compact"))})
     return out
+
+
+def timed(out: Dict[str, Any], entries: List[Dict[str, Any]]) -> None:
+    """Give each prompt the time, the Credits and the stage of the report's prompt with the same number (B2: one list of prompts). `work_s` is the working time with the waiting for an
+    approval in it, the report's `active_s` (B3); `net_work_s` is the same without it."""
+    for item, entry in zip(out["prompts"], entries):
+        item["stage"] = entry["stage"]
+        item["seconds"] = entry["active_s"]
+        item["work_s"] = entry["active_s"]
+        item["model_s"], item["tool_s"], item["person_s"], item["subagent_s"] = entry["model_s"], entry["tool_s"], entry["approval_s"], entry["subagent_s"]
+        item["net_work_s"] = round(max(0.0, entry["active_s"] - entry["approval_s"]), 3) if entry["approval_s"] is not None else None
+        item["aiu"], item["cause"] = entry["aiu"], entry.get("cause")
 
 
 # --- one task --------------------------------------------------------------------------------------------------------------------------------------------------
@@ -451,9 +503,9 @@ def number(out: Dict[str, Any]) -> None:
     for call in out["calls"]:
         if call["model"]:
             shares[call["model"]] = shares.get(call["model"], 0) + 1
-    cost = {item["id"]: item["aiu"] for item in out["models"]}
+    cost = {item["id"]: item["aiu"] for item in out["models"] if item["priced"]}
     for call in out["calls"]:
-        call["aiu"] = round(cost[call["model"]] / shares[call["model"]], 4) if call["model"] in cost else None  # the model call that asked for it, shared by the calls it asked for
+        call["aiu"] = round(cost[call["model"]] / shares[call["model"]], 9) if call["model"] in cost else None  # the model call that asked for it, shared by the calls it asked for
     for item in out["models"]:
         item["calls"] = [by_ident[ident] for ident in item["calls"] if ident in by_ident]
     for n, item in enumerate(out["said"], 1):
@@ -468,7 +520,12 @@ def number(out: Dict[str, Any]) -> None:
     for agent in out["agents"]:
         agent["by"] = by_ident.get(agent["by"], "")  # the main agent's call that started it
         agent["calls"] = sum(1 for call in out["calls"] if call["session"] == agent["id"])
-        agent["aiu"] = round(sum(item["aiu"] for item in out["models"] if item["session"] == agent["id"]), 4)
+        own = [item for item in out["models"] if item["session"] == agent["id"] and item["kind"] == "call"]
+        paid = [item for item in own if item["priced"]]
+        agent["aiu"] = round(sum(item["aiu"] for item in paid), 9) if paid else None
+        agent["model_calls"] = len(own)
+        agent["cause"] = {key: round(sum(item["cause"][key] for item in paid if item.get("cause")), 9) for key in copilot_events.CAUSES} if paid else None
+        agent["reread"] = round(agent["cause"]["read"] + agent["cause"]["expired"] + agent["cause"]["warm"], 9) if agent["cause"] else None
 
 
 def interventions(out: Dict[str, Any]) -> None:
@@ -575,8 +632,10 @@ def makeup(out: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     The tools and the system prompt's parts come from Copilot (`toolTokenCount` on each call, `promptCacheBreakState` at a checkpoint); what the harness added
     (hook context) and the skills loaded are counted from their text (4 characters a token), carried by every later call of the session up to a compaction;
     the rest of the prompt is the work: the person's words, the agent's own messages, the tool results. Subagents are left out: their system prompt is not recorded.
-    Each part's cost walks the call's bill in the order of the prompt (tools, system, conversation), so a part read from the cache costs what reading it costs."""
-    calls = [item for item in out["models"] if item["kind"] == "call" and item.get("input") and not item.get("agent")]
+    Each part's cost walks the call's bill in the order of the prompt (tools, system, conversation), so a part read from the cache costs what reading it costs.
+    Only the input side of the main agent's calls that have a bill (B4): a call with no prices is left out (never shared out by its size), and the output is not in it (`scope`)."""
+    every = [item for item in out["models"] if item["kind"] == "call" and item.get("input")]
+    calls = [item for item in every if item.get("who") == "main" and item.get("billed")]
     if not calls:
         return None
     added = [(item["at"], item["session"], "added" if item["kind"] == "harness" else "skills", len(item["text"]) // 4)
@@ -584,7 +643,6 @@ def makeup(out: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     squeezed = [(item["at"], item["session"]) for item in out["compactions"]]
     totals_of = {key: [0, 0.0] for key in PARTS}
     sizes: Dict[Tuple[str, str], List[int]] = {key: [] for key in PARTS}
-    priced = True
     snap: Optional[Dict[str, Any]] = None
     for call in calls:
         mine = [item for item in out["fixed"] if item["session"] == call["session"]]
@@ -606,15 +664,10 @@ def makeup(out: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             size = {key: int(value * scale) for key, value in size.items()}
             fixed = sum(size.values())
         size[("work", "work")] = call["input"] - fixed
-        bill = call.get("billed") or []
-        if not bill:
-            priced = False
+        bill = call["billed"]
         at = 0
         for key in PARTS:
-            if bill:
-                cost = spend(bill, at, size[key]) / NANO
-            else:  # no prices on the record: the call's credits by the share of its prompt (the output is in it too)
-                cost = call["aiu"] * size[key] / call["input"] if call["input"] else 0.0
+            cost = spend(bill, at, size[key]) / NANO
             totals_of[key][0] += size[key]
             totals_of[key][1] += cost
             sizes[key].append(size[key])
@@ -622,11 +675,11 @@ def makeup(out: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     middle = lambda values: sorted(values)[len(values) // 2] if values else 0  # noqa: E731
     paid = sum(value[1] for value in totals_of.values())
     found = {
-        "calls": len(calls), "left_out": sum(1 for item in out["models"] if item["kind"] == "call" and item.get("agent")), "priced": priced,
-        "parts": [{"part": part, "owner": owner, "per_call": middle(sizes[(part, owner)]), "tokens": totals_of[(part, owner)][0], "aiu": round(totals_of[(part, owner)][1], 4),
+        "scope": "main_input", "calls": len(calls), "left_out": len(every) - len(calls), "priced": True,
+        "parts": [{"part": part, "owner": owner, "per_call": middle(sizes[(part, owner)]), "tokens": totals_of[(part, owner)][0], "aiu": round(totals_of[(part, owner)][1], 9),
                    "share": round(totals_of[(part, owner)][1] / paid, 3) if paid else 0.0} for part, owner in PARTS],
         "prompt": {"first": calls[0]["input"], "last": calls[-1]["input"], "largest": max(item["input"] for item in calls)},
-        "aiu": round(paid, 4),
+        "aiu": round(paid, 9),
     }
     if snap:
         found["system"] = [{"part": name, "tokens": tokens, "owner": "harness" if name in HARNESS_SEGMENTS else "platform"} for name, tokens in sorted(snap["system"], key=lambda pair: -pair[1])]
@@ -670,15 +723,22 @@ def worth(out: Dict[str, Any]) -> List[Dict[str, Any]]:
     return [{"prompt": n, "why": why[n], "aiu": by_n[n]["aiu"], "seconds": by_n[n]["work_s"]} for n in sorted(picked)]
 
 
-def totals(root: Path, task: str, out: Dict[str, Any]) -> Dict[str, Any]:
+def totals(root: Path, task: str, out: Dict[str, Any], report: Dict[str, Any]) -> Dict[str, Any]:
+    """The task's totals. The time, the Credits and the number of model calls are the report's own (`report`: `taskinsight.build`), the same numbers (B3, B5); what the report does not count
+    (the calls of the evidence, the facts) is counted here. The calls by outcome are the main agent's, as the report counts them; `subagent_calls` are the others."""
     calls, prompts = out["calls"], out["prompts"]
+    mine = [call for call in calls if not call.get("agent")]
     found: Dict[str, Any] = {"calls": len(calls), "prompts": len(prompts)}
     for word in ("ok", "failed", "refused", "held", "running"):
-        found[word] = sum(1 for call in calls if call["outcome"] == word)
-    found["subagent_calls"] = sum(1 for call in calls if call.get("agent"))
-    for key in ("seconds", "work_s", "model_s", "tool_s", "person_s", "subagent_s", "aiu"):
-        values = [item[key] for item in prompts if item.get(key) is not None]
-        found[key] = round(sum(values), 4 if key == "aiu" else 1) if values else None
+        found[word] = sum(1 for call in mine if call["outcome"] == word)
+    found["subagent_calls"] = len(calls) - len(mine)
+    top = report["totals"]
+    for key, source in (("seconds", "active_s"), ("work_s", "active_s"), ("model_s", "model_s"), ("tool_s", "tool_s"), ("person_s", "approval_s"), ("subagent_s", "subagent_s"), ("aiu", "aiu")):
+        found[key] = top.get(source)
+    values = [item["net_work_s"] for item in prompts if item.get("net_work_s") is not None]
+    found["net_work_s"] = round(sum(values), 3) if values else None  # the working time without the waiting for an approval in it
+    found["model_calls"] = dict(top.get("model_calls") or {})
+    found["credits"] = out.get("credits")
     found["origins"] = {}
     for item in prompts:
         found["origins"][item["origin"]] = found["origins"].get(item["origin"], 0) + 1
@@ -692,8 +752,30 @@ def totals(root: Path, task: str, out: Dict[str, Any]) -> Dict[str, Any]:
     return found
 
 
-def collect(root: Path, task: str) -> Dict[str, Any]:
-    """The evidence of one task (no file written)."""
+def hint_of(root: Path, surface: str, session: str) -> str:
+    """The path of Copilot's record that a hook gave and the log kept (B6): the report looks there first, and so does the evidence."""
+    return next((row["transcript"] for row in read_session(root, surface, session) if row.get("transcript")), "")
+
+
+def credits_makeup(shape: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """`makeup` as the report's `credits.makeup` has it: the same numbers, the input side of the main agent's calls."""
+    if not shape:
+        return None
+    return {"scope": shape["scope"], "calls": shape["calls"], "left_out": shape["left_out"],
+            "parts": [{key: item[key] for key in ("part", "owner", "tokens", "aiu")} for item in shape["parts"]], "aiu": shape["aiu"],
+            "harness_aiu": round(sum(item["aiu"] for item in shape["parts"] if item["owner"] == "harness"), 9)}
+
+
+def makeup_of(root: Path, task: str, report: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The `credits.makeup` of a task's report: what the evidence says (`collect`), one function for both. None when the record says nothing of it. Never raises."""
+    try:
+        return credits_makeup(collect(root, task, report)["makeup"])
+    except Exception:  # noqa: BLE001 - the report goes on without it
+        return None
+
+
+def collect(root: Path, task: str, report: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """The evidence of one task (no file written). `report`: the task's report (`taskinsight.build`) when the caller has it; the prompts, the time and the Credits are its own."""
     data = tasks.read(root, task)
     if data is None:
         raise common.CommandError(say("perf.no_task", task=task))
@@ -706,6 +788,8 @@ def collect(root: Path, task: str) -> Dict[str, Any]:
         use_events = taskinsight.events_allowed(root)
     except Exception:  # noqa: BLE001
         use_events = True
+    if report is None:
+        report = taskinsight.build(root, task, data, use_events)
     sent, used = sent_lines(root, task), set()
     found = taskinsight.task_sessions(root, task, data, use_events)  # the prompts of the task, as the task report counts them
     spans = taskinsight.owned_spans(found)
@@ -714,21 +798,21 @@ def collect(root: Path, task: str) -> Dict[str, Any]:
         if not spans.get(session):
             continue
         part = blank()
-        path = copilot_events.events_path(session) if use_events and picked["source"] == taskinsight.SOURCE_EVENTS else None
+        path = copilot_events.events_path(session, hint_of(root, surface, session)) if use_events and picked["source"] == taskinsight.SOURCE_EVENTS else None
+        source = ""
         if path is not None and read_events(path, session, part):
             join_gate(root, surface, session, part["calls"])
             for agent_id in part["agents"]:
                 join_gate(root, surface, agent_id, part["calls"])  # a subagent's gate decisions are in the hook log of its own session
             source = "copilot-events"
         elif read_session(root, surface, session):
-            path = None
+            part = blank()
             from_hook_log(root, surface, session, part)
             source = "hook-log"
-        else:
+        out["prompts"] += prompts_of([item for item in picked["prompts"] if item["mine"]], session, part, sent, used)
+        if not source:
             continue
-        prompts = prompts_of(path, session, part, sent, used)
         inside = lambda item, mine=spans[session]: any(start - 0.5 <= item["at"] < end for start, end in mine)  # noqa: E731
-        out["prompts"] += [item for item in prompts if inside(item)]
         opened = min((item["at"] for item in part["messages"]), default=float("inf"))  # what the session was given before its first prompt (system, sessionStart) stays in its context
         for key in ("thoughts", "said", "calls", "models", "context", "compactions"):
             out[key] += [item for item in part[key] if inside(item) or (key == "context" and (item["kind"] == "platform" or item["at"] < opened))]
@@ -736,9 +820,18 @@ def collect(root: Path, task: str) -> Dict[str, Any]:
         out["fixed"] += part["fixed"]  # what the session's prompt was made of: all of it, the calls of the task find the nearest
         out["sessions"].append({"id": session, "source": source})
     number(out)
+    entries = report["prompts"]
+    if len(entries) == len(out["prompts"]):
+        timed(out, entries)
+    else:  # the two lists are made from the same record and cannot differ; if they ever do, a prompt is given the report's prompt that began in the same second
+        by_second = {int(copilot_events.seconds(entry["at"]) or 0): entry for entry in entries}
+        paired = [(item, by_second.get(int(item["at"]))) for item in out["prompts"]]
+        for item, entry in paired:
+            if entry is not None:
+                timed({"prompts": [item]}, [entry])
     if out["sessions"] and all(item["source"] == "hook-log" for item in out["sessions"]):
         out["source"] = "hook-log"
-    if not out["calls"] and not any(item["aiu"] for item in out["prompts"]):  # no call and no cost: nothing on this computer tells how the agent worked
+    if not out["calls"] and not any(item.get("aiu") for item in out["prompts"]):  # no call and no cost: nothing on this computer tells how the agent worked
         raise common.CommandError(say("perf.no_calls", task=task))
     try:
         from . import tasktrace
@@ -750,7 +843,10 @@ def collect(root: Path, task: str) -> Dict[str, Any]:
     out["started_at"] = min([call["at"] for call in out["calls"]] + [item["at"] for item in out["prompts"]])
     interventions(out)
     out["makeup"] = makeup(out)
+    out["credits"] = copy.deepcopy(report.get("credits"))
+    if out["credits"] is not None:
+        out["credits"]["makeup"] = credits_makeup(out["makeup"])
     out["facts"] = facts(out)
     out["worth"] = worth(out)
-    out["totals"] = totals(root, task, out)
+    out["totals"] = totals(root, task, out, report)
     return out

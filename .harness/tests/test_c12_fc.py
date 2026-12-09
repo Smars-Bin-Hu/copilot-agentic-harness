@@ -255,13 +255,17 @@ class ReportCountsHeldApartTests(unittest.TestCase):
         counted = taskinsight.count_rows(rows, start, start + 60)
         self.assertEqual((counted["held"], counted["denied"], counted["external_calls"], counted["external_denied"]), (2, 2, 3, 1))
 
-    def test_the_words_do_not_send_the_agent_to_another_way_and_the_held_have_their_own_line(self) -> None:
+    def test_the_problems_line_counts_failed_refused_and_held_apart_and_does_not_send_the_agent_to_another_way(self) -> None:
+        """The three sentences (failed, refused, held) are one (`insight.finding.problems`, report rebuild); each of the three counts has its own place in it."""
         for language in ("en", "zh"):
-            refused = json.loads((ENGINE / "core" / f"messages.{language}.json").read_text(encoding="utf-8"))
-            self.assertNotIn("try another way", refused["insight.finding.refused"])
-            self.assertIn("{held}", refused["insight.finding.held"])
-            self.assertIn("{n}", refused["report.tag.held"])
-        self.assertNotIn("换一种做法", json.loads((ENGINE / "core" / "messages.zh.json").read_text(encoding="utf-8"))["insight.finding.refused"])
+            words = json.loads((ENGINE / "core" / f"messages.{language}.json").read_text(encoding="utf-8"))
+            for key in ("{failed}", "{denied}", "{held}"):
+                self.assertIn(key, words["insight.finding.problems"])
+            self.assertNotIn("try another way", words["insight.finding.problems"])
+            self.assertNotIn("换一种做法", words["insight.finding.problems"])
+            self.assertIn("{n}", words["report.tag.held"])
+            for gone in ("refused", "held", "failed", "tool_results", "slow_tool"):
+                self.assertNotIn("insight.finding." + gone, words)
 
 
 class SmallThingsTests(unittest.TestCase):

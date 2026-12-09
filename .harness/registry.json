@@ -430,6 +430,7 @@
         ".harness/tests/test_c13_sql.py",
         ".harness/tests/test_old_python.py",
         ".harness/tests/test_perfreview.py",
+        ".harness/tests/test_report_credits_be.py",
         ".harness/tests/test_statements.py",
         ".harness/tests/test_gate_lists.py",
         ".harness/tests/test_gate_sqlserver.py",

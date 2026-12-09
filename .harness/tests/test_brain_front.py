@@ -303,11 +303,15 @@ class RoutingRecordTests(unittest.TestCase):
 
     TASK = (WEB / "task.js").read_text(encoding="utf-8")
 
+    def cut(self) -> str:
+        """The small helpers of the report (card, figure, tag, ...) and the routing card, as the page has them (the page's own IIFE is not run)."""
+        helpers = self.TASK[self.TASK.index("  // ---- small helpers"):self.TASK.index("  // ---- the head")]
+        return helpers + self.TASK[self.TASK.index("  const LEVEL_KEYS = "):self.TASK.index("  // ---- Gate: every deny")]
+
     def card(self, body: str) -> None:
         if not NODE:
             self.skipTest("node is not installed")
-        cut = self.TASK[self.TASK.index("  const LEVEL_KEYS = "):self.TASK.index("  function stagesCard() {")]
-        script = ROUTE_FAKE + "let info, hasUsage = true;\n" + cut + "\nconst assert = require('assert');\n" + body
+        script = ROUTE_FAKE + "let info, credits = null, priced = true;\nconst DASH = '\\u2013';\n" + self.cut() + "\nconst assert = require('assert');\n" + body
         done = subprocess.run([NODE, "-e", script], capture_output=True, text=True, check=False)
         self.assertEqual(done.returncode, 0, done.stderr[-2000:])
 
@@ -316,13 +320,13 @@ class RoutingRecordTests(unittest.TestCase):
         sys.path.insert(0, str(CORE.parent))
         from modules.task import thinkfacts
         written = set(thinkfacts.entry_of({"level": 1, "reason": "default"}, {})) | {"place", "saved", "saved_how", "check"}  # entry_of writes the line; sent_thinks adds place; the report adds the last three
-        cut = self.TASK[self.TASK.index("  const LEVEL_KEYS = "):self.TASK.index("  function stagesCard() {")]
+        cut = self.TASK[self.TASK.index("  const LEVEL_KEYS = "):self.TASK.index("  // ---- Gate: every deny")]
         read = set(re.findall(r"\bthink\.(\w+)", cut))
         self.assertTrue(read)
         self.assertEqual(read - written, set())
         for key in ("window", "history", "cache", "saved", "saved_how", "check", "place", "level", "model", "effort", "reason"):
             self.assertIn(key, read)
-        self.assertIn("promptsCard(), routingCard(), stagesCard()", self.TASK)  # in the report, after the prompts
+        self.assertIn("toolsCard(), routingCard(), gateCard()", self.TASK)  # in the report, after the tools
 
     def test_no_decision_means_no_card_and_a_missing_number_leaves_its_place_empty(self) -> None:
         self.card(r"""
@@ -333,12 +337,13 @@ info = {routing: {differs: 0, failed: 0, compactions: 0, new_chats: 0, switches:
 assert.strictEqual(routingCard(), null);  // decisions the record shows no prompt for
 const old = {level: 1, reason: "same_model", model: "m-a", effort: "high", cache: null, history: null, window: null, place: null, saved: null, saved_how: null, check: null};
 info = {routing: {differs: 0, failed: 0, compactions: 0, new_chats: 0, switches: 0, saved: null, paid: null}, prompts: [prompt(1, old), prompt(2, null)]};
-const card = routingCard();
-assert.strictEqual(find(card, cls("rt-sum")).length, 0);       // no figure: no sum
-assert.strictEqual(find(card, cls("rt-ctx")).length, 0);       // no window: no bar, not 0%
-assert.strictEqual(find(card, cls("rt-saved")).length + find(card, cls("rt-lost")).length, 0);  // null is blank, never 0
-assert.strictEqual(find(card, cls("typed")).length, 2);        // the prompt typed in the editor: a hollow cell and its key
-assert.ok(h.text(card).includes("report.route.sent"));         // nothing could be compared: it does not say "as asked"
+const view = routingCard();
+const titles = (node) => find(node, (n) => n.props.title).map((n) => n.props.title).join("\n");
+assert.strictEqual(find(view, cls("good")).length, 0);          // no figure: no saved sum
+assert.ok(!h.text(view).includes("%"));                         // no window: no percent, not 0%
+assert.ok(!h.text(view).includes("\u2248"));                    // null is blank, never 0
+assert.strictEqual(find(view, cls("rp-r2")).length, 1);         // only the messages the board sent are rows; the one typed in the editor is not
+assert.ok(titles(view).includes("report.route.sent"));          // nothing could be compared: it does not say "as asked"
 """)
 
     def test_figures_marks_and_the_two_sums(self) -> None:
@@ -353,26 +358,24 @@ info = {routing: {differs: 1, failed: 1, compactions: 1, new_chats: 1, switches:
   prompt(5, {...base, model: "m-b", level: 3, reason: "switch_now", saved: -3.2, saved_how: {kind: "switch", before: 88000, after: null, calls: null, cost: 3.2}}),
   prompt(6, {...base, model: "m-b", place: {chat: "compact", reason: "x"}, saved: -0.46, saved_how: {kind: "compact", before: 59781, after: 59118, calls: 2, cost: 0.18}}),
   prompt(7, {...base, model: "", effort: "", reason: "failed", check: null})]};
-const card = routingCard(), words = h.text(card);
-assert.ok(words.includes('report.route.differs{"k":1,"n":7}') && words.includes('report.route.failed{"n":1}'));
-const sum = find(card, cls("rt-sum"))[0];
-assert.ok(h.text(sum).includes("≈ 5.3"));                                    // the sum is what was saved ...
-assert.ok(sum.props.title.includes('report.route.paid.tip{"n":"3.7"}'));          // ... what was paid is beside it, in the hover
+const view = routingCard(), words = h.text(view), titles = find(view, (n) => n.props.title).map((n) => n.props.title).join("\n");
+assert.ok(titles.includes('report.route.differs{"k":1,"n":7}') && words.includes('report.route.failed{"n":1}'));
+const total = find(view, cls("good"))[0];
+assert.ok(h.text(total).includes("\u2248 5.30"));                                    // the sum is what was saved ...
+assert.ok(total.props.title.includes('report.route.paid.tip{"n":"3.7"}'));          // ... what was paid is beside it, in the hover
 assert.ok(!words.includes("1.6"));                                                // never one set against the other
-const saved = find(card, cls("rt-saved")), lost = find(card, cls("rt-lost"));
-assert.deepStrictEqual(saved.map(h.text), ["≈3.4", "≈1.9"]);
-assert.deepStrictEqual(lost.map(h.text), ["≈−3.2", "≈−0.46"]);
-assert.ok(saved[0].props.title.includes("report.route.how.compact") && saved[1].props.title.includes("report.route.how.wait"));
-assert.ok(lost[0].props.title.includes("report.route.how.switch") && lost[1].props.title.includes("report.route.how.compact"));  // a loss says what it was, by its kind
-assert.ok(lost.every((node) => node.props.title.includes("report.route.lost")));
-const rows = find(card, (node) => node.tag === "tr").slice(1);
+const rows = find(view, cls("rp-r2"));
 assert.strictEqual(rows.length, 7);
-assert.strictEqual(find(rows[2], cls("rt-saved")).length + find(rows[2], cls("rt-lost")).length, 0);  // the second message of the wait: blank
-assert.strictEqual(find(card, (node) => node.tag === "svg" && node.props.name === "snow").length, 3);  // strip, key, row
-assert.strictEqual(find(rows[3], cls("bad")).length, 1);                           // ran on something else: one red dot
-assert.strictEqual(find(rows[6], cls("off")).length, 1);                           // the decision failed: one grey dot, and no empty model tag
-assert.strictEqual(find(rows[6], cls("model")).length, 0);
-assert.ok(find(rows[0], cls("rt-ctx"))[0].props.title.includes('"pct":"25%"'));
+const figures = find(view, (n) => cls("v")(n) && h.text(n).startsWith("\u2248"));
+assert.deepStrictEqual(figures.map(h.text), ["\u22483.40", "\u22481.90", "\u2248\u22123.20", "\u2248\u22120.46"]);
+assert.ok(figures[0].props.title.includes("report.route.how.compact") && figures[1].props.title.includes("report.route.how.wait"));
+assert.ok(figures[2].props.title.includes("report.route.how.switch") && figures[3].props.title.includes("report.route.how.compact"));  // a loss says what it was, by its kind
+assert.ok(figures.slice(2).every((node) => node.props.title.includes("report.route.lost")));
+assert.ok(!h.text(rows[2]).includes("\u2248"));                                    // the second message of the wait: blank
+assert.strictEqual(find(view, (node) => node.tag === "svg" && node.props.name === "snow").length, 1);  // the cold cache of the fourth message
+assert.strictEqual(find(rows[3], cls("bad")).length, 1);                           // ran on something else: one red mark
+assert.ok(titles.includes("report.route.failed.one") && find(rows[6], cls("bad")).length === 0);  // the decision failed: a grey mark, not red
+assert.ok(find(rows[0], (n) => n.props.title && n.props.title.includes('"pct":"25%"')).length === 1);
 """)
 
 

@@ -422,9 +422,8 @@ class ModelAndEffortTests(BoardCase):
 
     def test_the_page_draws_one_short_mark_with_the_runs_on_hover_and_the_words_exist_in_both_languages(self) -> None:
         text = (REPO / ".harness" / "engine" / "modules" / "task" / "web" / "task.js").read_text(encoding="utf-8")
-        self.assertIn("function modelMark(entry)", text)
-        self.assertIn('class: "tag model", title: lines.join', text)
-        self.assertIn("modelMark(entry)", text[text.index("function promptsCard()"):])
+        self.assertIn('t("report.model.reasoning"', text)  # the runs of a prompt are chips of its opened row, each with its calls and reasoning tokens on hover
+        self.assertIn("callsText(run.calls)", text[text.index("function promptRow("):])
         both_languages(self, "report.model.call", "report.model.calls", "report.model.reasoning", "report.model.more")
 
     def test_the_report_an_agent_reads_carries_no_prompt_text_with_the_new_field(self) -> None:

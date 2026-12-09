@@ -665,7 +665,6 @@
      "chat.js",
      "desk.js",
      "dock.js",
-     "perf.js",
      "perfpage.js",
      "serve.js",
      "shell.js",

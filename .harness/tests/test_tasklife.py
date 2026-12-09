@@ -1366,6 +1366,7 @@ class MessageTests(unittest.TestCase):
             "desk.accept.pushed.tip.", "super.why.accept.",  # 1.9.4: desk.js and common.js build the key from where a promoted task's work is (pushed, committed, failed, secret)
             "br.group.", "br.sort.", "br.needs.", "br.all.",
             "ui.form.kind.",  # front-end rework (forms): chat.js builds the short word of a kind chip from the kind  # front-end rework: board.js builds the group tip, the sort word and the Needs you / All tips from a key
+            "report.cause.", "report.makeup.", "report.owner.", "report.part.tip.",  # report rebuild: the Credits card builds the key from the cause, the part of the input side, its owner; the time card from the part of the time
             "report.perf.owner.","report.perf.confidence.", "report.perf.metric.", "report.perf.origin.", "report.perf.why.", "report.perf.chain.", "report.perf.priority.", "report.perf.outcome.", "report.perf.fact.",  # 1.7.41: the review page builds the key from an owner, an origin, a fact and so on (perfpage.js)
         )
         source = source.replace('messages.text(\n            "', 'messages.text("')

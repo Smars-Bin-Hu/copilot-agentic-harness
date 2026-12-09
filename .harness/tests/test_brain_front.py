@@ -54,8 +54,8 @@ const find = (root, cls) => flat(root).find((n) => n.classList && n.classList.co
 const tick = () => new Promise((go) => setTimeout(go, 0));
 const LEVELS = [
   {level: 0, model: {id: "m-gen", name: "General One"}, effort: {id: "medium", name: "medium"}, context: 0, context_reason: "kept", multiplier: 1, switch_credits: 0, later: null, reason: "default"},
-  {level: 1, model: {id: "m-gen", name: "General One"}, effort: {id: "medium", name: "medium"}, context: 0, context_reason: "kept", multiplier: 1.4, switch_credits: 0, later: {model: {id: "m-gen", name: "General One"}, effort: {id: "high", name: "high"}, multiplier: 1.4}, reason: "cache_warm_wait"},
-  {level: 2, model: {id: "m-gen", name: "General One"}, effort: null, context: 0, context_reason: "kept", multiplier: 1, switch_credits: 0, later: {model: {id: "m-big", name: "Complex One"}, effort: {id: "high", name: "high"}, multiplier: 2.2}, reason: "cache_warm_wait"},
+  {level: 1, model: {id: "m-gen", name: "General One"}, effort: {id: "high", name: "high"}, context: 0, context_reason: "kept", multiplier: 1.4, switch_credits: 0, later: null, reason: "same_model"},  // as `thinklevel.decide` answers since 2026-12-08: a new thinking level on the same model does not wait
+  {level: 2, model: {id: "m-gen", name: "General One"}, effort: {id: "high", name: "high"}, context: 0, context_reason: "kept", multiplier: 1.4, switch_credits: 0, later: {model: {id: "m-big", name: "Complex One"}, effort: {id: "medium", name: "medium"}, multiplier: 2.2}, reason: "cache_warm_wait"},  // the model waits; its own model runs the step between
   {level: 3, model: {id: "m-big", name: "Complex One"}, effort: {id: "high", name: "high"}, context: "1M", context_reason: "compacted", multiplier: 2.4, switch_credits: 3.5, later: null, reason: "switch_now"},
 ];
 const out = {};
@@ -182,14 +182,23 @@ class SliderTest(unittest.TestCase):
           out.max = slide.title;
           s.enable(false);
           out.off = slide.title;
+          ANSWER = {mode: "harness", level: 2, set_level: 2, max_level: 3, max_reason: "", levels: LEVELS.map((one) => (one.level === 2 ? {...one, model: null, effort: null, multiplier: null} : one))};
+          const other = brain({task: "fix-the-tests", think: {mode: "harness", level: 2, max_level: 3}});
+          await other.loaded;
+          out.unlisted = find(other.node, "brain-slide").title;
         """)
-        self.assertIn("Thinking: now medium, after the pause high", found["deep"])  # B19
-        self.assertIn("Thinking after the pause: high", found["smart"])  # the effort now is not known: not named
+        self.assertIn("Thinking: high", found["deep"])  # the same model: the new level runs with the next message, nothing waits
+        self.assertIn(TEXTS["en"]["ui.brain.why.same_model"], found["deep"])
+        self.assertNotIn("after the pause", found["deep"])
+        self.assertIn("Thinking: now high, after the pause medium", found["smart"])  # B19: the step between now, the level's own after the pause
         self.assertIn("Model: now General One, after the pause Complex One", found["smart"])
-        self.assertIn("→", found["cost"])  # "≈×1 → ×2.2"
+        self.assertIn(TEXTS["en"]["ui.brain.why.cache_warm_wait"], found["smart"])
+        self.assertIn("Thinking after the pause: medium", found["unlisted"])  # a chat on a model the host does not list: what runs now is not known, so it is not named
+        self.assertIn("Model after the pause: Complex One", found["unlisted"])
+        self.assertIn("→", found["cost"])  # "≈×1.4 → ×2.2"
         self.assertIn(TEXTS["en"]["ui.brain.why.switch_now"], found["max"])
         self.assertIn("Switch, once: about 3.5 credits", found["max"])
-        self.assertIn("Context: 1M for the next new chat (Copilot compacted 2 times in this stage)", found["max"])  # B15
+        self.assertIn("Context: 1M from the next message (Copilot compacted 2 times in this stage)", found["max"])  # B15
         self.assertIn(TEXTS["en"]["ui.brain.card.off"], found["off"])  # Don't wake the agent (B13)
         for card in (found["deep"], found["smart"], found["max"]):
             self.assertNotIn("caught up", card.lower())

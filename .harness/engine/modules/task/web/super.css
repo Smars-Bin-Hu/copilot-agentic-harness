@@ -342,7 +342,8 @@ a.sa-task:hover{text-decoration:underline}
 .sa-clipnm{min-width:0;overflow-wrap:anywhere}
 .sa-acttext{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;opacity:.85;max-height:7.5em;overflow:auto}
 .sa-actrow button.act{display:inline-block;max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}  /* a long title or ref in a label ("Rename to ...") is cut, never past the card */
-.sa-actrow.done{opacity:.65}
+.sa-actrow.done{flex-direction:row;align-items:center;gap:6px}
+.sa-donemark{color:var(--good-dot);font-weight:700}
 .sa-actrow.no{flex-direction:row;flex-wrap:wrap;gap:6px;opacity:.75}
 .sa-actwhy{font-size:13px;overflow-wrap:anywhere}
 .sa-actbad{flex:1 1 100%}

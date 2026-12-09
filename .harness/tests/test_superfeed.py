@@ -37,8 +37,10 @@ class FeedWordsTests(unittest.TestCase):
 
     def test_every_card_reason_has_a_chip_and_a_sentence(self) -> None:
         text = source("superfeed.js")
-        for why in ("kind", "new-chat", "not-pressable", "doubt", "unpaired", "limit", "busy", "working", "words", "codes", "reopen-new", "reopen-unknown"):
+        for why in ("kind", "new-chat", "doubt", "unpaired", "limit", "busy", "working", "words", "codes", "reopen-new", "reopen-unknown"):
             self.assertRegex(text, r'(?:"%s"|\b%s):\s*\["super\.feed\.card\.[a-z]+", "super\.feed\.card\.[a-z]+\.tip"\]' % (why, why), why)
+        self.assertNotIn('"not-pressable"', text)  # 2026-12-08: "Only you can press this one." says nothing the button does not: no chip
+        self.assertNotIn("super.feed.card.other", text)
 
     def test_the_words_are_in_the_table_next_to_the_other_super_keys_and_in_the_same_order(self) -> None:
         en, zh = tables()

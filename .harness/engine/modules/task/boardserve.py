@@ -3743,11 +3743,22 @@ class Board:
             tasklife.stash_start(self.root, plan["name"], None)
             superfiles.drop(self.root, plan["name"])
             raise CommandError(say("create.refused.host", why=host_words(error))) from None
+        self.journal_card(data, plan["name"])
         if done.get("pending"):  # 1.8.7: handed to VS Code; the board's "being created" shows how it goes, with no time limit
             return {"created": True, "pending": True, "name": plan["name"], "initiator": "", "warn": "", "unchecked": False, "text": text, "then": plan.get("then") or "", "model": plan["model"] or {}}
         initiator = str(done.get("initiator") or "")
         warn = say("create.warn.initiator", initiator=initiator) if initiator and initiator != "vscode" else ""
         return {"created": True, "name": plan["name"], "initiator": initiator, "warn": warn, "unchecked": not initiator, "text": text, "then": plan.get("then") or "", "model": plan["model"] or {}}
+
+    def journal_card(self, data: Dict[str, Any], name: str) -> None:
+        """A new task made from a Super card's form (`card`: `superexec.cid_of` of that proposal): one `pressed` line, so that the card shows "Task created" from then on, after a reload too (`SuperBrain.made`). A helper."""
+        card = vslink.clean_cid(data.get("card"))
+        if not card:
+            return
+        try:
+            superjournal.append(self.root, "pressed", by="you", task=name, act="create", result="done", card=card)
+        except Exception:  # noqa: BLE001 - a helper
+            pass
 
     def stash_files(self, plan: Dict[str, Any], files: List[Dict[str, Any]], data: Dict[str, Any]) -> None:
         """1.9.11: the files of a new task, kept for `task new` (`superfiles.stash`): the form's own (`files`, checked by `chatsend.attachments`), then the super agent's files the form names

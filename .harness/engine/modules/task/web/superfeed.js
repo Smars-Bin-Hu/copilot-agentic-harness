@@ -139,14 +139,14 @@ const SUPERFEED = (function () {
   }
   // Why the board left a proposal to the person: the short chip and its one sentence (the codes of superexec.py `why`).
   const CARD = {kind: ["super.feed.card.kind", "super.feed.card.kind.tip"],
-    "not-pressable": ["super.feed.card.notpressable", "super.feed.card.notpressable.tip"], doubt: ["super.feed.card.doubt", "super.feed.card.doubt.tip"], unpaired: ["super.feed.card.unpaired", "super.feed.card.unpaired.tip"],
+    doubt: ["super.feed.card.doubt", "super.feed.card.doubt.tip"], unpaired: ["super.feed.card.unpaired", "super.feed.card.unpaired.tip"],
     limit: ["super.feed.card.limit", "super.feed.card.limit.tip"], busy: ["super.feed.card.busy", "super.feed.card.busy.tip"], working: ["super.feed.card.working", "super.feed.card.working.tip"],
     words: ["super.feed.card.words", "super.feed.card.words.tip"], codes: ["super.feed.card.codes", "super.feed.card.codes.tip"], "reopen-new": ["super.feed.card.reopennew", "super.feed.card.reopennew.tip"],
     "reopen-unknown": ["super.feed.card.reopenunknown", "super.feed.card.reopenunknown.tip"], held: ["super.feed.card.held", "super.feed.card.held.tip"], todo: ["super.feed.card.todo", "super.feed.card.todo.tip"],
     "no-folder": ["super.feed.card.nofolder", "super.feed.card.nofolder.tip"],
     "new-chat": ["super.feed.card.newchat", "super.feed.card.newchat.tip"]};
-  const OTHER = ["super.feed.card.other", "super.feed.card.other.tip"];
-  const cardWords = (why) => (Object.prototype.hasOwnProperty.call(CARD, why) ? CARD[why] : OTHER);
+  const CARD_SAYS = new Set(Object.keys(CARD));  // the reasons a chip is drawn for; "only you can press this one" (`not-pressable`) and any other say nothing the button does not
+  const cardWords = (why) => CARD[why];
 
   // super.js calls this once, in `create`, with:
   //   rich(text) -> Node          the view's own drawing of message text
@@ -286,7 +286,7 @@ const SUPERFEED = (function () {
       if (one.auto === "do") {
         const row = didRow(one, acting, at, opened);
         if (row) { if (rows.length < MAX_ROWS) rows.push(row); else more += 1; }
-      } else if (one.auto === "card" && chips.length < MAX_CHIPS) {
+      } else if (one.auto === "card" && one.ok !== false && !one.done && CARD_SAYS.has(str(one.why)) && chips.length < MAX_CHIPS) {  // only a chip with a reason: "you press this one" says nothing the button does not
         const words = cardWords(str(one.why));
         chips.push(h("span", {class: "sf-chip", title: t(words[1])}, one.task ? h("span", {class: "sf-chip-task"}, str(one.task)) : null, t(words[0], {action: str(one.action || one.kind)})));  // a whole short sentence on the surface (real run 2026-11-29: "No order word" read like code)
       }

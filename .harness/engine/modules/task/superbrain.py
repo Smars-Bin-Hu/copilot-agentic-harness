@@ -603,6 +603,14 @@ class Brain:
             pass
         return out
 
+    def made(self) -> Dict[str, str]:
+        """The Super cards whose press worked, from today's journal: `{card: at}` of the `pressed` lines with a `card` and `result: done` (a new task made from a card's form). A journal that cannot be read gives {}."""
+        try:
+            found = superjournal.read(self.root, superhome.local_day(self.now()))
+        except Exception:  # noqa: BLE001 - the journal is a helper
+            return {}
+        return {str(line["card"]): str(line.get("at") or "") for line in found.get("lines") or [] if line.get("kind") == "pressed" and line.get("result") == "done" and isinstance(line.get("card"), str)}
+
     def undoable(self, did: Dict[str, List[Dict[str, Any]]]) -> Dict[str, List[Dict[str, Any]]]:
         """The results of the turns with `undo` (and the state the journal says now: held, how it ended, undone), worked out from today's journal each time, so a page that was reloaded shows the right state.
         The journal is read only when a result has a press to look up. A journal that cannot be read leaves the results as they are, each with `undo: none`."""
@@ -655,6 +663,7 @@ class Brain:
         `said`: the person's words of each turn id; the `text` of a `send` that came as `fields` is the message `superprompt` composes with them (what the board sends when it acts itself, and what the card sends when the person presses).
         `files` (1.9.11): the paths of the files the person attached, by turn id. A `new` proposal's `files` become `[{path, name, ok, why?}]` (`superfiles.view`): those it named, or the turn's when it named none."""
         found: Optional[Dict[str, Any]] = None
+        made: Optional[Dict[str, str]] = None
         out: List[Dict[str, Any]] = []
         for message in messages:
             if message["role"] != "agent":
@@ -677,6 +686,13 @@ class Brain:
                 message["proposals"] = superact.check(raw, found.get("rows") if isinstance(found, dict) else None, list(served) if served is not None else None, max_checks=top)
                 turn = message["id"][:-len(":agent")] if message["id"].endswith(":agent") else ""
                 for place, one in enumerate(message["proposals"]):
+                    if one.get("kind") == "new" and turn:
+                        one["card"] = superexec.cid_of(turn, place)  # the id the form's Create carries, so the journal says this card made it
+                        if not one.get("ok") and one.get("why") == "taken":
+                            if made is None:
+                                made = self.made()
+                            if one["card"] in made:
+                                one["done"] = {"what": "created", "at": made[one["card"]]}
                     if one.get("kind") == "new" and one.get("ok"):
                         refs = one.get("files") or (files or {}).get(turn) or []
                         one["files"] = superfiles.view(self.root, refs) if refs else []
@@ -700,7 +716,7 @@ class Brain:
                         if got is None:
                             continue
                         one["auto"] = got.get("verdict")
-                        if got.get("why"):
+                        if got.get("why") and one.get("ok"):  # the board's reason for leaving an ok proposal to the person; a proposal the check refuses keeps the check's reason (it was `taken` after the person's own Create)
                             one["why"] = got["why"]
                         if isinstance(got.get("sent"), str) and got["sent"]:
                             one["text"] = got["sent"]  # what really went to the task; a text composed now could differ (the task's wait changed since)

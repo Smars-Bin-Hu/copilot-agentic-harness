@@ -749,6 +749,15 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       : NEW_ACT[one.action] ? actLabel(one) + " \u00b7 " + one.task
       : t("board.action." + String(one.action).replace(" ", "-")) + " · " + one.task);
     const actBad = (error) => SERVE.reasons((error && error.message) || String(error));
+    // A card whose press worked: one line, a green check and what happened ("Task created", "Paused"); its time on hover. Nothing else stays: no button, no chip.
+    const DONE_KIND = {new: "super.act.done.new", send: "super.act.done.send", reopen: "super.act.done.reopen"};
+    const DONE_ACT = {pause: "super.act.done.pause", resume: "super.act.done.resume", close: "super.act.done.close", accept: "super.act.done.accept", archive: "super.act.done.archive", stop: "super.act.done.stop", steer: "super.act.done.steer", "review set": "super.act.done.checks",
+      rename: "super.act.done.rename", compact: "super.act.done.compact", retry: "super.act.done.retry", "autorun off": "super.act.done.autorun", "task link": "super.act.done.link", "dismiss action": "super.act.done.dismiss", "save report": "super.act.done.report"};
+    const doneWords = (one) => (DONE_KIND[one.kind] ? t(DONE_KIND[one.kind], {name: one.name || "", task: one.task || ""})
+      : DONE_ACT[one.action] ? t(DONE_ACT[one.action], {task: one.task || "", n: one.n, title: one.title || ""}) : actWhat(one));
+    // `how`: what a send or reopen card's call said happened ("Sent", "Queued", "New chat"): then the line is that and the task, never a word that may not be true.
+    const doneRow = (one, when, file, how) => h("div", {class: "sa-actrow done", title: when || ""}, h("span", {class: "sa-donemark", "aria-hidden": "true"}, "\u2713"), h("span", null, how ? how + " \u00b7 " + (one.task || "") : doneWords(one)),
+      file ? h("span", {class: "sa-actfile", title: file}, file) : null);
     // A call of a card failed with words the person typed in it (the Steer line, the reply box). The card may go before the person has read the reason (the turn ended, the question went): when `node` (the box) is off
     // the page, now or within 15 s, the reason is a red line of the thread ("Not sent to X. ...") and the words are back in the input of this view (before what is typed there now). While the card stays, it shows both itself.
     function cardFailed(node, task, text, error) {
@@ -770,9 +779,10 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (one && one.auto === "do") return null;  // the board pressed it for the person: superfeed.js draws what happened; no button is left to press again  // a question "which task": superfeed.js draws its candidate buttons; the proposal card has nothing to press
       const mark = () => { state.done.set(at, stamp()); actDraw(state); emit(); };
       const said = h("div", {class: "bad sa-actbad"});
-      if (state.done.has(at)) return h("div", {class: "sa-actrow done"}, "✓ " + actWhat(one) + " · " + state.done.get(at), state.files && state.files.has(at) ? [" · ", h("span", {class: "sa-actfile", title: state.files.get(at)}, state.files.get(at))] : null);
+      if (state.done.has(at)) return doneRow(one, state.done.get(at), state.files && state.files.has(at) ? state.files.get(at) : "", state.how && state.how.get(at));
+      if (one.done && typeof one.done === "object") return doneRow(one, timeWords(String(one.done.at || "")) || "");  // the server knows this card's own press worked (a new task made from its form)
       if (one.ok === false) {
-        if (state.pressed.has(at) && one.kind === "action") return h("div", {class: "sa-actrow done"}, "✓ " + actWhat(one) + " · " + state.pressed.get(at));  // pressed on the board's button; the state it needed is gone now
+        if (state.pressed.has(at) && one.kind === "action") return doneRow(one, state.pressed.get(at));  // pressed on the board's button; the state it needed is gone now
         return h("div", {class: "sa-actrow no"}, one.task ? taskLink(one.task) : null, h("span", {class: "sa-actwhy"}, t(ACT_WHY[one.why] || ACT_WHY.bad)));
       }
       const post = (button, call) => {
@@ -791,7 +801,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         const files = Array.isArray(one.files) ? one.files : [];
         const go = h("button", {type: "button", class: "act hot live"}, t("super.act.new.go"));
         const form = one.form && typeof one.form === "object" ? one.form : {};  // 1.9.18: the presets the board judged usable, as the form's preset takes them; the person presses Create in the form
-        go.addEventListener("click", () => { state.pressed.set(at, stamp()); CHAT.create({...form, ...(Object.keys(form).length ? {note: t("super.act.preset.note")} : {}), name: one.name, kind: one.task_kind, text: one.text, files: files.filter((item) => item.ok).map((item) => ({name: item.name, path: item.path}))}); });
+        go.addEventListener("click", () => { state.pressed.set(at, stamp()); CHAT.create({...form, ...(Object.keys(form).length ? {note: t("super.act.preset.note")} : {}), ...(one.card ? {card: one.card} : {}), name: one.name, kind: one.task_kind, text: one.text, files: files.filter((item) => item.ok).map((item) => ({name: item.name, path: item.path}))}); });
         return h("div", {class: "sa-actrow"}, h("div", {class: "sa-acthead"}, h("span", {class: "sa-actwhat"}, actWhat(one)), h("span", {class: "sa-actkind"}, one.task_kind || "dev"), filesClip(files), go), h("div", {class: "sa-acttext"}, one.text), presetChips(one.presets));
       }
       if (one.kind === "send" || one.kind === "reopen") {  // a reopen card is a send card for a closed task: the same editable message and menu, its checks from the proposal, and the button says Reopen; the same options menu as the input; the receipt says how it went (sent, queued, said, new chat)
@@ -854,7 +864,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
               if (!result.ok && result.why === "paused" && now.steps.includes("resume")) delete now.mark.resume;  // paused again since the resume: Try again resumes again
               if (!result.ok) { const bad = SUPERDIRECT.whyText(result.why, result.error); return fresh && !String(result.why).startsWith("text") ? (delete now.mark.send, failed("new-chat", bad)) : failed(step, bad); }
               state.chain.delete(at);
-              state.done.set(at, SUPERDIRECT.howWord(result.how, result) + " \u00b7 " + stamp()); actDraw(state); emit(); return;
+              (state.how = state.how || new Map()).set(at, SUPERDIRECT.howWord(result.how, result)); state.done.set(at, stamp()); actDraw(state); emit(); return;
             }
           }
         };
@@ -868,14 +878,14 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
           go.disabled = true; said.replaceChildren();
           if (only) only.disabled = true;
           const result = await directSend(one.task, text, options.values(), true, shut);
-          if (result.ok) { options.clear(); state.done.set(at, SUPERDIRECT.howWord(result.how, result) + " \u00b7 " + stamp()); actDraw(state); emit(); return; }
+          if (result.ok) { options.clear(); (state.how = state.how || new Map()).set(at, SUPERDIRECT.howWord(result.how, result)); state.done.set(at, stamp()); actDraw(state); emit(); return; }
           drawMode();
           said.replaceChildren(...refusalNodes(one.task, result.why, result.error, (words) => said.replaceChildren(words)));
         });
         if (only) only.addEventListener("click", async () => {
           go.disabled = true; only.disabled = true; said.replaceChildren();
           const result = await reopenCall(one.task);
-          if (result.ok) { state.done.set(at, t("super.reopen.how") + " \u00b7 " + stamp()); actDraw(state); emit(); return; }
+          if (result.ok) { (state.how = state.how || new Map()).set(at, t("super.reopen.how")); state.done.set(at, stamp()); actDraw(state); emit(); return; }
           drawMode();
           said.replaceChildren(...actBad(result.error));
         });
@@ -941,7 +951,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       state.modes = modeSigOf(state.list);
       const rows = (state.list || []).map((one, at) => actRow(state, one, at)).filter(Boolean);
       const all = actAll(state);
-      state.box.replaceChildren(h("div", {class: "sa-acthd"}, t("super.act.head")), ...rows, ...(all ? [all] : []));
+      state.box.replaceChildren(...rows, ...(all ? [all] : []));  // no hint line: the buttons say what they do
       state.box.hidden = !rows.length;  // all of it was pressed by the board: the card has nothing left ("Nothing happens until you press" would be untrue)
       state.sig = actSig(state.list);
     }

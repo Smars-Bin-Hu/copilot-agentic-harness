@@ -1094,7 +1094,7 @@ class RunTests(BrainCase):
         proposals = self.brain.talk()["messages"][1]["proposals"]
         self.assertEqual(len(proposals), 2)
         self.assertEqual((proposals[0]["auto"], proposals[0]["did"]), ("do", {"status": "done", "said": "ok", "at": "2026-11-17T09:31:00Z", "cid": "c-0000000000000000", "undo": {"can": "none", "due": "", "via": ""}}))
-        self.assertEqual((proposals[1]["auto"], proposals[1]["why"], "did" in proposals[1]), ("card", "needs-word", False))
+        self.assertEqual((proposals[1]["ok"], proposals[1]["auto"], proposals[1]["why"], "did" in proposals[1]), (False, "card", "unknown", False))  # 2026-12-08: the check's own reason (task-002 is no row) stays; the board's reason is only for an ok proposal
 
     def test_a_turn_with_no_results_yet_has_none_of_the_keys(self) -> None:
         self.make(self.recorder())

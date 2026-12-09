@@ -235,7 +235,8 @@ class ProposalCardTests(unittest.TestCase):
         self.assertIn('one.action === "save report"', row_text)
         self.assertIn('ACTIONS.call("/api/report/save", {task: one.task}, {act: "report"})', row_text)
         self.assertIn(".file", row_text)
-        self.assertIn('class: "sa-actfile"', row_text)
+        self.assertIn('state.files.get(at)', row_text)
+        self.assertIn('class: "sa-actfile"', body_of(script, "const doneRow = "))  # 2026-12-08: the done line (a green check and what happened) shows the file
         self.assertIn('"/api/report/save"', source("actions.js") + script)
 
 

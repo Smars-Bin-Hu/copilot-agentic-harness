@@ -469,7 +469,7 @@ class PageWords(unittest.TestCase):
             keys = list(json.loads((CORE / f"messages.{lang}.json").read_text(encoding="utf-8")))
             at = keys.index("super.direct.how.after")
             self.assertEqual(keys[at + 1], "super.closed.mode.new", lang)
-            self.assertEqual(keys[at + 29], "super.act.reopen.after.go", lang)
+            self.assertEqual(keys[at + 26], "super.act.reopen.after.go", lang)
 
     def test_a_chinese_text_is_in_no_page_file(self) -> None:
         for name in ("super.js", "superdirect.js", "super.css"):

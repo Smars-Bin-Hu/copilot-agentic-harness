@@ -30,7 +30,7 @@ class PickUpTests(TaskCase):
         self.assertEqual(result["branch"], self.branch())
         self.assertEqual(result["target_repos"], ["repo_a", "repo_b"])
         self.assertIn("PLAN.md", result["next"])
-        self.assertIn(messages.text("board.action.approve-plan"), result["next"])
+        self.assertNotIn(messages.text("board.action.approve-plan"), result["next"])  # 1.9.19: the agent is not taught where the person presses
         self.assertTrue((self.task / "DEV").is_dir())
         self.assertEqual(self.session_state(SESSION)["active_task"], TASK)
         self.assertEqual((self.data()["status"], self.data()["promote"]["state"]), ("open", "none"))
@@ -110,7 +110,7 @@ class PlanApprovalTests(TaskCase):
                 output = self.edit(path)
                 self.assertEqual(self.decision(output), "deny")
                 self.assertIn("要等计划经用户批准后才能写", self.reason(output))
-                self.assertLess(self.reason(output).index(messages.text("board.action.approve-plan")), 300)  # the log cuts a reason there; the scenario check reads the log
+                self.assertNotIn(messages.text("board.action.approve-plan"), self.reason(output))  # 1.9.19: the agent is not taught where the person presses
                 self.assertNotIn("task approve-plan", self.reason(output), "the button of the task page, not a command (C12 RB-N8)")
                 self.assertNotIn("task fetch", self.reason(output))
         for path in ("docs/x.md", "/tmp/outside.txt", f"{TASK}/../job2/RCA.md", TASK, f"{TASK}/DEV"):
@@ -318,7 +318,7 @@ class PromoteTests(TaskCase):
         self.assertEqual([(f["path"], f["action"], f["added"], f["removed"]) for f in result["files"]], [("repo_b/src/a.sql", "modify", 1, 1)])
         self.assertNotIn("source", result["files"][0])
         self.assertEqual(result["review_file"], f"{TASK}/PROMOTE-PLAN.diff")
-        self.assertIn(messages.text("board.action.approve-promote"), result["next"])
+        self.assertNotIn(messages.text("board.action.approve-promote"), result["next"])  # 1.9.19: the agent is not taught where the person presses
         review = (self.task / "PROMOTE-PLAN.diff").read_text(encoding="utf-8")
         self.assertIn("+select 1, 2;", review)
         self.assertIn("# repository repo_b: main at", review)
@@ -473,7 +473,7 @@ class PromoteTests(TaskCase):
         with mock.patch.object(promote_target, "write_repo", failing), mock.patch.object(promote_target, "commit_direct", lambda *args, **keywords: None):  # files written, not committed: the recovery of a failed commit
             with self.assertRaises(CommandError) as caught:
                 task_ops.run_promote(self.root, TASK, False)
-        self.assertIn("还原仓库", str(caught.exception))
+        self.assertIn("中途出错", str(caught.exception))  # 1.9.19: the text no longer names the board button
         self.assertEqual(self.data()["promote"]["state"], "partial")
         self.assertIn("中途出错", self.run_cli("task", "close", ok=False)["stderr"])
         self.assertIn("还原仓库", self.run_cli("task", "promote", "--dry-run", ok=False)["stderr"])

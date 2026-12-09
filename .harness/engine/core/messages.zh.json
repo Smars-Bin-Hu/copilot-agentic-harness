@@ -2577,7 +2577,7 @@
   "super.relay.dropped": "已不发",
   "super.relay.sent": "已发给",
   "super.relay.got": "已收到：",
-  "super.feed.tokens": "{n} tokens",
+  "super.feed.tokens": "{n} 个 token",
   "waits.decide.word.relay": "已发送",
   "waits.decide.word.relay.held": "发送中…",
   "super.new.go": "+ 新任务",

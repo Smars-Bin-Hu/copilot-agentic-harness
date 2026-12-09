@@ -64,11 +64,7 @@ class SuperWordsAndFileLinksTests(unittest.TestCase):
 
     def test_the_1_1_view_reads_the_items_as_chatlive_writes_them(self) -> None:
         source = (TASK_DIR / "chatlive.py").read_text(encoding="utf-8")
-        self.assertIn('"k": "text"', source)  # what the items say
-        sup = (WEB / "super.js").read_text(encoding="utf-8")
-        self.assertIn('(one.k || one.kind) === "text"', sup)
-        self.assertIn("MDLITE.blocks(one.blocks, place)", sup)
-        self.assertIn('TASKWIN.open(task, "files/" + path)', sup)
+        self.assertIn('"k": "text"', source)  # what the items say (1.9.19: Super's 1:1 pane is gone; MDLITE below is what Live still draws with)
 
     def test_mdlite_links_only_the_places_the_caller_takes(self) -> None:
         import json as _json

@@ -51,7 +51,7 @@ class RecordWordsTests(unittest.TestCase):
         written = set()
         for path in ENGINE.glob("modules/task/*.py"):
             written.update(re.findall(r'\bnote\(\s*(?:[a-z_]+\s*,\s*)?(?:[a-z_]+\s*,\s*)?"([a-z0-9-]+)"', path.read_text(encoding="utf-8")))
-        known = {"allow-env", "link", "test-runner", "board-", "approval", "paused", "held", "failed", "refused", "waiting", "context", "compacted", "intake"}
+        known = {"allow-env", "link", "test-runner", "board-", "approval", "paused", "held", "failed", "refused", "waiting", "context", "compacted", "intake", "problems", "reread"}  # the last two are the insight notes of taskinsight (a local note(), not an event)
         missing = sorted(what for what in written if f"event.{what}" not in table and what not in known)
         self.assertEqual(missing, [])
 

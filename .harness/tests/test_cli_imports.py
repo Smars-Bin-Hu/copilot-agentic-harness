@@ -37,7 +37,8 @@ print("LOADED " + json.dumps(sorted(m for m in sys.modules if m.split(".")[0] in
 # 1.9.4: +6 for the gate's git, terminal and list cards (core.gitcard, core.termcard, core.personcmds, gate.gitcard,
 # gate.listrules, gate.readings), loaded through the gate handler the parser already loads.
 LIST_BOUND = 115
-PARSER_BOUND = 90
+# 1.9.19: +1 for modules.task.filesstop (the Stop hook's file reminder), loaded through the handler the parser already loads.
+PARSER_BOUND = 91
 
 
 class CliImportTests(HarnessTestCase):

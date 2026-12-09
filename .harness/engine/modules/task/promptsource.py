@@ -50,6 +50,13 @@ MESSAGE_KEYS: Dict[str, Dict[str, Any]] = {
     "job.stop.note": {"source": BOARD},
     "kbstatus.stop": {"source": BOARD},
     "autorun.push": {"source": BOARD},
+    # 1.9.19: the Stop hook's file reminder (filesstop.py): the block joins these, one line each
+    "files.req.template": {"source": BOARD},
+    "files.lapsed.req": {"source": BOARD},
+    "files.lapsed.plan": {"source": BOARD},
+    "files.guide.part": {"source": BOARD},
+    "files.promote.stale": {"source": BOARD},
+    "files.autorun.need": {"source": BOARD},
     # what the board sends itself
     "autorun.relay.text": {"source": BOARD},
     "job.wake.head": {"source": BOARD},

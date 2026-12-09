@@ -15,7 +15,7 @@ from typing import List
 import support  # noqa: F401 - the engine on sys.path
 from support import REPO
 
-SKIP = (".local", ".git", "node_modules", "__pycache__")
+SKIP = (".local", ".claude", ".git", "node_modules", "__pycache__")  # .claude: the goal folders and the worktrees of a developer's checkout, not shipped
 
 
 def shipped() -> List[Path]:

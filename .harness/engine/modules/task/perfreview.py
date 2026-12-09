@@ -28,6 +28,7 @@ from core import tasks
 from core.state import atomic_write
 
 from . import common, perfdata, task as task_ops
+from .taskinsight import credits_text, percent as percent_text
 from .perfdata import clip, flat, say
 
 EVIDENCE = "EVIDENCE.json"
@@ -57,7 +58,7 @@ def clock(seconds: Optional[float]) -> str:
 
 def aiu(value: Optional[float]) -> str:
     """Credits as the page and the key points write them (`taskinsight.credits_text`: 2 decimals under 100, 1 from 100)."""
-    return "-" if value is None else f"{perfdata.credits_text(value)} Credits"
+    return "-" if value is None else f"{credits_text(value)} Credits"
 
 
 def share(part: Optional[float], whole: Optional[float]) -> float:
@@ -79,6 +80,37 @@ def call_line(call: Dict[str, Any], facts: Dict[str, List[str]]) -> List[str]:
     return lines
 
 
+CAUSE_WORDS = (("read", "cache read"), ("expired", "written again after the cache ran out"), ("warm", "rewritten while the cache was alive"), ("new", "new content"), ("output", "output"),
+               ("compaction", "compaction"))
+
+
+def cause_line(cause: Optional[Dict[str, float]], whole: Optional[float]) -> str:
+    """Where Credits went, by cause, largest first, a cause that shows as 0.00 left out; the share is of `whole` (the page's words and digits: `credits_text`, `percent`)."""
+    if not cause:
+        return ""
+    rows = sorted(((value, word) for key, word in CAUSE_WORDS for value in [cause.get(key) or 0.0] if credits_text(value) != "0.00"), reverse=True)
+    return ", ".join(f"{word} {credits_text(value)} ({percent_text(value / whole if whole else 0.0)})" for value, word in rows)
+
+
+def credits_lines(evidence: Dict[str, Any]) -> List[str]:
+    """Why the Credits were spent, from the evidence's own `credits` (the page's first answer): the total, by cause, the re-reading with its parts, by who, by model. A record with no price says so."""
+    found = evidence.get("credits")
+    if not found:
+        return ["no price in the record: the Credits cannot be told by cause"]
+    pct = percent_text
+    total, reread = found["total"], found["reread"]
+    lines = [f"{credits_text(total)} Credits in all" + (f"; {found['unpriced_calls']} calls have no price and are in none of the lines below" if found.get("unpriced_calls") else ""),
+             "by cause: " + cause_line(found["cause"], total)]
+    sub = reread["total"] - reread["main"]
+    lines.append(f"re-reading in all {credits_text(reread['total'])} ({pct(reread['share'])}): the main agent's {credits_text(reread['main'])}"
+                 + (f", the subagents' {credits_text(sub)}" if credits_text(sub) != "0.00" else ""))
+    who = [(found["who"][key], word) for key, word in (("main", "main agent"), ("subagents", "subagents"), ("small", "Copilot's small calls"), ("compaction", "compaction")) if credits_text(found["who"][key]) != "0.00"]
+    lines.append("by who: " + ", ".join(f"{word} {credits_text(value)} ({pct(value / total if total else 0.0)})" for value, word in sorted(who, reverse=True)))
+    if len(found["models"]) > 1:
+        lines.append("by model: " + ", ".join(f"{item['model'] or '?'} {credits_text(item['total'])} ({pct(item['total'] / total if total else 0.0)})" for item in found["models"]))
+    return lines
+
+
 def prompt_head(prompt: Dict[str, Any]) -> str:
     parts = [f"Prompt {prompt['n']}", prompt["origin"]] + (["intervention"] if prompt.get("intervention") else []) + (["answer"] if prompt.get("answers") else [])
     parts += [f"work {clock(prompt.get('work_s'))}", aiu(prompt.get("aiu"))]
@@ -97,6 +129,8 @@ def notes(evidence: Dict[str, Any], n: int) -> List[str]:
         for ident in fact["calls"][-1:]:
             facts.setdefault(ident, []).append(f"{fact['id']} {fact['fact']}")
     lines = [prompt_head(prompt)]
+    if prompt.get("cause"):  # the model calls themselves are not listed here (a line is a tool call): the prompt's Credits by cause say why it cost what it did
+        lines.append("Credits by cause: " + cause_line(prompt["cause"], prompt.get("aiu")))
     lines.append(("Person: " if prompt["origin"] in ORIGIN_PERSON else f"Sent ({prompt['origin']}): ") + (prompt["words"] if prompt["origin"] in ORIGIN_PERSON and prompt["words"] else prompt["text"] or "-"))
     if prompt["origin"] == "create" and prompt["words"] != prompt["text"]:
         lines.append("    (the board's opening of the task; the person's words are the part above)")
@@ -266,7 +300,7 @@ def overview(evidence: Dict[str, Any]) -> Dict[str, Any]:
         if shape.get("system"):
             context.append("system: " + ", ".join(f"{item['part']} {item['tokens']:,}" for item in shape["system"][:6]))
     return {
-        "task": evidence["task"], "source": evidence["source"], "models": total.get("models") or [], "account": account, "context": context,
+        "task": evidence["task"], "source": evidence["source"], "models": total.get("models") or [], "account": account, "credits": credits_lines(evidence), "context": context,
         "prompts": lines, "subagents": [f"{item['name']} (by {item['by'] or '?'}): {item['calls']} calls, {aiu(item.get('aiu'))}" for item in evidence["agents"]],
         "facts": total.get("facts") or {}, "quiet": total["quiet"],
         "worth": [f"P{item['prompt']} ({', '.join(item['why'])}) · {aiu(item['aiu'])} · {clock(item['seconds'])}" for item in worth], "read_tokens": read,

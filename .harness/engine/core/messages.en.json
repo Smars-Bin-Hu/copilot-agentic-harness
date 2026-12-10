@@ -2671,6 +2671,8 @@
   "super.feed.unqueue.gone": "These words were sent already.",
   "super.feed.pick.tip": "Press to say you mean {task}.",
   "super.feed.quick": "Who waits for me",
+  "super.clean": "Clean up {n}",
+  "super.clean.tip": "Take the {n} handled lines out of the chat. They stay in Today.",
   "super.feed.quick.none": "Nothing waits for you now.",
   "super.feed.quick.head": "{n} waiting for you, longest first:",
   "super.feed.card.kind": "Not done: this turn was not an order.",

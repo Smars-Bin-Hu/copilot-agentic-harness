@@ -9,6 +9,24 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.27 (2026-12-09)
+
+### Added
+
+- **Clean up** in the Super view (1.9.27): a button above the input, beside **Report**, takes every handled line out of the chat with one press. It shows how many there are and is hidden when there are none. The lines stay in **Today**, and they do not come back after a reload or a restart of the board.
+- **Answer** on a card of a task that stopped (1.9.27): the card opens a box, and your words go to that task's chat.
+
+### Changed
+
+- **Open changes** on a write-back card is a button and opens the task page on its **Changes** tab. It was a link that opened the Live tab.
+- The preview of a plan or a requirement keeps one button (**Read plan**, **Read requirement**). The link beside it opened the same page and is gone.
+
+### Fixed
+
+- The robots in the head of the Super view no longer cover the buttons of the top bar: the Super robot rises into the bar only when the bar has room in its middle.
+- The withdraw key beside your words did nothing when staff mode was reading a task after your words had their answer. The key now shows only while your newest words have no answer.
+- The task's words on a wait card showed `**` and backticks. They are drawn as bold, code and links now.
+
 ## 1.9.26 (2026-12-09)
 
 ### Added

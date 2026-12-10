@@ -604,6 +604,8 @@ class Brain:
             state = "asleep" if not ready else "thinking" if self.running(rec) else "tired" if spent >= limit else "idle"
             self.poke(rec)
             out = {"state": state, "spent": round(spent, 3), "limit": limit, "base": base, "extra": extra, "acting": self.acting, "messages": messages, "asks": [superroute.public(item) for item in rec["asks"]], "says": list(rec["says"]), "accounts": superaccounts.totals(rec, 0)}
+            newest = self._newest_words(rec)
+            out["back"] = bool(newest is not None and not newest.get("end"))  # 1.9.27: the person's newest words can still be taken back. `state` alone does not say it: with staff mode it is also "thinking" for a reading, after their words were answered
             out["top"] = self.top(rec)  # 1.9.2 (N4): the model and the context of the super agent's own chat, for the top of its view
             out["lines"] = supercontext.shown_lines(self.root, rec["lines"], self.now().date().isoformat())  # step 17: lines made by code (a file edited outside, a name noted, a rule due for a look); the page puts them among the messages by `at`
             out["routines"] = superlearn.shown(self.root, self.now().date().isoformat())  # delivery 3: the routines the agent named (quick buttons); the page uses one with `{op: routine, name, task}` on `/api/super/learned`
@@ -887,6 +889,11 @@ class Brain:
             return "", ""
         return superview.name_of(row) or about.strip(), "reopen" if row.get("status") == "closed" else "send"
 
+    @staticmethod
+    def _newest_words(rec: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """The newest exchange that began with the person's words (not a reading of staff mode, not a lesson, not taken back): the one `halt` can take back while it has no end."""
+        return next((item for item in reversed(rec["exchanges"]) if item.get("kind") not in (superstops.KIND, superlearn.KIND) and not item.get("withdrawn")), None)
+
     def halt(self, withdraw: Any = False) -> Dict[str, Any]:
         """The person stops the answer that is being written (the stop key), or takes their newest words back (`withdraw`: the turn is stopped and the exchange is not shown any more; the words come back for the input).
         `{ok: true, text?}` or `{ok: false, why: gone | asleep | timeout | error}`. Only the newest exchange, and only while it has no answer."""
@@ -894,7 +901,7 @@ class Brain:
             rec = self.load()
             if self.sync(rec):
                 self.save(rec)
-            last = next((item for item in reversed(rec["exchanges"]) if item.get("kind") not in (superstops.KIND, superlearn.KIND) and not item.get("withdrawn")), None)
+            last = self._newest_words(rec)
             if last is None or last.get("end"):
                 return {"ok": False, "why": "gone"}
             turn, words = last["turn"], str(last.get("you") or "")

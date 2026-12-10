@@ -120,6 +120,26 @@ class KindTests(NotesCase):
         topic = notes.topic(back)["items"]
         self.assertEqual([note["handled"] for note in topic], [True, False])
 
+    def test_clean_takes_the_handled_notes_out_of_the_topic_and_keeps_them_in_the_journal(self) -> None:  # 1.9.27
+        notes = self.make()
+        notes.update(view(item()))
+        self.assertEqual(notes.clean(view(item())), 0)  # nothing is handled: nothing goes
+        back = view(item(since="2026-11-29T11:30:00Z"))
+        notes.update(back)
+        before = notes.version
+        self.assertEqual(notes.clean(back), 1)  # the old wait is handled, the new one is open
+        self.assertGreater(notes.version, before)  # the topic is worked out again
+        self.assertEqual([note["handled"] for note in notes.topic(back)["items"]], [False])
+        self.assertEqual(len(self.notes_in_journal()), 2)  # the notes stay (Today reads them)
+        cleans = [line for line in self.journal() if line.get("kind") == "clean"]
+        self.assertEqual([len(line["ids"].split()) for line in cleans], [1])
+        self.assertEqual(notes.clean(back), 0)  # once
+        again = self.make()  # a restart reads the clean line
+        again.update(back)
+        self.assertEqual([note["handled"] for note in again.topic(back)["items"]], [False])
+        first = view(item())  # the cleaned wait comes back with the same start: shown again, open
+        self.assertEqual([note["handled"] for note in again.topic(first)["items"]], [False, True])
+
     def test_an_item_without_a_start_time_is_one_note_while_it_stays_and_a_new_one_after_it_went(self) -> None:
         notes = self.make()
         bare = view(item(since=""))

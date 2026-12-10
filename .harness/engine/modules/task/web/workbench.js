@@ -108,9 +108,11 @@ const WORKBENCH = (function () {
     const bar = h("div", {class: "sp-hbar"}, left, h("span", {class: "sp-hsp"}), right);
     const head = h("div", {class: "sp-head"}, bar, graph);
     // 1.9.2 (N4, R9): the model chip and the context ring (the first marks of the right group, below) are wider than the room beside the Super node: the node rises only when the pane is wide enough for them as well, else it stays under the row.
-    const fitWide = () => { const width = head.getBoundingClientRect().width, marks = head.querySelector(".sa-top"); head.classList.toggle("sp-wide", width >= 460 + (marks && !marks.hidden ? marks.offsetWidth : 0)); head.classList.toggle("sp-tight", width < 440); };  // tight: the marks of the left group take a row of their own, so none is cut to a few letters
+    // 1.9.27: measured, not a width rule: the node rises only when the free gap of the row holds it with room on both sides. A mark added to the row (Staff mode, Today) then moves the node down by itself, never under it.
+    const NODE_ROOM = 48;  // half the Super node with its halo, and a little air
+    const fitWide = () => { const box = head.getBoundingClientRect(), mid = box.left + box.width / 2, gap = bar.querySelector(".sp-hsp").getBoundingClientRect(); head.classList.toggle("sp-tight", box.width < 440); head.classList.toggle("sp-wide", box.width >= 440 && gap.width > 0 && gap.left <= mid - NODE_ROOM && gap.right >= mid + NODE_ROOM); };  // tight: the marks of the left group take a row of their own, so none is cut to a few letters
     const wideWatch = typeof ResizeObserver === "function" ? new ResizeObserver(fitWide) : null;
-    if (wideWatch) wideWatch.observe(head);
+    if (wideWatch) { wideWatch.observe(head); wideWatch.observe(bar.querySelector(".sp-hsp")); }  // the gap changes when a mark of the row appears or grows (the staff switch comes with the settings)
     const pane = h("section", {class: "sp", "aria-label": t("super.name")}, head);
 
     // The battery of the super agent's Credits today; the numbers are read from the one super.js draws (see `readCost`). A click: the bill of the day and a recharge.

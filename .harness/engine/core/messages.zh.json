@@ -2671,6 +2671,8 @@
   "super.feed.unqueue.gone": "这句已经发出去了。",
   "super.feed.pick.tip": "点一下，表示你说的是 {task}。",
   "super.feed.quick": "谁在等我",
+  "super.clean": "清理 {n} 条",
+  "super.clean.tip": "把 {n} 条已处理的记录移出聊天。Today 里仍能查到。",
   "super.feed.quick.none": "现在没有任务在等你。",
   "super.feed.quick.head": "{n} 件在等你，等得久的在前：",
   "super.feed.card.kind": "没替你按：这一轮不是吩咐。",

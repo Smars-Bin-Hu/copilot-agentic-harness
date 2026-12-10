@@ -274,6 +274,7 @@ a.sa-task:hover{text-decoration:underline}
 .sa-reply{display:flex;flex-wrap:wrap;gap:6px;align-items:flex-end;margin-top:7px}
 .sa-reply-box{flex:1 1 220px;min-width:0;resize:vertical;font:inherit;padding:5px 8px;box-sizing:border-box}
 .sa-reply-bad{flex:1 1 100%}
+.sa-reply[hidden]{display:none}
 .sa-row.done .sa-reply{display:none}
 /* asking one task (1.8.2): the "@" list over the input, and the rows of an ask */
 .sa-input{position:relative}

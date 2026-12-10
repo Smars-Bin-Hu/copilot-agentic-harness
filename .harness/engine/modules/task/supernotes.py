@@ -107,6 +107,9 @@ def when(text: Any) -> Optional[datetime]:
     return found if found.tzinfo else found.replace(tzinfo=timezone.utc)
 
 
+CLEAN_IDS = 60  # ids in one `clean` line of the journal (a line holds 2048 bytes)
+
+
 def note_id(task: str, why: str, since: str, at: str) -> str:
     """Stable for one note. With no `since` the time of the note joins in, so that a wait that came back is not the old one."""
     return "n" + hashlib.sha1("|".join((task, why, since or at)).encode("utf-8")).hexdigest()[:10]
@@ -123,12 +126,13 @@ class Notes:
         self.lost = 0  # notes the journal did not take
         self.notes: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()  # today's notes, oldest first
         self.known: Set[Tuple[str, str, str]] = set()  # (task, why, since) noted
+        self.cleaned: Set[str] = set()  # 1.9.27: ids of the handled notes the person cleaned up (`clean`): out of the topic, still in the journal (Today reads that)
         self.loop_open: Optional[Callable[[str], bool]] = None  # `superloops.Loops.is_open`: a `loop-late` line is handled when its loop is no longer open
         self.sent: Dict[str, str] = {}  # task -> time of the last send of the super agent (from the journal)
         self.worked: Set[str] = set()  # sent-to tasks seen to work since
         self._day = ""
         self._sig: Any = None
-        self._queue: "queue.Queue[Tuple[datetime, Dict[str, Any]]]" = queue.Queue(QUEUE_MAX)
+        self._queue: "queue.Queue[Tuple[datetime, Dict[str, Any], str]]" = queue.Queue(QUEUE_MAX)
         self._thread: Optional[threading.Thread] = None
 
     # --- the journal ---------------------------------------------------------------------------------
@@ -145,6 +149,7 @@ class Notes:
         if day == self._day and sig == self._sig:
             return
         if day != self._day:
+            self.cleaned.clear()
             self.notes.clear()  # today's notes only; `known` stays, so that a wait that spans midnight is not noted again
             self.sent.clear()
         self._day, self._sig = day, sig
@@ -152,6 +157,9 @@ class Notes:
         found = superjournal.read(self.root, day)
         for line in found["lines"]:
             task, at = str(line.get("task") or ""), str(line.get("at") or "")
+            if line.get("kind") == "clean":  # `ids`: the ids with a space between (a journal line holds plain values, no list)
+                self.cleaned.update(str(line.get("ids") or "").split())
+                continue
             if not task:
                 continue
             if line.get("kind") == "note" and kind_of(str(line.get("why") or "")):
@@ -240,14 +248,29 @@ class Notes:
         self._write(moment, {"id": ident, "task": task, "why": why, "since": since, "said": said})
         return ident
 
+    def clean(self, view: Dict[str, Any]) -> int:
+        """1.9.27: the person cleans up: every note that is handled now leaves the topic. Returns how many went. A `clean` line of the journal keeps their ids (CLEAN_IDS a line), so a restart does not
+        bring them back; the notes themselves stay in the journal. A note whose wait comes back (the same `since`) is shown again: only a handled one is left out."""
+        with self.lock:
+            self._sync()
+            gone = [item["id"] for item in self._items_of(view) if item["handled"] and item["id"] not in self.cleaned]
+            if not gone:
+                return 0
+            self.cleaned.update(gone)
+            moment = superhome.now()
+            for at in range(0, len(gone), CLEAN_IDS):
+                self._write(moment, {"ids": " ".join(gone[at:at + CLEAN_IDS])}, "clean")
+            self.version += 1
+            return len(gone)
+
     # --- the writer ----------------------------------------------------------------------------------
 
-    def _write(self, moment: datetime, fields: Dict[str, Any]) -> None:
+    def _write(self, moment: datetime, fields: Dict[str, Any], kind: str = "note") -> None:
         if not self.threaded:
-            self._append(moment, fields)
+            self._append(moment, fields, kind)
             return
         try:
-            self._queue.put_nowait((moment, fields))
+            self._queue.put_nowait((moment, fields, kind))
         except queue.Full:
             self._failed()
             return
@@ -257,15 +280,15 @@ class Notes:
 
     def _run(self) -> None:
         while True:
-            moment, fields = self._queue.get()
+            moment, fields, kind = self._queue.get()
             try:
-                self._append(moment, fields)
+                self._append(moment, fields, kind)
             finally:
                 self._queue.task_done()
 
-    def _append(self, moment: datetime, fields: Dict[str, Any]) -> None:
+    def _append(self, moment: datetime, fields: Dict[str, Any], kind: str = "note") -> None:
         try:
-            done = superjournal.append(self.root, "note", moment=moment, **fields)
+            done = superjournal.append(self.root, kind, moment=moment, **fields)
         except Exception:  # noqa: BLE001 - `append` does not raise; a fault in it is the same as a refusal
             done = False
         if not done:
@@ -303,12 +326,15 @@ class Notes:
     def topic(self, view: Dict[str, Any]) -> Dict[str, Any]:
         """`{items: [{id, task, kind, said, at, handled, since (proposals only)}], more, memory_only}`: today's notes, oldest first, the newest MAX_NOTES of them (`more`: how many older ones are left out)."""
         with self.lock:
-            items = [item for item in view.get("items") or [] if isinstance(item, dict)]
-            waits = {(str(item.get("task")), str(item.get("why")), str(item.get("since") or "")) for item in items}
-            open_tasks = {str(mate.get("task")) for mate in view.get("mates") or [] if isinstance(mate, dict)}
-            waiting = {str(item.get("task")) for item in items}  # an answer is open while its task still waits for the person
-            notes = list(self.notes.values())
-            out = [{"id": note["id"], "task": note["task"], "kind": kind_of(note["why"]), "said": note["said"], "at": note["at"],
-                    "handled": self._handled(note, waits, open_tasks, waiting), **({"since": note["since"]} if note["why"] == "propose" else {})}
-                   for note in notes[-MAX_NOTES:]]  # 1.9.10: a proposal's note says when it was made: a task may have several, and the page pairs each with its own card
-            return {"items": out, "more": max(0, len(notes) - MAX_NOTES), "memory_only": self.lost > 0}
+            shown = [item for item in self._items_of(view) if not (item["handled"] and item["id"] in self.cleaned)]  # 1.9.27: without what the person cleaned up
+            return {"items": shown[-MAX_NOTES:], "more": max(0, len(shown) - MAX_NOTES), "memory_only": self.lost > 0}
+
+    def _items_of(self, view: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Every note of today as the topic carries it, oldest first (the lock is held)."""
+        items = [item for item in view.get("items") or [] if isinstance(item, dict)]
+        waits = {(str(item.get("task")), str(item.get("why")), str(item.get("since") or "")) for item in items}
+        open_tasks = {str(mate.get("task")) for mate in view.get("mates") or [] if isinstance(mate, dict)}
+        waiting = {str(item.get("task")) for item in items}  # an answer is open while its task still waits for the person
+        return [{"id": note["id"], "task": note["task"], "kind": kind_of(note["why"]), "said": note["said"], "at": note["at"],
+                 "handled": self._handled(note, waits, open_tasks, waiting), **({"since": note["since"]} if note["why"] == "propose" else {})}
+                for note in self.notes.values()]  # 1.9.10: a proposal's note says when it was made: a task may have several, and the page pairs each with its own card

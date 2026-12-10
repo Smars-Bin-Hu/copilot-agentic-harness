@@ -197,6 +197,7 @@
    "/api/stop": 1,
    "/api/super": 1,
    "/api/super/ask": 1,
+   "/api/super/clean": 1,
    "/api/super/file": 1,
    "/api/super/preview": 3,
    "/api/super/pulse": 1,
@@ -459,6 +460,10 @@
    "/api/super/ask": {
     "count": 1,
     "reason": "the answer is the result and is drawn at once (rows: super.input.enter, super.input.send, super.morning, super.pet.double and more)"
+   },
+   "/api/super/clean": {
+    "count": 1,
+    "reason": "the clean-up of the handled lines of the super agent's chat: a line of its journal, no task changes; the lines go at once"
    },
    "/api/super/settings": {
     "count": 2,
@@ -1098,6 +1103,11 @@
     ]
    },
    "/api/super/ask": {
+    "callers": [
+     "super.js"
+    ]
+   },
+   "/api/super/clean": {
     "callers": [
      "super.js"
     ]

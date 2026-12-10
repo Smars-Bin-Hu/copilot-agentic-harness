@@ -103,7 +103,7 @@ KNOWN_POST = frozenset((
     "/api/desk", "/api/doctor-again", "/api/draft", "/api/export", "/api/extend", "/api/file", "/api/fileop", "/api/gh", "/api/guardon", "/api/held", "/api/hook-ack", "/api/host", "/api/inbox",
     "/api/intake", "/api/integrity", "/api/kb", "/api/language", "/api/live", "/api/machine", "/api/making", "/api/meter", "/api/pair", "/api/propose/dismiss", "/api/propose/start", "/api/queue",
     "/api/reach", "/api/ready", "/api/reboard", "/api/reopen", "/api/report/save", "/api/resume", "/api/retake", "/api/rewind", "/api/rounds", "/api/run", "/api/send", "/api/setting",
-    "/api/setup", "/api/shutdown", "/api/skill", "/api/status", "/api/storage", "/api/steer", "/api/stop", "/api/subagents", "/api/super", "/api/super/ask", "/api/super/history",
+    "/api/setup", "/api/shutdown", "/api/skill", "/api/status", "/api/storage", "/api/steer", "/api/stop", "/api/subagents", "/api/super", "/api/super/ask", "/api/super/clean", "/api/super/history",
     "/api/super/history/act", "/api/think", "/api/super/learned", "/api/super/loops", "/api/super/preview", "/api/super/pulse", "/api/super/recharge", "/api/super/route", "/api/super/seen", "/api/super/send",
     "/api/super/settings", "/api/super/day", "/api/super/stop", "/api/super/talk", "/api/super/undo", "/api/super/unqueue", "/api/tell", "/api/term", "/api/title", "/api/undo", "/api/unqueue", "/api/update", "/api/verdict", "/api/void",
     "/api/stream", "/api/state", "/api/notice", "/api/numbers", "/api/part", "/api/look",
@@ -4669,6 +4669,18 @@ def handler_for(board: Board) -> type:
                         board.brain.nudge()
                         print(say("serve.did", action="super loop drop", task=str(data.get("id"))), flush=True)
                     return self.answer(200, result)
+                except Exception as error:  # noqa: BLE001 - the page shows the refusal
+                    return self.answer(500, {"error": str(error)})
+            if path == "/api/super/clean":  # 1.9.27: the person cleans up the chat: every handled note leaves the Super view ({}). {ok: true, n}. It changes the journal only, no task: the paired browser only
+                if not board.paired(self.token()):
+                    return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
+                try:
+                    side = board.side
+                    count = side.notes.clean(side.view or {}) if side is not None and side.notes is not None else 0
+                    if count:
+                        board.brain.nudge()  # the streams send the shorter list at once
+                        print(say("serve.did", action="super clean", task=str(count)), flush=True)
+                    return self.answer(200, {"ok": True, "n": count})
                 except Exception as error:  # noqa: BLE001 - the page shows the refusal
                     return self.answer(500, {"error": str(error)})
             if path == "/api/super/stop":  # the person stops the answer the super agent is writing, or ({withdraw: true}) takes their newest words back while they have no answer: {ok: true, text?} or {ok: false, why: gone | asleep | timeout | error}. The paired browser only, as /api/super/ask is

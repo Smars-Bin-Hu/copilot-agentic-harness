@@ -203,6 +203,24 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const stream = h("div", {class: "sa-stream", role: "log", "aria-live": "polite"}, earlier, empty);
     const pill = h("button", {type: "button", class: "sa-newpill", hidden: ""}, "↓ " + t("super.new"));
     const quick = h("div", {class: "sa-quick"});
+    // 1.9.27 (the person): one press takes every handled line out of the chat (`/api/super/clean`); they stay in Today. Shown only when there is one, with the count; no question first (nothing is lost).
+    const cleanBtn = h("button", {type: "button", class: "sf-quick sa-clean", hidden: ""});
+    let cleanSent = 0, cleanCards = [];  // `cleanCards`: the handled cards on the page now (item ids)
+    const cleanGone = new Set();  // the handled cards the person cleaned up on this page
+    function drawClean(count) {
+      const busy = Date.now() - cleanSent < 4000;
+      cleanBtn.hidden = !count || busy || !DATA.serve;
+      cleanBtn.textContent = t("super.clean", {n: count});
+      cleanBtn.title = t("super.clean.tip", {n: count});
+    }
+    cleanBtn.addEventListener("click", () => {
+      cleanSent = Date.now();
+      cleanBtn.hidden = true;
+      const cards = cleanCards.slice();
+      let call;
+      try { call = SERVE.post("/api/super/clean", {}); } catch (error) { call = Promise.reject(error); }
+      call.then(() => { for (const id of cards) cleanGone.add(id); cleanSent = 0; SERVE.done(); poll(); }, () => { cleanSent = 0; cleanBtn.hidden = false; });
+    });
     const field = h("textarea", {class: "sa-field", rows: 1, maxlength: 2000, placeholder: t("super.input.ph"), "aria-label": t("super.input.ph")});
     const newTask = SERVE.runs("create") ? h("button", {type: "button", class: "sa-new", title: t("super.new.tip")}, t("super.new.go")) : null;
     const send = h("button", {type: "button", class: "sa-send", title: t("super.send"), "aria-label": t("super.send")}, "↑");
@@ -638,7 +656,10 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     // The withdraw key stands beside the newest words of the person while the Super agent has not answered them; nowhere else.
     function drawBack() {
       const last = chatRows[chatRows.length - 1];
-      const now = last && last.saBack && last.isConnected && thinkingNow() && !talkOff() ? last : null;
+      // 1.9.27: "thinking" alone is not enough: with staff mode the super agent also thinks for a reading, after these words were answered, and the key then did nothing. The server says whether the
+      // newest words can be taken back (`talk.back`; an older server says nothing and the old rule stands); the first seconds after a send go by the page's own mark, before a poll can know.
+      const fresh = Boolean(localThink) && Date.now() - localThink < 4000, can = fresh || (talk && talk.state === "thinking" && talk.back !== false);
+      const now = last && last.saBack && last.isConnected && thinkingNow() && can && !talkOff() ? last : null;
       if (backRow && backRow !== now) backRow.saBack.hidden = true;
       if (now) now.saBack.hidden = false;
       backRow = now;
@@ -661,6 +682,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
           field.focus();
         }
       }
+      else if (withdraw && row && row.saBack) { row.saBack.hidden = true; if (backRow === row) backRow = null; }  // too late (answered already): the key goes, it never stays as a key that does nothing
       applyMood(); drawInput();
       poll().then(schedule, schedule);
     }
@@ -1261,6 +1283,17 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     // Expand (a wait card): the agent's last turn, whole, in the card. It is the task page's own Live drawing in a frame (`/task/<name>?embed=1&part=round`, theme.js and desk.css `embed-round`): the steps folded,
     // every text of the turn, the round's numbers. Nothing of it is drawn by this file. The corner sizes it; what is open and how tall is kept by the task while the page lives, so a card drawn again keeps it.
     const EXPANDED = new Map();  // task -> the height the person gave it (0: the default)
+    const ANSWERING = new Set();  // the tasks whose card has its reply box open
+    function paintAnswer(entry, focus) {
+      if (!entry.answer) ANSWERING.delete(entry.item.task);  // answered or gone: the next wait of the task starts closed
+      const open = Boolean(entry.answer) && ANSWERING.has(entry.item.task);
+      if (entry.answer) entry.answer.setAttribute("aria-expanded", open ? "true" : "false");
+      if (!open) { if (entry.replyNode) entry.replyNode.hidden = true; return; }
+      if (!entry.replyNode) entry.replyNode = replyBox(entry);
+      entry.replyNode.hidden = false;
+      if (entry.acts.parentNode && entry.replyNode.previousSibling !== entry.acts) entry.acts.parentNode.insertBefore(entry.replyNode, entry.acts.nextSibling);
+      if (focus) { const box = entry.replyNode.querySelector("textarea"); if (box) box.focus(); }
+    }
     function paintExpand(entry) {
       const task = entry.item.task, open = EXPANDED.has(task);
       if (entry.expand) { entry.expand.textContent = t(open ? "super.expand.close" : "super.expand"); entry.expand.setAttribute("aria-expanded", open ? "true" : "false"); }
@@ -1292,8 +1325,13 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       // Expand, first in the row (it was Reply and "Show in chat"): the agent's last turn opens in the card. Words for the task go through the super agent (`@task`) or on the task page.
       entry.expand = entry.item.task ? h("button", {type: "button", class: "act sa-expand"}) : null;
       if (entry.expand) entry.expand.addEventListener("click", () => { const task = entry.item.task; if (EXPANDED.has(task)) EXPANDED.delete(task); else EXPANDED.set(task, 0); paintExpand(entry); });
-      entry.acts.replaceChildren(...(entry.expand ? [entry.expand] : []), ...buttons);
+      // 1.9.27 (the person): a task that ended its turn, or that the person stopped, or that asked in its text, has Answer… here as on the list and the task page. It opens the card's own reply box
+      // (`replyBox`, the pop-out's piece: the words go to that task's chat, not through the super agent). The box and what is typed in it are kept while the card is drawn again.
+      entry.answer = (REPLIES(entry.item) || SAYS(entry.item)) && !entry.done ? h("button", {type: "button", class: "act hot sa-answer", "aria-expanded": "false"}, t("board.action.answer")) : null;
+      if (entry.answer) entry.answer.addEventListener("click", () => { const task = entry.item.task; if (ANSWERING.has(task)) ANSWERING.delete(task); else ANSWERING.add(task); paintAnswer(entry, true); });
+      entry.acts.replaceChildren(...(entry.expand ? [entry.expand] : []), ...(entry.answer ? [entry.answer] : []), ...buttons);
       paintExpand(entry);
+      paintAnswer(entry, false);
       entry.acts.hidden = !entry.acts.children.length;
       entry.sig = sigOf(entry);
     }
@@ -1406,13 +1444,21 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (!parts) return;
       const rows = parts[1];
       if (result.more) rows.push(h("li", {class: "sa-pvmore"}, t("super.preview.more")));
-      let all = null;
+      let all = null, same = false;
       if (kind === "plan" || kind === "req") {  // S10, S10b (1.9 front-end rework): the task page opens beside the chat on its Requirement or Plan tab; with no task window, the old window of the whole text
         const pane = typeof TASKWIN !== "undefined" && typeof TASKWIN.open === "function";
         all = h("button", {type: "button", class: "act sa-pvall", title: pane ? t("super.preview.read.tip") : null}, pane ? t(kind === "plan" ? "super.preview.read.plan" : "super.preview.read.req") : t("super.preview.all", {n: result.total || 0}));
         all.addEventListener("click", () => { if (pane) TASKWIN.open(item.task, kind); else readAll(item, kind, all); });
+        same = pane;  // 1.9.27 (the person): with a task window "Read plan" opens the task page on that tab, which is what the link beside it did: the link goes
       }
-      box.replaceChildren(h("summary", null, parts[0]), h("ul", {class: "sa-pvlist"}, ...rows), ...(all ? [all] : []), taskLink(item.task, t(parts[2]) + " ↗", "sa-pvopen"));
+      // 1.9.27 (the person): "Open changes" is a button and opens the task page on its Changes tab. It was a link to the task page, which opens on Live. With no task window it is a link to that tab.
+      let more = same ? null : taskLink(item.task, t(parts[2]) + " ↗", "sa-pvopen");
+      if (kind === "changes") {
+        const pane = typeof TASKWIN !== "undefined" && typeof TASKWIN.open === "function";
+        more = pane ? h("button", {type: "button", class: "act sa-pvall"}, t(parts[2])) : h("a", {class: "act sa-pvall", href: taskUrl(item.task) + "#changes", target: "_blank", rel: "noopener"}, t(parts[2]) + " ↗");
+        if (pane) more.addEventListener("click", () => TASKWIN.open(item.task, "changes"));
+      }
+      box.replaceChildren(h("summary", null, parts[0]), h("ul", {class: "sa-pvlist"}, ...rows), ...(all ? [all] : []), ...(more ? [more] : []));
       box.hidden = false;
     }
     function previewBox(item) {
@@ -1589,7 +1635,9 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const firstLine = (text) => String(text || "").split("\n").map((line) => line.trim()).filter(Boolean).join(" · ");
     function drawNotes() {
       if (!inCentre) return;
-      const notes = notesOf(), wanted = planNotes(notes, [...known.values()], seenAt, Date.now());
+      const notes = notesOf(), wanted = planNotes(notes, [...known.values()].filter((entry) => !(entry.done && cleanGone.has(entry.item.id))), seenAt, Date.now());  // a card that was handled and cleaned up is no row again (its note left the topic; without this it came back as a row of its own)
+      cleanCards = wanted.filter((one) => one.entry && one.entry.done).map((one) => one.entry.item.id);
+      drawClean(wanted.filter((one) => !one.live && (one.note ? one.note.handled : one.entry && one.entry.done)).length);
       const cut = wanted.cut, drop = wanted.dropped;
       const near = atBottom();
       let fresh = false;
@@ -1659,10 +1707,10 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const words = picked.split("\n").filter((line) => line.trim() && !echoes(line.trim())).join("\n");  // line by line: a note of two lines may say the command twice
       if (words && !entry.nwords) {
         entry.nwords = h("div", {class: "sa-nwords", title: t("super.center.words.tip")});
-        entry.nwords.addEventListener("click", () => entry.nwords.classList.toggle("sa-open"));
+        entry.nwords.addEventListener("click", (event) => { if (event.target.closest("a") || String(getSelection()).trim()) return; entry.nwords.classList.toggle("sa-open"); });  // a link in the words is a link, and selecting words to copy does not fold them
         bub.insertBefore(entry.nwords, entry.acts);
       }
-      if (entry.nwords) { entry.nwords.textContent = words; entry.nwords.hidden = !words; }
+      if (entry.nwords) { if (entry.nwordsSig !== words) { entry.nwordsSig = words; entry.nwords.replaceChildren(...rich(words)); } entry.nwords.hidden = !words; }  // 1.9.27: drawn as the super agent's own words are (`rich`: bold, code, links, task names); it showed the ** and the backticks. Drawn again only when the words change, so a selection stays
       const relay = relayRows(one.relay);
       if ((one.summary || relay) && !entry.nsum) { entry.nsum = h("div", {class: "sa-nsum"}); bub.insertBefore(entry.nsum, entry.acts); }
       if (entry.nsum) { entry.nsum.classList.toggle("sa-told", Boolean(relay)); entry.nsum.title = relay ? t("super.relay.tip") : ""; entry.nsum.replaceChildren(...(relay || (one.summary ? [h("b", null, t("super.center.summary") + ": "), one.summary] : []))); entry.nsum.hidden = !one.summary && !relay; }
@@ -2117,7 +2165,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       send.disabled = sendOff;
       drawHolder(off);
       box.classList.toggle("off", Boolean(off));
-      if (!quick.children.length) quick.append(...SUPERFEED.quick(), SUPERLINES.quick, h("i", {class: "sa-qsep", "aria-hidden": "true"}), reportBtn);  // the asks only: what the page answers itself first, then what the agent answers (it spends Credits)
+      if (!quick.children.length) quick.append(...SUPERFEED.quick(), SUPERLINES.quick, h("i", {class: "sa-qsep", "aria-hidden": "true"}), reportBtn, cleanBtn);  // the asks only: what the page answers itself first, then what the agent answers (it spends Credits)
       quick.hidden = false;  // Who waits for me works while the agent cannot talk; Report says why it is off
       for (const button of quick.children) if (button.tagName === "BUTTON" && button !== reportBtn) button.disabled = button.classList.contains("sf-quick") ? false : quickOff;  // "who waits for me" is answered by the page: it works while the agent thinks
       sv.classList.toggle("sa-off-talk", Boolean(off));

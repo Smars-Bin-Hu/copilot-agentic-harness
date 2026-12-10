@@ -21,7 +21,7 @@ from core import redact
 
 from . import superhome
 
-KINDS = ("turn", "did", "pressed", "note", "loop", "home", "advice", "chat", "over")  # advice (1.9.20): one line for each advice on a requirement or plan, with its seconds (`superadvice.read`)
+KINDS = ("turn", "did", "pressed", "note", "loop", "home", "advice", "chat", "clean", "over")  # advice (1.9.20): one line for each advice on a requirement or plan, with its seconds (`superadvice.read`)
 LINE_BYTES = 2048
 QUOTE_CHARS = 300
 QUOTED = ("said", "you", "words")

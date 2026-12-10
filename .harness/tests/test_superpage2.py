@@ -100,6 +100,8 @@ class PageWordsTests(unittest.TestCase):
 
     def test_the_server_knows_the_call_and_the_tests_are_registered(self) -> None:
         self.assertIn("/api/super/loops", boardserve.KNOWN_POST)
+        self.assertIn("/api/super/clean", boardserve.KNOWN_POST)  # 1.9.27: the clean-up of the handled lines changes the journal: not a read, the paired browser only
+        self.assertNotIn("/api/super/clean", boardserve.READ_ONLY)
         self.assertNotIn("/api/super/loops", boardserve.READ_ONLY)  # it changes the follow-up book
         text = (HERE.parent / "engine" / "modules" / "task" / "boardserve.py").read_text(encoding="utf-8")
         self.assertIn('if path == "/api/super/loops":', text)

@@ -666,7 +666,7 @@ class TalkTests(BrainCase):
         self.assertEqual([(item["role"], item["text"]) for item in growing], [("you", "what waits?"), ("agent", "Plan of task-001")])
         self.link.finish("Plan of task-001 first.")
         talk = self.brain.talk()
-        self.assertEqual(set(talk), {"state", "spent", "limit", "base", "extra", "acting", "messages", "asks", "says", "accounts", "lines", "loops", "routines", "top"})
+        self.assertEqual(set(talk), {"state", "spent", "limit", "base", "extra", "acting", "messages", "asks", "says", "accounts", "lines", "loops", "routines", "top", "back"})
         self.assertEqual([(item["id"], item["role"], item["text"]) for item in talk["messages"]], [("turn-1:you", "you", "what waits?"), ("turn-1:agent", "agent", "Plan of task-001 first.")])
         self.assertTrue(all(item["at"] for item in talk["messages"]))
         self.assertEqual((talk["state"], talk["limit"]), ("idle", 50.0))
@@ -1010,6 +1010,13 @@ class RelayTests(BrainCase):
         self.assertEqual([one["text"] for one in self.brain.talk()["messages"]], ["first", "One."])
         self.assertEqual(self.brain.halt(True), {"ok": False, "why": "gone"})  # the one before it has its answer
         self.assertEqual(self.brain.ask("again"), {"ok": True})  # the chat takes words again
+
+    def test_talk_says_whether_the_newest_words_can_be_taken_back(self) -> None:  # 1.9.27: the page shows the key by this, not by "thinking" alone (staff mode also thinks for a reading)
+        self.assertIs(self.brain.talk()["back"], False)
+        self.brain.ask("first")
+        self.assertIs(self.brain.talk()["back"], True)
+        self.link.finish("One.")
+        self.assertIs(self.brain.talk()["back"], False)
 
     def test_a_host_that_is_away_refuses_the_stop(self) -> None:
         self.brain.ask("a question")

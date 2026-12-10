@@ -38,7 +38,9 @@
 .sp-hl .sg-letters,.sp-hl .sg-plate{display:none}
 .sp-hl .sg-n{position:static;border:0;height:auto;min-width:0;background:none;color:var(--ink);font-size:12.5px;padding:0}
 .sp-hl .sg-n.late{color:var(--hot);background:none}
-.sp-hl .sg-zero{position:static;font-size:11px}
+.sp-hl .sg-zero{position:static;font-size:11px;flex:none}
+.sp-head:not(.sp-roomy) .sp-hl .sg-zero{display:none}  /* 1.9.30: "No follow-ups" in full or not at all (by the width alone, as `sp-named`): between 440 and 1100 px it was cut to a few letters and lay over the switch; the envelope and its hover stay */
+.sp-hl .sg-tray{flex:none}
 .sp-hl .sg-learned{font-size:11px;padding:2px 9px}
 .sp-head>.sg-pop{top:44px;left:8px}
 /* the chat of super.js under the head: no avatar row (the graph has the robots), no own head (the rail and the menu have it), no pet, no queue (the board's list is the queue) */

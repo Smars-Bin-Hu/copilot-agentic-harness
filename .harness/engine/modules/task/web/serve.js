@@ -621,7 +621,7 @@ const SERVE = (function () {
     button.addEventListener("click", (event) => {
       event.stopPropagation();  // the bar closes on a click; this is not a click to close it
       button.disabled = true;
-      const opening = send("/api/reopen", {});
+      const opening = send("/api/reopen", {tab: true});
       if (typeof INTENT !== "undefined") { said.replaceChildren(); INTENT.where(said, opening, t("board.serve.working")); }  // class 6: the progress stands where the answer will
       opening.then((data) => data.opened ? t("board.serve.pair.opened") : t("board.serve.pair.notopened"), (error) => t("board.serve.pair.notopened") + " " + (error && error.message || ""))
         .then((text) => { pairSaid = text; said.textContent = text; button.disabled = false; });

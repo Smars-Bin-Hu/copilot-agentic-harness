@@ -357,7 +357,7 @@ a.sa-task:hover{text-decoration:underline}
 .sa-what[hidden],.sa-xtra[hidden]{display:none}
 .sa-xtra{margin-top:3px;font-size:12.5px;color:var(--soft);display:flex;flex-direction:column;gap:2px}
 .sa-opts{display:flex;flex-wrap:wrap;gap:3px 5px;align-items:baseline;min-width:0}
-.sa-optc{border:1px solid var(--line2);border-radius:999px;padding:0 8px;color:var(--ink);font-size:12px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sa-optc{color:var(--ink);font-size:12px;min-width:0;overflow-wrap:anywhere}  /* 1.9.30: plain words, no pill */
 .sa-vs i,.sa-todo i{font-style:normal;margin-right:4px}
 .sa-vs{color:var(--soft)}
 .sa-todo{color:var(--hot)}
@@ -520,6 +520,9 @@ a.sa-task:hover{text-decoration:underline}
 .sa-banner.sa-guard{background:var(--hot-row);border-color:var(--hot-line);color:var(--ink)}
 .sa-guardt{flex:1 1 220px;min-width:0}
 .sa-banner.sa-guard .act{margin:0}
+.sa-banner.sa-nudge{animation:sa-nudge .6s ease-out}  /* 1.9.30: a send that was not taken points at the reason */
+@keyframes sa-nudge{0%,100%{box-shadow:0 0 0 0 transparent}30%{box-shadow:0 0 0 3px var(--hot-line)}}
+@media (prefers-reduced-motion:reduce){.sa-banner.sa-nudge{animation:none;box-shadow:0 0 0 2px var(--hot-line)}}
 /* S4: the person's own words can be selected and copied */
 .sa-row.me .sa-bub{user-select:text;-webkit-user-select:text;cursor:text}
 .sa-row.me .sa-bub ::selection,.sa-row.me .sa-bub::selection{background:var(--hot-dot);color:var(--ink)}
@@ -652,6 +655,8 @@ a.sa-task:hover{text-decoration:underline}
 .sa-staff-row i::after{content:"";position:absolute;left:1px;top:1px;width:9px;height:9px;border-radius:50%;background:var(--soft)}
 .sa-staff-row.on i{background:var(--good-dot)}
 .sa-staff-row.on i::after{left:10px;background:var(--card)}
+.sa-staff-row.on.idle i{background:var(--line2)}  /* 1.9.30 (the person): Staff mode is off: the switch keeps its place and is grey, nothing is read */
+.sa-staff-row.on.idle i::after{background:var(--soft)}
 .sa-nsum.sa-told{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:2px 10px;font-size:12.5px;color:var(--ink)}
 .sa-told-k{color:var(--soft);font-size:12px}
 .sa-told-v{min-width:0;overflow-wrap:anywhere;margin:0}

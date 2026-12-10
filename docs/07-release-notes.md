@@ -9,6 +9,26 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.30 (2026-12-10)
+
+### Changed
+
+- The board's window uses Chrome first on Windows too, then Edge, whatever the default browser is. It was Edge first on Windows.
+- A window that does not open gets no tab in its place. The start window (or the terminal) waits for the page to pair, now for 90 seconds; when the browser ended with an error it says so at once, and after the wait it says that the window did not connect and how to open it again. A computer with neither Chrome nor Edge still gets a tab.
+- **Pair this browser** on a page opens a tab of the default browser, as its text says, also when the board opens its own page in a window.
+- `board_window` is read each time the board opens its page (the notes of 1.9.29 said at its start). `doctor` warns about a value that is neither `app` nor `tab`; such a value counted as `app` and nobody was told.
+- **Reply…** is the name for words of your own, **Answer…** for an agent's question, on the whole board: a task that stopped and waits shows **Reply…** in the list too.
+- Super view, cards: a handled line keeps the name its card had (**Requirement** stays **Requirement**; it turned into **Waits for you**). The title of a requirement's preview is **Requirement**, without a count. The options of a question the board cannot answer are plain words; as pills they looked like buttons.
+- Super view, head: with **Staff mode** off, the small switches of its menu are grey (five looked on while nothing was read). The card of an avatar opens under the avatar; it opened beside it, over the rail of the window. An avatar's hover says what a click does: it opens the task. The follow-ups mark says who waits: "Super is not waiting for anything."
+- Super view, input: the **?** mark is gone (it repeated the placeholder). While a message waits because nobody can judge it, a new one is not queued behind it: your words stay in the box and the banner with the reason is pointed at.
+- The button that opens the Super view reads **Super Butler** in English.
+
+### Fixed
+
+- A browser that ended with an error more than a second after its start was taken for a window that opened.
+- In a head between 440 and 1100 px wide, **No follow-ups** was cut to a few letters and could lie over the **Staff mode** switch. It shows in full or as its envelope alone.
+- Three texts of **Staff mode** said write-back; the word is promote. In Chinese, the **Stop** button of a card said the word twice.
+
 ## 1.9.29 (2026-12-10)
 
 ### Added

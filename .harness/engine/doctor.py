@@ -955,6 +955,9 @@ def check_user(report: Report, root: Path) -> None:
         return
     raw = policy.get("name", "")
     check_language(report, policy.get("language"))
+    window = policy.get("board_window")
+    if window is not None and not (isinstance(window, str) and window in ("app", "tab")):  # 1.9.30: a value like "Tab" or "window" was taken for `app` and nobody was told
+        report.warn(say("doctor.window.bad", raw=repr(window)))
     if not isinstance(raw, str):
         report.error(say("doctor.user.name_type"))
         return

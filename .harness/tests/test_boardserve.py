@@ -970,7 +970,7 @@ class WaitForBrowserTests(unittest.TestCase):
         paired, said = self.run_with(self.Board(), limit=0.1)
         self.assertFalse(paired)
         self.assertIn("http://127.0.0.1:1/", said.rsplit("\r", 1)[-1])
-        self.assertIn(boardserve.say("serve.not_seen", address="http://127.0.0.1:1/"), said)
+        self.assertIn(boardserve.say("serve.not_seen", address="http://127.0.0.1:1/", seconds=0), said)
 
     def test_a_pairing_sets_the_event(self) -> None:
         board = boardserve.Board.__new__(boardserve.Board)

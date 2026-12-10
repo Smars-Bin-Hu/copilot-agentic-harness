@@ -45,6 +45,7 @@
    "/api/think": 3,
    "/api/undo": 1
   },
+  "cliway.js": {},
   "common.js": {
    "/api/compact": 1
   },
@@ -117,6 +118,7 @@
    "/api/doctor-again": 1,
    "/api/gh": 1,
    "/api/hook-ack": 1,
+   "/api/host": 1,
    "/api/integrity": 2,
    "/api/ready": 1
   },
@@ -249,7 +251,7 @@
    "/api/copilot-account": 1,
    "/api/gh": 1,
    "/api/host": 1,
-   "/api/language": 2,
+   "/api/language": 3,
    "/api/machine": 2,
    "/api/ready": 1,
    "/api/setup": 2,
@@ -371,6 +373,10 @@
    }
   },
   "readyui.js": {
+   "/api/host": {
+    "count": 1,
+    "reason": "1.10: Copilot CLI stopped and the person presses Start it again on the ready card: sent at once, the person waits for the outcome, the card follows `/api/ready` (row: readyui.copilot.restart)"
+   },
    "/api/integrity": {
     "count": 1,
     "reason": "a read or a preview that changes nothing; sent at once, the person waits for the outcome (rows: readyui.integrity.accept, readyui.integrity.open)"
@@ -518,8 +524,8 @@
     "reason": "the person waits for the answer before anything moves (rows: wizard.copilot.restart.card, wizard.copilot.restart.page)"
    },
    "/api/language": {
-    "count": 2,
-    "reason": "a picker whose answer is the point: the language (the page loads again in it) and, since round 3, Harness cost optimization On / Off (`models`, API section 7), drawn from the answer and put back on a refusal (rows: wizard.you.lang, wizard.brain.models)"
+    "count": 3,
+    "reason": "a picker whose answer is the point: the language (the page loads again in it) and, since round 3, Harness cost optimization On / Off (`models`, API section 7), drawn from the answer and put back on a refusal ; 1.10: the way to the model (`copilot_way`, host or cli), the same picker (rows: wizard.you.lang, wizard.brain.models, wizard.copilot.way)"
    },
    "/api/setup": {
     "count": 2,
@@ -874,6 +880,7 @@
    "/api/host": {
     "callers": [
      "enter.js",
+     "readyui.js",
      "wizard.js"
     ]
    },
@@ -1263,6 +1270,7 @@
     "reason": "the 5 s poll while the panel is open (chat.js:200) now skips a hidden page (step 40) (rows: chat.panel.preview)"
    }
   },
+  "cliway.js": {},
   "common.js": {
    "inFront": {
     "count": 1,

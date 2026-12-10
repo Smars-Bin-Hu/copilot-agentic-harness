@@ -972,10 +972,13 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       } else if (NEW_ACT[one.action]) {
         button = h("button", {type: "button", class: "act hot live", title: actLabel(one)}, actLabel(one));
         button.addEventListener("click", () => post(button, () => actCall(one).then((result) => { SERVE.done(); poll(); return result; })));
+      } else if (heldOf(one.task, one.action)) {  // 1.10: the board holds the press: the stamp stands where the button was; the card is drawn again when it goes (`heldLook`)
+        button = INTENT.stamp(heldOf(one.task, one.action), {rank: 1});
+        heldLook(state, one.task, one.action, true);
       } else {
         button = actionButton(rowFor(one.task), {action: one.action, ...(one.preset ? {preset: one.preset} : {})});  // autorun on: the Start form opens filled in
         button.dataset.settle = String(SETTLE_MS);
-        button.addEventListener("click", () => { state.pressed.set(at, stamp()); holdAfterMark(button, one.task); });  // the board's button does the work (and asks its code or dialog); the next check shows the result
+        button.addEventListener("click", () => { state.pressed.set(at, stamp()); holdAfterMark(button, one.task); heldLook(state, one.task, one.action, false); });  // the board's button does the work (and asks its code or dialog); the next check shows the result
       }
       const heldAct = one.action === "stop" ? "stop" : ({compact: "compact", retry: "retry", "autorun off": "autorun"})[one.action] || "";  // the same rule as the List and the task page: a state change of this task is on its way, so this one waits (step 51)
       if (heldAct && ACTIONS.conflicts(one.task, heldAct)) { button.disabled = true; button.title = t("waits.intent.conflict"); }
@@ -1012,6 +1015,20 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const dropList = () => { try { const found = JSON.parse(localStorage.getItem(DROP_KEY) || "[]"); return Array.isArray(found) ? found.filter((one) => typeof one === "string") : []; } catch (error) { return []; } };
     const dropKept = (key) => dropList().includes(key);
     const dropKeep = (key) => { try { localStorage.setItem(DROP_KEY, JSON.stringify([...dropList().filter((one) => one !== key), key].slice(-200))); } catch (error) { /* no storage: dropped until the page is loaded again */ } };
+    // A board button of a proposal: the card is drawn again when the board holds its press (`want` false: the stamp comes) and when the hold is over (`want` true: the button, or the next state, comes back).
+    // One look per card and action; it ends with the card, or after 3 min (a window the person left open holds nothing).
+    function heldLook(state, task, action, want) {
+      const looks = state.looks = state.looks || new Set(), key = task + "\n" + action + "\n" + want;
+      if (looks.has(key)) return;
+      looks.add(key);
+      const began = Date.now();
+      const look = () => {
+        if (!state.box.isConnected || Date.now() - began > 180000) { looks.delete(key); return; }
+        if (Boolean(heldOf(task, action)) !== want) { looks.delete(key); actDraw(state); emit(); return; }
+        setTimeout(look, 200);
+      };
+      setTimeout(look, 200);
+    }
     // A relay that is held: the card is drawn again when its stamp goes (Undo gives the buttons back; the end is drawn by the send's own answer).
     function relayLook(state, task, key, at) {
       const began = Date.now();
@@ -1260,6 +1277,9 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const [start, dismiss] = PROPOSE.buttons(item.task, item.propose, (kind) => { const entry = known.get(item.id); if (entry) entry.clicked = t(kind === "start" ? "super.done.proposed" : "super.done.dismissed"); SERVE.done(); poll(); emit(); }, said);
       return [start, dismiss, said];
     }
+    // The held decision of a board button of a card, if one is on its way: the act its call is marked with is the action's own name; a question's Answer… is marked `answer` (chat.js).
+    const HELD_ACT = {question: "answer"};
+    const heldOf = (task, action) => (typeof INTENT !== "undefined" && INTENT.decision ? INTENT.decision(task, HELD_ACT[action] || action) : null);
     function buttonsFor(item) {
       if (proposed(item)) return proposeButtons(item);
       if (item.why === "error") return errorButtons(item);
@@ -1271,6 +1291,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         if (one.action === "approve-action") { nodes.push(...(calls.length ? calls.map((call) => callRow(item, call)) : [taskLink(item.task, t("super.open"), "act hot")])); continue; }  // never the board's generic form here: the calls are not listed, so the task page's card is the way
         if (one.action === "accept") { nodes.push(acceptNode(item)); continue; }
         if (one.action === "autorun on") { nodes.push(autorunStart(row, one)); continue; }
+        const own = heldOf(item.task, one.action);  // 1.10 (the person): the press is held by the board: its stamp and Undo stand where the button was, as on the List and the task page (it said only "Working…")
+        if (own) { nodes.push(INTENT.stamp(own, {rank: 1})); continue; }
         const button = actionButton(row, one);
         button.dataset.act = one.action;
         button.dataset.settle = String(SETTLE_MS);
@@ -1367,6 +1389,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     // and waits on the call) and not `asking` (see SAYS). The server judges in any case: words for a chat that is not idle are refused, and the box says so.
     const INSTEAD = (item) => Boolean(item) && ["req", "plan", "promote", "accept", "review", "recover"].includes(item.why);
     const WORDS = (item) => REPLIES(item) || SAYS(item) || INSTEAD(item);
+    const REPLY_SEAL_MS = 1200;
     function replyBox(entry) {
       const box = h("textarea", {class: "sa-reply-box", rows: "2", placeholder: t(SAYS(entry.item) ? "super.reply.say.ph" : INSTEAD(entry.item) ? "super.reply.instead.ph" : entry.item.why === "cancelled" ? "super.reply.go.ph" : "super.reply.ph"), title: t("super.reply.tip")});
       const send = h("button", {type: "button", class: "act hot sa-reply-go"}, t("super.reply.send"));
@@ -1381,11 +1404,14 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         send.textContent = t("board.serve.working");
         ACTIONS.call("/api/send", {task: entry.item.task, kind: "answer", lang: "", note: "", body: text, step: "act"}, {act: "reply"}).then(() => {  // 1.9.x: worked out behind (actions.js)
           send.textContent = t("super.reply.send");
-          busy = false;
           entry.clicked = t("super.done.sent");
-          reply.classList.add("sent");  // the same box in the pop-out goes too
-          fold(entry, null);
-          emit();
+          // 1.10 (the person): the send is not held (a message has Withdraw), so nothing said it went: the stamp stands where the box was for a moment, then the card folds to its line
+          const seal = typeof INTENT !== "undefined" && INTENT.stamp ? INTENT.stamp({act: "send", state: "done", cid: "", task: entry.item.task}, {rank: 1}) : null;
+          const end = () => { busy = false; reply.classList.add("sent"); fold(entry, null); emit(); };  // `sent`: the same box in the pop-out goes too
+          if (!seal) { end(); return; }
+          for (const part of seal.querySelectorAll(".dz-send")) part.remove();  // nothing is on its way any more: no turning mark
+          reply.replaceChildren(seal);
+          setTimeout(end, REPLY_SEAL_MS);
         }, (error) => {
           busy = false;
           send.disabled = false;
@@ -1787,7 +1813,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const line = receipt || said_;
       const was = (one.entry && one.entry.item && one.entry.item.why) || (one.note && one.note.why) || "";  // 1.9.30 (the person): a handled line keeps the name its card had (Requirement stays Requirement); it said "Waits for you" for every wait
       const head = h("div", {class: "sa-fw"}, taskLink(one.task, undefined, undefined, mate || {task: one.task}), h("span", {class: "sa-why"}, one.kind === "wait" && was && WHY[was] ? t(WHY[was]) : t(KIND_WORD[one.kind])),
-        h("span", {class: "sa-when", title: one.at ? timeFull(one.at) || timeWords(one.at, true) : ""}, agoOf(one.at)), h("span", {class: "sa-nh"}, t("super.center.handled")));
+        h("span", {class: "sa-when", title: one.at ? timeFull(one.at) || timeWords(one.at, true) : ""}, agoOf(one.at)), one.note && !one.note.handled ? null : h("span", {class: "sa-nh"}, t("super.center.handled")));  // 1.10: a note carries the word only when the board says it is handled: Clean up takes exactly the lines that carry it
       const bub = h("div", {class: "sa-bub nbub"}, head, line ? h("div", {class: "sa-nline", title: line}, line) : null, one.summary ? h("div", {class: "sa-nsum"}, h("b", null, t("super.center.summary") + ": "), one.summary) : null,
         one.advice && one.advice.state === "done" ? adviceNode(one.advice, "", one.key) : null);  // 1.9.20: a settled requirement or plan keeps the advice it had; a line "reading" would say nothing here
       return h("div", {class: "sa-row note dim nk-" + one.kind, "data-task": one.task, "data-nid": one.key}, SUPERFEED.botAvatar(), bub);
@@ -2607,6 +2633,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     function pulseLook() {
       if (!live() || document.hidden || SERVE.busy() || streamed()) { pulseSchedule(); return; }
       SERVE.post("/api/super/pulse", {}).then((answer) => {
+        if (answer && typeof answer.power === "string") power.seen(answer.power);
         const mark = String((answer && answer.pulse) || "");
         const moved = Boolean(pulseLast) && mark !== pulseLast;
         pulseLast = mark;
@@ -2687,6 +2714,62 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       patrolToken++;
       if (pet) pet.run(false);
     }
+    // ---- 1.10: Super is closed until the person opens it (`/api/super/power`, superpower.py). Opening binds its two chats (and makes the standby); closing lets both go,
+    // as a task's chat that rests. A change shows its steps and a bar over the whole pane; a closed Super shows one button. The switch is the board's: another tab that closes it closes it here too. ----
+    const power = (() => {
+      const STEPS = {agent: "super.power.step.agent", model: "super.power.step.model", chat: "super.power.step.chat", spare: "super.power.step.spare", turn: "super.power.step.turn", unbind: "super.power.step.unbind", release: "super.power.step.release"};
+      const NOTES = {"chat.bound": "super.power.note.chat.bound", "chat.late": "super.power.note.chat.late", "chat.first": "super.power.note.chat.first", "spare.bound": "super.power.note.spare.bound", "spare.made": "super.power.note.spare.made",
+        "spare.warming": "super.power.note.spare.warming", "spare.limit": "super.power.note.spare.limit", "spare.none": "super.power.note.spare.none", "turn.stopped": "super.power.note.turn.stopped", "turn.late": "super.power.note.turn.late",
+        "turn.idle": "super.power.note.turn.idle", "release.gone": "super.power.note.release.gone", "release.late": "super.power.note.release.late"};
+      const MARK = {todo: "·", doing: "…", done: "✓", skip: "–", failed: "!"};
+      let state = "", found = null, timer = 0;
+      const fans = new Set();
+      const fill = h("i");
+      const bar = h("div", {class: "sa-pw-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100"}, fill);
+      const title = h("div", {class: "sa-pw-title"}), list = h("ol", {class: "sa-pw-steps"}), note = h("div", {class: "sa-pw-note"});
+      const go = h("button", {type: "button", class: "act hot sa-pw-go"}, t("super.power.open"));
+      const node = h("div", {class: "sa-pw", hidden: ""}, h("div", {class: "sa-pw-card", role: "status", "aria-live": "polite"}, title, bar, list, note, go));
+      const noteOf = (step) => { if (!step.note) return ""; if (step.key === "model") return step.note; if (step.key === "unbind") return t("super.power.note.unbind", {n: step.note}); const key = NOTES[step.key + "." + step.note]; return key ? t(key) : ""; };
+      function draw() {
+        const moving = state === "opening" || state === "closing";
+        node.hidden = !state || state === "on";
+        sv.classList.toggle("sa-pw-under", !node.hidden);
+        if (node.hidden) return;
+        title.textContent = t(state === "opening" ? "super.power.opening" : state === "closing" ? "super.power.closing" : "super.power.off");
+        bar.hidden = !moving;
+        list.hidden = !moving;
+        go.hidden = moving;
+        const percent = found && typeof found.percent === "number" ? Math.max(0, Math.min(100, found.percent)) : 0;
+        fill.style.width = percent + "%";
+        bar.setAttribute("aria-valuenow", String(percent));
+        const steps = moving && found && Array.isArray(found.steps) ? found.steps.filter((one) => one && STEPS[one.key]) : [];
+        list.replaceChildren(...steps.map((one) => h("li", {class: "sa-pw-step pw-" + (MARK[one.state] ? one.state : "todo")}, h("i", {"aria-hidden": "true"}, MARK[one.state] || MARK.todo), h("span", null, t(STEPS[one.key])), noteOf(one) ? h("em", null, noteOf(one)) : null)));
+        const why = found && typeof found.why === "string" ? found.why : "";
+        note.textContent = moving ? "" : t(why === "asleep" ? "super.power.why.asleep" : why === "error" ? "super.power.why.error" : "super.power.off.note");
+        note.hidden = moving;
+      }
+      function take(view) {
+        if (!view || typeof view.state !== "string") return;
+        const was = state;
+        found = view;
+        state = view.state;
+        draw();
+        clearTimeout(timer);
+        if (state === "opening" || state === "closing") timer = setTimeout(() => ask({}), 400);
+        if (was !== state) fans.forEach((fn) => { try { fn(state, was); } catch (error) { /* a listener must not stop the switch */ } });
+      }
+      function ask(body) {
+        return SERVE.ready.then(() => SERVE.call("/api/super/power", body, 30)).then((answer) => { if (answer && answer.power) take(answer.power); return answer; }, () => { clearTimeout(timer); if (state === "opening" || state === "closing") timer = setTimeout(() => ask({}), 2000); return null; });
+      }
+      go.addEventListener("click", () => { go.disabled = true; ask({on: true}).then(() => { go.disabled = false; }); });
+      return {node, state: () => state, open: () => (state === "on" || state === "opening" ? Promise.resolve(null) : ask({on: true})), close: () => (state === "off" || state === "closing" ? Promise.resolve(null) : ask({on: false})), read: () => ask({}), take,
+        seen: (name) => { if (typeof name === "string" && name !== state && state !== "opening" && state !== "closing") ask({}); },  // the pulse names the state: another tab changed it
+        subscribe: (fn) => { fans.add(fn); return () => fans.delete(fn); }};
+    })();
+    sv.append(power.node);  // the workbench moves it onto its pane (`adopt`)
+    power.subscribe((now, was) => { if (now === "on" && was && shown) poll(); });  // opened: the talk and the cards are read at once
+    power.read();
+
     // What the pop-out window reads (companion.js): the data this view already holds, and a call when it changes. It never asks the server itself.
     function snapshot() {
       const status = (data && data.status) || {};
@@ -2743,7 +2826,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       popUp.setAttribute("aria-label", popUp.title);
       popUp.addEventListener("click", () => COMPANION.open(pop));
     }
-    return {node: sv, centre: setCentre, show, hide, superOnly: (on) => { if (on === undefined) return superOnly; setSuperOnly(on); return superOnly; }, heard: () => heard, note: () => (heard ? "" : failed || t("board.enter.checking")), subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, setVscode: (status) => { vsDown = Boolean(status) && !status.ready; if (shown) { drawStatus(); drawBanner(); drawInput(); applyMood(); } emit(); }};
+    return {node: sv, power, centre: setCentre, show, hide, superOnly: (on) => { if (on === undefined) return superOnly; setSuperOnly(on); return superOnly; }, heard: () => heard, note: () => (heard ? "" : failed || t("board.enter.checking")), subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, setVscode: (status) => { vsDown = Boolean(status) && !status.ready; if (shown) { drawStatus(); drawBanner(); drawInput(); applyMood(); } emit(); }};
   }
 
   return {create, waiting, planNotes, waitLines};

@@ -197,6 +197,16 @@ class DialogTests(unittest.TestCase):
         found = self.one(words, item, open_row(A, chat={"bound": True, "state": "idle"}))
         self.assertEqual(found["calls"][-1]["body"]["text"], "Goal: the model's own goal\nScope: s\nDone when: d")
 
+    def test_send_to_a_waiting_task_carries_the_part_of_the_words_the_proposal_names(self) -> None:  # 1.10: "send go on to every task" gave the waiting tasks the whole sentence
+        words = "send  every task a go on"
+        for why in ("question", "asking", "stopped"):
+            row = open_row(A, why=why, chat={"bound": True, "state": "idle"})
+            self.assertEqual(self.one(words, {"kind": "send", "task": A, "text": "go on"}, row)["calls"][-1]["body"]["text"], "go on", why)
+            self.assertEqual(self.one(words, {"kind": "send", "task": A, "text": "go  on"}, row)["calls"][-1]["body"]["text"], "go on", why)  # spaces apart
+            self.assertEqual(self.one(words, {"kind": "send", "task": A, "text": "Go on, please"}, row)["calls"][-1]["body"]["text"], words.strip(), why)  # not their words: all of them
+        self.assertEqual(superexec.own_words("  a  b ", ""), "a  b")
+        self.assertEqual(superexec.own_words("a b", None), "a b")
+
     def test_send_with_fields_builds_the_text(self) -> None:
         found = self.one("ask " + A + " to fix it", {"kind": "send", "task": A, "fields": {"goal": "fix it"}, "text": "ignored"}, open_row(A, chat={"bound": True, "state": "idle"}))
         self.assertEqual(found["calls"], [{"path": "/api/super/send", "body": {"task": A, "text": "Goal: fix it"}}])

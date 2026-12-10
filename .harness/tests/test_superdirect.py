@@ -554,7 +554,7 @@ class PageWords(unittest.TestCase):
         self.assertIn('ACTIONS.raw("/api/super/send"', self.source("superdirect.js"))
         self.assertIn('ACTIONS.raw("/api/super/history/act"', self.source("superhist.js"))
         posted = sorted(set(re.findall(r'SERVE\.(?:post|call)\("(/api/[a-z/]+)"', page)))
-        self.assertEqual(posted, ["/api/act", "/api/live", "/api/super", "/api/super/ask", "/api/super/clean", "/api/super/preview", "/api/super/pulse", "/api/super/settings", "/api/super/stop", "/api/super/talk"])  # /api/live (a relay card looks whether the task's chat shows the words) is a read; /api/super/stop ends the super agent's own turn, no task's (1.9.2, N5: /api/super/day is read by superday.js only: a handled card no longer looks up its Undo, the held call's own is the Undo)  # reads (Accept's preview), the super agent's own chat; batch c took Compact, Try again, Rename and Autorun off behind
+        self.assertEqual(posted, ["/api/act", "/api/live", "/api/super", "/api/super/ask", "/api/super/clean", "/api/super/power", "/api/super/preview", "/api/super/pulse", "/api/super/settings", "/api/super/stop", "/api/super/talk"])  # /api/super/power (1.10) is Super's own switch: no task changes  # /api/live (a relay card looks whether the task's chat shows the words) is a read; /api/super/stop ends the super agent's own turn, no task's (1.9.2, N5: /api/super/day is read by superday.js only: a handled card no longer looks up its Undo, the held call's own is the Undo)  # reads (Accept's preview), the super agent's own chat; batch c took Compact, Try again, Rename and Autorun off behind
 
     def test_the_checks_of_a_closed_task_are_named_checks_after_the_close(self) -> None:
         menu = self.source("superdirect.js")

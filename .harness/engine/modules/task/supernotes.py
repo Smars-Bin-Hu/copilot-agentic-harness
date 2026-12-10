@@ -313,7 +313,7 @@ class Notes:
 
     def _handled(self, note: Dict[str, Any], waits: Set[Tuple[str, str, str]], open_tasks: Set[str], waiting: Set[str]) -> bool:
         why = note["why"]
-        if why == "answered":
+        if why == "answered":  # open while its task waits as `stopped` (the wait this note stands for: `_answered`). 1.10: a task that waits for something else has that wait's own note and card; the answer said "handled" on the page and Clean up could not take it
             return note["task"] not in open_tasks or note["task"] not in waiting
         if why == "loop-late":  # handled when the loop it reminds of is closed or gone
             return not (callable(self.loop_open) and self.loop_open(str(note["since"]).split(":")[0]))
@@ -334,7 +334,7 @@ class Notes:
         items = [item for item in view.get("items") or [] if isinstance(item, dict)]
         waits = {(str(item.get("task")), str(item.get("why")), str(item.get("since") or "")) for item in items}
         open_tasks = {str(mate.get("task")) for mate in view.get("mates") or [] if isinstance(mate, dict)}
-        waiting = {str(item.get("task")) for item in items}  # an answer is open while its task still waits for the person
+        waiting = {str(item.get("task")) for item in items if item.get("why") == "stopped"}  # an answer is open while its task still waits, stopped, for the person's word
         return [{"id": note["id"], "task": note["task"], "kind": kind_of(note["why"]), "why": note["why"], "said": note["said"], "at": note["at"],  # 1.9.30: `why` too: a handled line keeps the name of what it was (Requirement), not the word of its kind
 
                  "handled": self._handled(note, waits, open_tasks, waiting), **({"since": note["since"]} if note["why"] == "propose" else {})}

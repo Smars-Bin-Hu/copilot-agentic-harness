@@ -96,6 +96,18 @@ class KindTests(NotesCase):
         notes.update(quiet)
         self.assertTrue(notes.topic(quiet)["items"][0]["handled"])
 
+    def test_an_answer_is_handled_when_its_task_waits_for_something_else(self) -> None:  # 1.10: it said "handled" on the page and Clean up could not take it
+        superjournal.append(self.root, "did", state="done", task="x-task", act="send", moment=None)
+        notes = self.make()
+        stopped = view(item("x-task", "stopped", since="2999-01-01T00:00:00Z", said="Columns renamed."), mates=["x-task"])
+        notes.update(stopped)
+        moved = view(item("x-task", "req", since="2999-01-01T00:05:00Z"), mates=["x-task"])
+        notes.update(moved)
+        topic = {one["kind"]: one["handled"] for one in notes.topic(moved)["items"]}
+        self.assertEqual(topic, {"answered": True, "wait": False})
+        self.assertEqual(notes.clean(moved), 1)
+        self.assertEqual([one["kind"] for one in notes.topic(moved)["items"]], ["wait"])
+
     def test_the_same_item_in_ten_works_is_one_note_and_so_after_a_restart(self) -> None:
         notes = self.make()
         same = view(item())

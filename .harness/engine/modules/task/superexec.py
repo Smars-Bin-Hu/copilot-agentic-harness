@@ -106,6 +106,14 @@ OWN_WORDS = ("question", "asking", "stopped")  # the chat waits for the person's
 # link has not seen the request), or after it stopped. `superdirect.send` then says the text to the chat as the answer, whatever the row says: it must be the person's own words
 
 
+def own_words(words: str, proposed: Any) -> str:
+    """What goes to a chat that waits for the person's own answer: the part of their words the proposal names, when its text stands in their words as it is (spaces apart); else all their words.
+    1.10: "send go on to every task" gave four waiting tasks that whole sentence and the others "go on". A fact only: nothing is read for meaning, and no word that is not the person's can go."""
+    whole = " ".join(str(words or "").split())
+    part = " ".join(str(proposed or "").split()) if isinstance(proposed, str) else ""
+    return part if part and part in whole else str(words or "").strip()
+
+
 def put(task: str, path: str, **body: Any) -> Dict[str, Any]:
     return {"path": path, "body": dict(body, task=task)}
 
@@ -118,7 +126,7 @@ def calls_of(key: str, proposal: Dict[str, Any], row: Dict[str, Any], words: str
     """The calls the page would send for this proposal (Table B of the inventory). The caller has checked that it may press."""
     task = proposal["task"]
     if key == "send":
-        text = words.strip() if row.get("waiting_why") in OWN_WORDS else proposal["text"]  # the answer to the task's own question is the person's own words
+        text = own_words(words, proposal["text"]) if row.get("waiting_why") in OWN_WORDS else proposal["text"]  # the answer to the task's own question is the person's own words
         body: Dict[str, Any] = {"text": text}
         if proposal.get("new_chat") is True:
             body["new_chat"] = True

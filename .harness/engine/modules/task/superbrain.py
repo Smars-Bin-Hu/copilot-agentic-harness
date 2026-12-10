@@ -36,16 +36,17 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from core import ahp, config, copilot_events, meter
+from core import acpbridge, ahp, config, copilot_events, meter
 from core import messages as core_messages
 from core.paths import runtime_dir, utc_now
 from core.state import atomic_write
 
+from . import superpower
 from . import autorun_spend, chatctx, chatsend, superaccounts, superadvice, supercontext, superhome, superact, superbrief, supercand, superchats, superexec, superfiles, superjournal, superlearn, supermemory, superspare, thinkfacts, thinklevel, supernames, supernew, superprompt, superroute, superskills, superstops, superundo, superview, taskreview, vslink
 
 MARKER = "/harness-super"  # the same as `modules/gate/superagent.MARKER`: the gate knows the chat by its first message
 AGENT_FILE = ".github/agents/super.agent.md"
-MODEL_ID = "claude-haiku-5.5"
+MODEL_ID = "claude-haiku-5.5"  # the Copilot account's Haiku; `model_of` picks the person's own key first when Copilot CLI offers it
 APPROVE = "default"  # `config.autoApprove` of the host: the host's default (hook extension: no chat of the board runs on Allow all; the extension judges its calls)
 DIGEST_CHARS = 2000
 MAX_TEXT = 1000  # characters of what the person types
@@ -83,6 +84,16 @@ def file_of(root: Path) -> Path:
 
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}$")
 ACTIONS = ("archive", "restore", "delete")
+
+
+def model_of(models: Any) -> str:
+    """1.10: the model of the super agent's chats among what the link offers. A Haiku of the person's providers file (Copilot CLI with an API key: `anthropic/claude-haiku-5-5`) comes first: it is billed to
+    their key, so a Copilot account with no quota left still has its Super. Else the Copilot account's Haiku (the agent host way, or Copilot CLI with no key file)."""
+    for item in models or []:
+        ident = str(item.get("id") or "") if isinstance(item, dict) else ""
+        if acpbridge.is_byok(ident) and "haiku" in ident.lower():
+            return ident
+    return MODEL_ID
 
 
 def history_dir(root: Path, archived: bool = False) -> Path:
@@ -298,8 +309,9 @@ def turn_nano(turn: Dict[str, Any]) -> Optional[float]:
 class Brain:
     """One per board. `link`: the `VsLink`; `rows`: what `BoardServer.rows()` is (called when a digest is made); `now`: the local time (the tests set it)."""
 
-    def __init__(self, root: Path, link: Any, rows: Callable[[], Dict[str, Any]], now: Optional[Callable[[], datetime]] = None, served: Optional[Callable[[], Any]] = None, run: Optional[Callable[..., Any]] = None, threaded: bool = True) -> None:
+    def __init__(self, root: Path, link: Any, rows: Callable[[], Dict[str, Any]], now: Optional[Callable[[], datetime]] = None, served: Optional[Callable[[], Any]] = None, run: Optional[Callable[..., Any]] = None, threaded: bool = True, opened: bool = True) -> None:
         self.root = Path(root)
+        self.power = superpower.Power(self, opened=opened, threaded=threaded)  # 1.10: Super is closed until the person opens it (the board passes `opened=False`); closed, it binds no chat and sends no turn
         self.link = link
         self.rows = rows
         self.served = served  # what the board server runs from the page (`BoardServer.served`); None: not known (proposals of `review set` are then judged by the row alone)
@@ -435,7 +447,7 @@ class Brain:
         """Take what the chat shows into `rec`: the answers of turns that ended, what they cost, the Copilot session id; then the events file. True when `rec` changed.
         It only notices: it sends nothing and presses nothing (`tick` does, outside the lock)."""
         changed = False
-        if rec["chat"] and self.watched != rec["chat"] and self.link.status().get("ready"):
+        if rec["chat"] and self.watched != rec["chat"] and self.power.binds() and self.link.status().get("ready"):
             self.link.super_watch(rec["session"], rec["chat"])
             self.watched = rec["chat"]
         view = self.link.super_view() if rec["chat"] else None
@@ -494,7 +506,7 @@ class Brain:
         if not rec.get("queued"):
             self.held = ""
             return False
-        if self.running(rec) or (self.held not in ("", "asleep", "limit", "busy") and time.time() < self.retry_at):
+        if self.running(rec) or (self.held not in ("", "asleep", "limit", "busy", "off") and time.time() < self.retry_at):
             return False
         queued = list(rec["queued"])
         if queued[0].get("redo") or queued[0].get("about"):
@@ -606,6 +618,7 @@ class Brain:
             out = {"state": state, "spent": round(spent, 3), "limit": limit, "base": base, "extra": extra, "acting": self.acting, "messages": messages, "asks": [superroute.public(item) for item in rec["asks"]], "says": list(rec["says"]), "accounts": superaccounts.totals(rec, 0)}
             newest = self._newest_words(rec)
             out["back"] = bool(newest is not None and not newest.get("end"))  # 1.9.27: the person's newest words can still be taken back. `state` alone does not say it: with staff mode it is also "thinking" for a reading, after their words were answered
+            out["power"] = self.power.view()  # 1.10: Super is closed, opens, is open or closes, with the steps of the change
             out["top"] = self.top(rec)  # 1.9.2 (N4): the model and the context of the super agent's own chat, for the top of its view
             out["lines"] = supercontext.shown_lines(self.root, rec["lines"], self.now().date().isoformat())  # step 17: lines made by code (a file edited outside, a name noted, a rule due for a look); the page puts them among the messages by `at`
             out["routines"] = superlearn.shown(self.root, self.now().date().isoformat())  # delivery 3: the routines the agent named (quick buttons); the page uses one with `{op: routine, name, task}` on `/api/super/learned`
@@ -622,6 +635,7 @@ class Brain:
     def top(self, rec: Dict[str, Any]) -> Dict[str, Any]:
         """1.9.2 (N4, R8): what the top of the super view shows: `{model, name, effort, window, context, turns, switch_tokens}`. `context` is `{used, window, percent}` as `chatctx.meter` gives it for the chat of a task (None until the chat
         has a turn with usage, or when its window is not known: the page then shows an empty ring, never 0). 1.9.20: `switch_tokens` is the line over which a cold chat is left for the standby (`superspare`); `turns` counts this chat's. A helper: whatever fails leaves the fields empty."""
+        MODEL_ID = self.model_id()  # 1.10: the model of this board's way (the person's key first), as `plan_of` picks it
         out: Dict[str, Any] = {"model": MODEL_ID, "name": "", "effort": None, "window": None, "context": None,
                                "turns": sum(1 for item in rec.get("exchanges") or [] if isinstance(item, dict) and item.get("chat", rec.get("chat")) == rec.get("chat")),
                                "switch_tokens": int(superspare.lines(self.root, MODEL_ID)["new"])}
@@ -1147,6 +1161,8 @@ class Brain:
         `picked`: the candidate button the person pressed, kept on the exchange. `files` (1.9.11): the paths of the files the person attached to these words, kept on the exchange: a `new` proposal of
         this turn that names none takes them (`shown`). `about`: the task a relay names (its words are kept as `words`): the proposals of such a turn are cards, never pressed by the board (`carry`)."""
         with self.lock:
+            if not self.power.is_on():
+                return {"ok": False, "why": "off"}  # 1.10: Super is closed: no turn of any kind (the person's words stay queued, advice and summaries wait)
             if not self.link.status().get("ready"):
                 return {"ok": False, "why": "asleep"}
             if self.spent(rec) >= limit_of(self.root) + self.extra_of(rec):
@@ -1467,12 +1483,24 @@ class Brain:
             done = dict(done, warm_nano=superspare.switched(self, spare, done, time.monotonic() - began, why))
         return done
 
+    def model_id(self) -> str:
+        """The model a turn of Super asks for now (`model_of` over what the link offers; the Copilot account's Haiku while the link is not up)."""
+        try:
+            return model_of(list(getattr(self.link, "models", None) or []))
+        except Exception:  # noqa: BLE001 - a helper
+            return MODEL_ID
+
+    def model_name(self) -> str:
+        wanted = self.model_id()
+        return next((str(item.get("name") or "") for item in list(getattr(self.link, "models", None) or []) if isinstance(item, dict) and item.get("id") == wanted), "") or wanted
+
     def plan_of(self, rec: Dict[str, Any]) -> Dict[str, Any]:
         """What the link is told of a turn of the chat of `rec`: `{session, chat, agent, model, approve}`. 1.9.20: the model asks for its large window (`big_context_tokens` of the rules), so Copilot does not sum the chat up by itself; `superspare` decides."""
         models = self.link.model_list()
-        found = next((item for item in models if item.get("id") == MODEL_ID), None)
+        wanted = model_of(models)
+        found = next((item for item in models if item.get("id") == wanted), None)
         try:
             size = thinklevel.context_for(found, thinkfacts.rules(self.root).get("big_context_tokens")) if found else 0
         except Exception:  # noqa: BLE001 - no size asked
             size = 0
-        return {"session": rec["session"], "chat": rec["chat"], "agent": agent_uri(self.root), "model": ahp.model_choice(found, "", size) if found else {"id": MODEL_ID}, "approve": APPROVE}
+        return {"session": rec["session"], "chat": rec["chat"], "agent": agent_uri(self.root), "model": ahp.model_choice(found, "", size) if found else {"id": wanted}, "approve": APPROVE}

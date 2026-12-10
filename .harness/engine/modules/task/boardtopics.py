@@ -34,7 +34,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from core import meter
 from core.paths import utc_now
 
-from . import superaccounts, superfacts, supernotes, superroute, superview, taskparts, tasklife
+from . import superaccounts, superadvice, superfacts, supernotes, superroute, superview, taskparts, tasklife
 
 MIN_GAP = 0.25  # the least time between two works of the same kind, when only the hub's number or the pulse moved
 VIEW_EVERY = 20.0  # the queue is worked out at least this often: the net under the signals (the hub's number, the chats' pulse) for a task folder that changes with no row changing (step 52: it was 5 s, and each look reads a file or more for every open task)
@@ -70,6 +70,7 @@ def super_view(board: Any) -> Dict[str, Any]:
             if said:
                 item["said"] = superroute.cut(said, superroute.MAX_SAID)  # the card's two lines
                 says.append({"id": item["id"], "task": item["task"], "why": item["why"], "text": said, "at": str(item.get("since") or "") or utc_now()})
+    board.brain.note_waits([item for item in view["items"] if item["why"] in superadvice.WHYS])  # 1.9.20: a requirement, a plan, a write-back, a delivery or a held command that waits gets the super agent's reading (the card does not wait for it)
     board.brain.note_says(says)  # 1.8.43: the whole words go to the task's thread in the chat, once per wait
     view["closed"] = superview.closed_of(result.get("rows") or [])  # 1.8.17: the closed tasks the board lists (the newest `closed_shown`), to open again with `/api/super/send`
     view["closed_more"] = int(result.get("hidden") or 0)  # the older closed tasks the board does not list: the Closed button says "N+"
@@ -143,6 +144,7 @@ class Side:
         self._nversion = 0
         self._lversion = 0  # the follow-up book's number the talk was last worked out with (`superloops`)
         self._ncode = 0  # the notes of today the talk's `accounts` counted
+        self._aversion = 0  # the number of `brain.advice` the notes were last joined with
         self._sums: Dict[Any, str] = {}  # the stop summaries the notes were last joined with (by the `says` id)
         self.lags: "deque[Dict[str, Any]]" = deque(maxlen=64)  # per new note: when the work saw the item, when its topic was ready, when a reader was sent it (`lag`)
 
@@ -165,7 +167,7 @@ class Side:
             thinking = isinstance(self.talk, dict) and self.talk.get("state") == "thinking"
             if self.view is None or moved or now - self._view_at >= VIEW_EVERY:
                 self._work_view(now)
-            elif self.notes is not None and self.notes.version != self._nversion:
+            elif self.notes is not None and (self.notes.version != self._nversion or self._advised()):
                 self._refresh_notes(now)  # the writer could not take a note: the topic says `memory_only` at once
             if self.talk is None or moved or self._noted() or self._looped() or now - self._talk_at >= (TALK_THINKING if thinking else TALK_EVERY):
                 self._work_talk(now)
@@ -216,6 +218,11 @@ class Side:
             return
         self.view, self.vrev, self._vsig, self._vexact, self._vtime = self._put(found, self.vrev, self._vsig, self._vexact, self._vtime, now)
 
+    def _advised(self) -> bool:
+        """1.9.20: an advice of the super agent began or came in since the notes were last joined (a number in memory: no file is read to know)."""
+        waits = getattr(getattr(self.board, "brain", None), "advice", None)
+        return waits is not None and getattr(waits, "version", 0) != self._aversion
+
     def _join(self, topic: Dict[str, Any]) -> None:
         """The stop summary of the super agent hangs under the note of its wait: the note items get `summary` (the brain's sentences, by task, why and since of the note)."""
         found = getattr(getattr(self.board, "brain", None), "summaries", None)
@@ -224,6 +231,20 @@ class Side:
             note = self.notes.notes.get(item.get("id")) if sums and self.notes is not None else None
             if note is not None and (note["task"], note["why"], note["since"]) in sums:
                 item["summary"] = sums[(note["task"], note["why"], note["since"])]
+        found = getattr(getattr(self.board, "brain", None), "relays", None)
+        told = found() if callable(found) and sums and self.notes is not None else {}
+        for item in topic.get("items") or []:
+            note = self.notes.notes.get(item.get("id")) if told and self.notes is not None else None
+            if note is not None and (note["task"], note["why"], note["since"]) in told:
+                item["relay"] = told[(note["task"], note["why"], note["since"])]
+        waits = getattr(getattr(self.board, "brain", None), "advice", None)
+        self._aversion = getattr(waits, "version", 0)
+        found = getattr(getattr(self.board, "brain", None), "advices", None)
+        advice = found() if callable(found) and self.notes is not None else {}
+        for item in topic.get("items") or []:
+            note = self.notes.notes.get(item.get("id")) if advice and self.notes is not None else None
+            if note is not None and (note["task"], note["why"], note["since"]) in advice:
+                item["advice"] = dict(advice[(note["task"], note["why"], note["since"])], why=note["why"])  # why: the page words the document (requirement or plan)
 
     def sent(self, rev: int) -> None:
         """A reader was sent the queue of number `rev`: the notes new up to it have been pushed; their `lag` is the time since the work that first saw their item (the hub's own clock)."""

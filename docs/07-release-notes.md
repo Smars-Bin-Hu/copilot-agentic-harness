@@ -9,6 +9,16 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.26 (2026-12-09)
+
+### Added
+
+- **Staff mode of the super agent** (1.9.26): off by default. Switch it on in the head of the Super view, beside **Today**, and the super agent reads what waits for you. It has one switch for each kind of wait: a task that stopped, a requirement, a plan, a write-back and a delivery are on; a held command is off.
+  - A task that stopped: it relays where the task stands, what it asks and what its own agent recommends, and adds no advice of its own.
+  - A requirement or a plan: pass or hold with one reason, what was decided for you, what is not done, the risks.
+  - A write-back or a delivery: points, no verdict. A held command: read, change or unclear, and what it does. Nothing is ever allowed for you, and a card and its buttons never wait for a reading.
+- **The super agent reads the chat of a task you name** (1.9.26), and keeps a spare chat ready for the switch at the line.
+
 ## 1.9.25 (2026-12-09)
 
 ### Changed

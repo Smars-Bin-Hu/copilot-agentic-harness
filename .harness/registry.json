@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": "1.9.25",
+  "version": "1.9.26",
   "released": "2026-12-09",
   "copyright": "Smars Hu",
   "contributors": [
@@ -192,6 +192,9 @@
         ".harness/tests/test_supercards.py",
         ".harness/tests/test_superreport.py",
         ".harness/tests/test_superstops.py",
+        ".harness/tests/test_superadvice.py",
+        ".harness/tests/test_superchats.py",
+        ".harness/tests/test_superspare.py",
         ".harness/tests/test_superroute.py",
         ".harness/tests/test_superdirect.py",
         ".harness/tests/test_select_change_redraw.py",

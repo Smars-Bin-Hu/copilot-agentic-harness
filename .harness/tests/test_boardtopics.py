@@ -202,8 +202,9 @@ class NotesSideTests(HarnessTestCase):
             self.clock.now += boardtopics.MIN_GAP
             later = conn.lines()  # the writer's failure is told without a new work of the queue
         self.assertEqual(len(line["queue"]["notes"]["items"]), 1)
-        self.assertTrue(later and later[0]["queue"]["notes"]["memory_only"])
-        self.assertEqual(len(later[0]["queue"]["notes"]["items"]), 1)
+        last = later[0] if later else line  # the writer's thread may fail before the first line is made (1 run in 25): then that line says it already, and nothing new follows
+        self.assertTrue(last["queue"]["notes"]["memory_only"])
+        self.assertEqual(len(last["queue"]["notes"]["items"]), 1)
 
     def test_a_board_with_no_root_has_no_notes(self) -> None:
         board = fake_board()

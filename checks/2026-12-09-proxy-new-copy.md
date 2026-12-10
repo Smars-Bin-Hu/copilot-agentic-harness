@@ -8,6 +8,7 @@ sign-in works with nothing typed. Use a plain PowerShell window: do **not** set 
 1. Unzip 1.9.22 into a new folder. Open PowerShell in that folder.
 2. Run `.harness\bin\harness.cmd tools launch-env`.
 3. Photo of the output. Expected: the `extra` list at the end names `HTTPS_PROXY` and `HTTP_PROXY` (the proxy was found). If they are not listed, stop here and send the photo.
+4. The output above does not say where the proxy was found. In the same folder run `python <pc-tests folder>\checks\2026-12-09-proxy-source.py` and photo its three lines. Expected: `script` shows the proxy address. If `script` shows `-`, the proxy came from your Git settings only: send the photo.
 
 ## B. The wizard (3 minutes)
 

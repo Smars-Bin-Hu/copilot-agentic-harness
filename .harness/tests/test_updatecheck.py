@@ -1,0 +1,167 @@
+"""core/updatecheck.py: the check of the self-update, against a real local bare git repository."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import unittest
+from pathlib import Path
+from typing import Iterable
+from unittest import mock
+
+from support import HarnessTestCase, IDENTITY, run_git
+
+from core import updatecheck, updatestate
+
+
+class UpdateCheckTest(HarnessTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.set_version("1.9.19")
+        self.remote = self.make_remote(["1.9.18", "1.9.19"])
+
+    def set_version(self, version: str) -> None:
+        path = self.root / ".harness" / "registry.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["version"] = version
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+    def make_remote(self, tags: Iterable[str]) -> Path:
+        work = self.root / "work"
+        work.mkdir()
+        run_git(work, "init", "-q")
+        (work / "a.txt").write_text("x\n", encoding="utf-8")
+        run_git(work, "add", "-A")
+        run_git(work, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "one")
+        for tag in tags:
+            run_git(work, "tag", tag)
+        bare = self.root / "remote.git"
+        subprocess.run(["git", "clone", "-q", "--bare", str(work), str(bare)], check=True, capture_output=True, env={**os.environ, **IDENTITY})
+        return bare
+
+    def tag(self, *tags: str) -> None:
+        for tag in tags:
+            run_git(self.remote, "tag", tag)
+
+    def configure(self, **update: object) -> None:
+        body = {"update": {"enabled": True, "repo": str(self.remote), "zip": "x/{tag}.zip", **update}}
+        (self.root / ".harness" / "policies" / "task.override.json").write_text(json.dumps(body), encoding="utf-8")
+
+    def test_newer_release(self) -> None:
+        self.configure()
+        self.tag("1.9.20")
+        got = updatecheck.check(self.root)
+        self.assertEqual((got["state"], got["have"], got["version"], got["why"]), ("new", "1.9.19", "1.9.20", ""))
+        self.assertTrue(got["at"])
+
+    def test_already_current(self) -> None:
+        self.configure()
+        got = updatecheck.check(self.root)
+        self.assertEqual((got["state"], got["version"]), ("current", ""))
+
+    def test_only_a_beta_is_newer(self) -> None:
+        self.configure()
+        self.tag("1.9.20-beta", "v2")
+        self.assertEqual(updatecheck.check(self.root)["state"], "current")
+
+    def test_installed_beta_counts_as_its_number(self) -> None:
+        self.set_version("1.9.20-beta")
+        self.configure()
+        self.tag("1.9.20")
+        self.assertEqual(updatecheck.check(self.root)["state"], "current")
+        self.tag("1.9.21")
+        self.assertEqual(updatecheck.check(self.root)["version"], "1.9.21")
+
+    def test_tags_out_of_order(self) -> None:
+        self.configure()
+        self.tag("1.9.9", "1.9.10", "1.9.2")
+        self.set_version("1.9.1")
+        got = updatecheck.check(self.root)
+        self.assertEqual(got["version"], "1.9.19")
+        self.set_version("1.9.9")
+        self.tag("1.9.30")
+        self.assertEqual(updatecheck.check(self.root)["version"], "1.9.30")
+
+    def test_timeout(self) -> None:
+        self.configure()
+        with mock.patch.object(updatecheck.procrun, "run", side_effect=subprocess.TimeoutExpired("git", 1)):
+            got = updatecheck.check(self.root, timeout=1)
+        self.assertEqual((got["state"], got["why"]), ("failed", "timeout"))
+
+    def test_source_not_reachable(self) -> None:
+        self.configure(repo=str(self.root / "nowhere.git"))
+        got = updatecheck.check(self.root)
+        self.assertEqual((got["state"], got["why"]), ("failed", "network"))
+
+    def test_git_not_found(self) -> None:
+        self.configure()
+        empty = self.root / "empty"
+        empty.mkdir()
+        with mock.patch.object(updatecheck.procenv, "environ", return_value={"PATH": str(empty)}):
+            got = updatecheck.check(self.root)
+        self.assertEqual((got["state"], got["why"]), ("failed", "git"))
+
+    def test_checkout_has_no_source(self) -> None:
+        self.configure()
+        (self.root / ".git").mkdir()
+        with mock.patch.object(updatecheck.procrun, "run") as ran:
+            got = updatecheck.check(self.root)
+        self.assertEqual(got["state"], "off")
+        ran.assert_not_called()
+        self.assertIsNone(updatecheck.source(self.root))
+
+    def test_git_file_counts_too(self) -> None:
+        self.configure()
+        (self.root / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+        self.assertEqual(updatecheck.check(self.root)["state"], "off")
+
+    def test_disabled(self) -> None:
+        self.configure(enabled=False)
+        with mock.patch.object(updatecheck.procrun, "run") as ran:
+            got = updatecheck.check(self.root)
+        self.assertEqual(got["state"], "off")
+        ran.assert_not_called()
+
+    def test_no_repo(self) -> None:
+        self.configure(repo="")
+        self.assertEqual(updatecheck.check(self.root)["state"], "off")
+
+    def test_source_keys(self) -> None:
+        self.configure()
+        self.assertEqual(updatecheck.source(self.root), {"repo": str(self.remote), "zip": "x/{tag}.zip"})
+
+    def test_state_file_holds_the_result(self) -> None:
+        self.configure()
+        self.tag("1.9.20")
+        got = updatecheck.check(self.root)
+        self.assertEqual(updatestate.read(self.root)["check"], got)
+
+    def test_never_raises(self) -> None:
+        with mock.patch.object(updatecheck.registry, "harness_version", side_effect=RuntimeError("x")):
+            got = updatecheck.check(self.root)
+        self.assertEqual(got["state"], "failed")
+
+    def test_start_returns_at_once_and_writes(self) -> None:
+        self.configure()
+        self.tag("1.9.20")
+        seen = []
+        real = updatecheck.check
+        with mock.patch.object(updatecheck, "check", side_effect=lambda root, *a: seen.append(real(root))):
+            updatecheck.start(self.root)
+            for thread in __import__("threading").enumerate():
+                if thread.name == "update-check":
+                    thread.join(20)
+        self.assertEqual(seen[0]["version"], "1.9.20")
+
+
+class NewestTest(unittest.TestCase):
+    def test_pure(self) -> None:
+        self.assertEqual(updatecheck.newest(["1.9.9", "1.9.10", "1.9.20-beta", "v3", "2.0"], "1.9.1"), "1.9.10")
+        self.assertEqual(updatecheck.newest(["1.9.19"], "1.9.19"), "")
+        self.assertEqual(updatecheck.newest([], "1.9.19"), "")
+        self.assertEqual(updatecheck.newest(["1.9.20"], "1.9.20-beta"), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

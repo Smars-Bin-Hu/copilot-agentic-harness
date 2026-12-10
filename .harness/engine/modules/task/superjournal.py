@@ -1,7 +1,7 @@
 """The journal of the super agent: one JSON line per event in `journal/<local day>.jsonl` of its home (super agent rework, step 30; design section 8).
 
 Kinds: `turn` (one turn), `did` (what it pressed: a line at the start and one at the end), `pressed` (what the person pressed), `note` (a task's news), `loop` (a follow-up changed),
-`home` (it changed its home), `over` (written by this module: the day got too big). Only code writes here.
+`home` (it changed its home), `chat` (1.9.20, `superspare`: a switch to another chat, a standby made, a compaction, each with its seconds), `over` (written by this module: the day got too big). Only code writes here.
 
 Limits: a line is 2 KB; the words of a person (`said`, `you`, `words`) are cut to 300 characters; a `did` line may carry the text it sent (`text`) up to 12 KB on top.
 After 5 MB in a day no more lines are written; the last line says how many were left out (`{"kind": "over", "n": 3}`). Every text goes through `core/redact.py` before it is written.
@@ -21,7 +21,7 @@ from core import redact
 
 from . import superhome
 
-KINDS = ("turn", "did", "pressed", "note", "loop", "home", "over")
+KINDS = ("turn", "did", "pressed", "note", "loop", "home", "advice", "chat", "clean", "over")  # advice (1.9.20): one line for each advice on a requirement or plan, with its seconds (`superadvice.read`)
 LINE_BYTES = 2048
 QUOTE_CHARS = 300
 QUOTED = ("said", "you", "words")

@@ -77,8 +77,11 @@ class CenterPageTests(unittest.TestCase):
         self.assertIn('ask({kind: "report"}, t("super.head.report"))', script)
         self.assertIn("reportBtn.disabled = Boolean(talkOff()) || thinkingNow()", script)
         self.assertIn('SERVE.call("/api/super/settings", {}, 30)', script)
-        self.assertIn('{set: {stop_summary: !stopSum}}', script)
-        self.assertIn("quick.append(reportBtn, sumBtn, SUPERDAY.button", script)  # S3: Report, Stop summary and Today sit in the row above the input
+        self.assertIn('setSetting("stop_summary", !stopSum)', script)
+        self.assertIn('setSetting("staff_" + kind, !on)', script)  # one switch for each kind of wait, in the list beside the switch
+        self.assertIn('relay: one.relay && typeof one.relay === "object" ? one.relay : null', script)  # the page's list of a note's fields lets the relay through (found on the real page: it was dropped)
+        self.assertIn('quick.append(...SUPERFEED.quick(), SUPERLINES.quick, h("i", {class: "sa-qsep", "aria-hidden": "true"}), reportBtn, cleanBtn)', script)  # the row above the input holds the asks only
+        self.assertIn('h("div", {class: "sa-hbar"}, staffBox, statEl, SUPERDAY.button)', script)  # staff mode and Today are in the header
         self.assertNotIn("hbarNode", bench)
 
 

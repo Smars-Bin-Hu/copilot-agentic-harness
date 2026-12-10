@@ -1,6 +1,6 @@
 ---
 name: ado-release
-description: 'Read Azure DevOps classic releases with the ado program: the latest releases of a definition, the state of each environment, who a stage waits for, why a deployment failed; deploy a release to an environment when the user asks. Use when the user asks whether a release went out, which environment is stuck or failed, what is deployed where, or to deploy. Keywords: release, deployment, stage, environment status, release failed, approval, deploy.'
+description: 'Read Azure DevOps classic releases with the ado program: the release definitions and their stages, the latest releases of a definition, the state of each environment, who a stage waits for, why a deployment failed with its task logs and tests; create a release, change one release's variables, or deploy a release to an environment when the user asks. Use when the user asks whether a release went out, which environment is stuck or failed, what is deployed where, or to create, change or deploy one. Keywords: release, deployment, stage, environment status, release failed, release log, approval, create release, release variables, deploy.'
 type: unit
 specificTo: generic
 ---
@@ -18,12 +18,21 @@ Find the connection first: `harness connections find <words>` (system and enviro
 
 ## Step-by-Step Workflows
 
-1. `ado releases <definition> --top 5`: each release with each environment's state (DEV:succeeded IST:rejected …).
-2. `ado release <id>`: each environment, who it waits for (a pending approval), and the failed tasks with their errors.
-3. Say plainly which environment, what failed, and the error line; a login or permission error on an environment is the environment's, not the code's.
-4. Deploy, only when the user asks: `ado deploy <release> --env <name>`. It is held like a write: run it, and do as the hold says (tell the user which release and environment wait, wait for the answer, and run the same command again once it is approved). `ado` lists the environment names when yours is wrong.
+1. Not sure of the definition's name: `ado release-defs --name <part>`. `ado release-def <definition>` shows its artifacts, its stages in order, what starts each, the approvers, the steps of each stage (task groups unfolded; `--inputs` adds each step's inputs), the variables (names; `--values` for the values) and the variable groups.
+2. `ado releases <definition> --top 5`: each release with each environment's state (DEV:succeeded IST:rejected …).
+3. `ado release <id>`: its artifacts, each environment, who it waits for (a pending approval), every task with its state and time, and the errors of a failed one.
+4. A failed stage: `ado release-why <id> [--env <name>] --out .workspace/sandbox/tasks/<task>/RUNS/ADO`: each failed task, its errors, the log lines that name an error, the end of the log; the whole logs are kept in that folder. Record it as evidence (skill `generic-evidence-run`) and cite it. More of one log: `ado release-log <id> --env <name> --task <name> --grep <word>`. Tests the release ran: `ado release-tests <id> [--env <name>]`.
+5. Say plainly which environment, what failed, and the error line; a login or permission error on an environment is the environment's, not the code's. A value the stage used may come from a variable group: `ado vargroup <name>`.
+6. Only when the user asks, each held for the person's approval (run it, and do as the hold says: tell the user what waits, wait for the answer, and run the same command again once it is approved):
+   - Create a release: `ado release-create <definition> [--artifact <alias>=<build number>] [--var NAME=VALUE] [--start <stage> ...] [--description "..."]`. No stage starts unless named with `--start`; a named stage starts with the release or after the named stages it follows, else at once. Name every stage the user wants run, and only those. Without `--artifact` the definition's default version is taken. Only a variable the definition lets a release set can be given.
+   - Change one release before a stage is deployed: `ado release-set <release> [--env <stage>] --var NAME=VALUE`, or `--description "..."`. Without `--env` it changes the release's own variables. A stage that is deploying cannot be changed.
+   - Deploy a stage: `ado deploy <release> --env <name> [--var NAME=VALUE]` (`--var` sets a variable for this deployment only).
+   `ado` lists the stage, artifact and variable names when yours is wrong.
 
 ## Gotchas
 
 - Approving a stage is the approver's, in Azure DevOps: `ado` cannot, and you do not.
 - An environment that is `inProgress` cannot be deployed again.
+- Never print a whole long log into the chat: `--grep` and `--tail` (default: the last 200 lines), `--out` keeps it whole.
+- A secret variable's value is never given and never set on a command line; do not ask the user for it.
+- Which agent ran a stage, or why a stage waits for an agent: `ado pool <pool>` (agents online, busy, offline).

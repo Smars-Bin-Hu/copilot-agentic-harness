@@ -1357,6 +1357,8 @@ class MessageTests(unittest.TestCase):
             "desk.calls.filter.", "desk.calls.why.", "desk.calls.outcome.", "desk.calls.verb.", "desk.scripts.last.",  # callrows.js builds the key from a filter, why no output was kept, how a call ended, its verb
             "super.day.act.",  # 1.9.2 (U15): superday.js builds the key from the action's name (spaces as hyphens); an unknown name is `super.day.act.other`
             "br.num.p.", "br.num.top.",  # 1.9.2 (U6): board.js builds the key of the window from the period (today, week, month, open)
+            "wizard.c.way.by.", "wizard.c.way.why.",  # 1.9.22: wizard.js builds the key from where the proxy was found and from why the way to GitHub is closed (core/netway.py)
+            "update.why.",  # self-update: ready.py builds the key from the failure code of the upgrade (network, timeout, git, badzip, version, write, mixed, busy)
             "waits.what.",  # 1.8.5: common.js startingTip builds the key from what the board sent (`starting.what`)
             "waits.step.",  # 1.9.5 (start steps B): common.js stepsNode builds the short label from the step's name
             "waits.intent.",  # 1.9.x step 51: intent.js builds the key from the in-progress word of the action table (actions.js `TABLE`: pausing, resuming ...)

@@ -47,6 +47,7 @@ import json
 import os
 import hashlib
 import secrets
+import shutil
 import signal
 import socket
 import http.client
@@ -65,6 +66,7 @@ from urllib.request import Request, urlopen
 
 from core import ahp, approvals, company, config, messages, outbox, reach, registry, state, targets, tasks, toolpacks, user
 from core import agenthost, copilotacct, filecache, ghauth, launchenv, meter, notify, pace, treewatch, watches
+from core import updateapply, updatecheck, updatestate
 from core import connections as conn_core
 from core.logs import session_log_path
 from core.state import state_path as session_state_path
@@ -102,9 +104,9 @@ KNOWN_POST = frozenset((
     "/api/desk", "/api/doctor-again", "/api/draft", "/api/export", "/api/extend", "/api/file", "/api/fileop", "/api/gh", "/api/guardon", "/api/held", "/api/hook-ack", "/api/host", "/api/inbox",
     "/api/intake", "/api/integrity", "/api/kb", "/api/language", "/api/live", "/api/machine", "/api/making", "/api/meter", "/api/pair", "/api/propose/dismiss", "/api/propose/start", "/api/queue",
     "/api/reach", "/api/ready", "/api/reboard", "/api/reopen", "/api/report/save", "/api/resume", "/api/retake", "/api/rewind", "/api/rounds", "/api/run", "/api/send", "/api/setting",
-    "/api/setup", "/api/shutdown", "/api/skill", "/api/status", "/api/storage", "/api/steer", "/api/stop", "/api/subagents", "/api/super", "/api/super/ask", "/api/super/history",
+    "/api/setup", "/api/shutdown", "/api/skill", "/api/status", "/api/storage", "/api/steer", "/api/stop", "/api/subagents", "/api/super", "/api/super/ask", "/api/super/clean", "/api/super/history",
     "/api/super/history/act", "/api/think", "/api/super/learned", "/api/super/loops", "/api/super/preview", "/api/super/pulse", "/api/super/recharge", "/api/super/route", "/api/super/seen", "/api/super/send",
-    "/api/super/settings", "/api/super/day", "/api/super/stop", "/api/super/talk", "/api/super/undo", "/api/super/unqueue", "/api/tell", "/api/term", "/api/title", "/api/undo", "/api/unqueue", "/api/verdict", "/api/void",
+    "/api/super/settings", "/api/super/day", "/api/super/stop", "/api/super/talk", "/api/super/undo", "/api/super/unqueue", "/api/tell", "/api/term", "/api/title", "/api/undo", "/api/unqueue", "/api/update", "/api/verdict", "/api/void",
     "/api/stream", "/api/state", "/api/notice", "/api/numbers", "/api/part", "/api/look",
 ))  # 1.9.x: the POST paths the handler answers; the meter names any other path `http POST other` (test_meter checks this list against the handler)
 READ_ONLY = frozenset((
@@ -284,6 +286,8 @@ def disk_version(root: Path) -> str:
 
 
 RESTART_AFTER = 0.3  # seconds for the answer to reach the page
+UPDATE_RESTART_AFTER = 4.0  # 1.9.20 (self-update): the same wait for an update. The page polls /api/ready every 3 s and must read the stage `install` and the pairing code of the new board once before the server goes (0.3 s would often miss it)
+UPDATE_MIDWAY = ("download", "check", "install", "restart")  # 1.9.20: an upgrade's stages that a process that ended cannot have finished
 RESTART_CODE = "HARNESS_BOARD_RESTART"  # the pairing code of the next process: in its environment, never on disk
 
 
@@ -449,6 +453,8 @@ def guarded_making(item: Dict[str, Any], guard: Dict[str, Any]) -> bool:
 class Board:
     """What one server holds: the settings, the pairing codes (memory only) and the paired browsers (fingerprints kept for 30 days, `boardpairs`)."""
 
+    update_stage: Optional[Path] = None  # 1.9.20 (self-update): a class default too, so a board object made without `__init__` (a test's) has none
+
     def __init__(self, root: Path, everything: bool, port: int, actions: List[str], link: Optional[vslink.VsLink] = None, refresh: int = REFRESH) -> None:
         self.root = root
         self.runner = taskrun.Runner(root)
@@ -474,6 +480,8 @@ class Board:
         self.restarted = bool(os.environ.get(RESTART_CODE))
         self.batch_salt = secrets.token_hex(16)  # a secret of this process: the code of a batch of held calls is made with it (core.outbox.batch_code); a restarted board gives other codes
         self.next_code = ""
+        self.update_stage: Optional[Path] = None  # 1.9.20 (self-update): the folder `updateapply.prepare` made; set when the new files are ready, installed after the server has closed (`install_update`). Memory only
+        self.update_lock = threading.Lock()  # one start of an upgrade at a time
         self.started: Dict[str, Dict[str, Any]] = {}  # 1.8.5: task -> what the board sent and how the chat stood then, until the agent is seen to start (`settle`). Memory only
         self.started_lock = threading.Lock()
         self.shown = tasklife.Shown()  # 1.9.2 (U8): what each task's state was last shown as (state, reason, version, start of work, a held end of turn); every row build ends in `show_row`. Memory only
@@ -536,6 +544,8 @@ class Board:
         self.account = copilotacct.Keeper(lambda: copilotacct.fetch(root, launchenv.extra(root)))  # (1.8.38) Settings > Copilot: credits, seat, switches; gh is asked only when a page wants it
         self.ready.bundle = self.bundle_job
         self.ready.started = self.version.split(" ")[0]  # 1.8.23: the release number only (the stamp moves with any edit)
+        self.ready.code_of = lambda: self.next_code  # 1.9.20 (self-update): the pairing code of the restart, shown while the stage is `install`
+        self.ready.busy_of = lambda: self.working_tasks()  # 1.9.20: the tasks at work, for the update line of /api/ready (Ready keeps the count for a few seconds)
         self.space = tasksize.Watch(root)  # how much room the task folders take, measured once an hour (1.6.109)
         self.clean = runtimeclean.Watch(root, known=lambda session: self.link.knows_session(session))  # 1.10: never a chat of the CLI way the board holds; 1.9.8: old runtime records go, at start and once a day (Settings › This computer › Storage)
         self.user_seen: Optional[Tuple[float, List[int]]] = None  # (when, the stamp) `user_stamp` found last
@@ -1726,6 +1736,7 @@ class Board:
                 self.serve_path.unlink()
         except Exception:  # noqa: BLE001
             pass
+        self.abandon_update()  # 1.9.20: an update that was waiting for the close is not installed here
         if self.next_code:  # a Restart board (or update) asked: the new board starts as it does after a clean stop; no exec is a start that failed, the process ends below either way
             try:
                 relaunch(self.next_code, detach=True)
@@ -2899,6 +2910,11 @@ class Board:
             return dict(launchenv.state(self.root), made=made, vscode_open=bool(self.link.status().get("ready", False)), agent_host=self.apply_local())
         elif step == "drop":
             launchenv.drop_bundle(self.root)
+        elif step == "way":  # 1.9.22, the wizard's Copilot step: is GitHub reachable from here; a typed proxy that works is kept, and the agent host follows
+            from core import netway
+
+            found = netway.way(self.root, data.get("proxy") if isinstance(data.get("proxy"), str) else None, fresh=bool(data.get("fresh")))
+            return dict(found, agent_host=self.apply_local() if found["saved"] else None)
         elif step == "mcp":  # the person says whether MCP may be used here (1.7.17); the tool packs' MCP servers follow
             done = launchenv.set_mcp(self.root, bool(data.get("allowed")))
             return dict(launchenv.state(self.root), mcp_done=done, vscode_open=bool(self.link.status().get("ready", False)))
@@ -3102,11 +3118,116 @@ class Board:
             self.begin(task, "newchat", pre)
         return {"sent": True}
 
-    def restart(self) -> Dict[str, Any]:
-        """Restart board: the code the page pairs with when the new process answers. What runs in the Terminal window stops, as it does whenever the board stops."""
+    def restart(self, after: float = RESTART_AFTER) -> Dict[str, Any]:
+        """Restart board: the code the page pairs with when the new process answers. What runs in the Terminal window stops, as it does whenever the board stops.
+        1.9.20: `after` is the wait before the server closes (an update waits `UPDATE_RESTART_AFTER`)."""
         self.next_code = secrets.token_urlsafe(12)
-        threading.Timer(RESTART_AFTER, self.server.shutdown).start()
+        threading.Timer(after, self.server.shutdown).start()
         return {"code": self.next_code}
+
+    def update_write(self, stage: str, version: str, have: str, percent: Optional[int] = None, why: str = "") -> None:
+        """1.9.20 (self-update): the `apply` part of the state file, replaced whole."""
+        updatestate.write(self.root, "apply", {"stage": stage, "version": version, "from": have, "percent": percent, "why": why, "at": utc_now()})
+
+    def update_start(self) -> Tuple[int, Dict[str, Any]]:
+        """POST /api/update {"op": "start"}: (HTTP status, body). 409 when an upgrade already runs, when nothing is offered, or when tasks work (`busy`: how many); else the download starts in a thread of its own
+        and the answer is at once. The page follows it in `/api/ready`."""
+        with self.update_lock:
+            found = updatestate.read(self.root)
+            check, apply = found["check"], found["apply"]
+            have = self.version.split(" ")[0]
+            if str(apply.get("stage") or "") not in ("", "failed", "done"):
+                return 409, {"error": say("update.running")}
+            version = str(check.get("version") or "")
+            if check.get("state") != "new" or not version or updatecheck.newest([version], have) != version:
+                return 409, {"error": say("update.nothing")}
+            source = updatecheck.source(self.root)
+            if source is None:
+                return 409, {"error": say("update.nothing")}
+            try:
+                busy = self.working_tasks()
+            except Exception:  # noqa: BLE001 - a look that fails is not a reason to stop what the person asked for
+                busy = []
+            if busy:
+                return 409, {"error": say("update.why.busy", n=len(busy)), "busy": len(busy)}
+            self.update_write("download", version, have)
+            threading.Thread(target=self.update_run, args=(version, have, source), name="update-apply", daemon=True).start()
+            return 200, {"result": {"stage": "download", "version": version}}
+
+    def update_run(self, version: str, have: str, source: Dict[str, str]) -> None:
+        """1.9.20: the thread of an upgrade: `prepare` (download, check, unpack), then the same restart as Restart board, a little later (`UPDATE_RESTART_AFTER`). The files are installed after the server has closed (`install_update`).
+        Never raises; a failure is the stage `failed` with its code, and the old version goes on."""
+        stage: Optional[Path] = None
+        try:
+            def progress(step: str, percent: Optional[int]) -> None:
+                self.update_write(step, version, have, percent if step == "download" else None)
+
+            stage = updateapply.prepare(self.root, version, source, progress)
+            try:
+                busy = self.working_tasks()
+            except Exception:  # noqa: BLE001
+                busy = []
+            if busy:  # a task began while the package came down: the restart would stop it
+                raise updateapply.UpdateError("busy")
+            self.update_stage = stage
+            self.update_write("install", version, have)
+            self.restart(UPDATE_RESTART_AFTER)
+        except updateapply.UpdateError as error:
+            self.update_failed(version, have, error.why, stage)
+        except Exception:  # noqa: BLE001
+            self.update_failed(version, have, "write", stage)
+
+    def update_failed(self, version: str, have: str, why: str, stage: Optional[Path] = None) -> None:
+        """1.9.20: the stage `failed` with a code, and the folder of the new files gone. Never raises."""
+        self.update_stage = None
+        try:
+            if stage is not None:
+                shutil.rmtree(stage, ignore_errors=True)
+            self.update_write("failed", version, have, None, why)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def update_dismiss(self) -> Dict[str, Any]:
+        """POST /api/update {"op": "dismiss"}: a `failed` or `done` stage is cleared; any other stage stays. The stage now."""
+        with self.update_lock:
+            apply = updatestate.read(self.root)["apply"]
+            if str(apply.get("stage") or "") in ("failed", "done"):
+                updatestate.write(self.root, "apply", {})
+                apply = {}
+            return {"stage": str(apply.get("stage") or "")}
+
+    def install_update(self) -> None:
+        """1.9.20: called by `serve` after the server has closed and before the new process starts: the new files go over this copy. Success: the stage `done`; `UpdateError`: the stage `failed` (the old version starts again
+        either way); in both cases the folder of the new files is removed. Nothing here keeps the board from restarting."""
+        stage, self.update_stage = self.update_stage, None
+        if stage is None:
+            return
+        apply = updatestate.read(self.root)["apply"]
+        version, have = str(apply.get("version") or ""), str(apply.get("from") or "")
+        try:
+            updateapply.install(self.root, stage)
+            self.update_write("done", version, have)
+        except updateapply.UpdateError as error:
+            self.update_write("failed", version, have, None, error.why)
+        except BaseException:  # noqa: BLE001 - the restart must go on
+            try:
+                self.update_write("failed", version, have, None, "write")
+            except BaseException:  # noqa: BLE001
+                pass
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
+
+    def abandon_update(self) -> None:
+        """1.9.20: the forced exit of a stop that ran out of time: no install (the files must not change under a process that did not close). Stage `failed` / `write`, the folder removed. Never raises."""
+        stage, self.update_stage = self.update_stage, None
+        if stage is None:
+            return
+        try:
+            apply = updatestate.read(self.root)["apply"]
+            self.update_write("failed", str(apply.get("version") or ""), str(apply.get("from") or ""), None, "write")
+            shutil.rmtree(stage, ignore_errors=True)
+        except BaseException:  # noqa: BLE001
+            pass
 
     def click_model(self, data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """The model of a chat a click starts. What the person picked in the dialog comes first (`model`, 1.6.101; empty: VS Code's own choice), then the model of its task. A chat that works on
@@ -4368,7 +4489,7 @@ def handler_for(board: Board) -> type:
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 try:
                     result = board.machine(data)
-                    if str(data.get("step", "")) not in ("state", "toolpacks"):  # a read leaves no line; an update or a removal does
+                    if str(data.get("step", "")) not in ("state", "toolpacks", "way"):  # a read leaves no line; an update or a removal does
                         print(say("serve.did", action="machine " + str(data.get("step")), task="-"), flush=True)
                     return self.answer(200, {"result": result})
                 except Exception as error:  # noqa: BLE001 - a refusal is shown on the page
@@ -4486,6 +4607,15 @@ def handler_for(board: Board) -> type:
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 return self.answer(200, {"result": board.restart()})
+            if path == "/api/update":  # 1.9.20 (self-update): start the upgrade to the offered release, or clear a failed/done stage: the paired browser only
+                if not board.paired(self.token()):
+                    return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
+                if data.get("op") == "start":
+                    status, body = board.update_start()
+                    return self.answer(status, body)
+                if data.get("op") == "dismiss":
+                    return self.answer(200, {"result": board.update_dismiss()})
+                return self.answer(400, {"error": say("serve.refused.body")})
             if path == "/api/company":  # the company content against its copies (every 2 minutes), and the Sync button: the paired browser only
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
@@ -4555,6 +4685,18 @@ def handler_for(board: Board) -> type:
                         board.brain.nudge()
                         print(say("serve.did", action="super loop drop", task=str(data.get("id"))), flush=True)
                     return self.answer(200, result)
+                except Exception as error:  # noqa: BLE001 - the page shows the refusal
+                    return self.answer(500, {"error": str(error)})
+            if path == "/api/super/clean":  # 1.9.27: the person cleans up the chat: every handled note leaves the Super view ({}). {ok: true, n}. It changes the journal only, no task: the paired browser only
+                if not board.paired(self.token()):
+                    return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
+                try:
+                    side = board.side
+                    count = side.notes.clean(side.view or {}) if side is not None and side.notes is not None else 0
+                    if count:
+                        board.brain.nudge()  # the streams send the shorter list at once
+                        print(say("serve.did", action="super clean", task=str(count)), flush=True)
+                    return self.answer(200, {"ok": True, "n": count})
                 except Exception as error:  # noqa: BLE001 - the page shows the refusal
                     return self.answer(500, {"error": str(error)})
             if path == "/api/super/stop":  # the person stops the answer the super agent is writing, or ({withdraw: true}) takes their newest words back while they have no answer: {ok: true, text?} or {ok: false, why: gone | asleep | timeout | error}. The paired browser only, as /api/super/ask is
@@ -5002,6 +5144,31 @@ def sync_on_start(root: Path) -> None:
         pass
 
 
+def tidy_update(root: Path) -> None:
+    """1.9.20 (self-update): the `apply` part left by the last process. `done` is cleared (the page showed it, or never will); a stage that a process that ended in the middle cannot have finished (`UPDATE_MIDWAY`)
+    is `failed` / `write`; `failed` stays until the person dismisses it. Never raises."""
+    try:
+        apply = updatestate.read(root)["apply"]
+        stage = str(apply.get("stage") or "")
+        if stage == "done":
+            updatestate.write(root, "apply", {})
+        elif stage in UPDATE_MIDWAY:
+            updatestate.write(root, "apply", {"stage": "failed", "version": apply.get("version") or "", "from": apply.get("from") or "", "percent": None, "why": "write", "at": utc_now()})
+    except Exception:  # noqa: BLE001 - never keeps the board from starting
+        pass
+
+
+def start_update(root: Path) -> None:
+    """1.9.20: at the board's start, the state of the last upgrade is tidied and the check for a newer release starts in its own thread (it never waits). `HARNESS_UPDATE_CHECK=off` skips the check (the tests set it: no test asks a network)."""
+    tidy_update(root)
+    if os.environ.get("HARNESS_UPDATE_CHECK", "").strip().lower() == "off":
+        return
+    try:
+        updatecheck.start(root)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 class StopWatch:
     """1.9.3: ends the process when a stop takes too long. `arm` starts a daemon timer once; `cancel` (the end of `serve`) stops it. Before this, a main thread stuck in any call left a board that ignored SIGTERM
     and the stop button, and only SIGKILL ended it. `exit` is what runs when the time is up (a test gives its own)."""
@@ -5098,6 +5265,7 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
     board.start_hub()
     taskarchive.prune_transcripts(root, taskarchive.remembered(root))
     sync_on_start(root)
+    start_update(root)
     link.start()  # the thread only; the board does not wait for VS Code
     board.space.start()
     board.clean.start()
@@ -5198,6 +5366,10 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
         except OSError:
             pass
         board.stop_watch.cancel()
+    try:
+        board.install_update()  # 1.9.20 (self-update): the server is closed and the new process is not started: the new files go in here; a failure is the stage `failed` and the old version starts again
+    except BaseException:  # noqa: BLE001 - nothing here keeps the board from restarting
+        pass
     if board.next_code:
         relaunch(board.next_code)
     return {"served": address, "stopped": True}

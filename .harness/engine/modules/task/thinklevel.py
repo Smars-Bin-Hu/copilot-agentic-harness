@@ -80,6 +80,7 @@ DEFAULTS: Dict[str, Any] = {
     "new_times": 2.0,
     "big_context_tokens": 1000000,
     "big_start_tokens": 100000,
+    "super_switch_tokens": 70000,  # 1.9.20: a cold chat of the super agent that holds more goes to its standby chat (`superspare`)
     "big_after_compactions": 2,
     "switch_tokens": 60000,
     "down_payback_calls": 30,
@@ -322,17 +323,47 @@ def has_size(model: Dict[str, Any], large: Any, facts: Dict[str, Any]) -> bool:
     return bool(shown) and shown > below
 
 
+BACK_DOWN_SHARE = 0.5  # a chat goes back to the small window only while it fills at most this share of it: a chat that holds more would be summed up by Copilot at once
+
+
+def back_down(model: Dict[str, Any], facts: Dict[str, Any], rules: Dict[str, Any]) -> Any:
+    """The small size a chat that goes on goes back to, or 0. 1.9.20 (the person, 2026-12-10): a chat that got the large window because its stage was summed up twice kept it
+    for the rest of the task, so every later stage ran with no stop inside a turn. Now it goes back with its next message once the reason is gone: the count of this stage is
+    known and under the line (it starts again after an approval), what a new chat would read back is known and no big start (a model with a price step never opens large for
+    that), the chat is on a larger size than the small one, and what it holds is known and fills at most `BACK_DOWN_SHARE` of the small one. Anything not known: it keeps its window."""
+    if number(facts.get("compactions")) is None or crowded(facts, rules):
+        return 0
+    small = context_for(model, rules.get("context_tokens"))
+    if not small:
+        return 0
+    asked, shown = number(facts.get("context_now")), number(facts.get("window"))
+    if not (asked > small if asked else bool(shown) and shown > small):
+        return 0
+    reread, start = number(facts.get("reread")), number(rules.get("big_start_tokens"))
+    stepped = price_step(str(model.get("id") or ""), rules) is not None
+    if not stepped and (reread is None or start is None or reread > start):
+        return 0
+    held = number(facts.get("history"))
+    if held is None or held > small * BACK_DOWN_SHARE:
+        return 0
+    return small
+
+
 def window(model: Optional[Dict[str, Any]], fresh: bool, current: str, facts: Dict[str, Any], rules: Dict[str, Any]) -> Tuple[Any, str]:
     """`(the context size to ask for, why)`. The price follows the tokens, not the window: the window decides how far a chat may grow before Copilot sums it up by itself, which is
     the only stop inside a turn. So the default stays small, and a chat gets the large window only where the task is known to need it: a new chat that reads back much at its start,
     or any chat, the one that goes on too, once the chats of this stage were summed up `big_after_compactions` times because they were full (2026-12-08: the host takes a new size
-    with the next message, and the chat that was summed up is the one that needs it). Else a chat that goes on on its model keeps its window."""
+    with the next message, and the chat that was summed up is the one that needs it). A chat on the large window goes back to the small one when that reason is gone
+    (`back_down`, why "stage"). Else a chat that goes on on its model keeps its window."""
     if not model:
         return 0, "none"
     if not fresh and current == model.get("id"):
         large = context_for(model, rules.get("big_context_tokens")) if crowded(facts, rules) else 0
         if large and not has_size(model, large, facts):
             return large, "compacted"
+        small = back_down(model, facts, rules)
+        if small:
+            return small, "stage"
         return facts.get("context_now") or 0, "kept"
     big, why = False, "default"
     reread, start = number(facts.get("reread")), number(rules.get("big_start_tokens"))

@@ -261,10 +261,8 @@ def proxy_extra(root: Path, base: Dict[str, str], look: bool = True) -> Dict[str
     """H5: the proxy variables the agent host (and gh) need when the board's own environment has none, so the host reaches GitHub behind a proxy.
     A proxy in the environment is inherited as it is: nothing is added. Else the first of: the proxy the CA bundle was made with (Local, Network), the company's
     recipe, the system's own setting (`look`; the tests pass an environment and look at no system). The lower-case names too off Windows, where tools read either."""
-    if any(base.get(name) for name in PROXY_NAMES):
-        return {}
-    found = settings(root)["proxy"] or proxy_address(recipe(root)["proxy"]) or (detect_proxy() if look else "")
-    if not found:
+    found, by = proxy_found(root, base, look)
+    if not found or by == "environment":
         return {}
     url = "http://" + found
     out = {"HTTPS_PROXY": url, "HTTP_PROXY": url}
@@ -273,6 +271,40 @@ def proxy_extra(root: Path, base: Dict[str, str], look: bool = True) -> Dict[str
     if os.name != "nt":
         out.update({name.lower(): value for name, value in out.items()})
     return out
+
+
+def proxy_found(root: Path, base: Optional[Dict[str, str]] = None, look: bool = True, fresh: bool = False) -> Tuple[str, str]:
+    """`(host:port, by)` of the proxy the board's programs use, `("", "")` with none. `by` says where it was found: `environment` (inherited as it is), `saved` (this
+    computer's Network setting), `company` (the recipe), then with `look`: `system` (the fixed setting), `script` (the system's answer by its configuration script), `git`."""
+    env = dict(procenv.environ()) if base is None else base
+    named = next((env[name] for name in PROXY_NAMES if env.get(name)), "")
+    if named:
+        return proxy_address(named), "environment"
+    kept = settings(root)["proxy"]
+    if kept:
+        return kept, "saved"
+    company = proxy_address(recipe(root)["proxy"])
+    if company:
+        return company, "company"
+    if not look:
+        return "", ""
+    try:
+        fixed = proxy_address(_system_proxies().get("https", ""))
+    except Exception:  # noqa: BLE001 - a setting we cannot read is no proxy
+        fixed = ""
+    if fixed:
+        return fixed, "system"
+    slow = looked_up(fresh=fresh)
+    return slow["found"], slow["by"]
+
+
+def save_proxy(root: Path, raw: str) -> str:
+    """Keep the proxy a person gave for this computer (the wizard's Copilot step; Settings, Network shows it): `host:port`. ValueError when it is not an address."""
+    found = proxy_address(raw)
+    if not found:
+        raise ValueError(say("launchenv.proxy.bad", value=str(raw)[:80]))
+    conn_core.write_env(root, {PROXY_KEY: found})
+    return found
 
 
 def system_bypass(platform: str = sys.platform) -> List[str]:
@@ -292,16 +324,145 @@ def system_bypass(platform: str = sys.platform) -> List[str]:
     return [item.strip() for item in found if item.strip() and item.strip() != "<local>" and re.match(r"^[A-Za-z0-9.*\-\[\]:/]+$", item.strip())][:50]
 
 
+LOOK_KEEP_S = 300.0  # how long an answer of the slower sources below is kept in this process (the board asks at every `extra`)
+LOOK_WAIT_S = 5.0  # the longest wait for Windows' answer: a script that cannot be fetched may hang for much longer
+GIT_CONFIG_MAX = 256 * 1024
+_LOOKED: Dict[str, Any] = {"at": 0.0, "found": "", "by": ""}
+
+
 def detect_proxy(environ: Optional[Dict[str, str]] = None) -> str:
-    """`host:port` of the HTTPS proxy this computer names (the environment, then the system's own setting), or ""."""
+    """`host:port` of the HTTPS proxy this computer names, or "". The environment; then (with no environment passed) the system's fixed setting, what the
+    system answers for GitHub through its automatic configuration script (`script_proxy`, Windows), and the person's git setting (`git_proxy`)."""
     env = procenv.environ() if environ is None else environ
-    found = env.get("HTTPS_PROXY") or env.get("https_proxy") or ""
-    if not found and environ is None:
+    found = proxy_address(env.get("HTTPS_PROXY") or env.get("https_proxy") or "")
+    if found or environ is not None:
+        return found
+    try:
+        found = proxy_address(_system_proxies().get("https", ""))
+    except Exception:  # noqa: BLE001 - a setting we cannot read is no proxy
+        found = ""
+    return found or looked_up()["found"]
+
+
+def looked_up(now: Optional[float] = None, fresh: bool = False) -> Dict[str, Any]:
+    """`{"found": host:port or "", "by": "script" | "git" | ""}` from the two sources that cost more than a read of a setting, kept for `LOOK_KEEP_S`."""
+    import time
+
+    at = time.monotonic() if now is None else now
+    if fresh or not _LOOKED["at"] or at - _LOOKED["at"] > LOOK_KEEP_S:
+        found, by = script_proxy(), "script"
+        if not found:
+            found, by = git_proxy(), "git"
+        _LOOKED.update(at=at or 1e-9, found=found, by=by if found else "")
+    return {"found": _LOOKED["found"], "by": _LOOKED["by"]}
+
+
+def script_proxy(url: str = "https://github.com/", platform: str = sys.platform, ask: Optional[Callable[[str], str]] = None) -> str:
+    """What the system answers for `url` when its proxy is set by an automatic configuration script (PAC), which Python cannot read by itself: `host:port`, or ""
+    (no script, direct, not Windows, no answer in `LOOK_WAIT_S`). The system runs the script; this only asks. A helper: never an error."""
+    if platform != "win32":
+        return ""
+    import threading
+
+    box: List[str] = []
+
+    def work() -> None:
         try:
-            found = _system_proxies().get("https", "")
-        except Exception:  # noqa: BLE001 - a setting we cannot read is no proxy
-            found = ""
-    return proxy_address(found)
+            box.append((ask or _winhttp_answer)(url))
+        except Exception:  # noqa: BLE001 - no answer is no proxy
+            box.append("")
+
+    thread = threading.Thread(target=work, name="proxy-look", daemon=True)
+    thread.start()
+    thread.join(LOOK_WAIT_S)
+    return first_proxy(box[0] if box else "")
+
+
+def first_proxy(answer: str) -> str:
+    """The first `host:port` of a system answer (`a:1;b:2`, `https=a:1 http=b:2`, `PROXY a:1`), "" when it names none."""
+    parts = [part for part in re.split(r"[;,\s]+", str(answer or "").strip()) if part]
+    for part in sorted(parts, key=lambda item: 0 if item.lower().startswith("https=") else 1 if "=" not in item else 2):
+        found = proxy_address(part.rpartition("=")[2])
+        if found:
+            return found
+    return ""
+
+
+def _winhttp_answer(url: str) -> str:  # pragma: no cover - Windows only; the calls are those the company-PC probe ran (2026-12-09)
+    """Windows' own answer for `url` by the person's configuration script: the proxy list, or "" for direct or no script."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Person(ctypes.Structure):
+        _fields_ = [("fAutoDetect", wintypes.BOOL), ("lpszAutoConfigUrl", wintypes.LPWSTR), ("lpszProxy", wintypes.LPWSTR), ("lpszProxyBypass", wintypes.LPWSTR)]
+
+    class Options(ctypes.Structure):
+        _fields_ = [("dwFlags", wintypes.DWORD), ("dwAutoDetectFlags", wintypes.DWORD), ("lpszAutoConfigUrl", wintypes.LPCWSTR), ("lpvReserved", ctypes.c_void_p),
+                    ("dwReserved", wintypes.DWORD), ("fAutoLogonIfChallenged", wintypes.BOOL)]
+
+    class Info(ctypes.Structure):
+        _fields_ = [("dwAccessType", wintypes.DWORD), ("lpszProxy", wintypes.LPWSTR), ("lpszProxyBypass", wintypes.LPWSTR)]
+
+    winhttp = ctypes.WinDLL("winhttp", use_last_error=True)
+    winhttp.WinHttpOpen.restype = ctypes.c_void_p
+    winhttp.WinHttpOpen.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD]
+    winhttp.WinHttpGetProxyForUrl.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR, ctypes.POINTER(Options), ctypes.POINTER(Info)]
+    winhttp.WinHttpGetProxyForUrl.restype = wintypes.BOOL
+    winhttp.WinHttpGetIEProxyConfigForCurrentUser.argtypes = [ctypes.POINTER(Person)]
+    winhttp.WinHttpGetIEProxyConfigForCurrentUser.restype = wintypes.BOOL
+    winhttp.WinHttpCloseHandle.argtypes = [ctypes.c_void_p]
+    person = Person()
+    if not winhttp.WinHttpGetIEProxyConfigForCurrentUser(ctypes.byref(person)) or not person.lpszAutoConfigUrl:
+        return ""
+    session = winhttp.WinHttpOpen("harness", 1, None, None, 0)  # 1: the session itself uses no proxy
+    if not session:
+        return ""
+    try:
+        info = Info()
+        options = Options(2, 0, person.lpszAutoConfigUrl, None, 0, True)  # 2: by the script at this address
+        if not winhttp.WinHttpGetProxyForUrl(session, url, ctypes.byref(options), ctypes.byref(info)):
+            return ""
+        return str(info.lpszProxy or "") if info.dwAccessType == 3 else ""  # 3: a named proxy
+    finally:
+        winhttp.WinHttpCloseHandle(session)
+
+
+def git_config_files(environ: Optional[Dict[str, str]] = None, home: Optional[Path] = None) -> List[Path]:
+    env = procenv.environ() if environ is None else environ
+    base = Path(home) if home is not None else procenv.home()
+    named = env.get("GIT_CONFIG_GLOBAL")
+    if named:
+        return [Path(named)]
+    return [Path(env.get("XDG_CONFIG_HOME") or base / ".config") / "git" / "config", base / ".gitconfig"]  # git reads both; the second wins
+
+
+def git_proxy(files: Optional[List[Path]] = None) -> str:
+    """`http.proxy` of the person's own git settings (`[http]`, or `[http "https://github.com…"]`, which wins), read from the files: no process is started.
+    "" when there is none or a file cannot be read. Included files and the system-wide file are not followed."""
+    plain = named = ""
+    for path in (git_config_files() if files is None else files):
+        try:
+            with open(path, "rb") as handle:
+                text = handle.read(GIT_CONFIG_MAX).decode("utf-8", "replace")
+        except OSError:
+            continue
+        section = ""
+        for line in text.splitlines():
+            line = line.strip()
+            head = re.match(r'^\[\s*([A-Za-z0-9.\-]+)(?:\s+"([^"]*)")?\s*\]', line)
+            if head:
+                section = head.group(1).lower() + ("\n" + head.group(2) if head.group(2) is not None else "")
+                line = line[head.end():].strip()
+            pair = re.match(r'^proxy\s*=\s*"?([^"#;]*)"?', line, re.IGNORECASE)
+            if not pair or not section.startswith("http"):
+                continue
+            raw = pair.group(1).strip()
+            value = "" if raw.lower().startswith("socks") else proxy_address(raw)  # the variables we set name an HTTP proxy
+            if section == "http":
+                plain = value
+            elif section.split("\n")[0] == "http" and re.match(r"^https://github\.com(/|$)", section.split("\n", 1)[1]):
+                named = value
+    return named or plain
 
 
 def _system_proxies() -> Dict[str, str]:

@@ -19,6 +19,7 @@ from unittest import mock
 os.environ.setdefault("HARNESS_VSCODE_CLI", "off")  # no test touches the real VS Code of the machine (core/ahp.py reads this)
 os.environ.setdefault("HARNESS_GH", "off")  # nor the real gh and its sign-in (core/ghauth.py reads this)
 os.environ.setdefault("HARNESS_COPILOT_CLI", "off")  # nor the real Copilot CLI (core/acp.py reads this)
+os.environ.setdefault("HARNESS_UPDATE_CHECK", "off")  # nor the release tags of the real source (1.9.20: the board asks them at its start, boardserve.start_update)
 if "HARNESS_INTEGRITY_DIR" not in os.environ:  # the lists of accepted guardrail files are kept in the home of the person (integrity.py): a test must not write there (1.7.38, C13 FR 17a)
     import atexit
     import shutil as _shutil

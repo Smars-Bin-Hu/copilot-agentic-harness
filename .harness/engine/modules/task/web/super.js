@@ -154,7 +154,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const wanted = [];
     for (const one of notes) {
       const entry = owner.get(one.id) || null;
-      wanted.push({key: "n" + one.id, note: one, entry, kind: one.kind, task: one.task, at: atMs(one.at), live: Boolean(entry && !entry.done && !one.handled), summary: one.summary || ""});
+      wanted.push({key: "n" + one.id, note: one, entry, kind: one.kind, task: one.task, at: atMs(one.at), live: Boolean(entry && !entry.done && !one.handled), summary: one.summary || "", relay: one.relay || null, advice: one.advice || null});
     }
     for (const entry of entries) {
       if (entry.noteId && byId.has(entry.noteId)) continue;
@@ -188,7 +188,13 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const reportBtn = h("button", {type: "button", class: "sa-hrep", title: t("super.head.report.tip")}, t("super.head.report"));
     const sumBtn = h("button", {type: "button", class: "sa-hsum", role: "switch", "aria-checked": "false", hidden: "", title: t("super.head.sum.tip")}, h("i", {"aria-hidden": "true"}), h("span", null, t("super.head.sum")));
     const statEl = h("span", {class: "sa-hstat"});  // "N wait for you · longest Xm · K errors": the header of the workbench (workbench.js moves the whole bar into its top bar; the plain view has the line under the name)
-    const hbar = h("div", {class: "sa-hbar"}, statEl, reportBtn, sumBtn, SUPERDAY.button);  // the button "Today" (superday.js) is in the header too
+    // Staff mode: the switch, and beside it the list of what the super agent reads for the person (one switch for each kind of wait; `superhome.STAFF`).
+    const STAFF = ["stopped", "req", "plan", "promote", "accept", "confirm"];
+    const STAFF_WORD = {stopped: "super.staff.stopped", req: "super.staff.req", plan: "super.staff.plan", promote: "super.staff.promote", accept: "super.staff.accept", confirm: "super.staff.confirm"};
+    const staffMore = h("button", {type: "button", class: "sa-hsumx", hidden: "", "aria-haspopup": "true", "aria-expanded": "false", title: t("super.staff.more"), "aria-label": t("super.staff.more")}, "\u25be");
+    const staffPop = h("div", {class: "sa-staff", hidden: "", role: "group", "aria-label": t("super.staff.more")});
+    const staffBox = h("span", {class: "sa-hstaff"}, sumBtn, staffMore, staffPop);
+    const hbar = h("div", {class: "sa-hbar"}, staffBox, statEl, SUPERDAY.button);  // staff mode and the button "Today" (superday.js) are in the header: they are a state and a view, not words for the agent. Report is with the asks above the input
     const team = h("div", {class: "sa-team", role: "group", "aria-label": t("super.team")});
     const filterEl = h("div", {class: "sa-filter", hidden: ""});
     const banner = h("div", {class: "sa-banner", hidden: "", role: "status"});
@@ -197,6 +203,24 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const stream = h("div", {class: "sa-stream", role: "log", "aria-live": "polite"}, earlier, empty);
     const pill = h("button", {type: "button", class: "sa-newpill", hidden: ""}, "↓ " + t("super.new"));
     const quick = h("div", {class: "sa-quick"});
+    // 1.9.27 (the person): one press takes every handled line out of the chat (`/api/super/clean`); they stay in Today. Shown only when there is one, with the count; no question first (nothing is lost).
+    const cleanBtn = h("button", {type: "button", class: "sf-quick sa-clean", hidden: ""});
+    let cleanSent = 0, cleanCards = [];  // `cleanCards`: the handled cards on the page now (item ids)
+    const cleanGone = new Set();  // the handled cards the person cleaned up on this page
+    function drawClean(count) {
+      const busy = Date.now() - cleanSent < 4000;
+      cleanBtn.hidden = !count || busy || !DATA.serve;
+      cleanBtn.textContent = t("super.clean", {n: count});
+      cleanBtn.title = t("super.clean.tip", {n: count});
+    }
+    cleanBtn.addEventListener("click", () => {
+      cleanSent = Date.now();
+      cleanBtn.hidden = true;
+      const cards = cleanCards.slice();
+      let call;
+      try { call = SERVE.post("/api/super/clean", {}); } catch (error) { call = Promise.reject(error); }
+      call.then(() => { for (const id of cards) cleanGone.add(id); cleanSent = 0; SERVE.done(); poll(); }, () => { cleanSent = 0; cleanBtn.hidden = false; });
+    });
     const field = h("textarea", {class: "sa-field", rows: 1, maxlength: 2000, placeholder: t("super.input.ph"), "aria-label": t("super.input.ph")});
     const newTask = SERVE.runs("create") ? h("button", {type: "button", class: "sa-new", title: t("super.new.tip")}, t("super.new.go")) : null;
     const send = h("button", {type: "button", class: "sa-send", title: t("super.send"), "aria-label": t("super.send")}, "↑");
@@ -632,7 +656,10 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     // The withdraw key stands beside the newest words of the person while the Super agent has not answered them; nowhere else.
     function drawBack() {
       const last = chatRows[chatRows.length - 1];
-      const now = last && last.saBack && last.isConnected && thinkingNow() && !talkOff() ? last : null;
+      // 1.9.27: "thinking" alone is not enough: with staff mode the super agent also thinks for a reading, after these words were answered, and the key then did nothing. The server says whether the
+      // newest words can be taken back (`talk.back`; an older server says nothing and the old rule stands); the first seconds after a send go by the page's own mark, before a poll can know.
+      const fresh = Boolean(localThink) && Date.now() - localThink < 4000, can = fresh || (talk && talk.state === "thinking" && talk.back !== false);
+      const now = last && last.saBack && last.isConnected && thinkingNow() && can && !talkOff() ? last : null;
       if (backRow && backRow !== now) backRow.saBack.hidden = true;
       if (now) now.saBack.hidden = false;
       backRow = now;
@@ -655,6 +682,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
           field.focus();
         }
       }
+      else if (withdraw && row && row.saBack) { row.saBack.hidden = true; if (backRow === row) backRow = null; }  // too late (answered already): the key goes, it never stays as a key that does nothing
       applyMood(); drawInput();
       poll().then(schedule, schedule);
     }
@@ -1255,6 +1283,17 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     // Expand (a wait card): the agent's last turn, whole, in the card. It is the task page's own Live drawing in a frame (`/task/<name>?embed=1&part=round`, theme.js and desk.css `embed-round`): the steps folded,
     // every text of the turn, the round's numbers. Nothing of it is drawn by this file. The corner sizes it; what is open and how tall is kept by the task while the page lives, so a card drawn again keeps it.
     const EXPANDED = new Map();  // task -> the height the person gave it (0: the default)
+    const ANSWERING = new Set();  // the tasks whose card has its reply box open
+    function paintAnswer(entry, focus) {
+      if (!entry.answer) ANSWERING.delete(entry.item.task);  // answered or gone: the next wait of the task starts closed
+      const open = Boolean(entry.answer) && ANSWERING.has(entry.item.task);
+      if (entry.answer) entry.answer.setAttribute("aria-expanded", open ? "true" : "false");
+      if (!open) { if (entry.replyNode) entry.replyNode.hidden = true; return; }
+      if (!entry.replyNode) entry.replyNode = replyBox(entry);
+      entry.replyNode.hidden = false;
+      if (entry.acts.parentNode && entry.replyNode.previousSibling !== entry.acts) entry.acts.parentNode.insertBefore(entry.replyNode, entry.acts.nextSibling);
+      if (focus) { const box = entry.replyNode.querySelector("textarea"); if (box) box.focus(); }
+    }
     function paintExpand(entry) {
       const task = entry.item.task, open = EXPANDED.has(task);
       if (entry.expand) { entry.expand.textContent = t(open ? "super.expand.close" : "super.expand"); entry.expand.setAttribute("aria-expanded", open ? "true" : "false"); }
@@ -1286,8 +1325,13 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       // Expand, first in the row (it was Reply and "Show in chat"): the agent's last turn opens in the card. Words for the task go through the super agent (`@task`) or on the task page.
       entry.expand = entry.item.task ? h("button", {type: "button", class: "act sa-expand"}) : null;
       if (entry.expand) entry.expand.addEventListener("click", () => { const task = entry.item.task; if (EXPANDED.has(task)) EXPANDED.delete(task); else EXPANDED.set(task, 0); paintExpand(entry); });
-      entry.acts.replaceChildren(...(entry.expand ? [entry.expand] : []), ...buttons);
+      // 1.9.27 (the person): a task that ended its turn, or that the person stopped, or that asked in its text, has Answer… here as on the list and the task page. It opens the card's own reply box
+      // (`replyBox`, the pop-out's piece: the words go to that task's chat, not through the super agent). The box and what is typed in it are kept while the card is drawn again.
+      entry.answer = (REPLIES(entry.item) || SAYS(entry.item)) && !entry.done ? h("button", {type: "button", class: "act hot sa-answer", "aria-expanded": "false"}, t("board.action.answer")) : null;
+      if (entry.answer) entry.answer.addEventListener("click", () => { const task = entry.item.task; if (ANSWERING.has(task)) ANSWERING.delete(task); else ANSWERING.add(task); paintAnswer(entry, true); });
+      entry.acts.replaceChildren(...(entry.expand ? [entry.expand] : []), ...(entry.answer ? [entry.answer] : []), ...buttons);
       paintExpand(entry);
+      paintAnswer(entry, false);
       entry.acts.hidden = !entry.acts.children.length;
       entry.sig = sigOf(entry);
     }
@@ -1400,13 +1444,21 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (!parts) return;
       const rows = parts[1];
       if (result.more) rows.push(h("li", {class: "sa-pvmore"}, t("super.preview.more")));
-      let all = null;
+      let all = null, same = false;
       if (kind === "plan" || kind === "req") {  // S10, S10b (1.9 front-end rework): the task page opens beside the chat on its Requirement or Plan tab; with no task window, the old window of the whole text
         const pane = typeof TASKWIN !== "undefined" && typeof TASKWIN.open === "function";
         all = h("button", {type: "button", class: "act sa-pvall", title: pane ? t("super.preview.read.tip") : null}, pane ? t(kind === "plan" ? "super.preview.read.plan" : "super.preview.read.req") : t("super.preview.all", {n: result.total || 0}));
         all.addEventListener("click", () => { if (pane) TASKWIN.open(item.task, kind); else readAll(item, kind, all); });
+        same = pane;  // 1.9.27 (the person): with a task window "Read plan" opens the task page on that tab, which is what the link beside it did: the link goes
       }
-      box.replaceChildren(h("summary", null, parts[0]), h("ul", {class: "sa-pvlist"}, ...rows), ...(all ? [all] : []), taskLink(item.task, t(parts[2]) + " ↗", "sa-pvopen"));
+      // 1.9.27 (the person): "Open changes" is a button and opens the task page on its Changes tab. It was a link to the task page, which opens on Live. With no task window it is a link to that tab.
+      let more = same ? null : taskLink(item.task, t(parts[2]) + " ↗", "sa-pvopen");
+      if (kind === "changes") {
+        const pane = typeof TASKWIN !== "undefined" && typeof TASKWIN.open === "function";
+        more = pane ? h("button", {type: "button", class: "act sa-pvall"}, t(parts[2])) : h("a", {class: "act sa-pvall", href: taskUrl(item.task) + "#changes", target: "_blank", rel: "noopener"}, t(parts[2]) + " ↗");
+        if (pane) more.addEventListener("click", () => TASKWIN.open(item.task, "changes"));
+      }
+      box.replaceChildren(h("summary", null, parts[0]), h("ul", {class: "sa-pvlist"}, ...rows), ...(all ? [all] : []), ...(more ? [more] : []));
       box.hidden = false;
     }
     function previewBox(item) {
@@ -1576,14 +1628,16 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     function notesOf() {
       const found = data && data.notes && typeof data.notes === "object" && Array.isArray(data.notes.items) ? data.notes.items : [];
       return found.filter((one) => one && typeof one === "object" && typeof one.id === "string" && typeof one.task === "string" && NOTE_KINDS.includes(one.kind))
-        .map((one) => ({id: one.id, task: one.task, kind: one.kind, said: typeof one.said === "string" ? one.said : "", at: typeof one.at === "string" ? one.at : "", handled: one.handled === true, summary: typeof one.summary === "string" ? one.summary : "", since: typeof one.since === "string" ? one.since : ""}));  // since: a proposal's, to pair it with its own card
+        .map((one) => ({id: one.id, task: one.task, kind: one.kind, said: typeof one.said === "string" ? one.said : "", at: typeof one.at === "string" ? one.at : "", handled: one.handled === true, summary: typeof one.summary === "string" ? one.summary : "", relay: one.relay && typeof one.relay === "object" ? one.relay : null, advice: one.advice && typeof one.advice === "object" ? one.advice : null, since: typeof one.since === "string" ? one.since : ""}));  // since: a proposal's, to pair it with its own card
     }
     const noteMore = () => { const more = data && data.notes && Number(data.notes.more); return Number.isFinite(more) && more > 0 ? Math.floor(more) : 0; };
     const agoOf = (ms) => (ms ? t("super.center.ago", {time: clock(Math.max(0, (Date.now() - ms) / 1000))}) : "");
     const firstLine = (text) => String(text || "").split("\n").map((line) => line.trim()).filter(Boolean).join(" · ");
     function drawNotes() {
       if (!inCentre) return;
-      const notes = notesOf(), wanted = planNotes(notes, [...known.values()], seenAt, Date.now());
+      const notes = notesOf(), wanted = planNotes(notes, [...known.values()].filter((entry) => !(entry.done && cleanGone.has(entry.item.id))), seenAt, Date.now());  // a card that was handled and cleaned up is no row again (its note left the topic; without this it came back as a row of its own)
+      cleanCards = wanted.filter((one) => one.entry && one.entry.done).map((one) => one.entry.item.id);
+      drawClean(wanted.filter((one) => !one.live && (one.note ? one.note.handled : one.entry && one.entry.done)).length);
       const cut = wanted.cut, drop = wanted.dropped;
       const near = atBottom();
       let fresh = false;
@@ -1625,7 +1679,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         node.dataset.nid = one.key;
         noteWords(entry, one);
       } else {
-        const sig = JSON.stringify([one.kind, one.task, one.note && one.note.said, one.summary, one.note && one.note.handled, one.entry && one.entry.receipt, Math.floor(Date.now() / 60000)]);
+        const sig = JSON.stringify([one.kind, one.task, one.note && one.note.said, one.summary, one.relay, one.advice, one.note && one.note.handled, one.entry && one.entry.receipt, Math.floor(Date.now() / 60000)]);
         if (row.live || !row.node || row.sig !== sig) {
           const next = dimRow(one);
           if (row.node && row.node.isConnected) row.node.replaceWith(next);
@@ -1653,12 +1707,71 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const words = picked.split("\n").filter((line) => line.trim() && !echoes(line.trim())).join("\n");  // line by line: a note of two lines may say the command twice
       if (words && !entry.nwords) {
         entry.nwords = h("div", {class: "sa-nwords", title: t("super.center.words.tip")});
-        entry.nwords.addEventListener("click", () => entry.nwords.classList.toggle("sa-open"));
+        entry.nwords.addEventListener("click", (event) => { if (event.target.closest("a") || String(getSelection()).trim()) return; entry.nwords.classList.toggle("sa-open"); });  // a link in the words is a link, and selecting words to copy does not fold them
         bub.insertBefore(entry.nwords, entry.acts);
       }
-      if (entry.nwords) { entry.nwords.textContent = words; entry.nwords.hidden = !words; }
-      if (one.summary && !entry.nsum) { entry.nsum = h("div", {class: "sa-nsum"}); bub.insertBefore(entry.nsum, entry.acts); }
-      if (entry.nsum) { entry.nsum.replaceChildren(...(one.summary ? [h("b", null, t("super.center.summary") + ": "), one.summary] : [])); entry.nsum.hidden = !one.summary; }
+      if (entry.nwords) { if (entry.nwordsSig !== words) { entry.nwordsSig = words; entry.nwords.replaceChildren(...rich(words)); } entry.nwords.hidden = !words; }  // 1.9.27: drawn as the super agent's own words are (`rich`: bold, code, links, task names); it showed the ** and the backticks. Drawn again only when the words change, so a selection stays
+      const relay = relayRows(one.relay);
+      if ((one.summary || relay) && !entry.nsum) { entry.nsum = h("div", {class: "sa-nsum"}); bub.insertBefore(entry.nsum, entry.acts); }
+      if (entry.nsum) { entry.nsum.classList.toggle("sa-told", Boolean(relay)); entry.nsum.title = relay ? t("super.relay.tip") : ""; entry.nsum.replaceChildren(...(relay || (one.summary ? [h("b", null, t("super.center.summary") + ": "), one.summary] : []))); entry.nsum.hidden = !one.summary && !relay; }
+      // 1.9.20: the super agent's advice on a requirement or plan that waits. The card and its buttons never wait for it: a line while it reads, one sentence when it is in, nothing when it failed.
+      const adviceSig = one.advice ? JSON.stringify(one.advice) : "";
+      if (adviceSig !== (entry.nadvSig || "")) {
+        const made = adviceNode(one.advice, entry.item.why, one.key);
+        if (entry.nadv) entry.nadv.remove();
+        entry.nadv = made; entry.nadvSig = adviceSig;
+        if (made) bub.insertBefore(made, entry.acts);
+      }
+    }
+    // The advice under a card: folded, a mark (pass or hold) and the one reason; open, the three lists. Details (seconds, how much of the document was read, that it is a draft) are in the hover.
+    const adviceOpen = new Set();  // the notes whose advice the person opened: a redraw keeps it open
+    const ADVICE_READING = {req: "super.advice.reading.req", plan: "super.advice.reading.plan", doc: "super.advice.reading.doc"};
+    const ADVICE_WHOLE = {req: "super.advice.tip.whole.req", plan: "super.advice.tip.whole.plan", doc: "super.advice.tip.whole.doc"};
+    const ADVICE_CUT = {req: "super.advice.tip.cut.req", plan: "super.advice.tip.cut.plan", doc: "super.advice.tip.cut.doc"};
+    const ADVICE_VERDICT = {pass: "super.advice.pass", hold: "super.advice.hold"};
+    // The relay of a stop (staff mode): where the task stands, what it asks, what its own agent recommends, and a few more points. The words are the task's, made short; the super agent adds no advice of its own.
+    function relayRows(relay) {
+      if (!relay || typeof relay !== "object") return null;
+      const text = (value) => (typeof value === "string" ? value.trim() : "");
+      const where = text(relay.where), asks = text(relay.asks), pick = text(relay.pick), also = Array.isArray(relay.also) ? relay.also.filter((line) => typeof line === "string" && line.trim()).slice(0, 3) : [];
+      if (!where && !asks) return null;
+      const row = (label, words, dim) => [h("span", {class: "sa-told-k"}, t(label)), h("span", {class: "sa-told-v" + (dim ? " dim" : "")}, words)];
+      return [...(where ? row("super.relay.where", where) : []), ...(asks ? row("super.relay.asks", asks) : []), ...(asks || pick ? row("super.relay.pick", pick || t("super.relay.pick.none"), !pick) : []),
+        ...(also.length ? [h("span", {class: "sa-told-k"}, t("super.relay.also")), h("ul", {class: "sa-told-v"}, also.map((line) => h("li", null, line)))] : [])];
+    }
+    const ADVICE_KIND = {read: "super.advice.kind.read", change: "super.advice.kind.change", unclear: "super.advice.kind.unclear"};
+    const ADVICE_READING_MORE = {promote: "super.advice.reading.promote", accept: "super.advice.reading.accept", confirm: "super.advice.reading.confirm"};
+    // The reading of a write-back or a delivery (points only, no verdict) and of a held command (read, change or unclear, and what it does). Always open: a few lines, nothing to unfold.
+    function readingNode(advice, why) {
+      const tip = [Number.isFinite(Number(advice.secs)) ? t("super.advice.tip.secs", {n: Math.round(Number(advice.secs))}) : "", t(why === "confirm" ? "super.advice.tip.draft.confirm" : "super.advice.tip.draft")].filter(Boolean).join("\n");
+      const points = Array.isArray(advice.points) ? advice.points.filter((line) => typeof line === "string" && line.trim()).slice(0, 6) : [];
+      const reason = typeof advice.reason === "string" ? advice.reason.trim() : "";
+      if (why === "confirm") {
+        if (!ADVICE_KIND[advice.verdict]) return null;
+        return h("div", {class: "sa-adv sa-adv-pts", title: tip}, h("div", {class: "sa-adv-kind"}, h("i", {class: "sa-adv-mark k-" + advice.verdict, "aria-hidden": "true"}, advice.verdict === "read" ? "\u2713" : advice.verdict === "change" ? "!" : "?"),
+          h("span", {class: "sa-adv-line"}, h("b", null, t(ADVICE_KIND[advice.verdict]) + (reason ? t("super.advice.colon") : "")), reason)), points.length ? h("ul", null, points.map((line) => h("li", null, line))) : null);
+      }
+      return points.length ? h("div", {class: "sa-adv sa-adv-pts", title: tip}, h("b", null, t("super.advice.points")), h("ul", null, points.map((line) => h("li", null, line)))) : null;
+    }
+    function adviceNode(advice, why, key) {
+      if (!advice || typeof advice !== "object") return null;
+      const kind = ADVICE_READING_MORE[advice.why] ? advice.why : ADVICE_READING_MORE[why] ? why : "";
+      if (kind) return advice.state === "reading" ? h("div", {class: "sa-adv sa-adv-read", role: "status"}, h("i", {class: "sa-adv-spin"}), t(ADVICE_READING_MORE[kind])) : advice.state === "done" ? readingNode(advice, kind) : null;
+      const doc = advice.why === "req" || advice.why === "plan" ? advice.why : why === "req" || why === "plan" ? why : "doc";
+      if (advice.state === "reading") return h("div", {class: "sa-adv sa-adv-read", role: "status"}, h("i", {class: "sa-adv-spin"}), t(ADVICE_READING[doc]));
+      if (advice.state !== "done" || (advice.verdict !== "pass" && advice.verdict !== "hold")) return null;
+      const list = (value) => (Array.isArray(value) ? value.filter((line) => typeof line === "string" && line.trim()).slice(0, 4) : []);
+      const group = (label, lines) => h("div", {class: "sa-adv-grp"}, h("b", null, t(label)), lines.length ? h("ul", null, lines.map((line) => h("li", null, line))) : h("span", {class: "sa-adv-none"}, " " + t("super.advice.none")));
+      const chars = Number(advice.chars), total = Number(advice.total), secs = Number(advice.secs);
+      const tip = [Number.isFinite(secs) ? t("super.advice.tip.secs", {n: Math.round(secs)}) : "",
+        Number.isFinite(chars) && Number.isFinite(total) ? t((total > chars ? ADVICE_CUT : ADVICE_WHOLE)[doc], {n: chars.toLocaleString(), total: total.toLocaleString()}) : "",
+        t("super.advice.tip.draft")].filter(Boolean).join("\n");
+      const reason = typeof advice.reason === "string" ? advice.reason.trim() : "";
+      const head = h("summary", {title: tip}, h("i", {class: "sa-adv-mark " + advice.verdict, role: "img", "aria-label": t(ADVICE_VERDICT[advice.verdict])}, advice.verdict === "pass" ? "\u2713" : "!"),
+        h("span", {class: "sa-adv-line"}, h("b", null, t(ADVICE_VERDICT[advice.verdict]) + (reason ? t("super.advice.colon") : "")), reason), h("span", {class: "sa-adv-chev", "aria-hidden": "true"}, "\u203a"));
+      const box = h("details", {class: "sa-adv", open: adviceOpen.has(key) ? "" : null}, head, group("super.advice.decided", list(advice.decided)), group("super.advice.left", list(advice.left)), group("super.advice.risks", list(advice.risks)));
+      box.addEventListener("toggle", () => { if (box.open) adviceOpen.add(key); else adviceOpen.delete(key); });
+      return box;
     }
     // A settled note: one dim line (the avatar, the task, what it was, what happened or the task's words, how long ago) and the stop summary under it.
     function dimRow(one) {
@@ -1667,7 +1780,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const line = receipt || said_;
       const head = h("div", {class: "sa-fw"}, taskLink(one.task, undefined, undefined, mate || {task: one.task}), h("span", {class: "sa-why"}, t(KIND_WORD[one.kind])),
         h("span", {class: "sa-when", title: one.at ? timeFull(one.at) || timeWords(one.at, true) : ""}, agoOf(one.at)), h("span", {class: "sa-nh"}, t("super.center.handled")));
-      const bub = h("div", {class: "sa-bub nbub"}, head, line ? h("div", {class: "sa-nline", title: line}, line) : null, one.summary ? h("div", {class: "sa-nsum"}, h("b", null, t("super.center.summary") + ": "), one.summary) : null);
+      const bub = h("div", {class: "sa-bub nbub"}, head, line ? h("div", {class: "sa-nline", title: line}, line) : null, one.summary ? h("div", {class: "sa-nsum"}, h("b", null, t("super.center.summary") + ": "), one.summary) : null,
+        one.advice && one.advice.state === "done" ? adviceNode(one.advice, "", one.key) : null);  // 1.9.20: a settled requirement or plan keeps the advice it had; a line "reading" would say nothing here
       return h("div", {class: "sa-row note dim nk-" + one.kind, "data-task": one.task, "data-nid": one.key}, SUPERFEED.botAvatar(), bub);
     }
     // The row goes after the last row of the chat that is not later than it.
@@ -1959,22 +2073,37 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       sumBtn.hidden = stopSum === null;
       sumBtn.classList.toggle("on", stopSum === true);
       sumBtn.setAttribute("aria-checked", stopSum === true ? "true" : "false");
+      staffMore.hidden = stopSum === null || !STAFF.some((kind) => typeof staffSet["staff_" + kind] === "boolean");  // an older server has the one switch only
+      if (staffMore.hidden) staffPop.hidden = true;
+      staffMore.setAttribute("aria-expanded", staffPop.hidden ? "false" : "true");
+      if (staffPop.hidden) return;
+      staffPop.replaceChildren(h("div", {class: "sa-staff-head"}, t("super.staff.head")), ...STAFF.filter((kind) => typeof staffSet["staff_" + kind] === "boolean").map((kind) => {
+        const on = staffSet["staff_" + kind] === true;
+        const row = h("button", {type: "button", class: "sa-staff-row" + (on ? " on" : ""), role: "switch", "aria-checked": on ? "true" : "false", disabled: stopSum === true ? null : "disabled", title: kind === "confirm" ? t("super.staff.confirm.tip") : ""}, h("span", null, t(STAFF_WORD[kind])), h("i", {"aria-hidden": "true"}));
+        row.addEventListener("click", () => setSetting("staff_" + kind, !on));
+        return row;
+      }), h("div", {class: "sa-staff-foot"}, t(stopSum === true ? "super.staff.foot" : "super.staff.off")));
     }
     function readSettings(result) {
       if (!result || result.ok !== true || !result.settings || typeof result.settings.stop_summary !== "boolean") return false;
       stopSum = result.settings.stop_summary;
+      staffSet = result.settings;
       drawSwitch();
       return true;
     }
     const loadSettings = () => { SERVE.call("/api/super/settings", {}, 30).then(readSettings, () => { /* no switch: an older server */ }); };  // when the view opens, and after a set
-    let sumBusy = false;
-    sumBtn.addEventListener("click", () => {
+    let sumBusy = false, staffSet = {};
+    function setSetting(name, value) {
       if (sumBusy || stopSum === null) return;
       sumBusy = true;
       sumBtn.disabled = true;
       const bad = () => addSys(t("super.head.sum.fail"), "", true);
-      SERVE.call("/api/super/settings", {set: {stop_summary: !stopSum}}, 30).then((result) => { if (!readSettings(result)) bad(); }, bad).then(() => { sumBusy = false; sumBtn.disabled = false; });
-    });
+      SERVE.call("/api/super/settings", {set: {[name]: value}}, 30).then((result) => { if (!readSettings(result)) bad(); }, bad).then(() => { sumBusy = false; sumBtn.disabled = false; });
+    }
+    sumBtn.addEventListener("click", () => setSetting("stop_summary", !stopSum));
+    staffMore.addEventListener("click", () => { staffPop.hidden = !staffPop.hidden; drawSwitch(); });
+    document.addEventListener("click", (event) => { if (!staffPop.hidden && !event.target.closest(".sa-hstaff")) { staffPop.hidden = true; drawSwitch(); } });
+    document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !staffPop.hidden) { staffPop.hidden = true; drawSwitch(); staffMore.focus(); } });
     reportBtn.addEventListener("click", () => ask({kind: "report"}, t("super.head.report")));
     // S1 (1.9 front-end rework): the words nobody could judge wait (`talk.guard`, superbrain: {state, why, reason}); one line says why, one button: the setting is off -> Turn on and send,
     // anything else -> Check again (`/api/guardon` for the super chat, vslink.SUPER_KEY). An older server sends no guard: nothing shows.
@@ -2036,9 +2165,9 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       send.disabled = sendOff;
       drawHolder(off);
       box.classList.toggle("off", Boolean(off));
-      if (!quick.children.length) quick.append(reportBtn, sumBtn, SUPERDAY.button, h("i", {class: "sa-qsep", "aria-hidden": "true"}), ...SUPERFEED.quick(), SUPERLINES.quick);
-      quick.hidden = false;  // S3: Today and Who waits for me work while the agent cannot talk; Report says why it is off
-      for (const button of quick.children) if (button.tagName === "BUTTON" && button !== reportBtn && button !== sumBtn && button !== SUPERDAY.button) button.disabled = button.classList.contains("sf-quick") ? false : quickOff;  // "who waits for me" is answered by the page: it works while the agent thinks
+      if (!quick.children.length) quick.append(...SUPERFEED.quick(), SUPERLINES.quick, h("i", {class: "sa-qsep", "aria-hidden": "true"}), reportBtn, cleanBtn);  // the asks only: what the page answers itself first, then what the agent answers (it spends Credits)
+      quick.hidden = false;  // Who waits for me works while the agent cannot talk; Report says why it is off
+      for (const button of quick.children) if (button.tagName === "BUTTON" && button !== reportBtn) button.disabled = button.classList.contains("sf-quick") ? false : quickOff;  // "who waits for me" is answered by the page: it works while the agent thinks
       sv.classList.toggle("sa-off-talk", Boolean(off));
       routeComplete();
       drawDirect();
@@ -2395,7 +2524,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const modelTip = [t("super.top.model", {model: String(top.name || top.model)}), effort ? t("super.top.effort", {effort}) : "", window_ ? t("super.top.window", {window: bigNumber(window_)}) : "", t("super.top.own")].filter(Boolean).join("\n");
       const chip = h("span", {class: "sa-mchip", tabindex: "0", role: "img", title: modelTip, "aria-label": t("super.top.model.label") + ": " + modelTip.replace(/\n/g, ". ")},
         h("span", {class: "sa-mname"}, modelWords(top)), effort ? h("span", {class: "sa-mex"}, " \u00b7 " + effort) : null, window_ ? h("span", {class: "sa-mex"}, " \u00b7 " + bigNumber(window_)) : null);
-      const rule = t("super.top.ctx.rule", {idle: Number(top.new_idle_min) || 5, turns: Number(top.new_turns) || 20, have: Number(top.turns) || 0});
+      const rule = t("super.top.ctx.rule", {line: amount(Number(top.switch_tokens) || 70000), have: Number(top.turns) || 0});
       const ctxTip = (meter ? t("super.top.ctx", {percent: Math.round(meter.percent * 10) / 10, used: amount(meter.used), window: amount(meter.window)}) : t("super.top.ctx.none")) + "\n" + rule;
       const ring = h("span", {class: "sa-mctx" + (meter ? "" : " none"), tabindex: "0", role: "img", title: ctxTip, "aria-label": t("super.top.ctx.label") + ": " + ctxTip.replace(/\n/g, ". ")},
         ringOf(meter ? meter.percent : 0), meter && meter.percent >= 50 ? h("b", {class: meter.percent > 70 ? "bad" : "warn"}, Math.round(meter.percent) + "%") : null, meter ? null : h("span", {class: "sa-mnone"}, "\u2014"));

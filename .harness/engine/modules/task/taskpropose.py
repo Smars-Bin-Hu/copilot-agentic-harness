@@ -58,6 +58,14 @@ def taken_names(root: Path) -> List[str]:
     return [item.lower() for item in chatnew.known_names(root)]  # 1.9.15: the name of an archived task is free again
 
 
+def has_mark(text: str) -> bool:
+    """`[review]=n`, `[ZH]` or `[EN]`: the switches only the person writes, found the way the prompt hook finds them."""
+    from . import taskreview
+    from .handler import reply_marker
+
+    return taskreview.marker(text) is not None or reply_marker(text) is not None
+
+
 def checked(root: Path, raw_name: str, kind: str, text: str, why: str) -> Dict[str, str]:
     """The name, kind, first message and reason as they are kept, or the refusal (the words of New task's own checks where it has them)."""
     name = tasklife.clean_name(raw_name)
@@ -72,6 +80,8 @@ def checked(root: Path, raw_name: str, kind: str, text: str, why: str) -> Dict[s
         raise CommandError(say("propose.text.long", limit=chatnew.MAX_TEXT))
     if any(ord(char) < 32 and char not in "\n\r\t" for char in words):
         raise CommandError(say("propose.text.bad"))
+    if has_mark(words):  # 1.9.12: Start sends this text as the person's own message, and the prompt hook would take a mark in it as their switch
+        raise CommandError(say("propose.text.mark"))
     reason = " ".join(str(why or "").split())
     if len(reason) > MAX_WHY:
         raise CommandError(say("propose.why.long", limit=MAX_WHY))

@@ -274,6 +274,7 @@ a.sa-task:hover{text-decoration:underline}
 .sa-reply{display:flex;flex-wrap:wrap;gap:6px;align-items:flex-end;margin-top:7px}
 .sa-reply-box{flex:1 1 220px;min-width:0;resize:vertical;font:inherit;padding:5px 8px;box-sizing:border-box}
 .sa-reply-bad{flex:1 1 100%}
+.sa-reply[hidden]{display:none}
 .sa-row.done .sa-reply{display:none}
 /* asking one task (1.8.2): the "@" list over the input, and the rows of an ask */
 .sa-input{position:relative}
@@ -619,3 +620,51 @@ a.sa-task:hover{text-decoration:underline}
 .sa-relayed.got .sa-donemark{letter-spacing:-.35em;padding-right:.35em}
 .sa-actrow.done .sa-task{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sf-took,.sf-tok{white-space:nowrap}
+
+/* 1.9.20: the super agent's advice under a requirement or plan card. Folded: a mark and one sentence; open: three short lists. */
+.sa-adv{margin-top:4px;padding-top:4px;border-top:1px dashed var(--line2);font-size:12.5px;color:var(--soft)}
+.sa-adv>summary{list-style:none;cursor:pointer;display:flex;gap:6px;align-items:baseline}
+.sa-adv>summary::-webkit-details-marker{display:none}
+.sa-adv-line{min-width:0;overflow-wrap:anywhere}.sa-adv-line b{color:var(--ink);font-weight:600}
+.sa-adv-mark{flex:none;width:15px;height:15px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:10.5px;font-style:normal;font-weight:700;color:var(--card);transform:translateY(2px)}
+.sa-adv-mark.pass{background:var(--good-dot)}.sa-adv-mark.hold{background:var(--hot-dot)}
+.sa-adv-chev{margin-left:auto;flex:none;color:var(--soft);transition:transform .12s}
+.sa-adv[open]>summary .sa-adv-chev{transform:rotate(90deg)}
+.sa-adv-grp{margin:5px 0 0 21px}.sa-adv-grp b{color:var(--ink);font-weight:600}
+.sa-adv-grp ul{margin:2px 0 0;padding-left:16px}.sa-adv-grp li{overflow-wrap:anywhere}
+.sa-adv-read{display:flex;gap:6px;align-items:center}
+.sa-adv-spin{flex:none;width:10px;height:10px;border:2px solid var(--line2);border-top-color:var(--soft);border-radius:50%;animation:saspin 1s linear infinite}
+.sa-adv:not([open]) .sa-adv-line{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}  /* folded: two lines at most; open shows the reason whole */
+
+/* Staff mode in the header: the switch, the list of what the super agent reads, and what it hands over under a card */
+.sa-hstaff{position:relative;display:inline-flex;align-items:center;gap:2px;flex:none}
+.sa-hsum.on{color:var(--ink);border-color:var(--good-dot)}
+.sa-hsumx{border:0;background:transparent;border-radius:6px;padding:2px 4px;font:inherit;font-size:11px;color:var(--soft);cursor:pointer}
+.sa-hsumx:hover{color:var(--ink);background:var(--hover)}
+.sa-hsumx[hidden],.sa-staff[hidden]{display:none}
+.sa-staff{position:absolute;top:calc(100% + 6px);left:0;z-index:30;min-width:230px;max-width:min(300px,86vw);padding:8px 10px;border:1px solid var(--line2);border-radius:10px;background:var(--card);box-shadow:0 5px 8px -6px var(--shade);font-size:12.5px}
+.sa-staff-head,.sa-staff-foot{color:var(--soft);font-size:12px}
+.sa-staff-foot{margin-top:6px;padding-top:6px;border-top:1px dashed var(--line2)}
+.sa-staff-row{display:flex;align-items:center;gap:10px;width:100%;border:0;background:transparent;padding:4px 0;font:inherit;font-size:12.5px;color:var(--ink);text-align:left;cursor:pointer}
+.sa-staff-row span{flex:1;min-width:0;overflow-wrap:anywhere}
+.sa-staff-row:disabled{opacity:.5;cursor:default}
+.sa-staff-row i{width:20px;height:11px;border-radius:6px;background:var(--line2);position:relative;flex:none}
+.sa-staff-row i::after{content:"";position:absolute;left:1px;top:1px;width:9px;height:9px;border-radius:50%;background:var(--soft)}
+.sa-staff-row.on i{background:var(--good-dot)}
+.sa-staff-row.on i::after{left:10px;background:var(--card)}
+.sa-nsum.sa-told{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:2px 10px;font-size:12.5px;color:var(--ink)}
+.sa-told-k{color:var(--soft);font-size:12px}
+.sa-told-v{min-width:0;overflow-wrap:anywhere;margin:0}
+.sa-told-v.dim{color:var(--soft)}
+ul.sa-told-v{padding-left:16px}
+.sa-adv-pts b{color:var(--ink);font-weight:600}
+.sa-adv-pts ul{margin:2px 0 0;padding-left:16px;color:var(--ink)}
+.sa-adv-pts li{overflow-wrap:anywhere}
+.sa-adv-kind{display:flex;gap:6px;align-items:baseline}
+.sa-adv-mark.k-read{background:var(--good-dot)}.sa-adv-mark.k-change{background:var(--hot-dot)}.sa-adv-mark.k-unclear{background:var(--soft)}
+@media (max-width:560px){.sa-hsum span{display:none}.sa-staff{left:auto;right:0}}
+.sp-hbar > .sa-hstaff{margin-right:2px}
+.sp-hbar > .sg-today{flex:none}
+.sp-head.sp-tight .sa-hsum span,.sp-head:not(.sp-named) .sa-hsum span{display:none}  /* a pane with no room: the switch alone; its name is in the hover and in the list */
+.sp-head.sp-tight .sp-hbar > .sa-hstaff{margin-left:auto}
+.sp-head.sp-tight .sp-hbar > .sa-hstaff + .sa-top{margin-left:0}

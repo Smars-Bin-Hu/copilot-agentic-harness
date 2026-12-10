@@ -76,6 +76,8 @@ class ReplyBoxTests(unittest.TestCase):
         script = source("super.js")
         self.assertIn('const REPLIES = (item) => Boolean(item) && (item.why === "stopped" || item.why === "cancelled")', script)
         self.assertNotIn("sa-replybtn", script)  # no Reply on a card (Super talks with the person only); Expand opens the agent's last turn in the card
+        self.assertIn('entry.answer = (REPLIES(entry.item) || SAYS(entry.item)) && !entry.done ? h("button", {type: "button", class: "act hot sa-answer"', script)  # 1.9.27: Answer… on a card whose task waits for words; it opens the card's reply box
+        self.assertIn("if (!entry.replyNode) entry.replyNode = replyBox(entry);", script)  # one box per card: what is typed stays when the card is drawn again
         self.assertIn('entry.expand = entry.item.task ? h("button", {type: "button", class: "act sa-expand"}) : null;', script)
         self.assertIn('src: taskUrl(task) + "?embed=1&part=round"', script)  # the task page's own drawing of the round, in a frame: nothing of Live is drawn by super.js
         self.assertIn('root.classList.add("embed-round")', source("theme.js"))

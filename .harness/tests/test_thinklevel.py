@@ -211,6 +211,33 @@ class WindowCase(unittest.TestCase):
         self.assertEqual(self.size(window=1000000, compactions=5), (0, "kept"))  # so the host says, though no message named a size
         self.assertEqual(self.size(1, context_now=200000), (200000, "kept"))  # deep: the same model
 
+    def test_a_chat_on_the_large_window_goes_back_to_the_small_one_in_a_new_stage_when_it_fits(self) -> None:
+        # the person's rule, 2026-12-10: the large window is for the stage that needed it; left on, later stages have no stop inside a turn
+        fits = dict(context_now=1000000, compactions=0, reread=40000, history=60000)
+        self.assertEqual(self.size(**fits), (200000, "stage"))
+        self.assertEqual(self.size(**dict(fits, compactions=1)), (200000, "stage"))  # under the line
+        self.assertEqual(self.size(**dict(fits, history=100000)), (200000, "stage"))  # half of the small window is still in
+        self.assertEqual(self.size(**dict(fits, context_now=None, window=872000)), (200000, "stage"))  # no size named: the host's window says it is large
+        self.assertEqual(self.size(1, **fits), (200000, "stage"))  # deep: the same model
+        self.assertEqual(self.size(**dict(fits, autorun=True)), (200000, "stage"))
+        self.assertEqual(self.size(**dict(fits, compactions=2)), (1000000, "kept"))  # the stage still needs it
+        self.assertEqual(self.size(**dict(fits, compactions=None)), (1000000, "kept"))  # not known is not gone
+        self.assertEqual(self.size(**dict(fits, history=100001)), (1000000, "kept"))  # Copilot would sum it up at once
+        self.assertEqual(self.size(**dict(fits, history=None)), (1000000, "kept"))
+        self.assertEqual(self.size(**dict(fits, reread=100001)), (1000000, "kept"))  # it opened large for its start, and still would
+        self.assertEqual(self.size(**dict(fits, reread=None)), (1000000, "kept"))
+        self.assertEqual(self.size(**dict(fits, context_now=200000)), (200000, "kept"))  # on the small one already
+        self.assertEqual(self.size(**dict(fits, context_now=None, window=200000)), (0, "kept"))
+        self.assertEqual(self.size(**dict(fits, context_now=None)), (0, "kept"))  # nothing known about its size
+        light = model("claude-haiku-5.5", sizes=(100000, 936000))  # a price step: a big start was never its reason, so what a new chat reads back does not hold it
+        found = brain.decide(0, facts(base=light, models={light["id"]: light}, current=light["id"], context_now=936000, compactions=0, reread=500000, history=40000), RULES)
+        self.assertEqual((found["context"], found["context_reason"]), (100000, "stage"))
+        found = brain.decide(0, facts(base=light, models={light["id"]: light}, current=light["id"], context_now=936000, compactions=0, history=60000), RULES)
+        self.assertEqual((found["context"], found["context_reason"]), (936000, "kept"))
+        one = model("claude-sonnet-5.5", sizes=(1000000,))  # no smaller size to go back to
+        found = brain.decide(0, facts(base=one, models={one["id"]: one}, **fits), RULES)
+        self.assertEqual((found["context"], found["context_reason"]), (1000000, "kept"))
+
     def test_a_chat_that_goes_on_gets_the_large_window_with_its_next_message_once_its_stage_was_compacted_twice(self) -> None:
         # the person's rule, 2026-12-08: the chat that was summed up is the one that needs the window; it does not wait for a new chat
         self.assertEqual(self.size(context_now=200000, compactions=2), (1000000, "compacted"))

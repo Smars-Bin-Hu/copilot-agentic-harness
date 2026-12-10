@@ -337,6 +337,7 @@ class VsLink:
         self.gates: Dict[str, threading.RLock] = {}  # 1.8.7: one per task: what is sent to a task's chat goes one at a time, whichever lane sends it
         self.just_sent: Dict[str, Tuple[str, float, str]] = {}  # 1.8.7: chat -> (the turn the board started, when, its session); gone when VS Code says anything new of it
         self.auto_on_at = -AUTO_ON_EVERY  # 1.9.2 (F2): when the board last turned extensions on by itself (monotonic)
+        self.spare_making = False  # 1.9.20: the super agent's standby chat is being made (its own slot, beside `super_making`)
         self.super_making = False  # 1.8.7: the super agent chat is being made (no limit): a second is not made beside it
         self.cids: Dict[str, str] = {}  # 1.9.x: task name -> the cid of the call that made it (kept after the chat is made, so the row can carry it); memory only, the last CID_KEEP
         self.created: List[Dict[str, Any]] = []  # chats this board made whose task does not exist yet (`chatnew.pending`); memory only
@@ -359,6 +360,7 @@ class VsLink:
         self.heads: Dict[str, Tuple[float, int]] = {}  # task -> (when, the fixed start of its main chat) for the pit's percent (`_head`)
         self.unpark_at = 0.0  # monotonic time of the last look for a queue the host left parked after a `/compact` that did not finish (1.9.6)
         self.unparked: Dict[str, Tuple[str, Optional[float]]] = {}  # chat -> (the id of the `/compact` turn whose parked queue the board started, when): once; a send that was refused is tried again after UNPARK_RETRY
+        self.super_spare: Optional[Dict[str, str]] = None  # 1.9.20: the standby chat of the super agent ({session, chat}); kept subscribed like `super_chat`, so chat-reclaim never lets it go
         self.super_chat: Optional[Dict[str, str]] = None  # 1.8.1: the super agent chat the board owns ({session, chat}); it is kept subscribed while set; memory only (`superbrain` keeps it in a file)
         self.help_chat: Optional[Dict[str, str]] = None  # 1.9.8: the Help chat ({session, chat}); subscribed only while `help_wanted` (an answer runs and the page still asks); memory only
         self.help_making = False
@@ -1022,8 +1024,25 @@ class VsLink:
         """1.8.1: keep this chat (the super agent's) subscribed, from the next look. Empty `chat`: let go."""
         with self.lock:
             self.super_chat = {"session": session, "chat": chat} if session and chat else None
+            if self.super_spare and self.super_chat and self.super_spare["chat"] == self.super_chat["chat"]:
+                self.super_spare = None  # the standby became the chat
             self.dirty = True
         self.wake.set()
+
+    def super_spare_watch(self, session: str, chat: str) -> None:
+        """1.9.20: keep the standby chat of the super agent subscribed, from the next look. Empty `chat`: let go."""
+        with self.lock:
+            self.super_spare = {"session": session, "chat": chat} if session and chat and chat != (self.super_chat or {}).get("chat") else None
+            self.dirty = True
+        self.wake.set()
+
+    def super_spare_view(self) -> Optional[Dict[str, Any]]:
+        """1.9.20, from the cache: `{state, status}` of the standby chat, as `super_view`; None when the link is not ready or there is none."""
+        with self.lock:
+            if not self.enabled or not self.ready or not self.super_spare:
+                return None
+            held = self.chats.get(self.super_spare["chat"])
+            return {"state": copy.deepcopy(held["state"]) if held else None, "status": ahp.status_name((self.sessions.get(self.super_spare["session"]) or {}).get("status"))}
 
     def super_view(self) -> Optional[Dict[str, Any]]:
         """1.8.1, from the cache: `{state, status}` of the super agent chat (`state`: its trimmed snapshot, None until it is read; `status`: idle, busy, input, error, unknown), or None when the link is not ready or no chat is watched."""
@@ -1034,7 +1053,8 @@ class VsLink:
             return {"state": copy.deepcopy(held["state"]) if held else None, "status": ahp.status_name((self.sessions.get(self.super_chat["session"]) or {}).get("status"))}
 
     def super_send(self, plan: Dict[str, Any], text: str) -> Dict[str, Any]:
-        """1.8.1: send one turn to the super agent chat on the thread, making the chat first when `plan` names none. `plan`: {session, chat (both empty: make one), agent (file uri), model, approve}.
+        """1.8.1: send one turn to the super agent chat on the thread, making the chat first when `plan` names none. `plan`: {session, chat (both empty: make one), agent (file uri), model, approve, spare?}.
+        `spare` (1.9.20): the turn is the standby chat's (its warm-up): the chat it goes to is kept as `super_spare`, and `super_chat` stays what it is.
         The answer: {session, chat, turn}. Raises Refused (`off`, `not-ready`, `not-idle`, `timeout`) or the host's error."""
         why = self.create_blocked()
         if why:
@@ -1803,8 +1823,9 @@ class VsLink:
         with self.lock:
             pairs = [(binding.get("session"), binding.get("chat")) for binding in self.bound.values()] + [(item.get("session"), item.get("chat")) for item in self.created]
             pairs += [(resource, None) for resource in self.expect]
-            if self.super_chat:
-                pairs.append((self.super_chat.get("session"), self.super_chat.get("chat")))
+            for held in (self.super_chat, self.super_spare):
+                if held:
+                    pairs.append((held.get("session"), held.get("chat")))
             if self.help_chat:
                 pairs.append((self.help_chat.get("session"), self.help_chat.get("chat")))
             return any(isinstance(resource, str) and session_id in self._ids_of(resource, chat) for resource, chat in pairs)
@@ -2730,12 +2751,10 @@ class VsLink:
         wait = None if getattr(link, "reading", lambda: False)() else ahp.create_timeout()  # 1.8.7: making the chat waits for VS Code with no limit
         if not resource or not chat:
             with self.lock:
-                if (self.help_making if help_chat else self.super_making):
+                flag = "help_making" if help_chat else "spare_making" if plan.get("spare") else "super_making"  # 1.9.20: the standby has its own slot, so a slow host that makes it never holds the person's new chat up
+                if getattr(self, flag):
                     raise Refused("not-idle")  # one super agent chat is being made already: a second would be made beside it
-                if help_chat:
-                    self.help_making = True
-                else:
-                    self.super_making = True
+                setattr(self, flag, True)
             try:
                 resource = "ahp-session:/" + str(uuid.uuid4())
                 link.call("createSession", {"channel": resource, "provider": ahp.LOCAL_PROVIDER, "workingDirectories": [ahp.folder_uri(self.root)], **({"agent": agent} if agent else {}),
@@ -2747,10 +2766,7 @@ class VsLink:
                 held = {"state": ahp.trimmed(link.subscribe(chat, timeout=wait)), "tool_at": ""}
             finally:
                 with self.lock:
-                    if help_chat:
-                        self.help_making = False
-                    else:
-                        self.super_making = False
+                    setattr(self, flag, False)
             stub = {"resource": resource, "provider": ahp.LOCAL_PROVIDER, "title": "", "status": ahp.IN_PROGRESS, "defaultChat": chat, "chats": [{"resource": chat}],
                     "workingDirectories": [ahp.folder_uri(self.root)], "modifiedAt": ahp.utc_stamp()}
             with self.lock:
@@ -2785,8 +2801,12 @@ class VsLink:
             if help_chat:
                 self.help_chat = {"session": resource, "chat": chat}
                 self.help_done, self.help_seen, self.help_last = False, time.monotonic(), None
+            elif plan.get("spare"):
+                self.super_spare = {"session": resource, "chat": chat}
             else:
                 self.super_chat = {"session": resource, "chat": chat}
+                if self.super_spare and self.super_spare["chat"] == chat:
+                    self.super_spare = None  # the standby became the chat
         if job.cancelled:  # the page was told it timed out while the chat was being made: keep the chat, send nothing (no spend nobody waits for)
             raise Refused("timeout")
         link.dispatch(chat, action)
@@ -3553,6 +3573,8 @@ class VsLink:
             wanted.update({item["chat"]: item["session"] for item in self.created if item.get("chat")})  # a chat the board just made stays subscribed until its task is bound
             if self.super_chat:
                 wanted[self.super_chat["chat"]] = self.super_chat["session"]  # 1.8.1: the super agent chat, so its replies are read from the cache
+            if self.super_spare:
+                wanted[self.super_spare["chat"]] = self.super_spare["session"]  # 1.9.20: its standby: never let go by chat-reclaim
             if self._help_wanted():
                 wanted[self.help_chat["chat"]] = self.help_chat["session"]  # 1.9.8: the Help chat, only while an answer runs and the page asks
             kept_for_other = set(wanted)

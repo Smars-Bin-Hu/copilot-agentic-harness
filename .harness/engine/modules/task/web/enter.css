@@ -86,6 +86,7 @@ html[lang="zh"] .en-cap{letter-spacing:.12em;text-transform:none;font-size:12px}
  box-shadow:0 14px 34px rgba(0,0,0,.3);transition:transform .2s,box-shadow .2s}
 .en-go .en-lab{position:relative;min-width:0;overflow-wrap:anywhere;text-align:center;line-height:1.2}
 .en-go:hover:not(:disabled){transform:translateY(-2px);box-shadow:0 0 60px rgba(var(--en-fx),.35),0 18px 40px rgba(0,0,0,.35)}
+.en-go .en-lab[data-k]{color:inherit}  /* see label0.look in enter.js */
 .en-go kbd{position:relative;font:500 12px var(--mono);padding:5px 8px;border-radius:6px;background:rgba(128,128,128,.25);border:1px solid rgba(128,128,128,.3);color:inherit}
 .en-go kbd[hidden],.en-go .en-spin[hidden]{display:none}
 .en-go:disabled{cursor:default;background:var(--en-btn-off);color:var(--en-btn-off-ink);border-color:var(--line2);box-shadow:none}
@@ -134,3 +135,35 @@ html[lang="zh"] .en-card-t{letter-spacing:.04em;text-transform:none;font-size:12
 @media (max-width:900px){.en-legal{max-width:calc(100vw - 350px)}}
 /* a phone-wide window: the wordmark sits at the top, the card and the button below it */
 @media (max-width:640px){.en-stage{justify-content:flex-start;padding-top:min(15vh,110px);padding-bottom:0}.en-go{min-width:min(280px,100%)}.en-foot{padding:0 16px 84px}}
+
+/* the upgrade (self-update): the small button beside the main one, its hover panel, and the card of a running or failed upgrade. The main button stays in the middle: the pill is placed, not flowed. */
+.en-row{position:relative;display:flex;justify-content:center;max-width:100%}
+.en-upw{position:absolute;left:100%;top:50%;margin:-16px 0 0 12px;z-index:2}
+.en-upw[hidden]{display:none}
+.en-up{box-sizing:border-box;height:32px;max-width:100%;padding:0 12px 0 10px;border-radius:16px;border:1px solid var(--line2);background:transparent;color:var(--en-ink);font:600 12.5px var(--mono);display:inline-flex;align-items:center;gap:7px;cursor:pointer;white-space:nowrap}
+.en-up .en-up-dot{background:var(--good-dot)}
+.en-up-a{flex:none;width:12px;height:12px;color:var(--en-cap)}
+.en-up:hover,.en-up:focus-visible{border-color:var(--en-ink)}
+.en-up:focus-visible{outline:2px solid var(--en-ink);outline-offset:3px}
+.en-up.off{color:var(--en-btn-off-ink);cursor:default}.en-up.off .en-up-dot{background:var(--soft)}.en-up.off:hover{border-color:var(--line2)}
+.en-uptip{position:absolute;left:-28px;bottom:100%;padding-bottom:8px;width:max-content;max-width:min(260px,calc(100vw - 32px));opacity:0;visibility:hidden;transition:opacity .15s ease,visibility 0s .15s;pointer-events:none}
+.en-upw:hover .en-uptip,.en-upw:focus-within .en-uptip{opacity:1;visibility:visible;transition:opacity .15s ease;pointer-events:auto}
+.en-uptip-in{box-sizing:border-box;padding:12px 14px;border-radius:12px;background:var(--en-bg0);border:1px solid var(--line2);box-shadow:0 10px 30px rgba(0,0,0,.25);font:500 12.5px/1.5 var(--sans);color:var(--en-ink);text-align:left;overflow-wrap:anywhere}
+.en-uptip-in .en-card-t{margin-bottom:6px}
+.en-uptip-v{font:600 14px var(--mono);margin-bottom:8px}.en-uptip-v i{font-style:normal;color:var(--en-cap)}
+.en-uptip-l{margin:0;padding:0;list-style:none;color:var(--en-cap)}.en-uptip-l li{display:flex;gap:7px}.en-uptip-l li::before{content:"\2713";color:var(--good-dot);flex:none}
+.en-uptip-w{margin:0;color:var(--hot)}
+.en-steps{display:flex;gap:6px;margin-bottom:10px}
+.en-seg{flex:1;height:4px;border-radius:2px;background:var(--line2)}.en-seg.done{background:var(--good-dot)}
+.en-seg.cur{background:linear-gradient(90deg,var(--good-dot) var(--p,0%),var(--line2) var(--p,0%));animation:enbeat 1.6s ease-in-out infinite}
+.en-seg.cur[style]{animation:none}  /* a known percent is the movement */
+.en-stepn{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;font:11px/1.35 var(--mono);color:var(--en-cap)}
+.en-stepn span{min-width:0;overflow-wrap:anywhere}.en-stepn .on{color:var(--en-ink);font-weight:600}.en-stepn small{display:block;font:inherit;font-weight:400;color:var(--en-cap)}
+.en-upwhy{display:flex;align-items:flex-start;gap:10px;margin-bottom:12px;overflow-wrap:anywhere}.en-upwhy .en-dot{margin-top:6px}
+/* narrow, or too little room beside the button: the pill sits under it (placed, so the main button does not move) and its panel opens above the main button */
+@media (max-width:860px){
+  .en-upw{left:50%;top:100%;margin:12px 0 0;transform:translateX(-50%)}
+  .en-uptip{left:50%;bottom:calc(100% + 68px);transform:translateX(-50%)}  /* above the main button (12 px gap + its 56 px), not over it */
+  .en-cta.has-up .en-sub,.en-cta.has-up .en-err{margin-top:56px}
+}
+@media (prefers-reduced-motion:reduce){.en-seg.cur{animation:none}}

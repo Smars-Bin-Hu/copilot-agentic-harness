@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 from unittest import mock
 
 import support  # noqa: F401 - puts the engine on the path
-from modules.task import superbrain, supercontext, superhome, superloops, supermemory, supernames
+from modules.task import superbrain, supercontext, superspare, superhome, superloops, supermemory, supernames
 from support import HarnessTestCase
 from test_boardserve import ServeCase
 from test_superbrain import BrainCase, many
@@ -53,6 +53,10 @@ class ContextCase(BrainCase):
         rec["exchanges"][-1]["end_ts"] -= seconds
         self.brain.save(rec)
 
+    def hold(self, tokens: int) -> None:
+        """The chat holds `tokens` now: the usage of its newest turn says so."""
+        self.link.state["turns"][-1]["usage"].update(inputTokens=tokens - 100, outputTokens=100)
+
     def sent(self) -> str:
         return self.link.sent[-1]["text"]
 
@@ -68,46 +72,58 @@ class ContextCase(BrainCase):
 
 
 class NewChatTests(ContextCase):
-    def test_a_long_chat_left_idle_for_over_five_minutes_starts_a_new_one_and_not_before(self) -> None:
-        for _ in range(supercontext.NEW_CHAT_TURNS - 1):
+    """1.9.20: the chat is left by its size and its cache (`superspare`), not after 20 turns and 5 idle minutes."""
+
+    def test_a_large_chat_whose_cache_went_cold_starts_a_new_one_and_not_before(self) -> None:
+        for _ in range(25):
             self.say()
         self.age()
-        self.say()  # 19 turns before it: not left, however long it was idle
-        self.assertEqual(self.link.made, 1)
-        self.say()  # now 20 turns, and the last ended a moment ago
-        self.assertEqual(self.link.made, 1)
+        self.say()  # many turns and long idle, but small (no size is known, then 30,000): not left
+        self.hold(30000)
+        self.age()
         self.say()
         self.assertEqual(self.link.made, 1)
-        self.age(supercontext.NEW_CHAT_IDLE - 20)  # 5 minutes less 20 seconds: still the same chat
+        self.hold(71000)
+        self.say()  # over the line, but the last turn ended a moment ago: the cache is warm
+        self.assertEqual(self.link.made, 1)
+        self.hold(70000)
+        self.age()
+        self.say()  # exactly the line: not more
+        self.assertEqual(self.link.made, 1)
+        self.hold(71000)
+        self.age(200)  # the cache of the model lives 300 s, less the margin of 30
         self.say()
         self.assertEqual(self.link.made, 1)
-        self.age(supercontext.NEW_CHAT_IDLE + 20)
+        self.hold(71000)
+        self.age()
         self.say("a new start")
         self.assertEqual(self.link.made, 2)
         self.assertNotEqual(self.link.sent[-1]["plan"]["chat"], self.link.sent[-2]["plan"]["chat"])
+        self.age()
         self.say()
-        self.assertEqual(self.link.made, 2)  # the new chat has one turn: it goes on
+        self.assertEqual(self.link.made, 2)  # the new chat is small: it goes on
         self.assertEqual(self.brain.talk()["messages"][-1]["role"], "agent")
         self.assertGreater(self.brain.talk()["spent"], 0)  # what the old chat spent stays counted
 
-    def test_the_first_turn_of_the_new_chat_has_the_last_three_exchanges_and_the_stable_block(self) -> None:
+    def test_the_first_turn_of_the_new_chat_has_the_last_eight_exchanges_and_the_stable_block(self) -> None:
         self.say("teach me", block(rule("Errors first.")) + "\nNoted.")
-        for index in range(supercontext.NEW_CHAT_TURNS - 1):
+        for index in range(12):
             self.say(f"talk {index}", f"answer {index} " + "y" * 900)
-        self.assertNotIn("The last 3 exchanges", self.sent())
+        self.assertNotIn("The last 8 exchanges", self.sent())
+        self.hold(90000)
         self.age()
         self.say("again")
         text = self.sent()
-        self.assertIn("The last 3 exchanges of the chat before this one:", text)
-        self.assertIn("Person: talk 18", text)
-        self.assertIn("Person: talk 16", text)
-        self.assertNotIn("Person: talk 15", text)
-        self.assertIn("You: answer 18 ", text)
-        self.assertLess(len(text), 6000)  # the answers are cut
+        self.assertIn("The last 8 exchanges of the chat before this one:", text)
+        self.assertIn("Person: talk 11", text)
+        self.assertIn("Person: talk 4", text)
+        self.assertNotIn("Person: talk 3", text)
+        self.assertIn("You: answer 11 ", text)
+        self.assertLess(len(text), 10000)  # the answers are cut
         self.assertIn("[R1]", text)  # the stable block goes again in a new chat
-        self.assertLess(text.index("Your home"), text.index("The last 3 exchanges"))
+        self.assertLess(text.index("Your home"), text.index("The last 8 exchanges"))
         self.say("and on")
-        self.assertNotIn("The last 3 exchanges", self.sent())
+        self.assertNotIn("The last 8 exchanges", self.sent())
         self.assertNotIn("[R1]", self.sent())
 
     def test_a_new_day_starts_with_the_words_of_the_day_before(self) -> None:
@@ -118,12 +134,9 @@ class NewChatTests(ContextCase):
         self.assertIn("You: yesterday answer", self.link.sent[1]["text"])
 
     def test_numbers_are_constants(self) -> None:
-        self.assertEqual((supercontext.NEW_CHAT_IDLE, supercontext.NEW_CHAT_TURNS, supercontext.RECENT), (300, 20, 3))
-        rec = {"chat": "c", "exchanges": [{"end": "complete", "end_ts": 100.0}] * 20}
-        self.assertFalse(supercontext.new_chat_due(rec, 400.0))  # exactly 5 minutes: not more
-        self.assertTrue(supercontext.new_chat_due(rec, 400.5))
-        self.assertFalse(supercontext.new_chat_due({"chat": "c", "exchanges": [{"end": "", "end_ts": 100.0}] * 20}, 9999.0))  # a turn that runs
-        self.assertFalse(supercontext.new_chat_due({"chat": "", "exchanges": []}, 9999.0))
+        self.assertEqual(supercontext.RECENT, 8)
+        self.assertEqual(superspare.lines(self.root, superbrain.MODEL_ID), {"new": 70000.0, "compact": 80000.0})
+        self.assertFalse(hasattr(supercontext, "new_chat_due"))  # the rule of 20 turns and 5 idle minutes is gone
 
 
 class StableBlockTests(ContextCase):
@@ -151,8 +164,8 @@ class StableBlockTests(ContextCase):
         self.assertTrue(self.brain.summary()["ok"])
         self.assertNotIn("Your home", self.sent())  # the chat was told already
         self.reply("Summary.")
-        for _ in range(supercontext.NEW_CHAT_TURNS):
-            self.say()
+        self.say()
+        self.hold(90000)
         self.age()
         self.assertTrue(self.brain.summary()["ok"])
         self.assertIn("[R1]", self.sent())  # a summary opening a new chat carries it, so does a report

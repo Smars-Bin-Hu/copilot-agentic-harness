@@ -266,7 +266,7 @@ def register_task(subparsers: Any) -> None:
     shelf.add_argument("--apply", action="store_true", help="move them. Without it nothing moves")
     shelf.add_argument("--remember", action="store_true", help="with --apply: keep --to as archive_to in user.override.json (this computer only)")
     shelf.set_defaults(handler=lambda a: taskarchive.archive(repo_root(), a.names, a.all, a.to, a.apply, a.remember))
-    review = commands.add_parser("review", help="independent checks of a task ([review]=n): start a check, see the count; extend and waive are the person's")
+    review = commands.add_parser("review", help="independent checks of a task: start a check, see the count; extend and waive are the person's")
     review_commands = review.add_subparsers(dest="review_command", required=True)
 
     def add_review(name: str, text: str, handler: Any) -> argparse.ArgumentParser:
@@ -282,7 +282,7 @@ def register_task(subparsers: Any) -> None:
     own.add_argument("--note", required=True, help="one line: what you checked and found")
     own.add_argument("--checkpoint", type=int, default=None, help="the step number of the checkpoint; left out, the checkpoint that is checked now")
     add_review("status", "n, the passes that count now, the checks used and what comes next", lambda a: taskreview.status(repo_root(), a.task))
-    after = review_commands.add_parser("after", help="check a closed task after the close, as many times as the person asked ([review]=n in their prompt, or set on its page): binds this session to it; then review start and the reviewer. The task stays closed")
+    after = review_commands.add_parser("after", help="check a closed task after the close, as many times as the person asked: binds this session to it; then review start and the reviewer. The task stays closed")
     after.add_argument("name", help="the closed task (its name or folder)")
     after.add_argument("--session-id", required=True, help="the session id written at the top of the prompt rules")
     after.set_defaults(handler=lambda a: taskreview.bind_after(repo_root(), a.name, a.session_id))

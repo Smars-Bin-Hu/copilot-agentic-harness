@@ -666,7 +666,7 @@ class TalkTests(BrainCase):
         self.assertEqual([(item["role"], item["text"]) for item in growing], [("you", "what waits?"), ("agent", "Plan of task-001")])
         self.link.finish("Plan of task-001 first.")
         talk = self.brain.talk()
-        self.assertEqual(set(talk), {"state", "spent", "limit", "base", "extra", "acting", "messages", "asks", "says", "accounts", "lines", "loops", "routines", "top"})
+        self.assertEqual(set(talk), {"state", "spent", "limit", "base", "extra", "acting", "messages", "asks", "says", "accounts", "lines", "loops", "routines", "top", "back"})
         self.assertEqual([(item["id"], item["role"], item["text"]) for item in talk["messages"]], [("turn-1:you", "you", "what waits?"), ("turn-1:agent", "agent", "Plan of task-001 first.")])
         self.assertTrue(all(item["at"] for item in talk["messages"]))
         self.assertEqual((talk["state"], talk["limit"]), ("idle", 50.0))
@@ -795,14 +795,14 @@ class TopAndUseTests(BrainCase):
         self.assertNotIn("use", self.brain.talk()["messages"][5])  # nothing usable: no field, never a 0
 
     def test_the_top_has_the_model_the_window_and_the_context_of_the_chat(self) -> None:
-        self.assertEqual(self.brain.talk()["top"], {"model": superbrain.MODEL_ID, "name": "Claude Haiku 5.5", "effort": None, "window": None, "context": None, "turns": 0, "new_turns": 20, "new_idle_min": 5})  # no chat yet: an empty ring
+        self.assertEqual(self.brain.talk()["top"], {"model": superbrain.MODEL_ID, "name": "Claude Haiku 5.5", "effort": None, "window": None, "context": None, "turns": 0, "switch_tokens": 70000})  # no chat yet: an empty ring
         self.brain.ask("one")
         self.finish_with({"inputTokens": 127000, "outputTokens": 1000})
         top = self.brain.talk()["top"]
         self.assertEqual((top["model"], top["name"], top["window"], top["turns"]), (superbrain.MODEL_ID, "Claude Haiku 5.5", 192000, 1))  # 1.9.6 D14: no size named, the output limit (8000) is kept out of the window
-        self.assertEqual({k: top["context"][k] for k in ("used", "window", "percent")}, {"used": 128000, "window": 192000, "percent": 66.7})
+        self.assertEqual({k: top["context"][k] for k in ("used", "window", "percent")}, {"used": 128000, "window": 80000, "percent": 160.0})  # 1.9.20: the share of the line at which the chat is compacted (80,000), not of the window
         self.link.state["turns"][-1]["usage"]["contextUsage"] = {"tokenLimit": 1000000}  # the host's own window wins
-        self.assertEqual(self.brain.talk()["top"]["context"]["window"], 1000000)
+        self.assertEqual((self.brain.talk()["top"]["window"], self.brain.talk()["top"]["context"]["window"]), (1000000, 80000))  # the window is on the model mark; the ring keeps the line
 
     def test_the_thinking_level_the_chat_was_asked_for_is_said_and_a_missing_window_is_an_empty_ring(self) -> None:
         self.brain.ask("one")
@@ -1010,6 +1010,13 @@ class RelayTests(BrainCase):
         self.assertEqual([one["text"] for one in self.brain.talk()["messages"]], ["first", "One."])
         self.assertEqual(self.brain.halt(True), {"ok": False, "why": "gone"})  # the one before it has its answer
         self.assertEqual(self.brain.ask("again"), {"ok": True})  # the chat takes words again
+
+    def test_talk_says_whether_the_newest_words_can_be_taken_back(self) -> None:  # 1.9.27: the page shows the key by this, not by "thinking" alone (staff mode also thinks for a reading)
+        self.assertIs(self.brain.talk()["back"], False)
+        self.brain.ask("first")
+        self.assertIs(self.brain.talk()["back"], True)
+        self.link.finish("One.")
+        self.assertIs(self.brain.talk()["back"], False)
 
     def test_a_host_that_is_away_refuses_the_stop(self) -> None:
         self.brain.ask("a question")
@@ -1367,13 +1374,16 @@ class HostRouteTests(ServeCase):
 
     def make_link(self) -> Any:
         self.chat = "ahp-chat:/super"
+        made: List[str] = []  # the sessions in the order they were made: the first is the super chat's, a later one has its own chat (1.9.20: the standby)
 
         def subscribe(params: Dict[str, Any]) -> Dict[str, Any]:
             channel = params["channel"]
-            if channel == self.chat:
+            if channel == self.chat or channel.startswith("ahp-chat:/other-"):
                 return {"snapshot": {"state": {"status": 1, "turns": [], "activeTurn": None}}}
             if channel.startswith("ahp-session:/"):
-                return {"snapshot": {"state": {"defaultChat": self.chat}}}
+                if channel not in made:
+                    made.append(channel)
+                return {"snapshot": {"state": {"defaultChat": self.chat if made.index(channel) == 0 else f"ahp-chat:/other-{made.index(channel)}"}}}
             return {"snapshot": {"state": {}}}
 
         self.host = FakeHost({"initialize": {}, "listSessions": {"items": []}, "createSession": {}, "subscribe": subscribe, "unsubscribe": None})

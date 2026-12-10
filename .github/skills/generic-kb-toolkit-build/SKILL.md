@@ -5,13 +5,6 @@ argument-hint: 'The task that holds the approved TOOLKIT-DESIGN.md (the open tas
 user-invocable: false
 type: workflow
 specificTo: generic
-board-opens: chat
-board-place: kb
-board-label: 'Build the toolkit'
-board-cost: high
-board-group: kb
-board-order: 4
-board-step: toolkit
 ---
 
 # Build the toolkit

@@ -21,7 +21,7 @@ class WizardPolishTests(unittest.TestCase):
     def test_the_bare_copilot_page_does_not_go_on_by_itself(self) -> None:  # #14: Settings draws the page bare; no "Moving on" and no step forward there
         line = next(row for row in SCRIPT.splitlines() if "advance = setTimeout" in row)
         self.assertIn("!opts.bare", line)
-        self.assertIn("ONLY || opts.bare ?", SCRIPT)
+        self.assertIn("sawOut && !ONLY && !opts.bare", SCRIPT)  # 1.9.25: the "Moving on" line has the condition of the step forward
 
     def test_the_terminal_button_has_its_place_in_the_top_line(self) -> None:  # #6: it sat on the end of the progress bar at 820 px
         self.assertRegex(SHEET, r"body\.wz-doc \.term-toggle\{top:\d+px;right:\d+px\}")
@@ -247,6 +247,23 @@ class WizardPolishTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_next_from_never_skips_a_page(self) -> None:  # 1.9.25
+        body = SCRIPT.split("function nextFrom(page, step) {")[1].split("\n  }\n")[0]
+        self.assertIn("Math.max(0, Math.min(REVIEW, page + step))", body)
+        self.assertNotIn("fine(", body)
+        self.assertNotIn("while", body)
+        self.assertIn("[1, 2, 3, 4, 5, 6].filter((page) => !fine(page)).length + 1", SCRIPT)  # the minutes of Welcome still count only the pages that need the person
+
+    def test_the_programs_sub_page_shows_whenever_the_packs_need_a_program(self) -> None:  # 1.9.25
+        line = [row for row in SCRIPT.splitlines() if row.startswith("  const subs = ")][0]
+        self.assertIn("packPrograms().length || M.kbsub === 1", line)
+        self.assertNotIn("packMissing().length ||", line)
+
+    def test_moving_on_shows_only_when_the_page_will_advance(self) -> None:  # 1.9.25
+        cond = 'sawOut && !ONLY && !opts.bare && q("hold", "") !== "1"'
+        self.assertIn('el("div", "t2", ' + cond + ' ? t("wizard.c.next") : "")', SCRIPT)
+        self.assertIn("if (" + cond + " && !advance) advance = setTimeout", SCRIPT)
 
 
 class ProgramIconsTest(unittest.TestCase):

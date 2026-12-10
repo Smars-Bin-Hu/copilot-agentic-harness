@@ -210,6 +210,13 @@ const WIZARD = (function () {
       if (step === "state") return done({programs: [{program: "python", found: true, path: "/usr/bin/python3", needed_by: [{pack: "harness"}]}, ...packRows()], paths: [], bundle: {path: kbHere() ? "~/.harness/certs/ca-bundle.pem" : ""}, recipe: {proxy: kbHere() ? "proxy.example.test:9000" : "", tool_folders: []}});
       if (step === "folder-add") { if (/bad$/.test(body.path)) return fail("No " + body.program + " in that folder."); F.sqlcmd = true; return done({added: {}, missing: []}); }
       if (step === "toolpacks") return done({toolpacks: [{name: "ado", programs: {az: true}, connections: [{alias: "ado-main", saved: true}]}, {name: "sqlserver", programs: {sqlcmd: F.sqlcmd}, connections: [{alias: "sql-dev", saved: F.signed}, {alias: "sql-ist", saved: F.signed}]}]});
+      if (step === "way") {  // ?way=closed | found | trust: the way to GitHub (1.9.22); a typed address that ends in 0 fails, any other works
+        const kind = q("way", "open");
+        if (body && body.proxy) return /^[\w.\-]+:\d+$/.test(body.proxy) ? done(/0$/.test(body.proxy) ? {state: "fail", why: "timeout", proxy: body.proxy, by: "typed", trust: true, saved: false} : {state: "ok", why: "", proxy: body.proxy, by: "typed", trust: true, saved: true}, 600) : fail("A proxy is written as host:port.");
+        if (kind === "closed") return done({state: "fail", why: "timeout", proxy: "", by: "", trust: true, saved: false}, 300);
+        if (kind === "found") return done({state: "fail", why: "refused", proxy: "127.0.0.1:9000", by: "script", trust: true, saved: false}, 300);
+        return done({state: "ok", why: "", proxy: kind === "trust" ? "127.0.0.1:9000" : "", by: kind === "trust" ? "script" : "", trust: kind !== "trust", saved: false}, 100);
+      }
       return fail("fake: no step " + step);
     };
     return {
@@ -250,12 +257,10 @@ const WIZARD = (function () {
     const rows = (M.scan && M.scan.rows) || [];
     return rows.filter((row) => row.picked || row.in_root || (M.saved.repos && M.picks && M.picks.has(row.path))).length;
   }
-  // (1.8.32) "about N min" for Welcome: one minute for each page that will really show (the pages already fine are skipped), and the review
+  // (1.8.32) "about N min" for Welcome: one minute for each page that needs the person, and the review. A page already fine is one click (1.9.25) and is not counted
   const minutes = () => Math.max(1, [1, 2, 3, 4, 5, 6].filter((page) => !fine(page)).length + 1);
-  function nextFrom(page, step) {  // the next page that is not already fine; the review and the welcome are never skipped
-    let at = page + step;
-    while (at > 1 && at < REVIEW && fine(at)) at += step;
-    return Math.max(0, Math.min(REVIEW, at));
+  function nextFrom(page, step) {  // (1.9.25) always the neighbour page: a page already fine is still shown, so the person sees what was checked
+    return Math.max(0, Math.min(REVIEW, page + step));
   }
   function go(page, sub) {
     M.page = page;
@@ -330,7 +335,7 @@ const WIZARD = (function () {
   };
   const packMissing = () => packPrograms().filter((row) => !row.found || row.blocked);
   const kbRest = () => packMissing().length + packConnections().filter((row) => !row.saved).length;
-  const subs = () => (M.kb.step === "done" && M.extras ? [0, ...(packMissing().length || M.kbsub === 1 ? [1] : []), ...(packConnections().length ? [2] : [])] : [0, 1, 2]);  // the programs page only when one is missing (it stays while the person is on it)
+  const subs = () => (M.kb.step === "done" && M.extras ? [0, ...(packPrograms().length || M.kbsub === 1 ? [1] : []), ...(packConnections().length ? [2] : [])] : [0, 1, 2]);  // (1.9.25) the programs page whenever the packs need a program, found or not (it stays while the person is on it)
   function loadExtras() {
     return Promise.all([api.machine("state").catch(() => null), api.machine("toolpacks").catch(() => null)]).then(([machine, packs]) => { M.extras = {machine: machine || {programs: []}, packs: packs || {toolpacks: []}}; });
   }
@@ -573,13 +578,48 @@ const WIZARD = (function () {
       if (again && !hadRestart) MOTION.appear(again, {y: 4, ms: MOTION.MS.show});
       hadRestart = Boolean(again);
     }
+    // (1.9.22) The way to GitHub, tried before the person is sent into a sign-in that would time out (`/api/machine` step `way`, core/netway.py). `way` is the
+    // last answer (`typed`: of an address the person gave; `after`: the words of the failed sign-in it was asked for); the field keeps what is typed across redraws.
+    let way = null, wayBusy = false, wayText = null, wayTyped = false;
+    function askWay(body, mark) {
+      wayBusy = true; wayTyped = Boolean(body.proxy);
+      api.machine("way", body).then((found) => ({...found, typed: Boolean(body.proxy), after: mark}),
+        (error) => ({state: "fail", why: "bad", detail: errorText(error), proxy: body.proxy || "", by: "typed", trust: true, typed: Boolean(body.proxy), after: mark}))
+        .then((found) => { wayBusy = false; way = found; if (found.state === "ok") wayText = null; shown = ""; if (!stopped) paint(); });
+      shown = "";
+    }
+    function wayLine(kind, text, small, tip) {
+      const mark = kind === "wait" ? spin() : el("span", "dot");
+      return h("div", {class: "wz-net " + kind, title: tip || null}, mark, el("span", null, text, small ? el("small", null, small) : null));
+    }
+    function wayRows(line, failedOnNet, open) {
+      if (!way) return [wayLine("wait", t("wizard.c.way.wait"))];
+      const from = way.proxy ? way.proxy + " · " + t("wizard.c.way.by." + (way.by || "system")) : "";
+      const mark = failedOnNet ? line.detail || "failed" : "";
+      if (open && way.trust === false) return [wayLine("bad", t("wizard.c.way.trust"), t("wizard.c.way.trust.s"), way.detail || "")];
+      if (open && !failedOnNet) return way.typed ? [wayLine("ok", t("wizard.c.way.ok"), t("wizard.c.way.ok.s", {proxy: way.proxy}))] : [];
+      const tip = way.why === "bad" ? "" : open ? line.detail || "" : t("wizard.c.way.why." + (way.why || "network"), {s: 5});
+      const text = way.why === "bad" ? way.detail : open ? t("wizard.c.way.signin") : way.typed ? t("wizard.c.way.typed") : way.proxy ? t("wizard.c.way.found") : t("wizard.c.way.none");
+      const small = way.why === "bad" ? "" : way.typed && !open ? way.proxy + " · " + tip : from || t("wizard.c.way.none.s");
+      const field = h("input", {class: "wz-in mono", placeholder: "host:port", spellcheck: "false", autocomplete: "off", "aria-label": t("wizard.c.way.cap")});
+      field.value = wayText !== null ? wayText : way.proxy || "";
+      field.disabled = wayBusy;
+      field.addEventListener("input", () => { wayText = field.value; test.disabled = wayBusy || !field.value.trim(); });
+      const go = () => { if (!field.value.trim() || wayBusy) return; wayText = field.value; askWay({proxy: field.value.trim()}, mark); paint(); };
+      field.addEventListener("keydown", (event) => { if (event.key === "Enter") go(); });
+      const test = btn(wayBusy && wayTyped ? t("wizard.c.way.testing") : t("wizard.c.way.test"), "sm primary", go);
+      test.disabled = wayBusy || !field.value.trim();
+      const again = link(t("wizard.c.again"), () => { if (wayBusy) return; wayText = null; askWay({fresh: true}, mark); paint(); });
+      const cap = h("span", {class: "cap", title: t("wizard.c.way.cap.tip")}, t("wizard.c.way.cap"));
+      return [wayLine("bad", text, small, tip), el("div", "wz-fix", el("div", "line", cap, field, test, wayBusy ? spin() : null, wayBusy ? null : again))];
+    }
     function paint() {
       const line = copilotLine() || {state: "wait", why: "starting"};
       const signed = copilotSignedIn(line);
       if (!signed) sawOut = true;
       if (!signed && acctAsked) { acctAsked = false; acct = null; clearTimeout(acctTimer); }  // signed out: what was read was about that account
       if (opts.bare && !ONLY && signed && !acctAsked) { acctAsked = true; loadAcct(false); }  // (1.8.38) the account is read once the card shows a person
-      const sign = JSON.stringify([line.state, line.why, line.code, line.url, line.login, line.detail, line.last, starting, opts.bare && copilotStatus(line), opts.bare && line.host && line.host.percent, opts.bare && acct, openModels,
+      const sign = JSON.stringify([line.state, line.why, line.code, line.url, line.login, line.detail, line.last, starting, way, wayBusy, opts.bare && copilotStatus(line), opts.bare && line.host && line.host.percent, opts.bare && acct, openModels,
         line.cliway, line.way, line.byok, line.copilot, line.unguarded, line.providers]);
       base = line.why === "signing-in" ? {left: line.left || 0, at: Date.now()} : null;  // (1.8.32) the count runs down by itself between two answers
       if (waitText) waitText.textContent = t("wizard.c.wait", {t: clock(line.left || 0)});
@@ -590,7 +630,7 @@ const WIZARD = (function () {
       const bareHost = opts.bare && line.why === "host-failed" && line.login;  // (1.8.35) Settings: a stopped host keeps the account card, with Start Copilot again
       if (signed || bareHost) {
         if (opts.bare && !ONLY) { statusCard(line); opts.changed(); return; }
-        put(body, el("div", "wz-signed", el("span", "wz-big-ok", "\u2713"), el("div", null, el("div", "t1", (line.login ? t("wizard.c.done", {u: line.login}) : t("wizard.c.done.anon"))), el("div", "t2", ONLY || opts.bare ? "" : t("wizard.c.next")))));  // Settings (bare) only shows the state: no "Moving on", no step forward (1.8.32)
+        put(body, el("div", "wz-signed", el("span", "wz-big-ok", "\u2713"), el("div", null, el("div", "t1", (line.login ? t("wizard.c.done", {u: line.login}) : t("wizard.c.done.anon"))), el("div", "t2", sawOut && !ONLY && !opts.bare && q("hold", "") !== "1" ? t("wizard.c.next") : ""))));  // "Moving on" only when the page will move on by itself: the sign-in happened here (1.9.25: a page already signed in is shown and waits for Continue); Settings (bare) only shows the state (1.8.32)
         if (sawOut && !ONLY && !opts.bare && !advance) hopHead();  // (1.8.34) W7: a step done: the head hops twice and the bulb lights
         if (sawOut && !ONLY && !opts.bare && q("hold", "") !== "1" && !advance) advance = setTimeout(() => { if (!stopped) opts.next(); }, HOLD);  // the card stays 1500 ms, never less than 900 (W7)
       } else if (line.why === "signing-in") {
@@ -612,10 +652,16 @@ const WIZARD = (function () {
       } else {
         const start = btn("", "primary gh-btn", () => { starting = true; start.disabled = true; said.hidden = true; api.gh({do: "login"}).then(tick, (error) => { starting = false; said.textContent = errorText(error); said.hidden = false; start.disabled = false; }); });
         start.append(ghIcon(), t("wizard.c.btn"));
-        start.title = t("wizard.c.how");  // 1.9.5 (U-h): how the sign-in goes is the hover of its button
-        start.disabled = starting;
-        const why = line.last && line.last !== "cancelled" ? t("wizard.c.trouble", {why: line.detail || line.last}) : "";
-        put(body, el("div", "wz-cp", start), why ? el("p", "wz-err", why) : null);
+        const failedOnNet = Boolean(line.net) && line.last === "failed";
+        const mark = failedOnNet ? line.detail || "failed" : "";
+        if (way && !wayBusy && (way.after || "") !== mark) way = null;  // a sign-in that failed on the network since the way was tried: tried again, the system asked anew
+        if (!way && !wayBusy) askWay({fresh: failedOnNet}, mark);
+        const open = Boolean(way) && way.state === "ok";
+        const through = way && way.proxy ? " " + t("wizard.c.way.how", {proxy: way.proxy, by: t("wizard.c.way.by." + (way.by || "system"))}) : "";
+        start.title = open ? t("wizard.c.how") + through : t("wizard.c.way.grey");  // 1.9.5 (U-h): how the sign-in goes is the hover of its button
+        start.disabled = starting || !open;
+        const why = !failedOnNet && line.last && line.last !== "cancelled" ? t("wizard.c.trouble", {why: line.detail || line.last}) : "";
+        put(body, el("div", "wz-cp", ...wayRows(line, failedOnNet, open), start), why ? el("p", "wz-err", why) : null);
       }
       opts.changed();
     }

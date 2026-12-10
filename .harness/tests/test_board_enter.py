@@ -796,7 +796,7 @@ class PageTests(unittest.TestCase):
         self.assertNotIn("localStorage.getItem(SEEN", code)  # nothing that lets a person skip it: the only memory is the tab's own session
         self.assertEqual(set(re.findall(r"localStorage\.\w+\((\w+)", code)), {"HINT_KEY"})  # (1.8.32) the one thing kept in the browser is that it has seen the screen, for the hint
         for call in re.findall(r'ask\("(/api/[a-z]+)"', code):
-            self.assertIn(call, ("/api/ready", "/api/gh", "/api/host", "/api/reopen"))  # the one read, gh's web sign-in, the agent host's restart and the pair button (1.8.x), the paired browser only
+            self.assertIn(call, ("/api/ready", "/api/gh", "/api/host", "/api/reopen", "/api/update"))  # the one read, gh's web sign-in, the agent host's restart and the pair button (1.8.x), the paired browser only
 
     def test_every_text_of_the_screen_is_in_both_languages(self) -> None:
         code = (WEB / "enter.js").read_text(encoding="utf-8")

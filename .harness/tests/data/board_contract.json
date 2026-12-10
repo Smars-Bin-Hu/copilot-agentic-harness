@@ -78,7 +78,9 @@
   "enter.js": {
    "/api/gh": 2,
    "/api/host": 1,
-   "/api/reopen": 1
+   "/api/reopen": 1,
+   "/api/status": 1,
+   "/api/update": 3
   },
   "framemeter.js": {},
   "help.js": {
@@ -143,6 +145,7 @@
    "/api/act": 6,
    "/api/archive": 3,
    "/api/close": 5,
+   "/api/look": 1,
    "/api/pair": 1,
    "/api/reopen": 1,
    "/api/send": 1,
@@ -194,6 +197,7 @@
    "/api/stop": 1,
    "/api/super": 1,
    "/api/super/ask": 1,
+   "/api/super/clean": 1,
    "/api/super/file": 1,
    "/api/super/preview": 3,
    "/api/super/pulse": 1,
@@ -344,6 +348,10 @@
    "/api/host": {
     "count": 1,
     "reason": "the person waits for the answer before anything moves (rows: enter.go.restarthost)"
+   },
+   "/api/update": {
+    "count": 3,
+    "reason": "the Enter screen runs before the board's scripts (no ACTIONS there): start is sent at once and the person waits for the outcome on the card, which follows `/api/ready`; dismiss closes the failed card (rows: enter.update.start, enter.update.retry, enter.update.close)"
    }
   },
   "help.js": {
@@ -452,6 +460,10 @@
    "/api/super/ask": {
     "count": 1,
     "reason": "the answer is the result and is drawn at once (rows: super.input.enter, super.input.send, super.morning, super.pet.double and more)"
+   },
+   "/api/super/clean": {
+    "count": 1,
+    "reason": "the clean-up of the handled lines of the super agent's chat: a line of its journal, no task changes; the lines go at once"
    },
    "/api/super/settings": {
     "count": 2,
@@ -900,6 +912,7 @@
    },
    "/api/look": {
     "callers": [
+     "serve.js",
      "store.js"
     ]
    },
@@ -1049,6 +1062,7 @@
    },
    "/api/status": {
     "callers": [
+     "enter.js",
      "serve.js",
      "shell.js",
      "stop.js",
@@ -1089,6 +1103,11 @@
     ]
    },
    "/api/super/ask": {
+    "callers": [
+     "super.js"
+    ]
+   },
+   "/api/super/clean": {
     "callers": [
      "super.js"
     ]
@@ -1205,6 +1224,11 @@
    "/api/unqueue": {
     "callers": [
      "reply.js"
+    ]
+   },
+   "/api/update": {
+    "callers": [
+     "enter.js"
     ]
    },
    "/api/verdict": {
@@ -1330,7 +1354,12 @@
     "reason": "inFront (common.js:171) or a document.hidden check: a hidden page asks nothing and asks once when it shows... (rows: run.panel.poll)"
    }
   },
-  "serve.js": {},
+  "serve.js": {
+   "setInterval": {
+    "count": 1,
+    "reason": "a page without the store (the setup page) holds no stream: it tells the board every 20 s that it is in front, so the board keeps the ready answer fresh for it (1.9.21)"
+   }
+  },
   "servers.js": {},
   "settings.js": {
    "setInterval": {

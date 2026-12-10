@@ -9,6 +9,91 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.28 (2026-12-10)
+
+### Fixed
+
+- The head of the Super view flickered at some window widths (since 1.9.27): the Super robot and the name of the **Staff mode** switch moved each other back and forth without end. The switch now shows its name by the width of the head alone.
+
+## 1.9.27 (2026-12-09)
+
+### Added
+
+- **Clean up** in the Super view (1.9.27): a button above the input, beside **Report**, takes every handled line out of the chat with one press. It shows how many there are and is hidden when there are none. The lines stay in **Today**, and they do not come back after a reload or a restart of the board.
+- **Answer** on a card of a task that stopped (1.9.27): the card opens a box, and your words go to that task's chat.
+
+### Changed
+
+- **Open changes** on a write-back card is a button and opens the task page on its **Changes** tab. It was a link that opened the Live tab.
+- The preview of a plan or a requirement keeps one button (**Read plan**, **Read requirement**). The link beside it opened the same page and is gone.
+
+### Fixed
+
+- The robots in the head of the Super view no longer cover the buttons of the top bar: the Super robot rises into the bar only when the bar has room in its middle.
+- The withdraw key beside your words did nothing when staff mode was reading a task after your words had their answer. The key now shows only while your newest words have no answer.
+- The task's words on a wait card showed `**` and backticks. They are drawn as bold, code and links now.
+
+## 1.9.26 (2026-12-09)
+
+### Added
+
+- **Staff mode of the super agent** (1.9.26): off by default. Switch it on in the head of the Super view, beside **Today**, and the super agent reads what waits for you. It has one switch for each kind of wait: a task that stopped, a requirement, a plan, a write-back and a delivery are on; a held command is off.
+  - A task that stopped: it relays where the task stands, what it asks and what its own agent recommends, and adds no advice of its own.
+  - A requirement or a plan: pass or hold with one reason, what was decided for you, what is not done, the risks.
+  - A write-back or a delivery: points, no verdict. A held command: read, change or unclear, and what it does. Nothing is ever allowed for you, and a card and its buttons never wait for a reading.
+- **The super agent reads the chat of a task you name** (1.9.26), and keeps a spare chat ready for the switch at the line.
+
+## 1.9.25 (2026-12-09)
+
+### Changed
+
+- **The setup wizard shows every page** (1.9.25): a page that is already fine is no longer skipped, so you see what was checked and click **Continue**. The Welcome line still counts only the pages that need you. The knowledge base's programs page shows whenever its packs need a program, found or not. "Moving on…" on the Copilot page shows only when the sign-in happened on that page.
+
+### Fixed
+
+- **An agent could set your switches through a proposed task** (1.9.25): `task propose` refuses a text that holds `[review]=n`, `[ZH]` or `[EN]`. **Start** sends that text as your own message, so the hook took the mark as yours.
+- **A skill only for agents had a Start button on the board** (1.9.25): `user-invocable: false` leaves it out, as the `/ Skill` menu does.
+- **The help of `harness task review` named the `[review]=n` mark** (1.9.25): an agent that read the help told you about it. AGENTS.md now says not to bring up `[ZH]` and `[EN]` unasked.
+
+## 1.9.24 (2026-12-09)
+
+### Added
+
+- **`harness tools launch-env` says where the proxy was found** (1.9.24): a line `proxy from` beside `proxy`: `environment`, `saved` (the Network page), `company` (the recipe), `system` (the fixed setting), `script` (what the system answers by its configuration script) or `git` (your Git settings). `proxy` is now the one the board's programs get, the kept one included.
+
+## 1.9.23 (2026-12-09)
+
+### Added
+
+- **ADO pack 0.6.0** (1.9.23): work items show the board column, the iteration, the dates and the story points, with filters (`--assigned`, `--area`, `--column`, `--iteration current`); release definitions and their steps, with task groups unfolded (`release-defs`, `release-def`); why a release failed, its log and its tests (`release-why`, `release-log`, `release-tests`); create one release and change one release's variables, both held for your approval (`release-create`, `release-set`); a pipeline's YAML, environments, approvals, variable groups and agent pools. `ado help <kind>` lists them. An approval card lists every value of a repeated option, not only the first.
+
+### Fixed
+
+- **A chat that got the large context window kept it for the rest of the task** (1.9.23): it goes back to the small one with the next message of a new stage, when the stage is small enough for it.
+
+## 1.9.22 (2026-12-09)
+
+### Added
+
+- **A new copy finds the company proxy by itself** (1.9.22): the proxy the board gives the GitHub sign-in, the agent host and the check for a new version now also comes from what the system answers for GitHub when its proxy is set by an automatic configuration script (Windows; Python reads only a fixed setting), and from `http.proxy` of your Git settings. Before, a copy with no knowledge base yet had no proxy behind such a network, and the sign-in timed out.
+- **The Copilot step of the setup wizard tries the way to GitHub first** (1.9.22): when GitHub is reachable the page is as before. When it is not, a line says so before the sign-in, with a field for the proxy (filled in when the computer names one), **Test** and **Check again**; the sign-in button is grey until GitHub is reached. An address that works is kept on the Network page. A sign-in that fails on the network says so, apart from one that failed at the account.
+
+### Fixed
+
+- **Four test files of the self-update were not in the registry's list** (1.9.22; there since 1.9.20).
+
+## 1.9.21 (2026-12-09)
+
+### Fixed
+
+- **"Sign in with GitHub" in the setup wizard did nothing on a new copy** (1.9.21; there since 1.9.0): the board keeps the sign-in state fresh only while a page looks, and it counted only pages that hold its stream. The setup page holds none, so on a copy that is not set up the state stayed "checking": the click started the sign-in, and the page never showed the one-time code. A page without a stream now tells the board that it is open and in front.
+
+## 1.9.20 (2026-12-09)
+
+### Added
+
+- **The harness upgrades itself** (1.9.20): when the board starts it asks, in the background, whether a newer release exists (`git ls-remote` of the release tags: no clone, and the start is not slower). When there is one, a small button with its number sits beside **Enter**; Enter works as always. One click downloads the release, checks it, puts its files over the copy, accepts the new guardrail files and restarts the board. Tasks, `knowledge-base/`, `*.override.json` and `.harness/runtime/` are not touched; the replaced files are kept in `.harness/runtime/update/backup-<old version>/`. A failure (no network, a broken package, a file held by a program) puts the old files back and says why in one sentence, with Try again. No button on a copy made with `git clone`, for a tag with a suffix (`-beta`), or when the source cannot be reached; grey while tasks are at work. The source and the switch are the `update` key of policy `task` ([Configure](03-configure.md)). Not tested on Windows yet; a process killed in the middle of the install can leave old and new files together: the upgrade is then offered again and a second run completes it.
+
 ## 1.9.19 (2026-12-09)
 
 ### Added

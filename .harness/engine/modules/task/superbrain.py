@@ -10,8 +10,8 @@
            (`ask(text, token)`) is kept in memory only (`self.pairing`), never in a file.
   turn     `ask(text)` / `summary()`: `/harness-super` (the mark the gate knows the chat by), the digest, then the person's words. Refused, with the reason in `why`, when VS Code is not linked (`asleep`),
            when the day's spend reached the limit (`limit`), or when a turn is running (`busy`). `empty`, `long`, `timeout` and `error` are the other reasons.
-  context  (step 17, `supercontext`) a turn that opens a chat carries the stable block of the home (rules, memory index, skill names, the names the person uses) and the last 3 exchanges; later turns carry the block again only when it changed.
-           A chat is left in the same day when the last turn ended over 5 minutes ago and the chat has 20 turns. Before each turn code tidies the names, takes a file edited outside as known (a line with a restore), and on the first `ask` of a day gives the review line.
+  context  (step 17, `supercontext`) a turn that opens a chat carries the stable block of the home (rules, memory index, skill names, the names the person uses) and the last 8 exchanges; later turns carry the block again only when it changed, or after a compaction.
+           A chat is left in the same day by its size and its cache (1.9.20, `superspare`: cold and over 70,000 tokens goes to the standby chat; warm and at the price step is compacted after its turn). Before each turn code tidies the names, takes a file edited outside as known (a line with a restore), and on the first `ask` of a day gives the review line.
            The lines are kept in `lines` of the day's record and `talk()` returns them (`lines`), judged against the files now.
   talk     `talk()`: the state (`asleep`, `thinking`, `tired`, `idle`), the Credits spent today, the limit, and the conversation read back from the turns of the chat.
   history  When a new day starts, the conversation of the day before is kept in `.harness/runtime/super-history/<day>.json` (what was said, and what the day spent) before `super.json` starts again.
@@ -41,7 +41,7 @@ from core import messages as core_messages
 from core.paths import runtime_dir, utc_now
 from core.state import atomic_write
 
-from . import autorun_spend, chatctx, chatsend, superaccounts, supercontext, superhome, superact, superbrief, supercand, superexec, superfiles, superjournal, superlearn, supermemory, supernames, supernew, superprompt, superroute, superskills, superstops, superundo, superview, taskreview, vslink
+from . import autorun_spend, chatctx, chatsend, superaccounts, superadvice, supercontext, superhome, superact, superbrief, supercand, superchats, superexec, superfiles, superjournal, superlearn, supermemory, superspare, thinkfacts, thinklevel, supernames, supernew, superprompt, superroute, superskills, superstops, superundo, superview, taskreview, vslink
 
 MARKER = "/harness-super"  # the same as `modules/gate/superagent.MARKER`: the gate knows the chat by its first message
 AGENT_FILE = ".github/agents/super.agent.md"
@@ -324,6 +324,12 @@ class Brain:
         self.thread: Optional[threading.Thread] = None
         self.wake = threading.Event()
         self.stopped = threading.Event()
+        self.kept: Dict[str, str] = {}  # 1.9.20: the turn whose whole text is in each task's file (`superchats.keep`), by task path; memory only
+        self.chats_given: Dict[str, str] = {}
+        self.spare_making = False  # 1.9.20: the standby chat is being made now (its own thread)
+        self.spare_gone = 0.0  # 1.9.20: since when (monotonic) the link has not held the standby on file; 0: it holds it
+        self.spare_tries, self.spare_hold = 0, 0.0  # 1.9.20: how often the standby chat could not be made in this run, and until when (monotonic) it is not tried again
+        self.advice = superadvice.Waits()  # 1.9.20: requirements and plans waiting for their advice turn (memory only)
         self.stops = superstops.Stops()  # stops waiting for their summary turn (memory only)
         self.gen = 0  # counts the writes of `save`: a record read for a round is kept only when none came between (memory only)
         self.round: Optional[Dict[str, Any]] = None  # 1.9.6 (D11): the record one `tick` reads once and shares (`load_round`); gone at the next write and at the end of the round (memory only)
@@ -335,7 +341,7 @@ class Brain:
     # -- the file --
 
     def fresh(self) -> Dict[str, Any]:
-        return {"day": self.now().date().isoformat(), "session": "", "chat": "", "sdk": "", "exchanges": [], "asks": [], "says": [], "queued": [], "turn_nano": {}, "cost": {"session": "", "pos": 0, "nano": 0}, "prior_nano": 0, "extra": 0.0, "recharges": [], "lines": [], "stable": {"fp": ""}, "review_day": ""}
+        return {"day": self.now().date().isoformat(), "session": "", "chat": "", "sdk": "", "exchanges": [], "asks": [], "says": [], "queued": [], "turn_nano": {}, "cost": {"session": "", "pos": 0, "nano": 0}, "prior_nano": 0, "extra": 0.0, "compact": None, "switch": False, "size": None, "warm_nano": 0, "recharges": [], "lines": [], "stable": {"fp": ""}, "review_day": ""}
 
     def load(self) -> Dict[str, Any]:
         """The record of today. A file of another day, or one that cannot be read, gives a new one (no chat: the next turn makes it)."""
@@ -541,7 +547,7 @@ class Brain:
     @staticmethod
     def spent(rec: Dict[str, Any]) -> float:
         """Credits of the day: the turns that ended, or the events file, whichever is more (a turn that still runs is only in the file)."""
-        return max(sum(float(value) for value in rec["turn_nano"].values()), float(rec.get("prior_nano") or 0) + float((rec.get("cost") or {}).get("nano") or 0)) / NANO
+        return max(sum(float(value) for value in rec["turn_nano"].values()), float(rec.get("prior_nano") or 0) + float((rec.get("cost") or {}).get("nano") or 0)) / NANO + float(rec.get("warm_nano") or 0) / NANO  # 1.9.20: `warm_nano`: the warm-up of a standby that is not the chat yet (`superspare.count`)
 
     def running(self, rec: Dict[str, Any]) -> bool:
         view = self.link.super_view() if rec["chat"] else None
@@ -556,6 +562,20 @@ class Brain:
         """The stop summaries of today by the wait they hang under, `(task, why, since)` (see `superstops.summaries`); for the note items of the `super` topic."""
         with self.lock:
             return superstops.summaries(self.load())
+
+    def relays(self) -> Dict[Any, Dict[str, Any]]:
+        """The relays of the stops of today (`superstops.relayed`): where the task stands, what it asks, what its own agent recommends."""
+        with self.lock:
+            return superstops.relayed(self.load())
+
+    def note_waits(self, found: List[Dict[str, Any]]) -> None:
+        """1.9.20: the `req` and `plan` items of the view; a new one gets an advice turn at the next round (`superadvice`). Returns at once: nothing here waits for a model."""
+        superadvice.note(self, found)
+
+    def advices(self) -> Dict[Any, Dict[str, Any]]:
+        """The advice of today by the wait it hangs under, `(task, why, since)` (see `superadvice.advices`); for the note items of the `super` topic."""
+        with self.lock:
+            return superadvice.advices(self.load(), self.advice)
 
     def talk(self) -> Dict[str, Any]:
         """`{state, spent, limit, base, extra, acting, messages}` (`acting`: the board is carrying out what the last words asked; `limit` = `base`, the policy, + `extra`, what the person added today): `state` is asleep (VS Code is not linked), thinking (a turn runs), tired (today's limit is reached) or idle; `messages`: the person's and the agent's, oldest first,
@@ -584,6 +604,8 @@ class Brain:
             state = "asleep" if not ready else "thinking" if self.running(rec) else "tired" if spent >= limit else "idle"
             self.poke(rec)
             out = {"state": state, "spent": round(spent, 3), "limit": limit, "base": base, "extra": extra, "acting": self.acting, "messages": messages, "asks": [superroute.public(item) for item in rec["asks"]], "says": list(rec["says"]), "accounts": superaccounts.totals(rec, 0)}
+            newest = self._newest_words(rec)
+            out["back"] = bool(newest is not None and not newest.get("end"))  # 1.9.27: the person's newest words can still be taken back. `state` alone does not say it: with staff mode it is also "thinking" for a reading, after their words were answered
             out["top"] = self.top(rec)  # 1.9.2 (N4): the model and the context of the super agent's own chat, for the top of its view
             out["lines"] = supercontext.shown_lines(self.root, rec["lines"], self.now().date().isoformat())  # step 17: lines made by code (a file edited outside, a name noted, a rule due for a look); the page puts them among the messages by `at`
             out["routines"] = superlearn.shown(self.root, self.now().date().isoformat())  # delivery 3: the routines the agent named (quick buttons); the page uses one with `{op: routine, name, task}` on `/api/super/learned`
@@ -598,12 +620,11 @@ class Brain:
             return out
 
     def top(self, rec: Dict[str, Any]) -> Dict[str, Any]:
-        """1.9.2 (N4, R8): what the top of the super view shows: `{model, name, effort, window, context, turns, new_turns, new_idle_min}`. `context` is `{used, window, percent}` as `chatctx.meter` gives it for the chat of a task (None until the chat
-        has a turn with usage, or when its window is not known: the page then shows an empty ring, never 0). The super agent leaves a chat after NEW_CHAT_IDLE seconds without a turn once it has NEW_CHAT_TURNS turns (`supercontext.new_chat_due`):
-        `turns` counts this chat's, so the hover can say how near that is. A helper: whatever fails leaves the fields empty."""
+        """1.9.2 (N4, R8): what the top of the super view shows: `{model, name, effort, window, context, turns, switch_tokens}`. `context` is `{used, window, percent}` as `chatctx.meter` gives it for the chat of a task (None until the chat
+        has a turn with usage, or when its window is not known: the page then shows an empty ring, never 0). 1.9.20: `switch_tokens` is the line over which a cold chat is left for the standby (`superspare`); `turns` counts this chat's. A helper: whatever fails leaves the fields empty."""
         out: Dict[str, Any] = {"model": MODEL_ID, "name": "", "effort": None, "window": None, "context": None,
                                "turns": sum(1 for item in rec.get("exchanges") or [] if isinstance(item, dict) and item.get("chat", rec.get("chat")) == rec.get("chat")),
-                               "new_turns": supercontext.NEW_CHAT_TURNS, "new_idle_min": supercontext.NEW_CHAT_IDLE // 60}
+                               "switch_tokens": int(superspare.lines(self.root, MODEL_ID)["new"])}
         try:
             models = list(getattr(self.link, "models", None) or [])
             out["name"] = next((str(item.get("name") or "") for item in models if isinstance(item, dict) and item.get("id") == MODEL_ID), "")
@@ -620,7 +641,8 @@ class Brain:
                 out["window"] = chatctx.capacity(model, limits, chatctx.chosen_size(state, model))
                 found = chatctx.meter(state, limits)
                 if found:
-                    out["context"] = {"used": found["used"], "window": found["window"], "percent": found["percent"]}
+                    line = float(superspare.lines(self.root, model)["compact"])  # 1.9.20: the ring is the share of the line at which the chat is compacted, not of the window (which is only a guard against overflow)
+                    out["context"] = {"used": found["used"], "window": int(line), "percent": round(100.0 * float(found["used"]) / line, 1) if line > 0 else found["percent"]}
                     out["window"] = found["window"]
         except Exception:  # noqa: BLE001 - the top is a helper: no fields, an empty ring
             pass
@@ -867,6 +889,11 @@ class Brain:
             return "", ""
         return superview.name_of(row) or about.strip(), "reopen" if row.get("status") == "closed" else "send"
 
+    @staticmethod
+    def _newest_words(rec: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """The newest exchange that began with the person's words (not a reading of staff mode, not a lesson, not taken back): the one `halt` can take back while it has no end."""
+        return next((item for item in reversed(rec["exchanges"]) if item.get("kind") not in (superstops.KIND, superlearn.KIND) and not item.get("withdrawn")), None)
+
     def halt(self, withdraw: Any = False) -> Dict[str, Any]:
         """The person stops the answer that is being written (the stop key), or takes their newest words back (`withdraw`: the turn is stopped and the exchange is not shown any more; the words come back for the input).
         `{ok: true, text?}` or `{ok: false, why: gone | asleep | timeout | error}`. Only the newest exchange, and only while it has no answer."""
@@ -874,7 +901,7 @@ class Brain:
             rec = self.load()
             if self.sync(rec):
                 self.save(rec)
-            last = next((item for item in reversed(rec["exchanges"]) if item.get("kind") not in (superstops.KIND, superlearn.KIND) and not item.get("withdrawn")), None)
+            last = self._newest_words(rec)
             if last is None or last.get("end"):
                 return {"ok": False, "why": "gone"}
             turn, words = last["turn"], str(last.get("you") or "")
@@ -1084,18 +1111,35 @@ class Brain:
             parts.append(REPORT_HOW + "\n" + skill.strip()[:REPORT_SKILL_CHARS])
         return "\n\n".join(parts)
 
-    def briefs(self, found: Dict[str, Any], view: Dict[str, Any], words: str) -> str:
-        """The briefs of the tasks that get one (`superbrief.chosen`: the ones the words name, and the top waiting one; for the summary only that one). Empty text when none."""
+    def briefs(self, found: Dict[str, Any], view: Dict[str, Any], words: str, rec: Optional[Dict[str, Any]] = None, about: str = "", again: bool = False) -> str:
+        """The briefs of the tasks that get one (`superbrief.chosen`: the ones the words name, and the top waiting one; for the summary only that one). Empty text when none.
+        1.9.20: every task the words name gets a brief (no limit for the named ones), and, with `rec` given and no relay (`about`), what its chat said in its last turn (`superchats`); `self.chats_given` then holds
+        what was given, for the exchange. `again`: give the chats' text whole even when this chat had it (the chat is made anew)."""
         rows = found.get("rows") if isinstance(found, dict) else None
         items = view.get("items") or []
         chosen = superbrief.chosen(words, rows or [], str(items[0]["task"]) if items else "", only_waiting=not words, everyone=superexec.all_said(words), order=[str(item["task"]) for item in items])
-        return "\n\n".join(f"Brief of {superview.name_of(row)}:\n{superbrief.brief(self.root, row)}" for row in chosen)
+        named = superbrief.named(words, [row for row in rows or [] if isinstance(row, dict) and row.get("status") == "open"]) if words else []
+        chosen = named + [row for row in chosen if row not in named]
+        out = [f"Brief of {superview.name_of(row)}:\n{superbrief.brief(self.root, row)}" for row in chosen]
+        self.chats_given = {}
+        if rec is not None and named and not about:
+            try:
+                fresh = again or not rec.get("chat") or superspare.leave(self, rec)
+                text, self.chats_given = superchats.blocks(self.link, [(superview.name_of(row), str(row["task"])) for row in named], {} if fresh else superchats.seen_of(rec))
+            except Exception:  # noqa: BLE001 - a helper: the briefs go without it
+                text, self.chats_given = "", {}
+            if text:
+                out.append(text)
+            if len(named) > 1:
+                out.append(superchats.MANY)
+        return "\n\n".join(out)
 
     def turn(self, kind: str, request: str, shown: str, words: str = "", picked: Optional[Dict[str, str]] = None, redo: str = "", files: Optional[List[str]] = None, about: str = "") -> Dict[str, Any]:
         with self.lock:
             rec = self.load()
             if self.sync(rec):
                 self.save(rec)
+            superspare.follow(self, rec)  # 1.9.20: as `tick` does: words that come right after a compaction ended, before the next round, carry the stable block too
             return self.launch(rec, kind, request, shown, words, picked=picked, redo=redo, files=files, about=about)
 
     def launch(self, rec: Dict[str, Any], kind: str, request: str, shown: str, words: str = "", parts: Optional[List[str]] = None, drop: Optional[List[str]] = None, picked: Optional[Dict[str, str]] = None, redo: str = "", files: Optional[List[str]] = None, about: str = "") -> Dict[str, Any]:
@@ -1117,9 +1161,16 @@ class Brain:
                 return {"ok": False, "why": "error"}
             self.sending = True
         try:
-            more = "" if kind in (superstops.KIND, "redo", superlearn.KIND) else self.report_briefs(found, view) if kind == "report" else self.briefs(found, view, words)  # a stop turn carries the briefs of its own tasks (its request holds them)
+            more = "" if kind in (superstops.KIND, "redo", superlearn.KIND) else self.report_briefs(found, view) if kind == "report" else self.briefs(found, view, words, rec, about)  # a stop turn carries the briefs of its own tasks (its request holds them)
         except Exception:  # noqa: BLE001 - a brief must never stop a turn
             more = ""
+        given = dict(getattr(self, "chats_given", None) or {}) if more and kind not in (superstops.KIND, "redo", superlearn.KIND, "report") else {}  # 1.9.20: the chats' text this turn carries, kept on the exchange
+        more_again = more
+        if given and rec.get("chat"):
+            try:
+                more_again = self.briefs(found, view, words, rec, about, again=True)  # for a chat the host lost and that is made again: it has seen nothing
+            except Exception:  # noqa: BLE001
+                more_again = more
         who = ""
         if kind == "ask" and words:
             try:
@@ -1135,7 +1186,7 @@ class Brain:
             stable = context["stable_full"] if forced or fresh_chat else context["stable"]
             recent = context["recent"] if forced or fresh_chat else ""
             head = "\n" if kind == superlearn.KIND else f"{digest(view, self.now().strftime('%H:%M'), closed, found.get('rows'))}\n\n"
-            return f"{MARKER}\n{head}" + (more + "\n\n" if more else "") + (who + "\n\n" if who else "") + (stable + "\n\n" if stable else "") + (recent + "\n\n" if recent else "") + request
+            return f"{MARKER}\n{head}" + ((more_again if forced else more) + "\n\n" if more else "") + (who + "\n\n" if who else "") + (stable + "\n\n" if stable else "") + (recent + "\n\n" if recent else "") + request
 
         done: Dict[str, Any] = {}
         why = ""
@@ -1157,10 +1208,12 @@ class Brain:
                 return {"ok": False, "why": why}
             rec = self.load()  # the day may have turned while the host was told: the turn belongs to the chat that got it
             if rec["chat"] and rec["chat"] != done["chat"]:  # a new chat in the same day: what the old one spent stays counted
-                rec.update(prior_nano=float(rec.get("prior_nano") or 0) + float((rec.get("cost") or {}).get("nano") or 0), sdk="", cost={"session": "", "pos": 0, "nano": 0})
+                rec.update(prior_nano=float(rec.get("prior_nano") or 0) + float((rec.get("cost") or {}).get("nano") or 0), sdk="", cost={"session": "", "pos": 0, "nano": 0}, compact=None, switch=False, size=None)
+            if done.get("warm_nano"):  # 1.9.20: the day counted the standby's warm-up when it ended; the events file of this chat has it too
+                rec["warm_nano"] = float(rec.get("warm_nano") or 0) - float(done["warm_nano"])  # below zero on a later day: the warm-up was counted the day before
             rec.update(session=done["session"], chat=done["chat"])
             rec["stable"] = {"fp": context["fp"]}  # what the chat has been told of its home (it was in this turn when it changed or the chat is new)
-            rec["exchanges"].append({"turn": done["turn"], "chat": done["chat"], "kind": kind, "you": shown, "you_at": utc_now(), "sent_ts": time.time(), "agent": None, "agent_at": "", "end": "", **({"parts": list(parts)} if parts else {}), **({"picked": dict(picked)} if picked else {}), **({"redo": redo} if redo else {}), **({"files": list(files)} if files else {}), **({"about": about, "words": words} if about else {})})
+            rec["exchanges"].append({"turn": done["turn"], "chat": done["chat"], "kind": kind, "you": shown, "you_at": utc_now(), "sent_ts": time.time(), "agent": None, "agent_at": "", "end": "", **({"parts": list(parts)} if parts else {}), **({"picked": dict(picked)} if picked else {}), **({"redo": redo} if redo else {}), **({"files": list(files)} if files else {}), **({"chats": given} if given else {}), **({"about": about, "words": words} if about else {})})
             if drop:
                 self.sent.update(drop)
                 rec["queued"] = [item for item in rec["queued"] if item["id"] not in drop]
@@ -1181,7 +1234,7 @@ class Brain:
 
     def pending_but_running(self, rec: Dict[str, Any]) -> bool:
         """`pending` without the turn that only runs on: what needs a look soon whatever the turn does."""
-        return bool(self.acting or rec.get("queued") or self.held_now() or self.stops.waiting() or superlearn.wants(self) or self.owed(rec))
+        return bool(self.acting or rec.get("queued") or self.held_now() or self.advice.waiting() or rec.get("compact") or self.stops.waiting() or superlearn.wants(self) or self.owed(rec))
 
     @staticmethod
     def pause_for(waited: float) -> float:
@@ -1239,10 +1292,14 @@ class Brain:
             before = self.gen
             rec = copy.deepcopy(first) if before == first_at else self.load()
             self.sync(rec)  # again: a record that could not be written still shows its ended turn here
+            superspare.follow(self, rec)  # 1.9.20: a compaction that ended is noticed before the queued words go out, so they carry the stable block again
             if self.gen == before:
                 self.round = copy.deepcopy(rec)  # 1.9.6 (D11): the stops, the learn turn and the check below take this one, not a file each (a write drops it)
         self.ended(rec, False)  # `launch` takes and releases the lock itself, so the host is told outside it. A turn that ended since (a) counts as running (`owed`): the next round carries it out first
+        superchats.keep(self)  # 1.9.20: the whole text of each task's last ended turn, in its file (a write only when a turn ended since)
+        superadvice.step(self)  # 1.9.20: a requirement or plan that waits gets its advice first, with no batch
         superstops.step(self)  # the summaries of stops that ended are read; a due one is sent (the person's queued words had their chance above)
+        superspare.step(self)  # 1.9.20: a compaction that is due or runs, and the standby chat for the next switch
         superlearn.step(self)  # the daily tidy, when it is due (the page is open, the chat idle, nothing queued)
         try:
             rec = self.load_round()
@@ -1324,7 +1381,7 @@ class Brain:
         (none yet, or the long idle one was left); `stable` is the block when it is due (new chat, or its fingerprint is not the one the chat was told), `stable_full` the block as it is, `recent` the last exchanges of the chat before.
         Before the block is made: the names of tasks that are not open go (a journal line), a file of the home that was changed outside the board gives a line and is taken as known, and on the first `ask` turn of a day a rule or a fact due for a review gives one line.
         A helper: whatever fails here leaves the turn as it was, with no block and no line."""
-        fresh = not rec["chat"] or supercontext.new_chat_due(rec)
+        fresh = not rec["chat"] or superspare.leave(self, rec)
         out = {"fresh": fresh, "stable": "", "stable_full": "", "recent": "", "fp": str((rec.get("stable") or {}).get("fp") or "")}
         try:
             today = self.now().date().isoformat()
@@ -1389,14 +1446,33 @@ class Brain:
     def send(self, rec: Dict[str, Any], message: str, fresh: bool = False, again: Optional[Callable[[], str]] = None) -> Dict[str, Any]:
         """Tell the link to send one turn, making the chat when today has none. `fresh`: leave the chat of today and make a new one (a long chat that was left idle). A chat the host does not know any more (VS Code lost it) is made again, once,
         with `again()` as its message (the first turn of a new chat carries more than the others)."""
-        models = self.link.model_list()
-        found = next((item for item in models if item.get("id") == MODEL_ID), None)
-        plan = {"session": "" if fresh else rec["session"], "chat": "" if fresh else rec["chat"], "agent": agent_uri(self.root), "model": ahp.model_choice(found) if found else {"id": MODEL_ID}, "approve": APPROVE}
+        plan = self.plan_of(rec)
+        spare, why, began = None, {}, time.monotonic()
+        if fresh:
+            why = dict(superspare.place(self, rec), had_chat=bool(rec["chat"])) if rec["chat"] else {}
+            spare = superspare.take(self, str(rec.get("chat") or ""))  # 1.9.20: the standby takes the turn when it is ready; else a chat is made as before
+            plan.update(session=spare["session"] if spare else "", chat=spare["chat"] if spare else "")
         try:
-            return self.link.super_send(plan, message)
-        except vslink.Refused:
-            raise
+            done = self.link.super_send(plan, message)
+        except vslink.Refused as refused:
+            if spare is None or refused.why != "not-idle":  # any other refusal is the link's own (off, not ready, unguarded): a new chat would be refused as well, and the standby is kept
+                raise
+            superspare.save(self.root, None)  # 1.9.20: the standby does not take the turn (busy, not readable): it is forgotten and a chat is made, so the person's words never wait for a standby
+            done = self.link.super_send(dict(plan, session="", chat=""), again() if again is not None else message)
         except ahp.AhpError:
             if not (plan["session"] or plan["chat"]):
                 raise
-        return self.link.super_send(dict(plan, session="", chat=""), again() if again is not None else message)
+            done = self.link.super_send(dict(plan, session="", chat=""), again() if again is not None else message)
+        if fresh:
+            done = dict(done, warm_nano=superspare.switched(self, spare, done, time.monotonic() - began, why))
+        return done
+
+    def plan_of(self, rec: Dict[str, Any]) -> Dict[str, Any]:
+        """What the link is told of a turn of the chat of `rec`: `{session, chat, agent, model, approve}`. 1.9.20: the model asks for its large window (`big_context_tokens` of the rules), so Copilot does not sum the chat up by itself; `superspare` decides."""
+        models = self.link.model_list()
+        found = next((item for item in models if item.get("id") == MODEL_ID), None)
+        try:
+            size = thinklevel.context_for(found, thinkfacts.rules(self.root).get("big_context_tokens")) if found else 0
+        except Exception:  # noqa: BLE001 - no size asked
+            size = 0
+        return {"session": rec["session"], "chat": rec["chat"], "agent": agent_uri(self.root), "model": ahp.model_choice(found, "", size) if found else {"id": MODEL_ID}, "approve": APPROVE}

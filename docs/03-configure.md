@@ -274,6 +274,8 @@ A company can give every colleague a recipe for the programs of the packs and th
 
 All of it is kept in `.harness/.env` and `.harness/certs/`, which `harness reinstall` carries. From a terminal: `harness tools launch-env` shows what the agent host gets, `harness tools ca-bundle [--host <address>] [--proxy host:port]` makes the bundle, `harness tools mcp [--allow | --block]` shows or sets MCP.
 
+The proxy the board gives its own programs (the GitHub sign-in, the agent host, the check for a new version) is the first of: the board's own environment (`HTTPS_PROXY`), the one kept on the Network page, the company's recipe, the system's fixed setting, what the system answers for GitHub when its proxy is set by an automatic configuration script (Windows), and `http.proxy` of your Git settings. A new copy therefore reaches GitHub with nothing typed wherever the browser does. When it does not, the Copilot step of the setup wizard says so before the sign-in, with a field for the proxy; an address that works is kept on the Network page.
+
 #### MCP is optional
 
 Many organizations block MCP in VS Code; the harness and its samples work there. A tool pack gives the command-line way for everything, and MCP as an extra: where MCP is allowed, its `mcp.json` servers go into `.vscode/mcp.json` (a guardrail: the agent cannot add one itself), and come out again when MCP is blocked or the pack is removed; a server of the same name that is not the pack's own is left alone. A tool pack names its MCP tools in `toolpack.json` (`"mcp": {"tools": [{"pattern", "verb"}]}`): a read goes through; before a write or an exec, Copilot asks you; a destroy is refused; a subagent only reads. An MCP tool no tool pack names is not judged by the harness, only by Copilot's own confirmation.
@@ -374,6 +376,25 @@ Change them in `task.override.json`; the fields are in the [Reference](04-refere
 ```
 
 The templates of the task files are in `.harness/contracts/templates/task/`, one folder per language (`en/`, `zh/`), each with `TASK.md`, `REQ.md`, `TODO.md` and `LOG.md`. They are ordinary files outside the guardrails, and you can change them to suit the team. Keep the label of the confirmation line in `REQ.md` ("User confirmed", or "用户确认" in the Chinese one): the review looks for it.
+
+## Updates
+
+When the board starts, it asks the source for its release tags (`git ls-remote`, no clone) and offers a newer release on the Enter screen ([Upgrading the harness](01-quickstart.md#common-cases)). The source is in the policy `task`, key `update`; change it in `.harness/policies/task.override.json`:
+
+```json
+{"update": {"enabled": false}}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `enabled` | `false`: the board never asks and never offers an upgrade |
+| `repo` | What is asked for the release tags: the address of a Git repository, or the path of one on a drive |
+| `zip` | Where the package of a release is, with `{tag}` where its number goes: an `https://` address, or a path |
+
+- Only a tag that is a plain release number (`1.9.20`) is offered; a tag with a word after it (`1.9.20-beta`) is not.
+- The check uses Git and the download uses the proxy and the certificates of **Settings → Advanced → Network**. When the download cannot get through, the board fetches the release with Git instead.
+- A copy with a `.git` folder is a checkout: it is never asked and never upgraded this way.
+- What an upgrade keeps for a way back is in `.harness/runtime/update/`: the files it replaced (`backup-<version>/`, the newest only) and the list of the files of the installed release.
 
 ## Logs and cleaning up
 

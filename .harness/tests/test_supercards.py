@@ -76,7 +76,10 @@ class ReplyBoxTests(unittest.TestCase):
         script = source("super.js")
         self.assertIn('const REPLIES = (item) => Boolean(item) && (item.why === "stopped" || item.why === "cancelled")', script)
         self.assertNotIn("sa-replybtn", script)  # no Reply on a card (Super talks with the person only); Expand opens the agent's last turn in the card
-        self.assertIn('entry.answer = (REPLIES(entry.item) || SAYS(entry.item)) && !entry.done ? h("button", {type: "button", class: "act hot sa-answer"', script)  # 1.9.27: Answer… on a card whose task waits for words; it opens the card's reply box
+        self.assertIn('entry.answer = WORDS(entry.item) && !entry.done ? h("button", {type: "button", class: "act sa-answer" + (lead ? "" : " hot"), "aria-expanded": "false"}, t("super.reply.open"))', script)  # 1.9.27: a button on a card whose task waits for words opens the card's reply box; 1.9.29: named Reply… (a question card had two Answer…), white only where the card has no other white button
+        self.assertIn('const INSTEAD = (item) => Boolean(item) && ["req", "plan", "promote", "accept", "review", "recover"].includes(item.why);', script)  # 1.9.29: a requirement, plan, write-back or delivery that waits takes words too ("change this first"); not a held call, whose turn still runs
+        self.assertIn("const WORDS = (item) => REPLIES(item) || SAYS(item) || INSTEAD(item);", script)
+        self.assertIn('const words = entry.expand ? "" : picked.split', script)  # 1.9.29: a card with Expand does not say the agent's words a second time under its line
         self.assertIn("if (!entry.replyNode) entry.replyNode = replyBox(entry);", script)  # one box per card: what is typed stays when the card is drawn again
         self.assertIn('entry.expand = entry.item.task ? h("button", {type: "button", class: "act sa-expand"}) : null;', script)
         self.assertIn('src: taskUrl(task) + "?embed=1&part=round"', script)  # the task page's own drawing of the round, in a frame: nothing of Live is drawn by super.js

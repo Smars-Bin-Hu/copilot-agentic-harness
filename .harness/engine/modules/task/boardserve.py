@@ -57,7 +57,6 @@ import threading
 import re
 import time
 import unicodedata
-import webbrowser
 from pathlib import Path
 from base64 import b64decode
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
@@ -80,6 +79,7 @@ from . import boardlook, boardstream, boardtopics, hookserve, judgeguard, taskpa
 from . import boardnumbers, kbview
 from . import thinkfacts, thinklevel, modelwords
 from . import bundlejob, setupjob
+from . import boardwindow
 from . import taskfileedit
 from . import skillsend
 from . import helpchat
@@ -511,7 +511,7 @@ class Board:
         self.page_paired = self.restarted
         self.woken: Optional[threading.Thread] = None  # the last wake of an agent after a decision, sent in the background (1.7.43)
         self.telling: Optional[threading.Thread] = None  # the last "tell the agent" after an approval, in the background (1.8.55)
-        self.opener: Callable[[str], Any] = webbrowser.open
+        self.opener: Callable[[str], Any] = boardwindow.opener(root)  # 1.9.29: a window of its own (Edge or Chrome in app mode), else a tab of the default browser
         self.reopened = -REOPEN_EVERY
         self.first_pair = threading.Event()  # a browser paired: the wheel in the terminal stops (1.7.45)
         self.lock = threading.Lock()
@@ -5227,10 +5227,11 @@ def measure_pace(root: Path, hooks: Optional[hookserve.HookService]) -> None:
             pass
 
 
-def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: Any = None, interactive: Optional[bool] = None, opener: Callable[[str], Any] = webbrowser.open, ready: Optional[Callable[[Any], None]] = None,
+def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: Any = None, interactive: Optional[bool] = None, opener: Optional[Callable[[str], Any]] = None, ready: Optional[Callable[[Any], None]] = None,
           link: Optional[vslink.VsLink] = None) -> Dict[str, Any]:
     """Run until Ctrl+C. `opener`, `ready` and `link` exist for the tests: `ready` gets the server once it listens; `link`, a link made by hand (a fake host, or none)."""
     task_ops.person("task board --serve", interactive, typed=False)
+    opener = opener if opener is not None else boardwindow.opener(root)
     out = out or sys.stdout
     running = running_board(root)
     if running:  # one board for a copy: a second start, on any port, tells the port of the one that runs and opens it

@@ -1327,7 +1327,10 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (entry.expand) entry.expand.addEventListener("click", () => { const task = entry.item.task; if (EXPANDED.has(task)) EXPANDED.delete(task); else EXPANDED.set(task, 0); paintExpand(entry); });
       // 1.9.27 (the person): a task that ended its turn, or that the person stopped, or that asked in its text, has Answer… here as on the list and the task page. It opens the card's own reply box
       // (`replyBox`, the pop-out's piece: the words go to that task's chat, not through the super agent). The box and what is typed in it are kept while the card is drawn again.
-      entry.answer = (REPLIES(entry.item) || SAYS(entry.item)) && !entry.done ? h("button", {type: "button", class: "act hot sa-answer", "aria-expanded": "false"}, t("board.action.answer")) : null;
+      // 1.9.29 (the person): it is named Reply… (a question card had two buttons named Answer…: the question's own and this one), every card whose task ended its turn to wait for the person has it
+      // (`WORDS`: also a requirement, a plan, a write-back or a delivery that waits: "not yet, change this first"), and it is the white button only where the card has no other.
+      const lead = buttons.some((node) => node.classList && (node.classList.contains("hot") || node.querySelector(".hot")));
+      entry.answer = WORDS(entry.item) && !entry.done ? h("button", {type: "button", class: "act sa-answer" + (lead ? "" : " hot"), "aria-expanded": "false"}, t("super.reply.open")) : null;
       if (entry.answer) entry.answer.addEventListener("click", () => { const task = entry.item.task; if (ANSWERING.has(task)) ANSWERING.delete(task); else ANSWERING.add(task); paintAnswer(entry, true); });
       entry.acts.replaceChildren(...(entry.expand ? [entry.expand] : []), ...(entry.answer ? [entry.answer] : []), ...buttons);
       paintExpand(entry);
@@ -1361,8 +1364,12 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     // The same box for an item that waits on the agent's own question (why "question"): the words skip the question (the server turns the send into "say"); never for "confirm".
     const SAYS = (item) => Boolean(item) && item.why === "question";  // 1.8.4: not for "asking": its chat waits for its own question tool, and the server refuses words sent to a chat that is not idle
     const REPLIES = (item) => Boolean(item) && (item.why === "stopped" || item.why === "cancelled");  // the task ended its turn, or the person stopped it: the card has its own reply box (the words go to that task); no "Reply in chat" button
+    // 1.9.29: the waits whose chat is idle after a turn that asked for the person's word: words can go to it instead of the press ("change this first"). Not a held call (`confirm`, `outbox`: the turn still runs
+    // and waits on the call) and not `asking` (see SAYS). The server judges in any case: words for a chat that is not idle are refused, and the box says so.
+    const INSTEAD = (item) => Boolean(item) && ["req", "plan", "promote", "accept", "review", "recover"].includes(item.why);
+    const WORDS = (item) => REPLIES(item) || SAYS(item) || INSTEAD(item);
     function replyBox(entry) {
-      const box = h("textarea", {class: "sa-reply-box", rows: "2", placeholder: t(SAYS(entry.item) ? "super.reply.say.ph" : entry.item.why === "cancelled" ? "super.reply.go.ph" : "super.reply.ph"), title: t("super.reply.tip")});
+      const box = h("textarea", {class: "sa-reply-box", rows: "2", placeholder: t(SAYS(entry.item) ? "super.reply.say.ph" : INSTEAD(entry.item) ? "super.reply.instead.ph" : entry.item.why === "cancelled" ? "super.reply.go.ph" : "super.reply.ph"), title: t("super.reply.tip")});
       const send = h("button", {type: "button", class: "act hot sa-reply-go"}, t("super.reply.send"));
       const said = h("div", {class: "bad sa-reply-bad"});
       let busy = false;
@@ -1704,7 +1711,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       // 1.9.5 (U-h): words that only say again what the card shows are left out: the word of the head ("to accept" under "Accept") or the line "the agent asks to run: <command>" under that command
       const plain = (text) => String(text || "").trim().toLowerCase().replace(/^to /, "").replace(/\u2026$/, "").trim();
       const echoes = (text) => { const at = text.indexOf(": "), tail = plain(at > 0 && at < 40 ? text.slice(at + 2) : text); return plain(text) === plain(whyText(entry.item)) || (tail.length > 8 && shownNow.toLowerCase().includes(tail)); };
-      const words = picked.split("\n").filter((line) => line.trim() && !echoes(line.trim())).join("\n");  // line by line: a note of two lines may say the command twice
+      // 1.9.29 (the person): a card with Expand shows the agent's words there, whole and laid out; the block under the card's line said them a second time (and its first line a third). It stays for a card with no task to expand.
+      const words = entry.expand ? "" : picked.split("\n").filter((line) => line.trim() && !echoes(line.trim())).join("\n");  // line by line: a note of two lines may say the command twice
       if (words && !entry.nwords) {
         entry.nwords = h("div", {class: "sa-nwords", title: t("super.center.words.tip")});
         entry.nwords.addEventListener("click", (event) => { if (event.target.closest("a") || String(getSelection()).trim()) return; entry.nwords.classList.toggle("sa-open"); });  // a link in the words is a link, and selecting words to copy does not fold them

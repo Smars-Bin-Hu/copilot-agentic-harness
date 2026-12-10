@@ -9,6 +9,22 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.29 (2026-12-10)
+
+### Added
+
+- The board opens in a window of its own (1.9.29): Edge or Chrome in app mode, with no address bar and no tab strip. With neither browser, or when the window cannot be started, it opens in a tab of the default browser as before. `"board_window": "tab"` in `user.override.json` keeps the tab; the board reads it at its next start.
+- **Reply** on more cards of the Super view (1.9.29): a requirement, a plan, a write-back or a delivery that waits for you has **Reply…** beside its own button. Your words go to that task's chat, so you can say "not yet, change this first" without opening the task. A held call has none: its turn still runs.
+
+### Changed
+
+- The button that opens a card's reply box is named **Reply…** (it was **Answer…**). A card of a question had two buttons named **Answer…**: the question's own form keeps the name.
+- A card in the Super view no longer repeats the agent's words under its first line. **Expand** shows them whole. The summary and the advice of **Staff mode** stay under the card.
+
+### Fixed
+
+- In Chinese, two lines of the **Staff mode** menu (**Requirement**, **Plan**) were in English.
+
 ## 1.9.28 (2026-12-10)
 
 ### Fixed

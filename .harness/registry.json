@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": "1.9.28",
+  "version": "1.9.29",
   "released": "2026-12-09",
   "copyright": "Smars Hu",
   "contributors": [
@@ -227,6 +227,7 @@
         ".harness/tests/test_taskparts.py",
         ".harness/tests/test_taskframes_park.py",
         ".harness/tests/test_boardterm.py",
+        ".harness/tests/test_boardwindow.py",
         ".harness/tests/test_board_look.py",
         ".harness/tests/test_board_shell.py",
         ".harness/tests/test_board_newtask.py",

@@ -2509,6 +2509,8 @@
   "super.reply.tip": "Enter sends, Shift+Enter adds a line",
   "super.reply.say.ph": "Or just say something: it skips the question",
   "super.reply.go.ph": "Go on: these words go straight to this task",
+  "super.reply.open": "Reply...",
+  "super.reply.instead.ph": "Say it instead: these words go straight to this task",
   "super.route.waiting": "asked, waiting…",
   "super.route.queued": "asked, queued: it answers after the current turn",
   "super.route.pick": "Open tasks",

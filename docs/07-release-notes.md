@@ -9,6 +9,18 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.25 (2026-12-09)
+
+### Changed
+
+- **The setup wizard shows every page** (1.9.25): a page that is already fine is no longer skipped, so you see what was checked and click **Continue**. The Welcome line still counts only the pages that need you. The knowledge base's programs page shows whenever its packs need a program, found or not. "Moving on…" on the Copilot page shows only when the sign-in happened on that page.
+
+### Fixed
+
+- **An agent could set your switches through a proposed task** (1.9.25): `task propose` refuses a text that holds `[review]=n`, `[ZH]` or `[EN]`. **Start** sends that text as your own message, so the hook took the mark as yours.
+- **A skill only for agents had a Start button on the board** (1.9.25): `user-invocable: false` leaves it out, as the `/ Skill` menu does.
+- **The help of `harness task review` named the `[review]=n` mark** (1.9.25): an agent that read the help told you about it. AGENTS.md now says not to bring up `[ZH]` and `[EN]` unasked.
+
 ## 1.9.24 (2026-12-09)
 
 ### Added

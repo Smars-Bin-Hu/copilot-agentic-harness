@@ -27,7 +27,8 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(items[0]["name"], "harness-rookie-new-knowledgebase")
         steps = [item["step"] for item in items]
         self.assertEqual(sorted(steps, key=skillboard.STEPS.index), steps)
-        self.assertEqual({item["order"] for item in items}, set(range(2, 2 + len(items))))
+        orders = [item["order"] for item in items]
+        self.assertEqual(sorted(set(orders)), orders)  # each its own place; 1.9.12: a number may be free (a skill only for agents is not on the board)
 
     def test_every_shipped_skill_on_the_board_has_a_part_and_a_place(self) -> None:
         for item in skillboard.skills(support.REPO):
@@ -64,6 +65,13 @@ class BoardTests(unittest.TestCase):
         self.assertEqual((found["acme-ado-triage"]["opens"], found["acme-ado-triage"]["pack"], found["acme-ado-triage"]["place"]), ("", "ado", []))
         self.assertEqual(found["acme-ado-start"]["opens"], "chat")
         self.assertFalse(found["acme-ado-start"]["gone"], "a pack's skill comes from the pack, not from company/skills: it is not 'gone' from the knowledge base")
+
+    def test_a_skill_only_for_agents_has_no_start_on_the_board(self) -> None:  # 1.9.12
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / ".github" / "skills" / "acme-a"
+            path.mkdir(parents=True)
+            (path / "SKILL.md").write_text("---\nname: acme-a\ndescription: 'About.'\nuser-invocable: false\nboard-opens: chat\n---\n", encoding="utf-8")
+            self.assertEqual(skillboard.skills(Path(folder)), [])
 
     def test_a_long_description_is_cut_at_a_word_and_says_so(self) -> None:
         about = skillboard.first_sentence("word " * 100)

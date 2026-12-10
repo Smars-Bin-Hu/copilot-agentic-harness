@@ -7318,6 +7318,7 @@
   "propose.text.empty": "--text 是空的：写新任务的第一条消息，用人会说的话。",
   "propose.text.long": "--text 太长：最多 {limit} 个字符。",
   "propose.text.bad": "--text 里有控制字符。",
+  "propose.text.mark": "--text 里有 `[review]=n`、`[ZH]` 或 `[EN]`。这些只能由人来写：去掉它。如果是人要的，写进 --why，由人自己设置。",
   "propose.why.long": "--why 太长：一行，最多 {limit} 个字符。",
   "propose.from": "--from 是带上本任务的结论，所以只能写本任务（`{task}`）。",
   "propose.open.same": "`{name}` 已经提议过了，在等人处理。",

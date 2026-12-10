@@ -380,8 +380,15 @@ class NoReviewMarkHint(unittest.TestCase):
             msgs = json.loads((ENGINE / "core" / ("messages.%s.json" % lang)).read_text(encoding="utf-8"))
             for key, text in msgs.items():
                 # rules.review.no_task states a fact about the prompt the person wrote (the shortcut is still read); it is no hint
-                if key != "rules.review.no_task":
+                # propose.text.mark (1.9.25) refuses a mark the agent itself wrote into a proposed task's text: it names what to take out
+                if key not in ("rules.review.no_task", "propose.text.mark"):
                     self.assertNotIn("[review]=", text, key)
+
+    def test_no_hint_in_the_help_of_the_commands(self) -> None:  # 1.9.25: an agent that runs `task review --help` read the mark there
+        source = (ENGINE / "modules" / "task" / "commands.py").read_text(encoding="utf-8")
+        helps = re.findall(r'help="([^"]*)"', source)
+        self.assertGreater(len(helps), 50)
+        self.assertEqual([text for text in helps if "[review]" in text], [])
 
 
 class NoBoardHowToForTheAgent(unittest.TestCase):

@@ -70,7 +70,8 @@ def skills(root: Path) -> List[Dict[str, Any]]:
             fields, _body = skillcheck.frontmatter(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        opens = fields.get("board-opens", "")
+        agent_only = str(fields.get("user-invocable", "")).strip().lower() == "false"  # 1.9.12: the agent loads it by itself: no Start for the person (as the `/ Skill` menu, 1.9.10)
+        opens = "" if agent_only else fields.get("board-opens", "")
         naming, pack = skillgroups.group(path.parent.name, prefix, packs)
         if opens not in OPENS and naming != "pack":  # a tool pack's skill is listed under its pack even with no click-to-start (1.7.34): name and description only
             continue

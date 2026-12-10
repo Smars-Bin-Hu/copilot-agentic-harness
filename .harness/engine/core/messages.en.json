@@ -7318,6 +7318,7 @@
   "propose.text.empty": "--text is empty: give the first message of the new task, in the words the person would say.",
   "propose.text.long": "--text is too long: at most {limit} characters.",
   "propose.text.bad": "--text has a control character in it.",
+  "propose.text.mark": "--text has `[review]=n`, `[ZH]` or `[EN]` in it. Only the person writes these: take it out. If the person wants it, say so in --why and they set it themselves.",
   "propose.why.long": "--why is too long: one line, at most {limit} characters.",
   "propose.from": "--from takes the conclusions of this task, so it can only name this task (`{task}`).",
   "propose.open.same": "`{name}` is proposed already and waits for the person.",

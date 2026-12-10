@@ -237,12 +237,10 @@ const WIZARD = (function () {
     const rows = (M.scan && M.scan.rows) || [];
     return rows.filter((row) => row.picked || row.in_root || (M.saved.repos && M.picks && M.picks.has(row.path))).length;
   }
-  // (1.8.32) "about N min" for Welcome: one minute for each page that will really show (the pages already fine are skipped), and the review
+  // (1.8.32) "about N min" for Welcome: one minute for each page that needs the person, and the review. A page already fine is one click (1.9.25) and is not counted
   const minutes = () => Math.max(1, [1, 2, 3, 4, 5, 6].filter((page) => !fine(page)).length + 1);
-  function nextFrom(page, step) {  // the next page that is not already fine; the review and the welcome are never skipped
-    let at = page + step;
-    while (at > 1 && at < REVIEW && fine(at)) at += step;
-    return Math.max(0, Math.min(REVIEW, at));
+  function nextFrom(page, step) {  // (1.9.25) always the neighbour page: a page already fine is still shown, so the person sees what was checked
+    return Math.max(0, Math.min(REVIEW, page + step));
   }
   function go(page, sub) {
     M.page = page;
@@ -317,7 +315,7 @@ const WIZARD = (function () {
   };
   const packMissing = () => packPrograms().filter((row) => !row.found || row.blocked);
   const kbRest = () => packMissing().length + packConnections().filter((row) => !row.saved).length;
-  const subs = () => (M.kb.step === "done" && M.extras ? [0, ...(packMissing().length || M.kbsub === 1 ? [1] : []), ...(packConnections().length ? [2] : [])] : [0, 1, 2]);  // the programs page only when one is missing (it stays while the person is on it)
+  const subs = () => (M.kb.step === "done" && M.extras ? [0, ...(packPrograms().length || M.kbsub === 1 ? [1] : []), ...(packConnections().length ? [2] : [])] : [0, 1, 2]);  // (1.9.25) the programs page whenever the packs need a program, found or not (it stays while the person is on it)
   function loadExtras() {
     return Promise.all([api.machine("state").catch(() => null), api.machine("toolpacks").catch(() => null)]).then(([machine, packs]) => { M.extras = {machine: machine || {programs: []}, packs: packs || {toolpacks: []}}; });
   }
@@ -577,7 +575,7 @@ const WIZARD = (function () {
       const bareHost = opts.bare && line.why === "host-failed" && line.login;  // (1.8.35) Settings: a stopped host keeps the account card, with Start Copilot again
       if (signed || bareHost) {
         if (opts.bare && !ONLY) { statusCard(line); opts.changed(); return; }
-        put(body, el("div", "wz-signed", el("span", "wz-big-ok", "\u2713"), el("div", null, el("div", "t1", (line.login ? t("wizard.c.done", {u: line.login}) : t("wizard.c.done.anon"))), el("div", "t2", ONLY || opts.bare ? "" : t("wizard.c.next")))));  // Settings (bare) only shows the state: no "Moving on", no step forward (1.8.32)
+        put(body, el("div", "wz-signed", el("span", "wz-big-ok", "\u2713"), el("div", null, el("div", "t1", (line.login ? t("wizard.c.done", {u: line.login}) : t("wizard.c.done.anon"))), el("div", "t2", sawOut && !ONLY && !opts.bare && q("hold", "") !== "1" ? t("wizard.c.next") : ""))));  // "Moving on" only when the page will move on by itself: the sign-in happened here (1.9.25: a page already signed in is shown and waits for Continue); Settings (bare) only shows the state (1.8.32)
         if (sawOut && !ONLY && !opts.bare && !advance) hopHead();  // (1.8.34) W7: a step done: the head hops twice and the bulb lights
         if (sawOut && !ONLY && !opts.bare && q("hold", "") !== "1" && !advance) advance = setTimeout(() => { if (!stopped) opts.next(); }, HOLD);  // the card stays 1500 ms, never less than 900 (W7)
       } else if (line.why === "signing-in") {

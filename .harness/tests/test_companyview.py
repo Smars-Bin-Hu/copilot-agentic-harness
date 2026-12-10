@@ -132,11 +132,11 @@ class Tools(ViewCase):
         pack = companyview.company(self.root, "en")["tools"][0]
         self.assertEqual(pack["reads"], 4, "9 commands, less 3 writes, 1 run and 1 destroy")
 
-    def test_the_shipped_ado_pack_has_28_reads_7_writes_4_runs(self) -> None:
+    def test_the_shipped_ado_pack_has_41_reads_8_writes_5_runs(self) -> None:
         shutil.copytree(support.REPO / ".harness/toolpacks/ado", self.root / ".harness/toolpacks/ado")
         put(self.kb, {**FILES, "company/tools/packs.json": '{"use": ["ado"]}'})
         pack = next(item for item in companyview.company(self.root, "en")["tools"] if item["name"] == "ado")
-        self.assertEqual((pack["reads"], len(pack["writes"]), len(pack["execs"])), (28, 7, 4))  # 1.9.12: `ado check` is a read
+        self.assertEqual((pack["reads"], len(pack["writes"]), len(pack["execs"])), (41, 8, 5))  # 1.9.12: `ado check` is a read; ado 0.6.0: 12 reads of releases, environments, approvals, pools and variable groups, and `help`; release-set a write, release-create a run
 
     def test_what_is_missing_is_named(self) -> None:
         self.install()

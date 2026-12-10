@@ -6892,6 +6892,7 @@
   "ui.brain.ctx.default": "Context: {size} (a new chat or a new model)",
   "ui.brain.ctx.big_start": "Context: {size}, the new chat starts big (about {reread} to read again)",
   "ui.brain.ctx.compacted": "Context: {size} from the next message (Copilot compacted {n} times in this stage)",
+  "ui.brain.ctx.stage": "Context: back to {size} from the next message (a new stage, and the chat fits)",
   "ui.brain.ctx.none": "Context: this model has no size to choose",
   "ui.brain.why.default": "The chat stays on the default model.",
   "ui.brain.why.same_model": "Same model; only the thinking effort changes.",

@@ -9,6 +9,16 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.23 (2026-12-09)
+
+### Added
+
+- **ADO pack 0.6.0** (1.9.23): work items show the board column, the iteration, the dates and the story points, with filters (`--assigned`, `--area`, `--column`, `--iteration current`); release definitions and their steps, with task groups unfolded (`release-defs`, `release-def`); why a release failed, its log and its tests (`release-why`, `release-log`, `release-tests`); create one release and change one release's variables, both held for your approval (`release-create`, `release-set`); a pipeline's YAML, environments, approvals, variable groups and agent pools. `ado help <kind>` lists them. An approval card lists every value of a repeated option, not only the first.
+
+### Fixed
+
+- **A chat that got the large context window kept it for the rest of the task** (1.9.23): it goes back to the small one with the next message of a new stage, when the stage is small enough for it.
+
 ## 1.9.22 (2026-12-09)
 
 ### Added

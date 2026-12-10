@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": "1.9.22",
+  "version": "1.9.23",
   "released": "2026-12-09",
   "copyright": "Smars Hu",
   "contributors": [
@@ -443,6 +443,7 @@
         ".harness/tests/test_gate_redteam.py",
         ".harness/tests/test_gate_security.py",
         ".harness/tests/gate_security/",
+        ".harness/tests/test_ado_pipelines.py",
         ".harness/tests/test_ado_pr.py",
         ".harness/tests/test_git_card.py",
         ".harness/tests/test_terminal_card.py",

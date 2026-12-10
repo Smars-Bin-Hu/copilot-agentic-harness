@@ -1,15 +1,16 @@
-# ado: an Azure DevOps tool pack (0.5.0)
+# ado: an Azure DevOps tool pack (0.6.0)
 
 The agent works with Azure DevOps through this pack's own program, `ado` (`bin/ado`, Python's standard library only; on Windows `bin/ado.cmd`): one plain command per thing to do, so it never builds an `az rest` call. `ado` reads the server, org and project from the harness connection, signs in with the Azure CLI (`az login`, once) or a personal access token, and sends its requests with the proxy and the CA bundle VS Code was started with.
 
 | Reads (run) | Writes (wait for your approval) | Runs (wait for your approval, like a write) |
 |---|---|---|
 | `item`, `items`, `comments`, `history`, `links`, `attachments`, `queries`, `query`, `tags`, `types`, `states`, `fields`, `areas`, `iterations`, `me` | `comment`, `update` (`--tag`, `--untag`), `create`, `link`, `unlink`, `attach` | `queue`, `cancel`, `retry` (pipelines) |
-| `pipelines`, `pipeline`, `runs`, `run` (stage, job, task), `why`, `log`, `artifacts`, `tests`, `changes` | | `deploy` (a release) |
-| `releases`, `release` | | |
+| `pipelines`, `pipeline`, `runs`, `run` (stage, job, task), `why`, `log`, `artifacts`, `tests`, `changes`, `approvals` | | `deploy` (a release) |
+| `release-defs`, `release-def`, `releases`, `release`, `release-why`, `release-log`, `release-tests` | `release-set` (one release) | `release-create` |
+| `environments`, `environment`, `vargroups`, `vargroup`, `pools`, `pool` | | |
 | `pr list`, `pr show`, `pr reviewers`, `pr defaults`, `check pr-reviewers <file>` | `pr create`, `pr update`, `pr comment`, `pr link`, `pr complete` | |
 
-There is no delete. A write to a work item the task is not linked to is refused; when you open **linked items** for a task (the button **Open ado for this task** on the card of a held write to a linked item, or the pop **Open to the agent**; the type says `"open": "items"`), its writes to those items run without asking you each time. A new item, a pipeline run and a deployment always wait for you: approve each once on the task page. `ado --help` and `ado <command> --help` are reads. A word that is not one of its commands (`ado workitem`) is refused with one line and shows no card (0.4.10).
+`ado --help` lists the kinds of commands (work items, pipelines, releases, environments, library, pools, pull requests) and `ado help <kind>` the commands of one with their options, so an agent reads only the kind it needs. There is no delete. A write to a work item the task is not linked to is refused; when you open **linked items** for a task (the button **Open ado for this task** on the card of a held write to a linked item, or the pop **Open to the agent**; the type says `"open": "items"`), its writes to those items run without asking you each time. A new item, a pipeline run and a deployment always wait for you: approve each once on the task page. `ado --help` and `ado <command> --help` are reads. A word that is not one of its commands (`ado workitem`) is refused with one line and shows no card (0.4.10).
 
 ## Set up
 
@@ -21,6 +22,34 @@ There is no delete. A write to a work item the task is not linked to is refused;
    Optional `"url"`: the server address (default `https://dev.azure.com`; an Azure DevOps Server such as `https://tfs.example.local/tfs`, where `org` is the collection). `"auth"`: `signin` (az) or `token` (a personal access token).
 3. Each person, once: Settings, **Programs** (the az `bin` folder) and **Network** (the CA bundle behind a proxy that inspects TLS), then **Connections**, `ado`: **Sign in** (`signin`) or paste the token (`token`; kept in `.harness/.env`, never in a file that is shared), **Test**, **Save**. The board's agent host gets the folder, the bundle and the sign-in at its next start.
 4. Try: "read ado:<id>", then "comment on it: checked" - the comment waits on the task page.
+
+## Pipelines, releases, environments, variable groups and agent pools (0.6.0)
+
+```
+ado items --assigned "<person>" --area <path> --column Doing --iteration current   the board: each item with its board column, iteration, start and target dates, tags
+ado pipeline <id> --yaml [--branch B]                             the YAML file itself
+ado release-create <definition> [--artifact ALIAS=BUILD] [--var K=V] [--start STAGE ...] [--description D]   held: create a release; only the stages named with --start run
+ado release-set <release> [--env STAGE] --var K=V | --description D   held: change one release's variables (of the release, or of a stage) before a stage is deployed
+ado deploy <release> --env STAGE [--var K=V]                      held: --var sets a variable for this deployment
+ado pools [--name PART]                                           the agent pools of the organization
+ado pool <id|name>                                                each agent online or offline, what it runs now, its last job
+ado release-defs [--name PART] [--folder F]                       the classic release definitions
+ado release-def <id|name> [--values]                              artifacts, stages in order, what starts each, approvers before and after, variables, variable groups
+ado release-why <release> [--env E] [--out DIR] [--tail N]        each failed task of each stage: errors, the log lines that name an error, the end of the log; --out keeps the whole logs
+ado release-log <release> --env E --task T [--job J] [--grep W] [--tail N] [--out F]   one task's log
+ado release-tests <release> [--env E] [--stack]                   the test runs a release published, with the failed cases
+ado environments [--name PART]                                    the environments of YAML pipelines
+ado environment <id|name> [--top N]                               its resources, its approvals and checks, its latest deployments (run, stage, job, result)
+ado approvals [--all]                                             the YAML approvals that wait, and who they wait for
+ado vargroups [--name PART]                                       the variable groups of the Library
+ado vargroup <id|name> [--values]                                 its variables, its key vault, its approvals and checks
+```
+
+`release-create` waits for the person's approval like `deploy` (a run), `release-set` like a write; the card names the definition, every stage that runs (`start`), the artifacts and the variables. A release is created with every stage manual for it, so nothing starts behind the card: a stage named with `--start` keeps its own trigger when that is the release's start or stages that also run, else it is deployed at once. `release-set` reads the whole release and writes it back (Releases - Update Release); a deploying stage is not changed. A secret is never set on a command line. The jobs that wait for a free agent are not in Azure DevOps' documented API, so `ado pool` shows the agents only.
+
+`ado item` shows the board column, the start, target and finish dates and the story points; `ado items` lists them, with `--assigned`, `--area`, `--column` and `--iteration current`. A start or target date is changed with `ado update <id> --field "Start Date=2026-12-10"`. `ado release` lists every task of each stage with its state and time; `ado release-def` the steps of each stage, task groups unfolded (`--inputs` for their inputs).
+
+The rest are reads. `ado run <run>` now says who a stage held by an approval waits for. A variable's value shows only with `--values` (in `--json` too), so values stay out of the chat unless the agent needs them; a secret's value is never given by Azure DevOps. `release-tests` reads the test runs of the release's first six weeks (Test Runs - Query takes a release only inside a window of at most 7 days).
 
 ## Pull requests (0.4.17)
 
@@ -70,3 +99,4 @@ Skills: `ado-workitem`, `ado-pr`, `ado-pipeline-triage`, `ado-release`. To name 
 - The test is `ado --conn {conn} me --short`: while the harness tests a connection that is not saved yet, it hands the connection over as `HARNESS_CONNECTION_<NAME>_ORG`, `_PROJECT`, `_URL` and the token as `_TOKEN` (or `_PASSWORD`); `ado --conn NAME` reads those, else the saved connection. No other environment variable changes the connection (0.4.7 removed the test switches for the address, the organization, the project and the token, so a call cannot land elsewhere than the connection the gate judged): a test or a lab saves a connection with a `url`.
 - The cloud keeps releases on `vsrm.dev.azure.com`; with another `url` the release address is under the same server.
 - `az` is only needed for the `signin` way in.
+- The held card shows every value of a repeated option (`--tag a --tag b`, `--var`, `--field`, `--param`, `--start`): before 0.6.0 the card showed only the first.

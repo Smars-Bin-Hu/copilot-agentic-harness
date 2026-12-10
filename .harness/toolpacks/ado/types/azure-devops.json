@@ -74,15 +74,15 @@
       "verb": "write"
     },
     {
-      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*(?:comment|update|create|link|unlink|attach)\\b",
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*(?:comment|update|create|link|unlink|attach|release-set)(?![\\w-])",
       "verb": "write"
     },
     {
-      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*(?:queue|cancel|retry|deploy)\\b",
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*(?:queue|cancel|retry|deploy|release-create)(?![\\w-])",
       "verb": "exec"
     },
     {
-      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*(?:version|check|me|item|items|comments|history|links|attachments|queries|query|tags|types|states|fields|areas|iterations|pipelines|pipeline|runs|run|why|log|artifacts|tests|changes|releases|release)\\b",
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*(?:version|check|me|item|items|comments|history|links|attachments|queries|query|tags|types|states|fields|areas|iterations|pipelines|pipeline|runs|run|why|log|artifacts|tests|changes|releases|release|release-defs|release-def|release-why|release-log|release-tests|environments|environment|approvals|pools|pool|vargroups|vargroup|help)(?![\\w-])",
       "verb": "read"
     }
   ],
@@ -90,21 +90,21 @@
     "item": "(?<![\\w-])(?<!pr )(?:item|comment|update|comments|history|links|attachments|link|unlink|attach)\\s+(\\d+)",
     "run": "\\b(?:run|why|log|artifacts|tests|changes|cancel|retry)\\s+(\\d+)",
     "pipeline": "\\b(?:pipeline|queue)\\s+(\\S+)",
-    "release": "\\b(?:release|deploy)\\s+(\\d+)",
+    "release": "\\b(?:release|deploy|release-set)\\s+(\\d+)",
     "state": "\\bupdate\\b.*?(?<![\\w-])--state[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
     "title": "\\b(?:update|create)\\b.*?(?<![\\w-])--title[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
     "assign": "\\bupdate\\b.*?(?<![\\w-])--assign[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
-    "tag": "\\b(?:update|create)\\b.*?(?<![\\w-])--tag[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
-    "untag": "\\bupdate\\b.*?(?<![\\w-])--untag[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
-    "field": "\\bupdate\\b.*?(?<![\\w-])--field[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
+    "tag": "(?<![\\w-])--tag[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
+    "untag": "(?<![\\w-])--untag[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
+    "field": "(?<![\\w-])--field[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
     "type": "\\bcreate\\b.*?(?<![\\w-])--type[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
     "parent": "\\bcreate\\b.*?(?<![\\w-])--parent[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
     "area": "\\b(?:update|create)\\b.*?(?<![\\w-])--area[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
     "iteration": "\\b(?:update|create)\\b.*?(?<![\\w-])--iteration[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
     "branch": "\\bqueue\\b.*?(?<![\\w-])--branch[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
-    "param": "\\bqueue\\b.*?(?<![\\w-])--param[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
-    "var": "\\bqueue\\b.*?(?<![\\w-])--var[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
-    "env": "\\bdeploy\\b.*?(?<![\\w-])--env[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
+    "param": "(?<![\\w-])--param[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
+    "var": "(?<![\\w-])--var[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
+    "env": "\\b(?:deploy|release-set)\\b.*?(?<![\\w-])--env[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
     "stage": "\\bretry\\b.*?(?<![\\w-])--stage[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
     "pr": "\\bpr\\s+(?:show|update|comment|link|complete)\\s+(\\d+)",
     "source": "\\bpr\\s+create\\b.*?(?<![\\w-])--source[\\s=]+[\\\"']?((?<=\\\")[^\\\"]*|(?<=')[^']*|[^\\s\\\"']+)",
@@ -113,7 +113,11 @@
     "workitem": "(?<![\\w-])--work-item[\\s=]+[\\\"']?(\\d+)",
     "merge": "\\bpr\\s+complete\\b.*?(?<![\\w-])--merge-type[\\s=]+[\\\"']?((?<=\\\")[^\\\"]*|(?<=')[^']*|[^\\s\\\"']+)",
     "reviewers": "(?<![\\w-])--reviewer[\\s=]+[\\\"']?((?<=\\\")[^\\\"]*|(?<=')[^']*|[^\\s\\\"']+)",
-    "required": "(?<![\\w-])--required-reviewer[\\s=]+[\\\"']?((?<=\\\")[^\\\"]*|(?<=')[^']*|[^\\s\\\"']+)"
+    "required": "(?<![\\w-])--required-reviewer[\\s=]+[\\\"']?((?<=\\\")[^\\\"]*|(?<=')[^']*|[^\\s\\\"']+)",
+    "definition": "\\brelease-create\\s+[\\\"']?((?<=\\\")[^\\\"]*|(?<=')[^']*|[^\\s\\\"']+)",
+    "start": "(?<![\\w-])--start[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
+    "artifact": "(?<![\\w-])--artifact[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
+    "description": "\\b(?:release-create|release-set)\\b.*?(?<![\\w-])--description[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)"
   },
   "rules": {
     "none": {
@@ -277,6 +281,49 @@
       "text": {
         "en": "Run {1} again",
         "zh": "重新跑 run {1}"
+      }
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*release-create\\s+[\\\"']?([^\\s\\\"']+)(?=(?:.*?(?<![\\w-])--start(?=[\\s=])){2})",
+      "text": {
+        "en": "Create a release of {1} and run several stages (start)",
+        "zh": "新建 {1} 的一个 release，并运行多个 stage（见 start）"
+      },
+      "note": {
+        "en": "Only the stages in start run; the other stages wait",
+        "zh": "只运行 start 里的 stage；其余 stage 不会运行"
+      }
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*release-create\\s+[\\\"']?([^\\s\\\"']+)(?=.*?(?<![\\w-])--start[\\s=]+[\\\"']?([^\\s\\\"']+))",
+      "text": {
+        "en": "Create a release of {1} and run its stage {2}",
+        "zh": "新建 {1} 的一个 release，并运行 stage {2}"
+      },
+      "note": {
+        "en": "Only the stages in start run; the other stages wait",
+        "zh": "只运行 start 里的 stage；其余 stage 不会运行"
+      }
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*release-create\\s+[\\\"']?([^\\s\\\"']+)",
+      "text": {
+        "en": "Create a release of {1} (no stage starts)",
+        "zh": "新建 {1} 的一个 release（不启动任何 stage）"
+      }
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*release-set\\s+(\\d+)(?=.*?(?<![\\w-])--env[\\s=]+[\\\"']?([^\\s\\\"']+))",
+      "text": {
+        "en": "Change variables of release {1} in {2}",
+        "zh": "修改 release {1} 在 {2} 的变量"
+      }
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*release-set\\s+(\\d+)",
+      "text": {
+        "en": "Change release {1}",
+        "zh": "修改 release {1}"
       }
     },
     {

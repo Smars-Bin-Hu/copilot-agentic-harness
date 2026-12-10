@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -1462,9 +1463,14 @@ class ShippedFactoryPacks(ToolpackCase):
             if folder.is_dir():
                 self.assertEqual(toolpacks.problems(self.root, folder), [], folder.name)
         listed = json.loads((REPO / ".harness" / "toolpacks" / "ado" / "toolpack.json").read_text(encoding="utf-8"))["commands"]
-        out = subprocess.run([sys.executable, str(REPO / ".harness" / "toolpacks" / "ado" / "bin" / "ado"), "--help"], capture_output=True, text=True, check=False).stdout
+        program = str(REPO / ".harness" / "toolpacks" / "ado" / "bin" / "ado")
+        out = subprocess.run([sys.executable, program, "--help"], capture_output=True, text=True, check=False).stdout  # 0.6.0: the kinds; `ado help <kind>` the commands of one
+        kinds = [line.split()[0] for line in out.split("Kinds", 1)[1].splitlines()[1:] if line.startswith("  ")]
+        self.assertIn("releases", kinds)
+        for kind in kinds:
+            out += subprocess.run([sys.executable, program, "help", kind], capture_output=True, text=True, check=False).stdout
         for word in listed:
-            self.assertIn(word, out, word)
+            self.assertRegex(out, r"(?<![\w-])" + re.escape(word) + r"(?![\w-])", word)
 
     @staticmethod
     def ado_program():

@@ -1,6 +1,6 @@
 ---
 name: ado-workitem
-description: 'Read Azure DevOps work items and write to them, with the ado program: read an item with its links, comments and history, list items, run a saved query, add a comment, change state, fields or tags, link items, attach a file, create an item. Use when the user names a work item (ado:<id>), asks what one says or what changed, or asks to update or create one. Keywords: work item, ticket, user story, bug, comment, state, tag, link, attachment, create a ticket, iteration, area, saved query.'
+description: 'Read Azure DevOps work items and write to them, with the ado program: read an item with its links, comments and history, list items, run a saved query, add a comment, change state, fields or tags, link items, attach a file, create an item. Use when the user names a work item (ado:<id>), asks what one says or what changed, or asks to update or create one. Keywords: work item, ticket, user story, bug, board, board column, comment, state, tag, link, attachment, create a ticket, iteration, sprint, area, start date, target date, saved query.'
 type: unit
 specificTo: generic
 ---
@@ -21,10 +21,10 @@ Find the connection first: `harness connections find <words>` (system and enviro
 **Read** (runs without asking):
 
 ```
-ado item 12345            fields, tags, parent, children, related, attached files, description
+ado item 12345            fields, board column, dates, tags, parent, children, related, attached files, description
 ado comments 12345        ado history 12345 (who changed what, when)
 ado links 12345           ado attachments 12345 [--out <folder>]
-ado items --mine          also --type Bug --state Active --tag x --iteration <path> --all, or --query "<WIQL>"
+ado items --mine          also --assigned "<person>" --type Bug --state Active --column Doing --tag x --area <path> --iteration <path>|current --all, or --query "<WIQL>"
 ado queries               the saved queries; ado query <id or "Shared Queries/Name">
 ado tags                  the tags in use
 ```
@@ -38,6 +38,7 @@ ado tags                  the tags in use
    ```
    ado comment 12345 --text "line one\nline two"   (`\n` is a line break, `\\` one backslash, any other backslash stays; or --file <the file of the next paragraph>)
    ado update 12345 --state Resolved --tag urgent --untag old --field priority=2
+   ado update 12345 --field "Start Date=2026-12-10" --field "Target Date=2026-12-12"
    ado link 12345 --to 12300 --type parent      --to is the parent of 12345; child | related too
    ado unlink 12345 --to 12300
    ado attach 12345 --file <path>

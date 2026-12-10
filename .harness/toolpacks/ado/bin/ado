@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ado: Azure DevOps for the agent, one plain command per thing to do (tool pack `ado`, 0.4).
+"""ado: Azure DevOps for the agent, one plain command per thing to do (tool pack `ado`, 0.6). `ado --help` lists the kinds of commands, `ado help <kind>` the commands of one.
 
 The agent never builds an `az rest` call: this program knows the addresses, the API versions, the JSON patch forms and the HTML of a description (a comment goes as Markdown). The
 organization, the project and the server address come from the harness connection of type `azure-devops`; the sign-in is the Azure CLI's (`signin`: one
@@ -7,11 +7,14 @@ organization, the project and the server address come from the harness connectio
 VS Code was started with.
 
 Reads    me, item, items, comments, history, links, attachments, queries, query, tags, types, states, fields, areas, iterations,
-         pipelines, pipeline, runs, run, why, log, artifacts, tests, changes, releases, release
+         pipelines, pipeline, runs, run, why, log, artifacts, tests, changes, approvals
+         release-defs, release-def, releases, release, release-why, release-log, release-tests
+         environments, environment, pools, pool, vargroups, vargroup (a variable's value only with --values; a secret's never)
          pr list, pr show, pr defaults, pr reviewers
 Writes   comment, update, create, link, unlink, attach     (the gate holds them; a write to an item the task is not linked to is refused)
          pr create, pr update, pr comment, pr link, pr complete   (held the same way; `pr complete` has no option that skips the branch policies)
-Exec     queue, cancel, retry, deploy                       (the gate holds them like a write: the person approves each on the task page)
+Writes   release-set                                     (one release's variables and description; held like a write)
+Exec     queue, cancel, retry, deploy, release-create        (the gate holds them like a write: the person approves each on the task page)
 There is no delete. `--json` (before or after the command) prints what Azure DevOps answered, whole (why and log: the same facts as JSON). `--conn NAME` picks a connection: the saved one, or, while the harness tests a connection not saved yet, the one in HARNESS_CONNECTION_<NAME>_* variables.
 The connection is only ever the saved one or the one the harness hands over while it tests (no environment variable can point this program elsewhere): a test or a lab uses a connection with a `url`.
 """
@@ -29,7 +32,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 PR_REVIEWERS_FILE = ("tools", "ado", "pr-reviewers.json")  # in `company/` of the knowledge base: the approvers of pull requests, as Azure DevOps names them
@@ -40,7 +43,8 @@ COMMENTS = "7.1-preview.4"
 STAGES = "7.1-preview.1"
 FIELDS = {"title": "System.Title", "state": "System.State", "assigned": "System.AssignedTo", "area": "System.AreaPath", "iteration": "System.IterationPath",
           "priority": "Microsoft.VSTS.Common.Priority", "description": "System.Description", "tags": "System.Tags", "reason": "System.Reason"}
-LIST_FIELDS = "System.Id,System.WorkItemType,System.Title,System.State,System.AssignedTo,System.ChangedDate"
+LIST_FIELDS = "System.Id,System.WorkItemType,System.Title,System.State,System.AssignedTo,System.ChangedDate,System.BoardColumn,System.IterationPath,System.Tags,Microsoft.VSTS.Scheduling.StartDate,Microsoft.VSTS.Scheduling.TargetDate"
+DATES = (("Microsoft.VSTS.Scheduling.StartDate", "start"), ("Microsoft.VSTS.Scheduling.TargetDate", "target"), ("Microsoft.VSTS.Scheduling.FinishDate", "finish"), ("Microsoft.VSTS.Scheduling.DueDate", "due"))
 RELATIONS = {"parent": "System.LinkTypes.Hierarchy-Reverse", "child": "System.LinkTypes.Hierarchy-Forward", "related": "System.LinkTypes.Related"}
 RELATION_NAMES = {value: key for key, value in RELATIONS.items()}
 QUIET = {"System.Rev", "System.ChangedDate", "System.Watermark", "System.AuthorizedDate", "System.RevisedDate", "System.AuthorizedAs", "System.PersonId", "System.ChangedBy",
@@ -316,11 +320,13 @@ def item(ado: Ado, args) -> str:
     def show(kind):  # noqa: E306
         return [f"#{row['id']} {near.get(row['id'], {}).get('type', '')} \"{near.get(row['id'], {}).get('title', '')}\" [{near.get(row['id'], {}).get('state', '')}]" for row in rows if row["kind"] == kind]
     lines = [f"#{found.get('id')}  {fields.get('System.WorkItemType', '')}  {fields.get('System.Title', '')}",
-             f"state      {fields.get('System.State', '')}" + (f" ({fields['System.Reason']})" if fields.get("System.Reason") else ""),
+             f"state      {fields.get('System.State', '')}" + (f" ({fields['System.Reason']})" if fields.get("System.Reason") else "") + (f"   board column {fields['System.BoardColumn']}" if fields.get("System.BoardColumn") else ""),
              f"assigned   {who(fields.get('System.AssignedTo')) or '-'}",
              f"area       {fields.get('System.AreaPath', '')}",
              f"iteration  {fields.get('System.IterationPath', '')}",
-             f"priority   {fields.get('Microsoft.VSTS.Common.Priority', '-')}",
+             f"priority   {fields.get('Microsoft.VSTS.Common.Priority', '-')}" + "".join(f"   {label} {fields[key]}" for key, label in (("Microsoft.VSTS.Scheduling.StoryPoints", "story points"), ("Microsoft.VSTS.Scheduling.Effort", "effort"),
+                                                                                                                     ("Microsoft.VSTS.Scheduling.RemainingWork", "remaining")) if fields.get(key) not in (None, "")),
+             "dates      " + ("   ".join(f"{label} {str(fields[key])[:10]}" for key, label in DATES if fields.get(key)) or "-"),
              f"tags       {fields.get('System.Tags', '') or '-'}",
              f"changed    {when(fields.get('System.ChangedDate'))} by {who(fields.get('System.ChangedBy')) or '-'}",
              f"comments   {fields.get('System.CommentCount', 0)}"]
@@ -344,22 +350,36 @@ def item_table(ado: Ado, ids, args) -> str:
     rows = ado.call("GET", ado.api + "wit/workitems", {"ids": ",".join(ids), "fields": LIST_FIELDS, "api-version": API}).get("value") or []
     if args.json:
         return json.dumps(rows, indent=2)
-    return table([[row["id"], row["fields"].get("System.WorkItemType", ""), row["fields"].get("System.State", ""), who(row["fields"].get("System.AssignedTo")), row["fields"].get("System.Title", "")] for row in rows],
-                 ["id", "type", "state", "assigned", "title"])
+    def cells(row):
+        fields = row["fields"]
+        return [row["id"], fields.get("System.WorkItemType", ""), fields.get("System.State", ""), fields.get("System.BoardColumn", ""), who(fields.get("System.AssignedTo")),
+                str(fields.get("System.IterationPath", "")).split("\\")[-1], str(fields.get("Microsoft.VSTS.Scheduling.StartDate") or "")[:10], str(fields.get("Microsoft.VSTS.Scheduling.TargetDate") or "")[:10],
+                fields.get("System.Tags", ""), fields.get("System.Title", "")]
+    return table([cells(row) for row in rows], ["id", "type", "state", "column", "assigned", "iteration", "start", "target", "tags", "title"])
+
+
+def wiql_quote(value: str) -> str:
+    return "'" + str(value).replace("'", "''") + "'"
 
 
 def wiql_text(args) -> str:
     where = ["[System.TeamProject] = @project"]
     if args.mine:
         where.append("[System.AssignedTo] = @Me")
+    if args.assigned:
+        where.append(f"[System.AssignedTo] = {wiql_quote(args.assigned)}")
     if args.type:
-        where.append(f"[System.WorkItemType] = '{args.type}'")
+        where.append(f"[System.WorkItemType] = {wiql_quote(args.type)}")
     if args.iteration:
-        where.append(f"[System.IterationPath] UNDER '{args.iteration}'")
+        where.append("[System.IterationPath] = @CurrentIteration" if args.iteration.lower() == "current" else f"[System.IterationPath] UNDER {wiql_quote(args.iteration)}")
+    if args.area:
+        where.append(f"[System.AreaPath] UNDER {wiql_quote(args.area)}")
     if args.tag:
-        where.append(f"[System.Tags] CONTAINS '{args.tag}'")
+        where.append(f"[System.Tags] CONTAINS {wiql_quote(args.tag)}")
+    if args.column:
+        where.append(f"[System.BoardColumn] = {wiql_quote(args.column)}")
     if args.state:
-        where.append(f"[System.State] = '{args.state}'")
+        where.append(f"[System.State] = {wiql_quote(args.state)}")
     elif not args.all:
         where.append("[System.State] NOT IN ('Closed', 'Done', 'Removed')")
     return "SELECT [System.Id] FROM WorkItems WHERE " + " AND ".join(where) + " ORDER BY [System.ChangedDate] DESC"
@@ -734,23 +754,34 @@ def yaml_parameters(text: str) -> list:
     return found
 
 
-def pipeline_parameters(ado: Ado, found: dict, branch: str = "") -> tuple:
-    """(parameters, why not). Reads the YAML file of the definition from its repository."""
+def pipeline_yaml(ado: Ado, found: dict, branch: str = "") -> tuple:
+    """(the text of the definition's YAML file, why not)."""
     process, repo = found.get("process") or {}, found.get("repository") or {}
     if process.get("type") not in (2, None) or not process.get("yamlFilename") or not repo.get("id"):
-        return [], "not a YAML pipeline"
+        return "", "not a YAML pipeline"
     try:
         answer = ado.call("GET", ado.api + f"git/repositories/{repo['id']}/items", {"path": process["yamlFilename"], "includeContent": "true", "versionDescriptor.version": (branch or repo.get("defaultBranch") or "main").replace("refs/heads/", ""),
                                                                                    "versionDescriptor.versionType": "branch", "api-version": API})
-        return yaml_parameters(answer.get("content", "")), ""
+        return answer.get("content", ""), ""
     except Stop as error:
-        return [], str(error)[:150]
+        return "", str(error)[:150]
+
+
+def pipeline_parameters(ado: Ado, found: dict, branch: str = "") -> tuple:
+    """(parameters, why not). Reads the YAML file of the definition from its repository."""
+    text, why = pipeline_yaml(ado, found, branch)
+    return (yaml_parameters(text), "") if not why else ([], why)
 
 
 def pipeline(ado: Ado, args) -> str:
     found = ado.call("GET", ado.api + f"build/definitions/{definition(ado, args.id)}", {"api-version": API})
     if args.json:
         return json.dumps(found, indent=2)
+    if args.yaml:
+        text, why = pipeline_yaml(ado, found, args.branch)
+        if why:
+            raise Stop(f"pipeline {found.get('name')}: {why}" + ("; a classic pipeline's steps are in `ado --json pipeline " + str(found.get("id")) + "` (process.phases)" if why == "not a YAML pipeline" else ""))
+        return f"# {(found.get('process') or {}).get('yamlFilename')} on {(args.branch or (found.get('repository') or {}).get('defaultBranch') or 'main').replace('refs/heads/', '')}\n{text}"
     repo, process = found.get("repository") or {}, found.get("process") or {}
     params, why = pipeline_parameters(ado, found)
     folder = found.get("path") or "\\"
@@ -794,6 +825,11 @@ def run(ado: Ado, args) -> str:
             mark = {"succeeded": "✓", "failed": "✗", "canceled": "–", "skipped": "·", "succeededWithIssues": "!"}.get(record.get("result") or "", "…")
             issue = next((entry.get("message", "") for entry in record.get("issues") or [] if entry.get("type") == "error"), "")
             log = f"  log {record['log']['id']}" if record.get("log") and record.get("type") == "Task" else ""
+            if record.get("type") == "Checkpoint.Approval" and record.get("state") != "completed":
+                try:
+                    log = "  waits for approval by " + (approval_people(ado.call("GET", ado.api + f"pipelines/approvals/{record.get('id')}", {"$expand": "steps", "api-version": API})) or "?")
+                except Stop:
+                    log = "  waits for an approval (`ado approvals` lists them)"
             lines.append(f"{'  ' * depth}{mark} {record.get('type')}: {record.get('name')}  {seconds(record.get('startTime', ''), record.get('finishTime', ''))}{log}" + (f"\n{'  ' * (depth + 2)}{issue[:300]}" if issue else ""))
             walk(record.get("id"), depth + 1)
     walk(None, 0)
@@ -876,18 +912,7 @@ def tests(ado: Ado, args) -> str:
         return json.dumps(runs_found, indent=2)
     if not runs_found:
         return f"run {args.run} has no test result"
-    lines = []
-    for one in runs_found:
-        total, passed = one.get("totalTests", 0), one.get("passedTests", 0)
-        lines.append(f"test run {one.get('id')}  {one.get('name')}: {total} tests, {passed} passed, {total - passed - one.get('notApplicableTests', 0)} failed")
-        bad = ado.call("GET", ado.api + f"test/runs/{one['id']}/results", {"outcomes": "Failed", "$top": args.top, "api-version": API}).get("value") or []
-        for result in bad:
-            lines.append(f"  ✗ {result.get('testCaseTitle') or result.get('automatedTestName')}  ({result.get('automatedTestName', '')})")
-            if result.get("errorMessage"):
-                lines.append("      " + plain(result["errorMessage"], 400).replace("\n", "\n      "))
-            if args.stack and result.get("stackTrace"):
-                lines.append("      " + plain(result["stackTrace"], 1200).replace("\n", "\n      "))
-    return "\n".join(lines)
+    return test_lines(ado, runs_found, args)
 
 
 def changes(ado: Ado, args) -> str:
@@ -953,9 +978,12 @@ def release_definition(ado: Ado, name: str) -> str:
     if str(name).isdigit():
         return str(name)
     rows = ado.call("GET", ado.rm + "release/definitions", {"searchText": name, "api-version": API}).get("value") or []
+    exact = [row for row in rows if str(row.get("name", "")).lower() == str(name).lower()]
+    if len(exact) == 1 or len(rows) == 1:  # the search matches a part of the name: an exact name wins, else the only one found
+        return str((exact or rows)[0]["id"])
     if not rows:
-        raise Stop(f"no release definition named {name}")
-    return str(rows[0]["id"])
+        raise Stop(f"no release definition named {name}; `ado release-defs` lists them")
+    raise Stop(f"several release definitions have {name} in their name ({', '.join(str(row.get('name')) for row in rows[:10])}): give the whole name or the id")
 
 
 def releases(ado: Ado, args) -> str:
@@ -970,16 +998,23 @@ def release(ado: Ado, args) -> str:
     found = ado.call("GET", ado.rm + f"release/releases/{args.id}", {"api-version": API})
     if args.json:
         return json.dumps(found, indent=2)
-    lines = [f"release {found.get('id')}  {found.get('name')}  {found.get('releaseDefinition', {}).get('name', '')}  created {when(found.get('createdOn'))}"]
+    lines = [f"release {found.get('id')}  {found.get('name')}  {found.get('releaseDefinition', {}).get('name', '')}  created {when(found.get('createdOn'))} by {who(found.get('createdBy')) or '-'}"]
+    arts = [f"{art.get('alias')} {((art.get('definitionReference') or {}).get('version') or {}).get('name', '')}".strip() for art in found.get("artifacts") or []]
+    if arts:
+        lines.append("artifacts  " + "; ".join(arts))
+    if found.get("description"):
+        lines.append("about      " + str(found["description"])[:300])
     for env in found.get("environments") or []:
         waiting = [who(entry.get("approver")) for entry in env.get("preDeployApprovals") or [] if entry.get("status") == "pending"]
-        lines.append(f"  {env.get('name')}: {env.get('status')}" + (f"  waits for approval by {', '.join(waiting)}" if waiting else ""))
-        step = (env.get("deploySteps") or [{}])[-1]
-        for phase in step.get("releaseDeployPhases") or []:
-            for job in phase.get("deploymentJobs") or []:
-                for task in job.get("tasks") or []:
-                    if task.get("status") in ("failed", "partiallySucceeded"):
-                        lines.append(f"    ✗ {task.get('name')}" + "".join(f"\n      error: {entry.get('message', '')[:400]}" for entry in task.get("issues") or []))
+        attempts = env.get("deploySteps") or []
+        lines.append(f"  {env.get('name')}: {env.get('status')}" + (f"  waits for approval by {', '.join(waiting)}" if waiting else "") + (f"  (attempt {len(attempts)})" if len(attempts) > 1 else ""))
+        for phase, job, task in release_tasks(env):
+            mark = TASK_MARKS.get(str(task.get("status") or ""), "…")
+            lines.append(f"    {mark} {task.get('name')}  {seconds(task.get('startTime') or '', task.get('finishTime') or '')}".rstrip())
+            if mark == "✗" or task.get("status") == "partiallySucceeded":
+                lines += [f"      error: {entry.get('message', '')[:400]}" for entry in task.get("issues") or []]
+    if any(line.startswith("    ✗ ") for line in lines):
+        lines.append(f"(the logs: `ado release-why {found.get('id')}`; one task's whole log: `ado release-log {found.get('id')} --env <name> --task <name>`)")
     return "\n".join(lines)
 
 
@@ -991,8 +1026,567 @@ def deploy(ado: Ado, args) -> str:
         raise Stop(f"release {args.release} has no environment {args.env}; its environments: {', '.join(str(env.get('name')) for env in envs) or 'none'}")
     if match.get("status") in ("inProgress", "queued"):
         raise Stop(f"{match.get('name')} of release {args.release} is already {match.get('status')}")
-    ado.call("PATCH", ado.rm + f"release/releases/{args.release}/environments/{match.get('id')}", {"api-version": API}, {"status": "inProgress", "scheduledDeploymentTime": None, "comment": args.comment or ""})
-    return f"deployment of release {args.release} to {match.get('name')} started (it was {match.get('status')}): `ado release {args.release}` shows it"
+    body = {"status": "inProgress", "scheduledDeploymentTime": None, "comment": args.comment or ""}
+    given = pairs(args.var, "--var")
+    if given:
+        known = {**(found.get("variables") or {}), **(match.get("variables") or {})}
+        check_variables(given, known, f"release {args.release} ({match.get('name')})")
+        body["variables"] = {key: {"value": value} for key, value in given.items()}
+    ado.call("PATCH", ado.rm + f"release/releases/{args.release}/environments/{match.get('id')}", {"api-version": API}, body)
+    return f"deployment of release {args.release} to {match.get('name')} started (it was {match.get('status')})" + (f", with {', '.join(sorted(given))} set for it" if given else "") + f": `ado release {args.release}` shows it"
+
+
+def check_variables(given: dict, known: dict, where: str, settable: bool = False) -> None:
+    """Each name must be a variable of that place (case ignored, as Azure DevOps reads them), not a secret, and, when `settable`, one the definition lets a release set."""
+    names = {key.lower(): (key, value or {}) for key, value in known.items()}
+    for name in given:
+        if name.lower() not in names:
+            open_ones = [key for key, value in names.values() if not value.get("isSecret") and (value.get("allowOverride") or not settable)]
+            raise Stop(f"{where} has no variable {name}; " + (f"the ones that can be set: {', '.join(sorted(open_ones))}" if open_ones else "it has none that can be set here"))
+        key, value = names[name.lower()]
+        if value.get("isSecret"):
+            raise Stop(f"{key} is a secret: its value is set in Azure DevOps by a person, never on a command line")
+        if settable and not value.get("allowOverride"):
+            raise Stop(f"{key} is not settable at release time in the definition; the ones that are: {', '.join(sorted(k for k, v in names.values() if v.get('allowOverride') and not v.get('isSecret'))) or 'none'}")
+
+
+def stage_triggers(found: dict) -> dict:
+    """{stage name: ("release" | "after" | "manual", [stages it follows])} of a release definition."""
+    out = {}
+    for env in found.get("environments") or []:
+        conditions = env.get("conditions") or []
+        after = [entry.get("name") for entry in conditions if entry.get("conditionType") in (2, "environmentState")]
+        if any(entry.get("name") == "ReleaseStarted" for entry in conditions):
+            out[env.get("name")] = ("release", [])
+        elif after:
+            out[env.get("name")] = ("after", after)
+        else:
+            out[env.get("name")] = ("manual", [])
+    return out
+
+
+def build_version(ado: Ado, art: dict, version: str) -> dict:
+    """The instanceReference of an artifact at a version: a build artifact by its build number (or its build id); another kind as written."""
+    ref = art.get("definitionReference") or {}
+    if str(art.get("type")) != "Build":
+        return {"id": version, "name": version}
+    pipeline_id = (ref.get("definition") or {}).get("id")
+    rows = ado.call("GET", ado.api + "build/builds", {"definitions": pipeline_id, "buildNumber": version, "$top": 2, "api-version": API}).get("value") or []
+    if not rows and str(version).isdigit():
+        try:
+            one = ado.call("GET", ado.api + f"build/builds/{version}", {"api-version": API})
+            rows = [one] if str((one.get("definition") or {}).get("id")) == str(pipeline_id) else []
+        except Stop:
+            rows = []
+    if not rows:
+        raise Stop(f"artifact {art.get('alias')} has no build {version} of pipeline {(ref.get('definition') or {}).get('name', pipeline_id)}; `ado runs {pipeline_id} --result succeeded` lists them")
+    return {"id": str(rows[0].get("id")), "name": rows[0].get("buildNumber"), "sourceBranch": rows[0].get("sourceBranch")}
+
+
+def release_create(ado: Ado, args) -> str:
+    number = release_definition(ado, args.definition)
+    found = ado.call("GET", ado.rm + f"release/definitions/{number}", {"api-version": API})
+    stages = [env.get("name") for env in sorted(found.get("environments") or [], key=lambda one: one.get("rank") or 0)]
+    lower = {str(name).lower(): name for name in stages}
+    start = []
+    for name in args.start or []:
+        if name.lower() not in lower:
+            raise Stop(f"{found.get('name')} has no stage {name}; its stages: {', '.join(stages)}")
+        start.append(lower[name.lower()])
+    given = pairs(args.var, "--var")
+    check_variables(given, found.get("variables") or {}, f"release definition {found.get('name')}", settable=True)
+    artifacts = []
+    for alias, version in pairs(args.artifact, "--artifact").items():
+        art = next((one for one in found.get("artifacts") or [] if str(one.get("alias", "")).lower() == alias.lower()), None)
+        if not art:
+            raise Stop(f"{found.get('name')} has no artifact {alias}; its artifacts: {', '.join(str(one.get('alias')) for one in found.get('artifacts') or []) or 'none'}")
+        artifacts.append({"alias": art.get("alias"), "instanceReference": build_version(ado, art, version)})
+    triggers = stage_triggers(found)
+    # a stage given with --start runs: by its own trigger when that is the release's start or stages that also run, else it is deployed at once; every other stage is made manual for this release
+    keep = [name for name in start if triggers.get(name, ("manual", []))[0] == "release" or (triggers[name][0] == "after" and all(one in start for one in triggers[name][1]))]
+    now = [name for name in start if name not in keep]
+    body = {"definitionId": int(number), "description": args.description or "", "isDraft": False, "reason": "none", "manualEnvironments": [name for name in stages if name not in keep]}
+    if artifacts:
+        body["artifacts"] = artifacts
+    if given:
+        body["variables"] = {key: {"value": value} for key, value in given.items()}
+    made = ado.call("POST", ado.rm + "release/releases", {"api-version": API}, body)
+    lines = [f"release {made.get('id')} ({made.get('name')}) of {found.get('name')} created"]
+    arts = [f"{art.get('alias')} {((art.get('definitionReference') or {}).get('version') or {}).get('name', '')}".strip() for art in made.get("artifacts") or []]
+    if arts:
+        lines.append("artifacts  " + "; ".join(arts))
+    by_name = {env.get("name"): env for env in made.get("environments") or []}
+    for name in now:
+        env = by_name.get(name) or {}
+        ado.call("PATCH", ado.rm + f"release/releases/{made.get('id')}/environments/{env.get('id')}", {"api-version": API}, {"status": "inProgress", "scheduledDeploymentTime": None, "comment": args.description or ""})
+        lines.append(f"  {name}: deployment started")
+    for name in keep:
+        kind, after = triggers[name]
+        lines.append(f"  {name}: starts " + ("with the release" if kind == "release" else "after " + ", ".join(after) + " succeeds"))
+    if not start:
+        lines.append("  no stage starts: `ado deploy <release> --env <stage>` deploys one")
+    other = [name for name, env in by_name.items() if name not in start and env.get("status") not in ("notStarted", None)]
+    if other:
+        lines.append(f"  note: {', '.join(other)} did not wait ({', '.join(str(by_name[name].get('status')) for name in other)}); check `ado release {made.get('id')}`")
+    return json.dumps(made, indent=2) if args.json else "\n".join(lines) + f"\n`ado release {made.get('id')}` shows it"
+
+
+def release_set(ado: Ado, args) -> str:
+    """Change one release: its variables (of the release, or of one stage with --env) and its description. The whole release is read and written back (Releases - Update Release)."""
+    found = ado.call("GET", ado.rm + f"release/releases/{args.id}", {"api-version": API})
+    given = pairs(args.var, "--var")
+    if not given and args.description is None:
+        raise Stop("say what to change: --var NAME=VALUE (more than once), with --env <stage> for a stage's variable, or --description")
+    where = found
+    if args.env:
+        where = next((env for env in found.get("environments") or [] if str(env.get("name", "")).lower() == args.env.lower()), None)
+        if where is None:
+            raise Stop(f"release {args.id} has no environment {args.env}; its environments: {', '.join(str(env.get('name')) for env in found.get('environments') or [])}")
+        if where.get("status") in ("inProgress", "queued"):
+            raise Stop(f"{where.get('name')} of release {args.id} is {where.get('status')}: change its variables after it ends")
+    if given:
+        variables = where.setdefault("variables", {})
+        check_variables(given, variables, f"release {args.id}" + (f" ({where.get('name')})" if args.env else ""))
+        names = {key.lower(): key for key in variables}
+        for name, value in given.items():
+            variables[names[name.lower()]] = dict(variables[names[name.lower()]] or {}, value=value)
+    if args.description is not None:
+        found["description"] = args.description
+    ado.call("PUT", ado.rm + f"release/releases/{args.id}", {"api-version": API}, found)
+    changed = [f"{name}" for name in given] + (["description"] if args.description is not None else [])
+    return f"release {args.id}" + (f" ({where.get('name')})" if args.env else "") + f": {', '.join(changed)} changed. A stage deployed after this uses the new values; `ado release {args.id}` shows it"
+
+
+def release_definition_names(ado: Ado, name: str = "", folder: str = "") -> list:
+    return ado.call("GET", ado.rm + "release/definitions", {"searchText": name, "path": folder, "$top": 200, "api-version": API}).get("value") or []
+
+
+def release_defs(ado: Ado, args) -> str:
+    rows = release_definition_names(ado, args.name, args.folder)
+    if args.json:
+        return json.dumps(rows, indent=2)
+    if not rows:
+        return "no release definition" + (f" whose name has {args.name}" if args.name else "")
+    return table([[row.get("id"), row.get("name"), row.get("path", "")] for row in rows], ["id", "release definition", "folder"])
+
+
+def variables_text(variables: dict, values: bool) -> str:
+    """Variables as one line: names only, or with --values the value of each (a secret's value is never given by Azure DevOps)."""
+    if not variables:
+        return "-"
+    def one(key, value):
+        value = value or {}
+        if value.get("isSecret"):
+            return f"{key} (secret)"
+        return f"{key}={value.get('value', '')}" if values else key
+    return "; ".join(one(key, value) for key, value in variables.items()) + ("" if values else "   (names only; --values shows the values)")
+
+
+def group_names(ado: Ado, ids) -> str:
+    ids = [str(one) for one in ids or []]
+    if not ids:
+        return "-"
+    try:
+        rows = ado.call("GET", ado.api + "distributedtask/variablegroups", {"groupIds": ",".join(ids), "api-version": API}).get("value") or []
+        names = {str(row.get("id")): row.get("name") for row in rows}
+    except Stop:
+        names = {}
+    return ", ".join(f"{names.get(one, '?')} ({one})" for one in ids)
+
+
+def approvers(block: dict) -> str:
+    """The approvers of a stage's pre- or post-deployment approvals, or `automatic`."""
+    people = [who(entry.get("approver")) for entry in (block or {}).get("approvals") or [] if not entry.get("isAutomated") and entry.get("approver")]
+    return ", ".join(people) if people else "automatic"
+
+
+def workflow_lines(ado: Ado, tasks: list, inputs: bool, pad: str, groups: dict, depth: int = 0) -> list:
+    """The steps of a job, in order: a task group (definitionType metaTask) is unfolded once into its own steps."""
+    lines = []
+    for task in tasks:
+        name = task.get("name") or task.get("displayName") or "?"
+        ref = task.get("task") or {}
+        kind = task.get("definitionType") or ref.get("definitionType")
+        task_id = task.get("taskId") or ref.get("id")
+        off = "" if task.get("enabled", True) else "  (disabled)"
+        when_text = f"  when {task['condition']}" if task.get("condition") and str(task.get("condition")) != "succeeded()" else ""
+        if kind == "metaTask" and depth < 2:
+            if task_id not in groups:
+                try:
+                    found = ado.call("GET", ado.api + f"distributedtask/taskgroups/{task_id}", {"api-version": API}).get("value") or []
+                    groups[task_id] = found[0] if found else {}
+                except Stop:
+                    groups[task_id] = {}
+            group = groups[task_id]
+            lines.append(f"{pad}- {name}  (task group {group.get('name', task_id)}){off}{when_text}")
+            if inputs:
+                lines += [f"{pad}    {key} = {str(value)[:160]}" for key, value in (task.get("inputs") or {}).items() if value not in ("", None)]
+            lines += workflow_lines(ado, group.get("tasks") or [], inputs, pad + "    ", groups, depth + 1)
+            continue
+        lines.append(f"{pad}- {name}{off}{when_text}")
+        if inputs:
+            lines += [f"{pad}    {key} = {str(value)[:160]}" for key, value in (task.get("inputs") or {}).items() if value not in ("", None)]
+    return lines
+
+
+def release_def(ado: Ado, args) -> str:
+    found = ado.call("GET", ado.rm + f"release/definitions/{release_definition(ado, args.id)}", {"api-version": API})
+    if args.json:
+        return json.dumps(found, indent=2)
+    lines = [f"release definition {found.get('id')}  {found.get('name')}  folder {found.get('path') or chr(92)}",
+             "artifacts"]
+    for art in found.get("artifacts") or []:
+        ref = art.get("definitionReference") or {}
+        source = (ref.get("definition") or {}).get("name") or (ref.get("repository") or {}).get("name") or ""
+        branch = (ref.get("defaultVersionBranch") or {}).get("name") or ""
+        lines.append(f"  {art.get('alias')}  {art.get('type')}  {source}" + (f"  branch {branch}" if branch else "") + ("  (primary)" if art.get("isPrimary") else ""))
+    if not found.get("artifacts"):
+        lines.append("  -")
+    lines.append("variables  " + variables_text(found.get("variables") or {}, args.values))
+    lines.append("groups     " + group_names(ado, found.get("variableGroups")))
+    lines.append("stages")
+    groups: dict = {}
+    for env in sorted(found.get("environments") or [], key=lambda one: one.get("rank") or 0):
+        after = [entry.get("name") for entry in env.get("conditions") or [] if entry.get("conditionType") in (2, "environmentState")]  # ConditionType: 1 event (ReleaseStarted), 2 a stage's state, 4 an artifact filter
+        start = "after " + ", ".join(after) if after else ("when a release starts" if any(entry.get("name") == "ReleaseStarted" for entry in env.get("conditions") or []) else "by hand")
+        lines.append(f"  {env.get('rank')}. {env.get('name')}  starts {start}")
+        lines.append(f"     approvals before: {approvers(env.get('preDeployApprovals'))}   after: {approvers(env.get('postDeployApprovals'))}")
+        for phase in env.get("deployPhases") or []:
+            lines.append(f"     {phase.get('name') or 'job'}" + (f"  ({phase.get('phaseType')})" if phase.get("phaseType") not in (None, 1, "agentBasedDeployment") else ""))
+            lines += workflow_lines(ado, phase.get("workflowTasks") or [], args.inputs, "       ", groups)
+        if env.get("variables"):
+            lines.append("     variables " + variables_text(env.get("variables"), args.values))
+        if env.get("variableGroups"):
+            lines.append("     groups    " + group_names(ado, env.get("variableGroups")))
+    return "\n".join(lines)
+
+
+def release_env(ado: Ado, release_id: str, name: str = "") -> tuple:
+    """(release, [environments]): one named (case ignored), else all of them."""
+    found = ado.call("GET", ado.rm + f"release/releases/{release_id}", {"api-version": API})
+    envs = found.get("environments") or []
+    if name:
+        envs = [env for env in envs if str(env.get("name", "")).lower() == name.lower()]
+        if not envs:
+            raise Stop(f"release {release_id} has no environment {name}; its environments: {', '.join(str(env.get('name')) for env in found.get('environments') or []) or 'none'}")
+    return found, envs
+
+
+TASK_MARKS = {"succeeded": "✓", "success": "✓", "failed": "✗", "failure": "✗", "canceled": "–", "skipped": "·", "partiallySucceeded": "!", "inProgress": "▶", "pending": "…"}
+
+
+def release_tasks(env: dict) -> list:
+    """(phase, job, task) of the last deployment attempt of an environment, in order."""
+    out = []
+    step = (env.get("deploySteps") or [{}])[-1]
+    for phase in step.get("releaseDeployPhases") or []:
+        for job in phase.get("deploymentJobs") or []:
+            for task in job.get("tasks") or []:
+                out.append((phase, job, task))
+    return out
+
+
+def release_task_log(ado: Ado, release_id, env: dict, phase: dict, task: dict) -> str:
+    return ado.call("GET", ado.rm + f"release/releases/{release_id}/environments/{env.get('id')}/deployPhases/{phase.get('id')}/tasks/{task.get('id')}/logs", {"api-version": API}, text=True)
+
+
+def error_lines(text: str, tail: int) -> tuple:
+    """(the lines that name an error, the rest of the end of the log): what `why` shows of a log."""
+    every = text.splitlines()
+    hits = [line for line in every if re.search(r"error|fail|exception|fatal", line, re.IGNORECASE)][-15:]
+    end = [line for line in every[-tail:] if line not in hits]
+    return [line[:300] for line in hits], [line[:300] for line in end]
+
+
+def release_why(ado: Ado, args) -> str:
+    found, envs = release_env(ado, args.id, args.env)
+    lines = [f"release {found.get('id')}  {found.get('name')}  {found.get('releaseDefinition', {}).get('name', '')}"]
+    facts = []
+    for env in envs:
+        bad = [(phase, job, task) for phase, job, task in release_tasks(env) if task.get("status") in ("failed", "partiallySucceeded")]
+        if not bad:
+            continue
+        for phase, job, task in bad:
+            one = {"env": env.get("name"), "job": (job.get("job") or {}).get("name", ""), "task": task.get("name"), "errors": [entry.get("message", "") for entry in task.get("issues") or [] if entry.get("issueType", entry.get("type", "error")) in ("Error", "error")],
+                   "error_lines": [], "end_of_log": [], "whole_log": ""}
+            lines += ["", f"✗ {env.get('name')} > {one['job'] or phase.get('name', '')} > {task.get('name')}"]
+            lines += [f"  error: {message[:500]}" for message in one["errors"]]
+            try:
+                text = release_task_log(ado, found.get("id"), env, phase, task)
+            except Stop as error:
+                text = ""
+                lines.append(f"  (no log: {str(error)[:200]})")
+            if text:
+                if args.out:
+                    target = Path(args.out) / f"release-{found.get('id')}-{re.sub(r'[^A-Za-z0-9_.-]+', '_', str(env.get('name')))}-task-{task.get('id')}.txt"
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(text, encoding="utf-8")
+                    one["whole_log"] = str(target)
+                    lines.append(f"  whole log: {target}")
+                one["error_lines"], one["end_of_log"] = error_lines(text, args.tail)
+                lines += ["  lines that name an error:", *("    " + line for line in one["error_lines"])] if one["error_lines"] else []
+                lines += ["  rest of the end of the log:", *("    " + line for line in one["end_of_log"])] if one["end_of_log"] else []
+            facts.append(one)
+    if not facts:
+        states = ", ".join(f"{env.get('name')}:{env.get('status')}" for env in envs)
+        lines.append(f"no failed task ({states})")
+    if args.json:
+        return json.dumps({"release": found.get("id"), "failed": facts}, indent=2, ensure_ascii=False)
+    return "\n".join(lines)
+
+
+def show_log(text: str, args, what: str, ask_again: str) -> str:
+    """A log cut as `log` cuts it: --grep, the last --tail lines, --out keeps the whole."""
+    if args.out:
+        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.out).write_text(text, encoding="utf-8")
+    lines = text.splitlines()
+    if not lines:
+        raise Stop(f"{what} is empty or does not exist; {ask_again}")
+    total = len(lines)
+    if args.grep:
+        lines = [line for line in lines if re.search(args.grep, line, re.IGNORECASE)]
+    shown = lines[-args.tail:] if args.tail else lines
+    if args.json:
+        return json.dumps({"log": what, "lines_in_log": total, "lines_matching": len(lines), "lines": shown}, indent=2, ensure_ascii=False)
+    note = ""
+    if not lines:
+        note = f"no line of the log matches {args.grep!r} ({total} lines in it)"
+    elif len(shown) < len(lines):
+        note = f"(the last {len(shown)} of {len(lines)} lines{' that match' if args.grep else ''}; --tail 0 shows all, --grep <word> filters, --out <file> keeps the whole log)"
+    return "\n".join(part for part in ("\n".join(shown), note, f"(whole log: {args.out})" if args.out else "") if part)
+
+
+def release_log(ado: Ado, args) -> str:
+    found, envs = release_env(ado, args.id, args.env)
+    env = envs[0]
+    every = release_tasks(env)
+    match = [one for one in every if str(one[2].get("name", "")).lower() == args.task.lower() and (not args.job or str((one[1].get("job") or {}).get("name", "")).lower() == args.job.lower())]
+    if not match:
+        names = sorted({str(task.get("name")) for _, _, task in every})
+        raise Stop(f"{env.get('name')} of release {args.id} has no task {args.task}; its tasks: {', '.join(names) or 'none (not deployed yet)'}")
+    if len(match) > 1:
+        failed = [one for one in match if one[2].get("status") in ("failed", "partiallySucceeded")]
+        if len(failed) == 1:
+            match = failed
+        else:
+            raise Stop(f"{len(match)} jobs ran {args.task}: say which with --job ({', '.join(str((one[1].get('job') or {}).get('name', '?')) for one in match)})")
+    phase, _job, task = match[0]
+    text = release_task_log(ado, found.get("id"), env, phase, task)
+    return show_log(text, args, f"the log of {task.get('name')} in {env.get('name')} of release {args.id}", f"`ado release {args.id}` shows what ran")
+
+
+def release_tests(ado: Ado, args) -> str:
+    """The test runs a release published: Test Runs - Query takes release ids only inside a window of at most 7 days, so the weeks from the release's start are read one by one (6 at most)."""
+    found, envs = release_env(ado, args.id, args.env)
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    start = datetime.fromisoformat(str(found.get("createdOn") or now.isoformat())[:19])
+    found_runs, seen, week = [], set(), 0
+    while week < 6 and start + timedelta(days=7 * week) <= now:
+        low = start + timedelta(days=7 * week)
+        high = min(low + timedelta(days=7), now + timedelta(minutes=1))
+        params = {"minLastUpdatedDate": low.strftime("%Y-%m-%dT%H:%M:%SZ"), "maxLastUpdatedDate": high.strftime("%Y-%m-%dT%H:%M:%SZ"), "releaseIds": found.get("id"), "$top": 100, "api-version": API}
+        if args.env:
+            params["releaseEnvIds"] = ",".join(str(env.get("id")) for env in envs)
+        for row in ado.call("GET", ado.api + "test/runs", params).get("value") or []:
+            if row.get("id") not in seen:
+                seen.add(row.get("id"))
+                found_runs.append(row)
+        week += 1
+    if args.json:
+        return json.dumps(found_runs, indent=2)
+    if not found_runs:
+        return f"release {args.id} has no test result" + (f" in {args.env}" if args.env else "") + (" (read the first 6 weeks after it started)" if week >= 6 else "")
+    names = {str(env.get("id")): env.get("name") for env in found.get("environments") or []}
+    return test_lines(ado, found_runs, args, lambda one: names.get(last_id(one.get("releaseEnvironmentUri", "")), ""))
+
+
+def test_lines(ado: Ado, runs_found: list, args, where=lambda one: "") -> str:
+    lines = []
+    for one in runs_found:
+        total, passed = one.get("totalTests", 0), one.get("passedTests", 0)
+        place = where(one)
+        lines.append(f"test run {one.get('id')}  {one.get('name')}{('  in ' + place) if place else ''}: {total} tests, {passed} passed, {total - passed - one.get('notApplicableTests', 0)} failed")
+        bad = ado.call("GET", ado.api + f"test/runs/{one['id']}/results", {"outcomes": "Failed", "$top": args.top, "api-version": API}).get("value") or []
+        for result in bad:
+            lines.append(f"  ✗ {result.get('testCaseTitle') or result.get('automatedTestName')}  ({result.get('automatedTestName', '')})")
+            if result.get("errorMessage"):
+                lines.append("      " + plain(result["errorMessage"], 400).replace("\n", "\n      "))
+            if args.stack and result.get("stackTrace"):
+                lines.append("      " + plain(result["stackTrace"], 1200).replace("\n", "\n      "))
+    return "\n".join(lines)
+
+
+# --- YAML environments, approvals and checks ---------------------------------------------------------------------------------------------------------------
+
+CHECKS = "7.1-preview.1"
+
+
+def environment_of(ado: Ado, name: str) -> dict:
+    rows = ado.call("GET", ado.api + "distributedtask/environments", {"$top": 500, "api-version": API}).get("value") or []
+    match = [row for row in rows if str(row.get("id")) == str(name) or str(row.get("name", "")).lower() == str(name).lower()]
+    if not match:
+        near = [row.get("name") for row in rows if str(name).lower() in str(row.get("name", "")).lower()]
+        raise Stop(f"no environment {name}" + (f"; close names: {', '.join(near[:10])}" if near else "; `ado environments` lists them"))
+    return match[0]
+
+
+def environments(ado: Ado, args) -> str:
+    rows = ado.call("GET", ado.api + "distributedtask/environments", {"name": f"*{args.name}*" if args.name else "", "$top": 500, "api-version": API}).get("value") or []
+    if args.json:
+        return json.dumps(rows, indent=2)
+    if not rows:
+        return "no environment" + (f" whose name has {args.name}" if args.name else "")
+    return table([[row.get("id"), row.get("name"), str(row.get("description") or "")[:60], when(row.get("lastModifiedOn"))] for row in rows], ["id", "environment", "description", "changed"])
+
+
+def checks_of(ado: Ado, kind: str, number) -> list:
+    """The approvals and checks on a resource (an environment, a variable group ...): [(name, words)]."""
+    rows = ado.call("GET", ado.api + "pipelines/checks/configurations", {"resourceType": kind, "resourceId": number, "$expand": "settings", "api-version": CHECKS}).get("value") or []
+    out = []
+    for row in rows:
+        name = (row.get("type") or {}).get("name", "?")
+        settings = row.get("settings") or {}
+        words = []
+        if settings.get("approvers"):
+            words.append("approvers " + ", ".join(who(one) for one in settings["approvers"]))
+        if settings.get("minRequiredApprovers"):
+            words.append(f"at least {settings['minRequiredApprovers']}")
+        if settings.get("displayName") and name != "Approval":
+            words.append(str(settings["displayName"]))
+        if row.get("timeout"):
+            words.append(f"timeout {row['timeout']} min")
+        if row.get("isDisabled"):
+            words.append("disabled")
+        out.append((name, ", ".join(words)))
+    return out
+
+
+def environment(ado: Ado, args) -> str:
+    env = environment_of(ado, args.id)
+    records = ado.call("GET", ado.api + f"distributedtask/environments/{env.get('id')}/environmentdeploymentrecords", {"top": args.top, "api-version": API}).get("value") or []
+    try:
+        checks = checks_of(ado, "environment", env.get("id"))
+    except Stop as error:
+        checks = [("(could not read)", str(error)[:200])]
+    if args.json:
+        return json.dumps({"environment": env, "deployments": records, "checks": checks}, indent=2)
+    lines = [f"environment {env.get('id')}  {env.get('name')}" + (f"  {env.get('description')}" if env.get("description") else ""),
+             "resources  " + (", ".join(f"{one.get('name')} ({one.get('type')})" for one in env.get("resources") or []) or "-"),
+             "checks     " + ("; ".join(f"{name}" + (f": {words}" if words else "") for name, words in checks) or "none"),
+             "latest deployments"]
+    lines.append(table([[(row.get("owner") or {}).get("id", ""), (row.get("definition") or {}).get("name", ""), row.get("stageName", ""), row.get("jobName", ""), row.get("result", "") or "running", when(row.get("finishTime") or row.get("startTime"))] for row in records],
+                       ["run", "pipeline", "stage", "job", "result", "time"]) if records else "  -")
+    return "\n".join(lines)
+
+
+def approval_people(row: dict) -> str:
+    steps = row.get("steps") or []
+    waiting = [who(step.get("assignedApprover")) for step in steps if str(step.get("status", "")).lower() in ("pending", "")]
+    need = row.get("minRequiredApprovers")
+    return ", ".join(waiting or [who(step.get("assignedApprover")) for step in steps]) + (f" (at least {need})" if need and len(steps) > 1 else "")
+
+
+def approvals(ado: Ado, args) -> str:
+    rows = ado.call("GET", ado.api + "pipelines/approvals", {"state": "" if args.all else "pending", "$expand": "steps", "top": args.top, "api-version": API}).get("value") or []
+    if args.json:
+        return json.dumps(rows, indent=2)
+    if not rows:
+        return "no approval waits" if not args.all else "no approval"
+    return table([[row.get("id"), row.get("status"), ((row.get("pipeline") or {}).get("name") or ""), ((row.get("pipeline") or {}).get("owner") or {}).get("id", ""), approval_people(row), when(row.get("createdOn")), str(row.get("instructions") or "")[:60]] for row in rows],
+                 ["approval", "status", "pipeline", "run", "waits for", "since", "instructions"])
+
+
+# --- agent pools ------------------------------------------------------------------------------------------------------------------------------------------
+
+def pool_of(ado: Ado, name: str) -> dict:
+    rows = ado.call("GET", ado.org_url + "/_apis/distributedtask/pools", {"api-version": API}).get("value") or []
+    match = [row for row in rows if str(row.get("id")) == str(name) or str(row.get("name", "")).lower() == str(name).lower()]
+    if not match:
+        raise Stop(f"no agent pool {name}; the pools: {', '.join(str(row.get('name')) for row in rows[:20]) or 'none'}")
+    return match[0]
+
+
+def pools(ado: Ado, args) -> str:
+    rows = ado.call("GET", ado.org_url + "/_apis/distributedtask/pools", {"poolName": f"*{args.name}*" if args.name else "", "api-version": API}).get("value") or []
+    if args.json:
+        return json.dumps(rows, indent=2)
+    if not rows:
+        return "no agent pool" + (f" whose name has {args.name}" if args.name else "")
+    return table([[row.get("id"), row.get("name"), "hosted" if row.get("isHosted") else "self-hosted", row.get("size", "")] for row in rows], ["id", "pool", "kind", "agents"])
+
+
+def pool(ado: Ado, args) -> str:
+    found = pool_of(ado, args.id)
+    agents = ado.call("GET", ado.org_url + f"/_apis/distributedtask/pools/{found.get('id')}/agents", {"includeAssignedRequest": "true", "includeLastCompletedRequest": "true", "api-version": API}).get("value") or []
+    if args.json:
+        return json.dumps({"pool": found, "agents": agents}, indent=2)
+    online = [one for one in agents if one.get("status") == "online" and one.get("enabled", True)]
+    busy = [one for one in online if one.get("assignedRequest")]
+    lines = [f"pool {found.get('id')}  {found.get('name')}  {'hosted' if found.get('isHosted') else 'self-hosted'}",
+             f"agents     {len(agents)}: {len(online)} online ({len(busy)} busy, {len(online) - len(busy)} free), {len([one for one in agents if one.get('status') != 'online'])} offline, {len([one for one in agents if not one.get('enabled', True)])} disabled"]
+
+    def job(request: dict) -> str:
+        if not request:
+            return ""
+        what = (request.get("definition") or {}).get("name") or request.get("planType") or ""
+        return f"{what} run {(request.get('owner') or {}).get('id', '')} {request.get('jobName') or ''}".strip()
+    rows = []
+    for one in sorted(agents, key=lambda agent: (agent.get("status") != "online", agent.get("name") or "")):
+        doing = one.get("assignedRequest") or {}
+        last = one.get("lastCompletedRequest") or {}
+        rows.append([one.get("name"), one.get("status") + ("" if one.get("enabled", True) else " (disabled)"), job(doing) + (f" since {when(doing.get('assignTime'))}" if doing else ""),
+                     (job(last) + f" {last.get('result', '')} {when(last.get('finishTime'))}").strip() if last else "", when(one.get("statusChangedOn"))])
+    if rows:
+        lines.append(table(rows, ["agent", "status", "running now", "last job", "status since"]))
+    lines.append("(the jobs that wait for a free agent are not listed by Azure DevOps' API; a run that waits shows as notStarted in `ado runs`)")
+    return "\n".join(lines)
+
+
+# --- library: variable groups ------------------------------------------------------------------------------------------------------------------------------
+
+def vargroup_of(ado: Ado, name: str) -> dict:
+    if str(name).isdigit():
+        return ado.call("GET", ado.api + f"distributedtask/variablegroups/{name}", {"api-version": API})
+    rows = ado.call("GET", ado.api + "distributedtask/variablegroups", {"groupName": name, "api-version": API}).get("value") or []
+    if not rows:
+        near = [row.get("name") for row in ado.call("GET", ado.api + "distributedtask/variablegroups", {"api-version": API}).get("value") or [] if str(name).lower() in str(row.get("name", "")).lower()]
+        raise Stop(f"no variable group {name}" + (f"; close names: {', '.join(near[:10])}" if near else "; `ado vargroups` lists them"))
+    return rows[0]
+
+
+def vargroups(ado: Ado, args) -> str:
+    rows = ado.call("GET", ado.api + "distributedtask/variablegroups", {"groupName": f"*{args.name}*" if args.name else "", "api-version": API}).get("value") or []
+    if args.json:
+        for row in rows:  # the values stay out unless asked for
+            row["variables"] = sorted((row.get("variables") or {}).keys())
+        return json.dumps(rows, indent=2)
+    if not rows:
+        return "no variable group" + (f" whose name has {args.name}" if args.name else "")
+    return table([[row.get("id"), row.get("name"), row.get("type", ""), len(row.get("variables") or {}), str(row.get("description") or "")[:60]] for row in rows], ["id", "variable group", "type", "variables", "description"])
+
+
+def vargroup(ado: Ado, args) -> str:
+    found = vargroup_of(ado, args.id)
+    if args.json:
+        if not args.values:
+            found["variables"] = {key: {"isSecret": bool((value or {}).get("isSecret"))} for key, value in (found.get("variables") or {}).items()}
+        return json.dumps(found, indent=2)
+    lines = [f"variable group {found.get('id')}  {found.get('name')}  {found.get('type', '')}" + (f"  {found.get('description')}" if found.get("description") else "")]
+    provider = found.get("providerData") or {}
+    if provider.get("vault"):
+        lines.append(f"key vault  {provider.get('vault')}")
+    for key, value in sorted((found.get("variables") or {}).items()):
+        value = value or {}
+        lines.append(f"  {key}" + (" (secret)" if value.get("isSecret") else (f" = {value.get('value', '')}" if args.values else "")))
+    if not args.values and any(not (value or {}).get("isSecret") for value in (found.get("variables") or {}).values()):
+        lines.append("(names only; --values shows the values that are not secret)")
+    try:
+        checks = checks_of(ado, "variablegroup", found.get("id"))
+        lines.append("checks     " + ("; ".join(f"{name}" + (f": {words}" if words else "") for name, words in checks) or "none"))
+    except Stop:
+        pass
+    return "\n".join(lines)
 
 
 # --- pull requests -----------------------------------------------------------------------------------------------------------------------------------------
@@ -1437,7 +2031,7 @@ def pr(ado: Ado, args) -> str:
 
 # --- the command line ----------------------------------------------------------------------------------------------------------------------------------------
 
-PACK_VERSION = "0.5.0"  # the same as toolpack.json
+PACK_VERSION = "0.6.0"  # the same as toolpack.json
 
 
 def parser() -> argparse.ArgumentParser:
@@ -1460,7 +2054,7 @@ def parser() -> argparse.ArgumentParser:
         for option in ("conn", "org", "project"):
             one.add_argument("--" + option, default=argparse.SUPPRESS, help="as before the command")
         for arg in positional:
-            if arg in ("id", "run") and name not in ("pipeline", "release", "releases", "queue", "query"):
+            if arg in ("id", "run") and name not in ("pipeline", "release", "releases", "queue", "query", "release-def", "environment", "vargroup", "pool"):
                 one.add_argument(arg, type=number)
             else:
                 one.add_argument(arg)
@@ -1470,10 +2064,13 @@ def parser() -> argparse.ArgumentParser:
     one = add("me", "who is signed in, and the connection in use")
     one.add_argument("--short", action="store_true", help="one word (the connection test)")
     add("item", "one work item: fields, tags, parent, children, related, attached files, description", "id")
-    one = add("items", "work items: --mine, --type, --iteration, --state, --tag, or --query <WIQL>")
+    one = add("items", "work items: --mine or --assigned, --type, --iteration, --area, --state, --column, --tag, or --query <WIQL>; each with its board column, iteration, start and target dates, tags")
     one.add_argument("--mine", action="store_true")
+    one.add_argument("--assigned", default="", help="a person, as Azure DevOps names them (name or email)")
+    one.add_argument("--area", default="", help="an area path: this one and those under it (ado areas)")
+    one.add_argument("--column", default="", help="a column of the board (System.BoardColumn), such as Doing")
     one.add_argument("--type", default="")
-    one.add_argument("--iteration", default="")
+    one.add_argument("--iteration", default="", help="an iteration path and those under it, or current (the team's current sprint)")
     one.add_argument("--state", default="")
     one.add_argument("--tag", default="")
     one.add_argument("--all", action="store_true", help="also closed ones")
@@ -1581,7 +2178,9 @@ def parser() -> argparse.ArgumentParser:
     period.add_argument("--current", action="store_true", help="only the one(s) of today")
     one = add("pipelines", "the pipelines (build definitions)")
     one.add_argument("--name", default="")
-    add("pipeline", "one pipeline: repository, branch, YAML file, parameters, variables, latest runs", "id")
+    one = add("pipeline", "one pipeline: repository, branch, YAML file, parameters, variables, latest runs; --yaml prints its YAML file", "id")
+    one.add_argument("--yaml", action="store_true", help="print the YAML file itself")
+    one.add_argument("--branch", default="", help="with --yaml: the YAML of this branch (the default branch when left out)")
     one = add("runs", "the latest runs of a pipeline", "pipeline")
     one.add_argument("--top", type=int, default=5)
     one.add_argument("--branch", default="")
@@ -1608,16 +2207,110 @@ def parser() -> argparse.ArgumentParser:
     one.add_argument("--stage", default="")
     one = add("releases", "the latest releases of a classic release definition, with each stage's state", "definition")
     one.add_argument("--top", type=int, default=5)
-    add("release", "one release: each stage, who it waits for, the failed tasks and their errors", "id")
+    add("release", "one release: its artifacts, each stage, who it waits for, every task with its state and time, the errors of a failed one", "id")
     one = add("deploy", "deploy a release to one environment (held for the person's approval)", "release")
     one.add_argument("--env", required=True, help="the environment's name (ado release <id> lists them)")
     one.add_argument("--comment", default="")
+    one.add_argument("--var", action="append", help="a variable NAME=VALUE for this deployment, more than once (not a secret)")
+    one = add("release-create", "create a release of a definition (held for the person's approval); no stage starts unless named with --start", "definition")
+    one.add_argument("--start", action="append", help="a stage that runs, more than once: it starts with the release or after the named stages it follows, else at once; every other stage waits")
+    one.add_argument("--artifact", action="append", help="ALIAS=VERSION: the build number (or build id) of an artifact, more than once (the definition's default version when left out)")
+    one.add_argument("--var", action="append", help="NAME=VALUE: a variable the definition lets a release set, more than once (not a secret)")
+    one.add_argument("--description", default="")
+    one = add("release-set", "change one release: variables of the release, or of a stage with --env, and its description (held for the person's approval)", "id")
+    one.add_argument("--env", default="", help="the stage whose variables change")
+    one.add_argument("--var", action="append", help="NAME=VALUE, more than once (not a secret)")
+    one.add_argument("--description", default=None)
+    one = add("release-defs", "the classic release definitions", )
+    one.add_argument("--name", default="", help="a part of the name")
+    one.add_argument("--folder", default="", help="only those in this folder (\\\\Team\\\\Data)")
+    one = add("release-def", "one release definition: artifacts, stages in order, what starts each, approvers, the steps of each stage (task groups unfolded), variables, variable groups", "id")
+    one.add_argument("--values", action="store_true", help="also the variables' values (never a secret's)")
+    one.add_argument("--inputs", action="store_true", help="also each step's inputs")
+    one = add("release-why", "why a release failed: each failed task of each stage, its errors, the lines of its log that name an error, the end of the log", "id")
+    one.add_argument("--env", default="", help="only this stage")
+    one.add_argument("--out", default="", help="a folder to keep each failed task's whole log in (the task's RUNS/ADO, to record as evidence)")
+    one.add_argument("--tail", type=int, default=30)
+    one = add("release-log", "the log of one task of a release's stage", "id")
+    one.add_argument("--env", required=True, help="the stage (ado release <id> lists them)")
+    one.add_argument("--task", required=True, help="the task's name, as `ado release-why` shows it")
+    one.add_argument("--job", default="", help="the job, when several jobs ran the task")
+    one.add_argument("--grep", default="")
+    one.add_argument("--tail", type=int, default=200)
+    one.add_argument("--out", default="", help="a file to keep the whole log in")
+    one = add("release-tests", "the test results a release published: counts and the failed cases with their messages", "id")
+    one.add_argument("--env", default="", help="only this stage")
+    one.add_argument("--top", type=int, default=50)
+    one.add_argument("--stack", action="store_true", help="also the stack traces")
+    one = add("environments", "the environments of YAML pipelines")
+    one.add_argument("--name", default="", help="a part of the name")
+    one = add("environment", "one environment: its resources, approvals and checks, latest deployments (which run, stage, result)", "id")
+    one.add_argument("--top", type=int, default=10)
+    one = add("approvals", "the approvals of YAML pipelines that wait, and who they wait for")
+    one.add_argument("--all", action="store_true", help="also the ones answered")
+    one.add_argument("--top", type=int, default=50)
+    one = add("pools", "the agent pools of the organization")
+    one.add_argument("--name", default="", help="a part of the name")
+    add("pool", "one agent pool: each agent online or offline, what it runs now, its last job", "id")
+    one = add("vargroups", "the variable groups (Library)")
+    one.add_argument("--name", default="", help="a part of the name")
+    one = add("vargroup", "one variable group: its variables (names; --values for the values), its key vault, its approvals and checks", "id")
+    one.add_argument("--values", action="store_true", help="also the values (never a secret's)")
+    sub.add_parser("help", help="the commands by kind: ado help <kind>").add_argument("kind", nargs="?", default="")
     return top
 
 
 COMMANDS = {name: globals()[name] for name in ("me", "item", "items", "comments", "history", "links", "attachments", "queries", "query", "tags", "comment", "update", "create", "link", "unlink", "attach",
                                                 "types", "states", "fields", "areas", "iterations", "pipelines", "pipeline", "runs", "run", "why", "log", "artifacts", "tests", "changes",
-                                                "queue", "cancel", "retry", "releases", "release", "deploy", "pr")}
+                                                "queue", "cancel", "retry", "releases", "release", "deploy", "pr",
+                                                "release_defs", "release_def", "release_why", "release_log", "release_tests", "release_create", "release_set", "environments", "environment", "approvals",
+                                                "pools", "pool", "vargroups", "vargroup")}
+COMMANDS = {name.replace("_", "-"): command for name, command in COMMANDS.items()}
+
+KINDS = [  # `ado --help` and `ado help <kind>`: the commands by kind, so a reader takes only the kind it needs
+    ("workitems", "work items: read, search, comment, change", ["me", "item", "items", "comments", "history", "links", "attachments", "queries", "query", "tags", "types", "states", "fields", "areas", "iterations",
+                                                               "comment", "update", "create", "link", "unlink", "attach"]),
+    ("pipelines", "build and YAML pipelines: runs, why a run failed, logs, tests, changes, approvals; queue, cancel, retry", ["pipelines", "pipeline", "runs", "run", "why", "log", "artifacts", "tests", "changes", "approvals", "queue", "cancel", "retry"]),
+    ("releases", "classic releases: definitions and their steps, releases, why one failed, task logs, tests; create, change, deploy", ["release-defs", "release-def", "releases", "release", "release-why", "release-log", "release-tests",
+                                                                                                                            "release-create", "release-set", "deploy"]),
+    ("environments", "environments of YAML pipelines: deployments, approvals and checks", ["environments", "environment", "approvals"]),
+    ("library", "variable groups", ["vargroups", "vargroup"]),
+    ("pools", "agent pools: which agents are online, busy, offline", ["pools", "pool"]),
+    ("pr", "pull requests: list, show, reviewers, defaults; create, update, comment, link, complete", ["pr"]),
+]
+
+
+def one_usage(name: str, command: argparse.ArgumentParser) -> str:
+    """`ado <name> <positional> [--option X] ...` on one line, without the options every command has."""
+    parts, positional = [], []
+    for action in command._actions:  # noqa: SLF001 - argparse keeps them here
+        if isinstance(action, argparse._SubParsersAction):  # noqa: SLF001
+            positional.append("{" + ",".join(action.choices) + "}")
+        elif not action.option_strings:
+            positional.append(f"<{action.dest}>" if action.nargs != "?" else f"[<{action.dest}>]")
+        elif action.dest not in ("help", "json", "conn", "org", "project"):
+            flag = action.option_strings[-1] if action.option_strings[-1].startswith("--") else action.option_strings[0]
+            word = flag if action.nargs == 0 else f"{flag} {action.dest.upper()}"
+            parts.append(word if action.required else f"[{word}]")
+    return " ".join(["ado", name, *positional, *parts])
+
+
+def kinds_help(kind: str, top: argparse.ArgumentParser) -> str:
+    """The overview (no kind), or each command of one kind with its usage and what it does."""
+    if not kind:
+        return "\n".join(["usage: ado [--conn NAME] [--json] <command> ...",
+                          "Azure DevOps for the agent. Reads run; a write, a run or a deployment waits for the person's approval on the task page. There is no delete.", "",
+                          "Kinds (`ado help <kind>` lists the commands of one, `ado <command> --help` its options):",
+                          *(f"  {name:<13}{text}" for name, text, _ in KINDS), "", "Also: ado version; ado check pr-reviewers <file>."])
+    found = next((one for one in KINDS if one[0] == kind.lower()), None)
+    if not found:
+        raise Stop(f"no kind {kind}; the kinds: {', '.join(name for name, _, _ in KINDS)}")
+    sub = next(action for action in top._actions if isinstance(action, argparse._SubParsersAction))  # noqa: SLF001 - argparse keeps them here
+    helps = {choice.dest: choice.help for choice in sub._choices_actions}  # noqa: SLF001
+    lines = [f"{found[0]}: {found[1]}", ""]
+    for name in found[2]:
+        lines += [one_usage(name, sub.choices[name]), f"    {helps.get(name, '')}"]
+    return "\n".join(lines)
 
 
 TOP_OPTIONS = ("--conn", "--org", "--project", "--json", "--version", "-h", "--help")
@@ -1649,7 +2342,12 @@ def main(argv=None) -> int:
     if "pr" in given and any("bypass" in word.lower() for word in given):
         print("ado: a pull request is completed under the branch policies: there is no option that skips them (the person does that in Azure DevOps, with their own rights).", file=sys.stderr)
         return 2
-    args = parser().parse_args(argv)
+    words = [word for word in given if word not in ("--json",)]
+    if words in (["-h"], ["--help"]):
+        print(kinds_help("", parser()))
+        return 0
+    top = parser()
+    args = top.parse_args(argv)
     try:
         for stream in (sys.stdout, sys.stderr):
             try:
@@ -1658,6 +2356,9 @@ def main(argv=None) -> int:
                 pass
         if args.command == "version":
             print(f"ado {PACK_VERSION}")
+            return 0
+        if args.command == "help":  # no connection needed
+            print(kinds_help(args.kind, top))
             return 0
         if args.command == "check":  # a company file of this pack, checked on its own: no connection is needed
             print(check_file(args))

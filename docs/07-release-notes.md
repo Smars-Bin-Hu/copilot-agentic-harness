@@ -9,6 +9,12 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.24 (2026-12-09)
+
+### Added
+
+- **`harness tools launch-env` says where the proxy was found** (1.9.24): a line `proxy from` beside `proxy`: `environment`, `saved` (the Network page), `company` (the recipe), `system` (the fixed setting), `script` (what the system answers by its configuration script) or `git` (your Git settings). `proxy` is now the one the board's programs get, the kept one included.
+
 ## 1.9.23 (2026-12-09)
 
 ### Added

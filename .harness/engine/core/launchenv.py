@@ -428,8 +428,8 @@ def _winhttp_answer(url: str) -> str:  # pragma: no cover - Windows only; the ca
 
 
 def git_config_files(environ: Optional[Dict[str, str]] = None, home: Optional[Path] = None) -> List[Path]:
-    env = os.environ if environ is None else environ
-    base = Path(home) if home is not None else Path.home()
+    env = procenv.environ() if environ is None else environ
+    base = Path(home) if home is not None else procenv.home()
     named = env.get("GIT_CONFIG_GLOBAL")
     if named:
         return [Path(named)]

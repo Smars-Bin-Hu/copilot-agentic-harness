@@ -336,6 +336,13 @@ class ProxyForTheHost(LaunchEnvCase):
             launchenv.looked_up(now=100.0 + launchenv.LOOK_KEEP_S + 2, fresh=True)
             self.assertEqual(len(calls), 6, "`fresh` asks again")
 
+    def test_the_launch_env_command_says_where_the_proxy_was_found(self) -> None:  # 1.9.23
+        from modules.gate import commands
+
+        with mock.patch.object(launchenv, "proxy_found", return_value=("127.0.0.1:9000", "script")):
+            shown = commands._launch_state(self.root)
+        self.assertEqual((shown["proxy"], shown["proxy_from"]), ("127.0.0.1:9000", "script"))
+
     def test_the_lookup_goes_environment_then_system_then_the_slower_sources(self) -> None:
         with mock.patch.object(launchenv.procenv, "environ", return_value={}), mock.patch.object(launchenv, "_system_proxies", return_value={}), \
                 mock.patch.object(launchenv, "looked_up", return_value={"found": "127.0.0.1:9000", "by": "script"}) as slow:

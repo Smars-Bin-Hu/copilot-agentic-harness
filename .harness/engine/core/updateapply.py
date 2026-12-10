@@ -234,7 +234,9 @@ def _stage_from_zip(zip_path: Path, version: str, stage: Path) -> None:
 def _stage_from_git(root: Path, repo: str, version: str, stage: Path) -> None:
     folder = update_dir(root) / f"clone-{os.getpid()}"
     _rmtree(folder)
-    environment = dict(os.environ)
+    from . import procenv
+
+    environment = dict(procenv.environ())
     try:
         from . import launchenv
 

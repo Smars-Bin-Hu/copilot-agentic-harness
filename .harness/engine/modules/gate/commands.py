@@ -301,7 +301,8 @@ def _wait(root: Path, args: Any) -> Dict[str, Any]:
 def _launch_state(root: Path) -> Dict[str, Any]:
     from core import launchenv
 
-    return dict(launchenv.state(root), extra=sorted(launchenv.extra(root)))
+    found, by = launchenv.proxy_found(root)  # what the board's programs get, and where it was found (environment, saved, company, system, script, git)
+    return dict(launchenv.state(root), extra=sorted(launchenv.extra(root)), proxy=found, proxy_from=by)
 
 
 def _export(root: Path, out: str) -> Dict[str, Any]:

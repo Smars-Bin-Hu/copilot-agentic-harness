@@ -36,13 +36,17 @@ class FindTests(unittest.TestCase):
             place.write_bytes(b"")
         return environ
 
-    def test_windows_takes_edge_before_chrome(self) -> None:
-        found = boardwindow.browser("win32", self.windows("chrome", "edge"))
-        self.assertEqual(found.name, "msedge.exe")
+    def test_windows_takes_chrome_before_edge(self) -> None:
+        """1.9.30 (the person): Chrome first on Windows too, also the one in the user's own folder; Edge when there is no Chrome."""
+        self.assertEqual(boardwindow.browser("win32", self.windows("chrome", "edge")).name, "chrome.exe")
+        self.assertEqual(boardwindow.browser("win32", self.windows("chrome-local", "edge")).name, "chrome.exe")
 
-    def test_windows_takes_chrome_when_there_is_no_edge_also_from_the_users_own_folder(self) -> None:
+    def test_windows_takes_edge_when_there_is_no_chrome(self) -> None:
+        self.assertEqual(boardwindow.browser("win32", self.windows("edge")).name, "msedge.exe")
+
+    def test_windows_finds_chrome_in_the_machines_folder_before_the_users_own(self) -> None:
         self.assertIn("Local", str(boardwindow.browser("win32", self.windows("chrome-local"))))
-        self.assertIn("Program Files", str(boardwindow.browser("win32", self.windows("chrome"))))  # the machine's own comes first
+        self.assertIn("Program Files", str(boardwindow.browser("win32", self.windows("chrome", "chrome-local"))))  # the machine's own comes first
 
     def test_windows_with_neither_and_with_no_folder_names_finds_none(self) -> None:
         self.assertIsNone(boardwindow.browser("win32", self.windows()))
@@ -81,6 +85,19 @@ class CommandTests(unittest.TestCase):
             self.addCleanup(made[0].wait)
             self.addCleanup(made[0].kill)
             self.assertIsNone(made[0].poll())
+            self.assertIsNone(boardwindow.failed())  # it runs: no failure
+
+    def test_failed_tells_an_error_that_comes_after_the_wait_and_nothing_else(self) -> None:
+        """1.9.30: a browser that ends with an error after `SOON` was taken for one that opened. An end with 0 (`open`, a hand-over to the running browser) is no failure."""
+        with mock.patch.object(boardwindow, "SOON", 0.05):
+            self.assertTrue(boardwindow.start([sys.executable, "-c", "import time; time.sleep(0.6); raise SystemExit(7)"]))
+            self.assertIsNone(boardwindow.failed())
+            boardwindow.STARTED[-1].wait()
+            self.assertEqual(boardwindow.failed(), 7)
+            self.assertTrue(boardwindow.start([sys.executable, "-c", "pass"]))
+            self.assertIsNone(boardwindow.failed())
+        self.assertFalse(boardwindow.start(["/no/such/program", "x"]))
+        self.assertIsNone(boardwindow.failed())  # nothing was started: `open` said False already
 
 
 class OpenTests(TaskCase):
@@ -111,12 +128,26 @@ class OpenTests(TaskCase):
         self.assertEqual(started, [boardwindow.command(Path("/Applications/Google Chrome.app"), URL)])
         self.assertEqual(tabs, [])
 
-    def test_no_browser_a_failed_start_and_a_start_that_raises_open_the_tab(self) -> None:
-        for name, more in (("none", {"program": None}), ("failed", {"starts": False}), ("raised", {"starts": OSError("refused")})):
+    def test_no_browser_opens_the_tab(self) -> None:
+        done, _started, tabs = self.opened(program=None)
+        self.assertTrue(done)
+        self.assertEqual(tabs, [URL])
+
+    def test_a_browser_that_does_not_start_gets_no_tab(self) -> None:
+        """1.9.30 (the person): no tab behind a window that failed; `open` says False and the board tells the person."""
+        for name, more in (("failed", {"starts": False}), ("raised", {"starts": OSError("refused")})):
             with self.subTest(name):
-                done, _started, tabs = self.opened(**more)
-                self.assertTrue(done)
-                self.assertEqual(tabs, [URL])
+                done, started, tabs = self.opened(**more)
+                self.assertFalse(done)
+                self.assertEqual((len(started), tabs), (1, []))
+
+    def test_invalid_names_a_value_that_is_neither_app_nor_tab(self) -> None:
+        for value, bad in (("app", False), ("tab", False), ("Tab", True), ("window", True), (True, True), (["tab"], True)):
+            with self.subTest(value=value):
+                self.setting(value)
+                self.assertEqual(boardwindow.invalid(self.root) is not None, bad)
+        (self.root / ".harness" / "policies" / "user.override.json").write_text("{}", encoding="utf-8")
+        self.assertIsNone(boardwindow.invalid(self.root))  # the shipped `app`
 
     def test_the_setting_tab_opens_the_tab_and_any_other_value_the_app_window(self) -> None:
         self.setting("tab")
@@ -146,6 +177,26 @@ class OpenTests(TaskCase):
         self.assertTrue(words[-1].startswith("--app=http://127.0.0.1:8765/"))
         self.assertIn("#pair=", words[-1])
         tab.assert_not_called()
+
+    def test_a_page_that_asks_to_be_paired_gets_a_tab_of_the_default_browser(self) -> None:
+        """1.9.30: "Pair this browser" of a page sends `tab`: the window of another browser would not pair the one that asked."""
+        self.new()
+        board = boardserve.Board(self.root, True, 8765, [], None, 3)
+        tabs: List[str] = []
+        board.tab_opener = lambda url: tabs.append(url) or True
+        board.opener = lambda url: self.fail("the window was opened")
+        self.assertTrue(board.open_page(tab=True))
+        self.assertIn("#pair=", tabs[0])
+
+    def test_the_flags_carry_the_error_of_the_window_until_a_page_came(self) -> None:
+        self.new()
+        board = boardserve.Board(self.root, True, 8765, [], None, 3)
+        board.window_failed = lambda: 7
+        self.assertEqual(board.look_at_page(probe=True).get("window_failed"), 7)
+        board.look_at_page(served=True)
+        self.assertNotIn("window_failed", board.look_at_page())  # a page asked: it came
+        board.window_failed = lambda: None
+        self.assertNotIn("window_failed", boardserve.Board(self.root, True, 8765, [], None, 3).look_at_page(probe=True))
 
     def test_a_start_with_no_opener_of_its_own_uses_it_too(self) -> None:
         """`serve` with no `opener` (what `task board` runs): a second start that cannot reach the running board opens the address through `boardwindow`."""

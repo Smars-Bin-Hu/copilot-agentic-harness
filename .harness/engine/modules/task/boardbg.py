@@ -264,6 +264,9 @@ def wait(root: Path, port: Optional[int], ui: Any, *, start: Optional[Callable[.
                 if flags["page_paired"]:
                     ui.end(say("serve.bg.already" if running else "serve.bg.running", address=f"http://127.0.0.1:{answered}/"))
                     return ok()
+                if flags.get("window_failed") and not flags["page_seen"]:  # 1.9.30: the browser of the board's window ended with an error: it will not come, the wait ends now
+                    ui.end(say("serve.bg.window_failed", address=f"http://127.0.0.1:{answered}/", code=flags["window_failed"]), "", "warn")
+                    return ok()
             if not answered and child is not None and child.poll() is not None:
                 return failed(root, ui, say("serve.bg.why.died", code=child.returncode))
         if seconds >= limit:

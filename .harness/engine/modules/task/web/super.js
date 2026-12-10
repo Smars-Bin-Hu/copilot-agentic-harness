@@ -238,8 +238,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const TALL_KEY = "harness.super-input-height";
     const tallBtn = h("button", {type: "button", class: "sa-tall", "aria-pressed": "false"});
     const grip = h("div", {class: "sa-grip", role: "separator", "aria-orientation": "horizontal", title: t("super.input.drag")});
-    const help = h("span", {class: "fm-help sa-help", tabindex: "0", role: "img"}, "?");  // 1.9.2 (U4): the hint (the placeholder in full) shows on this mark only, not on the box: its card covered the quick buttons above
-    const box = h("div", {class: "sa-box"}, grip, field, help, newTask, direct.button, tallBtn, send);
+    const box = h("div", {class: "sa-box"}, grip, field, newTask, direct.button, tallBtn, send);  // 1.9.30 (the person): the "?" mark is gone: it said the placeholder a second time
     const complete = h("div", {class: "sa-comp", role: "listbox", hidden: "", "aria-label": t("super.route.pick")});
     // The pop-out (companion.js): a small window that stays on top of every other window. Only where the browser can open one (Document Picture-in-Picture: Chrome, Edge).
     const popUp = typeof COMPANION !== "undefined" ? h("button", {type: "button", class: "sa-pop"}, "⇱") : null;
@@ -1481,7 +1480,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const out = [];
       if (item.why === "asking") {
         const options = (questionOf(item) || {}).options || [];
-        if (options.length) out.push(h("div", {class: "sa-opts"}, h("span", {class: "sa-optk"}, t("super.ask.opts") + ":"), ...options.map((option) => h("span", {class: "sa-optc"}, String(option)))));
+        if (options.length) out.push(h("div", {class: "sa-opts"}, h("span", {class: "sa-optk"}, t("super.ask.opts") + ":"), h("span", {class: "sa-optc"}, options.map((option) => String(option)).join(" / "))));  // 1.9.30 (the person): plain words. As pills they looked like buttons, and this card cannot answer
         out.push(h("div", {class: "sa-vs"}, h("i", {"aria-hidden": "true"}, "⇢"), t("super.ask.vs")));
       }
       if (proposed(item) && item.propose.why) out.push(h("div", {class: "sa-pwhy"}, t("desk.propose.why", {why: item.propose.why})));  // the reason is on the card here (the task page keeps it under Details)
@@ -1635,7 +1634,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     function notesOf() {
       const found = data && data.notes && typeof data.notes === "object" && Array.isArray(data.notes.items) ? data.notes.items : [];
       return found.filter((one) => one && typeof one === "object" && typeof one.id === "string" && typeof one.task === "string" && NOTE_KINDS.includes(one.kind))
-        .map((one) => ({id: one.id, task: one.task, kind: one.kind, said: typeof one.said === "string" ? one.said : "", at: typeof one.at === "string" ? one.at : "", handled: one.handled === true, summary: typeof one.summary === "string" ? one.summary : "", relay: one.relay && typeof one.relay === "object" ? one.relay : null, advice: one.advice && typeof one.advice === "object" ? one.advice : null, since: typeof one.since === "string" ? one.since : ""}));  // since: a proposal's, to pair it with its own card
+        .map((one) => ({id: one.id, task: one.task, kind: one.kind, why: typeof one.why === "string" ? one.why : "", said: typeof one.said === "string" ? one.said : "", at: typeof one.at === "string" ? one.at : "", handled: one.handled === true, summary: typeof one.summary === "string" ? one.summary : "", relay: one.relay && typeof one.relay === "object" ? one.relay : null, advice: one.advice && typeof one.advice === "object" ? one.advice : null, since: typeof one.since === "string" ? one.since : ""}));  // since: a proposal's, to pair it with its own card
     }
     const noteMore = () => { const more = data && data.notes && Number(data.notes.more); return Number.isFinite(more) && more > 0 ? Math.floor(more) : 0; };
     const agoOf = (ms) => (ms ? t("super.center.ago", {time: clock(Math.max(0, (Date.now() - ms) / 1000))}) : "");
@@ -1786,7 +1785,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const mate = mates.find((item) => item.task === one.task);
       const said_ = firstLine(one.note ? one.note.said : ""), receipt = one.entry && one.entry.receipt ? one.entry.receipt : "";
       const line = receipt || said_;
-      const head = h("div", {class: "sa-fw"}, taskLink(one.task, undefined, undefined, mate || {task: one.task}), h("span", {class: "sa-why"}, t(KIND_WORD[one.kind])),
+      const was = (one.entry && one.entry.item && one.entry.item.why) || (one.note && one.note.why) || "";  // 1.9.30 (the person): a handled line keeps the name its card had (Requirement stays Requirement); it said "Waits for you" for every wait
+      const head = h("div", {class: "sa-fw"}, taskLink(one.task, undefined, undefined, mate || {task: one.task}), h("span", {class: "sa-why"}, one.kind === "wait" && was && WHY[was] ? t(WHY[was]) : t(KIND_WORD[one.kind])),
         h("span", {class: "sa-when", title: one.at ? timeFull(one.at) || timeWords(one.at, true) : ""}, agoOf(one.at)), h("span", {class: "sa-nh"}, t("super.center.handled")));
       const bub = h("div", {class: "sa-bub nbub"}, head, line ? h("div", {class: "sa-nline", title: line}, line) : null, one.summary ? h("div", {class: "sa-nsum"}, h("b", null, t("super.center.summary") + ": "), one.summary) : null,
         one.advice && one.advice.state === "done" ? adviceNode(one.advice, "", one.key) : null);  // 1.9.20: a settled requirement or plan keeps the advice it had; a line "reading" would say nothing here
@@ -2087,7 +2087,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (staffPop.hidden) return;
       staffPop.replaceChildren(h("div", {class: "sa-staff-head"}, t("super.staff.head")), ...STAFF.filter((kind) => typeof staffSet["staff_" + kind] === "boolean").map((kind) => {
         const on = staffSet["staff_" + kind] === true;
-        const row = h("button", {type: "button", class: "sa-staff-row" + (on ? " on" : ""), role: "switch", "aria-checked": on ? "true" : "false", disabled: stopSum === true ? null : "disabled", title: kind === "confirm" ? t("super.staff.confirm.tip") : ""}, h("span", null, t(STAFF_WORD[kind])), h("i", {"aria-hidden": "true"}));
+        const row = h("button", {type: "button", class: "sa-staff-row" + (on ? " on" : "") + (stopSum === true ? "" : " idle"), role: "switch", "aria-checked": on ? "true" : "false", disabled: stopSum === true ? null : "disabled", title: kind === "confirm" ? t("super.staff.confirm.tip") : ""}, h("span", null, t(STAFF_WORD[kind])), h("i", {"aria-hidden": "true"}));
         row.addEventListener("click", () => setSetting("staff_" + kind, !on));
         return row;
       }), h("div", {class: "sa-staff-foot"}, t(stopSum === true ? "super.staff.foot" : "super.staff.off")));
@@ -2155,7 +2155,6 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     function drawHolder(off) {
       if (off === undefined) off = talkOff();
       field.placeholder = fixing && !off ? t("super.grow.fix.hint") : off ? t(OFF[off]) : t("super.input.ph");
-      help.title = field.placeholder; help.setAttribute("aria-label", field.placeholder);  // 1.9.2 (U4): not on the box
     }
     let sendOff = false;
     // The send key is the stop key while the Super agent answers and nothing is typed (typed words are queued, as before).
@@ -2220,6 +2219,10 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     fixX.addEventListener("click", fixOff);
     async function ask(body, text, relay) {  // `relay`: {task, text}: the words began with "@task": the Super agent is asked to pass them on, and answers with a card for that task
       if (talkOff()) return;  // while it answers the server queues the words: superfeed.js draws them with an undo
+      if (!body && !text && talk && talk.guard && typeof talk.guard === "object" && talk.guard.why) {  // 1.9.30 (the person): words wait because nobody can judge them: no more are queued behind them. What is typed stays in the box, and the banner (why, and its one button) is pointed at
+        banner.classList.remove("sa-nudge"); void banner.offsetWidth; banner.classList.add("sa-nudge");
+        return;
+      }
       let typed = text || field.value.trim();
       const own = !body && !text ? direct.values() : null;  // 1.9.2 (N1): the reply language and the files of the options menu
       if (own && direct.reading()) return;  // a file is still being read

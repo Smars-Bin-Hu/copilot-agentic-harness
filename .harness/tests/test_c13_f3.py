@@ -122,7 +122,7 @@ class UpgradeDocsTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self.text = (REPO / "docs" / "01-quickstart.md").read_text(encoding="utf-8")
-        self.upgrade = next(line for line in self.text.splitlines() if line.startswith("- **Upgrading the harness in the same folder**"))
+        self.upgrade = next(line for line in self.text.splitlines() if line.startswith("- **Upgrading by hand, in the same folder**"))
 
     def test_it_says_the_board_syncs_the_company_content_when_it_starts_and_no_click_is_needed(self) -> None:
         self.assertIn("starts", self.upgrade)

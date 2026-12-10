@@ -133,7 +133,7 @@ PAIR_REFUSED = {"used": "serve.pair.used", "old": "serve.pair.old", "wrong": "se
 CODES_LIVE = 5  # not more live codes than this; the oldest goes
 PROBE = "X-Harness-Probe"  # sent by the launcher and the checks of a second start: a look at /api/status that is no page, so it does not set `page_seen`
 GONE = (BrokenPipeError, ConnectionAbortedError, ConnectionResetError)  # the browser closed the connection while the board was still answering (WinError 10053 on Windows)
-OPEN_WAIT = 60.0  # seconds the terminal turns its wheel for the browser to open the board (1.7.45); after it, it says how to open the page by hand
+OPEN_WAIT = 90.0  # seconds the terminal turns its wheel for the browser to open the board (1.7.45; 1.9.30, the person: 90, was 60: the window may take its time); after it, it says how to open the page by hand
 BACKGROUND_ENV = "HARNESS_BOARD_BACKGROUND"  # 1.8.11: set in the child of `task board --background`: it reads no stdin and prints no pairing code or link
 WINDOWS = os.name == "nt"
 STATUS_WAIT = 10.0  # seconds `running_board` waits for the answer of /api/status (a slow computer; 3 until 1.8.10)
@@ -513,6 +513,8 @@ class Board:
         self.woken: Optional[threading.Thread] = None  # the last wake of an agent after a decision, sent in the background (1.7.43)
         self.telling: Optional[threading.Thread] = None  # the last "tell the agent" after an approval, in the background (1.8.55)
         self.opener: Callable[[str], Any] = boardwindow.opener(root)  # 1.9.29: a window of its own (Edge or Chrome in app mode), else a tab of the default browser
+        self.tab_opener: Callable[[str], Any] = boardwindow.open_tab  # 1.9.30: what a page's "Pair this browser" opens
+        self.window_failed: Callable[[], Optional[int]] = boardwindow.failed  # 1.9.30: the exit code of a browser that ended with an error
         self.reopened = -REOPEN_EVERY
         self.first_pair = threading.Event()  # a browser paired: the wheel in the terminal stops (1.7.45)
         self.lock = threading.Lock()
@@ -622,15 +624,16 @@ class Board:
         """(1.8.32) The address the browser is opened at: a copy that is not set up lands on the wizard (the Enter screen would only say "Checking" and jump); a set-up copy on the board. The code is traded by serve.js on either page."""
         return f"{base}{'setup' if self.is_fresh() else ''}#pair={code}"
 
-    def open_page(self) -> bool:
-        """The browser of this computer, with a new code. Not more than once in REOPEN_EVERY seconds: a request must not be able to flood the screen with tabs."""
+    def open_page(self, tab: bool = False) -> bool:
+        """The browser of this computer, with a new code. Not more than once in REOPEN_EVERY seconds: a request must not be able to flood the screen with tabs.
+        `tab` (1.9.30): a page asks to be paired, so the default browser gets a tab, whatever `board_window` says: the window of another browser would not pair the one that asked."""
         with self.lock:
             if time.monotonic() - self.reopened < REOPEN_EVERY:
                 return False
             self.reopened = time.monotonic()
             self.page_served = self.page_seen = self.page_paired = False  # a new page is asked for: the flag turns true when it has come
         try:
-            return bool(self.opener(self.page_address(f"http://127.0.0.1:{self.port}/", self.new_code())))
+            return bool((self.tab_opener if tab else self.opener)(self.page_address(f"http://127.0.0.1:{self.port}/", self.new_code())))
         except Exception:  # noqa: BLE001 - the second start opens the plain address then
             return False
 
@@ -642,7 +645,14 @@ class Board:
             elif self.page_served and not probe:
                 self.page_seen = True
                 self.page_paired = self.page_paired or paired
-            return {"page_seen": self.page_seen, "page_paired": self.page_paired}
+            flags: Dict[str, Any] = {"page_seen": self.page_seen, "page_paired": self.page_paired}
+        try:
+            code = None if flags["page_seen"] else self.window_failed()  # 1.9.30: a page that came ends the question
+        except Exception:  # noqa: BLE001 - a helper
+            code = None
+        if code:
+            flags["window_failed"] = int(code)
+        return flags
 
     def new_code(self, code: str = "") -> str:
         """A pairing code, good for CODE_SECONDS and one use. The older live ones stay (a second `harness task board`, a Restart, a button pressed twice must not spoil the link in the other tab); at most CODES_LIVE, the oldest goes."""
@@ -4335,7 +4345,7 @@ def handler_for(board: Board) -> type:
                 cookie = f"{board.cookie}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={boardpairs.SECONDS}"
                 return self.answer(200, {"paired": True}, {"Set-Cookie": cookie})
             if path == "/api/reopen":  # a second `harness task board`: this server opens the browser with a new code. The answer never holds the code, so no pairing is needed
-                return self.answer(200, {"opened": board.open_page()})
+                return self.answer(200, {"opened": board.open_page(tab=isinstance(data, dict) and data.get("tab") is True)})
             if path == "/api/status":
                 return self.answer(200, {"paired": board.paired(self.token()), "started": board.version, "now": disk_version(board.root), "vscode": board.link.status(), "root": str(board.root), **board.look_at_page(paired=board.paired(self.token()), probe=bool(self.headers.get(PROBE)))})
             if path == "/api/shutdown":  # the stop button of every page (1.8.11): the paired browser only. The answer goes first, then the main loop ends
@@ -5094,7 +5104,10 @@ def page_flags(port: int) -> Dict[str, bool]:
             found = json.load(answer) if answer.status == 200 else {}
     except (OSError, ValueError):
         return {"page_seen": False, "page_paired": False}
-    return {"page_seen": isinstance(found, dict) and found.get("page_seen") is True, "page_paired": isinstance(found, dict) and found.get("page_paired") is True}
+    flags: Dict[str, Any] = {"page_seen": isinstance(found, dict) and found.get("page_seen") is True, "page_paired": isinstance(found, dict) and found.get("page_paired") is True}
+    if isinstance(found, dict) and isinstance(found.get("window_failed"), int) and not isinstance(found.get("window_failed"), bool):
+        flags["window_failed"] = found["window_failed"]  # 1.9.30: the browser of the board's window ended with this error code
+    return flags
 
 
 def stop_file(root: Path) -> Optional[Path]:
@@ -5390,9 +5403,16 @@ def wait_for_browser(board: Board, address: str, out: Any, limit: Optional[float
     began = time.monotonic()
     shown = 0
     turn = 0
+    code = None
     while not board.first_pair.wait(every):
         seconds = time.monotonic() - began
         if seconds >= limit:
+            break
+        try:
+            code = board.window_failed()  # 1.9.30: a browser that ended with an error will not come: the wait ends now
+        except Exception:  # noqa: BLE001
+            code = None
+        if code:
             break
         line = f"{WHEEL[turn % len(WHEEL)]} " + say("serve.waiting", seconds=int(seconds))
         turn += 1
@@ -5405,7 +5425,7 @@ def wait_for_browser(board: Board, address: str, out: Any, limit: Optional[float
     paired = board.first_pair.is_set()
     try:
         out.write("\r" + " " * shown + "\r")
-        print(say("serve.opened" if paired else "serve.not_seen", address=address), file=out, flush=True)
+        print(say("serve.opened", address=address) if paired else say("serve.window.failed", address=address, code=code) if code else say("serve.not_seen", address=address, seconds=int(limit)), file=out, flush=True)
     except (OSError, ValueError):
         pass
     wait_for_enter(board, address, out, early=0.0 if not paired else EARLY_ENTER)

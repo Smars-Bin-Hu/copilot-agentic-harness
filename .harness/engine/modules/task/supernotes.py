@@ -335,6 +335,7 @@ class Notes:
         waits = {(str(item.get("task")), str(item.get("why")), str(item.get("since") or "")) for item in items}
         open_tasks = {str(mate.get("task")) for mate in view.get("mates") or [] if isinstance(mate, dict)}
         waiting = {str(item.get("task")) for item in items}  # an answer is open while its task still waits for the person
-        return [{"id": note["id"], "task": note["task"], "kind": kind_of(note["why"]), "said": note["said"], "at": note["at"],
+        return [{"id": note["id"], "task": note["task"], "kind": kind_of(note["why"]), "why": note["why"], "said": note["said"], "at": note["at"],  # 1.9.30: `why` too: a handled line keeps the name of what it was (Requirement), not the word of its kind
+
                  "handled": self._handled(note, waits, open_tasks, waiting), **({"since": note["since"]} if note["why"] == "propose" else {})}
                 for note in self.notes.values()]  # 1.9.10: a proposal's note says when it was made: a task may have several, and the page pairs each with its own card

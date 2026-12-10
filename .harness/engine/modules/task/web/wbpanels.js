@@ -739,9 +739,11 @@ const WBPANELS = (function () {
       hover.replaceChildren(...hoverCard(info));
       hover.hidden = false;
       const box = node.getBoundingClientRect(), width = hover.offsetWidth || 300, height = hover.offsetHeight || 220;
-      const left = box.left > width + 24 ? box.left - width - 10 : box.right + 10;
+      const under = node.classList.contains("sa-mate") || node.classList.contains("wbp-t");  // an avatar (of the team row, of the picture); a line or a row keeps the side  // 1.9.30 (the person): the card of an avatar stands under it (above when there is no room), inside the window. Beside it, it covered the rail of the window
+      const left = under ? box.left + box.width / 2 - width / 2 : box.left > width + 24 ? box.left - width - 10 : box.right + 10;
+      const top = under ? (box.bottom + 8 + height <= innerHeight - 8 ? box.bottom + 8 : box.top - height - 8) : box.top - 6;
       hover.style.left = Math.round(clamp(left, 8, innerWidth - width - 8)) + "px";
-      hover.style.top = Math.round(clamp(box.top - 6, 8, Math.max(8, innerHeight - height - 8))) + "px";
+      hover.style.top = Math.round(clamp(top, 8, Math.max(8, innerHeight - height - 8))) + "px";
       for (const mate of rootNode.querySelectorAll(".sa-mate.wbp-hl")) if (nameOfEl(mate) !== info.name) mate.classList.remove("wbp-hl");
       for (const mate of rootNode.querySelectorAll(".sa-mate[data-task]")) if (nameOfEl(mate) === info.name) mate.classList.add("wbp-hl");
     }

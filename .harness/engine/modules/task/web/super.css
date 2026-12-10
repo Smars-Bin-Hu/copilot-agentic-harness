@@ -665,6 +665,6 @@ ul.sa-told-v{padding-left:16px}
 @media (max-width:560px){.sa-hsum span{display:none}.sa-staff{left:auto;right:0}}
 .sp-hbar > .sa-hstaff{margin-right:2px}
 .sp-hbar > .sg-today{flex:none}
-.sp-head.sp-tight .sa-hsum span,.sp-head:not(.sp-wide) .sa-hsum span{display:none}  /* a pane with no room: the switch alone; its name is in the hover and in the list */
+.sp-head.sp-tight .sa-hsum span,.sp-head:not(.sp-named) .sa-hsum span{display:none}  /* a pane with no room: the switch alone; its name is in the hover and in the list */
 .sp-head.sp-tight .sp-hbar > .sa-hstaff{margin-left:auto}
 .sp-head.sp-tight .sp-hbar > .sa-hstaff + .sa-top{margin-left:0}

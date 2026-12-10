@@ -9,6 +9,12 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.28 (2026-12-10)
+
+### Fixed
+
+- The head of the Super view flickered at some window widths (since 1.9.27): the Super robot and the name of the **Staff mode** switch moved each other back and forth without end. The switch now shows its name by the width of the head alone.
+
 ## 1.9.27 (2026-12-09)
 
 ### Added

@@ -106,6 +106,7 @@ class FeedWordsTests(unittest.TestCase):
         self.assertIn("const topMark = sv.querySelector(\".sa-top\");", source("workbench.js"))
         self.assertIn("bar.insertBefore(topMark, right)", source("workbench.js"))
         self.assertIn("gap.left <= mid - NODE_ROOM && gap.right >= mid + NODE_ROOM", source("workbench.js"))  # the Super node rises only when the pane has room for the marks too
+        self.assertNotIn("not(.sp-wide)", (WEB / "super.css").read_text(encoding="utf-8"))  # 1.9.28: nothing that changes the bar's widths may hang on `sp-wide` (it is measured from them: the two flipped each other and the head flickered)
 
     def test_the_test_is_registered(self) -> None:
         self.assertIn(".harness/tests/test_superfeed.py", REGISTRY.read_text(encoding="utf-8"))

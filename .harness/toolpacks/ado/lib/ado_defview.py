@@ -9,6 +9,9 @@ that say six times nearly the same, and an inline script is never whole. This co
                                                     turned off are one line (--all lists them like the others); --inputs adds each input, cut at 160 characters
   ado release-steps <definition> --stage NAME --step '#N'   one step whole: its task, its condition and every input, not cut (an inline script in full);
                                                     a task group with the steps inside it
+  ado release-steps <definition> --stage NAME --files   the files each step names in its inputs (a script, a SQL file, a package): where to look in the repository
+  ado release-steps <definition> --snapshot --out FILE  the revision and one mark per step, as JSON: kept beside what was written about the definition
+  ado release-steps <definition> --since FILE       what changed since that snapshot: steps put in, taken out, changed, turned on or off; approvals; task groups
   --out FILE                                        writes what would be printed into FILE and prints one line
 
 It only reads. A variable's value is never printed here (`release-def --values` does that); an input is printed as the definition holds it.
@@ -17,7 +20,10 @@ This file lives in `lib/`, not in `bin/` (every file of `bin/` is a program on t
 """
 
 import difflib
+import hashlib
 import json
+import re
+import time
 import types
 from pathlib import Path
 
@@ -42,6 +48,9 @@ def register(add) -> None:
     one.add_argument("--inputs", action="store_true", help="with --stage: each step's inputs, cut at 160 characters")
     one.add_argument("--all", action="store_true", help="with --stage: list the steps that are turned off like the others")
     one.add_argument("--out", default=None, metavar="FILE", help="write the answer into this file and print one line")
+    one.add_argument("--files", action="store_true", help="with --stage: the files each step names in its inputs (scripts, SQL, packages), to find them in the repository")
+    one.add_argument("--snapshot", action="store_true", help="the definition as a small JSON: its revision and one mark per step, to keep beside what was written about it (with --out)")
+    one.add_argument("--since", default=None, metavar="FILE", help="what changed in the definition since the snapshot in this file")
 
 
 # --- reading ----------------------------------------------------------------------------------------------------------------------------------------------
@@ -260,13 +269,109 @@ def overview(ado, found: dict, envs: list, groups: dict) -> str:
     return "\n".join(lines)
 
 
+# --- the files a step names; a snapshot and what changed since ---------------------------------------------------------------------------------------------
+
+FILE = re.compile(r"""(?:\$\([\w.]+\)|[^\s"'=;,|<>()])+\.(?:sql|py|ps1|psm1|sh|cmd|bat|dacpac|ispac|dtsx|json|ya?ml|xml|config|zip|csv|jar|whl|ipynb)(?![\w.])""", re.IGNORECASE)
+
+
+def files_of(row: dict) -> list:
+    seen: list = []
+    for value in row["inputs"].values():
+        for name in FILE.findall(str(value)):
+            if name not in seen:
+                seen.append(name)
+    for inner in row["inside"]:
+        seen += [name for name in files_of(inner) if name not in seen]
+    return seen
+
+
+def files_text(found: dict, env: dict, jobs: list) -> str:
+    lines = [f"release definition {found.get('id')}  {found.get('name')}  revision {found.get('revision')}  stage {env.get('name')}: the files its steps name"]
+    for job, rows in jobs:
+        lines.append(job)
+        named = [(row, files_of(row)) for row in rows if row["on"]]
+        lines += [f"  #{row['n']} {row['name']}: " + ", ".join(names) for row, names in named if names]
+        without = [f"#{row['n']}" for row, names in named if not names]
+        if without:
+            lines.append("  no file named: " + " ".join(without))
+    return "\n".join(lines)
+
+
+def mark(row: dict) -> str:
+    return hashlib.sha1(whole_key(row).encode("utf-8")).hexdigest()[:12]
+
+
+def snapshot(ado, found: dict, envs: list, groups: dict) -> dict:
+    stages = {}
+    for env in envs:
+        rows = flat(jobs_of(ado, env, groups))
+        stages[str(env.get("name"))] = {"starts": starts(env), "before": m.approvers(env.get("preDeployApprovals")), "after": m.approvers(env.get("postDeployApprovals")),
+                                        "steps": [{"n": row["n"], "job": row["job"], "name": row["name"], "on": row["on"], "mark": mark(row)} for row in rows]}
+    return {"definition": found.get("id"), "name": found.get("name"), "revision": found.get("revision"), "read": time.strftime("%Y-%m-%d", time.gmtime()),
+            "variables": sorted(found.get("variables") or {}), "stages": stages,
+            "task_groups": {str(group.get("name") or key): group.get("revision") for key, group in sorted(groups.items(), key=lambda pair: str(pair[0])) if group}}
+
+
+def since_text(old: dict, new: dict) -> str:
+    """What differs between two snapshots, a line each; the first line says whether anything does."""
+    head = f"release definition {new['definition']}  {new['name']}: revision {old.get('revision')} (read {old.get('read')}) -> revision {new['revision']}"
+    lines: list = []
+    was, now = old.get("stages") or {}, new["stages"]
+    for name in was:
+        if name not in now:
+            lines.append(f"  stage {name}: gone")
+    for name, stage in now.items():
+        if name not in was:
+            lines.append(f"  stage {name}: new, {len(stage['steps'])} steps")
+            continue
+        before = was[name]
+        for key, word in (("starts", "starts"), ("before", "approvals before"), ("after", "approvals after")):
+            if before.get(key) != stage[key]:
+                lines.append(f"  stage {name}: {word}: {before.get(key)} -> {stage[key]}")
+        left, right = before.get("steps") or [], stage["steps"]
+        keys = lambda rows: [(row.get("job"), row.get("name")) for row in rows]  # noqa: E731 - one use
+        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, keys(left), keys(right), autojunk=False).get_opcodes():
+            if tag == "equal":
+                for a, b in zip(left[i1:i2], right[j1:j2]):
+                    if a.get("mark") != b["mark"]:
+                        lines.append(f"  stage {name}: ~ #{b['n']} {b['name']}: " + ("turned on" if b["on"] and not a.get("on") else "turned off" if a.get("on") and not b["on"] else "changed"))
+                continue
+            lines += [f"  stage {name}: - {row.get('name')} (was #{row.get('n')})" for row in left[i1:i2]]
+            lines += [f"  stage {name}: + #{row['n']} {row['name']}" for row in right[j1:j2]]
+    for key, word in (("variables", "variable"),):
+        gone, more = sorted(set(old.get(key) or []) - set(new[key])), sorted(set(new[key]) - set(old.get(key) or []))
+        lines += [f"  {word} {one}: gone" for one in gone] + [f"  {word} {one}: new" for one in more]
+    groups_was = old.get("task_groups") or {}
+    for name, revision in new["task_groups"].items():
+        if name in groups_was and groups_was[name] != revision:
+            lines.append(f"  task group {name}: revision {groups_was[name]} -> {revision}")
+    if not lines:
+        return head + "\nnothing changed: what was written about it still holds"
+    return head + f"\n{len(lines)} changes (~ a step that differs, + a new step, - a step taken out):\n" + "\n".join(lines)
+
+
 def release_steps(ado, args) -> str:
     found = ado.call("GET", ado.rm + f"release/definitions/{m.release_definition(ado, args.id)}", {"api-version": m.API})
     envs = sorted(found.get("environments") or [], key=lambda one: one.get("rank") or 0)
     if args.step and not args.stage:
         raise m.Stop("--step needs --stage: a step is counted inside one stage. The stages: " + ", ".join(str(env.get("name")) for env in envs))
     groups: dict = {}
-    if args.stage:
+    if args.snapshot or args.since:
+        if args.stage or args.snapshot and args.since:
+            raise m.Stop("--snapshot and --since read the whole definition: without --stage, and one of the two")
+        now = snapshot(ado, found, envs, groups)
+        if args.since:
+            try:
+                old = json.loads(Path(args.since).read_text(encoding="utf-8"))
+                assert isinstance(old, dict) and isinstance(old.get("stages"), dict)
+            except (OSError, ValueError, AssertionError):
+                raise m.Stop(f"--since {args.since}: not a snapshot. Make one with: ado release-steps {found.get('id')} --snapshot --out FILE") from None
+            if str(old.get("definition")) != str(now["definition"]):
+                raise m.Stop(f"--since {args.since} is the snapshot of release definition {old.get('definition')} ({old.get('name')}), not of {now['definition']}")
+            text = json.dumps({"old": old, "new": now}, indent=2) if args.json else since_text(old, now)
+        else:
+            text = json.dumps(now, indent=2)
+    elif args.stage:
         env = next((one for one in envs if str(one.get("name", "")).lower() == args.stage.lower()), None)
         if env is None:
             raise m.Stop(f"release definition {found.get('id')} has no stage {args.stage}; its stages: " + (", ".join(str(one.get("name")) for one in envs) or "none"))
@@ -274,7 +379,7 @@ def release_steps(ado, args) -> str:
         if args.json:
             text = json.dumps(find_step(jobs, args) if args.step else [{"job": name, "steps": rows} for name, rows in jobs], indent=2, default=str)
         else:
-            text = step_text(found, env, find_step(jobs, args)) if args.step else stage_text(found, env, jobs, args)
+            text = step_text(found, env, find_step(jobs, args)) if args.step else files_text(found, env, jobs) if args.files else stage_text(found, env, jobs, args)
     else:
         text = json.dumps(found, indent=2) if args.json else overview(ado, found, envs, groups)
     if args.out:

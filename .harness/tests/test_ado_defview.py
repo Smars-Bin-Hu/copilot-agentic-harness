@@ -206,6 +206,48 @@ class AdoReleaseSteps(HarnessTestCase):
             self.assertIn("not into a folder of the harness", done.stderr)
             self.assertFalse((self.root / path).exists(), path)
 
+    def test_files_lists_what_each_step_names(self) -> None:
+        out = self.ok("release-steps", "7", "--stage", "DEV", "--files")
+        lines = out.splitlines()
+        self.assertEqual(lines[0], "release definition 7  orders-release  revision 14  stage DEV: the files its steps name")
+        self.assertEqual(lines[1:], ["Agent job", "  #1 Extract files: $(System.DefaultWorkingDirectory)/_orders/drop.zip", "  #4 Deploy database: orders.dacpac, smoke.sql",
+                                     "  #5 Run load sql: _framework/run.py, sql/load_orders.sql", "  no file named: #2"])
+
+    def test_a_snapshot_and_what_changed_since(self) -> None:
+        self.assertEqual(self.ok("release-steps", "7", "--snapshot", "--out", "kb/snapshot.json").strip()[:6], "wrote ")
+        kept = json.loads((self.root / "kb" / "snapshot.json").read_text(encoding="utf-8"))
+        self.assertEqual((kept["definition"], kept["revision"], kept["variables"], kept["task_groups"]), (7, 14, ["Key", "SqlServer"], {"deploy-dacpac-group": 3}))
+        self.assertEqual([step["name"] for step in kept["stages"]["DEV"]["steps"]], [step["name"] for step in STEPS])
+        self.assertNotIn("sql-dev-01", json.dumps(kept), "no value of a variable")
+        self.assertNotIn("Write-Host", json.dumps(kept), "a mark, not the input")
+        same = self.ok("release-steps", "7", "--since", "kb/snapshot.json")
+        self.assertIn("revision 14 (read ", same)
+        self.assertIn("-> revision 14\nnothing changed: what was written about it still holds", same)
+        before = copy.deepcopy(DEFINITION)
+        self.addCleanup(lambda: (DEFINITION.clear(), DEFINITION.update(before), TASK_GROUP.update(revision=3)))
+        dev = DEFINITION["environments"][0]["deployPhases"][0]["workflowTasks"]
+        dev[1]["inputs"]["script"] = "echo new"
+        dev[2]["enabled"] = True
+        del dev[4]
+        dev.insert(0, {"taskId": "zz-1", "version": "1.*", "name": "Send mail", "enabled": True, "definitionType": "task", "inputs": {"to": "team"}})
+        DEFINITION["environments"][3]["preDeployApprovals"] = {"approvals": [{"isAutomated": False, "approver": {"displayName": "Bo Lead"}}]}
+        del DEFINITION["environments"][5]
+        DEFINITION["revision"] = 17
+        DEFINITION["variables"]["Batch"] = {"value": "9"}
+        TASK_GROUP["revision"] = 4
+        out = self.ok("release-steps", "7", "--since", "kb/snapshot.json").splitlines()
+        self.assertTrue(out[0].endswith("-> revision 17"), out[0])
+        self.assertEqual(out[1], "8 changes (~ a step that differs, + a new step, - a step taken out):")
+        text = "\n".join(out)
+        for line in ("  stage Notify: gone", "  stage DEV: + #1 Send mail", "  stage DEV: ~ #3 Copy to share: changed", "  stage DEV: ~ #4 Old copy: turned on", "  stage DEV: - Run load sql (was #5)",
+                     "  stage PRD: approvals before: Ana Owner -> Bo Lead", "  variable Batch: new", "  task group deploy-dacpac-group: revision 3 -> 4"):
+            self.assertIn(line, text)
+        for arguments, said in ((("release-steps", "7", "--since", "kb/none.json"), "not a snapshot. Make one with: ado release-steps 7 --snapshot --out FILE"),
+                                (("release-steps", "7", "--snapshot", "--stage", "DEV"), "without --stage")):
+            done = self.ado(*arguments)
+            self.assertEqual(done.returncode, 1, arguments)
+            self.assertIn(said, done.stderr)
+
     def test_json_gives_the_rows(self) -> None:
         rows = json.loads(self.ok("--json", "release-steps", "7", "--stage", "DEV"))
         self.assertEqual([step["name"] for step in rows[0]["steps"]], [step["name"] for step in STEPS])

@@ -36,3 +36,15 @@ ado release-steps <definition> --stage S --step STEP [--job J]   one step whole:
 - **One stage.** The steps that are turned off are one line (`off: #3 Old copy`); `--all` lists them like the others. A task group shows the steps inside it as `#4.1`, `#4.2`. `--inputs` adds the inputs, cut at 160 characters, with how long the whole is.
 - **One step.** `STEP` is its name or `#N`; `#N.K` is a step inside a task group. An inline script is printed line by line. With several jobs in the stage, `--job` (its name or number) says which.
 - `--json` gives the same rows as JSON.
+
+### For what is written about a definition: files, a snapshot, what changed
+
+```text
+ado release-steps <definition> --stage S --files          the files each step names in its inputs (a script, a SQL file, a package)
+ado release-steps <definition> --snapshot --out FILE      the revision and one mark per step, as JSON
+ado release-steps <definition> --since FILE               what changed since that snapshot
+```
+
+- `--files` is where to look in the repository for what a step runs. It reads the inputs only: a file that a script opens by itself is not there.
+- A snapshot holds names, the revision and a mark (a hash) per step: no input and no variable's value. Keep it beside the notes or cards written from the definition.
+- `--since` says `nothing changed` or lists, per stage, the steps put in (`+`), taken out (`-`), changed, turned on or off (`~`), a change of approvals or of how the stage starts, variables that came or went (names only), and a task group with a new revision. What is listed is what the notes must be read against again.

@@ -923,10 +923,12 @@ A second release line, on the branch `smars-beta`. Each of its releases holds th
   - `--stage S --files` lists the files each step names in its inputs.
   - `--snapshot` keeps the revision and one mark per step; `--since FILE` says what changed since: the way to know that notes written about a definition are out of date. Neither holds an input or a variable's value.
 - **What the last releases did**: `ado release-history <definition>` reads the last 20 releases (`--top`, 50 at most). Per stage: attempts, how they ended, the median time, the steps that failed most. With `--stage`: per step its runs, failures and median time, the messages of its failures with their count and last release, and whether a rerun then succeeded.
+  - With `--stage`, a step's `#N` is its number in the definition as it is now, the same `ado release-steps` and `ado step-set` use (a step turned off still counts).
+- **The pack's two release skills name the new commands**, so an agent finds them without `ado --help`.
 - **A new stage and a new definition, as copies**: `ado stage-add --def D --like STAGE --name NEW` puts in a stage that is a copy of one (its place and its start condition can be said; it has no schedule). `ado def-clone D --name NEW` creates a definition that is a copy, or `--count N` copies; a copy has no trigger and no schedule, and its secret variables are empty and listed by name.
   - Both wait for your approval; with `--check` as the last word they only say what would be written.
   - A copy deploys where the original deploys until its variables are changed. There is no delete: a copy made for a trial is removed in Azure DevOps by hand.
-  - Checked against a stand-in server only.
+  - Checked against a stand-in server only, with the commands alone and with a real agent (read a pipeline and write a note; copy a definition, add a step and a stage, each held for approval).
 
 ### Fixed
 

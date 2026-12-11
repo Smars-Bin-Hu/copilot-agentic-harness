@@ -1,6 +1,6 @@
 ---
 name: ado-release-edit
-description: 'Change the steps of an Azure DevOps classic release pipeline with the ado program: add a step after or before another (a copy of a step there, or a task by name), change a step''s inputs or name, turn a step on or off; in a release definition, in one release not deployed yet, or in a task group. Use when the user asks to edit a release pipeline, add a script step to a stage, change the arguments or the script a step runs, or turn a step off. Keywords: edit release pipeline, add step, add task, release step, task group, step inputs, arguments, disable step, release definition.'
+description: 'Change the steps of an Azure DevOps classic release pipeline with the ado program: add a step after or before another (a copy of a step there, or a task by name), change a step''s inputs or name, turn a step on or off; in a release definition, in one release not deployed yet, or in a task group. Also add a stage that is a copy of another, and copy a whole definition. Use when the user asks to edit a release pipeline, add a script step to a stage, change the arguments or the script a step runs, or turn a step off. Keywords: edit release pipeline, add step, add stage, copy pipeline, clone definition, add task, release step, task group, step inputs, arguments, disable step, release definition.'
 type: unit
 specificTo: generic
 ---
@@ -31,7 +31,7 @@ When the user says "the pipeline", it is `--def`. Use `--release` only when they
 
 ## Step-by-Step Workflows
 
-1. Look first: `ado release-def <definition> --inputs` (the definition by id or name; `ado release-defs --name <part>` when unsure). It shows every stage, its jobs and steps in order (task groups unfolded) and each step's inputs. Find the step to change, or the step to put the new one after, and a step that already does what the new one should do (the same task: a Python script of the framework repository, a PowerShell, a SQL run).
+1. Look first: `ado release-steps <definition> --stage <stage>` for a large definition (one step whole: `--step '#N'`), or `ado release-def <definition> --inputs` (the definition by id or name; `ado release-defs --name <part>` when unsure). It shows every stage, its jobs and steps in order (task groups unfolded) and each step's inputs. Find the step to change, or the step to put the new one after, and a step that already does what the new one should do (the same task: a Python script of the framework repository, a PowerShell, a SQL run).
 2. Write the command, with `--check` as its last word, and run it. It reads, says what would change and lists the job's steps as they would be, and writes nothing. For a task group it also lists the release definitions that use it.
    - A new step like one that is there (the usual way: the same task, version and inputs, then the inputs that differ):
      `ado step-add --def <definition> --stage <stage> --after "<step>" --like "<step to copy>" --name "<new name>" --input "arguments=<new arguments>" --check`
@@ -42,6 +42,8 @@ When the user says "the pipeline", it is `--def`. Use `--release` only when they
    - Several steps could be the one to copy (two Python steps that run different things): ask the user which, naming them.
    - A stage with more than one job: add `--job "<job>"`.
    - Change one step: `ado step-set --def <definition> --stage <stage> --step "<step>" [--input name=value ...] [--name "<new name>"] [--enable | --disable] --check`.
+   - A new stage like one that is there: `ado stage-add --def <definition> --like <stage> --name <new stage> [--after <stage> | --before <stage> | --first | --last] [--start after:<stage> | manual | release] --check`. Without `--start` ask the user how it starts; `manual` starts nothing by itself.
+   - A copy of a whole definition, to try a change away from the real one or to make several alike: `ado def-clone <definition> --name <new name> [--folder <path>] [--count N] --check`. The copy has no trigger and no schedule, and it deploys to the same places as the original: say so, and change what must differ before a release of the copy is created. Secret variables come over with no value: the user fills them in by hand.
 3. Tell the user what the check said: where the step goes, what it runs, and who is touched (the "Who is touched" column; for a task group, the definitions it listed).
 4. Run the same command without `--check`. It is held for the person's approval: tell the user what waits, wait for the answer, and run the same command again once it is approved.
 5. Show the result: `ado release-def <definition> --inputs` for the stage you changed.

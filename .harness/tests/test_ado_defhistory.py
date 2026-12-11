@@ -76,6 +76,9 @@ class Server:
                 if parts.path.endswith("/release/definitions"):
                     text = (query.get("searchText") or [""])[0].lower()
                     self.answer({"value": [one for one in ({"id": 7, "name": "orders-release"}, EMPTY) if text in one["name"]]})
+                elif parts.path.endswith("/release/definitions/7"):
+                    steps = [{"name": name, "enabled": name != "Old copy", "taskId": "t", "definitionType": "task", "inputs": {}} for name in ("Extract files", "Copy to share", "Old copy", "Run load sql")]
+                    self.answer({"id": 7, "name": "orders-release", "environments": [{"id": 1, "name": "DEV", "rank": 1, "deployPhases": [{"name": "Run on agent", "workflowTasks": steps}]}]})
                 elif parts.path.endswith("/release/releases"):
                     if (query.get("definitionId") or [""])[0] != "7":
                         self.answer({"value": []})
@@ -152,12 +155,13 @@ class AdoReleaseHistory(HarnessTestCase):
         self.assertEqual(lines, [HEAD, "stage DEV",
                                  "#1 Extract files  runs 8  failed 0  skipped 0  median 1m00s",
                                  "#2 Copy to share  runs 7  failed 0  skipped 0  median 1m30s",
-                                 "#3 Run load sql  runs 7  failed 3  skipped 1  median 2m05s",
+                                 "#4 Run load sql  runs 7  failed 3  skipped 1  median 2m05s",
                                  "    Timeout expired: the load took longer than 30 minutes  x2  last Release-56, 2026-12-01",
                                  "    then: rerun succeeded 2 of 2 times",
                                  "    Login failed for user 'svc_load'  x1  last Release-54, 2026-11-27",
                                  "only in older releases",
-                                 "  Copy files  runs 1  failed 0  skipped 0  median 1m40s"])
+                                 "  Copy files  runs 1  failed 0  skipped 0  median 1m40s",
+                                 "#N is the step's number in the definition as it is now: `ado release-steps` and `ado step-set` count the same way."])
 
     def test_a_stage_that_never_failed_says_nothing_below_its_steps(self) -> None:
         lines = self.ok("release-history", "orders-release", "--stage", "IST").splitlines()
@@ -187,7 +191,7 @@ class AdoReleaseHistory(HarnessTestCase):
         said = self.ok("release-history", "7", "--stage", "DEV", "--out", "notes/history.txt")
         text = (self.root / "notes" / "history.txt").read_text(encoding="utf-8")
         self.assertEqual(said.strip(), f"wrote {len(text.splitlines())} lines to notes/history.txt")
-        self.assertIn("#3 Run load sql", text)
+        self.assertIn("#4 Run load sql", text)
         for path in (".harness/policies/made-by-out.json", ".github/hooks/x.json", "notes/../.harness/x.txt"):
             done = self.ado("release-history", "7", "--out", path)
             self.assertEqual(done.returncode, 1, path)
@@ -200,7 +204,7 @@ class AdoReleaseHistory(HarnessTestCase):
         dev = found["stages"][0]
         self.assertEqual((dev["stage"], dev["attempts"], dev["failed"], dev["median_seconds"], dev["failed_most"]), ("DEV", 8, 3, 280.0, [{"step": "Run load sql", "count": 3}]))
         steps = json.loads(self.ok("release-history", "7", "--stage", "DEV", "--json"))["steps"]
-        self.assertEqual([step["n"] for step in steps], ["#1", "#2", "#3"])
+        self.assertEqual([step["n"] for step in steps], ["#1", "#2", "#4"])  # as the definition counts them now: its step #3 is turned off and never ran
         self.assertEqual(steps[2]["failures"][0], {"message": "Timeout expired: the load took longer than 30 minutes", "count": 2, "last_release": "Release-56", "last_date": "2026-12-01", "rerun_got_through": 2, "rerun_of": 2})
 
     def test_it_is_listed_with_the_releases(self) -> None:

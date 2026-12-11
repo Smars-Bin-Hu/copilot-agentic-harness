@@ -172,7 +172,8 @@ def key_of(job: str, task: dict) -> tuple:
     return (job.lower(), str(task.get("name") or "?").lower())
 
 
-def stage_view(head: str, records: list, stage: str) -> tuple:
+def stage_view(head: str, records: list, stage: str, now: dict = None) -> tuple:
+    """`now`: step name -> its number in the definition today (as `release-steps` and `step-set` count it, the steps turned off included); a step not in it is shown without a number."""
     mine = sorted([record for record in records if record["stage"] == stage], key=lambda record: -(record["id"] or 0))  # newest first
     latest = next((record for record in mine if any(one["tasks"] for one in record["attempts"])), None)
     if latest is None:
@@ -183,7 +184,7 @@ def stage_view(head: str, records: list, stage: str) -> tuple:
         counters[job] = counters.get(job, 0) + 1
         key = key_of(job, task)
         if key not in numbered:
-            numbered[key] = f"#{counters[job]}"
+            numbered[key] = f"#{counters[job]}" if now is None else f"#{now[str(task.get('name'))]}" if str(task.get("name")) in now else "-"
             order.append((job, str(task.get("name") or "?"), key))
     stats: dict = {}
 
@@ -232,7 +233,7 @@ def stage_view(head: str, records: list, stage: str) -> tuple:
             lines.append(job)
             shown_job = job
         item = stats[key]
-        lines += lines_of(item, f"#{numbered[key][1:]} {name}", "  " if many else "")
+        lines += lines_of(item, f"{numbered[key]} {name}" if numbered[key] != "-" else f"{name}  (not a step of the definition now)", "  " if many else "")
         rows.append({"job": job, "n": numbered[key], "step": name, "runs": item["runs"], "failed": item["failed"], "skipped": item["skipped"],
                      "median_seconds": statistics.median(item["times"]) if item["times"] else None,
                      "failures": [{"message": text, "count": found["count"], "last_release": found["last"]["release"], "last_date": found["last"]["date"], "rerun_got_through": found["got_through"], "rerun_of": found["later"]}
@@ -242,7 +243,23 @@ def stage_view(head: str, records: list, stage: str) -> tuple:
         lines.append("only in older releases")
         for item in old:
             lines += lines_of(item, f"{item['job'] + ' ' if many else ''}{item['name']}", "  ")
+    if now is not None:
+        lines.append("#N is the step's number in the definition as it is now: `ado release-steps` and `ado step-set` count the same way.")
     return "\n".join(lines), rows
+
+
+def numbers_now(ado, definition, stage: str):
+    """Step name -> `N` in the definition as it is now, for the names that one step of the stage has; None when the definition or the stage cannot be read (the steps are then counted as they ran)."""
+    try:
+        found = ado.call("GET", ado.rm + f"release/definitions/{definition}", {"api-version": m.API})
+    except m.Stop:
+        return None  # the history still stands; its steps are then counted as they ran
+    env = next((one for one in found.get("environments") or [] if isinstance(one, dict) and str(one.get("name", "")).lower() == stage.lower()), None)
+    if env is None:
+        return None  # the stage is gone from the definition: its steps are counted as they ran
+    rows = [row for _job, steps in ado_defview.jobs_of(ado, env, {}) for row in steps]
+    names = [row["name"] for row in rows]
+    return {row["name"]: row["n"] for row in rows if names.count(row["name"]) == 1}
 
 
 def release_history(ado, args) -> str:
@@ -264,7 +281,7 @@ def release_history(ado, args) -> str:
         stage = next((one for one in stages if one.lower() == args.stage.lower()), None)
         if stage is None:
             raise m.Stop(f"release definition {definition} has no stage {args.stage}; its stages: " + (", ".join(stages) or "none"))
-        text, facts = stage_view(head, records, stage)
+        text, facts = stage_view(head, records, stage, numbers_now(ado, definition, stage))
     else:
         text, facts = overview(head, records, stages)
     if args.json:

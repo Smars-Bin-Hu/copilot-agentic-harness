@@ -200,6 +200,13 @@ class AdoReleaseSteps(HarnessTestCase):
         text = (self.root / "notes" / "step2.txt").read_text(encoding="utf-8")
         self.assertEqual(said.strip(), f"wrote {len(text.splitlines())} lines to notes/step2.txt")
         self.assertIn("line 12", text)
+        for path in (".git/config", ".claude/settings.json", "AGENTS.md", "../outside.txt", str(self.root.parent / "elsewhere.txt")):
+            done = self.ado("release-steps", "7", "--out", path)
+            self.assertEqual(done.returncode, 1, path)
+            self.assertFalse((self.root / path).exists(), path)
+        whole = self.ok("release-steps", "7", "--json")
+        self.assertNotIn("sql-dev-01", whole, "no value of a variable, as JSON too")
+        self.assertEqual(json.loads(whole)["variables"], ["Key", "SqlServer"])
         for path in (".harness/policies/made-by-out.json", ".github/hooks/x.json", "notes/../.harness/x.txt"):
             done = self.ado("release-steps", "7", "--out", path)
             self.assertEqual(done.returncode, 1, path)

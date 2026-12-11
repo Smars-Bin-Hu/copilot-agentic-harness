@@ -136,6 +136,7 @@ def stage_add(ado, args) -> str:
     new = clean_stage(stages[source])
     new["name"] = wanted
     new["conditions"] = conditions
+    new["schedules"] = []  # a copy never starts by a clock: the stage copied keeps its schedule, the new one has none
     stages.insert(at, new)
     for rank, env in enumerate(stages, 1):
         env["rank"] = rank
@@ -148,6 +149,7 @@ def stage_add(ado, args) -> str:
     lines += [f"  {env.get('rank')} {env.get('name')}" + ("   <- this one" if index == at else "") for index, env in enumerate(stages)]
     if secrets:
         lines.append("secret variables of the new stage, with no value (Azure DevOps does not return a secret's value; fill them in by hand): " + ", ".join(secrets))
+    lines.append("The new stage has no schedule (the stage copied keeps its own).")
     lines.append("The new stage's variables are copied as they are (their values are not printed here). The other stages keep their own start conditions, so a stage that started after "
                  + (behind or "the release") + " still does; change that stage's start if the new one should come between. Every release created from now on has the new stage; releases already created do not.")
     return "\n".join(lines)

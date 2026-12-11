@@ -261,7 +261,9 @@ class AdoDefEditGate(TaskCase):
             self.assertEqual(self.term(line), {}, line)
         self.assertEqual(approvals.pending(self.root, 50, file=approvals.ACTIONS), [])
         for line in ("ado stage-add --def orders-release --like IST --name UAT", "ado def-clone orders-release --name orders-copy",
-                     "ado stage-add --def 7 --like IST --name UAT --start manual --check --first", "ado def-clone 7 --name x\\ --check"):
+                     "ado stage-add --def 7 --like IST --name UAT --start manual --check --first", "ado def-clone 7 --name x\\ --check",
+                     "ado def-clone 7 --name x # --check", "ado def-clone 7 --name x #1 --check", "ado def-clone 7 --name x <<< --check", "ado def-clone 7 --name x <> --check",
+                     "ado stage-add --def 7 --like IST --name UAT ## --check", "ado step-set --def 7 --stage IST --step '#1' --disable # --check"):  # a --check the shell never hands over
             before = len(approvals.pending(self.root, 50, file=approvals.ACTIONS))
             self.assertEqual(self.term(line)["permissionDecision"], "deny", line)
             now = approvals.pending(self.root, 50, file=approvals.ACTIONS)

@@ -183,8 +183,8 @@ def _owner(systems: Dict[str, Any], names: List[str], args: str) -> Optional[str
 INTERPRETERS = shellwords.INTERPRETERS  # one list, in shellwords.py: where the gate reads the words of a shell
 _SCRIPT_EXTENSIONS = (".py", ".js", ".mjs", ".ps1", ".sh", ".rb", ".pl", ".cmd", ".bat")
 MAX_SCRIPT_BYTES = 200 * 1024
-_REDIRECT = re.compile(r"^\d*(?:>>?|<<-?|<)$")  # a redirection operator alone: its file (or here-document tag) is the next word
-_REDIRECT_WITH_FILE = re.compile(r"^\d*(?:>>?|<<-?|<)[^\s<]")  # `>f`, `2>/dev/null`, `<f`, `<<EOF`
+_REDIRECT = re.compile(r"^\d*(?:>>?|<<-?|<>|<)$")  # a redirection operator alone: its file (or here-document tag) is the next word
+_REDIRECT_WITH_FILE = re.compile(r"^\d*(?:>>?|<<-?|<>|<)[^\s<>]")  # `>f`, `2>/dev/null`, `<f`, `<<EOF`
 
 # Programs whose arguments are data to them (1.7.25): a word in their arguments that is the name of an outside system's program is only a word (`grep ado`, `cat .../ado`, `git
 # commit -m 'ado: fix'`). This is the one list; `_data_only` adds the conditions (`find` without `-exec`, `git` without `-c`...). Every other program that has the name of a listed program

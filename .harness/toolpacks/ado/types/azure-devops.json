@@ -74,7 +74,7 @@
       "verb": "write"
     },
     {
-      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*(?:step-(?:add|set)|stage-add|def-clone)\\b.*(?<!\\\\)\\s--check\\s*$",
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*(?:step-(?:add|set)|stage-add|def-clone)\\b(?!.*(?:<|(?<!--step)(?<!--after)(?<!--before)(?<!--like)\\s#)).*(?<!\\\\)\\s--check\\s*$",
       "verb": "read"
     },
     {

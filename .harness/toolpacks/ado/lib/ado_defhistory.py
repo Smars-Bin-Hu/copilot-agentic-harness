@@ -22,6 +22,8 @@ import types
 from datetime import datetime
 from pathlib import Path
 
+import ado_defview  # --out is written the same way
+
 MAX_TOP = 50
 CUT = 200  # characters of a failure message
 OK, FAILED, CANCELLED, NOT_DEPLOYED = "succeeded", "failed", "cancelled", "not deployed"
@@ -268,11 +270,5 @@ def release_history(ado, args) -> str:
     if args.json:
         text = json.dumps({"definition": definition, "name": name, "releases": len(releases), "from": dates[0], "to": dates[-1], **({"stage": stage, "steps": facts} if args.stage else {"stages": facts})}, indent=2, ensure_ascii=False)
     if args.out:
-        target = Path(args.out)
-        inside = {part.lower() for part in target.resolve().parts}
-        if inside & {".harness", ".github", ".copilot-harness"}:  # the gate lets this command run as a read: it must not be a way to write over a file of the harness
-            raise m.Stop(f"--out {args.out}: not into a folder of the harness (.harness, .github). Write it into the task folder")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text + "\n", encoding="utf-8")
-        return f"wrote {len(text.splitlines())} lines to {args.out}"
+        return ado_defview.write_out(args.out, text)
     return text

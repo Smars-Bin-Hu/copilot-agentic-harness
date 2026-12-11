@@ -350,9 +350,36 @@ def since_text(old: dict, new: dict) -> str:
     return head + f"\n{len(lines)} changes (~ a step that differs, + a new step, - a step taken out):\n" + "\n".join(lines)
 
 
+KEPT_OUT = {".harness", ".github", ".copilot-harness", ".git", ".claude", ".vscode"}  # folders --out never writes into
+KEPT_FILES = {"agents.md", "claude.md", "readme.md"}
+
+
+def write_out(name: str, text: str) -> str:
+    """--out: the gate lets these commands run as reads, so the file they write must not be a way to write over the harness, the repository's settings or a file outside the folder the program runs in."""
+    target = Path(name).resolve()
+    try:
+        inside = target.relative_to(Path.cwd().resolve())
+    except ValueError:
+        raise m.Stop(f"--out {name}: only into this folder or below it (the task folder is the place)") from None
+    if {part.lower() for part in inside.parts} & KEPT_OUT or target.name.lower() in KEPT_FILES:
+        raise m.Stop(f"--out {name}: not into a folder of the harness or of a tool (.harness, .github, .git, .claude, .vscode), and not over {target.name}. Write it into the task folder")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text + "\n", encoding="utf-8")
+    return f"wrote {len(text.splitlines())} lines to {name}"
+
+
+def names_only(found: dict) -> dict:
+    """The definition as JSON without a variable's value: each `variables` (the definition's, a stage's) becomes the list of its names."""
+    def walk(node):
+        if isinstance(node, dict):
+            return {key: sorted(value) if key == "variables" and isinstance(value, dict) else walk(value) for key, value in node.items()}
+        return [walk(one) for one in node] if isinstance(node, list) else node
+    return walk(found)
+
+
 def release_steps(ado, args) -> str:
     found = ado.call("GET", ado.rm + f"release/definitions/{m.release_definition(ado, args.id)}", {"api-version": m.API})
-    envs = sorted(found.get("environments") or [], key=lambda one: one.get("rank") or 0)
+    envs = sorted((one for one in found.get("environments") or [] if isinstance(one, dict)), key=lambda one: one.get("rank") or 0)
     if args.step and not args.stage:
         raise m.Stop("--step needs --stage: a step is counted inside one stage. The stages: " + ", ".join(str(env.get("name")) for env in envs))
     groups: dict = {}
@@ -368,7 +395,11 @@ def release_steps(ado, args) -> str:
                 raise m.Stop(f"--since {args.since}: not a snapshot. Make one with: ado release-steps {found.get('id')} --snapshot --out FILE") from None
             if str(old.get("definition")) != str(now["definition"]):
                 raise m.Stop(f"--since {args.since} is the snapshot of release definition {old.get('definition')} ({old.get('name')}), not of {now['definition']}")
-            text = json.dumps({"old": old, "new": now}, indent=2) if args.json else since_text(old, now)
+            try:
+                said = since_text(old, now)
+            except (AttributeError, TypeError, KeyError):
+                raise m.Stop(f"--since {args.since}: not a snapshot this command wrote. Make one with: ado release-steps {found.get('id')} --snapshot --out FILE") from None
+            text = json.dumps({"since_revision": old.get("revision"), "revision": now["revision"], "changes": [line.strip() for line in said.splitlines()[2:]]}, indent=2) if args.json else said
         else:
             text = json.dumps(now, indent=2)
     elif args.stage:
@@ -381,13 +412,7 @@ def release_steps(ado, args) -> str:
         else:
             text = step_text(found, env, find_step(jobs, args)) if args.step else files_text(found, env, jobs) if args.files else stage_text(found, env, jobs, args)
     else:
-        text = json.dumps(found, indent=2) if args.json else overview(ado, found, envs, groups)
+        text = json.dumps(names_only(found), indent=2) if args.json else overview(ado, found, envs, groups)
     if args.out:
-        target = Path(args.out)
-        inside = {part.lower() for part in target.resolve().parts}
-        if inside & {".harness", ".github", ".copilot-harness"}:  # the gate lets this command run as a read: it must not be a way to write over a file of the harness
-            raise m.Stop(f"--out {args.out}: not into a folder of the harness (.harness, .github). Write it into the task folder")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text + "\n", encoding="utf-8")
-        return f"wrote {len(text.splitlines())} lines to {args.out}"
+        return write_out(args.out, text)
     return text

@@ -66,6 +66,8 @@
     "release-set",
     "step-add",
     "step-set",
+    "stage-add",
+    "def-clone",
     "pools",
     "pool"
   ],

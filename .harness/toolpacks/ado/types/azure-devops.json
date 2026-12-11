@@ -74,11 +74,11 @@
       "verb": "write"
     },
     {
-      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*step-(?:add|set)\\b.*(?<!\\\\)\\s--check\\s*$",
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*(?:step-(?:add|set)|stage-add|def-clone)\\b(?!.*(?:<|(?<!--step)(?<!--after)(?<!--before)(?<!--like)\\s#)).*(?<!\\\\)\\s--check\\s*$",
       "verb": "read"
     },
     {
-      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*(?:comment|update|create|link|unlink|attach|release-set|step-add|step-set)(?![\\w-])",
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*(?:comment|update|create|link|unlink|attach|release-set|step-add|step-set|stage-add|def-clone)(?![\\w-])",
       "verb": "write"
     },
     {
@@ -86,7 +86,7 @@
       "verb": "exec"
     },
     {
-      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*(?:version|check|me|item|items|comments|history|links|attachments|queries|query|tags|types|states|fields|areas|iterations|pipelines|pipeline|runs|run|why|log|artifacts|tests|changes|releases|release|release-defs|release-def|release-why|release-log|release-tests|environments|environment|approvals|pools|pool|vargroups|vargroup|help)(?![\\w-])",
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*(?:version|check|me|item|items|comments|history|links|attachments|queries|query|tags|types|states|fields|areas|iterations|pipelines|pipeline|runs|run|why|log|artifacts|tests|changes|releases|release|release-defs|release-def|release-steps|release-history|release-why|release-log|release-tests|environments|environment|approvals|pools|pool|vargroups|vargroup|help)(?![\\w-])",
       "verb": "read"
     }
   ],
@@ -391,6 +391,42 @@
       "note": {
         "en": "Every pipeline that uses this task group changes; --check lists them",
         "zh": "所有用这个 task group 的 pipeline 都会变；--check 会列出是哪些"
+      }
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*stage-add\\b(?=.*?(?<![\\w-])--def[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+))(?=.*?(?<![\\w-])--name[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+))",
+      "text": {
+        "en": "Add the stage {2} to release definition {1}",
+        "zh": "在 release definition {1} 里加一个 stage {2}"
+      },
+      "note": {
+        "en": "A copy of a stage of it; releases created from now on have the new stage, releases already created do not",
+        "zh": "复制它的一个 stage；之后新建的 release 有这个新 stage，已经建好的 release 不变"
+      }
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*def-clone\\b(?=.*?(?<![\\w-])--name[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+))",
+      "text": {
+        "en": "Create the release definition {1} as a copy",
+        "zh": "复制出一个新的 release definition {1}"
+      },
+      "note": {
+        "en": "The copy has no trigger and no schedule; its secret variables have no value",
+        "zh": "副本没有 trigger 和 schedule；其中的 secret 变量没有值"
+      }
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*stage-add\\b",
+      "text": {
+        "en": "Add a stage to a release definition (a copy of one of its stages)",
+        "zh": "给 release definition 加一个 stage（复制它的某个 stage）"
+      }
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*def-clone\\b",
+      "text": {
+        "en": "Create a release definition as a copy of another",
+        "zh": "复制一个 release definition 作为新的 definition"
       }
     },
     {

@@ -135,7 +135,13 @@ def load(ado, args) -> dict:
     body = ado.call("GET", ado.rm + f"release/definitions/{number}", {"api-version": m.API})
     stages = [(env, env.get("deployPhases") or []) for env in sorted(body.get("environments") or [], key=lambda one: one.get("rank") or 0)]
     return {"kind": "def", "label": f"release definition {body.get('id')} ({body.get('name')})", "body": body, "stages": stages,
-            "put": lambda: ado.call("PUT", ado.rm + "release/definitions", {"api-version": m.API}, body)}
+            "put": lambda: put_definition(ado, body)}
+
+
+def put_definition(ado, body: dict):
+    """The one way a whole release definition is written back (Definitions - Update): with the revision it was read with, so a change made by someone else in between is refused.
+    `step-add`, `step-set` (here) and `stage-add` (lib/ado_defedit.py) all write through it."""
+    return ado.call("PUT", ado.rm + "release/definitions", {"api-version": m.API}, body)
 
 
 def job_of(target: dict, args) -> tuple:

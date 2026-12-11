@@ -1,0 +1,275 @@
+"""ado stage-add and def-clone (smars-beta): a stage put into a release definition as a copy, a definition created as a copy.
+A stand-in server answers and records what is written (PUT and POST); the gate test reads what the gate does with the lines."""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import unittest
+from urllib.parse import parse_qs, urlsplit
+
+from support import HarnessTestCase, use_packs
+
+from core import approvals
+from taskcase import TaskCase
+
+STEP = {"taskId": "py-1", "version": "0.*", "name": "Run load sql", "refName": "runload", "enabled": True, "definitionType": "task", "inputs": {"scriptPath": "run.py"}}
+
+
+def stage(number: int, name: str, secret: bool = False) -> dict:
+    variables = {"Server": {"value": f"sql-{name.lower()}"}}
+    if secret:
+        variables["Password"] = {"isSecret": True}
+    return {"id": number * 10, "name": name, "rank": number, "owner": {"id": "u-1", "displayName": "Pat"}, "variables": variables, "variableGroups": [4],
+            "preDeployApprovals": {"approvals": [{"id": number * 100, "rank": 1, "isAutomated": False, "approver": {"id": "u-2", "displayName": "Sam"}}], "approvalOptions": {"requiredApproverCount": 1}},
+            "deployStep": {"id": number * 1000},
+            "postDeployApprovals": {"approvals": [{"id": number * 101, "rank": 1, "isAutomated": True}]},
+            "deployPhases": [{"name": "Agent job", "phaseType": 1, "rank": 1, "workflowTasks": [copy.deepcopy(STEP)]}],
+            "environmentOptions": {"emailNotificationType": "OnlyOnFailure"}, "demands": [], "executionPolicy": {"concurrencyCount": 1},
+            "schedules": [{"jobId": "j-1", "startHours": 6}], "retentionPolicy": {"daysToKeep": 30}, "properties": {},
+            "preDeploymentGates": {"id": number * 5, "gatesOptions": None, "gates": []}, "postDeploymentGates": {"id": 0, "gates": []},
+            "conditions": [{"name": "ReleaseStarted", "conditionType": "event", "value": ""}] if number == 1 else [{"name": f"S{number - 1}", "conditionType": "environmentState", "value": "4"}]}
+
+
+def definition() -> dict:
+    envs = [stage(1, "DEV"), stage(2, "IST", secret=True), stage(3, "QAT")]
+    envs[1]["conditions"][0]["name"] = "DEV"
+    envs[2]["conditions"][0]["name"] = "IST"
+    return {"id": 7, "name": "orders-release", "revision": 14, "path": "\\Data", "url": "http://x/7", "_links": {"self": {}}, "createdBy": {"id": "u-1"}, "createdOn": "2026-01-01", "modifiedBy": {"id": "u-1"},
+            "modifiedOn": "2026-02-01", "lastRelease": {"id": 3}, "variables": {"Region": {"value": "eu"}, "Token": {"isSecret": True}}, "triggers": [{"triggerType": "artifactSource"}],
+            "artifacts": [{"alias": "drop"}], "environments": envs}
+
+
+EXISTING = []  # the names a listing of definitions finds, a test fills it
+
+
+class Server:
+    def __init__(self) -> None:
+        import http.server
+
+        self.sent: list = []
+        sent = self.sent
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def write(self) -> None:
+                size = int(self.headers.get("Content-Length") or 0)
+                part = urlsplit(self.path)
+                body = json.loads(self.rfile.read(size) or b"{}")
+                sent.append((self.command, part.path, {key: values[0] for key, values in parse_qs(part.query).items()}, body))
+                self.answer(dict(body, id=100 + len(sent)))
+
+            do_PUT = write  # noqa: N815
+            do_POST = write  # noqa: N815
+
+            def do_GET(self) -> None:  # noqa: N802
+                part = urlsplit(self.path)
+                path, query = part.path, {key: values[0] for key, values in parse_qs(part.query).items()}
+                if path.endswith("/release/definitions/7"):
+                    self.answer(definition())
+                elif path.endswith("/release/definitions"):
+                    text = query.get("searchText", "").lower()
+                    rows = [{"id": 7, "name": "orders-release"}] + [{"id": 50 + number, "name": name} for number, name in enumerate(EXISTING)]
+                    self.answer({"value": [row for row in rows if text in row["name"].lower()]})
+                else:
+                    self.answer({"message": "no such path " + path}, 404)
+
+            def answer(self, found: dict, code: int = 200) -> None:
+                body = json.dumps(found).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args) -> None:  # noqa: D102 - no noise
+                return
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+
+class AdoDefEdit(HarnessTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        from support import ENGINE, REPO
+
+        del EXISTING[:]
+        self.fake = Server()
+        self.addCleanup(self.fake.server.server_close)
+        self.addCleanup(self.fake.server.shutdown)
+        (self.root / ".harness" / "engine").mkdir(parents=True)
+        (self.root / ".harness" / "engine" / "cli.py").write_text("", encoding="utf-8")
+        shutil.copytree(ENGINE / "core", self.root / ".harness" / "engine" / "core", ignore=shutil.ignore_patterns("__pycache__"))
+        pack = self.root / ".harness" / "toolpacks" / "ado"
+        for part in ("bin", "lib"):
+            shutil.copytree(REPO / ".harness" / "toolpacks" / "ado" / part, pack / part, ignore=shutil.ignore_patterns("__pycache__"))
+        self.program = pack / "bin" / "ado"
+        self.mine = {"HARNESS_CONNECTION_T1_ORG": "acme", "HARNESS_CONNECTION_T1_PROJECT": "demo", "HARNESS_CONNECTION_T1_URL": self.fake.url, "HARNESS_CONNECTION_T1_TOKEN": "tok", "HARNESS_CONNECTION_T1_AUTH": "token"}
+
+    def ado(self, *arguments: str) -> subprocess.CompletedProcess:
+        base = {key: value for key, value in os.environ.items() if not key.startswith(("HARNESS_CONNECTION_", "ADO_"))}
+        return subprocess.run([sys.executable, str(self.program), "--conn", "t1", *arguments], cwd=str(self.root), capture_output=True, text=True, check=False, env={**base, "HARNESS_ROOT": str(self.root), **self.mine})
+
+    def ok(self, *arguments: str) -> str:
+        done = self.ado(*arguments)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stderr, "")
+        return done.stdout
+
+    def refused(self, *arguments: str) -> str:
+        done = self.ado(*arguments)
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertEqual(self.fake.sent, [], "nothing written when refused")
+        return done.stderr
+
+    def put(self) -> tuple:
+        (method, path, query, body), = self.fake.sent
+        return method, path, query, body
+
+    def test_the_copy_goes_after_the_stage_copied_with_new_ranks_and_no_ids(self) -> None:
+        out = self.ok("stage-add", "--def", "orders-release", "--like", "IST", "--name", "UAT")
+        method, path, query, body = self.put()
+        self.assertEqual((method, query["api-version"]), ("PUT", "7.1"))
+        self.assertTrue(path.endswith("/release/definitions"), path)
+        self.assertEqual(body["revision"], 14, "written back with the revision it was read with")
+        envs = body["environments"]
+        self.assertEqual([(env["name"], env["rank"]) for env in envs], [("DEV", 1), ("IST", 2), ("UAT", 3), ("QAT", 4)])
+        new = envs[2]
+        self.assertNotIn("id", new)
+        self.assertNotIn("id", new["deployStep"])
+        self.assertTrue(all("id" not in one for one in new["preDeployApprovals"]["approvals"] + new["postDeployApprovals"]["approvals"]))
+        self.assertNotIn("id", new["preDeploymentGates"])
+        self.assertEqual(new["preDeployApprovals"]["approvals"][0]["approver"], {"id": "u-2", "displayName": "Sam"}, "an id that points elsewhere stays")
+        self.assertEqual(new["variables"], stage(2, "IST", secret=True)["variables"])
+        self.assertEqual(new["conditions"], [{"name": "IST", "conditionType": "environmentState", "value": "4"}])
+        self.assertEqual(new["deployPhases"], stage(2, "IST")["deployPhases"])
+        expected = definition()
+        for env in expected["environments"]:
+            if env["name"] == "QAT":
+                env["rank"] = 4
+        self.assertEqual([envs[0], envs[1], envs[3]], [expected["environments"][0], expected["environments"][1], expected["environments"][2]], "the other stages are as they were")
+        self.assertEqual({key: value for key, value in body.items() if key != "environments"}, {key: value for key, value in expected.items() if key != "environments"})
+        self.assertIn("put in the stage UAT (a copy of IST", out)
+        self.assertIn("  3 UAT   <- this one", out)
+        self.assertIn("Password", out, "the secret's name is listed")
+        self.assertNotIn("sql-ist", out, "no value is printed")
+
+    def test_place_options(self) -> None:
+        cases = [(("--first",), ["UAT", "DEV", "IST", "QAT"], "release"), (("--last",), ["DEV", "IST", "QAT", "UAT"], "QAT"), (("--before", "IST"), ["DEV", "UAT", "IST", "QAT"], "DEV"),
+                 (("--after", "DEV"), ["DEV", "UAT", "IST", "QAT"], "DEV"), (("--before", "DEV"), ["UAT", "DEV", "IST", "QAT"], "release")]
+        for option, order, behind in cases:
+            del self.fake.sent[:]
+            self.ok("stage-add", "--def", "7", "--like", "QAT", "--name", "UAT", *option)
+            envs = self.put()[3]["environments"]
+            self.assertEqual([env["name"] for env in envs], order, option)
+            self.assertEqual([env["rank"] for env in envs], [1, 2, 3, 4], option)
+            new = [env for env in envs if env["name"] == "UAT"][0]
+            want = [{"name": "ReleaseStarted", "conditionType": "event", "value": ""}] if behind == "release" else [{"name": behind, "conditionType": "environmentState", "value": "4"}]
+            self.assertEqual(new["conditions"], want, option)
+
+    def test_start_options(self) -> None:
+        self.ok("stage-add", "--def", "7", "--like", "IST", "--name", "UAT", "--start", "manual")
+        self.assertEqual(self.put()[3]["environments"][2]["conditions"], [])
+        del self.fake.sent[:]
+        self.ok("stage-add", "--def", "7", "--like", "IST", "--name", "UAT", "--start", "release")
+        self.assertEqual(self.put()[3]["environments"][2]["conditions"], [{"name": "ReleaseStarted", "conditionType": "event", "value": ""}])
+        del self.fake.sent[:]
+        self.ok("stage-add", "--def", "7", "--like", "IST", "--name", "UAT", "--start", "after:DEV")
+        self.assertEqual(self.put()[3]["environments"][2]["conditions"], [{"name": "DEV", "conditionType": "environmentState", "value": "4"}])
+        del self.fake.sent[:]
+        self.assertIn("no stage NOPE", self.refused("stage-add", "--def", "7", "--like", "IST", "--name", "UAT", "--start", "after:NOPE"))
+        self.assertIn("after:<stage>, manual or release", self.refused("stage-add", "--def", "7", "--like", "IST", "--name", "UAT", "--start", "later"))
+
+    def test_a_name_in_use_or_a_missing_stage_is_refused_and_nothing_is_written(self) -> None:
+        self.assertIn("has a stage named qat already", self.refused("stage-add", "--def", "7", "--like", "IST", "--name", "qat"))
+        self.assertIn("has no stage PROD", self.refused("stage-add", "--def", "7", "--like", "PROD", "--name", "UAT"))
+        self.assertIn("has no stage PROD", self.refused("stage-add", "--def", "7", "--like", "IST", "--name", "UAT", "--after", "PROD"))
+
+    def test_check_writes_nothing_for_both_commands(self) -> None:
+        out = self.ok("stage-add", "--def", "7", "--like", "IST", "--name", "UAT", "--check")
+        self.assertIn("check only, nothing written:", out)
+        self.assertIn("would be:", out)
+        out = self.ok("def-clone", "7", "--name", "orders-copy", "--count", "2", "--check")
+        self.assertIn("check only, nothing written:", out)
+        self.assertIn("orders-copy-1, orders-copy-2", out)
+        self.assertEqual(self.fake.sent, [])
+        self.assertIn("--check stands inside a value", self.refused("stage-add", "--def", "7", "--like", "IST", "--name", "a --check b"))
+
+    def test_a_clone_has_no_ids_no_triggers_and_no_schedules(self) -> None:
+        out = self.ok("def-clone", "orders-release", "--name", "orders-copy", "--folder", "Data/Try")
+        method, path, query, body = self.put()
+        self.assertEqual((method, query["api-version"]), ("POST", "7.1"))
+        self.assertTrue(path.endswith("/release/definitions"), path)
+        for key in ("id", "revision", "url", "_links", "createdBy", "createdOn", "modifiedBy", "modifiedOn", "lastRelease"):
+            self.assertNotIn(key, body)
+        self.assertEqual((body["name"], body["path"], body["triggers"]), ("orders-copy", "\\Data\\Try", []))
+        self.assertEqual(body["artifacts"], [{"alias": "drop"}])
+        self.assertEqual([env["name"] for env in body["environments"]], ["DEV", "IST", "QAT"])
+        for env in body["environments"]:
+            self.assertNotIn("id", env)
+            self.assertEqual(env["schedules"], [])
+            self.assertNotIn("id", env["deployStep"])
+            self.assertTrue(all("id" not in one for one in env["preDeployApprovals"]["approvals"]))
+        self.assertIn("no trigger and no schedule", out)
+        self.assertIn("The copy deploys to the same places as the original", out)
+        self.assertIn("secret variables to fill in by hand", out)
+        self.assertIn("definition: Token", out)
+        self.assertIn("stage IST: Password", out)
+        for value in ("sql-ist", "sql-dev", "eu"):
+            self.assertNotIn(value, out, "no variable value is printed")
+
+    def test_the_folder_of_the_original_stays_without_folder(self) -> None:
+        self.ok("def-clone", "7", "--name", "orders-copy")
+        self.assertEqual(self.put()[3]["path"], "\\Data")
+
+    def test_count_makes_numbered_copies(self) -> None:
+        out = self.ok("def-clone", "7", "--name", "orders-try", "--count", "3")
+        self.assertEqual([(method, body["name"]) for method, path, query, body in self.fake.sent], [("POST", "orders-try-1"), ("POST", "orders-try-2"), ("POST", "orders-try-3")])
+        self.assertIn("created: 101 (orders-try-1)", out)
+        for count in ("11", "0"):
+            self.assertIn("--count takes 2 to 10", self.ado("def-clone", "7", "--name", "x", "--count", count).stderr)
+
+    def test_an_existing_name_is_refused_before_anything_is_posted(self) -> None:
+        EXISTING.append("orders-try-2")
+        self.assertIn("orders-try-2 exists already: nothing was written", self.refused("def-clone", "7", "--name", "orders-try", "--count", "3"))
+        EXISTING[:] = ["Orders-Copy"]
+        self.assertIn("exists already", self.refused("def-clone", "7", "--name", "orders-copy"))
+
+
+class AdoDefEditGate(TaskCase):
+    def setUp(self) -> None:
+        super().setUp()
+        use_packs(self.root, "ado")
+        (self.root / ".harness/policies/connections.company.json").write_text(json.dumps({"connections": {"ado": {"type": "azure-devops", "env": "none", "org": "acme", "project": "demo"}}}), encoding="utf-8")
+
+    def term(self, command: str):
+        from support import pre_tool
+
+        data = pre_tool("sess-main", "run_in_terminal", {"command": command, "explanation": "t", "isBackground": False})
+        data["cwd"] = str(self.root)
+        return self.hook(data)
+
+    def test_a_change_is_held_and_a_check_runs(self) -> None:
+        self.new()
+        for line in ("ado stage-add --def orders-release --like IST --name UAT --check", "ado def-clone orders-release --name orders-copy --count 3 --check"):
+            self.assertEqual(self.term(line), {}, line)
+        self.assertEqual(approvals.pending(self.root, 50, file=approvals.ACTIONS), [])
+        for line in ("ado stage-add --def orders-release --like IST --name UAT", "ado def-clone orders-release --name orders-copy",
+                     "ado stage-add --def 7 --like IST --name UAT --start manual --check --first", "ado def-clone 7 --name x\\ --check",
+                     "ado def-clone 7 --name x # --check", "ado def-clone 7 --name x #1 --check", "ado def-clone 7 --name x <<< --check", "ado def-clone 7 --name x <> --check",
+                     "ado stage-add --def 7 --like IST --name UAT ## --check", "ado step-set --def 7 --stage IST --step '#1' --disable # --check"):  # a --check the shell never hands over
+            before = len(approvals.pending(self.root, 50, file=approvals.ACTIONS))
+            self.assertEqual(self.term(line)["permissionDecision"], "deny", line)
+            now = approvals.pending(self.root, 50, file=approvals.ACTIONS)
+            self.assertEqual(len(now), before + 1, line)
+            self.assertEqual(now[-1]["verb"], "write", line)
+
+
+if __name__ == "__main__":
+    unittest.main()

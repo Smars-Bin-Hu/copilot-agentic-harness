@@ -36,3 +36,15 @@ ado release-steps <definition> --stage S --step STEP [--job J]   one step whole:
 - **One stage.** The steps that are turned off are one line (`off: #3 Old copy`); `--all` lists them like the others. A task group shows the steps inside it as `#4.1`, `#4.2`. `--inputs` adds the inputs, cut at 160 characters, with how long the whole is.
 - **One step.** `STEP` is its name or `#N`; `#N.K` is a step inside a task group. An inline script is printed line by line. With several jobs in the stage, `--job` (its name or number) says which.
 - `--json` gives the same rows as JSON.
+
+## What the last releases did: `ado release-history`
+
+For a knowledge card about a pipeline: per step, what its failures look like and how long it takes, from what really ran. It reads the last N releases of a definition (the list, then each release) and only reads (GET).
+
+```text
+ado release-history <definition id|name> [--top N] [--stage S] [--out FILE] [--json]
+```
+
+- **Without `--stage`:** the first line says how many releases were read and their dates. Then one line per stage: attempts read (a stage a release never deployed counts as `not deployed`), succeeded, failed, cancelled, the median time of a successful deployment (first task start to last task end, printed `4m10s`), and the steps that failed most (top 3, name x count). A deployment that succeeded in part counts as succeeded.
+- **With `--stage`:** one line per step in the order and `#N` numbers (per job) of the stage's latest deployment: runs, failed, skipped, median time of the runs that succeeded. Under a step that failed: up to 3 distinct failure messages (the first issue of the task, one line, cut at 200 characters), each with its count and the latest release where it happened. `then: rerun succeeded N of M times` says how often a later attempt of the same stage in the same release got the step through. Steps that only older releases had (renamed, removed) come last under `only in older releases`.
+- `--top` is 1 to 50 (default 20). `--out FILE` writes into the task folder, not into `.harness` or `.github`. `--json` gives the same facts as JSON. No variable value is ever printed.

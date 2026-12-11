@@ -86,7 +86,7 @@
       "verb": "exec"
     },
     {
-      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*(?:version|check|me|item|items|comments|history|links|attachments|queries|query|tags|types|states|fields|areas|iterations|pipelines|pipeline|runs|run|why|log|artifacts|tests|changes|releases|release|release-defs|release-def|release-steps|release-why|release-log|release-tests|environments|environment|approvals|pools|pool|vargroups|vargroup|help)(?![\\w-])",
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*(?:version|check|me|item|items|comments|history|links|attachments|queries|query|tags|types|states|fields|areas|iterations|pipelines|pipeline|runs|run|why|log|artifacts|tests|changes|releases|release|release-defs|release-def|release-steps|release-history|release-why|release-log|release-tests|environments|environment|approvals|pools|pool|vargroups|vargroup|help)(?![\\w-])",
       "verb": "read"
     }
   ],

@@ -86,9 +86,11 @@ class Repo:
         git(repo, "add", "-A", "-f")
         git(repo, "commit", "-q", "-m", "two")
         git(repo, "tag", "1.1.0")
+        git(repo, "tag", "line-b-1.0.0", "1.0.0")  # the same two releases on a line of its own (`tag_prefix`)
+        git(repo, "tag", "line-b-1.1.0", "1.1.0")
         self.repo = repo
         self.zips = {}
-        for tag in ("1.0.0", "1.1.0"):
+        for tag in ("1.0.0", "1.1.0", "line-b-1.0.0", "line-b-1.1.0"):
             target = base / f"{NAME}-{tag}.zip"
             git(repo, "archive", "--format=zip", f"--prefix={NAME}-{tag}/", "-o", str(target), tag)
             self.zips[tag] = target
@@ -406,6 +408,62 @@ class ApplyCase(unittest.TestCase):
             with self.assertRaises(UpdateError) as caught:
                 updateapply.prepare(self.root, "1.9.9", {"zip": url, "repo": ""})
             self.assertEqual(caught.exception.why, "network")
+
+    # --- a release line of its own (`prefix` in the source) ---
+
+    def lined(self, folder: Path) -> Dict[str, str]:
+        folder.mkdir(exist_ok=True)
+        for tag in ("line-b-1.0.0", "line-b-1.1.0"):  # only the packages of the line: a plain `{tag}` finds nothing here
+            shutil.copyfile(self.repo.zips[tag], folder / f"{NAME}-{tag}.zip")
+        return {"zip": str(folder / (NAME + "-{tag}.zip")), "repo": "", "prefix": "line-b-"}
+
+    def test_prefixed_line_upgrade(self) -> None:
+        source = self.lined(self.work / "packages")
+        stage = updateapply.prepare(self.root, "1.1.0", source)
+        self.assertEqual(stage, self.root / ".harness/runtime/update/stage-1.1.0")  # the number names the folder, not the tag
+        updateapply.install(self.root, stage)
+        self.assertEqual(self.version(), "1.1.0")
+        self.assertFalse((self.root / ".harness/engine/core/old.py").exists())  # the old release's list was read from `line-b-1.0.0`
+        self.assertEqual(json.loads((self.root / ".harness/runtime/update/installed.json").read_text(encoding="utf-8"))["version"], "1.1.0")
+
+    def test_prefixed_line_never_reads_a_plain_package(self) -> None:
+        folder = self.work / "plain only"
+        folder.mkdir()
+        shutil.copyfile(self.repo.zips["1.1.0"], folder / f"{NAME}-1.1.0.zip")
+        before = snapshot(self.root)
+        with self.assertRaises(UpdateError) as caught:
+            updateapply.prepare(self.root, "1.1.0", {"zip": str(folder / (NAME + "-{tag}.zip")), "repo": "", "prefix": "line-b-"})
+        self.assertEqual(caught.exception.why, "network")
+        self.assertEqual(snapshot(self.root), before)
+
+    def test_prefixed_package_of_another_number(self) -> None:
+        folder = self.work / "wrong"
+        folder.mkdir()
+        shutil.copyfile(self.repo.zips["line-b-1.1.0"], folder / f"{NAME}-line-b-1.2.0.zip")
+        with self.assertRaises(UpdateError) as caught:
+            updateapply.prepare(self.root, "1.2.0", {"zip": str(folder / (NAME + "-{tag}.zip")), "repo": "", "prefix": "line-b-"})
+        self.assertEqual(caught.exception.why, "version")
+
+    def test_prefix_that_makes_no_tag(self) -> None:
+        for bad in ("a b-", "../", "x" * 60):
+            with self.assertRaises(UpdateError) as caught:
+                updateapply.prepare(self.root, "1.1.0", {"zip": str(self.work / "p-{tag}.zip"), "repo": "", "prefix": bad})
+            self.assertEqual(caught.exception.why, "version", bad)
+
+    def test_git_fallback_asks_for_the_prefixed_tag(self) -> None:
+        url = "http://127.0.0.1:1/missing-{tag}.zip"
+        real = subprocess.run
+        asked: List[List[str]] = []
+
+        def run(command, *args, **kwargs):  # type: ignore[no-untyped-def]
+            asked.append(list(command))
+            return real(command, *args, **kwargs)
+
+        with mock.patch.dict(os.environ, {"NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}), mock.patch.object(updateapply.subprocess, "run", side_effect=run):
+            stage = updateapply.prepare(self.root, "1.1.0", {"zip": url, "repo": str(self.repo.repo), "prefix": "line-b-"})
+        clone = [command for command in asked if "clone" in command][0]
+        self.assertEqual(clone[clone.index("--branch") + 1], "line-b-1.1.0")
+        self.assertEqual(json.loads((stage / ".harness/registry.json").read_text(encoding="utf-8"))["version"], "1.1.0")
 
     def test_git_fallback_when_the_download_fails(self) -> None:
         url = "http://127.0.0.1:1/missing-{tag}.zip"

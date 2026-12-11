@@ -11,10 +11,19 @@ The policy `task`, key `update` (an `*.override.json` can change it):
 | `enabled` | `false`: no check, no button |
 | `repo` | What `git ls-remote --tags --refs <repo>` is asked: a URL, or a local path |
 | `zip` | Where the package of a tag is, with `{tag}` in it: an `https://` URL, or a local path |
+| `tag_prefix` | The release line this copy follows: only the tags `<tag_prefix><number>` are releases for it (`smars-beta-2.0.1`). Absent or `""`: the plain numbers |
 
 A copy that has a `.git` folder or file at its root is a developer's checkout: it has no source, whatever the policy says.
 
-A release tag is `^\d{1,3}\.\d{1,3}\.\d{1,3}$`. Any other tag (`1.9.20-beta`, `v2`) is not offered.
+A release number is `^\d{1,3}\.\d{1,3}\.\d{1,3}$`. Without `tag_prefix`, a release tag is a release number; any other tag (`1.9.20-beta`, `v2`, `smars-beta-2.0.1`) is not offered.
+
+With `tag_prefix` (`^[A-Za-z][A-Za-z0-9\-]{0,30}$`):
+
+- A release tag is the prefix followed by a release number. A plain number, and a tag of another prefix, is not offered.
+- `version` in the state file, in `newest` and in `prepare` stays the number (`2.0.1`): what the board shows and compares does not change.
+- `{tag}` in `zip`, and the tag asked of Git when the download fails, is prefix + number (`smars-beta-2.0.1`).
+- The `version` in the package's `registry.json` is the number, without the prefix.
+- A `tag_prefix` of another form is no source (`check.state` `off`): the copy never falls back to the plain numbers.
 
 ## State file
 
@@ -45,8 +54,8 @@ A release tag is `^\d{1,3}\.\d{1,3}\.\d{1,3}$`. Any other tag (`1.9.20-beta`, `v
 
 ```python
 RELEASE: Pattern                                   # the release tag
-def source(root: Path) -> Optional[Dict[str, str]]  # {"repo", "zip"}, or None (off, a checkout, nothing set)
-def newest(tags: Iterable[str], have: str) -> str   # the newest release tag above `have`, or ""
+def source(root: Path) -> Optional[Dict[str, str]]  # {"repo", "zip"} and, with a tag prefix, "prefix"; or None (off, a checkout, nothing set, a prefix of a wrong form)
+def newest(tags: Iterable[str], have: str, prefix: str = "") -> str   # the number of the newest release above `have`, or ""
 def check(root: Path, timeout: float = 8.0) -> Dict[str, Any]   # asks the source, writes and returns the `check` part; never raises
 def start(root: Path) -> None                       # `check` in a daemon thread; returns at once
 ```

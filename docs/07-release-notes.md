@@ -2,6 +2,8 @@
 
 What changed, one section per minor version, newest on top. The heading names the latest version of the minor and the range it covers.
 
+The releases of the line `smars-beta` (2.x) are the last part of this page: [The smars-beta line](#the-smars-beta-line).
+
 - **Added**: new features.
 - **Changed**: what works differently now (a rule, a flow, a wording).
 - **Fixed**: notable bugs that were fixed.
@@ -909,3 +911,15 @@ To see which version you have: `harness --version`.
 - **Long command** (1.0.2): use `harness <command>`, not `python .harness/engine/cli.py`; add `.harness/bin` to PATH first; `harness --version --short` gives one line.
 - **Hook config** (1.0.3): `.github/hooks/harness.json` needs the `PostToolUseFailure` event if you changed it yourself.
 
+## The smars-beta line
+
+A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
+
+## 2.0.0 (2026-12-11)
+
+The first release of the line. It holds everything of 1.9.30.
+
+### Added
+
+- **A release line of its own**: `update.tag_prefix` in the policy `task` names the line a copy follows ([Configure](03-configure.md#updates)). This copy follows `smars-beta-`: the Enter screen offers it the next `smars-beta-` release and no plain number; a copy of the 1.x line is never offered a release of this one.
+- **The way to the model: agent host or Copilot CLI** ([Configure](03-configure.md)): the board can reach the model through one `copilot --acp` process, with your own API key or your Copilot plan. The agent host stays the default.

@@ -231,7 +231,7 @@ def _stage_from_zip(zip_path: Path, version: str, stage: Path) -> None:
         raise UpdateError("write", type(error).__name__) from None
 
 
-def _stage_from_git(root: Path, repo: str, version: str, stage: Path) -> None:
+def _stage_from_git(root: Path, repo: str, version: str, stage: Path, tag: str = "") -> None:
     folder = update_dir(root) / f"clone-{os.getpid()}"
     _rmtree(folder)
     from . import procenv
@@ -246,7 +246,7 @@ def _stage_from_git(root: Path, repo: str, version: str, stage: Path) -> None:
     environment["GIT_TERMINAL_PROMPT"] = "0"
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
     try:
-        done = subprocess.run(["git", "clone", "--quiet", "--depth", "1", "--branch", version, "--", repo, str(folder)], capture_output=True, env=environment,
+        done = subprocess.run(["git", "clone", "--quiet", "--depth", "1", "--branch", tag or version, "--", repo, str(folder)], capture_output=True, env=environment,
                               timeout=GIT_SECONDS, creationflags=flags, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         _rmtree(folder)
@@ -277,12 +277,18 @@ def _stage_from_git(root: Path, repo: str, version: str, stage: Path) -> None:
         raise UpdateError("write", type(error).__name__) from None
 
 
+def _tag(source: Dict[str, str], version: str) -> str:
+    prefix = source.get("prefix")
+    return (prefix if isinstance(prefix, str) else "") + version
+
+
 def prepare(root: Path, version: str, source: Dict[str, str], progress: Progress = None) -> Path:
     """Get, check and unpack the package of release `version`; the folder that holds the new tree. UpdateError on any failure."""
     root = Path(root)
-    if not VERSION_FORM.match(str(version)):
+    tag = _tag(source, str(version))  # the release's tag: its number, after the prefix of this copy's line when the source names one
+    if not VERSION_FORM.match(str(version)) or not VERSION_FORM.match(tag):
         raise UpdateError("version", "not a release")
-    place = str(source.get("zip", "")).replace("{tag}", version)
+    place = str(source.get("zip", "")).replace("{tag}", tag)
     folder = update_dir(root)
     stage = folder / f"stage-{version}"
     part = folder / f"{version}.zip.part"
@@ -297,7 +303,7 @@ def prepare(root: Path, version: str, source: Dict[str, str], progress: Progress
             if first.why not in ("network", "timeout") or not repo or not _is_url(place):
                 raise
             try:
-                _stage_from_git(root, repo, version, stage)
+                _stage_from_git(root, repo, version, stage, tag)
             except UpdateError:
                 raise first from None
             return stage
@@ -324,7 +330,7 @@ def _seed_installed(root: Path, source: Dict[str, str], folder: Path) -> None:
     try:
         if not VERSION_FORM.match(old):
             return
-        _fetch(root, str(source.get("zip", "")).replace("{tag}", old), part, None)
+        _fetch(root, str(source.get("zip", "")).replace("{tag}", _tag(source, old)), part, None)
         with zipfile.ZipFile(part) as archive:
             top = _check_zip(archive, old)
             files = sorted("/".join(_clean_name(info.filename)[1:]) for info in archive.infolist() if not info.is_dir() and _clean_name(info.filename)[:1] == [top] and len(_clean_name(info.filename)) > 1)

@@ -44,8 +44,12 @@ class UpdateCheckTest(HarnessTestCase):
         for tag in tags:
             run_git(self.remote, "tag", tag)
 
+    def tag_once(self, tag: str) -> None:
+        if not (self.remote / "refs" / "tags" / tag).exists():
+            self.tag(tag)
+
     def configure(self, **update: object) -> None:
-        body = {"update": {"enabled": True, "repo": str(self.remote), "zip": "x/{tag}.zip", **update}}
+        body = {"update": {"enabled": True, "repo": str(self.remote), "zip": "x/{tag}.zip", "tag_prefix": "", **update}}  # "" : the plain numbers, whatever line this copy's policy names
         (self.root / ".harness" / "policies" / "task.override.json").write_text(json.dumps(body), encoding="utf-8")
 
     def test_newer_release(self) -> None:
@@ -130,6 +134,57 @@ class UpdateCheckTest(HarnessTestCase):
     def test_source_keys(self) -> None:
         self.configure()
         self.assertEqual(updatecheck.source(self.root), {"repo": str(self.remote), "zip": "x/{tag}.zip"})
+
+    # --- a release line of its own (`tag_prefix`) ---
+
+    def test_prefix_follows_only_its_own_tags(self) -> None:
+        self.set_version("2.0.0")
+        self.configure(tag_prefix="line-b-")
+        self.tag("line-b-2.0.0", "line-b-2.0.1", "2.0.5", "3.0.0", "other-2.0.9", "line-b-2.0.2-beta", "line-b-v3", "xline-b-2.1.0")
+        got = updatecheck.check(self.root)
+        self.assertEqual((got["state"], got["have"], got["version"]), ("new", "2.0.0", "2.0.1"))  # the number, without the prefix
+        self.assertEqual(updatecheck.source(self.root), {"repo": str(self.remote), "zip": "x/{tag}.zip", "prefix": "line-b-"})
+
+    def test_prefix_with_nothing_newer(self) -> None:
+        self.set_version("2.0.1")
+        self.configure(tag_prefix="line-b-")
+        self.tag("line-b-2.0.1", "9.9.9")
+        self.assertEqual(updatecheck.check(self.root)["state"], "current")
+
+    def test_plain_copy_is_never_offered_a_prefixed_tag(self) -> None:
+        self.configure()
+        self.tag("line-b-2.0.0", "line-b-2.0.1", "smars-beta-2.0.0")
+        got = updatecheck.check(self.root)
+        self.assertEqual((got["state"], got["version"]), ("current", ""))
+
+    def test_prefix_of_a_wrong_form_is_no_source(self) -> None:
+        for bad in ("-x", "a b", "a/", "1.", 7, ["a-"], "x" * 40, "é-"):
+            self.configure(tag_prefix=bad)
+            self.tag_once("9.9.9")
+            with mock.patch.object(updatecheck.procrun, "run") as ran:
+                got = updatecheck.check(self.root)
+            self.assertEqual(got["state"], "off", bad)  # never a fall back to the plain numbers
+            ran.assert_not_called()
+            self.assertIsNone(updatecheck.source(self.root), bad)
+
+    def test_prefix_null_is_the_plain_line(self) -> None:
+        self.configure(tag_prefix=None)
+        self.tag("1.9.20")
+        self.assertEqual(updatecheck.check(self.root)["version"], "1.9.20")
+        self.assertNotIn("prefix", updatecheck.source(self.root) or {})
+
+    def test_newest_with_a_prefix(self) -> None:
+        tags = ["p-1.0.0", "p-1.0.10", "p-1.0.9", "1.5.0", "p-1.1.0-rc", "q-9.0.0"]
+        self.assertEqual(updatecheck.newest(tags, "1.0.0", "p-"), "1.0.10")
+        self.assertEqual(updatecheck.newest(tags, "1.0.10", "p-"), "")
+        self.assertEqual(updatecheck.newest(tags, "1.0.0"), "1.5.0")
+        self.assertEqual(updatecheck.newest(["1.0.10"], "1.0.0"), "1.0.10")  # the board's second look at an offered number takes no prefix
+
+    def test_the_shipped_policy_names_this_line(self) -> None:
+        from core import config
+
+        (self.root / ".harness" / "policies" / "task.override.json").unlink(missing_ok=True)
+        self.assertEqual(config.load_policy(self.root, "task")["update"].get("tag_prefix"), "smars-beta-")
 
     def test_state_file_holds_the_result(self) -> None:
         self.configure()

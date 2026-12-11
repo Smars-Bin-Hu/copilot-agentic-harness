@@ -16,11 +16,13 @@ from . import config, launchenv, procenv, procrun, registry, updatestate
 from .paths import utc_now
 
 RELEASE = re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}$")
+PREFIX = re.compile(r"^[A-Za-z][A-Za-z0-9\-]{0,30}$")  # what `update.tag_prefix` may be (`smars-beta-`): the release line this copy follows
 MAX_OUTPUT = 4_000_000  # a list of tags is small; anything beyond this is not read
 
 
 def source(root: Path) -> Optional[Dict[str, str]]:
-    """`{"repo", "zip"}` from the policy `task` key `update`, or None: it is off, no `repo` is set, or this copy has a `.git` folder or file (a developer's checkout). Never raises."""
+    """`{"repo", "zip"}` from the policy `task` key `update`, with `"prefix"` when `tag_prefix` is set; or None: it is off, no `repo` is set, the prefix cannot be
+    used, or this copy has a `.git` folder or file (a developer's checkout). Never raises."""
     try:
         if (Path(root) / ".git").exists():
             return None
@@ -33,20 +35,31 @@ def source(root: Path) -> Optional[Dict[str, str]]:
     if not isinstance(repo, str) or not repo.strip():
         return None
     package = found.get("zip")
-    return {"repo": repo.strip(), "zip": package.strip() if isinstance(package, str) else ""}
+    out = {"repo": repo.strip(), "zip": package.strip() if isinstance(package, str) else ""}
+    prefix = found.get("tag_prefix")
+    if prefix in (None, ""):
+        return out
+    if not isinstance(prefix, str) or not PREFIX.match(prefix):
+        return None  # a prefix that cannot be used is no source: this copy must never fall back to the releases of another line
+    out["prefix"] = prefix
+    return out
 
 
-def newest(tags: Iterable[str], have: str) -> str:
-    """The newest release tag above `have` (by its numbers: 1.9.10 is above 1.9.9), or "". A tag that is no release (`1.9.20-beta`, `v2`) is never offered."""
+def newest(tags: Iterable[str], have: str, prefix: str = "") -> str:
+    """The number of the newest release above `have` (by its numbers: 1.9.10 is above 1.9.9), or "". A tag that is no release (`1.9.20-beta`, `v2`) is never offered.
+    With a `prefix`, only the tags `<prefix><number>` count, and a plain number is no release of this line; the answer is the number, without the prefix."""
     floor = registry.version_numbers(have)
     best = ""
     best_numbers = floor
     for tag in tags:
-        if not isinstance(tag, str) or not RELEASE.match(tag):
+        if not isinstance(tag, str) or not tag.startswith(prefix):
             continue
-        numbers = registry.version_numbers(tag)
+        number = tag[len(prefix):]
+        if not RELEASE.match(number):
+            continue
+        numbers = registry.version_numbers(number)
         if numbers > best_numbers:
-            best, best_numbers = tag, numbers
+            best, best_numbers = number, numbers
     return best
 
 
@@ -64,7 +77,7 @@ def _part(state: str, have: str, version: str = "", why: str = "") -> Dict[str, 
     return {"state": state, "have": have, "version": version, "why": why, "at": utc_now()}
 
 
-def _ask(root: Path, repo: str, have: str, timeout: float) -> Dict[str, Any]:
+def _ask(root: Path, repo: str, have: str, timeout: float, prefix: str = "") -> Dict[str, Any]:
     env = _environment(root)
     key = next((name for name in env if name.upper() == "PATH"), "PATH")
     git = shutil.which("git", path=env.get(key, ""))
@@ -81,7 +94,7 @@ def _ask(root: Path, repo: str, have: str, timeout: float) -> Dict[str, Any]:
         return _part("failed", have, why="network")
     text = (done.stdout or b"")[:MAX_OUTPUT].decode("utf-8", "replace")
     tags = [line.split("\trefs/tags/", 1)[1].strip() for line in text.splitlines() if "\trefs/tags/" in line]
-    version = newest(tags, have)
+    version = newest(tags, have, prefix)
     return _part("new", have, version) if version else _part("current", have)
 
 
@@ -92,7 +105,7 @@ def check(root: Path, timeout: float = 8.0) -> Dict[str, Any]:
     try:
         have = registry.harness_version(root)
         found = source(root)
-        part = _part("off", have) if found is None else _ask(root, found["repo"], have, timeout)
+        part = _part("off", have) if found is None else _ask(root, found["repo"], have, timeout, found.get("prefix", ""))
     except Exception:  # noqa: BLE001 - the last net: a check must never take the board down
         part = _part("failed", have, why="git")
     updatestate.write(root, "check", part)

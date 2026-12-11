@@ -390,8 +390,10 @@ When the board starts, it asks the source for its release tags (`git ls-remote`,
 | `enabled` | `false`: the board never asks and never offers an upgrade |
 | `repo` | What is asked for the release tags: the address of a Git repository, or the path of one on a drive |
 | `zip` | Where the package of a release is, with `{tag}` where its number goes: an `https://` address, or a path |
+| `tag_prefix` | The release line this copy follows. Its releases are the tags that begin with these words and go on with a release number (`smars-beta-2.0.1`); `{tag}` is then the whole tag. Without it, the plain numbers |
 
 - Only a tag that is a plain release number (`1.9.20`) is offered; a tag with a word after it (`1.9.20-beta`) is not.
+- A copy with a `tag_prefix` is offered only the releases of its own line, never a plain number, and a copy without one is never offered a tag of a line. The button and `harness --version` show the number, without the prefix. A `tag_prefix` that is not letters, digits and dashes (a letter first, 31 characters at most) switches the check off.
 - The check uses Git and the download uses the proxy and the certificates of **Settings → Advanced → Network**. When the download cannot get through, the board fetches the release with Git instead.
 - A copy with a `.git` folder is a checkout: it is never asked and never upgraded this way.
 - What an upgrade keeps for a way back is in `.harness/runtime/update/`: the files it replaced (`backup-<version>/`, the newest only) and the list of the files of the installed release.

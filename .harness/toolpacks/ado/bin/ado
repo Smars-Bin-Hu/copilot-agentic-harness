@@ -15,6 +15,7 @@ Writes   comment, update, create, link, unlink, attach     (the gate holds them;
          pr create, pr update, pr comment, pr link, pr complete   (held the same way; `pr complete` has no option that skips the branch policies)
 Writes   release-set                                     (one release's variables and description; held like a write)
          step-add, step-set                              (the steps of a release definition, of one release or of a task group: lib/ado_steps.py; held like a write, `--check` is a read)
+         stage-add, def-clone                            (a new stage as a copy of one; a new definition as a copy of one: lib/ado_defedit.py; held like a write, `--check` is a read)
          release-steps                                   (a release definition in parts: lib/ado_defview.py; a read)
          release-history                                 (what the last releases of a definition did, per stage and per step: lib/ado_defhistory.py; a read)
 Exec     queue, cancel, retry, deploy, release-create        (the gate holds them like a write: the person approves each on the task page)
@@ -60,6 +61,11 @@ except ImportError:
 except SyntaxError as broken:
     print(f"ado: lib/ado_defhistory.py does not load on this Python ({broken.msg}, line {broken.lineno}): release-history is off", file=sys.stderr)
     ado_defhistory = None
+
+try:
+    import ado_defedit  # noqa: E402 - it needs ado_steps: without it, no stage-add and def-clone
+except (ImportError, SyntaxError):
+    ado_defedit = None
 
 PR_REVIEWERS_FILE = ("tools", "ado", "pr-reviewers.json")  # in `company/` of the knowledge base: the approvers of pull requests, as Azure DevOps names them
 RESOURCE = "499b84ac-1321-427f-aa17-267ca6975798"  # Azure DevOps itself
@@ -2253,6 +2259,8 @@ def parser() -> argparse.ArgumentParser:
         ado_defview.register(add)  # release-steps (lib/ado_defview.py)
     if ado_defhistory:
         ado_defhistory.register(add)  # release-history (lib/ado_defhistory.py)
+    if ado_defedit:
+        ado_defedit.register(add)  # stage-add, def-clone (lib/ado_defedit.py)
     one = add("release-defs", "the classic release definitions", )
     one.add_argument("--name", default="", help="a part of the name")
     one.add_argument("--folder", default="", help="only those in this folder (\\\\Team\\\\Data)")
@@ -2304,13 +2312,15 @@ if ado_defview:
     COMMANDS["release-steps"] = lambda ado, args: ado_defview.release_steps(ado, args)
 if ado_defhistory:
     COMMANDS["release-history"] = lambda ado, args: ado_defhistory.release_history(ado, args)
+if ado_defedit:
+    COMMANDS.update({"stage-add": lambda ado, args: ado_defedit.stage_add(ado, args), "def-clone": lambda ado, args: ado_defedit.def_clone(ado, args)})
 
 KINDS = [  # `ado --help` and `ado help <kind>`: the commands by kind, so a reader takes only the kind it needs
     ("workitems", "work items: read, search, comment, change", ["me", "item", "items", "comments", "history", "links", "attachments", "queries", "query", "tags", "types", "states", "fields", "areas", "iterations",
                                                                "comment", "update", "create", "link", "unlink", "attach"]),
     ("pipelines", "build and YAML pipelines: runs, why a run failed, logs, tests, changes, approvals; queue, cancel, retry", ["pipelines", "pipeline", "runs", "run", "why", "log", "artifacts", "tests", "changes", "approvals", "queue", "cancel", "retry"]),
     ("releases", "classic releases: definitions and their steps, releases, why one failed, task logs, tests; create, change, deploy", ["release-defs", "release-def", *(["release-steps"] if ado_defview else []), "releases", "release", *(["release-history"] if ado_defhistory else []), "release-why", "release-log", "release-tests",
-                                                                                                                            "release-create", "release-set", *(["step-add", "step-set"] if ado_steps else []), "deploy"]),
+                                                                                                                            "release-create", "release-set", *(["step-add", "step-set"] if ado_steps else []), *(["stage-add", "def-clone"] if ado_defedit else []), "deploy"]),
     ("environments", "environments of YAML pipelines: deployments, approvals and checks", ["environments", "environment", "approvals"]),
     ("library", "variable groups", ["vargroups", "vargroup"]),
     ("pools", "agent pools: which agents are online, busy, offline", ["pools", "pool"]),
@@ -2417,6 +2427,8 @@ if ado_defview:
     ado_defview.bind(globals())
 if ado_defhistory:
     ado_defhistory.bind(globals())
+if ado_defedit:
+    ado_defedit.bind(globals())
 
 if __name__ == "__main__":
     sys.exit(main())

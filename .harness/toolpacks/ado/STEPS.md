@@ -60,3 +60,33 @@ ado release-history <definition id|name> [--top N] [--stage S] [--out FILE] [--j
 - **Without `--stage`:** the first line says how many releases were read and their dates. Then one line per stage: attempts read (a stage a release never deployed counts as `not deployed`), succeeded, failed, cancelled, the median time of a successful deployment (first task start to last task end, printed `4m10s`), and the steps that failed most (top 3, name x count). A deployment that succeeded in part counts as succeeded.
 - **With `--stage`:** one line per step in the order and `#N` numbers (per job) of the stage's latest deployment: runs, failed, skipped, median time of the runs that succeeded. Under a step that failed: up to 3 distinct failure messages (the first issue of the task, one line, cut at 200 characters), each with its count and the latest release where it happened. `then: rerun succeeded N of M times` says how often a later attempt of the same stage in the same release got the step through. Steps that only older releases had (renamed, removed) come last under `only in older releases`.
 - `--top` is 1 to 50 (default 20). `--out FILE` writes into the task folder, not into `.harness` or `.github`. `--json` gives the same facts as JSON. No variable value is ever printed.
+
+## A new stage, a new definition: `ado stage-add`, `ado def-clone`
+
+Both make something new as a copy of what a release definition already has. Code in `lib/ado_defedit.py`; the same write function as `step-add` (`put_definition` in `lib/ado_steps.py`). Tests: `.harness/tests/test_ado_defedit.py`. There is no delete.
+
+```
+ado stage-add --def D --like STAGE --name N [--after STAGE | --before STAGE | --first | --last] [--start after:STAGE | manual | release] [--check]
+ado def-clone D --name N [--folder PATH] [--count N] [--check]
+```
+
+**`stage-add`** puts a new stage into a classic release definition as a copy of one of its stages.
+
+- The copy has the new name and everything else of the stage it copies: steps, variables, approvals, options. The ids that Azure DevOps hands out (the stage's, its approvals', its deploy step's, its jobs') are left out, so the server gives new ones. Ids that point elsewhere (an approver, a task, a variable group) stay.
+- Place: right after the stage copied, unless `--after`, `--before`, `--first` or `--last` says otherwise. All stages are numbered 1 to n again, in order. The other stages are not changed in any other way.
+- Start: by default the new stage starts after the stage it is placed behind (when that one has succeeded). As the first stage it starts with the release. `--start manual` gives it no condition (it is deployed by hand). `--start release` starts it with the release. `--start after:STAGE` picks the stage it waits for.
+- The stage that came after the place keeps its own start condition. If it should now wait for the new stage, change it in Azure DevOps.
+- A name that a stage has already is refused.
+- Stage variables are copied with the stage. Their values are never printed. A secret variable has no value in the copy (Azure DevOps does not return it): the output lists the names.
+- The definition goes back with the revision it was read with: a change made by someone else in between is refused by Azure DevOps. Releases already created do not get the new stage.
+
+**`def-clone`** creates a new release definition as a copy of one (`POST release/definitions`).
+
+- Left out of the copy: the ids, the revision, the dates and the people who created and changed it, the last release, and the ids inside the stages.
+- A copy never starts by itself: its triggers are empty and so is every stage's schedule. The output says so. Turn them on in Azure DevOps when the copy should run.
+- `--folder` sets the folder of the copy; without it the copy stays where the original is.
+- `--count N` (2 to 10) makes N copies named `NAME-1` to `NAME-N`.
+- A name that a release definition has already is refused before anything is written.
+- Secret variables: Azure DevOps never returns a secret's value, so the copy has them with no value. The output lists their names (of the definition and of each stage) under "secret variables to fill in by hand". Do that in the Variables of the new definition before it runs.
+
+Both: `--check`, written last, reads and says what would be written, and writes nothing. The gate holds both as writes, and lets a line that ends in `--check` run as a read. Checked against a stand-in server only; the first real run should be a `--check`, then a copy that is made for trying.

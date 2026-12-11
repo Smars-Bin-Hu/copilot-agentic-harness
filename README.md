@@ -15,6 +15,7 @@ The open checks cover 1.9.2 to 1.9.13 on one install of **1.9.13** (1.9.10 does 
 | `checks/5-overnight.md` | Overnight autorun, run with the next real long task | Real task |
 | `checks/7-smars-first-install.md` | This PC moves from a 1.x copy to the line `smars-beta` (2.0.0): download, carry the old copy's things over, later the first self-upgrade | None |
 | `checks/8-kb-delivery-spike.md` | The agent learns one real release pipeline by hand and writes a card (read only); you test the card with four questions. Step 0 of the knowledge base learning pipelines | Small (Fusion) |
+| `checks/9-ado-cicd.md` | One round for the pipeline abilities of the `ado` pack on 2.0.2: read a large release definition in parts, relearn the pipeline of check 8 with the new commands, then the first writes, all on a copy made for the trial (copy a definition, change a step, add a stage). Each part runs only when the one before passed. |
 
 How to use a check:
 

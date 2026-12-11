@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import unittest
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from support import HarnessTestCase, use_packs
@@ -269,6 +270,26 @@ class AdoDefEditGate(TaskCase):
             now = approvals.pending(self.root, 50, file=approvals.ACTIONS)
             self.assertEqual(len(now), before + 1, line)
             self.assertEqual(now[-1]["verb"], "write", line)
+
+    def test_the_help_of_a_write_command_is_a_read(self) -> None:
+        self.new()
+        for line in ("ado stage-add --help", "ado def-clone --help 2>&1 | head -20", "ado --conn ado step-add --help", "ado release-create --help", "ado deploy 5 --env DEV --help",
+                     "ado stage-add --help; ado def-clone --help"):
+            self.assertEqual(self.term(line), {}, line)
+        self.assertEqual(approvals.pending(self.root, 50, file=approvals.ACTIONS), [])
+        for line in ("ado def-clone 7 --name x # --help", "ado def-clone 7 --name x <<< --help", "ado def-clone 7 --name x <> --help", "ado def-clone 7 --name x -- --help", "ado def-clone 7 --name x\\ --help",
+                     "ado def-clone 7 --name x --help --count 2", "ado def-clone 7 --name x; echo --help", "ado def-clone 7 --name x --helpful", "ado def-clone 7 --name=--help",
+                     "ado release-create orders-release < --help"):  # a --help the program never gets, or not as its last word
+            self.assertEqual(self.term(line).get("permissionDecision"), "deny", line)
+
+    def test_a_help_inside_a_value_writes_nothing(self) -> None:
+        """The gate sees a line without its quotes: `--name "x --help"` ends in --help for it. The program refuses that line, so the pass never becomes a write."""
+        program = Path(__file__).resolve().parents[1] / "toolpacks" / "ado" / "bin" / "ado"
+        for words in (["def-clone", "7", "--name", "x --help"], ["stage-add", "--def", "7", "--like", "IST", "--name", "UAT\n--help"], ["release-create", "orders-release", "--description", "--help "]):
+            done = subprocess.run([sys.executable, str(program), *words], capture_output=True, text=True, check=False)  # refused before anything is read: no connection is needed
+            self.assertEqual(done.returncode, 2, words)
+            self.assertIn("--help stands at the end of a value", done.stderr)
+            self.assertEqual(done.stdout, "")
 
 
 if __name__ == "__main__":

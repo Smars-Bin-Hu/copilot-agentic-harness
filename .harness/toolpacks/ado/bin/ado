@@ -2390,6 +2390,9 @@ def main(argv=None) -> int:
     if "pr" in given and any("bypass" in word.lower() for word in given):
         print("ado: a pull request is completed under the branch policies: there is no option that skips them (the person does that in Azure DevOps, with their own rights).", file=sys.stderr)
         return 2
+    if any(word != "--help" and re.search(r"(?:^|\s)--help\s*$", word) for word in given):  # a line that ends in --help is let through as a read: it must be the help
+        print("ado: --help stands at the end of a value, so this line would not be the help it looks like: nothing was done. Write the value another way, or `--help` as a word of its own.", file=sys.stderr)
+        return 2
     words = [word for word in given if word not in ("--json",)]
     if words in (["-h"], ["--help"]):
         print(kinds_help("", parser()))

@@ -73,6 +73,7 @@
       "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*pr\\b",
       "verb": "write"
     },
+    {"pattern": "^(?!.*(?:[<#]|\\s--\\s))(?:\\S.*)?(?<!\\\\)\\s--help\\s*$", "verb": "read"},
     {
       "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*(?:step-(?:add|set)|stage-add|def-clone)\\b(?!.*(?:<|(?<!--step)(?<!--after)(?<!--before)(?<!--like)\\s#)).*(?<!\\\\)\\s--check\\s*$",
       "verb": "read"

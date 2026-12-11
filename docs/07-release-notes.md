@@ -915,6 +915,24 @@ To see which version you have: `harness --version`.
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
 
+## 2.0.2 (2026-12-11)
+
+### Added
+
+- **A large classic release definition, read in parts** (tool pack `ado` 0.6.0-smars.2, [its notes](../.harness/toolpacks/ado/STEPS.md)): `ado release-steps <definition>` gives an overview in which a stage with the same steps as an earlier one says so, and one that differs a little lists only the differences. `--stage` lists one stage's steps, with the ones turned off on one line. `--stage S --step '#N'` prints one step whole, an inline script included. `--out FILE` writes the answer into a file.
+  - `--stage S --files` lists the files each step names in its inputs.
+  - `--snapshot` keeps the revision and one mark per step; `--since FILE` says what changed since: the way to know that notes written about a definition are out of date. Neither holds an input or a variable's value.
+- **What the last releases did**: `ado release-history <definition>` reads the last 20 releases (`--top`, 50 at most). Per stage: attempts, how they ended, the median time, the steps that failed most. With `--stage`: per step its runs, failures and median time, the messages of its failures with their count and last release, and whether a rerun then succeeded.
+- **A new stage and a new definition, as copies**: `ado stage-add --def D --like STAGE --name NEW` puts in a stage that is a copy of one (its place and its start condition can be said; it has no schedule). `ado def-clone D --name NEW` creates a definition that is a copy, or `--count N` copies; a copy has no trigger and no schedule, and its secret variables are empty and listed by name.
+  - Both wait for your approval; with `--check` as the last word they only say what would be written.
+  - A copy deploys where the original deploys until its variables are changed. There is no delete: a copy made for a trial is removed in Azure DevOps by hand.
+  - Checked against a stand-in server only.
+
+### Fixed
+
+- **A change that passed as a check** (2.0.1): `ado step-add ... # --check`, and the same with `<<< --check` or `<> --check`, ran without approval and wrote, because the line ended in `--check` while the shell never handed the word to the program. Such a line is held now. The gate also did not know the redirection `<>`.
+- `--out` of the new commands writes only below the folder the command runs in, and never into `.harness`, `.github`, `.git`, `.claude` or `.vscode`.
+
 ## 2.0.1 (2026-12-11)
 
 ### Added

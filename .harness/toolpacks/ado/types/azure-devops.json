@@ -74,7 +74,11 @@
       "verb": "write"
     },
     {
-      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*(?:comment|update|create|link|unlink|attach|release-set)(?![\\w-])",
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*step-(?:add|set)\\b.*(?<!\\\\)\\s--check\\s*$",
+      "verb": "read"
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*(?:comment|update|create|link|unlink|attach|release-set|step-add|step-set)(?![\\w-])",
       "verb": "write"
     },
     {
@@ -90,7 +94,7 @@
     "item": "(?<![\\w-])(?<!pr )(?:item|comment|update|comments|history|links|attachments|link|unlink|attach)\\s+(\\d+)",
     "run": "\\b(?:run|why|log|artifacts|tests|changes|cancel|retry)\\s+(\\d+)",
     "pipeline": "\\b(?:pipeline|queue)\\s+(\\S+)",
-    "release": "\\b(?:release|deploy|release-set)\\s+(\\d+)",
+    "release": "(?:\\b(?:release|deploy|release-set)\\s+|(?<![\\w-])--release[\\s=]+[\"']?)(\\d+)",
     "state": "\\bupdate\\b.*?(?<![\\w-])--state[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
     "title": "\\b(?:update|create)\\b.*?(?<![\\w-])--title[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
     "assign": "\\bupdate\\b.*?(?<![\\w-])--assign[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
@@ -105,7 +109,7 @@
     "param": "(?<![\\w-])--param[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
     "var": "(?<![\\w-])--var[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
     "env": "\\b(?:deploy|release-set)\\b.*?(?<![\\w-])--env[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
-    "stage": "\\bretry\\b.*?(?<![\\w-])--stage[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
+    "stage": "\\b(?:retry|step-add|step-set)\\b.*?(?<![\\w-])--stage[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
     "pr": "\\bpr\\s+(?:show|update|comment|link|complete)\\s+(\\d+)",
     "source": "\\bpr\\s+create\\b.*?(?<![\\w-])--source[\\s=]+[\\\"']?((?<=\\\")[^\\\"]*|(?<=')[^']*|[^\\s\\\"']+)",
     "target": "\\bpr\\s+(?:create|complete)\\b.*?(?<![\\w-])--target[\\s=]+[\\\"']?((?<=\\\")[^\\\"]*|(?<=')[^']*|[^\\s\\\"']+)",
@@ -117,7 +121,18 @@
     "definition": "\\brelease-create\\s+[\\\"']?((?<=\\\")[^\\\"]*|(?<=')[^']*|[^\\s\\\"']+)",
     "start": "(?<![\\w-])--start[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
     "artifact": "(?<![\\w-])--artifact[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
-    "description": "\\b(?:release-create|release-set)\\b.*?(?<![\\w-])--description[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)"
+    "description": "\\b(?:release-create|release-set)\\b.*?(?<![\\w-])--description[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
+    "def": "\\bstep-(?:add|set)\\b.*?(?<![\\w-])--def[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
+    "taskgroup": "(?<![\\w-])--taskgroup[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
+    "job": "\\bstep-(?:add|set)\\b.*?(?<![\\w-])--job[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
+    "step": "\\bstep-set\\b.*?(?<![\\w-])--step[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
+    "after": "\\bstep-add\\b.*?(?<![\\w-])--after[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
+    "before": "\\bstep-add\\b.*?(?<![\\w-])--before[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
+    "like": "\\bstep-add\\b.*?(?<![\\w-])--like[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
+    "task": "\\bstep-add\\b.*?(?<![\\w-])--task[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
+    "input": "(?<![\\w-])--input[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
+    "name": "\\bstep-(?:add|set)\\b.*?(?<![\\w-])--name[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
+    "switch": "\\bstep-(?:add|set)\\b.*?(?<![\\w-])--(enable|disabled?|first|last)(?![\\w-])"
   },
   "rules": {
     "none": {
@@ -310,6 +325,72 @@
       "text": {
         "en": "Create a release of {1} (no stage starts)",
         "zh": "新建 {1} 的一个 release（不启动任何 stage）"
+      }
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*step-add\\b(?=.*?(?<![\\w-])--def[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+))(?=.*?(?<![\\w-])--stage[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+))",
+      "text": {
+        "en": "Add a step to {2} of release definition {1}",
+        "zh": "在 release definition {1} 的 {2} 里加一步"
+      },
+      "note": {
+        "en": "Every release created from now on has the changed steps; releases already created do not",
+        "zh": "之后新建的每个 release 都按改过的步骤跑；已经建好的 release 不变"
+      }
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*step-add\\b(?=.*?(?<![\\w-])--release[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+))(?=.*?(?<![\\w-])--stage[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+))",
+      "text": {
+        "en": "Add a step to {2} of release {1}",
+        "zh": "在 release {1} 的 {2} 里加一步"
+      },
+      "note": {
+        "en": "Only this release changes; its definition does not",
+        "zh": "只改这一次 release，definition 不变"
+      }
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*step-add\\b(?=.*?(?<![\\w-])--taskgroup[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+))",
+      "text": {
+        "en": "Add a step to task group {1}",
+        "zh": "在 task group {1} 里加一步"
+      },
+      "note": {
+        "en": "Every pipeline that uses this task group changes; --check lists them",
+        "zh": "所有用这个 task group 的 pipeline 都会变；--check 会列出是哪些"
+      }
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*step-set\\b(?=.*?(?<![\\w-])--def[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+))(?=.*?(?<![\\w-])--stage[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+))",
+      "text": {
+        "en": "Change a step of {2} of release definition {1}",
+        "zh": "修改 release definition {1} 的 {2} 里的一步"
+      },
+      "note": {
+        "en": "Every release created from now on has the changed steps; releases already created do not",
+        "zh": "之后新建的每个 release 都按改过的步骤跑；已经建好的 release 不变"
+      }
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*step-set\\b(?=.*?(?<![\\w-])--release[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+))(?=.*?(?<![\\w-])--stage[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+))",
+      "text": {
+        "en": "Change a step of {2} of release {1}",
+        "zh": "修改 release {1} 的 {2} 里的一步"
+      },
+      "note": {
+        "en": "Only this release changes; its definition does not",
+        "zh": "只改这一次 release，definition 不变"
+      }
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*step-set\\b(?=.*?(?<![\\w-])--taskgroup[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+))",
+      "text": {
+        "en": "Change a step of task group {1}",
+        "zh": "修改 task group {1} 里的一步"
+      },
+      "note": {
+        "en": "Every pipeline that uses this task group changes; --check lists them",
+        "zh": "所有用这个 task group 的 pipeline 都会变；--check 会列出是哪些"
       }
     },
     {

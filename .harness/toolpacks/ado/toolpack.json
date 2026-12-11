@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "ado",
-  "version": "0.6.0-smars.1",
+  "version": "0.6.0-smars.2",
   "harness": "1.9.12",
   "description": "Azure DevOps through its own program `ado`: work items (read with board column and dates, history, links, attachments, saved queries; comment, update, tags, create, link, attach), pipeline runs (the stage, job and task tree, why a run failed, logs, test results, changes, who an approval waits for; queue, cancel, retry), YAML environments (deployments, approvals and checks), variable groups, agent pools, pull requests (list, show; create, update, comment, link, complete) and classic releases (definitions and their steps, why a release failed, task logs, test results; create, change one, deploy). Reads run; a write, a pipeline run or a deployment waits for the person's approval on the task page (a write goes through for the items the task is linked to when the person opened them).",
   "needs": {
@@ -52,6 +52,7 @@
     "deploy",
     "release-defs",
     "release-def",
+    "release-steps",
     "release-why",
     "release-log",
     "release-tests",

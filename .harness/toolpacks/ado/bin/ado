@@ -15,6 +15,7 @@ Writes   comment, update, create, link, unlink, attach     (the gate holds them;
          pr create, pr update, pr comment, pr link, pr complete   (held the same way; `pr complete` has no option that skips the branch policies)
 Writes   release-set                                     (one release's variables and description; held like a write)
          step-add, step-set                              (the steps of a release definition, of one release or of a task group: lib/ado_steps.py; held like a write, `--check` is a read)
+         release-steps                                   (a release definition in parts: lib/ado_defview.py; a read)
 Exec     queue, cancel, retry, deploy, release-create        (the gate holds them like a write: the person approves each on the task page)
 There is no delete. `--json` (before or after the command) prints what Azure DevOps answered, whole (why and log: the same facts as JSON). `--conn NAME` picks a connection: the saved one, or, while the harness tests a connection not saved yet, the one in HARNESS_CONNECTION_<NAME>_* variables.
 The connection is only ever the saved one or the one the harness hands over while it tests (no environment variable can point this program elsewhere): a test or a lab uses a connection with a `url`.
@@ -44,6 +45,13 @@ except ImportError:  # this file copied alone (a test of another part): no step 
 except SyntaxError as broken:  # lib/ does not load on this Python: every other command still runs
     print(f"ado: lib/ado_steps.py does not load on this Python ({broken.msg}, line {broken.lineno}): step-add and step-set are off", file=sys.stderr)
     ado_steps = None
+try:
+    import ado_defview  # noqa: E402
+except ImportError:
+    ado_defview = None
+except SyntaxError as broken:
+    print(f"ado: lib/ado_defview.py does not load on this Python ({broken.msg}, line {broken.lineno}): release-steps is off", file=sys.stderr)
+    ado_defview = None
 
 PR_REVIEWERS_FILE = ("tools", "ado", "pr-reviewers.json")  # in `company/` of the knowledge base: the approvers of pull requests, as Azure DevOps names them
 RESOURCE = "499b84ac-1321-427f-aa17-267ca6975798"  # Azure DevOps itself
@@ -2041,7 +2049,7 @@ def pr(ado: Ado, args) -> str:
 
 # --- the command line ----------------------------------------------------------------------------------------------------------------------------------------
 
-PACK_VERSION = "0.6.0-smars.1"  # the same as toolpack.json
+PACK_VERSION = "0.6.0-smars.2"  # the same as toolpack.json
 
 
 def parser() -> argparse.ArgumentParser:
@@ -2064,7 +2072,7 @@ def parser() -> argparse.ArgumentParser:
         for option in ("conn", "org", "project"):
             one.add_argument("--" + option, default=argparse.SUPPRESS, help="as before the command")
         for arg in positional:
-            if arg in ("id", "run") and name not in ("pipeline", "release", "releases", "queue", "query", "release-def", "environment", "vargroup", "pool"):
+            if arg in ("id", "run") and name not in ("pipeline", "release", "releases", "queue", "query", "release-def", "release-steps", "environment", "vargroup", "pool"):
                 one.add_argument(arg, type=number)
             else:
                 one.add_argument(arg)
@@ -2233,6 +2241,8 @@ def parser() -> argparse.ArgumentParser:
     one.add_argument("--description", default=None)
     if ado_steps:
         ado_steps.register(add)  # step-add, step-set (lib/ado_steps.py)
+    if ado_defview:
+        ado_defview.register(add)  # release-steps (lib/ado_defview.py)
     one = add("release-defs", "the classic release definitions", )
     one.add_argument("--name", default="", help="a part of the name")
     one.add_argument("--folder", default="", help="only those in this folder (\\\\Team\\\\Data)")
@@ -2280,12 +2290,14 @@ COMMANDS = {name: globals()[name] for name in ("me", "item", "items", "comments"
 COMMANDS = {name.replace("_", "-"): command for name, command in COMMANDS.items()}
 if ado_steps:
     COMMANDS.update({"step-add": lambda ado, args: ado_steps.step_add(ado, args), "step-set": lambda ado, args: ado_steps.step_set(ado, args)})
+if ado_defview:
+    COMMANDS["release-steps"] = lambda ado, args: ado_defview.release_steps(ado, args)
 
 KINDS = [  # `ado --help` and `ado help <kind>`: the commands by kind, so a reader takes only the kind it needs
     ("workitems", "work items: read, search, comment, change", ["me", "item", "items", "comments", "history", "links", "attachments", "queries", "query", "tags", "types", "states", "fields", "areas", "iterations",
                                                                "comment", "update", "create", "link", "unlink", "attach"]),
     ("pipelines", "build and YAML pipelines: runs, why a run failed, logs, tests, changes, approvals; queue, cancel, retry", ["pipelines", "pipeline", "runs", "run", "why", "log", "artifacts", "tests", "changes", "approvals", "queue", "cancel", "retry"]),
-    ("releases", "classic releases: definitions and their steps, releases, why one failed, task logs, tests; create, change, deploy", ["release-defs", "release-def", "releases", "release", "release-why", "release-log", "release-tests",
+    ("releases", "classic releases: definitions and their steps, releases, why one failed, task logs, tests; create, change, deploy", ["release-defs", "release-def", *(["release-steps"] if ado_defview else []), "releases", "release", "release-why", "release-log", "release-tests",
                                                                                                                             "release-create", "release-set", *(["step-add", "step-set"] if ado_steps else []), "deploy"]),
     ("environments", "environments of YAML pipelines: deployments, approvals and checks", ["environments", "environment", "approvals"]),
     ("library", "variable groups", ["vargroups", "vargroup"]),
@@ -2389,6 +2401,8 @@ def main(argv=None) -> int:
 
 if ado_steps:
     ado_steps.bind(globals())  # its names, not sys.modules: a test loads this file under a name it does not register
+if ado_defview:
+    ado_defview.bind(globals())
 
 if __name__ == "__main__":
     sys.exit(main())

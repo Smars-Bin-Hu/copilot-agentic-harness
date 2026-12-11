@@ -1,4 +1,4 @@
-# ado: the steps of a classic release (smars-beta, 0.6.0-smars.1)
+# ado: the steps of a classic release (smars-beta, 0.6.0-smars.2)
 
 On the line `smars-beta` only: kept apart from `README.md`, which `main` has too. Code in `lib/ado_steps.py` (not in `bin/`: every file there is a program on the agent's PATH); `bin/ado` loads it, and without the file has no step commands. Tests: `.harness/tests/test_ado_steps.py`. Skill: `ado-release-edit`.
 
@@ -20,3 +20,19 @@ ado step-set (--def D | --release ID | --taskgroup G) [--stage S] [--job J] --st
 - The gate holds both as writes. A line that ends in `--check` is a read: it says what would change and writes nothing. The gate reads the line without its quotes, so `ado` refuses any value that holds the word `--check`.
 - The held card: the title says what changes where (`Add a step to IST of release definition orders-release`), the note how far it reaches, the facts each option (`def`, `release`, `taskgroup`, `stage`, `job`, `step`, `after`, `before`, `like`, `task`, `name`, `input`, `switch`).
 - Not done: delete (turn a step off), moving a step, stages, jobs, triggers, approvers; YAML pipelines; build pipelines that use a task group are not listed. Checked against a stand-in server only; the first real run should be a `--check`, then a change on a definition made for trying.
+
+## Reading a large definition: `ado release-steps`
+
+`ado release-def --inputs` prints every step of every stage, each input cut at 160 characters. For a definition of many stages that is thousands of lines saying nearly the same several times, and an inline script is never whole. `ado release-steps` reads the same definition in parts. It only reads, and it never prints a variable's value.
+
+```text
+ado release-steps <definition>                              an overview: per stage how it starts, who approves, how many steps
+ado release-steps <definition> --stage S [--all] [--inputs]  the steps of one stage, numbered per job (#N, as step-set counts them)
+ado release-steps <definition> --stage S --step STEP [--job J]   one step whole: task, condition, every input not cut
+        --out FILE    write the answer into FILE (in the task folder) and print one line
+```
+
+- **Overview.** A stage whose steps equal an earlier stage's says `the same as DEV`. One that differs a little says `as DEV, with 3 differences` and lists them: `~` a step that differs (turned on or off, another condition, which inputs), `+` a step only here, `-` a step only in the other. A stage unlike any earlier one says `its own`.
+- **One stage.** The steps that are turned off are one line (`off: #3 Old copy`); `--all` lists them like the others. A task group shows the steps inside it as `#4.1`, `#4.2`. `--inputs` adds the inputs, cut at 160 characters, with how long the whole is.
+- **One step.** `STEP` is its name or `#N`; `#N.K` is a step inside a task group. An inline script is printed line by line. With several jobs in the stage, `--job` (its name or number) says which.
+- `--json` gives the same rows as JSON.

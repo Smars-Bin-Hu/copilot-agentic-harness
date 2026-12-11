@@ -915,6 +915,16 @@ To see which version you have: `harness --version`.
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
 
+## 2.0.1 (2026-12-11)
+
+### Added
+
+- **The steps of a classic release, changed by the agent** (tool pack `ado` 0.6.0-smars.1, [its notes](../.harness/toolpacks/ado/STEPS.md)): `ado step-add` puts one step into a job, as a copy of a step that is there (`--like`) or as a task by its name (`--task PowerShell@2`), after or before a step you name; `ado step-set` changes a step's inputs or name, or turns it on or off. There is no delete.
+  - What changes is one of three: a release definition (`--def`: every release created after it), one release (`--release`: only a stage not deployed yet), or a task group (`--taskgroup`: every pipeline that uses it; the output names the release definitions that do).
+  - Both wait for your approval on the task page. The card says what changes where and how far it reaches. With `--check` as its last word a command only says what would change, and runs without asking.
+  - The agent's skill is `ado-release-edit`.
+  - Checked against a stand-in server only: run a `--check` first, then a change on a definition made for trying.
+
 ## 2.0.0 (2026-12-11)
 
 The first release of the line. It holds everything of 1.9.30.

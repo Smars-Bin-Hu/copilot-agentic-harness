@@ -1,4 +1,4 @@
-# ado: the steps of a classic release (smars-beta, 0.6.0-smars.2)
+# ado: the steps of a classic release (smars-beta, 0.6.0-smars.3)
 
 On the line `smars-beta` only: kept apart from `README.md`, which `main` has too. Code in `lib/ado_steps.py` (not in `bin/`: every file there is a program on the agent's PATH); `bin/ado` loads it, and without the file has no step commands. Tests: `.harness/tests/test_ado_steps.py`. Skill: `ado-release-edit`.
 

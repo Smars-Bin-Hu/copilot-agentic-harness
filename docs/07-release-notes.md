@@ -915,6 +915,12 @@ To see which version you have: `harness --version`.
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
 
+## 2.0.3 (2026-12-11)
+
+### Changed
+
+- **The help of an `ado` command that writes is a read** (tool pack `ado` 0.6.0-smars.3): `ado stage-add --help`, `ado release-create --help` and the like run without your approval. The line must end in `--help` and hold no `#`, no `<` and no `--` alone; any other line of such a command waits for you as before. `ado` refuses a line where `--help` ends a value (`--name "x --help"`), and does nothing.
+
 ## 2.0.2 (2026-12-11)
 
 ### Added

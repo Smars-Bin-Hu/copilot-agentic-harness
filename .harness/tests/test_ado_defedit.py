@@ -217,6 +217,7 @@ class AdoDefEdit(HarnessTestCase):
             self.assertNotIn("id", env["deployStep"])
             self.assertTrue(all("id" not in one for one in env["preDeployApprovals"]["approvals"]))
         self.assertIn("no trigger and no schedule", out)
+        self.assertIn("The copy deploys to the same places as the original", out)
         self.assertIn("secret variables to fill in by hand", out)
         self.assertIn("definition: Token", out)
         self.assertIn("stage IST: Password", out)

@@ -191,12 +191,18 @@ def def_clone(ado, args) -> str:
     made = []
     if not args.check:
         for body in bodies:
-            made.append(ado.call("POST", ado.rm + "release/definitions", {"api-version": m.API}, body))
+            try:
+                made.append(ado.call("POST", ado.rm + "release/definitions", {"api-version": m.API}, body))
+            except m.Stop as stopped:  # say what exists by now: a second try with the same names would be refused for them
+                done = ", ".join(f"{row.get('id')} ({row.get('name')})" for row in made) or "none"
+                raise m.Stop(f"{body['name']} was not created: {stopped}\ncreated before it: {done}") from None
     lines = [("check only, nothing written: " if args.check else "") + f"release definition {source.get('id')} ({source.get('name')}): " + ("would be copied " if args.check else "copied ")
              + f"{len(wanted)} time(s), as " + ", ".join(wanted) + f", in folder {bodies[0].get('path') or chr(92)}"]
     if made:
         lines.append("created: " + ", ".join(f"{row.get('id')} ({row.get('name')})" for row in made))
     lines.append(f"the copy has the stages {', '.join(str(env.get('name')) for env in stages)} with their steps, variables, approvals and options.")
     lines.append("The copy has no trigger and no schedule: " + "the definition's triggers and every stage's schedules are emptied" + ", so that it never starts by itself. Turn them on in Azure DevOps when it should run.")
+    lines.append("The copy deploys to the same places as the original: it has the same variables, variable groups, service connections and agent pools. "
+                 "Before a release of the copy is created, change what must differ (a server, a database, a folder), or it writes where the original writes.")
     lines.append(secrets_text(source, stages) or "no secret variable to fill in.")
     return "\n".join(lines)

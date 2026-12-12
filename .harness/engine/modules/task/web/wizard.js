@@ -227,7 +227,7 @@ const WIZARD = (function () {
     // is the part of the bar (0..5) already fine by what the computer says?
     1: () => Boolean(M.progs && M.progs.all_found),
     2: () => Boolean(copilotSignedIn(copilotLine())),
-    3: () => Boolean(M.saved.brain),  // asked once in each walk: the switch has a default, the page says it
+    3: () => Boolean(M.saved.brain || M.brain),  // the switch has a default, the page says it: set once it was saved in this walk or the board's choice is read (the review reads it, and lists it as set)
     4: () => Boolean(M.st && M.st.kb && M.st.kb.here && M.extras && !kbRest()),
     5: () => Boolean(M.saved.repos || (M.scan && M.scan.rows.some((row) => row.picked))),
   };
@@ -1016,7 +1016,7 @@ const WIZARD = (function () {
     }
     put(box, ...head(opts, "wizard.s.rev", t("wizard.v.title.check"), t("wizard.v.sub")), holder, said);
     const title = box.querySelector("h1");  // "Ready to go" only when nothing is left to set up (1.8.32)
-    api.setup("summary").then((found) => { summary = found; return brainNow().catch(() => null).then(() => paint()); }, (error) => { said.textContent = errorText(error); said.hidden = false; });
+    api.setup("summary").then((found) => { summary = found; return brainNow().catch(() => null).then(() => { paint(); paintBar(wanted()); }); }, (error) => { said.textContent = errorText(error); said.hidden = false; });
     const confirm = () => { finishing = true; opts.changed(); said.hidden = true; return api.setup("finish").then(() => { try { sessionStorage.removeItem(KEEP); } catch (error) { /* nothing kept */ } return toEnter(); }, (error) => { finishing = false; said.textContent = errorText(error); said.hidden = false; opts.changed(); }); };
     const lacking = () => (summary ? summary.rows.filter((row) => row.required && !row.done).map((row) => row.label) : []);  // what Confirm needs: the server refuses too (409)
     return {stop() {}, foot: () => { const need = lacking(); return {back: true, later: null, why: need.length ? t("wizard.v.need", {what: need.join(", ")}) : "", main: {label: t("wizard.v.go"), off: !summary || finishing || need.length > 0, go: confirm}}; }};

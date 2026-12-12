@@ -229,19 +229,14 @@ def company(root: Path, lang: str = "") -> Dict[str, Any]:
     folder = targets.company_folder(root)
     packs = skillgroups.active_packs(root)
     prefix = skillcheck.company_prefix(root)
-    out: Dict[str, Any] = {"found": folder is not None, "prefix": prefix, "name": "", "version": "", "made": "", "stale": 0, "domains": [], "standards": [], "instructions": [], "tools": tools(root, lang),
+    out: Dict[str, Any] = {"found": folder is not None, "prefix": prefix, "name": "", "version": "", "made": "", "stale": 0, "standards": [], "instructions": [], "tools": tools(root, lang),
                            "unknown_use": toolpacks.unknown_use(root), "unreadable": [{"name": one["name"], "problem": one["problem"]} for one in toolpacks.unreadable(root)], "skills": skills(root, folder, prefix, packs)}
     if folder is None:
         return out
     config_file = _json(folder / "company.json")
-    kb = folder.parent
     out.update(name=str(config_file.get("name") or ""), version=str(_json(folder / "manifest.json").get("version") or ""), made=str(_json(folder / "manifest.json").get("made") or ""),
                standards=[dict(row, state=standard_state(row["file"])) for row in files(folder / "standards")],
                instructions=[dict(row, state=instruction_state(root, row["file"], folder / "instructions" / row["file"]), copy=instruction_copy(root, row["file"])) for row in files(folder / "instructions")])
-    try:
-        out["domains"] = sorted(item.name for item in (kb / "domains").iterdir() if item.is_dir() and not item.name.startswith("."))
-    except OSError:
-        pass
     try:
         from core import company as company_core
 

@@ -5,7 +5,8 @@ and when the person changes the period; nothing runs on a timer, and no board lo
                                           `period`: `today`, `week` (today and the six days before) or `month` (this calendar month). `ok: false, why: period` for any other.
 
 Where each figure comes from (all of it exists already; only the sum by date is new):
-  credits, agent_s, waited_s   the task report's own numbers of every prompt (`taskinsight.of_task`: `aiu`, `active_s`, `approval_s` and `waited_after_s` waited). Credits and agent time count on the local day the prompt began; the wait after a prompt is cut at midnight
+  credits, agent_s, waited_s   `credits` is null when prompts ran in the period, none has Credits recorded and the super agent spent none: not known, never 0.
+                               The task report's own numbers of every prompt (`taskinsight.of_task`: `aiu`, `active_s`, `approval_s` and `waited_after_s` waited). Credits and agent time count on the local day the prompt began; the wait after a prompt is cut at midnight
                                and counts on the days it ran (a prompt on Monday that the person answers on Thursday waited on each of the days between). The report and this window give the same figures; a wait that is still running is not in them.
   tasks                        tasks with a prompt in the period, closed ones too; `delivered` of them were closed in it (an event `close` of the task's own record).
   split.super                  the super agent's own spend of the days (`Brain.history` for the days that ended, today's record for today).
@@ -122,6 +123,7 @@ def figures_of(root: Path, task: str, data: Dict[str, Any]) -> Optional[Dict[str
             continue
         one = days.setdefault(day, {"aiu": 0.0, "active_s": 0.0, "waited_s": 0.0, "models": {}, "n": 0})
         one["n"] = one.get("n", 0) + 1
+        one["priced"] = one.get("priced", 0) + (entry.get("aiu") is not None)  # prompts whose Credits Copilot recorded: with none, the day's Credits are not known
         one["aiu"] += float(entry.get("aiu") or 0.0)
         one["active_s"] += float(entry.get("active_s") or 0.0)
         one["waited_s"] += float(entry.get("approval_s") or 0.0)  # the wait for an answer or approval inside the prompt is the person's, as in the report's `waiting_s` (W9-03)
@@ -175,7 +177,7 @@ def window(root: Path, period: Any, brain: Any = None, now: Optional[datetime] =
     rows: List[Dict[str, Any]] = []
     skipped = 0
     credits = agent_s = waited_s = subagents = 0.0
-    delivered = 0
+    delivered = priced = prompted = 0
     for task in tasks.folders(root):
         try:
             data = tasks.read(root, task)
@@ -193,6 +195,8 @@ def window(root: Path, period: Any, brain: Any = None, now: Optional[datetime] =
         if not any(item.get("n") for item in inside.values()) and not closed:
             continue  # no prompt began in the period (a wait that ran into it is not activity), and nothing was delivered in it
         spent = sum(item["aiu"] for item in inside.values())
+        priced += sum(item.get("priced", 0) for item in inside.values())
+        prompted += sum(item.get("n", 0) for item in inside.values())
         credits += spent
         agent_s += sum(item["active_s"] for item in inside.values())
         waited_s += sum(item["waited_s"] for item in inside.values())
@@ -210,5 +214,6 @@ def window(root: Path, period: Any, brain: Any = None, now: Optional[datetime] =
         rows.append({"task": "", "name": "", "super": True, "model": superbrain.MODEL_ID, "credits": round(mine, 2)})
     rows.sort(key=lambda item: -item["credits"])
     top = [item for item in rows if item["credits"] > 0][:TOP]
-    return {"ok": True, "period": period, "from": first, "to": last, "credits": round(credits + mine, 2), "agent_s": round(agent_s, 1), "waited_s": round(waited_s, 1), "tasks": len([item for item in rows if not item.get("super")]), "delivered": delivered,
-            "split": {"tasks": round(max(0.0, credits - subagents), 2), "super": round(mine, 2), "subagents": round(subagents, 2)}, "top": top, "more": max(0, len([item for item in rows if item["credits"] > 0]) - TOP), "skipped": skipped}
+    known = priced > 0 or mine > 0 or not prompted  # the one rule of the board's Credits (`totals` in board.js, the same hover): prompts ran and none has Credits recorded: not known (null, the dash), never 0; no prompt: 0
+    return {"ok": True, "period": period, "from": first, "to": last, "credits": round(credits + mine, 2) if known else None, "agent_s": round(agent_s, 1), "waited_s": round(waited_s, 1), "tasks": len([item for item in rows if not item.get("super")]), "delivered": delivered,
+            "split": {"tasks": round(max(0.0, credits - subagents), 2) if priced or not prompted else None, "super": round(mine, 2), "subagents": round(subagents, 2)}, "top": top, "more": max(0, len([item for item in rows if item["credits"] > 0]) - TOP), "skipped": skipped}

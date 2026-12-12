@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from core import company, config, messages, shortcmd, skillcheck, standards, state as files, targets, tasks
+from core import company, config, domainskills, messages, shortcmd, skillcheck, standards, state as files, targets, tasks
 from core import connections as conn_core, launchenv, toolpacks
 
 MAX_NAME = 100
@@ -290,18 +290,9 @@ def kb_state(root: Path) -> Dict[str, Any]:
     """What is in place: the form says so, and does not ask for a knowledge base a person already has. `domain_skills`: `domains/<domain>/skills/<skill>/`."""
     for _name, path in targets.knowledge_bases(root):
         if targets.knowledge_base_content(path):
-            domains = 0
-            skills = 0
-            try:
-                for item in (path / "domains").iterdir():
-                    if item.is_dir() and not item.name.startswith("."):
-                        domains += 1
-                        try:
-                            skills += sum(1 for one in (item / "skills").iterdir() if (one / "SKILL.md").is_file())
-                        except OSError:
-                            pass
-            except OSError:
-                pass
+            folders = domainskills.domain_folders(path)  # the one rule of a domain and of a domain skill (the Map, Overview, `kb check`)
+            domains = len(folders)
+            skills = sum(len(domainskills.skill_pages(item)) for item in folders)
             found: Dict[str, Any] = {}
             try:
                 found = json.loads((path / targets.COMPANY_DIR / "company.json").read_text(encoding="utf-8-sig"))

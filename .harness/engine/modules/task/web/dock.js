@@ -373,7 +373,11 @@ const DOCK = (function () {
     function tiles(found) {
       const tile = (value, label, mark) => h("div", {class: "kb-tile" + (mark ? " " + mark : "")}, h("b", null, value), h("span", null, label));
       const waiting = "…";
-      return h("div", {class: "kb-tiles"}, tile(String(found.domains.length), t("dock.kb.tile.domains")), tile(String(found.domains.reduce((sum, item) => sum + (item.cards || 0), 0)), t("dock.kb.tile.cards")),
+      const rest = found.unwritten || {}, more = (rest.planned || 0) + (rest.learning || 0);
+      const later = (node, lines) => { if (!lines) return node; node.setAttribute("data-tip", "kb-later"); node.setAttribute("tabindex", "0"); node._tip = () => h("div", null, ...lines.map((line, at) => h(at ? "div" : "b", null, line))); return node; };  // the rows not written back yet: on hover only, the face stays the number
+      const parts = [rest.planned ? t("dock.kb.later.planned", {n: rest.planned}) : "", rest.learning ? t("dock.kb.later.learning", {n: rest.learning}) : ""].filter(Boolean).join(" \u00b7 ");
+      return h("div", {class: "kb-tiles"}, later(tile(String(found.totals.domains), t("dock.kb.tile.domains")), more ? [t("dock.kb.later.domains", {n: more}), parts] : null),
+        later(tile(String(found.totals.cards), t("dock.kb.tile.cards")), rest.cards ? [t("dock.kb.later.cards", {n: rest.cards}), t("dock.kb.later.cards.where")] : null),  // the knowledge base's own (kbstatus.totals, as the Map and Settings); what is not written back is in the hover
         tile(extra ? String(extra.stale) : waiting, t("dock.kb.tile.stale"), extra && extra.stale ? "hot" : ""), tile(String(found.requests_open), t("dock.kb.tile.requests")), tile(extra ? String(extra.form_errors) : waiting, t("dock.kb.tile.errors"), extra && extra.form_errors ? "bad" : ""));
     }
     const legend = () => h("p", {class: "sub kb-legend"}, chatGlyph(), t("dock.kb.legend"));

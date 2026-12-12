@@ -644,12 +644,24 @@ class SummaryTests(HarnessTestCase):
         self.assertEqual(rows["kb"]["effect"], "No tool packs and no connections: the agent has only what the harness brings. You can bring one in later in Settings.")
         self.assertEqual((rows["kb"]["done"], rows["kb"]["detail"]), (False, ""))
         self.assertEqual((rows["you"]["done"], rows["you"]["detail"], rows["you"]["effect"], rows["you"]["label"]), (True, "Alex · English", "", "Name and language"))
-        self.assertEqual((rows["programs"]["done"], rows["programs"]["detail"]), (False, "1 of 2 found"))
+        self.assertEqual((rows["programs"]["done"], rows["programs"]["detail"]), (False, "1 of 3 found"))  # every row the Programs step lists (W10-08)
         self.assertTrue(rows["programs"]["effect"])
         self.assertEqual((rows["copilot"]["done"], rows["repos"]["done"], rows["repos"]["effect"]), (False, False, "New tasks have no repository to work in."))
         for row in found["rows"]:
             self.assertEqual(set(row), {"id", "required", "done", "label", "detail", "effect"})
         self.assertEqual([row["id"] for row in found["rows"] if row["required"]], ["you", "programs", "copilot"])
+
+    def test_the_programs_row_counts_the_rows_the_programs_step_lists(self) -> None:
+        """W10-08: the step lists Python, Git, VS Code, GitHub CLI and the `harness` command; the review counts the same five, found as the step marks them."""
+        write_user(self.root, name="Alex", language="en")
+        listed = [{"id": name, "required": True, "found": True, "blocked": "", "trouble": ""} for name in ("python", "git", "vscode", "gh")]
+        for harness, words in ((True, "5 of 5 found"), (False, "4 of 5 found")):
+            answer = {"rows": listed + [{"id": "harness", "required": False, "found": harness, "blocked": "", "trouble": ""}], "all_found": True}
+            row = self.rows(wizard.summary(self.root, answer, {"state": "ok", "login": "a"}))["programs"]
+            self.assertEqual((row["done"], row["detail"]), (True, words))
+            self.assertEqual(wizard.programs_found(answer), (4 + harness, len(answer["rows"])))
+        slow = {"rows": listed[:3] + [dict(listed[3], trouble="slow")], "all_found": False}  # a program still asked for its version is not found yet, as on the step
+        self.assertEqual(self.rows(wizard.summary(self.root, slow, {"state": "ok", "login": "a"}))["programs"]["detail"], "3 of 4 found")
 
     def test_confirm_needs_the_name_the_language_the_programs_and_the_copilot_sign_in(self) -> None:
         every = {"rows": [{"id": "python", "required": True, "found": True, "blocked": ""}], "all_found": True}
@@ -700,7 +712,8 @@ class SummaryTests(HarnessTestCase):
         found = wizard.summary(self.root, self.PROGRAMS, {"state": "ok", "login": "a"})
         rows = self.rows(found)
         self.assertEqual((rows["kb"]["done"], rows["kb"]["effect"]), (True, ""))
-        self.assertEqual(rows["kb"]["detail"], "Knowledge base")  # the name of the card of the wizard page: no prefix, no version yet
+        self.assertEqual(rows["kb"]["detail"], setup.kb_state(self.root)["path"])  # W10-08: no prefix, no version yet: where it is, never the row's own label
+        self.assertNotEqual(rows["kb"]["detail"], rows["kb"]["label"])
         (kb / targets.COMPANY_DIR).mkdir(parents=True, exist_ok=True)
         (kb / targets.COMPANY_DIR / "company.json").write_text('{"skill_prefix": "sample"}', encoding="utf-8")
         (kb / targets.COMPANY_DIR / "manifest.json").write_text('{"version": "3.2.0"}', encoding="utf-8")

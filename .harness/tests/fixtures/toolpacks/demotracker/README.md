@@ -1,6 +1,6 @@
-# demotracker: a sample tool pack
+# demotracker: the test fixture tool pack
 
-A made-up ticket board, so you can try the whole path with nothing to sign up for. A real tool pack (Azure DevOps, Jira) has the same shape.
+A made-up ticket board that the tests install to exercise the tool pack machinery; it is not shipped. It can still be tried by hand with nothing to sign up for. A real tool pack (Azure DevOps, Jira) has the same shape.
 
 ```text
 demotracker/
@@ -11,7 +11,7 @@ demotracker/
   mcp.json                    that MCP server for VS Code: added only where MCP is allowed
 ```
 
-1. **Add**, in your own terminal: `harness toolpack add <this folder>`. (For a team: name it in the knowledge base, `company/tools/packs.json` = `{"use": ["demotracker"]}`.)
+1. **Add**, in your own terminal: `harness toolpack add <this folder>`. (For a team: copy it into the knowledge base, `company/tools/packs/demotracker/`.)
 2. **Set up**: nothing to do for the program: a tool pack's own `bin/` is on the PATH VS Code gets. Get ready, Local, MCP: leave it blocked to try the command line; allow it to try the MCP server too.
 3. **Sign in**: Connections & sign-ins, Add a connection of your own: type Demo tracker, name `demo`, project `DEMO`, no environment. **Sign in** tests it and keeps it when the test passes.
 4. **Try**: open a task on the board. Ask "read demo ticket 1 and link it to this task", then "comment on it: checked". The read runs; the comment waits for your approval on the task page.

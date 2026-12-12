@@ -30,7 +30,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import approval, filecache, gitread, kbstd, messages, skillcheck, standards, targets, treewatch
+from . import approval, domainskills, filecache, gitread, kbstd, messages, skillcheck, standards, targets, treewatch
 from .paths import runtime_dir
 from .registry import harness_version
 from . import procrun
@@ -409,11 +409,7 @@ def misplaced(kb: Path, word: str, wanted: str) -> List[str]:
 def layout(kb: Path) -> List[Dict[str, Any]]:
     """How a knowledge base folder stands against the layout the harness reads, part by part: `{key, ok, count, text}`. A look at files; nothing runs and nothing is refused."""
     company = kb / targets.COMPANY_DIR
-    domains = kb / "domains"
-    try:
-        count = sum(1 for item in domains.iterdir() if item.is_dir() and not item.name.startswith("."))
-    except OSError:
-        count = 0
+    count = len(domainskills.domain_folders(kb))
     out: List[Dict[str, Any]] = [{"key": "domains", "ok": count > 0, "count": count, "text": say("setup.layout.domains", n=count) if count else say("setup.layout.domains.none")}]
     if not company.is_dir():
         out.append({"key": "company", "ok": False, "count": 0, "text": say("setup.layout.company.none")})

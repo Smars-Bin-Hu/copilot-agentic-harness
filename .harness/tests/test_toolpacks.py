@@ -477,13 +477,13 @@ class TaskLinks(TaskCase):
             toolpacks.add(self.root, str(bad))
 
 
-class ShippedSample(ToolpackCase):
-    """1.7.16: the sample in .harness/toolpacks is turned on by `use` as it is and does what its README says, with its own made-up program."""
+class FixturePack(ToolpackCase):
+    """1.7.16: a pack with its own made-up program (the tests' demotracker, no longer shipped), placed where a factory pack lies, is turned on by `use` as it is and does what its README says."""
 
     def test_install_sign_in_test_read_and_a_held_write(self) -> None:
-        from support import REPO
+        from support import FIXTURE_PACKS
 
-        sample = REPO / ".harness" / "toolpacks" / "demotracker"
+        sample = FIXTURE_PACKS / "demotracker"
         self.assertEqual(toolpacks.problems(self.root, sample), [])
         shutil.copytree(sample, self.root / ".harness" / "toolpacks" / "demotracker")
         self.assertFalse(toolpacks.listed(self.root)["demotracker"]["active"], "a factory pack is off until the knowledge base turns it on")
@@ -2199,20 +2199,39 @@ class SigninsOnTheBoard(ProgramNeeds):
         self.assertIn('adv: ["computer", "network"]', setup)
 
 
-class SamplePackTests(unittest.TestCase):
-    """(1.8.32) A sample pack (demotracker) says so in its toolpack.json; Settings does not list it while no knowledge base turns it on."""
+class NoSamplePack(ToolpackCase):
+    """The sample pack `demotracker` is no longer shipped (W2-06): Settings and `harness toolpack list` list the same shipped packs, by one rule, and a copy that had it on goes on without it."""
 
     HARNESS = Path(__file__).resolve().parents[1]
 
-    def test_only_the_demo_pack_is_a_sample_and_settings_leaves_samples_out(self) -> None:
-        samples = {path.parent.name for path in (self.HARNESS / "toolpacks").glob("*/toolpack.json") if json.loads(path.read_text(encoding="utf-8")).get("sample") is True}
-        self.assertEqual(samples, {"demotracker"})
-        source = (self.HARNESS / "engine" / "core" / "toolpacks.py").read_text(encoding="utf-8")
-        self.assertIn('"sample": found.get("sample") is True', source)  # each row of `toolpacks.check` carries it
-        settings = (self.HARNESS / "engine" / "modules" / "task" / "web" / "settings.js").read_text(encoding="utf-8")
-        self.assertIn('row.from === "harness" && !row.sample', settings)
+    def test_settings_and_the_list_show_the_same_shipped_packs(self) -> None:
+        shipped = sorted(path.parent.name for path in (self.HARNESS / "toolpacks").glob("*/toolpack.json"))
+        self.assertNotIn("demotracker", shipped)
+        self.assertFalse([name for name in shipped if "sample" in json.loads((self.HARNESS / "toolpacks" / name / "toolpack.json").read_text(encoding="utf-8"))])
+        use_packs(self.root, *shipped)
+        rows = toolpacks.check(self.root)["toolpacks"]
+        self.assertEqual(sorted(row["name"] for row in rows if row["from"] == "harness"), shipped)  # what Settings lists (machine.js shippedPacks: `from` is harness)
+        self.assertTrue(all("sample" not in row for row in rows))
         machine = (self.HARNESS / "engine" / "modules" / "task" / "web" / "machine.js").read_text(encoding="utf-8")
-        self.assertIn('row.from === "harness" && (!row.sample || row.active)', machine)  # with a knowledge base: shown only once it is on
+        self.assertIn('function shippedPacks(rows) { return (rows || []).filter((row) => row.from === "harness"); }', machine)
+        self.assertIn("MACHINE.shippedPacks(found.toolpacks)", (self.HARNESS / "engine" / "modules" / "task" / "web" / "settings.js").read_text(encoding="utf-8"))  # with no knowledge base: the same rule
+        self.assertNotIn("sample", machine + (self.HARNESS / "engine" / "modules" / "task" / "web" / "settings.js").read_text(encoding="utf-8").replace("sample-knowledge-base", ""))
+
+    def test_a_copy_that_had_the_sample_on_goes_on_after_the_update(self) -> None:
+        """The knowledge base still names `demotracker` and a connection still uses its type; the update took the folder away."""
+        from modules.task import boardserve
+
+        use_packs(self.root, "ado", "demotracker")  # before the update: the pack was there and on
+        toolpacks.sync_skills(self.root)
+        (self.root / ".harness/policies/connections.company.json").write_text(json.dumps({"connections": {"demo": {"type": "demotracker", "env": "none", "project": "DEMO"}}}), encoding="utf-8")
+        shutil.rmtree(self.root / ".harness" / "toolpacks" / "demotracker")  # the update
+        toolpacks.sync_skills(self.root)
+        self.assertEqual([row["name"] for row in toolpacks.check(self.root)["toolpacks"]], ["ado"])  # no broken row
+        self.assertEqual(toolpacks.unknown_use(self.root), ["demotracker"])  # the Company tab and `toolpack list` name it: the knowledge base names a pack that is not here
+        self.assertEqual(toolpacks.check(self.root)["unknown_use"], ["demotracker"])  # `harness toolpack list` (cli.py: toolpacks.check)
+        found = boardserve.servers_view(self.root, False)["connections"]
+        self.assertEqual([(one["alias"], one["known"], one["guard"]["state"]) for one in found], [("demo", False, "gone")])  # the connection says its type is gone
+        self.assertFalse(any((self.root / ".github" / "skills").glob("*demotracker*")))  # its skill was taken back
 
 
 class ListingsKept(ToolpackCase):

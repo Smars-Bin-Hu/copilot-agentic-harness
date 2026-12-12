@@ -71,8 +71,9 @@ function fileSize(bytes) {
   return (bytes / 1073741824).toFixed(1) + " GB";
 }
 
+// Credits for a person. The one rule: a spend that is not known (null) is the dash, never 0 (the list, the card, the numbers window).
 function amount(value) {
-  if (value === null || value === undefined) return "-";
+  if (value === null || value === undefined) return "\u2013";
   if (Math.abs(value - Math.round(value)) < 0.05) return Math.round(value).toLocaleString("en-US");
   return value.toLocaleString("en-US", {minimumFractionDigits: 1, maximumFractionDigits: 1});
 }

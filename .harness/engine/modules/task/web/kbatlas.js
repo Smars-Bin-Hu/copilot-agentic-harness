@@ -62,10 +62,10 @@ const ATLAS = (function () {
 
     function stateOf(item) { return item.left ? "learning" : item.done ? "done" : "open"; }
     function node(item) {
-      const share = item.objects + item.left ? Math.round(item.objects / (item.objects + item.left) * 100) : 0;
+      const share = item.cards + item.left ? Math.round(item.cards / (item.cards + item.left) * 100) : 0;
       const flags = [item.outdated ? h("span", {class: "ka-flag"}, t("dock.atlas.outdated", {n: number(item.outdated)})) : null, item.requests ? h("span", {class: "ka-flag"}, t("dock.atlas.asks", {n: item.requests})) : null];
       const button = h("button", {type: "button", class: "ka-node " + stateOf(item), title: item.name}, h("span", {class: "ka-name"}, h("i"), h("b", null, item.name)),
-        h("span", {class: "ka-sub"}, h("span", null, t("dock.atlas.objects", {n: number(item.objects)})), flags), h("span", {class: "ka-bar"}, h("span", {style: "width:" + share + "%"})));
+        h("span", {class: "ka-sub"}, h("span", null, t("dock.atlas.cards", {n: number(item.cards)})), flags), h("span", {class: "ka-bar"}, h("span", {style: "width:" + share + "%"})));
       button.addEventListener("click", (event) => { event.stopPropagation(); st.pick = st.pick === item.name ? "" : item.name; paint(); });
       nodes.set(item.name, button);
       return button;
@@ -167,7 +167,7 @@ const ATLAS = (function () {
       }
       const item = byName.get(st.pick);
       if (!item) {
-        fill(h("h3", null, t("dock.atlas.head", {domains: number(all.length), objects: number(data.domains.reduce((sum, one) => sum + one.objects, 0)), lines: number(data.links.reduce((sum, one) => sum + one.uses, 0))})),
+        fill(h("h3", null, t("dock.atlas.head", {domains: number(data.totals.domains), cards: number(data.totals.cards), lines: number(data.links.reduce((sum, one) => sum + one.uses, 0))})),
           h("p", {class: "sub"}, t("dock.atlas.read")), data.audited ? null : h("p", {class: "ka-warn"}, t("dock.atlas.unaudited")), data.twice && data.twice.length ? h("p", {class: "ka-warn"}, t("dock.atlas.twice", {n: data.twice.length, sample: data.twice[0]})) : null);
         return;
       }

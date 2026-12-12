@@ -881,7 +881,8 @@
     const waiting = rows.filter((row) => stateOf(row, live) === "waiting");
     const briefs = rows.filter((row) => row.brief).map(figures);
     const usage = briefs.filter((brief) => brief.aiu !== null && brief.aiu !== undefined).map((brief) => brief.aiu);
-    return {open: open.length, need: waiting.length, longest: waiting.length ? Math.max(...waiting.map((row) => row.waited_s || 0)) : 0, work: sum(briefs.map((brief) => brief.active_s || 0)), credits: usage.length ? sum(usage) : null};
+    const credits = usage.length ? sum(usage) : briefs.some((brief) => brief.prompts) ? null : 0;  // the one rule of Credits (boardnumbers.window, the line above it in the same card): prompts ran and none has Credits recorded: not known, the dash; no prompt: 0
+    return {open: open.length, need: waiting.length, longest: waiting.length ? Math.max(...waiting.map((row) => row.waited_s || 0)) : 0, work: sum(briefs.map((brief) => brief.active_s || 0)), credits};
   }
   // 1.9.2 (U6): the card's first line is what today cost, closed tasks included (`/api/numbers`, asked when the card opens, kept for a minute); the five lines under it are the old ones and count open tasks only.
   let todayKept = null;  // {credits, at}: the last answer for today
@@ -891,7 +892,7 @@
     const first = h("span", null, todayKept ? t("br.num.today", {n: amount(todayKept.credits)}) : t("br.num.today", {n: "\u2026"}));
     if (typeof SERVE !== "undefined" && (!todayKept || Date.now() - todayKept.at > 60000)) {
       SERVE.call("/api/numbers", {period: "today"}, 30).then((answer) => {
-        if (!answer || answer.ok === false || typeof answer.credits !== "number") return;
+        if (!answer || answer.ok === false || !(typeof answer.credits === "number" || answer.credits === null)) return;  // null: not known (no prompt of the day has Credits recorded), written as the dash
         todayKept = {credits: answer.credits, at: Date.now()};
         first.textContent = t("br.num.today", {n: amount(answer.credits)});  // the card holds this node: it shows the number when it comes
       }, () => { /* the line keeps what it had */ });
@@ -899,7 +900,7 @@
     return h("div", {class: "minicard"}, cardHead(t("br.numbers")), h("div", {class: "mn nw-today"}, uiIcon("credits", 14), first), h("div", {class: "nw-rule"}),
       one("list", t("br.numbers.open"), String(sumUp.open)), one("bell", t("br.numbers.need"), String(sumUp.need), sumUp.need > 0),
       one("history", t("br.numbers.longest"), sumUp.longest ? clock(sumUp.longest) : "–", sumUp.longest > 0), one("clock", t("br.numbers.work"), sumUp.work ? clock(sumUp.work) : "–"),
-      one("credits", t("br.numbers.credits"), sumUp.credits === null ? "–" : amount(sumUp.credits)), mute(t(current ? "br.numbers.rounds.current" : "br.numbers.rounds.all")), mute(t("br.num.more")));
+      one("credits", t("br.numbers.credits"), amount(sumUp.credits)), mute(t(current ? "br.numbers.rounds.current" : "br.numbers.rounds.all")), mute(t("br.num.more")));
   }
   tipped(numbersMark, numbersCard);
   // The board in numbers as a window (U6): Today / 7 days / This month / Open tasks. The first three come from the server (`/api/numbers`, asked when the window opens or the period changes: the records and events of the
@@ -926,7 +927,7 @@
     function drawOpen() {  // the old card's five numbers, for the open tasks
       const sumUp = totals();
       body.replaceChildren(h("div", {class: "nw-kpis n5"}, kpi("list", t("br.numbers.open"), String(sumUp.open)), kpi("bell", t("br.numbers.need"), String(sumUp.need)), kpi("history", t("br.numbers.longest"), sumUp.longest ? clock(sumUp.longest) : "\u2013"),
-        kpi("clock", t("br.numbers.work"), sumUp.work ? clock(sumUp.work) : "\u2013"), kpi("credits", t("br.numbers.credits"), sumUp.credits === null ? "\u2013" : amount(sumUp.credits))), mute(t(current ? "br.numbers.rounds.current" : "br.numbers.rounds.all")));
+        kpi("clock", t("br.numbers.work"), sumUp.work ? clock(sumUp.work) : "\u2013"), kpi("credits", t("br.numbers.credits"), amount(sumUp.credits))), mute(t(current ? "br.numbers.rounds.current" : "br.numbers.rounds.all")));
     }
     function drawPeriod(found) {
       const split = found.split || {}, sum = (split.tasks || 0) + (split.super || 0) + (split.subagents || 0);
@@ -944,7 +945,7 @@
       });
       const none = t("br.num.top.none." + period);
       body.replaceChildren(
-        h("div", {class: "nw-kpis"}, kpi("credits", t("br.num.k.credits"), amount(found.credits || 0)), kpi("clock", t("br.num.k.agent"), found.agent_s ? clock(found.agent_s) : "0"), kpi("hourglass", t("br.num.k.wait"), found.waited_s ? clock(found.waited_s) : "0"),
+        h("div", {class: "nw-kpis"}, kpi("credits", t("br.num.k.credits"), amount(found.credits)), kpi("clock", t("br.num.k.agent"), found.agent_s ? clock(found.agent_s) : "0"), kpi("hourglass", t("br.num.k.wait"), found.waited_s ? clock(found.waited_s) : "0"),
           kpi("list", t("br.num.k.tasks"), String(found.tasks || 0), t("br.num.k.tasks.tip", {n: found.delivered || 0}))),
         h("div", {class: "nw-sp"}, bar, legend),
         h("div", {class: "nw-top"}, h("div", {class: "nw-toph"}, rows.length ? t("br.num.top." + period) : none), ...rows, found.more > 0 ? mute(t("br.num.top.more", {n: found.more})) : null),
@@ -957,7 +958,7 @@
       SERVE.call("/api/numbers", {period}, 60).then((found) => {
         if (mine !== token) return;
         if (!found || found.ok === false) { body.replaceChildren(h("div", {class: "nw-wait bad"}, t("br.num.error"))); return; }
-        if (period === "today" && typeof found.credits === "number") todayKept = {credits: found.credits, at: Date.now()};
+        if (period === "today" && (typeof found.credits === "number" || found.credits === null)) todayKept = {credits: found.credits, at: Date.now()};
         drawPeriod(found);
       }, () => { if (mine === token) body.replaceChildren(h("div", {class: "nw-wait bad"}, t("br.num.error"))); });
     }

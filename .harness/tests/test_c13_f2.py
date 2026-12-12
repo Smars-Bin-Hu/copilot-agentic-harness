@@ -159,13 +159,13 @@ class NormalUseTests(ListedCase):
 
 
 class NormalUseOffTests(ListedCase):
-    """The same list of normal work (the person's requirement, 2026-11-09) on a copy where the three sample packs are there and none is on, and no connection is listed: nothing gets a new hold or a new refusal, a script that merely
+    """The same list of normal work (the person's requirement, 2026-11-09) on a copy where the three packs (the two factory ones and the tests' demotracker) are there and none is on, and no connection is listed: nothing gets a new hold or a new refusal, a script that merely
     names a program included. A direct call of a program of such a pack is refused (F2b); help and version are free."""
 
     def setUp(self) -> None:
         super().setUp()
         for name in ("sqlserver", "ado", "demotracker"):
-            shutil.copytree(support.REPO / ".harness" / "toolpacks" / name, self.root / ".harness" / "toolpacks" / name, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copytree(support.pack_source(name), self.root / ".harness" / "toolpacks" / name, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
         (self.root / "knowledge-base/company/tools/packs.json").write_text(json.dumps({"use": []}), encoding="utf-8")
         (self.root / ".harness/policies/connections.company.json").write_text(json.dumps({"connections": {}}), encoding="utf-8")
         (self.root / "tools").mkdir(exist_ok=True)
@@ -681,7 +681,7 @@ class FaultInjectionTests(SqlCase):
 
 
 class NoConnectionCase(AdoCase):
-    """F2b spot 1: the three sample packs, and the connection list as a test says (no connection at all by default). `AdoCase.answer` says allow, ask (held on a card) or refuse (no card)."""
+    """F2b spot 1: the three packs (ado, sqlserver and the tests' demotracker), and the connection list as a test says (no connection at all by default). `AdoCase.answer` says allow, ask (held on a card) or refuse (no card)."""
 
     CONNECTIONS: Dict[str, Any] = {}
 
@@ -814,7 +814,7 @@ class NoConnectionTests(NoConnectionCase):
 
 
 class OffPackTests(NoConnectionCase):
-    """F2c item 1 (F2b-6 #1): the three sample packs are there and none is on, and no connection uses them. A direct call of their programs is refused (F2b); their names in a script a line runs, and the words of a line that is no call,
+    """F2c item 1 (F2b-6 #1): the three packs are there and none is on, and no connection uses them. A direct call of their programs is refused (F2b); their names in a script a line runs, and the words of a line that is no call,
     are not read for names (as before F2b): a repository that has an `ado` word in a script is not held for it."""
 
     def setUp(self) -> None:
@@ -1404,7 +1404,7 @@ class KbListCase(AdoCase):
         HarnessTestCase.setUp(self)  # not AdoCase.setUp: that one switches the ado pack on
         self.kb = self.root / "elsewhere" / "company-kb"
         pack = self.kb / "company" / "tools" / "packs" / "demotracker"
-        shutil.copytree(support.REPO / ".harness" / "toolpacks" / "demotracker", pack, ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(support.FIXTURE_PACKS / "demotracker", pack, ignore=shutil.ignore_patterns("__pycache__"))
         (self.root / ".harness/policies/connections.company.json").write_text(json.dumps({"connections": self.CONNECTIONS}), encoding="utf-8")
         self.register()
 
@@ -1517,7 +1517,7 @@ class KbListTests(KbListCase):
         """The default `knowledge-base/` of this folder is read whatever the policy says: its packs are judged by their connections, as ever."""
         shutil.rmtree(self.kb)
         pack = self.root / "knowledge-base" / "company" / "tools" / "packs" / "demotracker"
-        shutil.copytree(support.REPO / ".harness" / "toolpacks" / "demotracker", pack, ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(support.FIXTURE_PACKS / "demotracker", pack, ignore=shutil.ignore_patterns("__pycache__"))
         self.register("{ not json")
         self.assertTrue(targets.kb_fault(self.root))
         self.check("allow", [self.READ])

@@ -211,20 +211,28 @@ def from_hook_log(rows: List[Dict[str, Any]], hook_prompts: List[Dict[str, Any]]
         prompt = copilot_events.new_prompt(item["at"])
         prompt["mine"] = item["mine"]
         prompt["model_s"] = prompt["turn_s"] = None
-        started: Dict[str, List[float]] = {}
+        prompt["approval_s"] = None  # known only when a call of the prompt is marked as waiting for the person (`waits`, callrecord)
+        started: Dict[Tuple[str, bool], List[float]] = {}
         for row in rows:
             at = copilot_events.seconds(row.get("at"))
             if at is None or not item["at"] <= at < until:
                 continue
-            prompt["end"] = max(prompt["end"], at)
-            name = row.get("tool_name") or ""
+            if row.get("event") != "SessionStart":  # the next turn's session start comes before its prompt (Copilot CLI): it is no part of this turn, and the gap to it is waiting
+                prompt["end"] = max(prompt["end"], at)
+            name, waits = row.get("tool_name") or "", bool(row.get("waits"))
             if row.get("event") == "PreToolUse":
-                started.setdefault(name, []).append(at)
+                if row.get("decision") == "deny":  # held or refused: it never runs and has no end row; queued, it would take the end of the next call of its name (W9-04)
+                    prompt["tools"].append({"name": name, "seconds": 0.0, "ok": True, "result_tokens": None})
+                else:
+                    started.setdefault((name, waits), []).append(at)
                 if row.get("skill"):
                     prompt["skills"].append(row["skill"])
-            elif row.get("event") in ("PostToolUse", "PostToolUseFailure") and started.get(name):
-                prompt["tools"].append({"name": name, "seconds": max(0.0, at - started[name].pop(0)), "ok": row["event"] == "PostToolUse", "result_tokens": None})
-        for name, times in started.items():  # refused, or its end was not logged (a tool the PostToolUse hook is not started for, `core/postmatch.py`, never has one: its time is unknown, and counts as none)
+            elif row.get("event") in ("PostToolUse", "PostToolUseFailure") and started.get((name, waits)):
+                ran = max(0.0, at - started[(name, waits)].pop(0))
+                if waits:  # the agent waited for the person in this call (`harness wait --approval`, a question): waiting for the person, as in Copilot's record
+                    prompt["approval_s"], ran = (prompt["approval_s"] or 0.0) + ran, 0.0
+                prompt["tools"].append({"name": name, "seconds": ran, "ok": row["event"] == "PostToolUse", "result_tokens": None})
+        for (name, _waits), times in started.items():  # its end was not logged (a tool the PostToolUse hook is not started for, `core/postmatch.py`, never has one: its time is unknown, and counts as none)
             prompt["tools"].extend({"name": name, "seconds": 0.0, "ok": True, "result_tokens": None} for _at in times)
         found.append(prompt)
     return found
@@ -466,6 +474,21 @@ def pauses(events: List[Tuple[float, str]]) -> List[Tuple[float, float]]:
     return found
 
 
+def closed_spans(events: List[Tuple[float, str]]) -> List[Tuple[float, float]]:
+    """When the task lay closed (`close` to `reopen`, or to now). W9-05: closed time is neither the agent's work nor a wait for the person."""
+    found: List[Tuple[float, float]] = []
+    began: Optional[float] = None
+    for at, what in events:
+        if what == "close" and began is None:
+            began = at
+        elif what == "reopen" and began is not None:
+            found.append((began, at))
+            began = None
+    if began is not None:
+        found.append((began, float("inf")))
+    return found
+
+
 def aside(spans: List[Tuple[float, float]], start: float, end: float) -> float:
     """How much of start..end the task was put aside."""
     return sum(max(0.0, min(end, right) - max(start, left)) for left, right in spans)
@@ -479,15 +502,17 @@ def wait_reason(events: List[Tuple[float, str]], start: float, end: float) -> st
 
 
 def split(prompt: Dict[str, Any]) -> Dict[str, Optional[float]]:
-    """One prompt's time by what it went to. The parts add up to `active_s`."""
-    active = max(0.0, prompt["end"] - prompt["at"])
-    if prompt["model_s"] is None:
-        return {"active_s": active, "model_s": None, "tool_s": None, "approval_s": None, "subagent_s": None, "other_s": None}
-    turns = min(prompt["turn_s"], active)
+    """One prompt's time by what it went to. `active_s` is the agent's working time: the prompt's span without `approval_s`, the time it waited in the prompt for the person's answer or approval,
+    which is the person's time (`assemble` counts it in `waiting_s`). The other parts add up to `active_s`."""
+    span = max(0.0, prompt["end"] - prompt["at"])
+    if prompt["model_s"] is None:  # the hook log alone: no split; the wait is known when a call was marked as one (`from_hook_log`)
+        approval = min(prompt["approval_s"], span) if prompt.get("approval_s") is not None else None
+        return {"active_s": span - (approval or 0.0), "model_s": None, "tool_s": None, "approval_s": approval, "subagent_s": None, "other_s": None}
+    turns = min(prompt["turn_s"], span)
     model = min(prompt["model_s"], turns)
     approval = min(prompt["approval_s"], turns - model)
     subagent = min(prompt["subagent_s"], turns - model - approval)
-    return {"active_s": active, "model_s": model, "tool_s": turns - model - approval - subagent, "approval_s": approval, "subagent_s": subagent, "other_s": active - turns}
+    return {"active_s": span - approval, "model_s": model, "tool_s": turns - model - approval - subagent, "approval_s": approval, "subagent_s": subagent, "other_s": span - turns}
 
 
 HELD_DECISIONS = common.HELD_DECISIONS
@@ -665,6 +690,7 @@ def build(root: Path, task: str, data: Dict[str, Any], use_events: bool = True, 
     kind = str(data.get("kind") or "")
     envs = tuple(env_names(root, task)) if kind == "test" else ()
     paused = pauses(events)
+    closed = closed_spans(events)
     sessions = task_sessions(root, task, data, use_events)
 
     mine: List[Dict[str, Any]] = sorted((prompt for found in sessions for prompt in found["prompts"] if prompt["mine"]), key=lambda prompt: prompt["at"])
@@ -710,7 +736,7 @@ def build(root: Path, task: str, data: Dict[str, Any], use_events: bool = True, 
         # The wait runs to the next prompt of the task, in whatever session: a person who opens a new chat was away in between.
         following = mine[number]["at"] if number < len(mine) else None
         put_aside = aside(paused, prompt["end"], following) if following is not None else 0.0
-        waited = max(0.0, following - prompt["end"] - put_aside) if following is not None else None  # time aside is not waiting
+        waited = max(0.0, following - prompt["end"] - put_aside - aside(closed, prompt["end"], following)) if following is not None else None  # time aside is not waiting, nor time closed (W9-05)
         slowest = max(prompt["tools"], key=lambda tool: tool["seconds"], default=None)
         entry = {
             "n": number, "session_id": prompt["session_id"], "at": utc_text(prompt["at"]), "stage": "",
@@ -828,6 +854,7 @@ def assemble(task: str, data: Dict[str, Any], items: List[Dict[str, Any]], revie
         prompts.append(entry)
         for key, value in item["parts"].items():
             add(totals, key, value)
+        totals["waiting_s"] += item["parts"]["approval_s"] or 0.0  # the wait for the person's answer or approval inside a prompt is waiting for the person, not working (`split`)
         totals["running_calls"] += entry["running_calls"]
         for key in ("tool_calls", "failed_tool_calls", "denied", "held", "asked", "stop_blocks", "external_calls", "external_denied"):
             totals[key] += entry[key]
@@ -1090,7 +1117,7 @@ def findings(result: Dict[str, Any]) -> List[Dict[str, Any]]:
         return found
     active, waiting = totals["active_s"], totals["waiting_s"]
     credits = result.get("credits")
-    if waiting >= 60 and result["waits"]:  # B7: one share everywhere, waiting / (working + waiting); waiting for an approval is working time
+    if waiting >= 60 and result["waits"]:  # B7: one share everywhere, waiting / (working + waiting); waiting for an approval is waiting too (W9-03)
         longest = result["waits"][0]
         note(
             "waiting", share(waiting, active + waiting), waiting=clock(waiting), active=clock(active), share=pct(waiting, active + waiting),
@@ -1101,13 +1128,12 @@ def findings(result: Dict[str, Any]) -> List[Dict[str, Any]]:
     slowest = max(prompts, key=lambda entry: entry["active_s"])
     if len(prompts) > 1 and slowest["active_s"] >= 30:
         note("slow_prompt", share(slowest["active_s"], active), prompt=slowest["n"], time=clock(slowest["active_s"]), share=pct(slowest["active_s"], active), why=where_time_went(slowest))
-    if totals["model_s"] is not None and active:
-        parts = [(totals[key] or 0.0, say(f"insight.part.{key[:-2]}")) for key in ("model_s", "tool_s", "approval_s", "subagent_s")]
-        top = max(zip((totals[key] or 0.0 for key in ("model_s", "tool_s", "approval_s", "subagent_s")), ("model", "tool", "approval", "subagent"), (item[1] for item in parts)))
-        says_approval = (totals["approval_s"] or 0) >= 30
-        note("time_split", share(top[0], active) * 0.5, part=top[2], time=clock(top[0]), share=pct(top[0], active), twin="approval" if says_approval and top[1] == "approval" else "")
-        if says_approval:
-            note("approval", share(totals["approval_s"], active), time=clock(totals["approval_s"]), share=pct(totals["approval_s"], active))
+    if totals["model_s"] is not None and active:  # the parts of the working time: the wait for an approval is no part of it (W9-03)
+        parts = [(totals[key] or 0.0, say(f"insight.part.{key[:-2]}")) for key in ("model_s", "tool_s", "subagent_s")]
+        top = max(zip((totals[key] or 0.0 for key in ("model_s", "tool_s", "subagent_s")), ("model", "tool", "subagent"), (item[1] for item in parts)))
+        note("time_split", share(top[0], active) * 0.5, part=top[2], time=clock(top[0]), share=pct(top[0], active))
+    if (totals["approval_s"] or 0) >= 30:  # a share of the whole (working + waiting), as the waiting one
+        note("approval", share(totals["approval_s"], active + waiting), time=clock(totals["approval_s"]), share=pct(totals["approval_s"], active + waiting))
     priced = [entry for entry in prompts if entry["aiu"]]
     if totals["aiu"] and len(priced) > 1:
         dearest = max(priced, key=lambda entry: entry["aiu"])
@@ -1156,15 +1182,11 @@ def findings(result: Dict[str, Any]) -> List[Dict[str, Any]]:
     if result["source"] != SOURCE_EVENTS:
         note("no_usage", 0.0)
     ordered = sorted(found, key=lambda item: -item["weight"])
-    kept = ordered[:FINDINGS_KEPT]
-    if any(item["kind"] == "approval" for item in kept):  # the approval sentence tells what the biggest part of the time is: the split is not told twice, and its place goes to the next finding
-        ordered = [item for item in ordered if not (item["kind"] == "time_split" and item["values"].get("twin") == "approval")]
-        kept = ordered[:FINDINGS_KEPT]
+    kept = ordered[:FINDINGS_KEPT]  # the split never names the wait for an approval (no part of the working time, W9-03): the approval sentence and the split tell different things
     told = {item["kind"] for item in kept}
     out = []
     for item in kept:
         values = dict(item["values"])
-        values.pop("twin", None)
         wording = item["kind"] + (".same" if item["kind"] == "warm_rewrite" and values.get("same") else "")
         values.pop("same", None)
         if item["kind"] == "reread":  # a clause a kept sentence already gives is left out, and so is one whose number shows as 0
@@ -1183,7 +1205,7 @@ def where_time_went(entry: Dict[str, Any]) -> str:
     """The largest part of one prompt's time, in a few words."""
     if entry["model_s"] is None:
         return say("insight.why.calls", calls=entry["tool_calls"])
-    parts = sorted(((entry[key] or 0.0, key) for key in ("model_s", "tool_s", "approval_s", "subagent_s")), reverse=True)
+    parts = sorted(((entry[key] or 0.0, key) for key in ("model_s", "tool_s", "subagent_s")), reverse=True)  # the parts of its working time (`split`)
     seconds, key = parts[0]
     text = say("insight.why.part", part=say(f"insight.part.{key[:-2]}"), time=clock(seconds), turns=entry["turns"], calls=entry["tool_calls"])
     if key == "tool_s" and entry["slowest_tool"]:
@@ -1218,7 +1240,8 @@ def brief(result: Dict[str, Any]) -> Dict[str, Any]:
     known = result["source"] == SOURCE_EVENTS and totals.get("model_s") is not None  # no model time without Copilot's record: no numbers
     found["time"] = {  # 1.8.25: where the time went, from the per-prompt `split` already summed in the totals
         "model_s": totals["model_s"] if known else None, "tool_s": totals["tool_s"] if known else None, "subagent_s": totals["subagent_s"] if known else None,
-        "approval_s": totals["approval_s"] if known else None, "waiting_s": totals["waiting_s"] if known else None, "known": known,
+        "approval_s": totals["approval_s"] if known else None, "known": known,
+        "waiting_s": round(totals["waiting_s"] - (totals["approval_s"] or 0.0), 3) if known else None,  # between prompts: the parts are drawn side by side, and `waiting_s` of the totals holds `approval_s` too
     }
     found["models"] = (result.get("ran") or {}).get("models") or []  # (1.9.2, U1) the models the task ran on: the hover of the model mark on the task page's head
     if result.get("by_round"):
@@ -1229,6 +1252,9 @@ def brief(result: Dict[str, Any]) -> Dict[str, Any]:
 def of_task(root: Path, task: str, use_events: Optional[bool] = None, steps: bool = False) -> Dict[str, Any]:
     data = tasks.read(root, task)
     if data is None:
+        from . import task as task_ops  # W6-22: a damaged task.json is said as damaged, not as a task that has not started
+
+        task_ops.refuse_damaged(root, task)
         raise common.CommandError(say("insight.not_started", task=task))
     if use_events is None:
         use_events = events_allowed(root)

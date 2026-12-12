@@ -65,7 +65,7 @@ globalThis.STATEV = {take: (r) => r}; globalThis.STALE = {age: () => 0, watch: (
 function build(on, code) {
   const make = new Function("DATA", "SERVE", "window", "location", "setTimeout", "clearTimeout", "requestAnimationFrame", "addEventListener", "console", "h", "t", "TEXT", "par", "row",
     read("store.js") + "\n" + read("actions.js") + "\nSTORE.start(DATA);\n" + code);
-  const api = make(on ? E : {serve: E.serve}, SERVE, {parent: par}, {origin: "http://board"}, (f) => ({f}), () => {}, (f) => frames.push(f), (type, fn) => listeners.push({type, fn}), console, h, (key) => key, {"task.kind.dev": "Dev"}, par, row);
+  const api = make(on ? E : {serve: E.serve}, SERVE, {parent: par}, {origin: "http://board"}, (f) => ({f}), () => {}, (f) => frames.push(f), (type, fn) => listeners.push({type, fn}), console, h, (key) => (key === "board.colon" ? ": " : key), {"task.kind.dev": "Dev"}, par, row);
   if (on) from({t: "hello", epoch: "e1", seq: 7, snap: {rows: {a: row("a", 1), b: row("b", 1)}, order: ["a", "b"]}});
   return api;
 }
@@ -79,6 +79,7 @@ const {name, kind, text, thinking, source, links, grill} = fields;
 const files = {list: () => [{name: "f.txt"}], refList: () => []};
 const close = () => { closed++; };
 const body = (step) => ({step, name: name.value.trim(), text: text.value});
+const usedName = (raw) => String(raw || "").trim();  // chat.js: the name Create takes (W5-08: the place sends it, not the box as typed)
 const ask = (path, sent) => { asked.push([path, sent]); return Promise.resolve({pending: true}); };
 const sync = () => {}, said = h("div"), view = {box: h("div"), inform() {}}, waiting = null;
 const go = h("button");

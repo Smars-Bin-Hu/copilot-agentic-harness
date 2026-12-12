@@ -265,8 +265,7 @@ class SettingsPanelTests(unittest.TestCase):
 
     def test_a_red_line_comes_only_from_a_refused_create(self) -> None:
         create = source("chat.js").split("function create(preset)")[1].split("// \"Allow . deny\"")[0]
-        self.assertNotIn('name.addEventListener("blur", () => { showErr', create)  # 1.9.2: leaving the name box only ends a typed run (the move of another script's text); it checks and says nothing
-        self.assertIn('name.addEventListener("blur", () => { if (state.run) nameChanged("blur"); });', create)
+        self.assertNotIn('name.addEventListener("blur"', create)  # W5-08: leaving the name box does nothing (the U3 move that ended a typed run there is gone); the line under the box is drawn while typing
         self.assertNotIn('text.addEventListener("blur"', create)
         self.assertNotIn("ui.form.new.need.", create)
         self.assertIn('class: "fm-help"', create)  # U4: the hints are on a small "?" (the name's and the description's), not on the boxes
@@ -316,7 +315,7 @@ class SettingsPanelTests(unittest.TestCase):
         if not shutil.which("node"):
             self.skipTest("node is not installed: justDone is not run")
         piece = "\n".join(line for line in board.splitlines() if line.strip().startswith(("const errored =", "function needs(row)", "const justDone =")))
-        common = next(line for line in source("common.js").splitlines() if line.startswith("function stateOf(row, live)"))
+        common = "\n".join(line for line in source("common.js").splitlines() if line.startswith(("function stateOf(row, live)", "const waitsForYou =")))  # 1.9.31: Needs you reads the one count
         cases = [
             ({"status": "open", "state": "working", "state_why": "starting", "starting": {"what": "send"}, "chat": {"bound": False}}, False),  # the chat is being made
             ({"status": "open", "state": "working", "state_why": "starting", "starting": {"what": "send"}, "chat": {"bound": True}}, False),  # bound, the first message not seen yet

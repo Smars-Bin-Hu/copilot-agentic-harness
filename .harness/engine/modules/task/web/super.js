@@ -70,9 +70,9 @@ const SUPER = (function () {
     return t("super.short.h", {h: Math.floor(total / 3600), m: Math.floor((total % 3600) / 60)});
   }
 
-  // The tasks that wait for the person, as the bar's badge counts them (the rows of the board: the row's state, the same as the list's).
+  // The tasks that wait for the person (common.js `waitsForYou`, the one count of every place that says "wait for you"; the list's "Needs you" group adds the tasks in error to it).
   function waiting(rows) {
-    return (rows || []).filter((row) => row.status === "open" && stateOf(row, true) === "waiting").length;  // 1.9.2 (U8): the row's own state (a go-* mark waits for the person too; a wait held back while the turn runs does not yet)
+    return (rows || []).filter(waitsForYou).length;  // 1.9.2 (U8): the row's own state (a go-* mark waits for the person too; a wait held back while the turn runs does not yet)
   }
 
   // A link to the task page, in a new tab: the person's place in the messages stays.
@@ -112,7 +112,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     return TEAM.includes(one.key) ? t(key, {n: one.value}) : t(key, {name: one.value});
   }
   function presetChip(label, icon, head, lines, bad) {
-    const node = h("span", {class: "sa-clip sa-preset" + (bad ? " bad" : ""), tabindex: "0", role: "img", "aria-label": head + ": " + lines.join(". ")}, icon ? uiIcon(icon, 13) : null, h("span", {class: "sa-prenm"}, label));
+    const node = h("span", {class: "sa-clip sa-preset" + (bad ? " bad" : ""), tabindex: "0", role: "img", "aria-label": head + t("board.colon") + lines.join(". ")}, icon ? uiIcon(icon, 13) : null, h("span", {class: "sa-prenm"}, label));
     node._tip = presetTip(head, lines);
     node.setAttribute("data-tip", "sa-preset");
     return node;
@@ -993,7 +993,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         if (found[0][0].action === "archive") { SERVE.archive(found.map(([one]) => one.task), ""); go.disabled = false; return; }  // one dialog for all names, as the board's
         // 1.9.2 (N5): pause and resume are held: all the calls go together, each with its own stamp and Undo (a loop that waited for the end of each hold would take n x 10 s). A call is "done" when the board has done it, not
         // when it holds it: an Undo leaves the proposal as it was.
-        const late = (one) => (error) => { if (error && (error.notApplied || error.quiet)) return; said.replaceChildren(h("b", null, one.task + ": "), ...actBad(error)); go.disabled = false; actDraw(state); emit(); };
+        const late = (one) => (error) => { if (error && (error.notApplied || error.quiet)) return; said.replaceChildren(h("b", null, one.task + t("board.colon")), ...actBad(error)); go.disabled = false; actDraw(state); emit(); };
         const sent = found.map(([one, at]) => {
           const call = ACTIONS.call("/api/act", {action: one.action, task: one.task, ...(one.action === "review set" ? {n: one.n} : {}), step: "act"}, {act: one.action});
           call.then(() => { state.done.set(at, stamp()); actDraw(state); emit(); }, () => {});
@@ -1265,7 +1265,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (item.why === "error") return errorButtons(item);
       if (item.why === "stuck") return stuckButtons(item);
       const row = rowFor(item.task), calls = callsOf(item), nodes = [];
-      if (item.why === "asking") nodes.push(...askStop(item));  // the board cannot answer this question (its words say so): the way out here is Stop, then one sentence to the task
+      if (item.why === "asking" && !needsChat(row, "stop")) nodes.push(...askStop(item));  // the board cannot answer this question (its words say so): the way out here is Stop, then one sentence to the task
+      if (needsChat(row, "answer") && newChatNow(row) && (item.why === "asking" || item.actions.some((one) => ["send", "answer"].includes(one.action)))) nodes.push(goOnButton(item.task, "sa-goon"));  // 1.9.31: no chat to stop or to answer: the way on is a new chat, as on the list row and the task page (common.js `needsChat`)
       for (const one of item.actions) {
         if (one.action === "answer") continue;  // 1.8.4: the reply box of a stopped item is on the card; a link to the task page beside "Open task" said the same
         if (one.action === "approve-action") { nodes.push(...(calls.length ? calls.map((call) => callRow(item, call)) : [taskLink(item.task, t("super.open"), "act hot")])); continue; }  // never the board's generic form here: the calls are not listed, so the task page's card is the way
@@ -1329,7 +1330,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       // 1.9.29 (the person): it is named Reply… (a question card had two buttons named Answer…: the question's own and this one), every card whose task ended its turn to wait for the person has it
       // (`WORDS`: also a requirement, a plan, a write-back or a delivery that waits: "not yet, change this first"), and it is the white button only where the card has no other.
       const lead = buttons.some((node) => node.classList && (node.classList.contains("hot") || node.querySelector(".hot")));
-      entry.answer = WORDS(entry.item) && !entry.done ? h("button", {type: "button", class: "act sa-answer" + (lead ? "" : " hot"), "aria-expanded": "false"}, t("super.reply.open")) : null;
+      entry.answer = WORDS(entry.item) && !entry.done && !needsChat(rowFor(entry.item.task), "answer") ? h("button", {type: "button", class: "act sa-answer" + (lead ? "" : " hot"), "aria-expanded": "false"}, t("super.reply.open")) : null;
       if (entry.answer) entry.answer.addEventListener("click", () => { const task = entry.item.task; if (ANSWERING.has(task)) ANSWERING.delete(task); else ANSWERING.add(task); paintAnswer(entry, true); });
       entry.acts.replaceChildren(...(entry.expand ? [entry.expand] : []), ...(entry.answer ? [entry.answer] : []), ...buttons);
       paintExpand(entry);
@@ -1480,7 +1481,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const out = [];
       if (item.why === "asking") {
         const options = (questionOf(item) || {}).options || [];
-        if (options.length) out.push(h("div", {class: "sa-opts"}, h("span", {class: "sa-optk"}, t("super.ask.opts") + ":"), h("span", {class: "sa-optc"}, options.map((option) => String(option)).join(" / "))));  // 1.9.30 (the person): plain words. As pills they looked like buttons, and this card cannot answer
+        if (options.length) out.push(h("div", {class: "sa-opts"}, h("span", {class: "sa-optk"}, t("super.ask.opts") + t("board.colon").trim()), h("span", {class: "sa-optc"}, options.map((option) => String(option)).join(" / "))));  // 1.9.30 (the person): plain words. As pills they looked like buttons, and this card cannot answer
         out.push(h("div", {class: "sa-vs"}, h("i", {"aria-hidden": "true"}, "⇢"), t("super.ask.vs")));
       }
       if (proposed(item) && item.propose.why) out.push(h("div", {class: "sa-pwhy"}, t("desk.propose.why", {why: item.propose.why})));  // the reason is on the card here (the task page keeps it under Details)
@@ -1495,7 +1496,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       entry.xtra.hidden = !entry.xtra.children.length;
     }
     // The dot, the word, and for a held call the small shield (1.9.7, B7: the list, the lobby, the task head and the rail have it; the card had lost it, and the dot with it on the first poll)
-    const whyNodes = (item) => [h("i", {class: "sa-wdot", "aria-hidden": "true"}), whyText(item), HELD_WHYS.includes(item.why) ? heldMark(11) : null].filter(Boolean);
+    const whyNodes = (item) => [h("i", {class: "sa-wdot", "aria-hidden": "true"}), whyText(item), HELD_WHYS.includes(item.why) || heldCall(rowFor(item.task)) ? heldMark(11) : null].filter(Boolean);  // 1.9.31: a call held behind another wait (the requirement, a question) shows its shield here too, from the row (common.js `heldCall`)
     function build(item) {
       // 1.9 front-end rework (lead review): the head is the task's name, one dot and one word, the wait as a short time (the exact one in the hover) and Open task as an icon.
       const why = h("span", {class: "sa-why " + (item.why === "error" ? "err" : item.why === "stuck" ? "stuck" : "")}, ...whyNodes(item));
@@ -1720,7 +1721,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (entry.nwords) { if (entry.nwordsSig !== words) { entry.nwordsSig = words; entry.nwords.replaceChildren(...rich(words)); } entry.nwords.hidden = !words; }  // 1.9.27: drawn as the super agent's own words are (`rich`: bold, code, links, task names); it showed the ** and the backticks. Drawn again only when the words change, so a selection stays
       const relay = relayRows(one.relay);
       if ((one.summary || relay) && !entry.nsum) { entry.nsum = h("div", {class: "sa-nsum"}); bub.insertBefore(entry.nsum, entry.acts); }
-      if (entry.nsum) { entry.nsum.classList.toggle("sa-told", Boolean(relay)); entry.nsum.title = relay ? t("super.relay.tip") : ""; entry.nsum.replaceChildren(...(relay || (one.summary ? [h("b", null, t("super.center.summary") + ": "), one.summary] : []))); entry.nsum.hidden = !one.summary && !relay; }
+      if (entry.nsum) { entry.nsum.classList.toggle("sa-told", Boolean(relay)); entry.nsum.title = relay ? t("super.relay.tip") : ""; entry.nsum.replaceChildren(...(relay || (one.summary ? [h("b", null, t("super.center.summary") + t("board.colon")), one.summary] : []))); entry.nsum.hidden = !one.summary && !relay; }
       // 1.9.20: the super agent's advice on a requirement or plan that waits. The card and its buttons never wait for it: a line while it reads, one sentence when it is in, nothing when it failed.
       const adviceSig = one.advice ? JSON.stringify(one.advice) : "";
       if (adviceSig !== (entry.nadvSig || "")) {
@@ -1788,7 +1789,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const was = (one.entry && one.entry.item && one.entry.item.why) || (one.note && one.note.why) || "";  // 1.9.30 (the person): a handled line keeps the name its card had (Requirement stays Requirement); it said "Waits for you" for every wait
       const head = h("div", {class: "sa-fw"}, taskLink(one.task, undefined, undefined, mate || {task: one.task}), h("span", {class: "sa-why"}, one.kind === "wait" && was && WHY[was] ? t(WHY[was]) : t(KIND_WORD[one.kind])),
         h("span", {class: "sa-when", title: one.at ? timeFull(one.at) || timeWords(one.at, true) : ""}, agoOf(one.at)), h("span", {class: "sa-nh"}, t("super.center.handled")));
-      const bub = h("div", {class: "sa-bub nbub"}, head, line ? h("div", {class: "sa-nline", title: line}, line) : null, one.summary ? h("div", {class: "sa-nsum"}, h("b", null, t("super.center.summary") + ": "), one.summary) : null,
+      const bub = h("div", {class: "sa-bub nbub"}, head, line ? h("div", {class: "sa-nline", title: line}, line) : null, one.summary ? h("div", {class: "sa-nsum"}, h("b", null, t("super.center.summary") + t("board.colon")), one.summary) : null,
         one.advice && one.advice.state === "done" ? adviceNode(one.advice, "", one.key) : null);  // 1.9.20: a settled requirement or plan keeps the advice it had; a line "reading" would say nothing here
       return h("div", {class: "sa-row note dim nk-" + one.kind, "data-task": one.task, "data-nid": one.key}, SUPERFEED.botAvatar(), bub);
     }
@@ -2057,7 +2058,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       return list.flatMap((node, at) => (at ? [h("span", {class: "sa-sep", "aria-hidden": "true"}, "\u00b7"), node] : [node]));
     }
     function drawStatus() {
-      const status = (data && data.status) || {};
+      const status = Object.assign({}, (data && data.status) || {}, {waiting: waiting(rowsNow())});  // 1.9.31 (W5-01): "N wait for you" is counted from the board's rows, as the badge and the list's numbers are, not from the avatars of another answer
       const mood = moodNow();
       lineEl.replaceChildren();
       if (failed) { lineEl.append(failed); } else if (mood === "sleep") lineEl.append(t("super.line.asleep"));
@@ -2533,11 +2534,11 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const window_ = Number.isFinite(top.window) && top.window > 0 ? top.window : null;
       const effort = typeof top.effort === "string" && top.effort ? top.effort : "";
       const modelTip = [t("super.top.model", {model: String(top.name || top.model)}), effort ? t("super.top.effort", {effort}) : "", window_ ? t("super.top.window", {window: bigNumber(window_)}) : "", t("super.top.own")].filter(Boolean).join("\n");
-      const chip = h("span", {class: "sa-mchip", tabindex: "0", role: "img", title: modelTip, "aria-label": t("super.top.model.label") + ": " + modelTip.replace(/\n/g, ". ")},
+      const chip = h("span", {class: "sa-mchip", tabindex: "0", role: "img", title: modelTip, "aria-label": t("super.top.model.label") + t("board.colon") + modelTip.replace(/\n/g, ". ")},
         h("span", {class: "sa-mname"}, modelWords(top)), effort ? h("span", {class: "sa-mex"}, " \u00b7 " + effort) : null, window_ ? h("span", {class: "sa-mex"}, " \u00b7 " + bigNumber(window_)) : null);
       const rule = t("super.top.ctx.rule", {line: amount(Number(top.switch_tokens) || 70000), have: Number(top.turns) || 0});
       const ctxTip = (meter ? t("super.top.ctx", {percent: Math.round(meter.percent * 10) / 10, used: amount(meter.used), window: amount(meter.window)}) : t("super.top.ctx.none")) + "\n" + rule;
-      const ring = h("span", {class: "sa-mctx" + (meter ? "" : " none"), tabindex: "0", role: "img", title: ctxTip, "aria-label": t("super.top.ctx.label") + ": " + ctxTip.replace(/\n/g, ". ")},
+      const ring = h("span", {class: "sa-mctx" + (meter ? "" : " none"), tabindex: "0", role: "img", title: ctxTip, "aria-label": t("super.top.ctx.label") + t("board.colon") + ctxTip.replace(/\n/g, ". ")},
         ringOf(meter ? meter.percent : 0), meter && meter.percent >= 50 ? h("b", {class: meter.percent > 70 ? "bad" : "warn"}, Math.round(meter.percent) + "%") : null, meter ? null : h("span", {class: "sa-mnone"}, "\u2014"));
       topEl.replaceChildren(chip, ring);
     }

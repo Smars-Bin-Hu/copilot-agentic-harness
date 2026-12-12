@@ -5,7 +5,7 @@
 
 const PERF = (function () {
   function start(name, tokens, again) {
-    const go = h("button", {type: "button", class: "rp-ib", "aria-label": t(again ? "report.perf.again" : "report.perf.start"), title: t(again ? "report.perf.again" : "report.perf.start") + ": " + t("report.perf.start.hint") + "\n" + t("report.perf.start.note", {tokens: amount(tokens || 0)}), tabindex: "0"}, uiIcon(again ? "loop" : "play", 14));
+    const go = h("button", {type: "button", class: "rp-ib", "aria-label": t(again ? "report.perf.again" : "report.perf.start"), title: t(again ? "report.perf.again" : "report.perf.start") + t("board.colon") + t("report.perf.start.hint") + "\n" + t("report.perf.start.note", {tokens: amount(tokens || 0)}), tabindex: "0"}, uiIcon(again ? "loop" : "play", 14));
     go.addEventListener("click", () => CHAT.create({name: ("apr-" + name + (again ? "-2" : "")).slice(0, 80), kind: "rca", skill: "harness-agent-performance-review", text: t("report.perf.start.text", {task: name}),
       note: t("report.perf.start.note", {tokens: amount(tokens || 0)}), thinking: "high"}));
     return go;
@@ -30,7 +30,7 @@ const PERF = (function () {
     if (spent) nodes.push(spent);
     if (servedPage) {
       const buttons = h("span", {class: "ibs"});
-      if (web) buttons.append(h("a", {class: "rp-ib", href: "/tasks/" + encodeURIComponent(perf.name) + "/performance", "aria-label": t("report.perf.open"), ...hv(t("report.perf.open") + ": " + t("report.perf.open.hint"))}, uiIcon("search-l", 15)));
+      if (web) buttons.append(h("a", {class: "rp-ib", href: "/tasks/" + encodeURIComponent(perf.name) + "/performance", "aria-label": t("report.perf.open"), ...hv(t("report.perf.open") + t("board.colon") + t("report.perf.open.hint"))}, uiIcon("search-l", 15)));
       if (typeof CHAT !== "undefined") buttons.append(start(perf.name, perf.read_tokens, Boolean(review)));
       if (buttons.childElementCount) nodes.push(buttons);
     }

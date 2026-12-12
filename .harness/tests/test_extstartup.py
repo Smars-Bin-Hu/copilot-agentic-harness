@@ -15,8 +15,8 @@ from unittest import mock
 
 import support  # noqa: F401 - HARNESS_VSCODE_CLI=off
 from taskcase import TASK
-from test_doctor_hooks import HooksRanTests
-from test_judgeguard import CONNECTED, NEVER, NOW, GuardLinkTests, call, chat, kinds
+from test_doctor_hooks import HooksRanCase
+from test_judgeguard import CONNECTED, NEVER, NOW, GuardLinkCase, call, chat, kinds
 from test_vslink import until
 
 from core import ahp, messages
@@ -43,7 +43,7 @@ class LookTests(unittest.TestCase):
             self.assertIn("Copilot", text)
 
 
-class RejoinTests(GuardLinkTests):
+class RejoinTests(GuardLinkCase):
     def setUp(self) -> None:
         super().setUp()
         self.states[ahp.ROOT_CHANNEL]["config"]["values"]["canvasesEnabled"] = True
@@ -103,12 +103,13 @@ class RejoinTests(GuardLinkTests):
 
     def test_the_card_of_a_bound_chat_goes_on_in_a_new_chat(self) -> None:
         desk = (Path(__file__).resolve().parents[1] / "engine" / "modules" / "task" / "web" / "desk.js").read_text(encoding="utf-8")
-        self.assertIn('if (code === "nostart" && desk.chat && desk.chat.bound && SERVE.runs("send"))', desk)
+        self.assertIn('if (code === "nostart" && guardNewChat(desk)) {', desk)  # 1.9.31: the same answer as the list row (common.js)
+        self.assertIn('row.chat && row.chat.bound && row.chat.guard && row.chat.guard.state === "nostart") && SERVE.runs("send");', (Path(__file__).resolve().parents[1] / "engine" / "modules" / "task" / "web" / "common.js").read_text(encoding="utf-8"))
         self.assertIn('button.addEventListener("click", () => chatGoOn(desk.name));', desk)
         self.assertIn("new chat", messages.table("en")["guard.reason.nostart"])  # the English table, not the process language: test_judgeguard leaves zh behind when it runs first (also on e4d5a904)
 
 
-class NewTaskStoppedTests(GuardLinkTests):
+class NewTaskStoppedTests(GuardLinkCase):
     def setUp(self) -> None:
         super().setUp()
         self.states[ahp.ROOT_CHANNEL]["config"]["values"]["canvasesEnabled"] = True
@@ -135,7 +136,7 @@ class NewTaskStoppedTests(GuardLinkTests):
         self.assertEqual((made["chat"], made["stage"], made["error"]), ("", "asking", ""))
 
 
-class SlotTests(GuardLinkTests):
+class SlotTests(GuardLinkCase):
     def test_a_new_chat_waits_while_the_slots_are_taken_and_the_row_says_how_many(self) -> None:
         now = time.monotonic()
         self.present = NEVER
@@ -176,7 +177,7 @@ class SlotTests(GuardLinkTests):
                 self.assertEqual(self.link.ext_slots(), want, board)
 
 
-class DoctorStoppedTests(HooksRanTests):
+class DoctorStoppedTests(HooksRanCase):
     def record_stopped(self, session: str) -> None:
         self.record(session)
         path = self.home / "session-state" / session / "events.jsonl"

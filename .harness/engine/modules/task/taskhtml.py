@@ -238,8 +238,9 @@ SNAPSHOT_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsaf
 
 def setup_page(serve: Dict[str, Any], linked: bool = False) -> str:
     """The first-run setup wizard (O2), as the board server sends it. It has no Enter screen: it is where a new copy goes from there.
-    settings.css is there for the pieces the folder picker and the connections panel (dock.js, servers.js) draw."""
-    return build("setup.html", ["common.js", "serve.js", "actions.js", "intent.js", "motion.js", "readyui.js", "help.js", "dock.js", "term.js", "servers.js", "robot.js", "programicons.js", "acct.js", "cliway.js", "wizard.js"], say("setup.title"), {"serve": serve, "wizard": True}, 0, ["page.css", "wizard.css", "settings.css"], linked)
+    settings.css is there for the pieces the folder picker and the connections panel (dock.js, servers.js) draw. stop.js (H8): the Stop board button of a page without the account menu, top right;
+    a board started by double-click has no terminal to stop it from."""
+    return build("setup.html", ["common.js", "serve.js", "actions.js", "intent.js", "motion.js", "readyui.js", "help.js", "dock.js", "term.js", "servers.js", "robot.js", "programicons.js", "acct.js", "cliway.js", "stop.js", "wizard.js"], say("setup.title"), {"serve": serve, "wizard": True}, 0, ["page.css", "wizard.css", "settings.css"], linked)
 
 
 def desk_page(desk: Dict[str, Any], serve: Optional[Dict[str, Any]] = None, linked: bool = False, start: Optional[Dict[str, Any]] = None) -> str:
@@ -247,5 +248,6 @@ def desk_page(desk: Dict[str, Any], serve: Optional[Dict[str, Any]] = None, link
     Without `serve` it is a saved copy: one file with no buttons and no calls to a server, as of the time it was made."""
     if serve is not None:
         return build("desk.html", ["common.js", "serve.js", "store.js", "actions.js", "intent.js", "parts.js", "motion.js", "tasksettings.js", "chat.js", "reopen.js", "status.js", "highlight.js", "stmts.js", "callview.js", "callrows.js", "batch.js", "diffview.js", "space.js", "shell.js", "bot3d.js", "robot.js", "readyui.js", "enter.js", "help.js", "dock.js", "term.js", "acct.js", "cliway.js", "topmenu.js", "stop.js", "framemeter.js", "kbatlas.js", "companytab.js", "servers.js", "machine.js", "tools.js", "programicons.js", "wizard.js", "settings.js", "live.js", "reply.js", "run.js", "rounds.js", "subagents.js", "autorun.js", "propose.js", "desk.js"], say("desk.title", name=desk["name"]), {"desk": desk, "serve": serve, **(start or {})}, styles=DESK_STYLES, linked=linked)
-    page = build("desk.html", ["common.js", "status.js", "highlight.js", "stmts.js", "callview.js", "callrows.js", "diffview.js", "space.js", "shell.js", "desk.js"], say("desk.title", name=desk["name"]), {"desk": desk, "snapshot": True}, styles=DESK_STYLES)
+    # W10-03: desk.js reads TASKSET (tasksettings.js) as it loads: the saved copy needs it too.
+    page = build("desk.html", ["common.js", "status.js", "highlight.js", "stmts.js", "callview.js", "callrows.js", "diffview.js", "space.js", "shell.js", "tasksettings.js", "desk.js"], say("desk.title", name=desk["name"]), {"desk": desk, "snapshot": True}, styles=DESK_STYLES)
     return page.replace("<head>", f'<head>\n<meta http-equiv="Content-Security-Policy" content="{SNAPSHOT_CSP}">', 1)

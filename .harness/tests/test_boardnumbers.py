@@ -84,6 +84,17 @@ class FiguresTests(NumbersCase):
         report = taskinsight.of_task(self.root, f"{BASE}/job")
         self.assertEqual(found["credits"], report["totals"]["aiu"])  # the window and the report say the same
 
+    def test_credits_no_prompt_recorded_are_not_known_never_0(self) -> None:
+        """W5-03: prompts ran today and Copilot recorded no Credits for any (an API key gives none): the window's today says the dash, as the card's Credits line under it."""
+        self.new("free")
+        start = self.prompt_times()[0]
+        self.copilot_record(S1, [item for item in prompt_rows(start, 3.0) if item["type"] != "session.usage_record"])
+        report = taskinsight.of_task(self.root, f"{BASE}/free")
+        self.assertIsNone(report["totals"]["aiu"])  # the task report: not known
+        found = self.window("today")
+        self.assertEqual((found["tasks"], found["credits"], found["split"]["tasks"]), (1, None, None))  # the same rule: not known, never 0
+        self.assertEqual(self.window("today", now=datetime.now() + timedelta(days=1))["credits"], 0)  # no prompt in the period: nothing was spent
+
     def test_a_closed_task_counts_and_is_delivered(self) -> None:
         self.made("job")
         self.cli_json("task", "close", "--task", "job")
@@ -257,7 +268,7 @@ class El { constructor(tag, attrs) { this.tag = tag; this.attrs = attrs || {}; t
   byClass(c) { return this.all((el) => el.className.split(" ").includes(c)); } }
 const h = (tag, attrs, ...kids) => { const el = new El(tag, attrs); el.append(...kids); return el; };
 const t = (key, values) => (Object.prototype.hasOwnProperty.call(TEXT, key) ? TEXT[key] : key).replace(/\{(\w+)\}/g, (w, n) => (values && n in values ? String(values[n]) : w));
-const amount = (v) => (v === null || v === undefined ? "-" : Math.abs(v - Math.round(v)) < 0.05 ? String(Math.round(v)) : v.toFixed(1));
+const amount = (v) => (v === null || v === undefined ? "\u2013" : Math.abs(v - Math.round(v)) < 0.05 ? String(Math.round(v)) : v.toFixed(1));
 const clock = (s) => Math.round(s / 60) + " min";
 const uiIcon = (name) => h("svg", {class: "ico " + name});
 const cardHead = (text) => h("div", null, h("b", null, text)), mute = (text) => h("div", {class: "mute"}, text);
@@ -269,9 +280,9 @@ const totals = () => ({open: 2, need: 1, longest: 90, work: 600, credits: 5});
 const numbersMark = h("span", {class: "lt-stat"});
 const tipped = (node, build) => { node._tip = build; return node; };
 const opened = [], TASKWIN = {open: (name) => opened.push(name)};
-function boot(acct) {
+function boot(acct, sums) {
   const make = new Function("h", "t", "amount", "clock", "uiIcon", "cardHead", "mute", "SERVE", "HOVER", "totals", "tipped", "numbersMark", "current", "TASKWIN", "ACCT", "location", CODE + "\nreturn {numbersCard, numbersWindow};");
-  return make(h, t, amount, clock, uiIcon, cardHead, mute, SERVE, HOVER, totals, tipped, numbersMark, false, TASKWIN, acct, {assign() {}});
+  return make(h, t, amount, clock, uiIcon, cardHead, mute, SERVE, HOVER, sums ? () => sums : totals, tipped, numbersMark, false, TASKWIN, acct, {assign() {}});
 }
 const FOUND = {ok: true, period: "today", credits: 12.4, agent_s: 4320, waited_s: 2280, tasks: 4, delivered: 2, split: {tasks: 9.1, super: 0.8, subagents: 2.5}, more: 3, skipped: 0,
   top: [{task: "orders-dup-ids", name: "orders-dup-ids", model: "claude-sonnet-5.5", credits: 7.2}, {task: "", name: "", super: true, model: "claude-haiku-5.5", credits: 0.8}]};
@@ -306,6 +317,23 @@ assert.ok(card.textContent.includes("Click for more: today, 7 days, this month."
 numbersCard();
 assert.strictEqual(calls.length, 1);  // a number a minute old is not asked for again
 assert.strictEqual(numbersCard().byClass("nw-today")[0].textContent, "Today: credits 12.4");
+""")
+
+    def test_credits_not_known_are_the_dash_on_both_lines_of_the_card_and_in_the_window(self) -> None:
+        """W5-03: "Today: credits 0" over "Credits –" in one hover. Not known is the dash on every line; the window's Credits too."""
+        self.run_js(r"""
+const {numbersCard, numbersWindow} = boot(undefined, {open: 2, need: 1, longest: 90, work: 600, credits: null});
+const card = numbersCard();
+calls[0].ok({ok: true, credits: null});
+await settle();
+const lines = card.byClass("mn").map((n) => n.textContent);
+assert.strictEqual(lines[0], "Today: credits \u2013");
+assert.strictEqual(lines[lines.length - 1], "Credits\u2013");
+numbersWindow("today");
+calls[1].ok(Object.assign({}, FOUND, {credits: null, split: {tasks: null, super: 0, subagents: 0}, top: []}));
+await settle();
+assert.strictEqual(boxes[0].node.byClass("nw-kpi")[0].textContent, "\u2013Credits");
+assert.strictEqual(boxes[0].node.byClass("nw-split")[0].children.length, 0);
 """)
 
     def test_the_window_draws_each_period_from_one_call_and_ignores_an_answer_that_came_late(self) -> None:

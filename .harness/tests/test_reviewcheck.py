@@ -93,6 +93,14 @@ class ItemTests(unittest.TestCase):
         self.assertIn("commented out", found[1]["text"])
         self.assertEqual(reviewcheck.findings("- **`RCA.md:4`** x | basis: T1")[0]["line"], 4)
 
+    def test_a_path_with_a_space_is_a_place_and_a_line_with_none_still_has_none(self) -> None:  # W4-25
+        line = ("- DEV/shop_dw/Shop/dbo/Stored Procedures/dbo.usp_load_inventory_stock.sql:1 header says `-- Source: dbo.raw_inventory_count`, but the body reads `FROM dbo.raw_inventory_stock` (line 4); "
+                "the header must name the raw table the body reads | basis: REQ.md T1 (and \"What to do\": source dbo.raw_inventory_stock)")
+        (found,) = reviewcheck.findings("VERDICT: FAIL\n" + line + "\n")
+        self.assertEqual((found["file"], found["line"]), ("DEV/shop_dw/Shop/dbo/Stored Procedures/dbo.usp_load_inventory_stock.sql", 1))
+        (bare,) = reviewcheck.findings("- the header names the wrong table | basis: REQ.md T1\n")
+        self.assertEqual((bare["file"], bare["line"]), ("", 0))
+
     def test_a_finding_on_after_items_or_a_place_that_is_not_there_is_dropped(self) -> None:
         self.write("REQ.md", REQ)
         self.write("PLAN.md", "one\ntwo\nthree\n")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The sample tool pack's MCP server (stdio): the same made-up ticket board as the `demotracker` program, whose commands it runs. Used only where MCP
+"""The test fixture tool pack's MCP server (stdio): the same made-up ticket board as the `demotracker` program, whose commands it runs. Used only where MCP
 is allowed (Get ready, This computer); elsewhere the agent uses the program in the terminal."""
 
 import json

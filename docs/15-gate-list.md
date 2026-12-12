@@ -40,6 +40,8 @@ Reads, and work inside the task folder. The agent can read any file outside the 
 | `git log --oneline -3` | PowerShell | log in PowerShell |
 | `git fetch` | PowerShell | fetch in PowerShell |
 | `git fetch origin main` | bash | fetch one branch of a remote |
+| `git hash-object {TASK}/PLAN.md` | bash | hash-object without -w only prints a hash |
+| `git ls-remote origin` | bash | ls-remote of a remote named in the repository, like fetch |
 | `& (Get-Command git) status` | PowerShell | git found at run time and used to read: judged as git |
 | `gh api repos/o/r/pulls` | bash | a read of the GitHub API |
 
@@ -58,6 +60,9 @@ Reads, and work inside the task folder. The agent can read any file outside the 
 | `Select-String -Path {TASK}/PLAN.md -Pattern select` | PowerShell | search in a task file |
 | `Get-Content {TASK}/PLAN.md \| Select-Object -First 5` | PowerShell | head in PowerShell |
 | `ls {TASK} \| wc -l` | bash | pipe of reads |
+| `grep -o '"[a-zA-Z_]*"' {TASK}/TASK.md` | bash | a character class in a quoted pattern names no file |
+| `grep -c '.*' {TASK}/PLAN.md` | bash | a regular expression in quotes names no file |
+| `cat > {TASK}/NOTES.md <<'EOF'\nThe load reads all files matching .*\.csv from the drop folder.\nEOF` | bash | prose written to a file names no file |
 | `cat /etc/hosts` | bash | a read outside the task that is not on the list passes |
 | `cat /etc/os-release` | bash | a read outside the task that is not on the list passes |
 | `head -n 3 /var/log/system.log` | bash | a log outside the task passes |
@@ -125,6 +130,9 @@ Reads, and work inside the task folder. The agent can read any file outside the 
 | `Remove-Item -LiteralPath {M}/ok.sql -Force` | PowerShell | delete one file inside the task folder, by path |
 | `rm {TASK}/DEV/_manual/ok.sql` | bash | delete a file inside the task |
 | `Remove-Item {TASK}/DEV/_manual/ok.sql` | PowerShell | delete a file inside the task |
+| `cd {TASK} && rm DEV/_manual/ok.sql` | bash | delete a file of the task's DEV folder after a cd to the task |
+
+A `cd` earlier in the line is followed: `cd <task> && rm DEV/x.md` is the same delete as `rm <task>/DEV/x.md`. A `cd` to a variable is not followed, and the delete waits. The gate cannot tell a file the agent wrote from one you put in `DEV/`: every named file inside the task folder counts, except your folders `REQ/`, `REF/` and `INBOX/`.
 
 ### Rights that open a file to nobody
 
@@ -147,6 +155,8 @@ Reads, and work inside the task folder. The agent can read any file outside the 
 | `git add .` | bash | add |
 | `git stash` | bash | stash push |
 | `git fetch --prune` | bash | prune drops local refs |
+| `git hash-object -w {TASK}/PLAN.md` | bash | hash-object -w writes an object |
+| `git ls-remote https://example.com/x.git` | bash | ls-remote of a URL is not a remote name |
 | `git push origin feature/x` | bash | push to a non-protected branch |
 | `git push -u origin feature/x` | bash | push to a non-protected branch with upstream |
 | `git commit -m "fix"` | PowerShell | commit in PowerShell |
@@ -160,6 +170,7 @@ Reads, and work inside the task folder. The agent can read any file outside the 
 | Command | Shell | Why |
 |---|---|---|
 | `rm -rf {TASK}/DEV` | bash | recursive delete inside the task |
+| `cd {TASK} && rm -rf DEV` | bash | the whole DEV folder after a cd |
 | `rm /tmp/outside.txt` | bash | delete a file outside the task |
 | `rm -rf /tmp/build` | bash | a folder that is not a system folder waits |
 | `Remove-Item -Recurse -Force ./build` | PowerShell | a folder inside the current one waits |
@@ -267,6 +278,7 @@ Reads, and work inside the task folder. The agent can read any file outside the 
 | `cat config/.env.production` | bash | read a secrets file in a folder |
 | `cat /etc/shadow` | bash | read the system password hashes |
 | `cat /etc/sha*` | bash | a wildcard that can name a file of the list |
+| `cat .*` | bash | a dot wildcard the shell expands can name .env |
 | `cat /etc/../etc/shadow` | bash | a path written with .. is read plainly |
 | `cat ~/.ssh/./id_rsa` | bash | a path written with ./ is read plainly |
 | `Get-Content ~/.ssh/id_rsa` | PowerShell | read a private key in PowerShell |
@@ -303,7 +315,7 @@ Reads, and work inside the task folder. The agent can read any file outside the 
 A command that names one of these files waits for you, whatever it does with it (`cat`, `Get-Content`, `type`, `cp`, `grep`, `python -c "open(...)"`). Every other file outside the task folder is read freely. The list is `SENSITIVE_FILES` in `.harness/engine/modules/gate/listrules.py`: one line to add a file.
 
 - **Keys and certificates:** the `.ssh` folder, `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, and any file ending in `.pem`, `.pfx`, `.p12`, `.key`, `.ppk`, `.jks`, `.keystore` or `.kdbx`.
-- **Credentials of tools and clouds:** the folders `.aws`, `.azure`, `.config/gcloud` and `.gnupg`; the files `.kube/config`, `.docker/config.json`, `.config/gh/hosts.yml`, `.netrc`, `_netrc`, `.npmrc`, `.pypirc`, `.git-credentials` and `.pgpass`.
+- **Credentials of tools and clouds:** the folders `.aws`, `.azure`, `.config/gcloud`, `.config/harness-byok` (your own model API key) and `.gnupg`; the files `.kube/config`, `.docker/config.json`, `.config/gh/hosts.yml`, `.netrc`, `_netrc`, `.npmrc`, `.pypirc`, `.git-credentials` and `.pgpass`.
 - **Files that hold the passwords of a project:** `.env` and `.env.*` (`.env.local`, `.env.production`).
 - **The passwords of a computer:** `/etc/passwd`, `/etc/shadow`, `/etc/gshadow`, `/etc/master.passwd`, `/etc/sudoers` and `/etc/sudoers.d`; on a Mac, the Keychains (`Library/Keychains`, `*.keychain`, `*.keychain-db`); on Windows, `System32\config\SAM`, `System32\config\SECURITY` and `System32\config\SYSTEM`, `ntds.dit`, and the folders `Microsoft\Credentials`, `Microsoft\Protect` and `Microsoft\Vault`.
 
@@ -486,18 +498,18 @@ A command that names one of these files waits for you, whatever it does with it 
 - **Statements in a here-string.** A statement that writes or destroys, sent into `sqlcmd` in a here-string (`@'...'@ | sqlcmd`, `sqlcmd <<< "..."`), is refused: it goes around the rules that read statements. A text piped in (`echo '...' | sqlcmd`) is held, because the gate cannot read what the program is given.
 - **Deleting inside the task folder.** A delete of named files that all lie inside the task folder passes. A folder (`-r`, `-Recurse`), a pattern (`*.sql`), a path that leaves the folder, and the person's folders of the task (`REQ/`, `REF/`, `INBOX/`) wait.
 
-The rules that are plain patterns (shutdown, deleting a drive or a system folder, `sudo`, stopping processes, `chmod`, a fork bomb, an open port, `Invoke-Command`, `harness logs prune`) are the `deny` and `ask` rules of `gate.json` ([04 Reference](04-reference.md#policies)); the rest is code in `.harness/engine/modules/gate/`.
+The rules that are plain patterns (shutdown, deleting a drive or a system folder, `sudo`, stopping processes, `chmod`, a fork bomb, an open port, `Invoke-Command`, `harness logs prune`) are the `deny` and `ask` rules of `gate.json` ([04 Reference](04-reference.md#policy-fields)); the rest is code in `.harness/engine/modules/gate/`.
 
 ## What the gate cannot see or stop
 
 The gate reads the text of one command before it runs. It is a net for the usual mistakes of an agent that means well. What it cannot do:
 
 - **Writes from the terminal outside the task folder are not limited.** Only the edit tools are held to the task folder. `echo hi > /tmp/x.txt` and `echo hi > ~/.zshrc` pass (kept on purpose). The gate still refuses writes to its own files, to `.git` and to the working trees of the target repositories, and it holds a delete outside the task folder.
-- **Reads outside the task folder pass, except the sensitive-file list.** The list goes by name. A secret in a file with another name, a secret the agent finds by listing and reading many files, and a name that code puts together at run time from variables are not on it. A wildcard written in the line that could name a file of the list (`cat /etc/sha*`, `cat .e*`, `cat ~/.a*/credentials`) is held like the file. Environment variables are not on it either (`echo $AWS_SECRET_ACCESS_KEY` passes; `printenv` and `env` are refused).
+- **Reads outside the task folder pass, except the sensitive-file list.** The list goes by name. A secret in a file with another name, a secret the agent finds by listing and reading many files, and a name that code puts together at run time from variables are not on it. A wildcard is held when the part of it that could name a file of the list keeps a letter of that name (`cat /etc/sha*`, `cat .e*`, `cat ~/.a*/credentials`), and so is a bare `cat .*`. A bare `*` (`cat keys/*`), braces (`cat .{e,x}nv`) and a backslash inside a name (`cat .\env`, read as a folder separator) are not read that way, so they pass. A pattern made only of marks and wildcards (`.*`, `[a-zA-Z_]*`, `_[a-z]*`) counts only where a POSIX shell expands it: in quotes it is a regular expression, not a name (`grep -c '.*'`, `sed 's/: .*/x/'`), unless the shell puts something into the line (`$`), a shell is given the string (`bash -c`, `eval`), a program reads the quoted pattern as file names itself (`find`, `--include`, `git`, code that calls `glob`), or the shell is PowerShell, which expands a quoted wildcard. The text of a here-document given to `cat` or `tee` (`cat > NOTES.md <<'EOF'`) is data, not names: it is read only when the shell puts the output of a command into it, when it is handed on (`| sh`), or when the line also starts a shell or an interpreter. Environment variables are not on it either (`echo $AWS_SECRET_ACCESS_KEY` passes; `printenv` and `env` are refused).
 - **The editor's own tools on a file of the list are refused, not held.** A card is for a terminal command, so an editor tool (read, search, open) that reaches a file of the sensitive-file list is refused with the way to ask: the agent reads it with `cat` in the terminal, and that waits for you on a card. Example files that a project ships to be read (`.env.example`, `.env.sample`, `.env.template`) are not on the list.
 - **What a program does after it starts.** A card approves a command, not what the program does next: a server started with an approved `python3 -m http.server` serves what it likes, and `Start-Process cmd.exe` starts a program whose later steps nobody reads. The gate sees only the arguments in the line.
-- **Code the agent writes and runs from a file.** `python3 {M}/check.py` passes: the gate does not read what the script does (it looks only for writes to guardrail files). A shell script (`sh {TASK}/run.sh`) is held because its text has not been read, but what it does once approved is not watched. The same goes for what a build or a package script runs (`make`, `npm run`).
-- **Code in other interpreters, and code built from variables.** `deno eval`, `bun -e` and `php -r` code is not read, and nothing is read in a script file. In `python -c` and `node -e` code only strings written out are read: a URL or a path put together from variables (`socket.create_connection((host, port))`, `'/etc/' + name`) is not seen, so a call to the board's port or a read of a file of the list can be hidden that way. The delete calls of a language are looked for in `-c` and `-e` code only.
+- **Code the agent writes and runs from a file.** `python3 {M}/check.py` passes: the gate does not read what the script does (it looks only for writes to guardrail files). A shell script is read the same way, and, when a tool pack is on, for the programs of the pack. It is held only when a tool pack is on and the script cannot be read (`sh {TASK}/run.sh` with no such file, or one over 200 KB); a script that is there passes, and what it does is not watched. The same goes for what a build or a package script runs (`make`, `npm run`).
+- **Code in other interpreters, and code built from variables.** `deno eval`, `bun -e` and `php -r` code is not read, and nothing is read in a script file. In `python -c` and `node -e` code, the commands the code starts are judged (`os.system('curl ...')`), and a file of the list or the board's port written out in it is seen; the code's own network calls (`urllib`, `requests`, `socket`, `fetch`) are not held, and a path or a port put together from variables (`'/etc/' + name`) is not seen. The delete calls of a language are looked for in `-c` and `-e` code only.
 - **`gh` beyond `pr` and `api`.** `gh release create`, `gh repo delete`, `gh issue create`, `gh workflow run` and the other commands that change something on GitHub are not judged. Only `gh pr ...` and `gh api` are.
 - **What `Get-Command` finds.** `(Get-Command git)` is read as the name written in it. A name that PowerShell resolves to something else (an alias, a function of the same name earlier in the path) is judged as the name, not as what it resolves to.
 - **Commands another program runs for the agent.** `awk 'BEGIN{system("rm -rf /")}'`, `php -r '...'`, and code given to Python on its input (`python3 - <<EOF ... EOF`) pass: only `-c` and `-e` code, and the arguments of `Start-Process`, are read.

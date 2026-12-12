@@ -671,7 +671,7 @@ class PageTests(unittest.TestCase):
     def test_a_row_draws_steer_once(self) -> None:
         """1.6.104: a task that waited for something with no button of its own while its agent worked had Steer as its first button and again among the words to the agent."""
         board = source("board.js")
-        self.assertIn("const hot = items.find((item) => isHot(row, item) && !TALK.includes(item.action));", board)  # (front-end rework) steer and stop are in the row's menu, once
+        self.assertIn("const hot = items.find((item) => isHot(row, item) && !TALK.includes(item.action) && !needsChat(row, item.action));", board)  # (front-end rework) steer and stop are in the row's menu, once
         self.assertEqual(board.count("TALK.includes"), 1)
 
     def test_the_panel_is_moved_by_its_header_and_sized_by_its_edges_and_the_place_is_kept(self) -> None:

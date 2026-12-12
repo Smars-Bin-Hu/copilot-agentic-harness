@@ -73,6 +73,11 @@ def build(
         record["error"] = event.error  # the engine's own words; clipped like a reason
     if event.tool_kind == "terminal" and event.command and event.event in ("PostToolUse", "PostToolUseFailure"):
         record["cmd"] = command_hash(event.command)
+    if event.event in ("PreToolUse", "PostToolUse", "PostToolUseFailure") and ("wait" in (event.command or "") or "ask" in (event.tool_name or "").lower()):  # the test first: the module is loaded only then
+        from .copilot_events import waits_for_person
+
+        if waits_for_person(event.tool_name or "", {"command": event.command or ""}):
+            record["waits"] = True  # the call only waits for the person (`harness wait --approval`, a question): the report counts its time as the person's, not the agent's (W9-03)
     if event.event == "PostToolUse" and event.paths:
         record["target"] = {"paths": list(event.paths[:MAX_PATHS])}  # paths only
     if admin:

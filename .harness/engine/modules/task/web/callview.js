@@ -69,7 +69,7 @@ const CALLVIEW = (function () {
       git.commits.length ? h("ul", {class: "tk-commits"}, git.commits.map(commit)) : h("p", {class: "sub tk-goes-none"}, t("desk.git.goes.none")),
       git.folded && git.folded.length ? h("details", {class: "tk-raw"}, h("summary", null, t("desk.git.goes.more", {n: git.more})), h("ul", {class: "tk-commits"}, git.folded.map(commit))) : null) : null;
     return [
-      git.why ? h("p", {class: "tk-git-why"}, h("b", null, t("desk.git.why") + ": "), cap(git.why)) : null,
+      git.why ? h("p", {class: "tk-git-why"}, h("b", null, t("desk.git.why") + t("board.colon")), cap(git.why)) : null,
       goes,
       git.push ? h("p", {class: "sub tk-git-note"}, git.base ? t("desk.git.push.note", {base: git.base}) : t("desk.git.push.note.nobase")) : null];
   }
@@ -89,7 +89,7 @@ const CALLVIEW = (function () {
       ...(many ? [] : factList(item.facts)),
       many ? null : factSpan(t("desk.outbox.target"), item.target),
       ...(holds ? holds.map((hold) => zoneFact(hold.zone, hold.note, hold.system, hold.env)) : [item.zone_words && !item.zone_note ? null : zoneFact(item.zone, item.zone_note, "", "", item.why), wordsFact(item)]),  // 1.7.38: why a call of a type with lists waits; a line on more than one system says why for each part (F1 M6)
-      ...scriptsOf(item).map((script) => h("span", {class: "tk-fact"}, h("span", {class: "k"}, t("desk.outbox.script")), h("code", {class: "tk-path", title: script.path}, tailPath(script.path, window.innerWidth < 560 ? 24 : 44)), " ", h("span", {class: "sub"}, t(script.lines === 1 ? "desk.outbox.lines.one" : "desk.outbox.lines", {n: script.lines})))));  // the end of the path: two scripts of one folder differ there (F1 M3)
+      ...scriptsOf(item).map((script) => h("span", {class: "tk-fact"}, h("span", {class: "k"}, t("desk.outbox.script")), h("code", {class: "tk-path", title: script.path}, tailPath(script.path, window.innerWidth < 560 ? 24 : 44)), " ", h("span", {class: script.missing ? "bad" : "sub"}, script.missing ? t("desk.outbox.file.notshown") : t(script.lines === 1 ? "desk.outbox.lines.one" : "desk.outbox.lines", {n: script.lines})))));  // the end of the path: two scripts of one folder differ there (F1 M3)
   }
   // The card of a call whose type says what it does in words (1.7.20): the title is that sentence, and the text it writes stands in a block of its own (a file of the task, or the text as written).
   // The raw command is folded: ids, headers and long addresses are not on the face of the card. A line of several writes (1.7.38) says each on a line of its own, with its own facts and text.
@@ -118,6 +118,15 @@ const CALLVIEW = (function () {
     const block = lines.find((line) => line.kind === "block") || lines.find((line) => line.quoted && (line.kind === "arg" || line.value));  // a long quoted value, or a short one (`-Q "SELECT 1"`)
     return block ? (block.kind === "option" ? block.value : block.text) : item.command;
   }
+  // A file the line names, in View: its text as it is in the task now. W2-03: a file sent with `@file` (`--body @x.json`) is shown too; when it is not there, outside what can be shown, or on the
+  // sensitive-file list, the window says so in place of the text (the server never reads a sensitive file). `cap`: an `@file` was read up to that many characters, and `cut` says there was more.
+  const FILE_WHY = {missing: "desk.outbox.file.missing", outside: "desk.outbox.file.outside", sensitive: "desk.outbox.file.sensitive", unreadable: "desk.outbox.file.unreadable"};
+  function fileBlock(script) {
+    if (script.missing) return h("p", {class: "bad tk-file-gone", role: "note"}, t(FILE_WHY[script.missing] || FILE_WHY.unreadable, {path: script.path}));
+    const note = script.at ? (script.lines === 1 ? "desk.outbox.file.sends.one" : "desk.outbox.file.sends") : script.lines === 1 ? "desk.outbox.script.note.one" : "desk.outbox.script.note";
+    return [h("p", null, h("b", null, script.path), " ", h("span", {class: "sub"}, t(note, {n: script.lines}))),
+      h("div", {class: "cmd-scroll flat"}, h("pre", {class: "cmd-script"}, script.at ? script.text : sqlNodes(script.text)), script.cut ? h("p", {class: "sub"}, script.cap ? t("desk.outbox.file.cut", {n: Number(script.cap).toLocaleString()}) : t("desk.cut")) : null)];
+  }
   function open(item, options) {
     const {onCode, onOpen, onClose} = options || {};
     if (onOpen) onOpen(item);  // the page takes the call as seen: its files as they are now
@@ -134,7 +143,7 @@ const CALLVIEW = (function () {
         manyWrites(item) ? null : bodyBlock(item),
         typeof STMTS !== "undefined" ? STMTS.block(item.stmts) : null,
         item.layout ? h("div", {class: "cmd-scroll flat"}, commandNodes(item.layout)) : null,
-        scripts.map((script) => [h("p", null, h("b", null, script.path), " ", h("span", {class: "sub"}, t(script.lines === 1 ? "desk.outbox.script.note.one" : "desk.outbox.script.note", {n: script.lines}))), h("div", {class: "cmd-scroll flat"}, h("pre", {class: "cmd-script"}, sqlNodes(script.text)), script.cut ? h("p", {class: "sub"}, t("desk.cut")) : null)]),
+        scripts.map(fileBlock),
         h("p", {class: "sub"}, t("desk.outbox.as_written")), h("div", {class: "cmd-scroll one"}, h("pre", {class: "cmd-script"}, item.command))),
       SERVE.foot(h("div"), [copy, close])], false, {cls: "fm big", focus: close});
     view.box.classList.add("wide");

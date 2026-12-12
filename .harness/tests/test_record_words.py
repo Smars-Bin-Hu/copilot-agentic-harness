@@ -6,6 +6,7 @@ import os
 import re
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import support  # noqa: F401 - puts the engine on the path
 
@@ -17,9 +18,11 @@ ENGINE = Path(__file__).resolve().parents[1] / "engine"
 
 class RecordWordsTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.was = os.environ.get("HARNESS_LANGUAGE")
-        os.environ["HARNESS_LANGUAGE"] = "en"
-        self.addCleanup(lambda: os.environ.__setitem__("HARNESS_LANGUAGE", self.was or "zh"))
+        patch = mock.patch.dict(os.environ, {"HARNESS_LANGUAGE": "en"})
+        patch.start()
+        messages.reset()  # the language is read once per process: without these the first file to ask kept English for every file after it in the same process
+        self.addCleanup(messages.reset)
+        self.addCleanup(patch.stop)
 
     def rows(self, events: list) -> list:
         return taskdesk.history({"events": events})

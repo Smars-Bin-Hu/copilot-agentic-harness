@@ -763,8 +763,10 @@ class TicketFieldTests(English, TaskCase):
         self.assertIn(messages.text("toolpack.links.bad"), toolpacks.problems(self.root, folder))
 
     def test_the_shipped_packs_pass_and_the_page_uses_the_sample(self) -> None:
-        for name in ("ado", "demotracker"):
-            self.assertEqual(toolpacks.problems(self.root, REPO / ".harness" / "toolpacks" / name), [], name)
+        from support import pack_source
+
+        for name in ("ado", "demotracker"):  # the factory one and the tests' own
+            self.assertEqual(toolpacks.problems(self.root, pack_source(name)), [], name)
         text = (WEB / "tasksettings.js").read_text(encoding="utf-8")  # 1.9.2 (N2): the tickets box is the settings panel's, in New task and on the task page
         self.assertIn("types.slice(0, 2).map((one) => one.type + \":\" + (one.example || \"id\"))", text)
         both_languages(self, "task.link.id")
@@ -803,6 +805,10 @@ class AutorunRefusalIsFilledTests(unittest.TestCase):
         for language in ("en", "zh"):
             wanted = {name for _text, name, _spec, _conv in string.Formatter().parse(messages.table(language)["gate.external.autorun"]) if name}
             self.assertEqual(wanted, {"what", "call", "command", "system"}, language)
+
+    def test_it_promises_no_line_in_the_questions_file(self) -> None:  # W12-03: the main agent's refusal said a line goes into QUESTIONS.md; only a worker's call is parked there (`gate.handler.handle`)
+        for language in ("en", "zh"):
+            self.assertNotIn("QUESTIONS.md", self.said(language), language)
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")

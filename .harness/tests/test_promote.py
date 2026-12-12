@@ -206,6 +206,26 @@ class ApproveTwiceTests(PromoteCase):
         self.assertEqual(str(said.exception), messages.text("promote.changed"))
 
 
+class PromptRuleTests(PromoteCase):
+    def test_the_rule_of_each_prompt_follows_the_approval_of_the_promote(self) -> None:  # W1-06: after the approval the rule still said promote was not the agent's command
+        def told() -> str:
+            return self.context(self.prompt("go on"))
+
+        not_yours = task_ops.say("task.inject.decide")
+        run_it = task_ops.say("task.inject.decide.promote")
+        task = self.flow({"repo_b/src/a.sql": "select 1, 2;\n"})
+        self.assertIn(not_yours, told())
+        self.dry_run(task)
+        self.assertIn(not_yours, told())
+        self.approve(task)
+        said = told()
+        self.assertIn(run_it, said)
+        self.assertNotIn(not_yours, said)
+        self.assertNotIn("{decide}", said)
+        self.promote_now(task)
+        self.assertIn(not_yours, told(), "the promote is done: nothing is approved to run any more")
+
+
 class CheckTests(PromoteCase):
     def say(self, request_id: str) -> str:
         return self.refused("task", "promote", "--task", request_id, "--dry-run")
@@ -313,6 +333,16 @@ class RunTests(PromoteCase):
         self.assertEqual((record["state"], record["branch"]), ("done", BRANCH))
         self.assertEqual(record["repos"]["repo_b"]["base_commit"], main)
         self.assertEqual(sorted(f["path"] for f in record["files"]), ["repo_b/src/a.sql", "repo_b/src/new.sql"])
+
+    def test_the_record_names_the_branch_the_repository_is_left_on(self) -> None:
+        """W1-13 / W9-09: the record said `current_branch: main` (read at plan time) while promote leaves the repository on the task's branch (it never switches back)."""
+        request_id = self.flow({"repo_b/src/a.sql": "select 1, 2;\n"}, fetched=["repo_b/src/a.sql"])
+        self.dry_run(request_id)
+        self.approve(request_id)
+        self.promote_now(request_id)
+        record = self.request(request_id)["promote"]
+        self.assertEqual(record["repos"]["repo_b"]["current_branch"], run_git(self.repo_b, "symbolic-ref", "--short", "HEAD"))
+        self.assertEqual(record["repos"]["repo_b"]["current_branch"], BRANCH)
 
     def test_two_repositories_go_onto_the_same_branch_name(self) -> None:
         request_id = self.flow({"repo_b/src/a.sql": "select 1, 2;\n", "repo_a/a.sql": "select 9, 9;\n"})

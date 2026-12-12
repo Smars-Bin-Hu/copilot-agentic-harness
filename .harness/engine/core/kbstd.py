@@ -196,10 +196,12 @@ def check(root: Path, only: Optional[List[str]] = None) -> Dict[str, Any]:
         results += [{"domain": name, "objects": 0, "errors": [say("kb.domain.folder_name")], "warnings": []} for name in domainskills.bad_names(root)]
     errors = sum(len(item["errors"]) for item in results)
     return {
-        "domains": len(results), "errors": errors, "warnings": sum(len(item["warnings"]) for item in results),
+        "domains": len(wanted), "errors": errors,  # the domains checked (as every count of domains); a folder with a bad name is no domain, only its error is counted "warnings": sum(len(item["warnings"]) for item in results),
         "problems": [item for item in results if item["errors"] or item["warnings"]],
         "missing": missing,
-        "next": say("kb.check.errors" if errors else "kb.check.ok" if results else "kb.check.none"),
+        "next": " ".join(filter(None, [  # W6-05: a domain asked for that is not there is said as such, with the ones that are ("no domain found" was said while three were there)
+            say("kb.check.missing", missing=", ".join(f"`{name}`" for name in missing), known=", ".join(known) or "-") if missing else "",
+            say("kb.check.errors") if errors else "" if missing else say("kb.check.ok" if results else "kb.check.none")])),
         "exit_code": 1 if errors or missing else 0,
     }
 

@@ -103,6 +103,32 @@ class FormatTests(unittest.TestCase):
             self.assertTrue(getattr(parser.parse_args(words), "person_only", False), words)
         self.assertFalse(getattr(parser.parse_args(["task", "status", "--task", "x"]), "person_only", False))
 
+    def test_the_session_id_rule_names_exactly_the_task_commands_that_take_the_flag(self) -> None:  # W1-20: the agent added --session-id to `task deliver` and `task set-domain`, which refuse it
+        import argparse
+        from pathlib import Path
+
+        def taking(parser: argparse.ArgumentParser, words: str) -> list:
+            found = []
+            for action in parser._actions:  # noqa: SLF001 - argparse keeps its subcommands there
+                if isinstance(action, argparse._SubParsersAction):  # noqa: SLF001
+                    for name, sub in action.choices.items():
+                        found += taking(sub, f"{words} {name}")
+                elif "--session-id" in action.option_strings:
+                    found.append(words)
+            return found
+
+        task_parser = next(action for action in cli.build_parser()._actions if isinstance(action, argparse._SubParsersAction)).choices["task"]  # noqa: SLF001
+        wanted = sorted(taking(task_parser, "task"))
+        self.assertEqual(wanted, ["task fork", "task new", "task open", "task propose", "task review after"])
+        skill = (Path(__file__).resolve().parents[2] / ".github" / "skills" / "harness-my-task" / "SKILL.md").read_text(encoding="utf-8")
+        line = next(one for one in skill.splitlines() if "Current session id" in one)
+        for language in ("en", "zh"):
+            rule = messages.table(language)["rules.session"]
+            for words in wanted:
+                self.assertIn(words + "`", rule, (language, words))
+                self.assertIn(f"`{words}`", line, words)
+            self.assertIn("task deliver", rule, language)  # named as one that refuses it
+
 
 if __name__ == "__main__":
     unittest.main()

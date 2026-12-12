@@ -243,7 +243,7 @@ This repository (the harness)
 │   ├── policies/                  policies; companies override with *.override.json,
 │   │                              target repositories are set in target.override.json
 │   ├── contracts/, eval/, tests/  task file templates, fixed scenarios, tests
-│   ├── toolpacks/                 factory tool packs (ado, sqlserver, demotracker); the knowledge base turns them on
+│   ├── toolpacks/                 factory tool packs (ado, sqlserver); the knowledge base turns them on
 │   ├── bin/                       short commands: harness, harness.cmd; the Start Harness icon
 │   └── runtime/                   state and logs (not in git)
 ├── .workspace/

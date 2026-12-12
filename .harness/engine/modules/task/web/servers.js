@@ -11,6 +11,7 @@ const SERVERS = (function () {
   const ALIAS = /^[a-z][a-z0-9-]{0,40}$/;  // core.connections.ALIAS: the name of a connection of one's own
   const MANY = 8;  // more connections than this: a Filter box over the list
   const quietly = (fn) => (typeof HOVER !== "undefined" ? HOVER.quietly(fn) : fn());
+  const CERT = /certificate[ _]verify[ _]failed|self[- ]signed certificate in certificate chain|unable to get local issuer certificate/i;  // H10: a sign-in that ended on TLS trust (az, Python: CERTIFICATE_VERIFY_FAILED)
 
   // Icons of this page that the board's set has no drawing for (16 px grid, the stroke of uiIcon)
   const OWN_ICONS = {
@@ -149,9 +150,9 @@ const SERVERS = (function () {
   }
   function nameTip(row, found) {  // the card of a name: what it is, then whose it is and what can be done with it
     const kind = found.types[row.type] || {};
-    const lines = [row.alias + (row.label && row.label !== row.alias ? " (" + row.label + ")" : ""), t("connections.card.kind") + ": " + (row.type_label || row.type || "-"), t("connections.card.way") + ": " + (row.auth_label || row.auth || "-")];
-    if (row.about) lines.push(t("connections.card.for") + ": " + row.about);
-    for (const [name, value] of Object.entries(row.fields || {})) if (value) lines.push(((kind.fields || {})[name] || {}).label + ": " + value);
+    const lines = [row.alias + (row.label && row.label !== row.alias ? " (" + row.label + ")" : ""), t("connections.card.kind") + t("board.colon") + (row.type_label || row.type || "-"), t("connections.card.way") + t("board.colon") + (row.auth_label || row.auth || "-")];
+    if (row.about) lines.push(t("connections.card.for") + t("board.colon") + row.about);
+    for (const [name, value] of Object.entries(row.fields || {})) if (value) lines.push(((kind.fields || {})[name] || {}).label + t("board.colon") + value);
     lines.push(row.own ? t("connections.card.yours") : t("connections.card.company", {pack: row.toolpack || "-"}));
     return lines.join("\n");
   }
@@ -199,7 +200,7 @@ const SERVERS = (function () {
       if (row.identity === "tool") {  // the kind's own sign-in, in the Terminal window; when it ends the row tests and keeps the account. The command is never shown (RULES 10)
         if (typeof TERM === "undefined" || !row.login) { env.notes.set(key, {said: t("connections.signin.noterm"), bad: true}); again(); return; }
         env.notes.set(key, {said: t("connections.signin.term"), bad: false}); again();
-        TERM.run("harness connections login " + key, () => { env.notes.delete(key); test(); });
+        TERM.run("harness connections login " + key, () => { env.notes.delete(key); test(); }, (text) => { if (CERT.test(text)) { env.notes.set(key, {said: t("connections.signin.cert"), bad: true}); again(); } });
         return;
       }
       form.hidden = false;
@@ -354,7 +355,7 @@ const SERVERS = (function () {
           const name = alias.value.trim() || "new", made = values();
           const word = (text) => (/^[\w.:@\/-]+$/.test(text) ? text : '"' + String(text).replace(/"/g, "") + '"');
           go.disabled = true; note.textContent = t("connections.signin.term");
-          TERM.run(["harness connections login", word(name), "--type", word(made.type), ...Object.entries(made).filter(([key, value]) => !["type", "env", "about", "auth"].includes(key) && value).map(([key, value]) => "--set " + word(key + "=" + value))].join(" "), () => { termDone = true; go.disabled = false; go.textContent = t("connections.menu.signin.again"); note.textContent = t("connections.tool.retest"); passed = null; refresh(); });
+          TERM.run(["harness connections login", word(name), "--type", word(made.type), ...Object.entries(made).filter(([key, value]) => !["type", "env", "about", "auth"].includes(key) && value).map(([key, value]) => "--set " + word(key + "=" + value))].join(" "), () => { termDone = true; go.disabled = false; go.textContent = t("connections.menu.signin.again"); note.textContent = t("connections.tool.retest"); passed = null; refresh(); }, (text) => { if (CERT.test(text)) note.textContent = t("connections.signin.cert"); });
         });
         signPart.replaceChildren(h("p", {class: "sub"}, t(edit && orig.auth === auth.value && row.signed ? "connections.tool.saved" : "connections.tool.hint", {account: (row && (row.account || row.who)) || ""})), h("div", {class: "sv-acts"}, go, note));
         return;
@@ -409,11 +410,10 @@ const SERVERS = (function () {
       prodNote.hidden = envSel.value !== "prod" || envField.hidden;
     }
     function changed() { passed = null; outcome.replaceChildren(); refresh(); }
-    const checkName = () => {  // on leaving the box (RULES 14): one red line under it
+    const checkName = () => {  // on pressing a Test or Save that is off, never on leaving the box: a line that appears then moves the buttons and the press is lost (W14-04): one red line under the box
       const name = alias.value.trim();
       aliasErr.textContent = !name || edit ? "" : !ALIAS.test(name) ? t("connections.form.name.bad") : taken.has(name) ? t(own.has(name) ? "connections.form.name.mine" : "connections.form.name.company") : "";
     };
-    alias.addEventListener("blur", checkName);
     alias.addEventListener("input", () => { aliasErr.textContent = ""; changed(); });
     about.addEventListener("input", changed);
     envSel.addEventListener("change", changed);
@@ -434,9 +434,9 @@ const SERVERS = (function () {
         return passed;
       }, (error) => { testing = false; outcome.replaceChildren(h("span", {class: "bad"}, error.message)); refresh(); return null; });
     }
-    testBtn.addEventListener("click", () => { if (testBtn.getAttribute("aria-disabled") !== "true") runTest(); });
+    testBtn.addEventListener("click", () => { if (testBtn.getAttribute("aria-disabled") !== "true") runTest(); else checkName(); });
     saveBtn.addEventListener("click", () => {
-      if (saveBtn.getAttribute("aria-disabled") === "true") return;
+      if (saveBtn.getAttribute("aria-disabled") === "true") { checkName(); return; }
       const sent = body();
       const go = () => {
         saveBtn.classList.add("is-off"); saveBtn.setAttribute("aria-disabled", "true"); saveBtn.textContent = t("waits.intent.saving");
@@ -461,7 +461,7 @@ const SERVERS = (function () {
     const go = h("button", {type: "button", class: "act hot live"}, t("dock.connections.share.go"));
     const no = h("button", {type: "button", class: "act"}, t("board.new.close"));
     const win = SERVE.dialog([h("h2", null, t("dock.connections.share.title", {alias: row.alias})), h("p", {class: "sub"}, t("dock.connections.share.lead")),
-      h("ul", {class: "kb-sv-lines"}, lines.map(([key, value]) => h("li", null, h("b", null, key + ": "), h("code", null, String(value))))), note, h("div", {class: "row win-foot"}, no, go)]);
+      h("ul", {class: "kb-sv-lines"}, lines.map(([key, value]) => h("li", null, h("b", null, key + t("board.colon")), h("code", null, String(value))))), note, h("div", {class: "row win-foot"}, no, go)]);
     win.box.classList.add("kb-sv-win");
     no.addEventListener("click", win.close);
     go.addEventListener("click", () => {
@@ -481,7 +481,7 @@ const SERVERS = (function () {
       ask("forget", {alias: item.name}).then((done) => { env.redraw(); undoLine(t("connections.forgot.signin", {name: item.name}), done && done.undo, env.redraw); }, (error) => { said.textContent = error.message; said.hidden = false; forget.disabled = false; });
     });
     return h("div", {class: "sv-item", "data-focus": "sign:" + item.name, "data-name": item.name.toLowerCase()}, h("div", {class: "sv-row"}, h("span", {class: "sv-kd", "aria-hidden": "true"}, icon("ring", 16)),
-      h("span", {class: "sv-name gone", tabindex: "0", title: t("machine.signins.orphan.tip", {name: item.name}) + (item.account ? "\n" + t("connections.card.account") + ": " + item.account : "")}, item.name),
+      h("span", {class: "sv-name gone", tabindex: "0", title: t("machine.signins.orphan.tip", {name: item.name}) + (item.account ? "\n" + t("connections.card.account") + t("board.colon") + item.account : "")}, item.name),
       h("span", {class: "sv-st"}, stateDot("quiet", t("connections.st.gone"), t("machine.signins.orphan"))), h("span", {class: "sv-slot"}, forget)), said);
   }
 

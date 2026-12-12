@@ -319,6 +319,32 @@ class ListTests(LifeCase):
         self.assertEqual((rows["t-bad"]["state"], rows["t-bad"]["status"]), ("broken", "new"))
         self.assertEqual(rows["t-new"]["state"], "new")
 
+    def test_every_reader_says_a_damaged_task_file_is_damaged_and_none_takes_it_for_a_fresh_task(self) -> None:
+        # W6-22: list and board said "task file damaged"; `task status` and `task report` said "has not started, run task open", and `task open` wrote a fresh task.json over the damaged one
+        import doctor
+
+        from modules.task import taskinsight
+
+        self.new("job")
+        path = tasks.state_file(self.root, f"{BASE}/job")
+        path.write_text(path.read_text(encoding="utf-8")[:40], encoding="utf-8")  # cut short, as the walk did by hand
+        damaged = path.read_bytes()
+        file = path.relative_to(self.root).as_posix()
+        for command in (("task", "status", "--task", "job"), ("task", "report", "--task", "job"), ("task", "open", "job", "--session-id", S1)):
+            said = self.refused(*command)
+            self.assertIn(file, said, command)
+            self.assertNotIn("task open job --session-id", said, command)
+        self.assertEqual(path.read_bytes(), damaged, "nothing was written over it")
+        with self.assertRaises(CommandError) as caught:
+            taskinsight.of_task(self.root, f"{BASE}/job")
+        self.assertEqual(str(caught.exception), messages.text("task.damaged", task=f"{BASE}/job", file=file))
+        report = doctor.Report()
+        doctor.check_task_files(report, self.root)
+        self.assertEqual(report.lines, ["[WARN]  " + messages.text("doctor.task.damaged", task=f"{BASE}/job", file=file)])
+        self.assertIn("task_files", doctor.RECORD_STEPS)
+        page = (ENGINE / "modules" / "task" / "web" / "desk.js").read_text(encoding="utf-8")
+        self.assertIn('row.status === "new" ? (info.state === "broken" ? "failed" : "new")', page, "the head says Damaged, not Not started")
+
     def test_no_tasks(self) -> None:
         self.assertEqual(self.listed(), {"tasks": [], "open": 0, "waiting": 0, "paused": 0, "promote_queue": []})
 
@@ -1361,6 +1387,7 @@ class MessageTests(unittest.TestCase):
             "update.why.",  # self-update: ready.py builds the key from the failure code of the upgrade (network, timeout, git, badzip, version, write, mixed, busy)
             "waits.what.",  # 1.8.5: common.js startingTip builds the key from what the board sent (`starting.what`)
             "waits.step.",  # 1.9.5 (start steps B): common.js stepsNode builds the short label from the step's name
+            "desk.faces.go.",  # W9-12: common.js goWords builds the key from the kind of a go-on message the board sent (req, plan, promote, recover, review)
             "waits.intent.",  # 1.9.x step 51: intent.js builds the key from the in-progress word of the action table (actions.js `TABLE`: pausing, resuming ...)
             "waits.decide.word.",  # 1.9.2 (N5): intent.js builds the key from the page's name of a held act (`accept`, `approve`, `close`, `review-extend` ...) or the variant a mark says (`deny`)
             "desk.set.open.why.",  # 1.8.51: desk.js builds the key from `systems.may_open`'s word (read-only, locked, no)

@@ -11,9 +11,9 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from core import messages, targets
+from core import messages, targets, tasks
 from core.kbreads import reads_by_task, task_name
-from core.paths import utc_now
+from core.paths import cli_command, utc_now
 
 NEVER_READ_SHOWN = 100
 SKIPPED_NAMES = (".git", ".DS_Store", ".gitkeep")
@@ -30,8 +30,12 @@ def files_of(folder: Path) -> List[str]:
 
 
 def collect(root: Path, days: Optional[int] = None, task: str = "") -> Dict[str, Any]:
+    if days is not None and days < 1:  # W6-06: an empty list here reads as "nothing was read"; a period that cannot hold a read is refused
+        raise ValueError(messages.text("kb.reads.days", days=days))
     found = reads_by_task(root, days)
     wanted = task_name(task) if task else ""
+    if wanted and (wanted in (".", "..") or not tasks.find(root, wanted)) and not any(wanted in entry["tasks"] for entry in found.values()):
+        raise ValueError(messages.text("kb.reads.task", task=wanted[:200], command=cli_command()))  # no such task, and none of that name in the logs (an archived one still is)
     rows = [
         {"file": path, "reads": entry["reads"], "tasks": sorted(entry["tasks"]), "sessions": len(entry["sessions"])}
         for path, entry in found.items() if not wanted or wanted in entry["tasks"]

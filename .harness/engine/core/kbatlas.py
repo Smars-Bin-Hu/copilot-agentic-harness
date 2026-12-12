@@ -35,18 +35,16 @@ def outdated(root: Path, domain: str) -> int:
 
 
 def atlas(root: Path) -> Dict[str, Any]:
-    """{domains, links, loose, owners, audited}. MapError: no map yet; the window says so."""
+    """{domains, links, loose, owners, audited, totals}. `cards` of a domain and `totals` are `kbstatus`'s, as on Overview. MapError: no map yet; the window says so."""
     graph = kbgraph.need_map(root)
     known = domainskills.domains(root)
-    states = {item["domain"]: item for item in kbstatus.status(root, True)["domains"]}
+    status = kbstatus.status(root, True)
+    states = {item["domain"]: item for item in status["domains"]}
     owners: Dict[str, str] = {}
     twice: List[str] = []
     domains: List[Dict[str, Any]] = []
     for name in sorted(known, key=str.lower):
-        try:
-            rows = [row for row in kbstd.read_index(known[name] / kbstd.INDEX_FILE)[0] if isinstance(row.get("id"), str)]  # a bad line is `kb check`'s to report
-        except (OSError, ValueError):
-            rows = []  # listed, nothing learned yet
+        rows = kbstatus.card_rows(known[name])
         for row in rows:
             if row["id"] in owners:
                 twice.append(row["id"])
@@ -54,7 +52,7 @@ def atlas(root: Path) -> Dict[str, Any]:
                 owners[row["id"]] = name
         about, state = spec(known[name]), states.get(name, {})
         entries, questions = about.get("entry_points"), about.get("open_questions")
-        domains.append({"name": name, "about": str(about.get("description") or ""), "objects": len(rows), "types": dict(Counter(str(row.get("type") or "") for row in rows)),
+        domains.append({"name": name, "about": str(about.get("description") or ""), "cards": len(rows), "types": dict(Counter(str(row.get("type") or "") for row in rows)),
                         "entries": [str(item) for item in entries] if isinstance(entries, list) else [], "questions": len(questions) if isinstance(questions, list) else 0, "done": bool(state.get("done")),
                         "left": int(state.get("to_learn") or 0), "requests": int(state.get("requests_open") or 0), "outdated": outdated(root, name)})
     counts: Counter = Counter()
@@ -74,4 +72,4 @@ def atlas(root: Path) -> Dict[str, Any]:
     steps = {step["step"]: step for step in kbstatus.status(root, False)["steps"]}
     return {"domains": domains, "links": [{"from": one, "to": two, "uses": number, "pairs": pairs[(one, two)]} for (one, two), number in sorted(counts.items())],
             "loose": {"objects": len(loose), "sample": [name for name, _uses in loose.most_common(SAMPLE)]}, "twice": sorted(set(twice))[:SAMPLE],
-            "owners": dict(list(owners.items())[:MAX_OWNERS]), "audited": bool(steps.get("audit", {}).get("done"))}
+            "owners": dict(list(owners.items())[:MAX_OWNERS]), "audited": bool(steps.get("audit", {}).get("done")), "totals": status["totals"]}

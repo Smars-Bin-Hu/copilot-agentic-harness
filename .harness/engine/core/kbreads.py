@@ -4,7 +4,8 @@ The call log leaves no trace of what a call touched. This is the one exception: 
 kept, so a team can see which files nobody reads and which a failed task never opened. Names only, never content.
 
 A knowledge base is a repository registered with `knowledge_base: true` (target.json) or the folder `knowledge-base/`.
-What is seen: the paths of read and search tools, and paths written out in a terminal command (`cat knowledge-base/x.md`).
+What is seen: the paths of read and search tools, and paths written out in a terminal command (`cat knowledge-base/x.md`;
+after `cd <folder>` a name is also looked for in that folder).
 What is not: a file a command reaches without naming it (`grep -r` over a folder names the folder, not each file).
 """
 
@@ -29,6 +30,24 @@ def named(event: HookEvent) -> List[str]:
     found = list(event.paths)
     if event.tool_kind == "terminal" and event.command:
         found += [word for word in _WORDS.findall(event.command) if "/" in word or "\\" in word or "." in word]
+    return found
+
+
+def moved_to(command: str, homes: List[Path]) -> List[Path]:
+    """The folders a terminal command goes into with `cd <folder>`, last first: `cd kb/domains/orders && cat domain.yaml`
+    reads `kb/domains/orders/domain.yaml`, so a name after it is looked for there too (W6-07: one call, four files)."""
+    words = _WORDS.findall(command)
+    found: List[Path] = []
+    for word, target in zip(words, words[1:]):
+        if word not in ("cd", "pushd") or target.startswith("-"):
+            continue
+        path = Path(target).expanduser()
+        for home in [] if path.is_absolute() else found[:1] + homes:
+            if (home / path).is_dir():
+                path = home / path
+                break
+        if path.is_absolute() and path.is_dir():
+            found.insert(0, path)
     return found
 
 
@@ -63,6 +82,8 @@ def of_event(root: Path, event: HookEvent) -> List[str]:
             return []
         homes = [Path(event.cwd)] if event.cwd and Path(event.cwd).is_dir() else []
         homes.append(root)
+        if event.tool_kind == "terminal" and event.command:
+            homes = moved_to(event.command, homes) + homes
         found: List[str] = []
         for raw in candidates:
             path = Path(raw)

@@ -33,7 +33,7 @@ class AtlasTests(unittest.TestCase):
 
     def run_atlas(self, known: dict, out: dict, nodes: list) -> dict:
         graph = SimpleNamespace(out=out, nodes={name: {} for name in nodes})
-        status = {"domains": [{"domain": "orders", "done": True}, {"domain": "billing", "done": False, "to_learn": 7, "requests_open": 2}], "steps": [{"step": "audit", "done": True}]}
+        status = {"domains": [{"domain": "orders", "done": True}, {"domain": "billing", "done": False, "to_learn": 7, "requests_open": 2}], "steps": [{"step": "audit", "done": True}], "totals": {"domains": len(known), "cards": 0}}
         with mock.patch.object(kbgraph, "need_map", return_value=graph), mock.patch.object(domainskills, "domains", return_value=known), mock.patch.object(kbstatus, "status", return_value=status), mock.patch.object(kbatlas, "outdated", return_value=0):
             return kbatlas.atlas(self.folder)
 
@@ -66,13 +66,13 @@ class AtlasTests(unittest.TestCase):
             file.write('{"type": "no id"}\n')
         (folder / "domain.yaml").write_text("domain: orders\nentry_points: job:a\nopen_questions: none\n", encoding="utf-8")
         found = self.run_atlas({"orders": folder}, {}, ["job:a"])["domains"][0]
-        self.assertEqual((found["objects"], found["entries"], found["questions"]), (1, [], 0))
+        self.assertEqual((found["cards"], found["entries"], found["questions"]), (1, [], 0))
 
     def test_a_domain_with_nothing_learned_yet_is_on_the_map(self) -> None:
         empty = self.folder / "new"
         empty.mkdir()
         found = self.run_atlas({"new": empty}, {}, [])
-        self.assertEqual(found["domains"][0]["objects"], 0)
+        self.assertEqual(found["domains"][0]["cards"], 0)
 
 
 class RealMapTests(TaskCase):

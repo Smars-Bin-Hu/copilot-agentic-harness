@@ -55,6 +55,7 @@
 /* the credits limit, at the left of the foot */
 .sgd-lim{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
 .dialog.fm input.sgd-num[type=text]{display:inline-block;flex:none;width:92px;height:32px;min-height:32px;padding:0 10px;font-size:14px;font-variant-numeric:tabular-nums;border:1px solid var(--line2);border-radius:10px;background:transparent;color:var(--ink);box-sizing:border-box}
+.dialog.fm input.sgd-num[type=text][aria-invalid=true]{border-color:var(--bad,#c0392b)}
 .sgd-used{width:70px;height:6px;border-radius:99px;background:var(--track);overflow:hidden;display:inline-block}.sgd-used[hidden]{display:none}
 .sgd-used i{display:block;height:100%;background:var(--ink);border-radius:99px}
 .sgd-dlg .act.primary.is-off{opacity:.45;cursor:default}

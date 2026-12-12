@@ -125,7 +125,7 @@ def confirm_line_filled(text: str) -> Optional[bool]:
 def req_changed(root: Path, task: str) -> bool:
     """The person confirmed a version of REQ.md (the harness kept what it asks for), and it asks for something else now."""
     kept = ((tasks.read(root, task) or {}).get("req") or {}).get("confirmed_sha256")
-    return bool(kept) and kept != tasks.req_digest(root, task)
+    return bool(kept) and not tasks.req_same(kept, tasks.req_text(root, task))  # W1-08: a digest kept by the rule before counts too
 
 
 # --- state ---------------------------------------------------------------------------------------

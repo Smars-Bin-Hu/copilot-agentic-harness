@@ -557,7 +557,7 @@ class WalkThroughTests(unittest.TestCase):
 
     def test_a_row_has_one_button_of_its_own_and_the_rest_are_in_the_menu(self) -> None:
         strip = between((WEB / "board.js").read_text(encoding="utf-8"), "  function parts(row) {", "  function rowMenu(")
-        self.assertIn("const hot = items.find((item) => isHot(row, item) && !TALK.includes(item.action));", strip)  # steer and stop are drawn once, in the menu (1.6.104)
+        self.assertIn("const hot = items.find((item) => isHot(row, item) && !TALK.includes(item.action) && !needsChat(row, item.action));", strip)  # steer and stop are drawn once, in the menu (1.6.104)
         self.assertIn("const rest = items.filter((item) => !used.has(item));", strip)  # one main button (RULES 2), the rest behind the dots
 
     def test_the_words_of_a_stop_and_of_a_dim_button_are_where_they_are_read(self) -> None:
@@ -663,7 +663,8 @@ class WalkThroughTests(unittest.TestCase):
         self.assertIn('DOCK.start("harness-my-task", t("board.go.words", {task: name}), null, name);', common)
         self.assertIn('chatGone(row) && ["", "no-chat", "no-session"].includes(row.chat.why || "")', common)
         self.assertIn('else if (goOn) main = goOnButton(row.name, "br-main");', (WEB / "board.js").read_text(encoding="utf-8"))
-        self.assertIn('CHAT_ACTIONS.includes(item.action) && item.action !== "send"', common)
+        self.assertIn('const needsChat = (row, action) => chatGone(row) && CHAT_ACTIONS.includes(action) && action !== "send";', common)  # 1.9.31: the one answer, read by actionButton
+        self.assertIn("  if (needsChat(row, item.action)) {", common)
         self.assertIn("chat: desk.chat, ask: desk.ask", (WEB / "desk.js").read_text(encoding="utf-8"))
 
     def test_close_with_open_steps_goes_to_the_agent_and_results_are_sent(self) -> None:

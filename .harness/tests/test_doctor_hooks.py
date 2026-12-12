@@ -70,7 +70,9 @@ class PythonScriptTests(Case):
         self.assertEqual(self.report.errors, 0)
 
 
-class HooksRanTests(Case):
+class HooksRanCase(Case):
+    """A Copilot home with session records for `check_hooks_ran`: the set-up only, no tests (test_extstartup builds on it; a class with tests imported there runs there again under pytest)."""
+
     def setUp(self) -> None:
         super().setUp()
         self.home = self.root / "copilot-home"
@@ -103,6 +105,8 @@ class HooksRanTests(Case):
         doctor.check_hooks_ran(self.report, self.root, REGISTRY, NOW)
         return self.lines()
 
+
+class HooksRanTests(HooksRanCase):
     def test_a_session_with_tools_and_no_hook_row_is_an_error(self) -> None:
         self.record("11111111-aaaa")
         text = self.check()
@@ -233,6 +237,25 @@ class ExtensionChatsTests(Case):
         self.assertIn("s3", warns[1])  # no task has it: the id is shown
         self.assertIn("[OK]    " + messages.text("doctor.extension.chats", n=1), self.lines())
         self.assertEqual(self.report.errors, 0)
+
+    def test_a_gone_extension_of_a_chat_that_is_not_the_board_s_says_nothing(self) -> None:
+        """W6-11: a Copilot CLI run a person started ends its extension with each run, and the board holds none of its calls. A file without the mark (a board of before) is read as before."""
+        from modules.task import hookserve
+
+        service = hookserve.HookService(self.root)
+        service.board_session = lambda session_id: session_id == "s-board"
+        service.presence = {name: {"state": "gone", "since": 86400.0, "pid": 2, "why": "end"} for name in ("s-board", "s-cli")}
+        service.presence["s-cli-now"] = {"state": "connected", "since": 86400.0, "pid": 3}
+        service.presence_changed("s-cli")  # the board's own writer
+        doctor.check_extension_chats(self.report, self.root)
+        warns = [line for line in self.report.lines if line.startswith("[WARN]")]
+        self.assertEqual(len(warns), 1, self.lines())
+        self.assertIn("s-board", warns[0])
+        self.assertIn("[OK]    " + messages.text("doctor.extension.chats", n=0), self.lines())  # a CLI run that is connected is not a board chat either
+        self.report = doctor.Report()
+        self.put({"s-old": {"state": "gone", "since": 86400.0, "pid": 2, "why": "end"}})
+        doctor.check_extension_chats(self.report, self.root)
+        self.assertEqual(len([line for line in self.report.lines if line.startswith("[WARN]")]), 1, self.lines())
 
     def test_a_file_of_a_board_that_is_not_running_or_that_cannot_be_read_says_nothing(self) -> None:
         self.put({"s1": {"state": "gone", "since": 5.0, "pid": 1, "why": "end"}}, pid=2 ** 22 - 3)

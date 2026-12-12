@@ -131,7 +131,10 @@ def task_text(ctx: Context, data: Dict[str, Any]) -> str:
             lines.append(taskreview.changed_text(info["changed"]))
     elif taskreview.state_of(data).get("set"):  # the person set it to 0 on the task page: an agent that was told n before is told it is off
         lines.append(say("review.inject.off"))
-    lines.append(say("task.inject.scope", task=name))
+    from . import taskqueue  # imported late, as task_ops above
+
+    approved = taskqueue.stage(ctx.root, data) == taskqueue.READY  # W1-06: once the person approved the promote, the rule says to run it, not that promote is not the agent's command
+    lines.append(say("task.inject.scope", task=name, decide=say("task.inject.decide.promote" if approved else "task.inject.decide")))
     page = task_ops.page_url(ctx.root, name)
     if page:  # the person follows the task on its page: links to task files can point there
         lines.append(say("task.inject.board", url=page))

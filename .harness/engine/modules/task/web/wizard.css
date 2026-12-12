@@ -9,6 +9,7 @@ main.wz{position:fixed;inset:0;max-width:none;margin:0;padding:0;display:flex;fl
 
 body.wz-doc .dock-btn,body.wz-doc .dock-panel,body.wz-doc .dock-ask{display:none}
 body.wz-doc .term-toggle{top:19px;right:24px}  /* the terminal button sits in the top line, right of "Step n of 6", never on the bar (1.8.32) */
+body.wz-doc .hd-acct .term-toggle{top:auto;right:auto}html.has-hd .wz-top{padding-right:var(--hd-right,72px)}  /* H8: stop.js put the button in its pill with Stop board; the top line keeps clear of the pill */
 body.wz-doc .unpaired-note{display:none}  /* an unpaired browser: the page says it itself (wizard.js unpairedPage), the bar would cover the progress bar */
 .wz .wz-unpaired{margin:0;font-size:14px;color:var(--hot);overflow-wrap:anywhere}
 

@@ -296,10 +296,10 @@ const SERVE = (function () {
       h("label", {class: "fm-field"}, h("span", {class: "fm-label", title: t("board.archive.need")}, t("ui.form.archive.folder")), to), h("label", {class: "fm-check"}, remember, h("span", null, t("board.archive.remember"))), plan,
       foot(said, [check, no, go])], false, {cls: "fm small", focus: keptFolder ? no : to});
     const body = (step) => ({tasks: names, to: to.value.trim(), remember: remember.checked, step});
-    const sync = () => { check.disabled = !to.value.trim(); };  // nothing to look at before a folder is typed
+    const sync = () => { check.disabled = !to.value.trim(); check.title = check.disabled ? t("board.archive.need") : ""; };  // nothing to look at before a folder is typed: the grey button says why on hover
     sync();
     to.addEventListener("input", () => { sync(); go.disabled = true; plan.hidden = true; plan.replaceChildren(); said.replaceChildren(); });  // a new folder needs a new look
-    to.addEventListener("blur", () => { if (!to.value.trim()) said.replaceChildren(h("p", null, t("board.archive.need"))); });
+    // W14-04: no line on leaving the box. It appeared above the buttons as the box lost focus to a press, moved them about 20 px, and the press landed on nothing (the first click was lost)
     no.addEventListener("click", view.close);
     check.addEventListener("click", () => {
       said.replaceChildren();
@@ -535,12 +535,12 @@ const SERVE = (function () {
   }
   function codeWindow(button, row, item, body, data, typed, nowake, why) {
     const asked = codeOf(data.result.ask);  // the code the server asks for
-    const input = h("input", {type: "text", class: "code fm-code", autocomplete: "off", spellcheck: "false", maxlength: 20, value: typed, "aria-label": asked ? t("ui.form.code.type", {code: asked}) : t("board.serve.code"), title: data.result.ask || null});
+    const input = h("input", {type: "text", class: "code fm-code", autocomplete: "off", spellcheck: "false", maxlength: 20, value: typed, "aria-label": asked ? t("ui.form.code.type", {code: asked}) : t("board.serve.code")});  // no hover of the terminal question: its "anything else cancels" is not true here
     const label = button.dataset.label || button.textContent || "";
     const yes = h("button", {class: "act primary", type: "button"}, item.action === "confirm-req" ? t("ui.form.code.confirm") : t("board.serve.confirm"));
     const no = h("button", {class: "act", type: "button"}, t("board.serve.cancel"));
     const said = h("div", {class: "bad"}, ...(why ? reasons(why) : []));
-    const wrong = h("p", {class: "fm-ferr", hidden: ""}, t("ui.form.code.wrong"));
+    const wrong = h("p", {class: "fm-ferr fm-keep", hidden: ""}, t("ui.form.code.wrong"));  // W14-04: its line is kept while hidden, so shown on leaving the box it moves no button
     const quiet = item.action === "approve-plan" ? h("input", {type: "checkbox"}) : null;  // 1.8: approve, but do not wake the agent: autorun comes next
     if (quiet && nowake) quiet.checked = true;
     const quietRow = quiet ? h("label", {class: "fm-check", title: t("board.plan.nowake") + "\n" + t("board.plan.nowake.tip")}, quiet, h("span", null, t("ui.form.code.nowake"))) : null;

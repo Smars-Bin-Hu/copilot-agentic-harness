@@ -51,7 +51,7 @@ The agent's rights are kept to the task folder. A target repository is changed o
 | Development (`dev`) | The changes match the approved plan, with a record of self-testing | full |
 | Testing (`test`) | Cases and results are on disk | full |
 | Knowledge base update (`kb`) | The source is clear; it goes through a write-back | full |
-| Other (`other`) | Agreed with you when the task opens | medium |
+| Other (`other`) | Proposed by the agent in "Done when"; you confirm it before the work starts | medium |
 
 The tier decides how many files the task keeps: `light` only `TASK.md`; `medium` adds the requirement and the log; `full` adds `TODO.md` and `DEV/` for changes.
 
@@ -77,7 +77,7 @@ You can put any task aside (pause), take it up again (resume), or let the agent 
 
 ## 4. Follow and steer it in the browser
 
-Run `harness task board` in your own terminal. A copy that was never set up opens the **setup wizard** first: one thing on each page (you, programs, Copilot, knowledge base, code repositories, a review). After that your browser shows an Enter screen (once for each tab): the word HARNESS and one button. The button is **Enter** when this copy is set up, the browser is paired, `harness doctor` has no error, VS Code is installed and Copilot is signed in through gh; when one of them is not, it is the button that mends it (**Sign in to Copilot**, **Find GitHub CLI**, **Show problems**). What you skipped (knowledge base, sign-ins, a program a tool pack needs, code repositories) shows as a dot on the gear, which opens **Settings**, and never stops you. Then it opens on the board of every task. It opens as a **lobby**: each open task is a small agent on the floor, in the zone of what it is doing (at work, waiting for you, resting). Point at one: a card shows the task, its model, context, run time, stage and TODO, its time and Credits, and the same buttons as the list.
+Run `harness task board` in your own terminal. A copy that was never set up opens the **setup wizard** first: one thing on each page (you, programs, Copilot, knowledge base, code repositories, a review). After that your browser shows an Enter screen (once for each tab): the word HARNESS and one button. The button is **Enter** when this copy is set up, the browser is paired, `harness doctor` has no error, VS Code is installed and Copilot is signed in through gh; when one of them is not, it is the button that mends it (**Sign in to Copilot**, **Find GitHub CLI**, **Show problems**). What you skipped (knowledge base, sign-ins, a program a tool pack needs, code repositories) shows as a dot on your avatar (top right), whose menu opens **Settings**, and never stops you. Then it opens on the board of every task. It opens as a **lobby**: each open task is a small agent on the floor, in the zone of what it is doing (at work, waiting for you, resting). Point at one: a card shows the task, its model, context, run time, stage and TODO, its time and Credits, and the same buttons as the list.
 
 ![The lobby: every open task as a small agent; the card of one shows its stage, how long it waited and its buttons](images/board.png)
 
@@ -85,7 +85,7 @@ The **Lobby / List** switch in the header changes to the list: one line per task
 
 A third button, **Super agent**, shows what waits for you across all open tasks as short messages with the board's own buttons, a strip of task avatars that filter them, and a small robot that walks over the view. It is never the default view. [More](02-features.md#the-super-agent-view).
 
-**More appearance…** in the account menu at the top right opens **Appearance**: light or dark, **Full** or **Lite** (for a slow computer), and the switch for the Enter screen's motion. The language is in the gear's **Settings**, under **You**. `Cmd+K` / `Ctrl+K` searches tasks, views and tabs. [More](02-features.md#look-and-settings).
+**More appearance…** in the account menu at the top right opens **Appearance**: light or dark, **Full** or **Lite** (for a slow computer), and the switch for the Enter screen's motion. The language is in **Settings** (the account menu), under **You**. `Cmd+K` / `Ctrl+K` searches tasks, views and tabs. [More](02-features.md#look-and-settings).
 
 ![The list: what each task waits for and since when, the working time, the checks, and a button for the next move](images/board-list.png)
 

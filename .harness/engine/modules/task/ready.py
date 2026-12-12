@@ -53,6 +53,7 @@ FIRST_WAIT = 5.0  # 1.8.13: how long the first question waits for the first answ
 GH_KEEP = 20.0  # 1.8.x: seconds what gh said (found, signed in, as whom) is kept; a sign-in that ends, or a folder given, asks again at once
 GH_KEEP_OK = 300.0  # 1.8.x: a signed-in answer seen by a page that does not watch the checks is kept this long (it was 20 s: gh started twice every 21 s for ever on a board page); not signed in, failed or live: GH_KEEP
 QUIET_EVERY = 900.0  # 1.8.x: a page that does not watch the checks (the board's red block, a task page) gets the kept answer; it is worked out again at most this often for such askers (15 min, the person's choice 2026-11-25: on a slow computer one pass is 10 s of work; the Enter screen, Settings and anything the board itself changes still ask at once)
+WAIT_EVERY = 15.0  # a kept answer whose Copilot line waits (`state: wait`: it comes by itself, e.g. the agent host starting) is worked out again after this, not QUIET_EVERY: the link coming up marks nothing stale (H12)
 QUIET_LIMIT = QUIET_EVERY + 300.0  # 1.8.x: a kept answer older than this that could not be worked out again is shown as not known (checking), never as it was
 MODELS_GRACE = 30.0  # 1.8.x: seconds after gh's token was handed in which "no model yet" is still waiting; after that the host refused it
 VSCODE_PAGE = "https://code.visualstudio.com/"
@@ -955,7 +956,8 @@ class Ready:
                     self.worker.start()
             kept = self.kept
             age = None if self.kept_at is None else now - self.kept_at
-            if not live and (self.worker is None or not self.worker.is_alive()) and (self.once is None or not self.once.is_alive()) and (kept is None or self.dirty or (age is not None and age >= QUIET_EVERY)):
+            passing = kept is not None and any(line.get("id") == "copilot" and line.get("state") == "wait" for line in kept.get("checks") or [])
+            if not live and (self.worker is None or not self.worker.is_alive()) and (self.once is None or not self.once.is_alive()) and (kept is None or self.dirty or (age is not None and age >= (WAIT_EVERY if passing else QUIET_EVERY))):
                 self.once = threading.Thread(target=self.pass_once, name="ready-once", daemon=True)
                 self.once.start()
             if kept is not None and age is not None and age > QUIET_LIMIT:

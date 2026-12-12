@@ -250,8 +250,9 @@ class PreflightTests(unittest.TestCase):
                 self.assertEqual(judgeguard.extension_problem(root), "changed")  # unknown never passes
 
 
-class GuardLinkTests(LinkCase):
-    """The link against a fake host: a root state that says whether extensions load, a chat with a call that waits."""
+class GuardLinkCase(LinkCase):
+    """The link against a fake host: a root state that says whether extensions load, a chat with a call that waits. The set-up only, no tests: other files build on it
+    (test_extstartup, test_chatreclaim), and a class with tests imported there would be run there again by pytest, outside this file's setting."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -289,6 +290,23 @@ class GuardLinkTests(LinkCase):
         self.assertTrue(until(lambda: self.link.status()["bound"] == 1), self.link.status())
         self.assertTrue(until(lambda: self.chat in self.link.chats))
 
+    def push_to(self, chat: str, action: Dict[str, Any]) -> None:
+        self.host.push({"jsonrpc": "2.0", "method": "action", "params": {"channel": chat, "action": action}})
+
+    def prepared_session(self, lifecycle: str) -> str:
+        """A bound chat whose host session says `lifecycle` (the real snapshot of a new chat has `creating`, then the action `{"type": "session/ready"}`, test/spike/a1 of the 1.9.3 goal), a running turn that began `ARM_S + 15` s ago with a tool call, the extension never connected."""
+        self.states[ahp.ROOT_CHANNEL]["config"]["values"]["canvasesEnabled"] = True
+        self.present = NEVER
+        started = datetime.fromtimestamp(time.time() - 45, timezone.utc).isoformat().replace("+00:00", "Z")
+        self.states[self.chat] = chat([call("c1", status="running")], started=started)
+        self.states[self.resource] = {"provider": "copilotcli", "title": "", "status": 1, "lifecycle": lifecycle, "activeClients": [], "chats": [{"resource": self.chat}], "defaultChat": self.chat}
+        return self.resource
+
+    def cancelled(self) -> List[Dict[str, Any]]:
+        return [action for action in self.told() if action["type"] == "chat/turnCancelled"]
+
+
+class GuardLinkTests(GuardLinkCase):
     def test_the_board_turns_the_hosts_extensions_on_by_itself_before_the_first_send_and_asks_once_a_minute(self) -> None:
         """1.9.2 (F2): a fresh host has extensions off, and the first task was refused for it. The board now tells the host to load them (as the button of the row would) and the send goes; a host that keeps them off is asked again only after a minute."""
         self.link.auto_on_at = -vslink.AUTO_ON_EVERY
@@ -429,9 +447,6 @@ class GuardLinkTests(LinkCase):
         self.assertEqual(answered[0][1]["selectedOptionId"], "allow-extension-always")
         self.assertLess(answered[0][0] - pushed, 3.0)  # sent within the read of the old chat that was going on (4 s), not after it (the fake host reads it only when that read ends)
 
-    def push_to(self, chat: str, action: Dict[str, Any]) -> None:
-        self.host.push({"jsonrpc": "2.0", "method": "action", "params": {"channel": chat, "action": action}})
-
     def test_no_guard_without_the_hook_service_the_link_sends_as_before(self) -> None:
         self.link.presence_of = None
         self.bound()
@@ -485,18 +500,6 @@ class GuardLinkTests(LinkCase):
         self.assertEqual([action for action in self.told() if action["type"] in ("chat/turnCancelled", "chat/toolCallConfirmed")], [])
         self.assertIn(SESSION, self.asked_ids)
         self.assertNotIn("guard", self.link.chat_of(TASK))
-
-    def prepared_session(self, lifecycle: str) -> str:
-        """A bound chat whose host session says `lifecycle` (the real snapshot of a new chat has `creating`, then the action `{"type": "session/ready"}`, test/spike/a1 of the 1.9.3 goal), a running turn that began `ARM_S + 15` s ago with a tool call, the extension never connected."""
-        self.states[ahp.ROOT_CHANNEL]["config"]["values"]["canvasesEnabled"] = True
-        self.present = NEVER
-        started = datetime.fromtimestamp(time.time() - 45, timezone.utc).isoformat().replace("+00:00", "Z")
-        self.states[self.chat] = chat([call("c1", status="running")], started=started)
-        self.states[self.resource] = {"provider": "copilotcli", "title": "", "status": 1, "lifecycle": lifecycle, "activeClients": [], "chats": [{"resource": self.chat}], "defaultChat": self.chat}
-        return self.resource
-
-    def cancelled(self) -> List[Dict[str, Any]]:
-        return [action for action in self.told() if action["type"] == "chat/turnCancelled"]
 
     def test_a_new_chat_prepared_for_45_s_is_not_stopped_and_is_stopped_ARM_S_after_session_ready_if_no_extension_comes(self) -> None:
         """1.9.3: the work PC prepares a new session 35 to 45 s; the tool call comes right after `session/ready`. No stop while `creating`; with no extension, ARM_S after ready (not after the turn began)."""

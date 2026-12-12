@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A made-up ticket board for the sample connector: tickets in a JSON file in the user's home folder, a sign-in that is a mark in that file."""
+"""A made-up ticket board for the test fixture tool pack: tickets in a JSON file in the user's home folder, a sign-in that is a mark in that file."""
 
 import argparse
 import getpass

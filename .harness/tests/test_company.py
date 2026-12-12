@@ -114,6 +114,31 @@ class ManifestWordsTests(CompanyCase):
             company.load(self.zip_with(["not", "an", "object"]))
         self.assertIn("not a JSON object", str(caught.exception))
 
+    def test_a_zip_made_by_hand_says_to_make_the_package_with_the_command(self) -> None:
+        """H7: a hand-made zip of a knowledge base showed Python's `There is no item named ... in the archive`."""
+        from core import messages
+
+        patcher = mock.patch.dict(os.environ, {messages.ENVIRONMENT: "en"})
+        patcher.start()
+        messages.reset()
+        self.addCleanup(messages.reset)
+        self.addCleanup(patcher.stop)
+        target = self.root / "by-hand.zip"
+        with zipfile.ZipFile(target, "w") as package:
+            package.writestr("company/company.json", "{}")
+        with self.assertRaises(company.CompanyError) as caught:
+            company.load(str(target))
+        text = str(caught.exception)
+        self.assertIn("not a package made by the harness", text)
+        self.assertIn("`harness company pack`", text)
+        self.assertNotIn("no item named", text)
+        not_zip = self.root / "not.zip"
+        not_zip.write_text("plain text", encoding="utf-8")
+        with self.assertRaises(company.CompanyError) as caught:
+            company.load(str(not_zip))
+        self.assertIn("it is not a zip file", str(caught.exception))
+        self.assertNotIn("File is not a zip file", str(caught.exception))
+
 
 class SyncTests(CompanyCase):
     def test_no_company_content_is_not_a_problem(self) -> None:

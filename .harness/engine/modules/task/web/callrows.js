@@ -43,7 +43,7 @@ const CALLROWS = (function () {
   const whyOf = (call) => t("desk.calls.why." + (WHYS.includes(call.why) ? call.why : "unmatched"));
   function outcomeTip(call) {
     const outcome = outcomeOf(call);
-    if (outcome === "unknown") return t("desk.calls.none") + ": " + whyOf(call);
+    if (outcome === "unknown") return t("desk.calls.none") + t("board.colon") + whyOf(call);
     return t("desk.calls.outcome." + outcome) + (typeof call.exit === "number" ? " · " + t("desk.calls.exit", {n: call.exit}) : "");
   }
   // 1.9.2 (R4): a call's time in the shared words (today `12:18`, `Yesterday 21:49`, a weekday, the date); the full stamp is the hover.

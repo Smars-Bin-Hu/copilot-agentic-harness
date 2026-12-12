@@ -56,7 +56,7 @@ class HeldDecisionTests(unittest.TestCase):
         self.assertIn("ok", done.stdout)
 
     # ---- which calls are held ----
-    def test_the_lists_of_held_calls_are_the_boards_and_a_void_or_a_chain_step_is_not_held(self) -> None:
+    def test_the_lists_of_held_calls_are_the_boards_a_void_is_held_and_a_chain_step_is_not(self) -> None:
         self.run_js(f"""
 assert.deepStrictEqual(ACTIONS.hold.acts, {json.dumps(list(boardacts.HOLD_ACTS))});
 assert.deepStrictEqual(ACTIONS.hold.paths, {json.dumps(list(boardacts.HOLD_PATHS))});
@@ -66,7 +66,8 @@ for (const path of ACTIONS.hold.paths) assert.strictEqual(ACTIONS.holdable(path,
 assert.strictEqual(ACTIONS.holdable("/api/send", {{kind: "go", step: "act"}}), true);
 assert.strictEqual(ACTIONS.holdable("/api/send", {{kind: "answer", step: "act"}}), false);                           // a message has its own way back (Withdraw)
 assert.strictEqual(ACTIONS.holdable("/api/act", {{action: "approve-plan", step: "preview"}}), false);               // a preview is a read
-assert.strictEqual(ACTIONS.holdable("/api/close", {{task: "a", void: true, voids: ["X"]}}), false);                  // "Void them and close" kept its window: that was the decision
+assert.strictEqual(ACTIONS.holdable("/api/close", {{task: "a", void: true, voids: ["X"]}}), true);                   // W14-03: "Void it and close" is held with its Undo, like Close
+assert.strictEqual(ACTIONS.holdable("/api/act", {{action: "accept", task: "a", step: "act", void: true, voids: ["X"]}}), true);  // and so is Accept's
 assert.strictEqual(ACTIONS.holdable("/api/act", {{action: "resume", task: "a", step: "act", hold: false}}), false);  // a step of Super's send chain: the next one waits for it
 assert.strictEqual(ACTIONS.holdable("/api/steer", {{task: "a"}}) || ACTIONS.holdable("/api/queue", {{task: "a"}}) || ACTIONS.holdable("/api/void", {{codes: []}}), false);
 for (const act of ["review set", "task link", "test runner"]) assert.strictEqual(ACTIONS.holdable("/api/act", {{action: act, step: "act"}}), false, act);

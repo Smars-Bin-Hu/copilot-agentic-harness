@@ -455,6 +455,7 @@
         ".harness/tests/test_gate_redteam.py",
         ".harness/tests/test_gate_security.py",
         ".harness/tests/gate_security/",
+        ".harness/tests/fixtures/",
         ".harness/tests/test_ado_pipelines.py",
         ".harness/tests/test_ado_pr.py",
         ".harness/tests/test_ado_steps.py",

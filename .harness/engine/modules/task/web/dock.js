@@ -178,7 +178,7 @@ const DOCK = (function () {
   let drift = null, hasCompany = false;
   const CHANGES = {add: "dock.company.add", change: "dock.company.change", remove: "dock.company.remove"};
   const CHAT_WORDS = 1800;  // under `skillsend.MAX_WORDS`, the limit of a one-click message
-  const stuckWord = (item) => plainWords(item.skill + ": " + item.why);
+  const stuckWord = (item) => plainWords(item.skill + t("board.colon") + item.why);
   const changeWord = (row) => t(CHANGES[row.change]) + " " + row.path;
   function showDrift(found) {
     drift = found && found.found && !found.in_sync ? found : null;
@@ -373,7 +373,11 @@ const DOCK = (function () {
     function tiles(found) {
       const tile = (value, label, mark) => h("div", {class: "kb-tile" + (mark ? " " + mark : "")}, h("b", null, value), h("span", null, label));
       const waiting = "…";
-      return h("div", {class: "kb-tiles"}, tile(String(found.domains.length), t("dock.kb.tile.domains")), tile(String(found.domains.reduce((sum, item) => sum + (item.cards || 0), 0)), t("dock.kb.tile.cards")),
+      const rest = found.unwritten || {}, more = (rest.planned || 0) + (rest.learning || 0);
+      const later = (node, lines) => { if (!lines) return node; node.setAttribute("data-tip", "kb-later"); node.setAttribute("tabindex", "0"); node._tip = () => h("div", null, ...lines.map((line, at) => h(at ? "div" : "b", null, line))); return node; };  // the rows not written back yet: on hover only, the face stays the number
+      const parts = [rest.planned ? t("dock.kb.later.planned", {n: rest.planned}) : "", rest.learning ? t("dock.kb.later.learning", {n: rest.learning}) : ""].filter(Boolean).join(" \u00b7 ");
+      return h("div", {class: "kb-tiles"}, later(tile(String(found.totals.domains), t("dock.kb.tile.domains")), more ? [t("dock.kb.later.domains", {n: more}), parts] : null),
+        later(tile(String(found.totals.cards), t("dock.kb.tile.cards")), rest.cards ? [t("dock.kb.later.cards", {n: rest.cards}), t("dock.kb.later.cards.where")] : null),  // the knowledge base's own (kbstatus.totals, as the Map and Settings); what is not written back is in the hover
         tile(extra ? String(extra.stale) : waiting, t("dock.kb.tile.stale"), extra && extra.stale ? "hot" : ""), tile(String(found.requests_open), t("dock.kb.tile.requests")), tile(extra ? String(extra.form_errors) : waiting, t("dock.kb.tile.errors"), extra && extra.form_errors ? "bad" : ""));
     }
     const legend = () => h("p", {class: "sub kb-legend"}, chatGlyph(), t("dock.kb.legend"));
@@ -436,7 +440,7 @@ const DOCK = (function () {
       stage.replaceChildren(...[...auditBlock, h("h3", null, t("dock.kb.health.form")), h("p", null, found.domains ? t("dock.kb.health.sum", {n: found.domains, errors: found.errors, warnings: found.warnings}) : t("dock.kb.health.none")),
         ...items.map((item) => h("section", {class: "kb-problem"}, h("b", null, item.domain || item.name || ""), h("ul", null, lines(item, "errors"), lines(item, "warnings").slice(0, Math.max(0, SHOWN - (item.errors || []).length))), left(item) > 0 ? showAll(left(item), "harness kb check", "dock.kb.health.more") : null)),
         found.domains ? h("h3", null, t("dock.kb.health.stale")) : null, found.domains && !staleRows.length ? h("p", {class: "sub"}, t("dock.kb.health.fresh")) : null,
-        ...staleRows.map((item) => h("section", {class: "kb-problem"}, h("div", {class: "kb-head"}, h("b", null, item.domain + (item.total ? " \u00b7 " + item.total : "")), item.total ? staleButton(item) : null), item.error ? h("p", {class: "bad"}, item.error) : null, ...item.unreadable.map((one) => h("p", {class: "bad"}, one.repo + ": " + one.error)), ...ids(item.changed, t("dock.kb.health.changed")), ...ids(item.gone, t("dock.kb.health.gone")), cut(item.changed.length + item.gone.length, item.total, "harness kb stale"))),
+        ...staleRows.map((item) => h("section", {class: "kb-problem"}, h("div", {class: "kb-head"}, h("b", null, item.domain + (item.total ? " \u00b7 " + item.total : "")), item.total ? staleButton(item) : null), item.error ? h("p", {class: "bad"}, item.error) : null, ...item.unreadable.map((one) => h("p", {class: "bad"}, one.repo + t("board.colon") + one.error)), ...ids(item.changed, t("dock.kb.health.changed")), ...ids(item.gone, t("dock.kb.health.gone")), cut(item.changed.length + item.gone.length, item.total, "harness kb stale"))),
         gaps.names ? h("h3", null, t("dock.kb.health.gaps")) : null, gaps.names && !gaps.missing && !gaps.obsolete_used ? h("p", {class: "sub"}, t("dock.kb.health.nogaps")) : null,
         ...(gaps.names ? [h("section", {class: "kb-problem"}, ...ids(gaps.names, t("dock.kb.health.missing", {n: gaps.missing})), cut(gaps.names.length, gaps.missing, "harness kb gaps"), ...ids(gaps.obsolete, t("dock.kb.health.obsolete", {n: gaps.obsolete_used})), cut(gaps.obsolete.length, gaps.obsolete_used, "harness kb gaps"))] : [])].filter(Boolean));
     }

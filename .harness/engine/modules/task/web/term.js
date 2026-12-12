@@ -86,7 +86,8 @@ const TERM = (() => {
         tab.job = "";
         memory.ended = found.code ? "bad" : "ok";
         memory.running = Math.max(0, (memory.running || 0) - 1);
-        if (then && !found.code) then();
+        if (then && then.done && !found.code) then.done();
+        if (then && then.fail && found.code && !found.gone) then.fail(tab.text);  // the output of this run: the page may say why it failed
         tab.text += found.gone ? t("term.gone") + "\n" : found.code ? t("term.failed", {code: found.code}) + "\n" : "";
         if (!found.code && !found.gone && memory.auto && memory.open) setTimeout(() => { if (memory.auto && memory.open && !(current() && current().job)) { memory.auto = false; memory.open = false; paint(); } }, 2500);  // the button's window goes; the button of the window says how it ended
       } else inFront(() => follow(tab), POLL);  // 1.9.x: a hidden page does not follow the job; it reads what came when it shows again
@@ -97,13 +98,13 @@ const TERM = (() => {
   function move(tab, to) {
     post({op: "cd", cwd: tab.cwd || "", to}).then((found) => { tab.cwd = found.cwd; paint(); }, (error) => { tab.text += (error.message || String(error)) + "\n"; paint(); });
   }
-  function submit(tab, line, done) {
+  function submit(tab, line, done, fail) {
     const place = line.match(/^cd(?:\s+([^;&|<>]*))?$/);
     if (place) { tab.text += (tab.text ? "\n" : "") + "$ " + line + "\n"; move(tab, (place[1] || "").trim()); return; }
     tab.label = labelOf(line); tab.text += (tab.text ? "\n" : "") + "$ " + line + "\n"; tab.since = 0;
     paint();
     post({op: "start", line, cwd: tab.cwd || ""}).then((found) => {
-      if (done) after.set(found.id, done);
+      if (done || fail) after.set(found.id, {done, fail});
       const going = memory.tabs.findIndex((item) => item.job === found.id);
       if (found.again && going >= 0) {  // the run has its tab already: go there, and this new one has nothing to show
         const holder = memory.tabs[going];
@@ -118,11 +119,11 @@ const TERM = (() => {
       follow(tab);
     }, (error) => { tab.text += (error.message || String(error)) + "\n"; paint(); });
   }
-  function run(line, done) {  // `done`: what the page does when the command ends well; it holds for this page only
+  function run(line, done, fail) {  // `done`: what the page does when the command ends well; `fail(text)`: when it ends with an error code; both hold for this page only
     memory.auto = !memory.open;  // opened by a button, not by the person: it may close by itself when the command is done
     memory.open = true;
     const tab = current();
-    submit(tab && !tab.text && !tab.job ? tab : newTab(), line, done);
+    submit(tab && !tab.text && !tab.job ? tab : newTab(), line, done, fail);
   }
   function mount() {
     if (typeof SERVE === "undefined") return;

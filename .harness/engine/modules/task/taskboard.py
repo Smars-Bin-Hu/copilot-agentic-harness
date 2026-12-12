@@ -49,6 +49,8 @@ def table(result: Dict[str, Any]) -> str:
         else:
             kind = say(f"task.kind.{row['kind'] or 'none'}") + " · " + say(f"task.tier.{row['tier'] or 'none'}")
             state = row["waiting"] or say(f"board.state.{row['state']}") + (" · " + taskinsight.clock(row["unheld_s"]) if row["state"] == "unheld" and row.get("unheld_s") is not None else "")
+            if row.get("held_calls") and row.get("waiting_why") != "outbox":  # 1.9.31: a call held behind another wait shows here as on the board (the shield): one count, `tasklife.held_waits`
+                state = say("board.text.held", state=state, n=row["held_calls"])
         waited = taskinsight.clock(row["waited_s"]) if row["waiting"] and row["waited_s"] is not None else "-"
         lines.append([("! " if row["waiting"] else "  ") + row["name"], kind, state, waited, local_time(row["updated_at"])[5:16]])
     sizes = [max(width(names[index]) + (2 if index == 0 else 0), *(width(line[index]) for line in lines)) for index in range(len(names))]
@@ -152,12 +154,7 @@ def with_held_call(root: Path, row: Dict[str, Any], served: Tuple[str, ...]) -> 
     counts them (common.js `heldCall` draws the shield). A call the agent went on without is no wait (tasklife.waited_calls). Rows whose reason is the outbox already have the action."""
     if row.get("status") != "open" or row.get("paused_since") or row.get("waiting_why") not in BEFORE_OUTBOX or "approve-action" not in served:
         return
-    try:
-        count = len(tasklife.waited_calls(root, row["task"]))
-    except Exception:  # noqa: BLE001 - a list must not fail over the outbox of one task
-        count = 0
-    if count:
-        row["held_calls"] = count
+    if row.get("held_calls"):  # 1.9.31: counted once, by `tasklife.task_row` (`held_waits`); this adds only the button
         if not any(item["action"] == "approve-action" for item in row.get("actions") or []):
             row["actions"] = [{"action": "approve-action", "command": f"{cli_command()} approve-action"}] + list(row.get("actions") or [])
 
@@ -296,7 +293,7 @@ def board_row(root: Path, row: Dict[str, Any], served: Tuple[str, ...], refresh:
     if task_ops.req_placeholders(root, row["task"]):  # REQ.md still holds the template's text (1.7.22): nothing to confirm yet, in any tier
         row["actions"] = [item for item in row["actions"] if item["action"] != "confirm-req"]
     with_held_call(root, row, served)
-    row["req_unconfirmed"] = row["status"] == "open" and task_ops.req_state(root, row["task"]) in ("open", "changed")
+    row["req_unconfirmed"] = row["status"] == "open" and tasks.needs_req(row) and task_ops.req_state(root, row["task"]) in ("open", "changed")  # 1.9.31: the one rule (the row has kind and tier), as the task page
     data = tasks.read(root, row["task"]) or {}
     if row["status"] == "closed":
         row["closed_at"] = taskarchive.closed_at(data)  # when the person closed it (the super view's Closed list)

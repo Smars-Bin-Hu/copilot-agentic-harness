@@ -52,7 +52,7 @@
 
   // --- where a row belongs ------------------------------------------------------------------------------------------------
   const errored = (row) => stateOf(row, live) === "error" || Boolean(row.chat && row.chat.guard && ["off", "nostart", "lost", "unjudged"].includes(row.chat.guard.state) && row.status === "open" && live);
-  function needs(row) { const state = stateOf(row, live); return row.status !== "closed" && (state === "waiting" || errored(row)); }
+  function needs(row) { return row.status !== "closed" && (waitsForYou(row) || errored(row)); }  // "Needs you": what waits for you (common.js, the one count) and the tasks in error
   function zoneOf(row) {
     if (row.status === "closed") return "closed";
     if (needs(row)) return "needs";
@@ -91,7 +91,10 @@
   }
 
   // --- the list: what is shown, in which order ----------------------------------------------------------------------------
-  const matchesQuery = (row) => { const query = view.query.trim().toLowerCase(); return !query || (row.name + " " + (row.title || "") + " " + kindText(row)).toLowerCase().includes(query); };
+  // W14-07: a space, a `-` and a `_` are the same in the search, and every word must be found, in any order ("returns restock" finds returns-restock-load-rca)
+  const searchWords = (text) => String(text || "").toLowerCase().split(/[\s_-]+/).filter(Boolean);
+  const searchHit = (query, text) => { const hay = searchWords(text).join(" "); return searchWords(query).every((word) => hay.includes(word)); };
+  const matchesQuery = (row) => searchHit(view.query, row.name + " " + (row.title || "") + " " + kindText(row));
   const narrowed = () => Boolean(view.sf || view.kind || view.query.trim());
   function filtered() {
     return rows.filter((row) => (!view.sf || (view.sf === "closed" ? row.status === "closed" : row.status !== "closed" && stateOf(row, live) === view.sf)) && (!view.kind || row.kind === view.kind) && matchesQuery(row));
@@ -123,8 +126,7 @@
   }
   function makingRows() {
     if (view.sf || view.kind) return [];
-    const query = view.query.trim().toLowerCase();
-    return making.filter((item) => !query || item.name.toLowerCase().includes(query));
+    return making.filter((item) => searchHit(view.query, item.name));
   }
 
   // --- the ⋯ menus (a row's actions; the filter line's filters) -----------------------------------------------------------------
@@ -135,7 +137,8 @@
     if (flush !== false && later && !ringPop && !renaming) { const data = later; later = null; apply(data); }
   };
   const flushLater = () => { if (later && !openMenu && !ringPop && !renaming) { const data = later; later = null; apply(data); } };
-  document.addEventListener("click", (event) => { if (openMenu && !openMenu.contains(event.target) && !(menuButton && menuButton.contains(event.target))) closeMenu(); });
+  // W3-14: a click outside an open menu only closes it. Taken before anything under it sees it (capture), so it does not also open the task or press the button it landed on
+  document.addEventListener("click", (event) => { if (openMenu && !openMenu.contains(event.target) && !(menuButton && menuButton.contains(event.target))) { closeMenu(); event.stopPropagation(); event.preventDefault(); } }, true);
   document.addEventListener("keydown", (event) => {
     if (!openMenu) return;
     if (event.key === "Escape") { const back = menuButton; closeMenu(); if (back) HOVER.quietly(() => back.focus()); return; }
@@ -194,9 +197,9 @@
   }
   function parts(row) {
     const items = row.actions || [];
-    const hot = items.find((item) => isHot(row, item) && !TALK.includes(item.action));
+    const hot = items.find((item) => isHot(row, item) && !TALK.includes(item.action) && !needsChat(row, item.action));  // 1.9.31: not a button that needs a chat the task does not have (the task page greys it: common.js `needsChat`)
     let main = null, used = new Set();
-    const goOn = items.some((item) => ["send", "answer"].includes(item.action)) && chatNew(row) && !row.starting;  // 1.9.13: not while the board makes the chat: a second press would make a second chat
+    const goOn = items.some((item) => ["send", "answer"].includes(item.action)) && newChatNow(row);
     if (hot) { main = DATA.serve ? needButton(row, hot) : actionButton(row, hot, "br-main"); used.add(hot); }  // 1.9.5: on a served board the button opens the task page at the card that needs the person (the card has the decision)
     else if (goOn) main = goOnButton(row.name, "br-main");
     else if (row.status === "closed" && !handedOff(row) && row.reopen && typeof SERVE !== "undefined" && typeof REOPEN !== "undefined" && DATA.serve && SERVE.runs("reopen")) main = REOPEN.rowButton(row);
@@ -207,15 +210,15 @@
     }
     if (main && main.classList.contains("act") && !main.classList.contains("ro-ic")) main.classList.add("br-main");
     if (!main && needs(row) && row.status === "open") {  // it waits for the person and the board has no button for it: the main slot still says what to do (RULES 3)
-      if (row.waiting_why === "asking" && DATA.serve && !row.ask) {  // 1.9.3: the question is not held (after a start of the board it takes no chat back by itself): the person's click takes it back, and the row then shows its own buttons
-        main = h("button", {type: "button", class: "act hot br-main", title: [waitTip(row), t("board.answer.retake")].filter(Boolean).filter((line, at, all) => all.indexOf(line) === at).join("\n")}, t("board.action.answer"));
+      if (row.waiting_why === "asking" && DATA.serve && !row.ask && !needsChat(row, "question")) {  // 1.9.3: the question is not held (after a start of the board it takes no chat back by itself): the person's click takes it back, and the row then shows its own buttons
+        main = h("button", {type: "button", class: "act hot br-main", title: [String(row.waiting_tip || "").trim(), t("board.answer.retake")].filter(Boolean).join("\n")}, t("board.action.question"));  // 1.9.31: the question's own words and what the click does (not "the board cannot answer it"); Answer..., as the question's form is named
         main.addEventListener("click", () => {
           main.disabled = true;
           ACTIONS.call("/api/retake", {task: row.name}, {act: "retake"}).then(() => SERVE.done(), (error) => { main.disabled = false; SERVE.failed(error); });
         });
       }
-      else if (row.waiting_why === "asking") { main = h("button", {type: "button", class: "act hot br-main is-off", "aria-disabled": "true", title: [waitTip(row), t("desk.wait.asking")].filter(Boolean).filter((line, at, all) => all.indexOf(line) === at).join("\n")}, t("board.action.answer")); }
-      else if (chatNew(row) && !row.starting) main = goOnButton(row.name, "br-main");  // 1.9.7: it waits (stopped, ...) with no chat to talk to and the list has no send or answer for it: the one thing that goes on is a new chat, as on the task page
+      else if (row.waiting_why === "asking" && !needsChat(row, "question")) { main = h("button", {type: "button", class: "act hot br-main is-off", "aria-disabled": "true", title: [waitTip(row), t("desk.wait.asking")].filter(Boolean).filter((line, at, all) => all.indexOf(line) === at).join("\n")}, t("board.action.answer")); }
+      else if (newChatNow(row) || (live && guardNewChat(row))) main = goOnButton(row.name, "br-main");  // 1.9.31: also a linked chat that lost its extension for good, as the task page's guard card offers  // 1.9.7: it waits (stopped, ...) with no chat to talk to and the list has no send or answer for it: the one thing that goes on is a new chat, as on the task page
       else if (chatGone(row) && row.chat.why) { main = goOnButton(row.name, "br-main is-off"); main.disabled = true; main.title = t("board.vs.why." + row.chat.why); }  // the chat is out of reach for another reason (the host is down): the same button, grey, with the reason
     }
     if (main && hot && !main.getAttribute("title") && !main.disabled) main.title = [waitText(row), waitTip(row)].filter(Boolean).join("\n");  // what the button answers, on hover and on a long press
@@ -266,7 +269,7 @@
       row.title ? mute(row.name) : null,
       mute(t("br.card.kind", {kind: kindText(row), round: (row.stages && row.stages.round) || 1})),
       tableOf([
-        [t("br.card.state"), word[1] + (word[2] ? ": " + word[2].split("\n")[0] : "")],
+        [t("br.card.state"), word[1] + (word[2] ? t("board.colon") + word[2].split("\n")[0] : "")],
         [t("br.card.model"), chat.model ? modelWords(chat, modelLabel(chat.model, chat.model_name, true)) : ""],
         [t("br.card.context"), ctx],
         [t("br.card.stages"), found ? found.steps.map((step) => step.label + " " + step.text).join(", ") : ""],
@@ -311,7 +314,7 @@
     const pose = poseOf(row);
     const bot = Lobby.robot(pose, row.kind || "", ((shownName(row).length * 0.37) % 3).toFixed(2));
     const word = wordOf(row);
-    const node = h("span", {class: "br-av" + (big ? " big" : ""), tabindex: "0", role: "img", "aria-label": shownName(row) + ": " + word[1]}, bot);
+    const node = h("span", {class: "br-av" + (big ? " big" : ""), tabindex: "0", role: "img", "aria-label": shownName(row) + t("board.colon") + word[1]}, bot);
     tipped(node, () => taskCard(row));
     if (typeof INTENT !== "undefined" && row.name) INTENT.badge(node, row.name);
     return node;
@@ -320,7 +323,7 @@
     const found = Status.stages(row, live);
     if (!found) return h("span", {class: "c-stage"});
     const bar = h("span", {class: "sbar"}, found.steps.map((step) => h("i", {class: "k-" + step.kind})));
-    const cell = h("span", {class: "c-stage", tabindex: "0", role: "img", "aria-label": t("board.status.stage.title") + ": " + found.steps.map((step) => step.label + " " + step.text).join(", ")}, bar);
+    const cell = h("span", {class: "c-stage", tabindex: "0", role: "img", "aria-label": t("board.status.stage.title") + t("board.colon") + found.steps.map((step) => step.label + " " + step.text).join(", ")}, bar);
     return tipped(cell, () => Status.stageList(found));
   }
   function todoCell(row) {
@@ -418,7 +421,7 @@
     if (row.status !== "open" || !chat || !chat.bound) return null;
     const meter = meterOf(chat), percent = meter ? meter.percent : -1;
     const node = h("span", {class: "br-ring " + (meter ? ctxClass(percent) : "none"), tabindex: "0", role: "button", "aria-haspopup": "dialog", "aria-expanded": "false",
-      "aria-label": meter ? t("board.status.context", {percent: Math.round(meter.percent * 10) / 10, used: amount(meter.used), window: amount(meter.window)}) : t("desk.ctx.label") + ": " + ctxNone(chat)},
+      "aria-label": meter ? t("board.status.context", {percent: Math.round(meter.percent * 10) / 10, used: amount(meter.used), window: amount(meter.window)}) : t("desk.ctx.label") + t("board.colon") + ctxNone(chat)},
       ctxRing(Math.max(0, percent)), meter && percent >= 50 ? h("b", {class: "br-rpct"}, Math.round(percent) + "%") : null);
     tipped(node, () => h("div", null, cardHead(meter ? t("desk.ctx.big", {percent: Math.round(meter.percent)}) : t("desk.ctx.label")),
       meter ? tableOf([[t("desk.ctx.used"), t("desk.ctx.of", {used: bigK(meter.used), window: bigK(meter.window)})], [t("br.card.model"), chat.model ? modelWords(chat, chat.model_name || Status.shortModel(chat.model)) : ""]]) : mute(ctxNone(chat)),
@@ -472,7 +475,7 @@
   function line(row) {
     const zone = zoneOf(row), hot = zone === "needs";
     const got = parts(row);
-    const more = h("button", {type: "button", class: "ibtn more", "aria-haspopup": "menu", "aria-expanded": "false", "aria-label": t("board.menu.more") + ": " + shownName(row), title: t("board.menu.more")}, uiIcon("dots", 16));
+    const more = h("button", {type: "button", class: "ibtn more", "aria-haspopup": "menu", "aria-expanded": "false", "aria-label": t("board.menu.more") + t("board.colon") + shownName(row), title: t("board.menu.more")}, uiIcon("dots", 16));
     more.addEventListener("click", (event) => rowMenu(row, got, more, event.detail === 0));
     return h("div", {class: "br-row" + (hot ? " hot" : "") + (row.status === "closed" ? " closed" : "") + (touched.has(row.name) ? " touched" : "") + (errored(row) ? " is-error" : ""), "data-name": row.name},
       h("span", {class: "avb"}, avatar(row, hot)),
@@ -878,10 +881,11 @@
 
   function totals() {
     const open = rows.filter((row) => row.status === "open");
-    const waiting = rows.filter((row) => stateOf(row, live) === "waiting");
+    const waiting = rows.filter(waitsForYou);  // 1.9.31: the one count of "wait for you" (common.js)
     const briefs = rows.filter((row) => row.brief).map(figures);
     const usage = briefs.filter((brief) => brief.aiu !== null && brief.aiu !== undefined).map((brief) => brief.aiu);
-    return {open: open.length, need: waiting.length, longest: waiting.length ? Math.max(...waiting.map((row) => row.waited_s || 0)) : 0, work: sum(briefs.map((brief) => brief.active_s || 0)), credits: usage.length ? sum(usage) : null};
+    const credits = usage.length ? sum(usage) : briefs.some((brief) => brief.prompts) ? null : 0;  // the one rule of Credits (boardnumbers.window, the line above it in the same card): prompts ran and none has Credits recorded: not known, the dash; no prompt: 0
+    return {open: open.length, need: waiting.length, longest: waiting.length ? Math.max(...waiting.map((row) => row.waited_s || 0)) : 0, work: sum(briefs.map((brief) => brief.active_s || 0)), credits};
   }
   // 1.9.2 (U6): the card's first line is what today cost, closed tasks included (`/api/numbers`, asked when the card opens, kept for a minute); the five lines under it are the old ones and count open tasks only.
   let todayKept = null;  // {credits, at}: the last answer for today
@@ -891,7 +895,7 @@
     const first = h("span", null, todayKept ? t("br.num.today", {n: amount(todayKept.credits)}) : t("br.num.today", {n: "\u2026"}));
     if (typeof SERVE !== "undefined" && (!todayKept || Date.now() - todayKept.at > 60000)) {
       SERVE.call("/api/numbers", {period: "today"}, 30).then((answer) => {
-        if (!answer || answer.ok === false || typeof answer.credits !== "number") return;
+        if (!answer || answer.ok === false || !(typeof answer.credits === "number" || answer.credits === null)) return;  // null: not known (no prompt of the day has Credits recorded), written as the dash
         todayKept = {credits: answer.credits, at: Date.now()};
         first.textContent = t("br.num.today", {n: amount(answer.credits)});  // the card holds this node: it shows the number when it comes
       }, () => { /* the line keeps what it had */ });
@@ -899,7 +903,7 @@
     return h("div", {class: "minicard"}, cardHead(t("br.numbers")), h("div", {class: "mn nw-today"}, uiIcon("credits", 14), first), h("div", {class: "nw-rule"}),
       one("list", t("br.numbers.open"), String(sumUp.open)), one("bell", t("br.numbers.need"), String(sumUp.need), sumUp.need > 0),
       one("history", t("br.numbers.longest"), sumUp.longest ? clock(sumUp.longest) : "–", sumUp.longest > 0), one("clock", t("br.numbers.work"), sumUp.work ? clock(sumUp.work) : "–"),
-      one("credits", t("br.numbers.credits"), sumUp.credits === null ? "–" : amount(sumUp.credits)), mute(t(current ? "br.numbers.rounds.current" : "br.numbers.rounds.all")), mute(t("br.num.more")));
+      one("credits", t("br.numbers.credits"), amount(sumUp.credits)), mute(t(current ? "br.numbers.rounds.current" : "br.numbers.rounds.all")), mute(t("br.num.more")));
   }
   tipped(numbersMark, numbersCard);
   // The board in numbers as a window (U6): Today / 7 days / This month / Open tasks. The first three come from the server (`/api/numbers`, asked when the window opens or the period changes: the records and events of the
@@ -926,7 +930,7 @@
     function drawOpen() {  // the old card's five numbers, for the open tasks
       const sumUp = totals();
       body.replaceChildren(h("div", {class: "nw-kpis n5"}, kpi("list", t("br.numbers.open"), String(sumUp.open)), kpi("bell", t("br.numbers.need"), String(sumUp.need)), kpi("history", t("br.numbers.longest"), sumUp.longest ? clock(sumUp.longest) : "\u2013"),
-        kpi("clock", t("br.numbers.work"), sumUp.work ? clock(sumUp.work) : "\u2013"), kpi("credits", t("br.numbers.credits"), sumUp.credits === null ? "\u2013" : amount(sumUp.credits))), mute(t(current ? "br.numbers.rounds.current" : "br.numbers.rounds.all")));
+        kpi("clock", t("br.numbers.work"), sumUp.work ? clock(sumUp.work) : "\u2013"), kpi("credits", t("br.numbers.credits"), amount(sumUp.credits))), mute(t(current ? "br.numbers.rounds.current" : "br.numbers.rounds.all")));
     }
     function drawPeriod(found) {
       const split = found.split || {}, sum = (split.tasks || 0) + (split.super || 0) + (split.subagents || 0);
@@ -944,7 +948,7 @@
       });
       const none = t("br.num.top.none." + period);
       body.replaceChildren(
-        h("div", {class: "nw-kpis"}, kpi("credits", t("br.num.k.credits"), amount(found.credits || 0)), kpi("clock", t("br.num.k.agent"), found.agent_s ? clock(found.agent_s) : "0"), kpi("hourglass", t("br.num.k.wait"), found.waited_s ? clock(found.waited_s) : "0"),
+        h("div", {class: "nw-kpis"}, kpi("credits", t("br.num.k.credits"), amount(found.credits)), kpi("clock", t("br.num.k.agent"), found.agent_s ? clock(found.agent_s) : "0"), kpi("hourglass", t("br.num.k.wait"), found.waited_s ? clock(found.waited_s) : "0"),
           kpi("list", t("br.num.k.tasks"), String(found.tasks || 0), t("br.num.k.tasks.tip", {n: found.delivered || 0}))),
         h("div", {class: "nw-sp"}, bar, legend),
         h("div", {class: "nw-top"}, h("div", {class: "nw-toph"}, rows.length ? t("br.num.top." + period) : none), ...rows, found.more > 0 ? mute(t("br.num.top.more", {n: found.more})) : null),
@@ -957,7 +961,7 @@
       SERVE.call("/api/numbers", {period}, 60).then((found) => {
         if (mine !== token) return;
         if (!found || found.ok === false) { body.replaceChildren(h("div", {class: "nw-wait bad"}, t("br.num.error"))); return; }
-        if (period === "today" && typeof found.credits === "number") todayKept = {credits: found.credits, at: Date.now()};
+        if (period === "today" && (typeof found.credits === "number" || found.credits === null)) todayKept = {credits: found.credits, at: Date.now()};
         drawPeriod(found);
       }, () => { if (mine === token) body.replaceChildren(h("div", {class: "nw-wait bad"}, t("br.num.error"))); });
     }
@@ -1147,7 +1151,7 @@
     badge.hidden = !count;
     badge.textContent = count;
     superBtn.title = t("board.mode.super.tip") + (count ? "\n" + t("board.mode.super.badge", {n: count}) : "");
-    superBtn.setAttribute("aria-label", t("board.mode.super") + (count ? ": " + t("board.mode.super.badge", {n: count}) : ""));
+    superBtn.setAttribute("aria-label", t("board.mode.super") + (count ? t("board.colon") + t("board.mode.super.badge", {n: count}) : ""));
     if (workbench) workbench.update();
   }
   let listOld = true;

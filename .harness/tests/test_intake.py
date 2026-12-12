@@ -291,6 +291,8 @@ class IntakeTests(LifeCase):
         self.assertIn("No AI was used", report)
         self.assertIn("`BRD-v2-final.md`", report)
         self.assertIn("intake", [event["what"] for event in self.data("job")["events"]])
+        said = [event["detail"] for event in self.data("job")["events"] if event["what"] == "intake"][-1]
+        self.assertEqual(said, intake.say("intake.note.files", name="BRD-v2-final.docx", count=len(result["files"])))  # the record line comes from the tables (walk 2026-12-11: "file(s)" under zh)
 
     def test_a_workbook_gives_a_csv_for_each_sheet_and_a_report_that_lists_them(self) -> None:
         rows = '<row r="1"><c r="A1" t="inlineStr"><is><t>a</t></is></c></row>'

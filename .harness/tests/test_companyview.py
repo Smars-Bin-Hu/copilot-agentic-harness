@@ -55,7 +55,7 @@ class Sections(ViewCase):
         (self.root / ".github/skills/harness-demo/SKILL.md").write_text(SKILL.format(name="harness-demo"), encoding="utf-8")
         found = companyview.company(self.root, "en")
         self.assertFalse(found["found"])
-        self.assertEqual((found["tools"], found["domains"], found["standards"]), ([], [], []))
+        self.assertEqual((found["tools"], found["standards"]), ([], []))  # the domains are the knowledge base window's (kbstatus.totals), not repeated here
         self.assertTrue(found["skills"]["harness"], "the skills that come with the harness are listed")
         self.assertEqual((found["skills"]["company"], found["skills"]["pack"]), ([], []))
 
@@ -63,7 +63,7 @@ class Sections(ViewCase):
         put(self.kb, {**FILES, "company/manifest.json": '{"version": "3", "made": "2026-11-01 10:00"}', "domains/orders/domain.yaml": "x", "domains/.hidden/x": "x", "company/standards/naming.md": "---\nx: y\n---\n\n## Names\n\nBody"})
         set_prefix(self.root)
         found = companyview.company(self.root, "en")
-        self.assertEqual((found["found"], found["prefix"], found["version"], found["made"], found["domains"]), (True, "acme", "3", "2026-11-01 10:00", ["orders"]))
+        self.assertEqual((found["found"], found["prefix"], found["version"], found["made"]), (True, "acme", "3", "2026-11-01 10:00"))
         self.assertEqual(found["name"], "")  # no name in company.json: none shown, never the folder name (1.7.35)
         self.assertIn({"file": "naming.md", "first": "Names", "state": "other"}, found["standards"])
         self.assertEqual([row["file"] for row in found["instructions"]], ["knowledgebase.instructions.md"])

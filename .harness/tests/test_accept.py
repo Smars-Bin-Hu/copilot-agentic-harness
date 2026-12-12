@@ -90,7 +90,7 @@ class DeliverTests(AcceptCase):
 
     def test_steps_of_the_todo_not_ticked_stop_it_unless_it_says_why(self) -> None:
         self.new(kind="test")
-        confirm_requirement(self.root, TASK)  # 1.9.31: a full task delivers only on a requirement written and confirmed (accept.deliver)
+        confirm_requirement(self.root, TASK)  # 1.9.32: a full task delivers only on a requirement written and confirmed (accept.deliver)
         (self.task / "TODO.md").write_text("# TODO\n\n- [ ] run DEV\n- [x] write the guide\n", encoding="utf-8")
         self.assertIn("run DEV", self.refused("task", "deliver", "--task", NAME, "--summary", "done"))
         self.deliver("--summary", "DEV passed; IST and UAT skipped.", "--todo-open", "IST and UAT are skipped")
@@ -98,7 +98,7 @@ class DeliverTests(AcceptCase):
 
     def test_a_skipped_environment_is_kept_with_its_reason(self) -> None:
         self.new(kind="test")
-        confirm_requirement(self.root, TASK)  # 1.9.31: a full task delivers only on a requirement written and confirmed (accept.deliver)
+        confirm_requirement(self.root, TASK)  # 1.9.32: a full task delivers only on a requirement written and confirmed (accept.deliver)
         self.deliver("--summary", "DEV and IST passed.", "--skipped", "UAT: skipped on the user's word: the release is frozen", "--skipped", " QAT:  not in scope ")
         self.assertEqual(self.data()["deliver"]["skipped"], ["UAT: skipped on the user's word: the release is frozen", "QAT: not in scope"])
         view = accept.view(dict(self.data(), waiting={"since": "x", "why": "accept"}))
@@ -160,7 +160,7 @@ class WaitTests(AcceptCase):
 
     def test_the_page_gets_the_summary_and_the_board_the_one_button(self) -> None:
         self.new(kind="test")
-        confirm_requirement(self.root, TASK)  # 1.9.31: a full task delivers only on a requirement written and confirmed (accept.deliver)
+        confirm_requirement(self.root, TASK)  # 1.9.32: a full task delivers only on a requirement written and confirmed (accept.deliver)
         self.deliver("--summary", SUMMARY, "--skipped", "UAT: skipped on the user's word")
         self.stop()
         desk = taskdesk.desk(self.root, NAME, ("accept", "close"))
@@ -207,7 +207,7 @@ class RedeliverTests(AcceptCase):
 
 
 class DeliveredWithAnOpenRequirementTests(AcceptCase):
-    """1.9.31 (walk W4-02; replaces C12 TB-01): a full task stands on a requirement the person confirmed. `task deliver` is refused while it waits for the confirmation, and a requirement that changed after the delivery
+    """1.9.32 (walk W4-02; replaces C12 TB-01): a full task stands on a requirement the person confirmed. `task deliver` is refused while it waits for the confirmation, and a requirement that changed after the delivery
     comes before the acceptance: the page never offers Accept beside Confirm requirement. A task of kind `other` (no fixed standard of done) stands on a confirmation on every tier that has REQ.md;
     qa, rca and design deliver without one (`tasks.needs_req`)."""
 
@@ -361,7 +361,7 @@ class DeliveryLeavesHeldCallsBehindTests(AcceptCase):
         self.assertEqual(self.board().act("accept", NAME, "act", void=True)["status"], "closed")
 
     def test_a_call_the_agent_ended_an_earlier_turn_on_is_left_too(self) -> None:
-        """1.9.31 (walk W2-12): the agent came back and delivered, so it waits for that call no more; the old mark kept it a wait for a day and the task never showed "to accept"."""
+        """1.9.32 (walk W2-12): the agent came back and delivered, so it waits for that call no more; the old mark kept it a wait for a day and the task never showed "to accept"."""
         from core import approvals, outbox
 
         self.new(kind="rca")
@@ -415,7 +415,7 @@ class AcceptOnTheBoardTests(AcceptCase):
 
     def test_the_acceptance_of_a_task_with_steps_left_open_keeps_the_words(self) -> None:
         self.new(kind="test")
-        confirm_requirement(self.root, TASK)  # 1.9.31: a full task delivers only on a requirement written and confirmed (accept.deliver)
+        confirm_requirement(self.root, TASK)  # 1.9.32: a full task delivers only on a requirement written and confirmed (accept.deliver)
         (self.task / "TODO.md").write_text("# TODO\n\n- [ ] run UAT\n- [x] run DEV\n", encoding="utf-8")
         self.deliver("--summary", "DEV passed.", "--skipped", "UAT: skipped on the user's word", "--todo-open", "UAT is skipped")
         self.stop()

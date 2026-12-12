@@ -1106,7 +1106,7 @@
   const LINK_FORM = /^[a-z][a-z0-9]{0,15}:[A-Za-z0-9._#/-]{1,64}$/;
   // A light or medium task has no wait card for the requirement, so the button is here, on the tab where it is read (1.7.20).
   function reqOffer() {
-    const item = desk.needs_req ? null : desk.actions.find((one) => one.action === "confirm-req");  // 1.9.31: a task that stands on a confirmation has the wait card (tasks.needs_req), not this button
+    const item = desk.needs_req ? null : desk.actions.find((one) => one.action === "confirm-req");  // 1.9.32: a task that stands on a confirmation has the wait card (tasks.needs_req), not this button
     return item && canAct() ? h("div", {class: "tk-act"}, tipped(actionButton(actionRow(), item), hintOf(item))) : null;
   }
 
@@ -1740,7 +1740,7 @@
     if (!found || desk.waiting_why !== "accept") return null;
     const item = desk.actions.find((entry) => entry.action === "accept");
     const yes = item ? actionButton(actionRow(), item, "big") : null;
-    const noChat = needsChat(actionRow(), "answer");  // 1.9.31: "Not yet" opens the reply box, which talks to the chat: with none it is off, with the reason, as every chat button (common.js `needsChat`)
+    const noChat = needsChat(actionRow(), "answer");  // 1.9.32: "Not yet" opens the reply box, which talks to the chat: with none it is off, with the reason, as every chat button (common.js `needsChat`)
     const notOpen = () => served() && canAct() && typeof REPLY !== "undefined" && !noChat;
     const not = h("button", {type: "button", class: "act big", "data-act": "not-yet", title: noChat ? t("board.vs.why." + ((desk.chat && desk.chat.why) || "no-chat")) : t("desk.accept.not_yet.tip"), disabled: notOpen() && !SERVE.running(desk.name, "accept") ? null : "disabled"}, t("desk.accept.not_yet"));
     not.addEventListener("click", () => { if (typeof REPLY !== "undefined") REPLY.open(); });
@@ -3454,7 +3454,7 @@
     if (error && error.offline) throw error;
     if (error && error.data && error.data.gone && !ui.gone) {  // archived or removed while this page was open: what it shows is no longer there
       ui.gone = true;
-      ui.reopen.set("", () => null);  // 1.9.31: nothing is left to reopen: the button goes with the task (its press only said the folder does not exist)
+      ui.reopen.set("", () => null);  // 1.9.32: nothing is left to reopen: the button goes with the task (its press only said the folder does not exist)
       ui.wait.hidden = false;
       ui.wait.replaceChildren(h("section", {class: "tk-need strong"}, h("p", {class: "tk-need-p"}, plainWords(error.message)), h("a", {class: "act", href: "/"}, t("desk.gone.back"))));  // the engine's words are written for a terminal: no backticks on the page
     }

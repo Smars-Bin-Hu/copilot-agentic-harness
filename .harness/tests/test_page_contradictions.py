@@ -1,4 +1,4 @@
-"""1.9.31: the walk of 2026-12-11 found places of the board that contradict each other. Each class is one finding's fix:
+"""1.9.32: the walk of 2026-12-11 found places of the board that contradict each other. Each class is one finding's fix:
 a button that needs a chat (W3-07, W1-07, W5-14, W3-18, W5-11, W10-12), the delivery of a round that is over (W9-06), the page of an archived task (W5-18), the count of "wait for you" (W5-01),
 a held call behind another wait (W14-02, W8-15, W5-30), and old held calls after a promote (W2-12). The delivery on an unconfirmed requirement (W4-02) is in test_accept.py."""
 
@@ -259,7 +259,7 @@ class PromoteLeavesOldCallsTests(AcceptCase):
 
 
 class OneRequirementRuleTests(unittest.TestCase):
-    """1.9.31: whether a task stands on a confirmed requirement is `tasks.needs_req` (full tier, or kind `other`); the page reads the server's answer, never the tier by itself."""
+    """1.9.32: whether a task stands on a confirmed requirement is `tasks.needs_req` (full tier, or kind `other`); the page reads the server's answer, never the tier by itself."""
 
     def test_the_rule(self) -> None:
         from core import tasks

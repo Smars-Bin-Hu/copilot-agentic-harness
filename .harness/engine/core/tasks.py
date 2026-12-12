@@ -185,11 +185,11 @@ def req_open_questions(root: Path, task: str) -> int:
     return count
 
 
-CONFIRM_KINDS = ("other",)  # 1.9.31: a kind with no fixed standard of done: the person agrees to the agent's "Done when" before the work
+CONFIRM_KINDS = ("other",)  # 1.9.32: a kind with no fixed standard of done: the person agrees to the agent's "Done when" before the work
 
 
 def needs_req(data: Dict[str, Any]) -> bool:
-    """THE rule (1.9.31): does this task stand on a requirement the person confirmed? A full task (dev, test, kb by default) and a task of kind `other` on any tier: the board waits for the confirmation,
+    """THE rule (1.9.32): does this task stand on a requirement the person confirmed? A full task (dev, test, kb by default) and a task of kind `other` on any tier: the board waits for the confirmation,
     and `task deliver` is refused until it is given. qa, rca and design keep their fixed standards and need none. A light task has no REQ.md (`req_state` none): nothing waits, nothing is refused."""
     return data.get("tier") == "full" or data.get("kind") in CONFIRM_KINDS
 

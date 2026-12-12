@@ -28,7 +28,7 @@ const CLIWAY = (function () {
   function hover(node, rows, label) {  // rows: [[name, value], ...] or plain lines
     const lines = rows.filter(Boolean);
     if (!lines.length) return node;
-    const text = lines.map((row) => (Array.isArray(row) ? row[0] + ": " + row[1] : row)).join("\n");
+    const text = lines.map((row) => (Array.isArray(row) ? row[0] + t("board.colon") + row[1] : row)).join("\n");
     if (typeof Status !== "undefined" && Status.card) {
       Status.card(node, () => ({sig: text, build: () => h("div", {class: "st-list cw-hov"}, lines.map((row) => (Array.isArray(row) ? h("div", {class: "cw-r"}, h("span", null, row[0]), h("span", null, row[1])) : h("div", null, row))))}), label || "");
     } else node.title = text;

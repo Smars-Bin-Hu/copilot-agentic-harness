@@ -9,6 +9,13 @@ const TEXT = DATA.text || window.PAGE_TEXT || {};
 // Enter that ends a line. Not the Enter that picks a word in an input method: Chinese is typed with it.
 const isEnter = (event) => event.key === "Enter" && !event.isComposing && event.keyCode !== 229;
 
+// W3-14: a menu that closes on a press outside (pointerdown) must not let the click that follows act on what is under it. The next click is taken before anything sees it; it is dropped if none comes.
+function eatNextClick() {
+  const eat = (event) => { event.stopPropagation(); event.preventDefault(); document.removeEventListener("click", eat, true); };
+  document.addEventListener("click", eat, true);
+  setTimeout(() => document.removeEventListener("click", eat, true), 800);
+}
+
 // A message by name with its {placeholders} filled in. An unknown name shows itself.
 function t(key, values) {
   const template = Object.prototype.hasOwnProperty.call(TEXT, key) ? TEXT[key] : key;

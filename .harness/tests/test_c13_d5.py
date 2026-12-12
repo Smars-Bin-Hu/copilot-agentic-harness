@@ -157,7 +157,8 @@ class HeldCardTests(HarnessTestCase):
         source = (WEB / "callview.js").read_text(encoding="utf-8")
         self.assertIn("scriptsOf(item).map((script)", source)
         self.assertIn('files.map((script) => script.text).join("\\n")', source)
-        self.assertIn("scripts.map((script) =>", source)
+        self.assertIn("scripts.map(fileBlock)", source)  # each file in View, by one function (W2-03 also draws an `@file`, or why it is not shown)
+        self.assertIn("function fileBlock(script)", source)
         self.assertIn('t("desk.outbox.body.on"', source)
         self.assertIn("part.system ? systemFact(part.system, part.env)", source)
 

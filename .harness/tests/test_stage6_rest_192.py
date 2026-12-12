@@ -1,4 +1,4 @@
-"""1.9.2, the rest of stage 6: the Display name that moves once per typed run (U3 fix, IME safe), the one button of a refused new task (F2), the orange triangle and the moon on a list row (U2, P3),
+"""1.9.2, the rest of stage 6: the Name box (the U3 move into Display name was taken out for W5-08 on 2026-12-11: the box keeps what was typed), the one button of a refused new task (F2), the orange triangle and the moon on a list row (U2, P3),
 the model written as people read it in the numbers window (U6), Super's earlier days with the faces and the time lines of today's chat (R1, R4), the restart note's hover (F7).
 The page code is run in node where it has behaviour (the typed-run logic, the model words, the guard button); the rest is pinned in the source. What the browser does with it was checked on a lab copy with
 Playwright, real composition events included (screenshots in the goal's test/6r/)."""
@@ -35,102 +35,67 @@ def node(script: str) -> str:
     return done.stdout
 
 
-# --- the typed run of the Name box, run as the page runs it -------------------------------------------------------------------------------
+# --- the Name box, run as the page runs it -------------------------------------------------------------------------------------------------
+# W5-08 (2026-12-11, the person's choice a): the 1.9.2 U3 move of typed text into Display name is gone. The box keeps what was typed; the line under it says what Create takes or why it cannot.
 
 def name_harness() -> str:
     chat = source("chat.js")
     fixes = chat[chat.index("const NAME_MIN = 3"):chat.index("// R4 (the times of the board)")]
-    run = chat[chat.index("    // 1.9.2 (U3 fix)"):chat.index('    name.addEventListener("input", () => nameChanged("input"));')]
+    typing = chat[chat.index("    // W5-08 (2026-12-11, the person's choice a)"):chat.index('    display.addEventListener("input"')]
     return fixes + r"""
-const timers = []; let now = 0;
-const setTimeout_ = (f, ms) => { const t = {f, at: now + ms, on: true}; timers.push(t); return t; };
-const clearTimeout_ = (t) => { if (t) t.on = false; };
-const advance = (ms) => { const end = now + ms; for (;;) { const next = timers.filter((t) => t.on && t.at <= end).sort((a, b) => a.at - b.at)[0]; if (!next) break; now = next.at; next.on = false; next.f(); } now = end; };
 const listeners = {};
-const name = {value: "", dataset: {}, selectionStart: 0, setSelectionRange() {}, addEventListener(type, fn) { listeners[type] = fn; }};
-const display = {value: ""}, text = {value: ""};
-const state = {named: false, lastAuto: "", movedTitle: false, run: false, runBase: "", runTimer: 0, composing: false};
-const nameUsed = {title: ""}, painted = {n: 0, errs: 0, more: 0};
-const openMore = () => { painted.more++; }, showErr = () => { painted.errs++; }, paintName = () => { painted.n++; }, paintMore = () => {}, refresh = () => {};
+const name = {value: "", selectionStart: 0, setSelectionRange() { throw new Error("the caret was moved"); }, focus() { throw new Error("the focus was moved"); }, addEventListener(type, fn) { listeners[type] = fn; }};
+const display = {value: "", focus() { throw new Error("the focus was moved"); }}, text = {value: ""};
+const state = {named: false};
+const painted = {n: 0};
+const showErr = () => {}, paintName = () => { painted.n++; }, paintMore = () => {}, refresh = () => {}, openMore = () => { throw new Error("More was opened"); };
 const t = (key) => key;
-const setTimeoutReal = setTimeout, clearTimeoutReal = clearTimeout;
-""" + run.replace("setTimeout(", "setTimeout_(").replace("clearTimeout(", "clearTimeout_(") + r"""
-name.addEventListener("input", () => nameChanged("input"));
-// what the browser does to the box
-const fire = (type) => listeners[type] && listeners[type]({});
-const type = (chunk) => { fire("beforeinput"); name.value += chunk; fire("input"); };   // a character typed or pasted at the end
-const typeAt = (at, chunk) => { fire("beforeinput"); name.value = name.value.slice(0, at) + chunk + name.value.slice(at); fire("input"); };
-const describe = (text_) => { text.value = text_; if (!state.named) { name.value = autoName(text.value); state.lastAuto = name.value; } };
+""" + typing + r"""
+const type = (chunk) => { for (const ch of Array.from(chunk)) { name.value += ch; listeners.input && listeners.input({}); } };   // key by key, at the end
+const paste = (chunk) => { name.value += chunk; listeners.input && listeners.input({}); };
+const typeAt = (at, chunk) => { name.value = name.value.slice(0, at) + chunk + name.value.slice(at); listeners.input && listeners.input({}); };
+const describe = (words) => { text.value = words; if (!state.named) { name.value = autoName(text.value); } };
 """
 
 
 @unittest.skipUnless(NODE, "node is not installed")
-class TypedRunTests(unittest.TestCase):
+class NameBoxTests(unittest.TestCase):
     def run_script(self, body: str) -> dict:
-        return json.loads(node(name_harness() + "\n" + body + "\nconsole.log(JSON.stringify({name: name.value, display: display.value, named: state.named, auto: state.lastAuto, moves: painted.n}));"))
+        return json.loads(node(name_harness() + "\n" + body + "\nconsole.log(JSON.stringify({name: name.value, display: display.value, named: state.named, used: usedName(name.value), why: nameWhy(usedName(name.value)), painted: painted.n}));"))
 
-    def test_chinese_typed_key_by_key_moves_once_when_the_run_ends_and_keeps_exactly_what_was_typed(self) -> None:
-        done = self.run_script("""
-describe("Reconcile the monthly revenue between finance and sales marts");
-for (const ch of "查询月度收入订单") { type(ch); advance(80); }
-if (display.value !== "") throw new Error("moved while typing: " + display.value);
-advance(500);
-""")
-        self.assertEqual((done["name"], done["display"], done["named"]), ("reconcile-the-monthly-revenue", "查询月度收入订单", False))
+    def test_chinese_stays_in_the_box_and_the_line_says_why_the_name_cannot_be_used(self) -> None:
+        done = self.run_script("type('查询月度收入');")
+        self.assertEqual((done["name"], done["display"], done["named"], done["why"]), ("查询月度收入", "", True, "ts.new.name.err.form"))
+        self.assertEqual(done["painted"], 6, "the line is drawn again at every key")
 
-    def test_the_suggested_name_in_the_box_is_never_taken_for_typing_and_never_doubled(self) -> None:
-        # the caret at the start, in the middle, or the whole box pasted over: the display name is only what went in
-        for how, expect in (("typeAt(0, '查询')", "查询"), ("typeAt(10, '月度')", "月度"), ("fire('beforeinput'); name.value = '订单' + name.value + '重复'; fire('input');", "订单重复")):
-            done = self.run_script("describe('Reconcile the monthly revenue between finance and sales marts');\n" + how + "\nadvance(500);")
-            self.assertEqual((done["name"], done["display"]), ("reconcile-the-monthly-revenue", expect), how)
+    def test_a_mixed_name_is_kept_as_typed_never_cut_at_the_other_script(self) -> None:
+        # the walk: "walk-w5-测试 Very_Long.Name ..." stopped at "walk-w5-" and the rest went to Display name
+        typed = "walk-w5-测试 Very_Long.Name That Goes Beyond"
+        done = self.run_script(f"type({json.dumps(typed)});")
+        self.assertEqual((done["name"], done["display"], done["why"]), (typed, "", "ts.new.name.err.form"))
 
-    def test_a_composition_is_not_split_and_the_box_is_untouched_until_it_is_committed(self) -> None:
-        done = self.run_script("""
-describe("Reconcile the monthly revenue between finance and sales marts");
-fire("compositionstart");
-fire("beforeinput"); name.value += "ni"; fire("input");        // the input method's own letters
-advance(2000);                                                  // however long it takes: nothing moves
-if (display.value !== "" || !name.value.endsWith("ni")) throw new Error("touched during composition: " + name.value + " | " + display.value);
-fire("beforeinput"); name.value = name.value.slice(0, -2) + "你好"; fire("input");
-fire("compositionend"); advance(0);
-""")
-        self.assertEqual((done["name"], done["display"]), ("reconcile-the-monthly-revenue", "你好"))
-        self.assertEqual(done["moves"], 1)  # one move for the whole composition
+    def test_the_suggested_name_is_not_touched_by_typing_inside_it(self) -> None:
+        done = self.run_script("describe('Reconcile the monthly revenue between finance and sales marts'); typeAt(10, '月度');")
+        self.assertEqual((done["name"], done["display"]), ("reconcile-月度the-monthly-revenue", ""))
+        self.assertEqual(done["why"], "ts.new.name.err.form")
 
-    def test_two_phrases_go_one_after_the_other_into_the_display_name(self) -> None:
-        done = self.run_script("""
-describe("Reconcile the monthly revenue between finance and sales marts");
-for (const phrase of ["你好", "世界"]) { fire("compositionstart"); fire("beforeinput"); name.value += phrase; fire("input"); fire("compositionend"); advance(0); }
-""")
-        self.assertEqual((done["name"], done["display"], done["moves"]), ("reconcile-the-monthly-revenue", "你好世界", 2))
+    def test_a_300_character_paste_is_kept_whole_and_said_too_long(self) -> None:
+        done = self.run_script("paste('a'.repeat(300));")
+        self.assertEqual((len(done["name"]), done["why"]), (300, "ts.new.name.err.long"))
+        self.assertNotIn("maxlength: 120", source("chat.js"), "the box never cuts a paste")
 
-    def test_leaving_the_box_ends_the_run_at_once(self) -> None:
-        done = self.run_script("""
-describe("Reconcile the monthly revenue between finance and sales marts");
-type("季"); type("度"); fire("blur");
-""")
-        self.assertEqual((done["name"], done["display"]), ("reconcile-the-monthly-revenue", "季度"))
+    def test_hyphens_at_the_ends_and_upper_case_stay_in_the_box_and_will_use_is_the_fixed_name(self) -> None:
+        for typed, used in (("-Orders-Dup-", "orders-dup"), ("ORDERS_DUP", "orders-dup"), ("walk-w5-", "walk-w5"), ("a  b  c", "a-b-c")):
+            done = self.run_script(f"type({json.dumps(typed)});")
+            self.assertEqual((done["name"], done["used"], done["why"]), (typed, used, ""), typed)
 
-    def test_a_name_the_person_typed_stays_and_only_the_chinese_goes_to_the_display_name(self) -> None:
-        done = self.run_script("""
-for (const ch of "orders-dup") type(ch);
-type("重"); type("复"); advance(500);
-""")
-        self.assertEqual((done["name"], done["display"], done["named"]), ("orders-dup", "重复", True))
-
-    def test_ascii_typing_is_fixed_at_once_as_before_and_leaving_the_box_changes_nothing(self) -> None:
-        done = self.run_script("""
-type("Orders_Dup"); fire("blur");
-""")
-        self.assertEqual((done["name"], done["display"], done["named"]), ("orders-dup", "", True))
-
-    def test_the_source_has_no_per_key_move_any_more(self) -> None:
+    def test_the_move_is_gone_from_the_source(self) -> None:
         chat = source("chat.js")
-        self.assertIn("const RUN_MS = 450;", chat)
-        self.assertIn('name.addEventListener("compositionend"', chat)
-        self.assertIn('name.addEventListener("blur"', chat)
-        self.assertNotIn("raw.split(state.lastAuto).join(\"\")", chat)  # the old way of cutting the suggested name out of what was typed
-        self.assertIn("if (state.runTimer) moveRun(); saveNow();", chat)  # closing the form ends a run that is still going
+        for gone in ("moveRun", "RUN_MS", "insertedBy", "runBase", "movedTitle", "state.lastAuto", "compositionstart", "setSelectionRange(Math.max(0, at"):
+            self.assertNotIn(gone, chat, gone)
+        for lang in ("en", "zh"):
+            self.assertNotIn("ts.new.name.moved", table(lang), lang)
+            self.assertIn("Display name" if lang == "en" else "显示名", table(lang)["ts.new.name.err.form"], lang)
 
 
 # --- F2: the one button ----------------------------------------------------------------------------------------------------------------

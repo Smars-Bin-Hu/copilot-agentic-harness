@@ -91,7 +91,10 @@
   }
 
   // --- the list: what is shown, in which order ----------------------------------------------------------------------------
-  const matchesQuery = (row) => { const query = view.query.trim().toLowerCase(); return !query || (row.name + " " + (row.title || "") + " " + kindText(row)).toLowerCase().includes(query); };
+  // W14-07: a space, a `-` and a `_` are the same in the search, and every word must be found, in any order ("returns restock" finds returns-restock-load-rca)
+  const searchWords = (text) => String(text || "").toLowerCase().split(/[\s_-]+/).filter(Boolean);
+  const searchHit = (query, text) => { const hay = searchWords(text).join(" "); return searchWords(query).every((word) => hay.includes(word)); };
+  const matchesQuery = (row) => searchHit(view.query, row.name + " " + (row.title || "") + " " + kindText(row));
   const narrowed = () => Boolean(view.sf || view.kind || view.query.trim());
   function filtered() {
     return rows.filter((row) => (!view.sf || (view.sf === "closed" ? row.status === "closed" : row.status !== "closed" && stateOf(row, live) === view.sf)) && (!view.kind || row.kind === view.kind) && matchesQuery(row));
@@ -123,8 +126,7 @@
   }
   function makingRows() {
     if (view.sf || view.kind) return [];
-    const query = view.query.trim().toLowerCase();
-    return making.filter((item) => !query || item.name.toLowerCase().includes(query));
+    return making.filter((item) => searchHit(view.query, item.name));
   }
 
   // --- the ⋯ menus (a row's actions; the filter line's filters) -----------------------------------------------------------------
@@ -135,7 +137,8 @@
     if (flush !== false && later && !ringPop && !renaming) { const data = later; later = null; apply(data); }
   };
   const flushLater = () => { if (later && !openMenu && !ringPop && !renaming) { const data = later; later = null; apply(data); } };
-  document.addEventListener("click", (event) => { if (openMenu && !openMenu.contains(event.target) && !(menuButton && menuButton.contains(event.target))) closeMenu(); });
+  // W3-14: a click outside an open menu only closes it. Taken before anything under it sees it (capture), so it does not also open the task or press the button it landed on
+  document.addEventListener("click", (event) => { if (openMenu && !openMenu.contains(event.target) && !(menuButton && menuButton.contains(event.target))) { closeMenu(); event.stopPropagation(); event.preventDefault(); } }, true);
   document.addEventListener("keydown", (event) => {
     if (!openMenu) return;
     if (event.key === "Escape") { const back = menuButton; closeMenu(); if (back) HOVER.quietly(() => back.focus()); return; }

@@ -123,6 +123,17 @@ def find(value: str, root: Path, folder: Path, cwd: str = "", command: str = "")
         return None
 
 
+def sensitive(text: str) -> bool:
+    """Is this path on the gate's sensitive-file list (W2-03: View never shows such a file's text)? The list is the gate's (`modules/gate/listrules.py`); core reads it only here, when a card asks, as
+    `core/watches.py` reads the gate's external rules. A list that cannot be read counts as a hit: the text is not shown."""
+    try:
+        from modules.gate import listrules
+
+        return bool(listrules.sensitive(text))
+    except Exception:  # noqa: BLE001 - pass is strict: unknown is not shown
+        return True
+
+
 def digest(path: Path) -> str:
     """sha256 of the file; for a large one, of its first `MAX_BYTES` and its size."""
     sha = hashlib.sha256()

@@ -6,13 +6,15 @@ A knowledge base is written straight onto its base branch and committed once. Re
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import unittest
 from pathlib import Path
 from typing import Any, Dict, List
 
 import support  # noqa: F401  (puts the engine on sys.path)
-from core import kbreads, targets, tasks
+from core import kbreads, messages, targets, tasks
+from core.paths import cli_command
 from core.events import HookEvent
 from modules.observe import kbstats
 from support import post_tool
@@ -221,8 +223,21 @@ class ReadLogTests(KbCase):
         self.assertEqual([(row["file"], row["reads"], row["tasks"]) for row in found["files"]], [("kb/orders/delay.md", 2, ["job1"]), ("kb/README.md", 1, ["job1"])])
         base = found["knowledge_bases"][0]
         self.assertEqual((base["name"], base["files"], base["read"], base["never_read"]), ("kb", 3, 2, ["orders/unused.md"]))
-        self.assertEqual(self.run_cli("kb", "reads", "--task", "other")["files"], [])
+        (self.root / tasks.TASKS_DIR / "other").mkdir(parents=True)
+        self.assertEqual(self.run_cli("kb", "reads", "--task", "other")["files"], [], "a task that read nothing: an empty list")
         self.assertEqual(kbstats.collect(self.root, task="job1")["files"][0]["file"], "kb/orders/delay.md")
+
+    def test_kb_reads_refuses_a_task_that_is_not_there_and_a_period_of_no_days(self) -> None:
+        # W6-06: both gave exit 0 and an empty list, which an agent reads as "nothing was read"
+        self.new(kind="qa")
+        self.prompt("问一下")
+        self.read("Read", {"path": str(self.kb / "README.md")})
+        self.assertIn(messages.text("kb.reads.task", task="no-such-task", command=cli_command()), self.refused("kb", "reads", "--task", "no-such-task"))
+        for days in ("-1", "0"):
+            self.assertIn(messages.text("kb.reads.days", days=int(days)), self.refused("kb", "reads", "--days", days))
+        self.assertEqual(self.run_cli("kb", "reads", "--days", "1", "--task", "job1")["files"][0]["file"], "kb/README.md")
+        shutil.rmtree(self.root / tasks.TASKS_DIR / "job1")  # gone from the folder (archived): its reads are still in the logs, and still shown
+        self.assertEqual(self.run_cli("kb", "reads", "--task", "job1")["files"][0]["file"], "kb/README.md")
 
     def test_a_task_opened_in_the_prompt_that_reads_is_still_the_owner_of_the_read(self) -> None:
         self.prompt("开一个任务，读知识库")  # no task yet: the agent opens it after this prompt

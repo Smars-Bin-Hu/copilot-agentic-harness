@@ -37,6 +37,7 @@
 .dialog.fm .send-body:focus-visible,.dialog.fm select:focus-visible{outline:2px solid var(--ink);outline-offset:1px}
 .fm-field.bad .send-body,.fm-field.bad select,.fm-field.bad input{border-color:var(--bad)}
 .fm-ferr{color:var(--bad);font:12.5px/1.4 var(--ui);margin:0;overflow-wrap:anywhere}
+.dialog .fm-ferr.fm-keep[hidden]{display:block!important;visibility:hidden}  /* W14-04: the line keeps its place while hidden (`.dialog [hidden]` would take it away), so showing it moves no button */
 .fm-check{display:inline-flex;align-items:center;gap:8px;font:13.5px/1.4 var(--ui);cursor:pointer;justify-self:start;align-self:flex-start}
 .fm-check input{accent-color:var(--ink);width:15px;height:15px;margin:0;flex:none}
 .fm-check:has(input:disabled),.fm-check:has(input:disabled) span{cursor:default;color:var(--faint)}

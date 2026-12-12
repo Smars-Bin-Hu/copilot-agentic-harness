@@ -44,15 +44,15 @@ const ACTIONS = (function () {
   const classOf = (act, body) => { const entry = TABLE[act]; return entry ? (typeof entry.cls === "function" ? entry.cls(body) : entry.cls) : 3; };
   const wordOf = (act) => (TABLE[act] && TABLE[act].word) || "";
   const waiting = new Map(), early = new Map();  // cid -> the call that waits for its event; cid -> an event that came before the answer "accepted"
-  // 1.9.2 (N5): the calls the board holds before it works them out. The same lists as boardacts.py `HOLD_ACTS`, `HOLD_PATHS`, `HOLD_SEND_KINDS` (a test compares them); a call of them that is the second yes of a window
-  // (`void`: "Void them and close") is not held, its window was the decision.
+  // 1.9.2 (N5): the calls the board holds before it works them out. The same lists as boardacts.py `HOLD_ACTS`, `HOLD_PATHS`, `HOLD_SEND_KINDS` (a test compares them). W14-03: the second yes of a window
+  // (`void`: "Void it and close", Close or Accept with calls that wait) is held too, with its Undo, like the plain Close: the window was a choice, not the last word.
   const HOLD_ACTS = ["accept", "confirm-req", "approve-plan", "approve-promote", "recover", "review waive", "approve-action", "dismiss action"];
   const API = ["", "api", ""].join("/");  // "/api/": the lists below are a table of kinds, not calls, so no path is spelled whole in them (the guard test, board_contract.json, counts the calls a page makes)
   const HOLD_PATHS = ["batch", "confirm", "answer", "close", "archive", "tell", "autorun/answers"].map((name) => API + name);
   const HOLD_SEND_KINDS = ["go"];
   const holdable = (path, body) => {
     const data = body || {};
-    if (data.void || data.hold === false) return false;  // `hold: false` = a step of a chain the page runs (Super's send chain): the next step waits for this one, so it is not held
+    if (data.hold === false) return false;  // `hold: false` = a step of a chain the page runs (Super's send chain): the next step waits for this one, so it is not held
     if (String(data.step === undefined ? "act" : data.step) !== "act") return false;
     if (path === API + "act") return HOLD_ACTS.includes(String(data.action || ""));
     if (path === API + "send") return HOLD_SEND_KINDS.includes(String(data.kind || ""));

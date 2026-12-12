@@ -16,6 +16,7 @@ A hook calls `over` inside the task lock (the new `cost` is saved with the block
 from __future__ import annotations
 
 import copy
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -49,7 +50,7 @@ def whole_number(value: Any) -> Optional[int]:
         return value
     if isinstance(value, float):
         return int(value) if value.is_integer() else None
-    if isinstance(value, str) and value.strip().lstrip("-").isdigit():
+    if isinstance(value, str) and re.fullmatch(r"-?[0-9]{1,18}", value.strip()):  # ASCII digits, bounded: "²" or 5,000 digits made int() raise (W4-01)
         return int(value.strip())
     return None
 

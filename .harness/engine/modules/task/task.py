@@ -76,8 +76,15 @@ def default_branch(task: str, number: int, kind: str = "", created: str = "") ->
 def read(root: Path, task: str) -> Dict[str, Any]:
     data = tasks.read(root, task)
     if data is None:
+        refuse_damaged(root, task)
         raise CommandError(say("task.not_started", task=task, name=name_of(task)))
     return data
+
+
+def refuse_damaged(root: Path, task: str) -> None:
+    """W6-22: task.json is there and cannot be read (`tasks.damaged`): every reader says so, and nothing takes it for a task that never started (a fresh file would be written over it)."""
+    if tasks.damaged(root, task):
+        raise CommandError(say("task.damaged", task=task, file=tasks.state_file(root, task).relative_to(root).as_posix()))
 
 
 def clear_waiting(data: Dict[str, Any]) -> bool:
@@ -198,6 +205,7 @@ def attach(root: Path, raw_task: str, session_id: str, surface: str = "vscode", 
             data = tasks.read(root, task)
             resumed, new_round = data is not None, False
             if data is None:
+                refuse_damaged(root, task)
                 now = utc_now()
                 data = {
                     "schema_version": SCHEMA_VERSION, "task": task, "name": name_of(task), "session_id": session_id, "surface": surface,

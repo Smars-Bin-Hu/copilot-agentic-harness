@@ -79,6 +79,7 @@ const {name, kind, text, thinking, source, links, grill} = fields;
 const files = {list: () => [{name: "f.txt"}], refList: () => []};
 const close = () => { closed++; };
 const body = (step) => ({step, name: name.value.trim(), text: text.value});
+const usedName = (raw) => String(raw || "").trim();  // chat.js: the name Create takes (W5-08: the place sends it, not the box as typed)
 const ask = (path, sent) => { asked.push([path, sent]); return Promise.resolve({pending: true}); };
 const sync = () => {}, said = h("div"), view = {box: h("div"), inform() {}}, waiting = null;
 const go = h("button");

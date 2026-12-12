@@ -224,7 +224,7 @@ const WORKBENCH = (function () {
 
     // ---- the menu (F15) ----
     let menu = null;
-    const menuOutside = (event) => { if (menu && !menu.contains(event.target) && !moreBtn.contains(event.target)) closeMenu(false); };
+    const menuOutside = (event) => { if (menu && !menu.contains(event.target) && !moreBtn.contains(event.target)) { closeMenu(false); eatNextClick(); } };
     const menuKey = (event) => {
       if (!menu) return;
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeMenu(true); return; }

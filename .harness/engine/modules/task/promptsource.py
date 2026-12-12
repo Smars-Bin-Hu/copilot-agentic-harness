@@ -48,6 +48,7 @@ MESSAGE_KEYS: Dict[str, Dict[str, Any]] = {
     "task.done.commit": {"source": BOARD},
     "task.wait.reminder": {"source": BOARD},
     "job.stop.note": {"source": BOARD},
+    "job.stop.note.lost": {"source": BOARD},
     "kbstatus.stop": {"source": BOARD},
     "autorun.push": {"source": BOARD},
     # 1.9.19: the Stop hook's file reminder (filesstop.py): the block joins these, one line each
@@ -60,6 +61,7 @@ MESSAGE_KEYS: Dict[str, Dict[str, Any]] = {
     # what the board sends itself
     "autorun.relay.text": {"source": BOARD},
     "job.wake.head": {"source": BOARD},
+    "job.lost.head": {"source": BOARD},
     "desk.outbox.tell.body": {"source": BOARD},
     "desk.outbox.opened.body": {"source": BOARD},
     "board.go.words": {"source": PERSON, "skill": True},  # 1.9.9: "Go on in a new chat"; the board's own move to a new chat carries the handover and is the board's (`source_of`)

@@ -38,6 +38,10 @@ def setUpModule() -> None:  # noqa: N802 - gh is signed in (test_board_enter's o
     enter.setUpModule()
 
 
+def tearDownModule() -> None:  # noqa: N802 - Python 3.9 runs the module cleanups only for a module that has a tearDownModule (later versions always), and pytest only through it: without it the signed-in gh stayed for every file run after this one in the same process
+    unittest.case.doModuleCleanups()
+
+
 class ModelsLineTests(TaskCase):
     def test_no_model_is_refused_only_when_the_host_was_read(self) -> None:
         waiting = enter.settled(ready.Ready(self.root, LateLink(read=False), enter.clean))

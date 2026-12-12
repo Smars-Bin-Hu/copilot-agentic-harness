@@ -57,6 +57,10 @@ def setUpModule() -> None:  # noqa: N802 - gh is signed in unless a test says ot
     unittest.addModuleCleanup(patcher.stop)
 
 
+def tearDownModule() -> None:  # noqa: N802 - Python 3.9 runs the module cleanups only for a module that has a tearDownModule (later versions always), and pytest only through it: without it the signed-in gh stayed for every file run after this one in the same process
+    unittest.case.doModuleCleanups()
+
+
 class StubLink:
     """What `Ready` reads of the link (H6: the board's own agent host): VS Code installed, the host, the sign-in, the connection and the models."""
 

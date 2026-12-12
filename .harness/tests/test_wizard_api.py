@@ -41,6 +41,10 @@ def setUpModule() -> None:  # noqa: N802 - the words are English whatever langua
     unittest.addModuleCleanup(patcher.stop)
 
 
+def tearDownModule() -> None:  # noqa: N802 - Python 3.9 runs the module cleanups only for a module that has a tearDownModule (later versions always), and pytest only through it: without it the English (no HARNESS_LANGUAGE, the language kept as en) and the signed-in gh stayed for every file run after this one in the same process
+    unittest.case.doModuleCleanups()
+
+
 def write_user(root: Path, **values: Any) -> None:
     path = config.override_path(root, "user")
     path.parent.mkdir(parents=True, exist_ok=True)

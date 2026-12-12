@@ -218,6 +218,23 @@ def check(command: str, compiled: Compiled, judged: Optional[Callable[[str], boo
     return verdict
 
 
+_CUT = re.compile("[" + re.escape(_SEPARATORS) + "]")
+
+
+def _exempt_after_cd(text: str, right: int, exempt: Callable[[str], bool]) -> bool:
+    """The same exemption for the command that ends at `right`, read with the paths after a `cd` of the line written out (fix/gate-false-holds, W9-16): `cd <task> && rm DEV/x.md` deletes a file of the task
+    folder as `rm <task>/DEV/x.md` does. Only when the line read that way has the same commands; a `cd` the gate cannot follow (`cd $X`) is not written out, and the delete waits."""
+    try:
+        moved = after_cd(text)
+    except Exception:  # noqa: BLE001 - the delete waits
+        return False
+    if not moved or moved == text:
+        return False
+    parts, plain = _CUT.split(moved), _CUT.split(text)
+    index = len(_CUT.findall(text[:right]))  # the command that ends there: a match may start on the separator before it
+    return len(parts) == len(plain) and index < len(parts) and exempt(parts[index])
+
+
 def _check(command: str, compiled: Compiled, judged: Optional[Callable[[str], bool]] = None, exempt: Optional[Callable[[str], bool]] = None) -> Optional[Verdict]:
     """`("deny", why)`, `("ask", why)` or None. Deny rules come first.
 
@@ -233,10 +250,13 @@ def _check(command: str, compiled: Compiled, judged: Optional[Callable[[str], bo
     for regex, why in compiled.ask:
         for found in regex.finditer(text):
             program = _NET_PROGRAM.search(found.group(0).strip())
-            left, right = _span(text, found.start())
+            at = found.start()
+            while at < found.end() - 1 and text[at] in _SEPARATORS + " \t":
+                at += 1  # the match of `{cmd}` begins on the separator before the program (`x && rm f`): the command is the one after it (fix/gate-false-holds, W9-16)
+            left, right = _span(text, at)
             if judged is not None and program and program.group(0).lower() in JUDGEABLE and not cut_short(text[left:right]) and judged(command[left:right]):  # 1.7.38 (C13 F2): the system judges the line as it was written, not with the separators inside quotes blanked: a `pwsh -Command '...'` is read like a bare line
                 continue
-            if exempt is not None and exempt(text[left:right]):  # 1.9.4 (C1): a delete of explicit files inside the task folder does not wait (`listrules.task_file_delete`)
+            if exempt is not None and (exempt(text[left:right]) or _exempt_after_cd(text, right, exempt)):  # 1.9.4 (C1): a delete of explicit files inside the task folder does not wait (`listrules.task_file_delete`)
                 continue
             return "ask", why
     return None

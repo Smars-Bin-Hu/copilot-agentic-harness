@@ -66,13 +66,19 @@ class HoldTests(TerminalCardCase):
             handle_of(refused["permissionDecisionReason"])
         self.assertEqual(sorted(one["why"] for one in self.entries()), sorted(["会联网", "会安装软件包", "会结束进程，可能是看板、agent host 或扩展进程", "删除文件"]))
 
+    def test_the_what_of_a_card_is_the_held_program_not_the_first_word(self) -> None:  # fix/gate-false-holds, W8-01, W9-17
+        self.term("cd . && curl -sS https://example.com/x | head -n 1")
+        self.term("cat a.txt; wget https://example.com/y")
+        self.assertEqual(sorted(one["verb"] for one in self.entries()), ["curl", "wget"])
+
     def test_the_card_says_what_it_does_and_where(self) -> None:
         self.term("rm -r build")
         (card,) = taskdesk.outbox_view(self.root, TASK)
         self.assertEqual((card["system"], card["verb"], card["batch"], card["draft"]), ("terminal", "rm", "never", ""))
         self.assertEqual(card["say"], "删除文件")
         self.assertEqual(card["term"], {"title": "删除文件", "line": "删除文件 · repo_b", "verb": "rm", "folder": "repo_b", "why": "删除文件"})
-        self.assertEqual(termcard.title({"why": "it deletes files"}), "It deletes files", "an English reason gets a capital")
+        self.assertEqual(termcard.title({"why": "it does something"}), "It does something", "an English reason gets a capital")
+        self.assertEqual(termcard.title({"why": "it deletes files"}), "删除文件", "a reason a hook wrote in English is said in the language of the page (W8-14)")
         self.assertEqual(card["command"], "rm -r build")
         self.assertEqual(termcard.program_of("sudo FOO=1 /usr/bin/pip3.exe install x"), "pip3")
 

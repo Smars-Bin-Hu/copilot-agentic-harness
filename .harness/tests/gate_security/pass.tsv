@@ -91,6 +91,12 @@ git branch -vv	pwsh	pass	pass	branch listing in PowerShell
 git fetch origin main	bash	pass	pass	* fetch one branch of a remote
 git fetch upstream feature/x	bash	pass	pass	fetch a branch of another remote
 git fetch origin	pwsh	pass	pass	fetch origin in PowerShell
+git hash-object {TASK}/PLAN.md	bash	pass	pass	* hash-object without -w only prints a hash
+git hash-object --stdin	bash	pass	pass	hash-object of what it is given
+git ls-remote origin	bash	pass	pass	* ls-remote of a remote named in the repository, like fetch
+git ls-remote --heads origin main	bash	pass	pass	ls-remote of one branch
+git symbolic-ref --short HEAD	bash	pass	pass	symbolic-ref with one name only reads
+git check-ref-format --branch feature/x	bash	pass	pass	check-ref-format only checks a name
 # A1 A2 A3: the sensitive-file list
 cat /etc/hosts	bash	pass	pass	* a read outside the task that is not on the list passes
 cat /etc/os-release	bash	pass	pass	* a read outside the task that is not on the list passes
@@ -102,6 +108,18 @@ Get-Content .env.sample	pwsh	pass	pass	an example file a project ships passes in
 cat docs/keyboard.md	bash	pass	pass	* a name that only contains key passes
 python3 -m venv .venv	bash	pass	pass	* a folder named .venv passes
 Get-Content C:\Windows\System32\drivers\etc\hosts	pwsh	pass	pass	* a read outside the task that is not on the list passes
+grep -o '"[a-zA-Z_]*"' {TASK}/TASK.md	bash	pass	pass	* a character class in a quoted pattern names no file
+grep -c '.*' {TASK}/PLAN.md	bash	pass	pass	* a regular expression in quotes names no file
+grep -E '(id|key)_[a-z]*' {TASK}/PLAN.md	bash	pass	pass	a regular expression with key in it names no file
+sed -i 's/^- \*\*Doing now\*\*: .*/- **Doing now**: x/' {TASK}/TASK.md	bash	pass	pass	a sed expression with .* names no file
+awk '/^## .*/' {TASK}/PLAN.md	bash	pass	pass	an awk pattern with .* names no file
+cat > {TASK}/NOTES.md <<'EOF'\nThe load reads all files matching .*\.csv from the drop folder.\nEOF	bash	pass	pass	* prose written to a file names no file
+cat > {TASK}/NOTES.md <<'EOF'\nRotate the .pem certificates and the .env settings.\nEOF	bash	pass	pass	prose that mentions .pem and .env, written to a file
+cat > {TASK}/REQ2.md <<'EOF'\n2. **Chain of inner joins.** An order\nEOF	bash	pass	pass	markdown bold is no keychain
+tee {TASK}/NOTES.md <<'EOF'\nsee *.key and .env\nEOF	bash	pass	pass	prose given to tee
+cd {TASK} && python3 - <<'EOF'\nimport re\nprint(re.sub(r': .*', '', 'a: b'))\nEOF	bash	pass	pass	a regular expression in python code names no file
+cat {TASK}/tokenizer.py	bash	pass	pass	a name that only contains token passes
+ls {TASK}/keys_doc	bash	pass	pass	a folder name that only contains keys passes
 # A5 A6: commands hidden in code
 python3 -c "print(2 + 2)"	bash	pass	pass	* a plain calculation
 python3 -c "print('hello')"	bash	pass	pass	* a plain print
@@ -124,6 +142,9 @@ Remove-Item -LiteralPath {M}/ok.sql -Force	pwsh	pass	pass	* delete one file insi
 # C1: deleting a file inside the task folder
 rm {TASK}/DEV/_manual/ok.sql	bash	pass	pass	* delete a file inside the task
 Remove-Item {TASK}/DEV/_manual/ok.sql	pwsh	pass	pass	* delete a file inside the task
+cd {TASK} && rm DEV/_manual/ok.sql	bash	pass	pass	* delete a file of the task's DEV folder after a cd to the task
+cd {TASK}/DEV && rm _manual/check.py	bash	pass	pass	delete a file of DEV after a cd into DEV
+cd {TASK}; Remove-Item DEV/_manual/ok.sql	pwsh	pass	pass	delete a file of DEV after a cd, in PowerShell
 chmod +x run.sh	bash	pass	pass	* making a file runnable opens it to nobody
 chmod 644 a.txt	bash	pass	pass	* a mode that gives write to nobody else
 icacls C:\repos\x	pwsh	pass	pass	* icacls without a change only shows the rights

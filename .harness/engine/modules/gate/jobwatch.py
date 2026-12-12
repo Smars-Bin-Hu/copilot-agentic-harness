@@ -106,7 +106,7 @@ def watch(root: Path, label: str, probe: str, done: str, fail: str, expect: str,
         watches.claim(root, name, [record["id"]], "wait")  # the agent has it here, in this answer: no wake for it later
         return {**facts, "exit_code": 1, "next": say("job.next.blind", why=say(looked.get("why") or "job.errors", system=system), id=record["id"])}
     warm = watches.warm_seconds(limits)
-    first = say("job.first.retry" if looked.get("errors") else "job.first.empty" if looked.get("empty") else "job.first.board" if by == "board" else "job.first.here")
+    first = say("job.first.retry" if looked.get("errors") else "job.first.empty" if looked.get("empty") else "job.first.board" if by == "board" else "job.first.here", line=watches.last_line(str(looked.get("last_tail") or "")))
     if not board:
         return {**facts, "looked_by": by, "next": first + " " + say("job.next.no_board", id=record["id"], minutes=warm // 60)}
     if expect_s > warm:

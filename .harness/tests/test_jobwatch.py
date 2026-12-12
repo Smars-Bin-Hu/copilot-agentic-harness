@@ -605,6 +605,11 @@ class JobWatchTests(HarnessTestCase):
         self.assertEqual(watches.due(self.root, now=10**12), [])
         self.assertEqual(watches.untold(self.root, TASK), [], "the agent has it in the answer: nothing wakes it later")
 
+    def test_the_answer_shows_what_the_first_look_printed(self) -> None:
+        """sqlcmd without -b ends with 0 after a SQL error: the board cannot tell it from a running job, the agent can."""
+        found = self.watch([(0, "Msg 208, Level 16, State 1\nInvalid object name 'dbo.no_such_table'.\n")])
+        self.assertIn("Invalid object name 'dbo.no_such_table'.", found["next"])
+
     def test_a_first_look_the_harness_could_not_make_is_tried_again(self) -> None:
         record = watches.register(self.root, TASK, "L", READ, "OK", "", 600, limits=self.limits)
         self.assertEqual(watches.look_failed(self.root, TASK, record["id"])["state"], "watching")

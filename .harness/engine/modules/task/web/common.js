@@ -162,6 +162,9 @@ const heldMark = (size) => h("span", {class: "held-mark", "aria-hidden": "true"}
 const STATE_WORDS = {working: "board.state.word.working", waiting: "board.state.word.waiting", error: "board.state.word.error", paused: "board.state.word.paused", quiet: "board.state.word.quiet", unheld: "board.state.word.unheld", closed: "board.state.word.closed", new: "board.state.word.new", broken: "board.state.word.broken"};
 // The one word of a state (R5). The reason is the hover or a small second word, never another word for the state.
 const stateWord = (state) => (STATE_WORDS[state] ? t(STATE_WORDS[state]) : t("board.state.word.quiet"));
+// 1.9.31 (walk W5-01): the one count of "wait for you": an open task whose one state (the server's) is waiting. The Super button's badge, the Super head, the list's numbers card and the Runtime panel count with it; the
+// list's "Needs you" group is these and the tasks in error (board.js `needs`), which the Super head counts beside them as errors.
+const waitsForYou = (row) => Boolean(row) && row.status === "open" && stateOf(row, true) === "waiting";
 const PROMOTED_WORDS = {pushed: "super.why.accept.pushed", committed: "super.why.accept.committed", held: "super.why.accept.held", failed: "super.why.accept.failed"};  // literal keys: the message tests find every key a page names
 const PROMOTED_LONG = {pushed: "task.waiting.accept.pushed", committed: "task.waiting.accept.committed", held: "task.waiting.accept.held", failed: "task.waiting.accept.failed"};
 // What a row says of its state: `{state, why, word, working, starting, stuck, since, idle_s}`. A page that is not kept fresh cannot say "working" (stateOf).
@@ -382,6 +385,12 @@ const isHot = (row, item) => Boolean(row.waiting) && !CONTROLS.includes(item.act
 // A served task with no chat to talk to: the chat buttons are grey with the reason, and with VS Code up a button beside them makes a new chat that picks the task up.
 const chatGone = (row) => typeof SERVE !== "undefined" && Boolean(row.chat) && !row.chat.bound;
 const chatNew = (row) => chatGone(row) && ["", "no-chat", "no-session"].includes(row.chat.why || "");
+// 1.9.31: the one answer to "can a chat take this press?", read by the list row, the task page and Super alike: a button that talks to the chat (Send aside: its panel lets the person copy the message) is off when
+// the task has no chat to talk to, and the way on is a new chat (`goOnButton`), when one can be made.
+const needsChat = (row, action) => chatGone(row) && CHAT_ACTIONS.includes(action) && action !== "send";
+const newChatNow = (row) => chatNew(row) && !row.starting;  // 1.9.13: not while the board makes the chat: a second press would make a second chat
+// The chat is linked but Copilot dropped its extension and it never gets it back (the guard's `nostart`): only a new chat goes on. The task page's guard card and the list row both offer it from this.
+const guardNewChat = (row) => typeof SERVE !== "undefined" && Boolean(row && row.status === "open" && row.chat && row.chat.bound && row.chat.guard && row.chat.guard.state === "nostart") && SERVE.runs("send");
 function chatGoOn(name) {
   DOCK.start("harness-my-task", t("board.go.words", {task: name}), null, name);
 }
@@ -407,7 +416,7 @@ function actionButton(row, item, extra) {
   if (locked) button.disabled = true;
   if (live) SERVE.running(row.name, item.action, button);  // an approval that goes on behind the page (serve.js): a button drawn again says "working" too
   if (live && typeof INTENT !== "undefined" && INTENT.held(row.name, item.action) && !button.disabled) { button.disabled = true; button.title = t("waits.intent.conflict"); }  // another state change of this task is on its way (1.9.x, step 51)
-  if (chatGone(row) && CHAT_ACTIONS.includes(item.action) && item.action !== "send") {  // Send stays: its panel lets the person copy the message
+  if (needsChat(row, item.action)) {  // Send stays: its panel lets the person copy the message
     button.disabled = true;
     button.classList.remove("hot");  // it asks for nothing now, and the button beside it is the one to press
     button.title = t("board.vs.why." + (row.chat.why || "no-chat"));

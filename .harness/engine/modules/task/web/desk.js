@@ -157,7 +157,7 @@
     return Object.assign({}, task, {
       past: found, round: number, status: "closed", state: "", waiting: "", waiting_why: "", waited_s: null, paused_since: "", handoff: null, held: false, autorun: false, active: false,
       branch: found.branch, docs: found.docs, files: found.files, changes: found.changes, review: found.review, history: found.history, stages,
-      commit: null, test: null, intake: null, actions: [], todo: {done: 0, total: 0}, todo_left: 0, req_placeholders: 0, req_sections: [], link_types: [], req_unconfirmed: false, req_changed: false, report: "",
+      commit: null, test: null, intake: null, actions: [], todo: {done: 0, total: 0}, todo_left: 0, req_placeholders: 0, req_sections: [], link_types: [], needs_req: false, req_unconfirmed: false, req_changed: false, report: "",
     });
   }
   const hashOf = (tab) => "#" + (desk.past ? "r" + desk.past.round + "/" : "") + tab;
@@ -575,7 +575,7 @@
       result_missing: FILES[desk.kind] && ["design", "rca"].includes(desk.kind) && !doc(FILES[desk.kind]) ? FILES[desk.kind] : ""};  // a design or an RCA task without its result file: the close dialog warns
   }
   const OPTIONAL = ["pause", "resume", "autorun on", "close"];  // the person may do these any time; the rest is what the task waits for
-  const isOptional = (item) => OPTIONAL.includes(item.action) || (item.action === "confirm-req" && desk.tier !== "full");  // a light or medium task needs no confirmed requirement (1.7.20): the button is there, nothing waits on it
+  const isOptional = (item) => OPTIONAL.includes(item.action) || (item.action === "confirm-req" && !desk.needs_req);  // a light or medium task needs no confirmed requirement (1.7.20): the button is there, nothing waits on it
   const offersChat = (item) => ["send", "answer"].includes(item.action) && chatNew(actionRow());
   const talkButtons = (row, item) => [actionButton(row, item, "big"), offersChat(item) ? goOnButton(row.name, "big") : null];
   const hintOf = (item) => (offersChat(item) ? t("desk.hint.newchat") : item.action === "approve-promote" && desk.promote_direct ? t("desk.hint.approve-promote.kb") : t("desk.hint." + item.action.replace(" ", "-")));
@@ -1095,7 +1095,7 @@
       return [found ? stageBar(found) : null, desk.todo && desk.todo.total ? todoBar(desk.todo) : null, timeMark(brief), creditsMark(brief, chat, room), desk.autorun ? tag(t("desk.autorun"), "good") : null];
     });
     ui.rounds.set(JSON.stringify([roundNumbers(), desk.past && desk.past.round, routeWait && wantRound]), () => roundSwitch());  // the numbers, not the rounds themselves (hundreds of KB on a long task, on every drawing)
-    const canReopen = served() && full.status === "closed" && !desk.past && !handedOff(desk) && Boolean(desk.reopen) && SERVE.runs("reopen") && typeof REOPEN !== "undefined";  // 1.8.21: a closed task, not an earlier round's view
+    const canReopen = served() && !ui.gone && full.status === "closed" && !desk.past && !handedOff(desk) && Boolean(desk.reopen) && SERVE.runs("reopen") && typeof REOPEN !== "undefined";  // 1.8.21: a closed task, not an earlier round's view
     ui.reopen.set(canReopen ? JSON.stringify(desk.reopen) : "", () => (canReopen ? REOPEN.pill(desk.name, desk.reopen) : null));
     ui.pill.set(live ? JSON.stringify([desk.vscode, chat && chat.bound]) : "", () => (live ? [SHELL.vsPill(desk.vscode, chat), SERVE.pairMark(true)] : null));  // shown only when something is wrong (desk.css): all well, they are lines of the This task card
     ui.forks.set("", () => null);  // 1.9.x rework: the forks are in the card of the name, the linked tickets in This task
@@ -1105,7 +1105,7 @@
   const LINK_FORM = /^[a-z][a-z0-9]{0,15}:[A-Za-z0-9._#/-]{1,64}$/;
   // A light or medium task has no wait card for the requirement, so the button is here, on the tab where it is read (1.7.20).
   function reqOffer() {
-    const item = desk.tier === "full" ? null : desk.actions.find((one) => one.action === "confirm-req");
+    const item = desk.needs_req ? null : desk.actions.find((one) => one.action === "confirm-req");  // 1.9.31: a task that stands on a confirmation has the wait card (tasks.needs_req), not this button
     return item && canAct() ? h("div", {class: "tk-act"}, tipped(actionButton(actionRow(), item), hintOf(item))) : null;
   }
 
@@ -1595,7 +1595,7 @@
   // The one button of the guard's cards: Turn on and send (the extension setting is off), Check again (a policy or the files: the board cannot change them), Try again (the extension did not start, or went away: a short "go on" starts it again).
   function guardButton() {
     const code = guardCode();
-    if (code === "nostart" && desk.chat && desk.chat.bound && SERVE.runs("send")) {  // ext-startup: Copilot dropped this chat's extension (it gives one 30 s) and the chat never gets it back: a new chat starts its own
+    if (code === "nostart" && guardNewChat(desk)) {  // ext-startup: Copilot dropped this chat's extension (it gives one 30 s) and the chat never gets it back: a new chat starts its own
       const button = h("button", {type: "button", class: "act chat-act", title: t("desk.guard.newchat.tip")}, t("desk.newchat.go"));
       button.addEventListener("click", () => chatGoOn(desk.name));
       return button;
@@ -1739,8 +1739,9 @@
     if (!found || desk.waiting_why !== "accept") return null;
     const item = desk.actions.find((entry) => entry.action === "accept");
     const yes = item ? actionButton(actionRow(), item, "big") : null;
-    const notOpen = () => served() && canAct() && typeof REPLY !== "undefined";
-    const not = h("button", {type: "button", class: "act big", "data-act": "not-yet", title: t("desk.accept.not_yet.tip"), disabled: notOpen() && !SERVE.running(desk.name, "accept") ? null : "disabled"}, t("desk.accept.not_yet"));
+    const noChat = needsChat(actionRow(), "answer");  // 1.9.31: "Not yet" opens the reply box, which talks to the chat: with none it is off, with the reason, as every chat button (common.js `needsChat`)
+    const notOpen = () => served() && canAct() && typeof REPLY !== "undefined" && !noChat;
+    const not = h("button", {type: "button", class: "act big", "data-act": "not-yet", title: noChat ? t("board.vs.why." + ((desk.chat && desk.chat.why) || "no-chat")) : t("desk.accept.not_yet.tip"), disabled: notOpen() && !SERVE.running(desk.name, "accept") ? null : "disabled"}, t("desk.accept.not_yet"));
     not.addEventListener("click", () => { if (typeof REPLY !== "undefined") REPLY.open(); });
     // While Accept and close runs, "Not yet" is off too (a person who says "not yet" while the task closes would race it); it is on again when the call ends without closing (a refusal, a window that was cancelled).
     const guard = () => { const busy = SERVE.running(desk.name, "accept"); not.disabled = !notOpen() || busy; if (busy && not.isConnected) setTimeout(guard, 200); };
@@ -3451,8 +3452,9 @@
     if (error && error.offline) throw error;
     if (error && error.data && error.data.gone && !ui.gone) {  // archived or removed while this page was open: what it shows is no longer there
       ui.gone = true;
+      ui.reopen.set("", () => null);  // 1.9.31: nothing is left to reopen: the button goes with the task (its press only said the folder does not exist)
       ui.wait.hidden = false;
-      ui.wait.replaceChildren(h("section", {class: "tk-need strong"}, h("p", {class: "tk-need-p"}, error.message), h("a", {class: "act", href: "/"}, t("desk.gone.back"))));
+      ui.wait.replaceChildren(h("section", {class: "tk-need strong"}, h("p", {class: "tk-need-p"}, plainWords(error.message)), h("a", {class: "act", href: "/"}, t("desk.gone.back"))));  // the engine's words are written for a terminal: no backticks on the page
     }
   }
   if (typeof SERVE !== "undefined" && DATA.serve.refresh) {

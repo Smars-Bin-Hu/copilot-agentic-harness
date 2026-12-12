@@ -70,9 +70,9 @@ const SUPER = (function () {
     return t("super.short.h", {h: Math.floor(total / 3600), m: Math.floor((total % 3600) / 60)});
   }
 
-  // The tasks that wait for the person, as the bar's badge counts them (the rows of the board: the row's state, the same as the list's).
+  // The tasks that wait for the person (common.js `waitsForYou`, the one count of every place that says "wait for you"; the list's "Needs you" group adds the tasks in error to it).
   function waiting(rows) {
-    return (rows || []).filter((row) => row.status === "open" && stateOf(row, true) === "waiting").length;  // 1.9.2 (U8): the row's own state (a go-* mark waits for the person too; a wait held back while the turn runs does not yet)
+    return (rows || []).filter(waitsForYou).length;  // 1.9.2 (U8): the row's own state (a go-* mark waits for the person too; a wait held back while the turn runs does not yet)
   }
 
   // A link to the task page, in a new tab: the person's place in the messages stays.
@@ -1265,7 +1265,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (item.why === "error") return errorButtons(item);
       if (item.why === "stuck") return stuckButtons(item);
       const row = rowFor(item.task), calls = callsOf(item), nodes = [];
-      if (item.why === "asking") nodes.push(...askStop(item));  // the board cannot answer this question (its words say so): the way out here is Stop, then one sentence to the task
+      if (item.why === "asking" && !needsChat(row, "stop")) nodes.push(...askStop(item));  // the board cannot answer this question (its words say so): the way out here is Stop, then one sentence to the task
+      if (needsChat(row, "answer") && newChatNow(row) && (item.why === "asking" || item.actions.some((one) => ["send", "answer"].includes(one.action)))) nodes.push(goOnButton(item.task, "sa-goon"));  // 1.9.31: no chat to stop or to answer: the way on is a new chat, as on the list row and the task page (common.js `needsChat`)
       for (const one of item.actions) {
         if (one.action === "answer") continue;  // 1.8.4: the reply box of a stopped item is on the card; a link to the task page beside "Open task" said the same
         if (one.action === "approve-action") { nodes.push(...(calls.length ? calls.map((call) => callRow(item, call)) : [taskLink(item.task, t("super.open"), "act hot")])); continue; }  // never the board's generic form here: the calls are not listed, so the task page's card is the way
@@ -1329,7 +1330,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       // 1.9.29 (the person): it is named Reply… (a question card had two buttons named Answer…: the question's own and this one), every card whose task ended its turn to wait for the person has it
       // (`WORDS`: also a requirement, a plan, a write-back or a delivery that waits: "not yet, change this first"), and it is the white button only where the card has no other.
       const lead = buttons.some((node) => node.classList && (node.classList.contains("hot") || node.querySelector(".hot")));
-      entry.answer = WORDS(entry.item) && !entry.done ? h("button", {type: "button", class: "act sa-answer" + (lead ? "" : " hot"), "aria-expanded": "false"}, t("super.reply.open")) : null;
+      entry.answer = WORDS(entry.item) && !entry.done && !needsChat(rowFor(entry.item.task), "answer") ? h("button", {type: "button", class: "act sa-answer" + (lead ? "" : " hot"), "aria-expanded": "false"}, t("super.reply.open")) : null;
       if (entry.answer) entry.answer.addEventListener("click", () => { const task = entry.item.task; if (ANSWERING.has(task)) ANSWERING.delete(task); else ANSWERING.add(task); paintAnswer(entry, true); });
       entry.acts.replaceChildren(...(entry.expand ? [entry.expand] : []), ...(entry.answer ? [entry.answer] : []), ...buttons);
       paintExpand(entry);
@@ -1495,7 +1496,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       entry.xtra.hidden = !entry.xtra.children.length;
     }
     // The dot, the word, and for a held call the small shield (1.9.7, B7: the list, the lobby, the task head and the rail have it; the card had lost it, and the dot with it on the first poll)
-    const whyNodes = (item) => [h("i", {class: "sa-wdot", "aria-hidden": "true"}), whyText(item), HELD_WHYS.includes(item.why) ? heldMark(11) : null].filter(Boolean);
+    const whyNodes = (item) => [h("i", {class: "sa-wdot", "aria-hidden": "true"}), whyText(item), HELD_WHYS.includes(item.why) || heldCall(rowFor(item.task)) ? heldMark(11) : null].filter(Boolean);  // 1.9.31: a call held behind another wait (the requirement, a question) shows its shield here too, from the row (common.js `heldCall`)
     function build(item) {
       // 1.9 front-end rework (lead review): the head is the task's name, one dot and one word, the wait as a short time (the exact one in the hover) and Open task as an icon.
       const why = h("span", {class: "sa-why " + (item.why === "error" ? "err" : item.why === "stuck" ? "stuck" : "")}, ...whyNodes(item));
@@ -2057,7 +2058,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       return list.flatMap((node, at) => (at ? [h("span", {class: "sa-sep", "aria-hidden": "true"}, "\u00b7"), node] : [node]));
     }
     function drawStatus() {
-      const status = (data && data.status) || {};
+      const status = Object.assign({}, (data && data.status) || {}, {waiting: waiting(rowsNow())});  // 1.9.31 (W5-01): "N wait for you" is counted from the board's rows, as the badge and the list's numbers are, not from the avatars of another answer
       const mood = moodNow();
       lineEl.replaceChildren();
       if (failed) { lineEl.append(failed); } else if (mood === "sleep") lineEl.append(t("super.line.asleep"));

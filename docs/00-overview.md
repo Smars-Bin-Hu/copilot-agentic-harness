@@ -51,7 +51,7 @@ The agent's rights are kept to the task folder. A target repository is changed o
 | Development (`dev`) | The changes match the approved plan, with a record of self-testing | full |
 | Testing (`test`) | Cases and results are on disk | full |
 | Knowledge base update (`kb`) | The source is clear; it goes through a write-back | full |
-| Other (`other`) | Agreed with you when the task opens | medium |
+| Other (`other`) | Proposed by the agent in "Done when"; you confirm it before the work starts | medium |
 
 The tier decides how many files the task keeps: `light` only `TASK.md`; `medium` adds the requirement and the log; `full` adds `TODO.md` and `DEV/` for changes.
 

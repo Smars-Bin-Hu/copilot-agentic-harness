@@ -316,7 +316,7 @@ class SettingsPanelTests(unittest.TestCase):
         if not shutil.which("node"):
             self.skipTest("node is not installed: justDone is not run")
         piece = "\n".join(line for line in board.splitlines() if line.strip().startswith(("const errored =", "function needs(row)", "const justDone =")))
-        common = next(line for line in source("common.js").splitlines() if line.startswith("function stateOf(row, live)"))
+        common = "\n".join(line for line in source("common.js").splitlines() if line.startswith(("function stateOf(row, live)", "const waitsForYou =")))  # 1.9.31: Needs you reads the one count
         cases = [
             ({"status": "open", "state": "working", "state_why": "starting", "starting": {"what": "send"}, "chat": {"bound": False}}, False),  # the chat is being made
             ({"status": "open", "state": "working", "state_why": "starting", "starting": {"what": "send"}, "chat": {"bound": True}}, False),  # bound, the first message not seen yet

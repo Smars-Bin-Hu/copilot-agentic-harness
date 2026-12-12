@@ -52,7 +52,7 @@
 
   // --- where a row belongs ------------------------------------------------------------------------------------------------
   const errored = (row) => stateOf(row, live) === "error" || Boolean(row.chat && row.chat.guard && ["off", "nostart", "lost", "unjudged"].includes(row.chat.guard.state) && row.status === "open" && live);
-  function needs(row) { const state = stateOf(row, live); return row.status !== "closed" && (state === "waiting" || errored(row)); }
+  function needs(row) { return row.status !== "closed" && (waitsForYou(row) || errored(row)); }  // "Needs you": what waits for you (common.js, the one count) and the tasks in error
   function zoneOf(row) {
     if (row.status === "closed") return "closed";
     if (needs(row)) return "needs";
@@ -194,9 +194,9 @@
   }
   function parts(row) {
     const items = row.actions || [];
-    const hot = items.find((item) => isHot(row, item) && !TALK.includes(item.action));
+    const hot = items.find((item) => isHot(row, item) && !TALK.includes(item.action) && !needsChat(row, item.action));  // 1.9.31: not a button that needs a chat the task does not have (the task page greys it: common.js `needsChat`)
     let main = null, used = new Set();
-    const goOn = items.some((item) => ["send", "answer"].includes(item.action)) && chatNew(row) && !row.starting;  // 1.9.13: not while the board makes the chat: a second press would make a second chat
+    const goOn = items.some((item) => ["send", "answer"].includes(item.action)) && newChatNow(row);
     if (hot) { main = DATA.serve ? needButton(row, hot) : actionButton(row, hot, "br-main"); used.add(hot); }  // 1.9.5: on a served board the button opens the task page at the card that needs the person (the card has the decision)
     else if (goOn) main = goOnButton(row.name, "br-main");
     else if (row.status === "closed" && !handedOff(row) && row.reopen && typeof SERVE !== "undefined" && typeof REOPEN !== "undefined" && DATA.serve && SERVE.runs("reopen")) main = REOPEN.rowButton(row);
@@ -207,15 +207,15 @@
     }
     if (main && main.classList.contains("act") && !main.classList.contains("ro-ic")) main.classList.add("br-main");
     if (!main && needs(row) && row.status === "open") {  // it waits for the person and the board has no button for it: the main slot still says what to do (RULES 3)
-      if (row.waiting_why === "asking" && DATA.serve && !row.ask) {  // 1.9.3: the question is not held (after a start of the board it takes no chat back by itself): the person's click takes it back, and the row then shows its own buttons
-        main = h("button", {type: "button", class: "act hot br-main", title: [waitTip(row), t("board.answer.retake")].filter(Boolean).filter((line, at, all) => all.indexOf(line) === at).join("\n")}, t("board.action.answer"));
+      if (row.waiting_why === "asking" && DATA.serve && !row.ask && !needsChat(row, "question")) {  // 1.9.3: the question is not held (after a start of the board it takes no chat back by itself): the person's click takes it back, and the row then shows its own buttons
+        main = h("button", {type: "button", class: "act hot br-main", title: [String(row.waiting_tip || "").trim(), t("board.answer.retake")].filter(Boolean).join("\n")}, t("board.action.question"));  // 1.9.31: the question's own words and what the click does (not "the board cannot answer it"); Answer..., as the question's form is named
         main.addEventListener("click", () => {
           main.disabled = true;
           ACTIONS.call("/api/retake", {task: row.name}, {act: "retake"}).then(() => SERVE.done(), (error) => { main.disabled = false; SERVE.failed(error); });
         });
       }
-      else if (row.waiting_why === "asking") { main = h("button", {type: "button", class: "act hot br-main is-off", "aria-disabled": "true", title: [waitTip(row), t("desk.wait.asking")].filter(Boolean).filter((line, at, all) => all.indexOf(line) === at).join("\n")}, t("board.action.answer")); }
-      else if (chatNew(row) && !row.starting) main = goOnButton(row.name, "br-main");  // 1.9.7: it waits (stopped, ...) with no chat to talk to and the list has no send or answer for it: the one thing that goes on is a new chat, as on the task page
+      else if (row.waiting_why === "asking" && !needsChat(row, "question")) { main = h("button", {type: "button", class: "act hot br-main is-off", "aria-disabled": "true", title: [waitTip(row), t("desk.wait.asking")].filter(Boolean).filter((line, at, all) => all.indexOf(line) === at).join("\n")}, t("board.action.answer")); }
+      else if (newChatNow(row) || (live && guardNewChat(row))) main = goOnButton(row.name, "br-main");  // 1.9.31: also a linked chat that lost its extension for good, as the task page's guard card offers  // 1.9.7: it waits (stopped, ...) with no chat to talk to and the list has no send or answer for it: the one thing that goes on is a new chat, as on the task page
       else if (chatGone(row) && row.chat.why) { main = goOnButton(row.name, "br-main is-off"); main.disabled = true; main.title = t("board.vs.why." + row.chat.why); }  // the chat is out of reach for another reason (the host is down): the same button, grey, with the reason
     }
     if (main && hot && !main.getAttribute("title") && !main.disabled) main.title = [waitText(row), waitTip(row)].filter(Boolean).join("\n");  // what the button answers, on hover and on a long press
@@ -878,7 +878,7 @@
 
   function totals() {
     const open = rows.filter((row) => row.status === "open");
-    const waiting = rows.filter((row) => stateOf(row, live) === "waiting");
+    const waiting = rows.filter(waitsForYou);  // 1.9.31: the one count of "wait for you" (common.js)
     const briefs = rows.filter((row) => row.brief).map(figures);
     const usage = briefs.filter((brief) => brief.aiu !== null && brief.aiu !== undefined).map((brief) => brief.aiu);
     return {open: open.length, need: waiting.length, longest: waiting.length ? Math.max(...waiting.map((row) => row.waited_s || 0)) : 0, work: sum(briefs.map((brief) => brief.active_s || 0)), credits: usage.length ? sum(usage) : null};

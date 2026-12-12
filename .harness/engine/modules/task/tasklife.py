@@ -450,12 +450,11 @@ def waiting(root: Path, task: str, data: Dict[str, Any]) -> Dict[str, str]:
     except Exception:  # noqa: BLE001 - a list must not fail over one task's checks
         pass
     mark = data.get("waiting")
-    held = waited_calls(root, task)
-    if held:
-        held = left_by_cancel(held, data, mark)
-    if isinstance(mark, dict) and mark.get("why") == "accept" and mark.get("since") and isinstance(data.get("deliver"), dict) and data.get("status") == "open" and not held:
-        return {"why": "accept", "since": str(mark["since"])}  # delivered: the person accepts the work. An unconfirmed requirement does not cover it (1.7.38, C12 TB-01); the page can show both. A call held for an answer still comes first
-    if data.get("tier") == "full" and not tasks.plan_approved(root, task, data) and task_ops.req_state(root, task) in ("open", "changed"):
+    held = held_waits(root, task, data)
+    req_waits = tasks.needs_req(data) and not tasks.plan_approved(root, task, data) and task_ops.req_state(root, task) in ("open", "changed")
+    if isinstance(mark, dict) and mark.get("why") == "accept" and mark.get("since") and isinstance(data.get("deliver"), dict) and data.get("status") == "open" and not held and not req_waits:
+        return {"why": "accept", "since": str(mark["since"])}  # delivered: the person accepts the work. A call held for an answer still comes first, and (1.9.31) so does a requirement a full task stands on that is not confirmed: work is not accepted on it (`accept.deliver` refuses it too)
+    if req_waits:
         try:
             written = datetime.fromtimestamp((tasks.task_dir(root, task) / tasks.REQ_FILE).stat().st_mtime, timezone.utc).isoformat()
         except OSError:
@@ -512,6 +511,13 @@ def left_by_cancel(held: List[Dict[str, Any]], data: Dict[str, Any], mark: Any) 
         if seen > cut:
             out.append(item)
     return out
+
+
+def held_waits(root: Path, task: str, data: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """1.9.31: THE held calls of a task that wait for the person: those the agent waits for (`waited_calls`), less those a Stop of the person cut off (`left_by_cancel`). `waiting` decides by them, and a row's
+    `held_calls` counts them (`task_row`), so the list, the task page, Super and `task list` show the same calls."""
+    held = waited_calls(root, task)
+    return left_by_cancel(held, data, data.get("waiting")) if held else held
 
 
 def waited_calls(root: Path, task: str) -> List[Dict[str, Any]]:
@@ -1272,6 +1278,10 @@ def task_row(root: Path, task: str, data: Optional[Dict[str, Any]], everything: 
             row["open_conn"] = opened
         if data.get(LINKS_KEY):
             row["open_links"] = True
+    if is_open and not aside:
+        calls = len(held_waits(root, task, data))
+        if calls:
+            row["held_calls"] = calls  # 1.9.31: the one count of held calls that wait for the person, whatever else the task waits for: the shield of every place (common.js `heldCall`) reads it
     if row["state"] == "unheld":
         left = seconds_since(data.get("updated_at", ""))
         row["unheld_s"] = round(left) if left is not None else None  # how long nobody has touched it
@@ -1303,7 +1313,7 @@ def list_tasks(root: Path, everything: bool = False, hold: bool = False) -> Dict
     rows.sort(key=lambda row: row["updated_at"], reverse=True)
     rows.sort(key=lambda row: (STATES.index(row["state"]), -(row["waited_s"] or 0)))
     return {
-        "tasks": rows, "open": len([row for row in rows if row["status"] == "open"]), "waiting": len([row for row in rows if row["waiting"]]),
+        "tasks": rows, "open": len([row for row in rows if row["status"] == "open"]), "waiting": len([row for row in rows if row["status"] == "open" and row["state"] == "waiting"]),  # 1.9.31: the count of the board's "wait for you" (common.js `waitsForYou`): open, and the one state says waiting
         "paused": len([row for row in rows if row.get("paused_since")]),
         "promote_queue": promote_queue(root),
     }

@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import unittest
 from pathlib import Path
-from unittest import mock
 
 import support  # noqa: F401 - the engine on sys.path
 from modules.task import taskboard
@@ -23,27 +22,24 @@ class HeldCallTests(unittest.TestCase):
 
     def test_a_held_call_comes_first_whatever_the_task_waits_for_before_it(self) -> None:
         for why in ("req", "plan", "promote", "recover", "review"):
-            row = self.row(why)
-            with mock.patch.object(taskboard.tasklife, "waited_calls", return_value=[{"code": "A"}, {"code": "B"}]):
-                taskboard.with_held_call(Path("."), row, ("approve-action",))
+            row = dict(self.row(why), held_calls=2)  # 1.9.31: counted once, by `tasklife.task_row` (`held_waits`)
+            taskboard.with_held_call(Path("."), row, ("approve-action",))
             self.assertEqual([item["action"] for item in row["actions"]][:2], ["approve-action", "confirm-req"], why)
             self.assertEqual(row["held_calls"], 2)
 
     def test_nothing_changes_without_a_held_call_or_when_the_call_is_the_reason_already(self) -> None:
         row = self.row("req")
-        with mock.patch.object(taskboard.tasklife, "waited_calls", return_value=[]):
-            taskboard.with_held_call(Path("."), row, ("approve-action",))
+        taskboard.with_held_call(Path("."), row, ("approve-action",))
         self.assertNotIn("held_calls", row)
         self.assertEqual(row["actions"][0]["action"], "confirm-req")
         for why in ("outbox", "asking", "stopped", ""):
-            row = self.row(why)
-            with mock.patch.object(taskboard.tasklife, "waited_calls", side_effect=AssertionError("not asked")):
-                taskboard.with_held_call(Path("."), row, ("approve-action",))
-            self.assertNotIn("held_calls", row)
-        row = self.row("req")
-        with mock.patch.object(taskboard.tasklife, "waited_calls", return_value=[{"code": "A"}]):
-            taskboard.with_held_call(Path("."), row, ())  # the board does not serve the approval: no button
-        self.assertNotIn("held_calls", row)
+            row = dict(self.row(why), held_calls=1)
+            taskboard.with_held_call(Path("."), row, ("approve-action",))
+            self.assertNotIn("approve-action", [item["action"] for item in row["actions"]], why)  # the count stays (the shield); the button is the wait's own
+            self.assertEqual(row["held_calls"], 1)
+        row = dict(self.row("req"), held_calls=1)
+        taskboard.with_held_call(Path("."), row, ())  # the board does not serve the approval: no button
+        self.assertEqual(row["actions"][0]["action"], "confirm-req")
 
     def test_the_shield_and_the_rail_cover_every_kind_of_held_call(self) -> None:
         common, win = source("common.js"), source("taskwin.js")

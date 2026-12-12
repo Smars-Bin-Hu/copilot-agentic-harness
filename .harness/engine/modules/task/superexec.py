@@ -12,7 +12,7 @@ A pure function: it reads no file, starts no thread and writes nothing. The call
 The rule: code checks facts only; the agent judges what the person meant; the person undoes a mistake. Code does not read the person's words for meaning (no keywords, no "not", no question test, no "did the person name this task").
 A `do` needs: (1) the turn is `ask`; (2) the action is in CAN_PRESS; (3) a send with `new_chat` is a card while the task's chat is bound; (4) `superact.check` says ok now; (5) the row exists; (6) what the page would ask is answered, or the item is a card (see `dialog`);
 (7) an item that repeats an earlier one of the call is `no` (`dup`); (8) an item that needs an earlier `do` of the same task waits (`AFTER`). "All" is expanded by the agent into one item per task. `words` and `picked` are kept for the callers: only `calls_of` and `dialog` read `words`
-(the text sent to a chat that waits for the person's own answer, a close reason, its length). Words in a task's files never come in here.
+(a close reason). Words in a task's files never come in here.
 """
 
 from __future__ import annotations
@@ -103,7 +103,8 @@ def works(row: Dict[str, Any]) -> bool:
 
 
 OWN_WORDS = ("question", "asking", "stopped")  # the chat waits for the person's answer: in its ask tool as the host tells it (`question`), as the hook marked it (`asking`: the row says this while the
-# link has not seen the request), or after it stopped. `superdirect.send` then says the text to the chat as the answer, whatever the row says: it must be the person's own words
+# link has not seen the request), or after it stopped. `superdirect.send` then says the text to the chat as the answer. 1.10 (the person, 2026-12-11): that text is Super's, as the card shows it, never the
+# person's sentence (it speaks to Super: "tell both waiting tasks to go on"). A `fields` send to such a task is its plain text, not the kind's work template (`superrun.compose`, the card).
 
 
 def put(task: str, path: str, **body: Any) -> Dict[str, Any]:
@@ -118,8 +119,7 @@ def calls_of(key: str, proposal: Dict[str, Any], row: Dict[str, Any], words: str
     """The calls the page would send for this proposal (Table B of the inventory). The caller has checked that it may press."""
     task = proposal["task"]
     if key == "send":
-        text = words.strip() if row.get("waiting_why") in OWN_WORDS else proposal["text"]  # the answer to the task's own question is the person's own words
-        body: Dict[str, Any] = {"text": text}
+        body: Dict[str, Any] = {"text": proposal["text"]}  # what the card shows, also to a task that waits for an answer (1.10)
         if proposal.get("new_chat") is True:
             body["new_chat"] = True
         first = [dict(act_call(task, "resume"), wait="unpaused")] if row.get("paused_since") else []
@@ -181,8 +181,6 @@ def dialog(key: str, proposal: Dict[str, Any], row: Dict[str, Any], words: str, 
             return "card", "reopen-new"
     if key == "pause" and works(row):
         return "card", "working"
-    if key == "send" and row.get("waiting_why") in OWN_WORDS and not 0 < len(words.strip()) <= superact.MAX_SEND:
-        return "card", "words"
     if key == "dismiss action" and not held_codes(row):
         return "card", "codes"
     return "", ""

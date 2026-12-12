@@ -256,6 +256,7 @@ const WORKBENCH = (function () {
       if (popOut) items.push(menuItem(t("super.sp.popout"), popOut.title, () => popOut.click(), popOut.disabled));
       const shut = sv.querySelector(".sa-team .sa-closed");  // the closed tasks (the graph's "Closed N" chip): a list to open one again
       if (shut) items.push(menuItem(shut.textContent.trim() || t("super.wb.bridge.closed.tip"), t("super.wb.bridge.closed.tip"), () => { const box = moreBtn.getBoundingClientRect(); bridgeCalls.closed(box.right - 220, box.bottom + 4); }));
+      if (superView.power) items.push(menuItem(t("super.power.close"), t("super.power.close.tip"), () => superView.power.close(), superView.power.state() !== "on"));  // 1.10: lets Super's two chats go
       items.push(h("i", {class: "sp-msep", role: "separator"}));
       // Archive this chat (F15): the server keeps today's chat out of the history (superbrain.history_act answers "today"); until it can, the item says why and does nothing.
       items.push(menuItem(t("super.sp.archive"), t("super.sp.archive.off"), () => undefined, true, "bad"));
@@ -338,7 +339,8 @@ const WORKBENCH = (function () {
         pane.append(pop);
         panels2.bind(pane);
       }
-      if (sv.parentNode !== pane) pane.insertBefore(sv, pop.parentNode === pane ? pop : null);  // 1.9.2 (P1): not a one-time flag: anything that put the chat back in the board's column (a redraw, a restore order) is undone at the next show
+      if (sv.parentNode !== pane) pane.insertBefore(sv, pop.parentNode === pane ? pop : null);
+      if (superView.power && superView.power.node.parentNode !== pane) pane.append(superView.power.node);  // 1.10: a closed Super, and its opening and closing, cover the whole pane  // 1.9.2 (P1): not a one-time flag: anything that put the chat back in the board's column (a redraw, a restore order) is undone at the next show
     }
     function onShow() {
       if (open) return;

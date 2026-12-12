@@ -37,7 +37,7 @@ def model_plan(root: Path, link: Any) -> Dict[str, Any]:
         models = [item for item in link.model_list() if isinstance(item, dict) and item.get("id")]
     except Exception:  # noqa: BLE001 - a helper: the host chooses
         models = []
-    found = next((item for item in models if item["id"] == superbrain.MODEL_ID), None) or next((item for item in models if "haiku" in str(item["id"]).lower()), None)
+    found = next((item for item in models if item["id"] == superbrain.model_of(models)), None) or next((item for item in models if item["id"] == superbrain.MODEL_ID), None) or next((item for item in models if "haiku" in str(item["id"]).lower()), None)
     if not found:
         return {}
     choice = thinkfacts.sized(root, link, ahp.model_choice(found)) or ahp.model_choice(found)  # a model whose price steps up is named with the size under the step: never the 1M window

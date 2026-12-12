@@ -194,6 +194,7 @@
         ".harness/tests/test_superstops.py",
         ".harness/tests/test_superadvice.py",
         ".harness/tests/test_superchats.py",
+        ".harness/tests/test_superpower.py",
         ".harness/tests/test_superspare.py",
         ".harness/tests/test_superroute.py",
         ".harness/tests/test_superdirect.py",

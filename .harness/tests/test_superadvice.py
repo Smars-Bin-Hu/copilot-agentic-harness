@@ -12,7 +12,7 @@ from unittest import mock
 
 import support  # noqa: F401 - puts the engine on the path
 from core import tasks
-from modules.task import boardtopics, superadvice, superhome, superjournal, superpreview, superstops
+from modules.task import boardtopics, superadvice, superbrain, superhome, superjournal, superpreview, superstops
 from test_boardtopics import Clock, fake_board
 from test_superstops import NAMES, StopCase, stamp
 from test_superview import result, row
@@ -53,6 +53,18 @@ class TriggerTests(AdviceCase):
         self.assertIn("VERDICT: pass or hold", text)
         self.assertEqual(self.names_of(text), [NAMES[0]])  # its own brief, no other task's
         self.assertEqual(self.advice_of(item), {"state": "reading"})
+
+    def test_the_advice_is_asked_in_the_reply_language(self) -> None:  # H5: "Super read it" came in English while the person had chosen Chinese
+        self.wait(NAMES[0])
+        self.brain.tick()
+        self.assertTrue(self.link.sent[-1]["text"].endswith("\n\n" + superbrain.LANG_LINES["zh"]))  # the person chose none: the board's language (zh in the tests)
+        self.answer(GOOD)
+        self.brain.ask("hello", lang="en")
+        self.answer("Ok.")
+        self.wait(NAMES[1], "req", "# Requirement\nRebuild the customer table.\n")
+        self.brain.tick()
+        self.assertIn("confirm its requirement", self.link.sent[-1]["text"])
+        self.assertTrue(self.link.sent[-1]["text"].endswith("\n\n" + superbrain.LANG_LINES["en"]))
 
     def test_a_requirement_gets_one_too_and_says_requirement(self) -> None:
         self.wait(NAMES[1], "req", "# Requirement\nRebuild the customer table.\n")

@@ -105,7 +105,7 @@ KNOWN_POST = frozenset((
     "/api/intake", "/api/integrity", "/api/kb", "/api/language", "/api/live", "/api/machine", "/api/making", "/api/meter", "/api/pair", "/api/propose/dismiss", "/api/propose/start", "/api/queue",
     "/api/reach", "/api/ready", "/api/reboard", "/api/reopen", "/api/report/save", "/api/resume", "/api/retake", "/api/rewind", "/api/rounds", "/api/run", "/api/send", "/api/setting",
     "/api/setup", "/api/shutdown", "/api/skill", "/api/status", "/api/storage", "/api/steer", "/api/stop", "/api/subagents", "/api/super", "/api/super/ask", "/api/super/clean", "/api/super/history",
-    "/api/super/history/act", "/api/think", "/api/super/learned", "/api/super/loops", "/api/super/preview", "/api/super/pulse", "/api/super/recharge", "/api/super/route", "/api/super/seen", "/api/super/send",
+    "/api/super/history/act", "/api/think", "/api/super/learned", "/api/super/loops", "/api/super/power", "/api/super/preview", "/api/super/pulse", "/api/super/recharge", "/api/super/route", "/api/super/seen", "/api/super/send",
     "/api/super/settings", "/api/super/day", "/api/super/stop", "/api/super/talk", "/api/super/undo", "/api/super/unqueue", "/api/tell", "/api/term", "/api/title", "/api/undo", "/api/unqueue", "/api/update", "/api/verdict", "/api/void",
     "/api/stream", "/api/state", "/api/notice", "/api/numbers", "/api/part", "/api/look",
 ))  # 1.9.x: the POST paths the handler answers; the meter names any other path `http POST other` (test_meter checks this list against the handler)
@@ -526,7 +526,7 @@ class Board:
         self.version = disk_version(root)  # the release this process loaded: code changed on disk is not used until the board starts again (B63)
         self.checker = reachcheck.Checker(root)  # the board looks at the outside connections itself, in the background (1.7.19)
         self.help = helpchat.Help(root, self.link)  # 1.9.8: the Help window's chat (`/api/skill` step `help`); it reads and starts nothing until a question is asked
-        self.brain = superbrain.Brain(root, self.link, self.rows, served=lambda: self.served)  # 1.8.1: the super agent chat (`/api/super/ask`, `/api/super/talk`)
+        self.brain = superbrain.Brain(root, self.link, self.rows, served=lambda: self.served, opened=False)  # 1.8.1: the super agent chat (`/api/super/ask`, `/api/super/talk`)
         self.loops = superloops.Loops(root)  # step 21: what the person waits for (`loops.json`); the topic's work checks it, the runner opens it
         self.away = superday.Away(root)  # step 21: the last time the Super page was seen, and the block "while you were away"
         self.brain.loops, self.brain.away = self.loops, self.away
@@ -4802,6 +4802,17 @@ def handler_for(board: Board) -> type:
                     return self.answer(200, {"ok": True, "settings": superhome.settings(board.root)})
                 except Exception as error:  # noqa: BLE001 - the page keeps what it shows
                     return self.answer(500, {"error": str(error)})
+            if path == "/api/super/power":  # 1.10: Super is closed until the person opens it ({on?: bool}): without `on` a read; `on: true` opens it (its two chats are bound, the standby made), `on: false` closes it (both are let go). `{ok: true, power: {state, steps, percent, why, model}}`. It starts and ends sessions of the agent: the paired browser only, the read too
+                if not board.paired(self.token()):
+                    return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
+                wanted = data.get("on")
+                if wanted is not None and not isinstance(wanted, bool):
+                    return self.answer(200, {"ok": False, "why": "outside"})
+                try:
+                    power = board.brain.power
+                    return self.answer(200, {"ok": True, "power": power.open() if wanted is True else power.close() if wanted is False else power.view()})
+                except Exception as error:  # noqa: BLE001 - the page keeps what it shows
+                    return self.answer(500, {"error": str(error)})
             if path == "/api/super/talk":  # the conversation of today, the state, the spend and the limit: a read
                 try:
                     return self.answer(200, board.brain.talk())
@@ -4845,7 +4856,7 @@ def handler_for(board: Board) -> type:
                     return self.answer(500, {"error": str(error)})
             if path == "/api/super/pulse":  # 1.8.47: a mark of the bound chats from memory, asked often; the page runs its full /api/super poll when the mark changes
                 try:
-                    return self.answer(200, {"pulse": board.link.pulse()})
+                    return self.answer(200, {"pulse": board.link.pulse(), "power": board.brain.power.state})  # 1.10: `power`: off | opening | on | closing, for the Super button
                 except Exception as error:  # noqa: BLE001 - the page keeps its 5 s poll
                     return self.answer(500, {"error": str(error)})
             if path == "/api/super":  # the super agent view (1.8.1): what waits for the person across the open tasks, from the same rows as /api/board; a read, with the same checks

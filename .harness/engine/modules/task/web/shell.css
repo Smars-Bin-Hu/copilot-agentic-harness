@@ -95,4 +95,6 @@ html.lite .pal,html.lite .setp{background:var(--card)}
 @container brt (max-width:440px){.br-top .br-bn{display:none}.br-top h1{padding:0}}
 .br-super{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 12px;border-color:transparent;background:var(--track);margin:0}
 .br-super:hover{background:var(--hover);border-color:var(--line2)}
+.br-super.on{border-color:var(--good-dot)}
+.br-super.moving{opacity:.7}
 @media (max-width:560px){.br-super .sw{display:none}.br-super{padding:0 10px}}

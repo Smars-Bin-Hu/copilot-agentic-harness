@@ -206,6 +206,26 @@ class ApproveTwiceTests(PromoteCase):
         self.assertEqual(str(said.exception), messages.text("promote.changed"))
 
 
+class PromptRuleTests(PromoteCase):
+    def test_the_rule_of_each_prompt_follows_the_approval_of_the_promote(self) -> None:  # W1-06: after the approval the rule still said promote was not the agent's command
+        def told() -> str:
+            return self.context(self.prompt("go on"))
+
+        not_yours = task_ops.say("task.inject.decide")
+        run_it = task_ops.say("task.inject.decide.promote")
+        task = self.flow({"repo_b/src/a.sql": "select 1, 2;\n"})
+        self.assertIn(not_yours, told())
+        self.dry_run(task)
+        self.assertIn(not_yours, told())
+        self.approve(task)
+        said = told()
+        self.assertIn(run_it, said)
+        self.assertNotIn(not_yours, said)
+        self.assertNotIn("{decide}", said)
+        self.promote_now(task)
+        self.assertIn(not_yours, told(), "the promote is done: nothing is approved to run any more")
+
+
 class CheckTests(PromoteCase):
     def say(self, request_id: str) -> str:
         return self.refused("task", "promote", "--task", request_id, "--dry-run")

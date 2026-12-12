@@ -136,7 +136,7 @@ const MACHINE = (function () {
         (error) => { caSaid.replaceChildren(h("span", {class: "bad"}, error.message)); }).then(() => { make.disabled = false; });
     });
     drop.addEventListener("click", () => { drop.disabled = true; ask("drop").then((state) => { host.value = ""; proxy.value = ""; paint(state); said.replaceChildren(); caSaid.replaceChildren(...[hostNote(state)].filter(Boolean)); }, (error) => { caSaid.replaceChildren(h("span", {class: "bad"}, error.message)); }).then(() => { drop.disabled = false; }); });
-    return {title: t("tools.local.title"), tip: t("tools.local.tip"), sub: t("tools.local.lead"), body, foot: []};
+    return {title: t("tools.local.title"), tip: t("tools.local.tip"), sub: t("tools.local.lead"), body, foot: [], proxy};  // `proxy`: the field, for the Save of Settings, Network (W14-08)
   }
 
   // --- Tool packs --------------------------------------------------------------------------------------------------------------------------------------

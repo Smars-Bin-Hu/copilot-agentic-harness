@@ -808,6 +808,34 @@ class BoardSteps(ServeCase):
         self.assertEqual(self.post("save", {"part": "advanced", "skill_prefix": "Bad Word"})[0], 409)
         self.assertEqual(self.post("save", {"part": "advanced"}, cookie="x")[0], 403)
 
+    def test_the_network_save_keeps_the_proxy_and_refuses_one_that_is_no_address(self) -> None:  # W14-08: "Saved", and the field was empty after a reload; nonsense was "Saved" too
+        def save(proxy: str, install: str = "") -> Any:
+            return self.post("save", {"part": "advanced", "install_command": install, "proxy": proxy, "stamp": self.post("state")[1]["result"]["stamp"]})
+
+        def policies() -> Dict[str, bytes]:
+            return {path.name: path.read_bytes() for path in (self.root / ".harness" / "policies").glob("*.json")}
+
+        def shown() -> str:  # what the Network part fills its field with after a reload (machine.js: the kept proxy first)
+            return self.post("", {"step": "state"}, "/api/machine")[1]["result"]["bundle"]["proxy"]
+
+        with mock.patch.dict(os.environ), mock.patch.object(launchenv, "_system_proxies", return_value={}), mock.patch.object(launchenv, "looked_up", return_value={"found": "", "by": ""}), \
+                mock.patch.object(boardserve.Board, "apply_local", return_value={"state": "same"}) as host:
+            for name in launchenv.PROXY_NAMES:
+                os.environ.pop(name, None)
+            status, data, _ = save("proxy.example.test:3128")
+            self.assertEqual((status, data["result"]["saved"]), (200, True))
+            self.assertEqual(shown(), "proxy.example.test:3128")
+            host.assert_called_once()  # the agent host follows the new proxy
+            before = policies()
+            for bad in ("not a proxy:::", "proxy.example.test:99999"):
+                status, data, _ = save(bad, install="pip install {package}")
+                self.assertEqual(status, 409, bad)
+                self.assertIn(messages.text("launchenv.proxy.bad", value=bad), json.dumps(data, ensure_ascii=False).replace("\\\"", "\""), bad)
+                self.assertEqual(shown(), "proxy.example.test:3128", "nothing was written")
+                self.assertEqual(policies(), before, "the other fields of the Save were not written either")
+            self.assertEqual(save("")[0], 200)
+            self.assertEqual(shown(), "", "an empty field takes the kept proxy away")
+
     def test_the_host_button_restarts_the_host_only_while_no_chat_works(self) -> None:
         with mock.patch.object(vslink.VsLink, "restart_host", return_value={"state": "starting"}) as restart:
             self.agent_stopped()

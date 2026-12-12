@@ -307,6 +307,30 @@ def save_proxy(root: Path, raw: str) -> str:
     return found
 
 
+def checked_proxy(raw: str) -> str:
+    """The proxy field of Settings, Network as `host:port`, or "" when it is empty. ValueError, with the plain reason, when it is not an address (W14-08: such a value was "Saved")."""
+    text = str(raw or "").strip()
+    found = proxy_address(text)
+    if text and not found:
+        raise ValueError(say("launchenv.proxy.bad", value=text[:80]))
+    return found
+
+
+def keep_proxy(root: Path, raw: str) -> bool:
+    """Settings, Network, Save (W14-08): the proxy field as the person left it is this computer's proxy. Empty takes a kept one away; the value the board's programs use already
+    (the environment, the system, the company's recipe) is not written again. ValueError when it is not an address. True when the setting changed."""
+    found = checked_proxy(raw)
+    kept = settings(root)["proxy"]
+    if not found:
+        if kept:
+            conn_core.write_env(root, {PROXY_KEY: None})
+        return bool(kept)
+    if found == kept or found == proxy_found(root)[0]:
+        return False
+    save_proxy(root, found)
+    return True
+
+
 def system_bypass(platform: str = sys.platform) -> List[str]:
     """The addresses the system's proxy setting leaves out (Windows `ProxyOverride`, macOS exceptions), for NO_PROXY. [] when they cannot be read: a helper, never an error."""
     found: List[str] = []
@@ -478,7 +502,7 @@ def proxy_address(text: str) -> str:
     """`http://127.0.0.1:9000/` → `127.0.0.1:9000`; "" when it is not an address."""
     text = str(text or "").strip()
     text = re.sub(r"^[a-z]+://", "", text).split("/")[0].split("@")[-1]
-    return text if re.match(r"^[A-Za-z0-9.\-\[\]:]+:\d{1,5}$", text) else ""
+    return text if re.match(r"^[A-Za-z0-9.\-\[\]:]+:\d{1,5}$", text) and 0 < int(text.rsplit(":", 1)[1]) <= 65535 else ""  # W14-08: port 99999 was taken
 
 
 def pem_blocks(text: str) -> List[str]:

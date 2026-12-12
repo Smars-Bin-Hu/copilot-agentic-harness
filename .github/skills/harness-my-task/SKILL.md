@@ -25,7 +25,7 @@ Do not use it for a plain question answered from what you know, which touches no
 
 ## Prerequisites
 
-- The session id: the rules at the top of every prompt have a line "Current session id". Use it as written for `--session-id`.
+- The session id: the rules at the top of every prompt have a line "Current session id". Use it as written for `--session-id`. Only `task new`, `task fork`, `task propose`, `task open` and `task review after` take it; `task deliver`, `task set-domain` and every other command refuse it.
 - Every command is `harness <command>`.
 
 ## Step-by-Step Workflows

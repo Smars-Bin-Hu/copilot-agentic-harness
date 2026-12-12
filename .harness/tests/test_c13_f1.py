@@ -804,6 +804,10 @@ class AutorunRefusalIsFilledTests(unittest.TestCase):
             wanted = {name for _text, name, _spec, _conv in string.Formatter().parse(messages.table(language)["gate.external.autorun"]) if name}
             self.assertEqual(wanted, {"what", "call", "command", "system"}, language)
 
+    def test_it_promises_no_line_in_the_questions_file(self) -> None:  # W12-03: the main agent's refusal said a line goes into QUESTIONS.md; only a worker's call is parked there (`gate.handler.handle`)
+        for language in ("en", "zh"):
+            self.assertNotIn("QUESTIONS.md", self.said(language), language)
+
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class PageScriptsParseTests(unittest.TestCase):

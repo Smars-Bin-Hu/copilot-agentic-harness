@@ -3058,8 +3058,12 @@ class Board:
         if part == "repos":
             return {"saved": True, "n": core_wizard.save_repos(self.root, data)}
         if part == "advanced":  # Settings, Advanced: three fields; no sync and no doctor run
+            proxy = data.get("proxy") if isinstance(data.get("proxy"), str) else None  # W14-08: Settings, Network sends its proxy field with this Save
+            if proxy is not None:
+                launchenv.checked_proxy(proxy)  # ValueError before anything is written
             core_wizard.save_advanced(self.root, data)
-            return {"saved": True, "stamp": core_setup.stamp(self.root)}
+            moved = proxy is not None and launchenv.keep_proxy(self.root, proxy)
+            return {"saved": True, "stamp": core_setup.stamp(self.root), **({"agent_host": self.apply_local()} if moved else {})}
         if part == "kb":
             core_wizard.stamp_ok(self.root, data)
             core_wizard.mark(self.root)

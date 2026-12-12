@@ -65,14 +65,14 @@ DEFAULTS = {
     "max_jobs": 20,  # watched at once, by one board, over all tasks
     "error_limit": 3,  # errors in a row before it is `blind`
     "first_probe_seconds": 60,  # `harness job watch` waits this long for the board's first look
-    "give_up_factor": 3,  # `give_up` = expect x this, when the agent gives none
+    "give_up_hours": 6,  # when the agent gives none: a fixed time, never a multiple of `expect` (that is a guess, often far off)
     "give_up_max_hours": 24,
     "every_min_seconds": 60,  # the shortest look interval the agent may ask for
     "every_default_low": 120,  # the default interval is expect / 15, kept between these
     "every_default_high": 900,
 }
 RANGES = {
-    "warm_minutes": (1, 60), "max_jobs": (1, 200), "error_limit": (1, 20), "first_probe_seconds": (5, 120), "give_up_factor": (1, 20),
+    "warm_minutes": (1, 60), "max_jobs": (1, 200), "error_limit": (1, 20), "first_probe_seconds": (5, 120), "give_up_hours": (1, 72),
     "give_up_max_hours": (1, 72), "every_min_seconds": (10, 3600), "every_default_low": (30, 3600), "every_default_high": (60, 7200),
 }
 
@@ -364,7 +364,8 @@ def register(root: Path, task: str, label: str, probe: str, done: str, fail: str
     cap = max(limits["give_up_max_hours"] * 3600, expect)  # a job expected to run longer than the cap is given at least its own length
     if give_up and give_up < expect:
         raise WatchError("job.give_up_short")
-    give_up = min(give_up or expect * limits["give_up_factor"], cap)
+    fixed = limits["give_up_hours"] * 3600
+    give_up = min(give_up or (fixed if expect < fixed else cap), cap)  # expected to run that long or longer: the cap
     others = [item for name, item in watching(root) if not (name == task and item.get("probe") == probe)]
     if len(others) >= limits["max_jobs"]:
         raise WatchError("job.too_many", most=limits["max_jobs"])

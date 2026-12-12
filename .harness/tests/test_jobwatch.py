@@ -210,6 +210,12 @@ class JobWatchTests(HarnessTestCase):
         found = watches.look(self.root, TASK, record["id"], runner=runner, now=1100.0, limits=self.limits, judged=lambda command: (False, "", "", "job.not_read"))
         self.assertEqual((found["state"], runner.calls), ("blind", []))
 
+    def test_the_default_give_up_time_does_not_follow_the_guess(self) -> None:
+        for expect, hours in ((60, 6), (5400, 6), (5 * 3600, 6), (6 * 3600, 24), (30 * 3600, 30)):
+            with self.subTest(expect=expect):
+                self.assertEqual(hours * 3600, self.record(expect=expect)["give_up"])
+        self.assertEqual(1200, self.record(give_up=1200)["give_up"], "what the agent gives is kept")
+
     def test_past_give_up_it_times_out_and_the_person_can_wait_longer(self) -> None:
         record = self.record(give_up=1200)
         found = self.look(record, (0, "RUNNING"), at=1000.0 + 1300)

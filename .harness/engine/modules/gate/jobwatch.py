@@ -191,7 +191,7 @@ def register(subparsers: Any, repo_root: Callable[[], Path]) -> None:
     watching.add_argument("--done", required=True, help="a regular expression: the output means the job ended well")
     watching.add_argument("--fail", default="", help="a regular expression: the output means the job failed (checked first)")
     watching.add_argument("--expect", required=True, help="how long it should take: 20m, 90m, 2h")
-    watching.add_argument("--give-up", default="", help="stop looking after this long (default: 3 x --expect, at most 24h)")
+    watching.add_argument("--give-up", default="", help="stop looking after this long (default 6h; 24h when --expect is 6h or more; at most 24h)")
     watching.add_argument("--every", default="", help="time between looks (default: --expect / 15, at least 20s for a job of up to 15m, 2m to 15m for a longer one; not under 1m when you give it)")
     watching.add_argument("--then", default="", help="one sentence: what you will do first when it ends (it comes back in the message that wakes you)")
     watching.add_argument("--task", default="", help="the task (its name); left out, the one open task")

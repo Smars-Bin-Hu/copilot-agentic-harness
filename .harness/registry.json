@@ -244,6 +244,7 @@
         ".harness/tests/test_page_contradictions.py",
         ".harness/tests/test_propose_dismiss_undo.py",
         ".harness/tests/test_walk_inputs_1930.py",
+        ".harness/tests/test_superonecard.py",
         ".harness/tests/test_v195_area_fixes.py",
         ".harness/tests/test_v197_be.py",
         ".harness/tests/test_v198_be.py",

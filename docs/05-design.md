@@ -103,7 +103,7 @@ task close -> the report is written by itself
 A conversation gets compressed, and sessions change. So the state of a task is all in files:
 
 - `TASK.md` is the handover file: how far it is, the next step, what is decided. A new session picks up by reading just this.
-- `REQ.md` is the requirement. The agent writes it from the conversation and you confirm it; when the requirement changes in the conversation, it changes this file first. An independent check goes by it alone.
+- `REQ.md` is the requirement. The agent writes it from the conversation; on the `full` tier and for the kind `other` you confirm it before the plan and the delivery (for `qa`, `rca` and `design` nothing waits for a confirmation, and you judge the delivery when you accept); when the requirement changes in the conversation, it changes this file first. An independent check goes by it alone.
 - `.task/task.json` is the state for machines to read. `task list` reads it, not Markdown: progress an agent writes by hand misses ticks and gets things wrong.
 
 Why your exact words are not kept: a prompt may leave things out or be unclear, and the requirement changes over several turns. The exact words are not the requirement.

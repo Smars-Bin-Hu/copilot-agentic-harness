@@ -58,6 +58,11 @@ def deliver(root: Path, raw_task: str = "", summary: str = "", skipped: Optional
         task_ops.require_open(data)
         if tasks.autorun_live(data):  # the same, under the lock: a run switched on in between
             raise CommandError(say("accept.autorun"))
+        state = task_ops.req_state(root, task) if tasks.needs_req(data) else ""
+        if state == "unwritten":  # 1.9.31: a full task (dev, test, kb) and a task of kind `other` stand on a requirement the person confirmed (`tasks.needs_req`); a template REQ.md is no requirement at all
+            raise CommandError(say("accept.req_unwritten", task=task_ops.name_of(task)))
+        if state in ("open", "changed"):  # written, and it waits for the person's confirmation (the same states as the board's wait `req`)
+            raise CommandError(say("accept.req_open", task=task_ops.name_of(task)))
         data["deliver"] = {
             "at": utc_now(), "summary": text, "skipped": [one_line(line, SKIPPED_CHARS) for line in (skipped or []) if one_line(line, SKIPPED_CHARS)][:SKIPPED_MAX],
             **({"todo_open": one_line(todo_open, 300)} if left else {}),

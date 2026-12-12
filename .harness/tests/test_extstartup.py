@@ -103,7 +103,8 @@ class RejoinTests(GuardLinkCase):
 
     def test_the_card_of_a_bound_chat_goes_on_in_a_new_chat(self) -> None:
         desk = (Path(__file__).resolve().parents[1] / "engine" / "modules" / "task" / "web" / "desk.js").read_text(encoding="utf-8")
-        self.assertIn('if (code === "nostart" && desk.chat && desk.chat.bound && SERVE.runs("send"))', desk)
+        self.assertIn('if (code === "nostart" && guardNewChat(desk)) {', desk)  # 1.9.31: the same answer as the list row (common.js)
+        self.assertIn('row.chat && row.chat.bound && row.chat.guard && row.chat.guard.state === "nostart") && SERVE.runs("send");', (Path(__file__).resolve().parents[1] / "engine" / "modules" / "task" / "web" / "common.js").read_text(encoding="utf-8"))
         self.assertIn('button.addEventListener("click", () => chatGoOn(desk.name));', desk)
         self.assertIn("new chat", messages.table("en")["guard.reason.nostart"])  # the English table, not the process language: test_judgeguard leaves zh behind when it runs first (also on e4d5a904)
 

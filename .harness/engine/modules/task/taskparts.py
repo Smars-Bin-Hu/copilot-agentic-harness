@@ -87,7 +87,7 @@ def core(root: Path, name: str, served: Any = ()) -> Dict[str, Any]:
         "ran": taskdesk.ran_view(root, task) if is_open else [], "accept": accept.view(data), "history": events,
         "plan_approval": taskdesk.plan_approval(root, task, data), "req_approval": taskdesk.req_approval(root, task, data), "promote_stamp": taskdesk.promote_stamp(data),
         "todo_left": len(task_ops.todo_left(root, task)), "req_placeholders": task_ops.req_placeholders(root, task) if is_open else 0, "req_sections": task_ops.req_unfilled(root, task) if is_open else [],
-        "req_unconfirmed": taskdesk.needs_req(data) and is_open and task_ops.req_state(root, task) in ("open", "changed"),
+        "needs_req": taskdesk.needs_req(data), "req_unconfirmed": taskdesk.needs_req(data) and is_open and task_ops.req_state(root, task) in ("open", "changed"),
         "plan_after_req": row.get("waiting_why") == "req" and bool(tasks.plan_digest(root, task)) and not tasks.plan_approved(root, task, data), "stages": taskstages.of(root, task, data, timing=True), "active": bool(row.get("active")),
         "held": bool(row.get("held")), "unheld_s": row.get("unheld_s"),
         "actions": taskdesk.offered(root, row, task, tuple(served), data), "held_calls": taskdesk.held_calls(root, row, tuple(served)),

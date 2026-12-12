@@ -413,7 +413,7 @@ const WBPANELS = (function () {
       ctx: [["path", {d: "M3 11.5a5 5 0 0 1 10 0"}], ["path", {d: "M8 11.5l2.5-3.5"}]],
     };
     function totalsOf(list) {
-      const waiting = list.filter((info) => info.kind === "wait"), worked = list.map((info) => workedOf(info.row)).filter((value) => value !== null);
+      const waiting = list.filter((info) => waitsForYou(info.row)), worked = list.map((info) => workedOf(info.row)).filter((value) => value !== null);
       const spent = list.map((info) => info.aiu).filter((value) => value !== null);
       return {open: list.length, waiting: waiting.length, longest: waiting.length ? durOf(Math.max(...waiting.map((info) => waitedNow(info.name) || info.waited || 0))) : NONE,
         worked: worked.length ? durOf(worked.reduce((a, b) => a + b, 0)) : NONE, credits: spent.length ? amount(spent.reduce((a, b) => a + b, 0)) : NONE,

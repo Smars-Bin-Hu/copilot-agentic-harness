@@ -216,6 +216,8 @@ def attach(root: Path, raw_task: str, session_id: str, surface: str = "vscode", 
 
                     if taskreopen.checks_running(data):  # a new round would move DEV/ away under the check after the close (review 1 of 1.8.21)
                         raise CommandError(say("reopen.refused.checks", task=name_of(task)))
+                if data.get("status") == "closed":
+                    data.pop("deliver", None)  # 1.9.31: the delivery belonged to the round that was closed; a Stop of the reopened task must not offer it again
                 if state_now == "done":
                     new_round = True
                     archive_round(root, task, data)
@@ -378,6 +380,8 @@ def finish_text(task: str, data: Dict[str, Any]) -> str:
         return say("task.finish.qa", name=name_of(task))
     if kind in ("dev", "kb") and data.get("target_mode"):
         return say("task.finish.dev")
+    if kind in tasks.CONFIRM_KINDS and data.get("tier") == "medium":  # 1.9.31: no fixed standard: the person confirms "Done when" first (a full task's plan step says so already; a light one has no REQ.md)
+        return say("task.finish.other") + say("task.finish.deliver", name=name_of(task))
     return say("task.finish.deliver", name=name_of(task))
 
 
@@ -1098,6 +1102,9 @@ def run_promote(root: Path, raw_task: str, dry_run: bool) -> Dict[str, Any]:
     from . import accept  # it imports this module
 
     accept.mark_done(root, task, "accept.status.pushed" if new.get("pushed") else "accept.status.committed")
+    from core import outbox  # noqa: PLC0415 - only a promote that went through needs it
+
+    outbox.agent_left(root, task)  # 1.9.31 (W2-12): the promote is a delivery (`deliver` above): a call held before it is waited for no more, so the task shows "to accept", not the old cards
     return {"dry_run": False, **common.shown(result)}
 
 

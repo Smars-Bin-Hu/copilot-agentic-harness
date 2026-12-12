@@ -486,6 +486,16 @@ class DoctorTests(unittest.TestCase):
         self.assertNotIn("[MARK]  hook-timeouts", result.stdout)  # (doctor-split) the step marks of the board's run stay
         self.assertIn("[WARN:hooks] 你已确认", result.stdout)
 
+    def test_accept_from_a_pipe_is_refused_in_one_line_without_a_traceback(self) -> None:  # W6-09: as the other person-only commands
+        for option in ("--accept", "--accept-hooks"):
+            done = subprocess.run([sys.executable, str(CLI), "doctor", option], text=True, encoding="utf-8", capture_output=True, stdin=subprocess.DEVNULL,
+                                  env=self.env(HARNESS_LANGUAGE="en", **self.ack_env()), check=False)
+            self.assertEqual(done.returncode, 1, option)
+            self.assertNotIn("Traceback", done.stderr, option)
+            self.assertEqual(len(done.stderr.strip().splitlines()), 1, option)
+            self.assertTrue(done.stderr.startswith("harness: doctor %s is not run by an agent" % option), done.stderr)
+            self.assertFalse((self.root / "integrity-home").exists(), "nothing was accepted")
+
     def test_accept_hooks_is_refused_without_a_person_and_a_person_writes_what_the_record_holds(self) -> None:
         from io import StringIO
         from contextlib import redirect_stdout

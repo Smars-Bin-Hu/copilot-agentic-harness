@@ -8,12 +8,13 @@ import time
 import unittest
 import unittest.mock
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from taskcase import NAME, TASK, TaskCase
 from test_boardserve import ServeCase
 
-from core import calls, tasks
+from core import approvals, calls, tasks
 from modules.task import callrecord, chatstream, taskdesk
 
 CHAT = "ahp-chat:/c1"
@@ -348,6 +349,10 @@ class KeepTests(RecordCase):
             self.assertEqual(self.rows()[0]["outcome"], "ok")
 
 
+def taskdesk_script() -> str:
+    return (Path(taskdesk.__file__).parent / "web" / "desk.js").read_text(encoding="utf-8")
+
+
 class ServedTests(ServeCase):
     """The board gives the output of one call when its row opens, to the paired browser only; a saved copy carries the outputs."""
 
@@ -384,6 +389,35 @@ class ServedTests(ServeCase):
         self.assertEqual(status, 200)
         self.assertIn("(7 rows affected)", data["text"])
         self.assertIn(".cr-list", data["text"])  # the rows' own style is in the page
+
+    def test_a_saved_copy_loads_and_carries_no_code_nor_home(self) -> None:
+        """W10-03: the saved copy has every script desk.js reads at load (TASKSET). W10-04: it is sent to others: no approval code of a held call, the home folder as `~`."""
+        home = str(Path.home())
+        task = self.task.relative_to(self.root).as_posix()
+        code = approvals.request(self.root, "vscode", "s1", "tk comment T-1 " + home + "/notes/x.md", 10, file=approvals.ACTIONS, extra={"system": "tk", "env": "none", "verb": "write", "task": task})
+        live = self.request("POST", "/api/desk", {"task": self.name})[1]["desk"]["outbox"]
+        self.assertEqual([(item["code"], home in item["command"]) for item in live], [(code, True)])  # the live board keeps both
+        status, data, _headers = self.request("GET", "/snapshot/" + self.name)
+        self.assertEqual(status, 200)
+        page = data["text"]
+        self.assertTrue(-1 < page.find("const TASKSET") < page.find("TASKSET.paths.door"), "tasksettings.js comes before desk.js")
+        self.assertFalse('"code": "%s"' % code in page, "the code of the held call")
+        self.assertFalse(home in page, "the home folder")
+        self.assertTrue("tk comment T-1 ~/notes/x.md" in page, "the command, with ~")
+
+    def test_a_saved_copy_lists_the_held_calls_and_has_no_button_for_them(self) -> None:
+        """W10-04 follow-up: the saved copy has no server to approve on, nor the window script: the line "n calls wait" names the calls and carries no button that would fail."""
+        task = self.task.relative_to(self.root).as_posix()
+        approvals.request(self.root, "vscode", "s1", "tk comment T-1 x", 10, file=approvals.ACTIONS, extra={"system": "tk", "env": "none", "verb": "write", "task": task})
+        page = self.request("GET", "/snapshot/" + self.name)[1]["text"]
+        self.assertIn('"snapshot": true', page)  # the flag desk.js reads
+        self.assertNotIn("PAGEWIN", page.split("const TASKSET")[0])  # the window script is not in the file: nothing may open it
+        script = taskdesk_script()
+        line = script.split("  function callsLine() {")[1].split("  function openCalls(")[0]
+        saved, served = line.split("const go = h(", 1)
+        self.assertIn("if (saved) return", saved)  # the saved branch comes first and returns before the button is made
+        self.assertIn("shortTitle(item)", saved)  # the calls are named, as facts
+        self.assertNotIn("button", saved)
 
 
 if __name__ == "__main__":

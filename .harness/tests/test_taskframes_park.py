@@ -6,7 +6,8 @@ from __future__ import annotations
 import unittest
 
 import support  # noqa: F401 - the engine on sys.path
-from test_board_framehead import PRELUDE, FrameHeadTests
+import test_board_framehead as framehead  # the module, not the class: a class with tests imported by name is collected here a second time, with the plain prelude
+from test_board_framehead import PRELUDE
 
 # an iframe of the fake DOM has a document that records the events dispatched into it
 PRELUDE_PARK = PRELUDE.replace(
@@ -24,7 +25,7 @@ function openLoaded(m, name) { m.c.open(name); const f = m.frame(name); loadIt(f
 assert PRELUDE_PARK != PRELUDE
 
 
-class ParkedFrameTests(FrameHeadTests):
+class ParkedFrameTests(framehead.FrameHeadTests):  # the inherited tests run again here, with the parking prelude
     PRELUDE = PRELUDE_PARK
 
     def test_after_close_the_frame_is_still_in_the_document_and_hidden(self) -> None:

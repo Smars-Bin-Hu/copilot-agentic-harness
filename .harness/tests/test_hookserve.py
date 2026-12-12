@@ -2062,8 +2062,27 @@ class ExtensionTests(Rig):
         time.sleep(0.1)
         gone = self.file()["sessions"]["ext-1"]
         self.assertEqual((gone["state"], gone["why"]), ("gone", "end"))
-        self.assertEqual(set(gone), {"state", "since", "why", "pid"})
+        self.assertEqual(set(gone), {"state", "since", "why", "pid", "board"})
         self.assertEqual(self.file()["sessions"]["ext-2"]["state"], "connected")
+
+    def test_the_presence_file_says_which_chats_are_the_board_s(self) -> None:
+        """W6-11: doctor warns of a gone extension only for a chat of the board (its calls are the ones the board holds); a Copilot CLI run a person started ends its extension with each run."""
+        self.service.board_session = lambda session_id: session_id == "ext-1"
+        one, _, _, _ = self.connect("ext-1", "1" * 32)
+        two, _, _, _ = self.connect("ext-2", "2" * 32)
+        self.until("ext-2", "connected")
+        one.shutdown(socket.SHUT_RDWR)
+        two.shutdown(socket.SHUT_RDWR)
+        self.until("ext-1", "gone")
+        self.until("ext-2", "gone")
+        time.sleep(0.1)
+        found = self.file()["sessions"]
+        self.assertEqual((found["ext-1"]["board"], found["ext-2"]["board"]), (True, False))
+
+        def broken(session_id: str) -> bool:
+            raise RuntimeError("no")
+        self.service.board_session = broken
+        self.assertIs(self.service.is_board_session("ext-1"), False)
 
     def test_a_failing_callback_or_an_unwritable_file_breaks_neither_presence_nor_judging(self) -> None:
         def broken(session: str, record: Dict[str, Any]) -> None:

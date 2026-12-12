@@ -76,6 +76,17 @@ class OldPythonTests(unittest.TestCase):
         self.assertTrue(newer_forms("x = f'''{y  # c\n}'''\n"))
         self.assertEqual(newer_forms("x = f\"{y['a']} \\n\" + f'{z}'\n"), [])
 
+    def test_a_test_file_with_module_cleanups_has_a_teardownmodule_that_runs_them(self) -> None:
+        """Python 3.9's unittest and pytest run what `addModuleCleanup` registered only when the module has a `tearDownModule`: without one, test_wizard_api left the language at English and gh signed in
+        for every file after it in the same process."""
+        wrong = []
+        for path in sorted(Path(__file__).resolve().parent.glob("test_*.py")):
+            text = path.read_text(encoding="utf-8")
+            names = {node.name for node in ast.parse(text).body if isinstance(node, ast.FunctionDef)}
+            if "setUpModule" in names and ("addModuleCleanup" in text or ".setUpModule()" in text) and "tearDownModule" not in names:
+                wrong.append(path.name)
+        self.assertEqual(wrong, [])
+
 
 if __name__ == "__main__":
     unittest.main()

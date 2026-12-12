@@ -709,6 +709,8 @@ def check_extension_chats(report: Report, root: Path) -> None:
             record = sessions[session]
             if not isinstance(record, dict):
                 continue
+            if record.get("board") is False:
+                continue  # W6-11: not a chat of the board (a Copilot CLI run a person started, a chat of their own in VS Code): the board holds none of its calls, and a CLI run's extension ends with the run
             if record.get("state") == "connected":
                 connected += 1
             elif record.get("state") == "gone":

@@ -96,6 +96,7 @@ def watch(root: Path, label: str, probe: str, done: str, fail: str, expect: str,
     if state == watches.STOPPED and looked.get("why") == "job.done_at_once":
         return {**facts, "exit_code": 1, "next": say("job.next.at_once", id=record["id"])}
     if state == watches.BLIND:
+        watches.claim(root, name, [record["id"]], "wait")  # the agent has it here, in this answer: no wake for it later
         return {**facts, "exit_code": 1, "next": say("job.next.blind", why=say(looked.get("why") or "job.errors", system=system), id=record["id"])}
     warm = watches.warm_seconds(limits)
     first = say("job.first.board" if by == "board" else "job.first.here", errors=looked.get("errors") or 0)
@@ -151,13 +152,14 @@ def wait(root: Path, watch_id: str, runner: Optional[Callable[[str], Any]] = Non
 def _ended(root: Path, task: str, record: Dict[str, Any], seconds: float) -> Dict[str, Any]:
     facts = _facts(root, task, record)
     state = record.get("state")
-    if state in watches.ENDED:
+    if state in watches.TELL:
+        lost = state in watches.LOST  # timeout, blind: the wait gives it too (told `wait`), in the words of a job that can no longer be seen
         mine = watches.claim(root, task, [record["id"]], "wait")
         notify.changed(root, task, "wait")
         if not mine:
-            return {**facts, "next": say("job.next.told_already", id=record["id"])}
+            return {**facts, **({"exit_code": 1} if lost else {}), "next": say("job.next.told_lost" if lost else "job.next.told_already", id=record["id"])}
         text = watches.wake_text(root, task, [record], lambda key, **values: say(key, **values))
-        return {**facts, "seconds": int(seconds), "next": text}
+        return {**facts, "seconds": int(seconds), **({"exit_code": 1} if lost else {}), "next": text}
     return {**facts, "exit_code": 1, "next": say("job.next.state", state=say(watches.STATE_WORDS.get(str(state), "job.state.stopped")), why=say(record.get("why") or "job.stopped", system=record.get("system", "")))}
 
 

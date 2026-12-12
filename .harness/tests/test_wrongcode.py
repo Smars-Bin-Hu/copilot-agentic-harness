@@ -62,6 +62,29 @@ class CheckBeforeTheHoldTests(BatchCase):
             board.check_before_hold("/api/batch", {"step": "act", "codes": [a, b], "code": "ZZZZZZ"})
         self.assertTrue(hold.exception.wrong)
 
+    def test_a_code_of_another_tasks_call_is_wrong_on_this_tasks_card_and_the_terminal_still_takes_it(self) -> None:  # W2-01
+        import io
+
+        from core import tasks as task_files
+
+        self.new(kind="rca")
+        other = self.hold('sqlcmd -S s -Q "UPDATE t SET a = 1"', task=f"{task_files.TASKS_DIR}/job2", session="sess-other")
+        self.stop()
+        board = self.board()
+        board.actions = board.actions + ["dismiss action"]
+        for step in ("check", "act"):
+            with self.assertRaises(CommandError) as caught:
+                board.act("approve-action", NAME, step, other)
+            self.assertTrue(caught.exception.wrong, step)
+            self.assertEqual(str(caught.exception), messages.text("desk.outbox.wrong_code"))
+        with self.assertRaises(CommandError):
+            board.check_before_hold("/api/act", {"action": "approve-action", "task": NAME, "step": "act", "code": other})
+        with self.assertRaises(CommandError):
+            board.act("dismiss action", NAME, "act", other)
+        self.assertEqual(self.state(other), "pending", "nothing approved or dismissed")
+        done = outbox.approve_action(self.root, reader=lambda _asked: other, interactive=True, out=io.StringIO())  # the terminal names no task: as before
+        self.assertEqual((done["approved"], self.state(other)), (True, "approved"))
+
     def test_the_check_belongs_to_the_core_and_does_not_touch_the_entry(self) -> None:
         self.new(kind="rca")
         code = self.hold('sqlcmd -S s -Q "SELECT 1"')

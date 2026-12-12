@@ -326,7 +326,7 @@ def req_after(root: Path, task: str, found: Dict[str, Any]) -> str:
         text = Path(long_path(object_path(folder(root, task), then["sha"]))).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return ""
-    return "" if taskreview.confirm_line_filled(text) and tasks.req_digest_of(text) == kept else "lost"
+    return "" if taskreview.confirm_line_filled(text) and tasks.req_same(kept, text) else "lost"
 
 
 def restore(root: Path, task: str, seq: int, session: str) -> Dict[str, Any]:

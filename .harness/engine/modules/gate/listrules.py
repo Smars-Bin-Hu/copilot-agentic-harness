@@ -34,7 +34,7 @@ SENSITIVE_FILES: Tuple[str, ...] = (
     # private keys and certificates
     ".ssh/", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "*.pem", "*.pfx", "*.p12", "*.key", "*.ppk", "*.jks", "*.keystore", "*.kdbx",
     # cloud and tool credentials
-    ".aws/", ".azure/", ".config/gcloud/", ".gnupg/", ".kube/config", ".docker/config.json", ".config/gh/hosts.yml", ".netrc", "_netrc", ".npmrc", ".pypirc", ".git-credentials", ".pgpass",
+    ".aws/", ".azure/", ".config/gcloud/", ".config/harness-byok/", ".gnupg/", ".kube/config", ".docker/config.json", ".config/gh/hosts.yml", ".netrc", "_netrc", ".npmrc", ".pypirc", ".git-credentials", ".pgpass",  # W8-10: `.config/harness-byok/` holds the person's own model API key (providers.json)
     # files that hold passwords of a project
     ".env", ".env.*",
     # the passwords of a computer

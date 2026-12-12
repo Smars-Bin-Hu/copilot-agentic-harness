@@ -140,7 +140,7 @@ def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: d
     why = terminal.git_write(event.command, compiled)
     if why:
         return Decision(permission="deny", reason=rules.git_folder_terminal(why))
-    why = terminal.tree_write(event.command, compiled)
+    why = terminal.tree_write(event.command, compiled) or (terminal.tree_write(targetfault._absolute(event.command, event, ctx.root), compiled) if compiled.tree_writes else None)  # noqa: SLF001 - W8-08: a relative path (`source/...`, `./source/...`) is read from the terminal's folder too
     if why:
         return Decision(permission="deny", reason=rules.target_tree_terminal(why))
     protect = functools.partial(_protected, found)  # the protected branches of the repository a command runs in (`found` is the target policy: bound now, the name is used again below)

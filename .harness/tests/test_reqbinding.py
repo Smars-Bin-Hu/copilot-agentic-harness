@@ -46,6 +46,43 @@ class DigestTests(TaskCase):
         self.req.write_text("# REQ\n\n- **User confirmed**: confirmed 2026-10-18\n\nDo another thing.\n", encoding="utf-8")
         self.assertNotEqual(self.digest(), first)
 
+    def test_a_deeper_heading_in_done_when_is_part_of_it_and_a_file_without_one_keeps_its_digest(self) -> None:  # W1-08
+        import hashlib
+
+        plain = "# REQ\n\n## What to do\n\nLoad orders once.\n\n## Done when\n\n- [T1] No row twice.\n\n## Notes\n\nA note.\n"
+        self.assertEqual(tasks.req_digest_of(plain), hashlib.sha256("Load orders once. - [T1] No row twice.".encode("utf-8")).hexdigest(), "no deeper heading: the same text is hashed as before")
+        deep = "# REQ\n\n## Done when\n\n### Shown by the task files\n\n- [T1] No row twice.\n\n### Shown by a run\n\n- [R1] Count matches.\n\n## Notes\n\nA note.\n"
+        before = tasks.req_digest_of(deep)
+        for change in (deep.replace("Count matches.", "Count is lower."), deep.replace("### Shown by a run", "### Shown after the promote")):
+            self.assertNotEqual(tasks.req_digest_of(change), before, change)
+        self.assertEqual(tasks.req_digest_of(deep.replace("A note.", "Another note.")), before, "a section that is not kept still does not count")
+
+    def test_digests_kept_by_the_rule_before_w1_08_are_not_a_change_and_new_ones_see_a_deeper_heading(self) -> None:  # W1-08
+        from modules.task import taskreview
+
+        text = self.req.read_text(encoding="utf-8")  # the shipped template, filled: "Done when" has `###` headings
+        old = tasks.req_digest_of(text, old=True)
+        self.assertNotEqual(old, tasks.req_digest(self.root, TASK), "the two rules differ on the template")
+
+        def keep(digest: str) -> None:
+            with task_ops.locked(self.root, TASK) as data:
+                data["req"] = {"confirmed_sha256": digest, "confirmed_at": "2026-12-01T00:00:00Z"}
+                data["plan"] = {"approved_sha256": "x", "approved_at": "2026-12-01T00:00:00Z", "req_sha256": digest}
+
+        def changed() -> tuple:
+            return (taskreview.req_changed(self.root, TASK), tasks.plan_req_changed(self.root, TASK))
+
+        keep(old)
+        self.assertEqual(changed(), (False, False), "a task confirmed before the fix is not changed by it")
+        self.req.write_text(text.replace("Keep the latest row per id.", "Keep the oldest row per id."), encoding="utf-8")
+        self.assertEqual(changed(), (True, True), "an edit under What to do is still seen")
+        self.req.write_text(text, encoding="utf-8")
+        keep(tasks.req_digest(self.root, TASK))
+        lines = text.splitlines()
+        at = next(index for index, line in enumerate(lines) if line.startswith("### ")) + 1
+        self.req.write_text("\n".join(lines[:at] + ["- [T9] One more thing to show."] + lines[at:]) + "\n", encoding="utf-8")
+        self.assertEqual(changed(), (True, True), "confirmed by the new rule: an edit under a `###` of Done when is seen")
+
     def test_no_file_no_digest(self) -> None:
         self.req.unlink()
         self.assertEqual(self.digest(), "")

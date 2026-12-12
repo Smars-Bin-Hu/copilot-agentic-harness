@@ -30,7 +30,7 @@ _CITED = re.compile(r"(?<![A-Za-z0-9])\[?([TRA])(\d{1,3})\]?(?![A-Za-z0-9])")  #
 _PLACEHOLDER = re.compile(r"\[[TRA]\d{1,3}\]\s*<")  # an item that opens with `<`: still the template's (wider than `tasks.PLACEHOLDER`, which also takes the nested `<ENV>` line: the two agree on every line of the template)
 _BULLET = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*)$")
 _BASIS = re.compile(r"\|\s*(?:basis|依据)\s*[:：]", re.IGNORECASE)
-_PLACE = re.compile(r"^\s*[`*]*([^\s`*|]+?):(\d+)(?:\s*[-–]\s*\d+)?[`*]*(?=[\s,;:)]|$)")  # markdown marks around it are allowed
+_PLACE = re.compile(r"^\s*[`*]*([^\s`*|](?:[^`*|\n]*?[^\s`*|])?):(\d+)(?:\s*[-–]\s*\d+)?[`*]*(?=[\s,;:)]|$)")  # markdown marks around it are allowed; W4-25: the path may hold spaces (`Stored Procedures/`)
 MAX_LINES_BYTES = 20 * 1024 * 1024
 MAX_SEARCH = 5000  # files of a task folder looked through for a bare file name
 

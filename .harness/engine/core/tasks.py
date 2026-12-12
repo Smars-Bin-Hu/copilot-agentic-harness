@@ -193,7 +193,7 @@ def req_unclear(root: Path, task: str, data: Dict[str, Any]) -> str:
     if _req_lines(root, task) is None:
         return "missing"
     kept = (data.get("req") or {}).get("confirmed_sha256") if isinstance(data.get("req"), dict) else None
-    if kept and kept == req_digest(root, task):
+    if kept and req_same(kept, req_text(root, task)):
         return ""
     if req_unfilled_sections(root, task):
         return "template"
@@ -205,22 +205,38 @@ def req_digest(root: Path, task: str) -> str:
     with blanks and line breaks ignored. The confirmation line, the sources, the open questions and the change record do not count: a line
     added there must not undo an approval. A file with none of those sections counts as a whole, but for the confirmation
     line. An empty string when there is no REQ.md."""
+    text = req_text(root, task)
+    return "" if text is None else req_digest_of(text)
+
+
+def req_text(root: Path, task: str) -> Optional[str]:
+    """The text of REQ.md, or None when there is none."""
     try:
-        text = filecache.read_text(task_dir(root, task) / REQ_FILE, "utf-8", "replace")
+        return filecache.read_text(task_dir(root, task) / REQ_FILE, "utf-8", "replace")
     except OSError:
-        return ""
-    return req_digest_of(text)
+        return None
 
 
-def req_digest_of(text: str) -> str:
-    """`req_digest` of a text of REQ.md (a rewind judges the file as it was then)."""
+def req_same(kept: Any, text: Optional[str]) -> bool:
+    """W1-08: a kept digest (`confirmed_sha256`, `req_sha256`) still names this text of REQ.md: by the rule of now, or by the rule before W1-08 (a digest kept then must not read as a change).
+    Accepted cost: a digest kept before W1-08 still misses an edit under a deeper heading until the requirement is confirmed or the plan approved again."""
+    return bool(kept) and text is not None and kept in (req_digest_of(text), req_digest_of(text, old=True))
+
+
+def req_digest_of(text: str, old: bool = False) -> str:
+    """`req_digest` of a text of REQ.md (a rewind judges the file as it was then). `old` (W1-08): the rule before, where any heading ended a section; only `req_same` asks for it."""
     kept: List[str] = []
     inside = False
     found = False
+    level = 0  # W1-08: the level of the heading that opened the kept section; a deeper one (`### Shown by ...` under `## Done when`) is part of it
     for line in text.splitlines():
         heading = _HEADING.match(line)
+        if heading and inside and not old and len(line) - len(line.lstrip("#")) > level:
+            kept.append(" ".join(line.split()))
+            continue
         if heading:
             inside = heading.group(1).strip("*_ ").lower() in _REQ_ASKS
+            level = len(line) - len(line.lstrip("#"))
             found = found or inside
             continue
         if inside and line.strip():
@@ -234,7 +250,7 @@ def plan_req_changed(root: Path, task: str, data: Optional[Dict[str, Any]] = Non
     """The plan was approved for a requirement, and the requirement is another one now."""
     data = data if data is not None else read(root, task)
     kept = ((data or {}).get("plan") or {}).get("req_sha256")
-    return bool(kept) and kept != req_digest(root, task)
+    return bool(kept) and not req_same(kept, req_text(root, task))
 
 
 AUTORUN_LIVE = ("on", "questions")  # the run states of a run that has not ended (the same as `autorun.LIVE` of the task module; the gate reads core only)

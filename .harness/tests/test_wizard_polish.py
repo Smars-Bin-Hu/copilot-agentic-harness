@@ -200,6 +200,11 @@ class WizardPolishTests(unittest.TestCase):
         self.assertRegex(SHEET, r"opacity var\(--m-show\)")  # off and on: 200 ms
         self.assertIn("transform var(--m-micro)", SHEET)  # a press: 120 ms
 
+    def test_a_redraw_during_a_turn_frees_the_buttons(self) -> None:  # W5-29: the knowledge base page drew itself again while its turn played; `turning` stayed set and no press was taken
+        render = SCRIPT.split("  function render() {")[1].split("  // W2:")[0]
+        same = render.split("    if (!dir) {")[1].split("\n    }\n")[0]
+        self.assertIn("turning = false;", same.split("change();")[0])  # the redraw path clears it itself: the turn's resets check `mine === run`, which the redraw moved on
+
     def test_the_bar_fills_to_the_end_and_nothing_moves_in_lite_or_reduced_motion(self) -> None:  # W5, GOAL 11
         self.assertIn(".wz-bars i.cur b.f{transform:scaleX(1)}", SHEET)
         self.assertNotIn("--part", SHEET + SCRIPT)  # no half-filled part

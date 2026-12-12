@@ -1132,6 +1132,7 @@ const WIZARD = (function () {
       paintJob();
     };
     if (!dir) {  // the first page, or the same page drawn again (a state that changed): no turn
+      turning = false;  // W5-29: a redraw ends a turn still playing (the turn's own resets skip it: `run` moved on), else no press is taken again
       change();
       if (first) {
         void root.offsetWidth;  // the bar was there before: its fill is a move from empty

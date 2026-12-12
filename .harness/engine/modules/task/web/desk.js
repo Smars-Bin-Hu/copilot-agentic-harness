@@ -1910,6 +1910,7 @@
   function callsLine() {
     const n = heldCalls().length;
     if (!n) return null;
+    if (saved) return h("section", {class: "tk-need tk-callsline"}, h("span", {class: "tk-callsline-t"}, t(n === 1 ? "desk.calls.held.line.one" : "desk.calls.held.line", {n})), h("ul", {class: "sub"}, heldCalls().map((item) => h("li", null, shortTitle(item)))));  // a saved copy has no server to approve on and no window code: the calls are listed, nothing to press
     const go = h("button", {type: "button", class: "act hot", "data-act": "handle-calls"}, t("desk.calls.held.handle") + " \u2192");
     go.addEventListener("click", () => openCalls(""));
     return h("section", {class: "tk-need tk-callsline"}, h("span", {class: "tk-callsline-t"}, t(n === 1 ? "desk.calls.held.line.one" : "desk.calls.held.line", {n})), go);

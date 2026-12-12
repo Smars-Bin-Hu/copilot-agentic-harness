@@ -2117,6 +2117,11 @@ class Board:
         for past in found["rounds"]:
             taskfiles.embed(self.root, found["task"], past["files"])
         taskdesk.embed_images(self.root, name, [found["docs"], found["test"], [item.get("doc") for item in found["files"]]])
+        for item in found["outbox"]:  # W10-04: the copy goes to others: the code of a held call would approve it
+            item["code"] = ""
+        home = json.dumps(str(Path.home()), ensure_ascii=False)[1:-1]
+        if len(home) > 1:  # W10-04: nor the person's home folder: `~` in its place
+            found = json.loads(json.dumps(found, ensure_ascii=False).replace(home, "~"))
         stem = re.sub(r"[^\w.-]+", "-", found["name"]).strip("-.") or "task"
         return f"{stem}-{time.strftime('%Y-%m-%d')}.html", taskhtml.desk_page(found)
 

@@ -11,6 +11,14 @@ The releases of the line `smars-beta` (2.x) are the last part of this page: [The
 
 To see which version you have: `harness --version`.
 
+## 1.9.31 (2026-12-12)
+
+### Fixed
+
+- Long job watch: a watched job that ran past its give-up time, or that the board could no longer read (three failed reads in a row, or the gate no longer passes the read), told nobody: the agent waited for a message that never came. The agent is now told once, by the same ways as a job that ended (the board's message, the end of its turn, your next message, `harness job wait`). The message says the board no longer sees the job and that this is not a result, why, and what to do: run the read one time, record the output when the job ended, hand it over once more when it still runs, and tell you otherwise.
+- The board's message about a watched job named a command as `{command} task run record`. It names the real command.
+- The skill `sqlserver-jobs` (SQL Server pack): `harness job watch` is the first command after a job is started. An agent that had read the skill still waited with a sleep loop of its own, and the board did not know the job.
+
 ## 1.9.30 (2026-12-10)
 
 ### Changed
@@ -914,6 +922,12 @@ To see which version you have: `harness --version`.
 ## The smars-beta line
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
+
+## 2.0.4 (2026-12-12)
+
+### Fixed
+
+- Holds 1.9.31: a watched job the board can no longer see (give-up time, failed reads) tells the agent once; the board's message names the command; the skill `sqlserver-jobs` makes `harness job watch` the first command after a start. The details are under 1.9.31.
 
 ## 2.0.3 (2026-12-11)
 

@@ -69,7 +69,7 @@ from core import updateapply, updatecheck, updatestate
 from core import connections as conn_core
 from core.logs import session_log_path
 from core.state import state_path as session_state_path
-from core.paths import board_serve_file, board_serve_port, utc_now
+from core.paths import board_serve_file, board_serve_port, cli_command, utc_now
 from core.procrun import pid_alive  # noqa: F401 - moved to core (1.9, the long job watch reads it without the board); kept here for its callers
 
 from core import company, programs as core_programs, reinstall, setup as core_setup, shortcmd, skillboard, wizard as core_wizard
@@ -1660,19 +1660,24 @@ class Board:
             return ""
         if not self.link.check(task, "steer"):  # at work: the Stop hook tells it
             return "busy"
-        text = watches.wake_text(self.root, name, ready, lambda key, **values: say(key, **values))  # before any mark: a text that cannot be made leaves the jobs as they were
+        text = watches.wake_text(self.root, name, ready, self.watch_say)  # before any mark: a text that cannot be made leaves the jobs as they were
         ids = [item["id"] for item in ready if watches.told(self.root, name, item["id"], "calling")]
         if len(ids) != len(ready):  # another route (the Stop hook, the person's message, the wait) took some meanwhile: tell only what is still ours
             ready = [item for item in ready if item["id"] in ids]
             if not ready:
                 return ""
-            text = watches.wake_text(self.root, name, ready, lambda key, **values: say(key, **values))
+            text = watches.wake_text(self.root, name, ready, self.watch_say)
         why, _words = self.wake_reason(task, text)
         mark = "message" if not why else ("unsure" if why in ("timeout", "unsure", "error") else "")
         for watch_id in ids:
             self.watch_mark(name, watch_id, mark)
         notify.changed(self.root, name, "wait")
         return mark or why
+
+    @staticmethod
+    def watch_say(key: str, /, **values: Any) -> str:
+        """The words of a wake message: they name commands (`harness task run record`), so `{command}` is filled as the hooks fill it (it went out unfilled before: F3 of the 2026-12-02 lab)."""
+        return messages.text(key, command=cli_command(), **values)
 
     def watch_mark(self, name: str, watch_id: str, how: str) -> None:
         """Set the `told` of a job the board was calling for: `message` (it went), `unsure`, or "" (refused for a plain reason: tried again at the next round)."""

@@ -213,6 +213,9 @@ class Bundle(LaunchEnvCase):
     def test_proxy_addresses_and_pem_reading(self) -> None:
         self.assertEqual(launchenv.proxy_address("http://user@127.0.0.1:9000/"), "127.0.0.1:9000")
         self.assertEqual(launchenv.proxy_address("nonsense"), "")
+        for bad in ("p.example.org:99999", "p.example.org:0", "not a proxy:::"):  # W14-08: these were "Saved"
+            self.assertEqual(launchenv.proxy_address(bad), "", bad)
+        self.assertEqual(launchenv.proxy_address("p.example.org:65535"), "p.example.org:65535")
         self.assertEqual(launchenv.detect_proxy({"https_proxy": "http://p.example.org:3128"}), "p.example.org:3128")
         self.assertEqual(launchenv.detect_proxy({}), "")
         windows = cert(3).replace("\n", "\r\n")  # PowerShell's base64 breaks lines at 76 with CRLF

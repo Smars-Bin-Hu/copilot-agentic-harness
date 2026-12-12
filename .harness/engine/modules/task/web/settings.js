@@ -318,7 +318,7 @@ const SETTINGS = (function () {
       // The Advanced save of 1.8.34 (`/api/setup` save, part advanced) holds three fields: the Python install command (now in Network) and the paths not to touch (now in Repositories) go together, so
       // each sends the other as the board holds it.
       const advancedSave = (state, values) => ACTIONS.call("/api/setup", {step: "save", part: "advanced", skill_prefix: state.skill_prefix || "", /* the field is gone: the server writes the prefix on every Advanced save, so the one it holds goes back unchanged */
-        install_command: values.install !== undefined ? values.install : state.install_command || "", refused: values.refused || [], rules: values.rules || state.rules, stamp: state.stamp}, {act: "setup"});
+        install_command: values.install !== undefined ? values.install : state.install_command || "", refused: values.refused || [], rules: values.rules || state.rules, stamp: state.stamp, ...(values.proxy !== undefined ? {proxy: values.proxy} : {})}, {act: "setup"});  // `proxy`: only Network's Save sends it (W14-08)
       const fieldOf = (caption, node, hint) => h("div", {class: "wz-field"}, h("span", {class: "cap", title: hint || null}, caption), node);
 
       // This computer › Repositories: the paths not to touch, under the list (they were in Advanced)
@@ -362,7 +362,7 @@ const SETTINGS = (function () {
           const save = h("button", {type: "button", class: "wz-btn"}, t("settings.save"));
           save.addEventListener("click", () => {
             said.hidden = true; done.textContent = ""; save.disabled = true; save.textContent = t("waits.intent.saving");
-            advancedSave(state, {install: install.value}).then(() => { saved(); done.textContent = "✓ " + t("settings.saved"); return ask("/api/setup", "state").then((now) => { state.stamp = now.stamp; state.rules = now.rules; }); })
+            advancedSave(state, {install: install.value, proxy: made.proxy.value}).then(() => { saved(); done.textContent = "✓ " + t("settings.saved"); return ask("/api/setup", "state").then((now) => { state.stamp = now.stamp; state.rules = now.rules; }); })
               .catch((error) => { said.textContent = errorText(error); said.hidden = false; }).then(() => { save.disabled = false; save.textContent = t("settings.save"); });
           });
           const made = MACHINE.localPanel(ctx, {stacked: true, title: t("settings.adv.net")});  // the Network part (1.8.34: of Advanced; now its own tab)

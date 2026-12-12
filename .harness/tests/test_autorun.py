@@ -320,6 +320,29 @@ class StopTests(AutorunCase):
         self.assertIsNone(self.run_state()["stopped"])
         self.assertIsNone(autorun.on_stop(self.root, TASK), "nothing is pushed in that state")
 
+    def test_the_agent_cannot_deliver_while_the_run_is_on_or_waits_for_answers(self) -> None:  # W12-01: five deliveries in one run, and "Accept" beside "Autorun waits for your answers"
+        self.prepare(review=False, todo="# TODO\n\n- [ ] only step\n")
+        self.on()
+        said = self.refused("task", "deliver", "--task", TASK, "--summary", "done", "--todo-open", "lab run")
+        self.assertIn(autorun.say("accept.autorun"), said)
+        for _ in range(4):
+            self.stop()
+        self.assertEqual(self.run_state()["state"], "questions")
+        self.assertIn(autorun.say("accept.autorun"), self.refused("task", "deliver", "--task", TASK, "--summary", "done", "--todo-open", "lab run"))
+        self.assertNotIn("deliver", self.data(), "nothing was delivered: the task does not wait for an Accept")
+        self.assertNotEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "accept")
+        autorun.turn_off(self.root, TASK, interactive=True)
+        self.assertTrue(self.run_cli("task", "deliver", "--task", TASK, "--summary", "done", "--todo-open", "lab run")["delivered"], "a run that ended no longer stands in the way")
+
+    def test_the_push_promises_no_check_of_a_parked_step_after_its_answer(self) -> None:  # W12-02: a self PASS stays counted after the answer (`taskreview.checkpoints`); `answer` makes no new check
+        from core import messages
+
+        for language in ("en", "zh"):
+            for key in ("autorun.next.review_parked", "autorun.next.checkpoint"):
+                text = messages.table(language)[key]
+                self.assertNotIn("after their answers", text, (language, key))
+                self.assertNotIn("等答复后再查", text, (language, key))
+
     def test_a_plan_that_was_changed_stops_the_run_as_integrity(self) -> None:
         self.prepare()
         self.on()

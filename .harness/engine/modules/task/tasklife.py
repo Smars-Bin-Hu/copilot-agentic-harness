@@ -411,6 +411,7 @@ HANDOFFS = ("tests", "run")  # work for the person outside the harness; `task ha
 WHAT_LENGTH = 200
 ENV_LENGTH = 40
 GO_MARKS = ("go-req", "go-plan", "go-promote", "go-recover", "go-review")  # an approval was given and the agent has not been told (the next prompt takes the mark away)
+PROMOTED_TAKEN = "deliver_promoted"  # W1-09: a promote's delivery the person's message took away ("Not yet"), kept in task.json until the agent's turn ends (`set_waiting`)
 
 
 def waiting(root: Path, task: str, data: Dict[str, Any]) -> Dict[str, str]:
@@ -650,13 +651,20 @@ def set_waiting(root: Path, task: str, mark: Optional[Dict[str, Any]]) -> None:
         data = tasks.read(root, task)
         if data is None:
             return
+        promote = data.get("promote") if isinstance(data.get("promote"), dict) else {}
+        if mark is not None and mark.get("why") == "stopped" and isinstance(data.get(PROMOTED_TAKEN), dict) and promote.get("state") == "done" and promote.get("branch"):
+            data["deliver"] = data.pop(PROMOTED_TAKEN)  # W1-09: the promoted work still waits on its branch: the turn after "Not yet" ends, and the Accept is offered again
+            mark = dict(mark, why="accept")
         changed = data.get("waiting") != mark
         if mark is None:  # 1.9.3: the person wrote (or answered): a stopped run's wait is theirs to have answered, so the next turn end is a plain wait from that turn end (`waiting`)
             changed = task_ops.clear_waiting(data) or changed
         else:
             data["waiting"] = mark
-        if mark is None and data.pop("deliver", None) is not None:  # the person answered: the work they were asked to accept is not delivered any more (1.7.38)
+        taken = data.pop("deliver", None) if mark is None else None
+        if taken is not None:  # the person answered: the work they were asked to accept is not delivered any more (1.7.38)
             changed = True
+            if isinstance(taken, dict) and taken.get("promoted"):
+                data[PROMOTED_TAKEN] = taken  # a promote's delivery is kept aside: the agent is not told to deliver after a promote, so nothing else would bring the Accept back
         if changed:
             atomic_write(path, data)
 

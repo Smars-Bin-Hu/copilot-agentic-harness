@@ -17,10 +17,11 @@ from taskcase import TASK as BOARD_TASK
 from test_boardserve import ServeCase
 from test_gate_external import SYSTEMS
 
-from core import connections, watches
+from core import connections, messages, watches
+from core.paths import cli_command
 from modules.gate import external, jobwatch
 from modules.gate.commands import CommandError
-from modules.task import boardserve, handler
+from modules.task import boardserve, handler, promptsource
 
 READ = "cloudctl --sub dev show --name j"
 TASK = "job2"
@@ -292,6 +293,7 @@ class JobWatchTests(HarnessTestCase):
         stub.link = types.SimpleNamespace(check=lambda task, kind: "not-busy" if chat == "idle" else "")
         stub.wake_reason = lambda task, text: (stub.sends.append(text), (sent, sent))[1]
         stub.watch_mark = lambda name, watch_id, how: boardserve.Board.watch_mark(stub, name, watch_id, how)
+        stub.watch_say = boardserve.Board.watch_say
         stub.watch_wake = lambda name: boardserve.Board.watch_wake(stub, name)
         return stub
 
@@ -433,6 +435,162 @@ class JobWatchTests(HarnessTestCase):
         row = found["watches"][0]
         self.assertEqual((row["state"], row["late"], found["watching"], found["worst"]), ("watching", True, 1, "watching"))
         self.assertEqual(row["kind"], "watch")
+
+    # -- a job the board can no longer see (timeout, blind) is told once too -------------------------------
+
+    NEWS = {"task": ".workspace/sandbox/tasks/" + TASK}
+
+    @staticmethod
+    def say(key: str, **values: Any) -> str:
+        """The words of the language the tests speak (zh, support.py), as the code that sends them makes them."""
+        return messages.text(key, command=cli_command(), **values)
+
+    def timed_out(self, **extra: Any) -> Dict[str, Any]:
+        record = self.record(give_up=1200, **extra)
+        self.assertEqual(self.look(record, (0, "RUNNING"), at=1000.0 + 1300)["state"], "timeout")
+        return record
+
+    def blind(self, **extra: Any) -> Dict[str, Any]:
+        record = self.record(**extra)
+        for at in (1100.0, 1200.0, 1300.0):
+            found = self.look(record, (1, "Sqlcmd: Error: Login failed for user 'x'."), at=at)
+        self.assertEqual((found["state"], found["why"]), ("blind", "job.errors"))
+        return record
+
+    def test_a_timed_out_job_wakes_the_chat_once_and_at_once_in_its_own_words(self) -> None:
+        other = self.record(probe=READ.replace("--name j", "--name k"))
+        record = self.timed_out(then="check the row counts")
+        self.assertEqual(watches.find(self.root, TASK, other["id"])["state"], "watching")  # another job still runs: this one does not wait for it
+        stub = self.board()
+        self.assertEqual(stub.watch_wake(TASK), "message")
+        self.assertEqual(stub.watch_wake(TASK), "")
+        self.assertEqual((len(stub.sends), watches.find(self.root, TASK, record["id"])["told"]), (1, "message"))
+        text = stub.sends[0]
+        for words in (self.say("job.lost.head", count=1), self.say("job.lost.timeout", give_up="20m"), READ, "check the row counts", self.say("job.lost.tail"),
+                      cli_command() + " job watch"):
+            self.assertIn(words, text)
+        self.assertNotIn(self.say("job.wake.head", count=1), text)
+        self.assertNotIn("{", text)  # nothing left unfilled
+        self.assertEqual(promptsource.source_of(text), promptsource.BOARD)
+
+    def test_a_blind_job_wakes_once_with_the_count_and_the_last_error_line(self) -> None:
+        record = self.blind()
+        stub = self.board()
+        self.assertEqual(stub.watch_wake(TASK), "message")
+        self.assertEqual(stub.watch_wake(TASK), "")
+        self.assertEqual(len(stub.sends), 1)
+        self.assertIn(self.say("job.lost.errors", count=3, line="Sqlcmd: Error: Login failed for user 'x'."), stub.sends[0])
+        self.assertEqual(watches.find(self.root, TASK, record["id"])["told"], "message")
+
+    def test_a_read_the_gate_no_longer_passes_wakes_once_and_says_so(self) -> None:
+        record = self.record()
+        watches.look(self.root, TASK, record["id"], runner=Runner([]), now=1100.0, limits=self.limits, judged=lambda command: (False, "cloud", "dev", "job.not_allowed"))
+        stub = self.board()
+        self.assertEqual(stub.watch_wake(TASK), "message")
+        self.assertIn(self.say("job.lost.gate", why=self.say("job.not_allowed")), stub.sends[0])
+        self.assertEqual(stub.watch_wake(TASK), "")
+
+    def test_a_busy_chat_gets_a_lost_job_from_the_stop_hook_and_no_route_tells_it_again(self) -> None:
+        record = self.timed_out()
+        stub = self.board(chat="busy")
+        self.assertEqual((stub.watch_wake(TASK), stub.sends), ("busy", []))
+        ctx = types.SimpleNamespace(root=self.root)
+        block = handler.watch_stop(ctx, dict(self.NEWS))
+        self.assertTrue(block.block)
+        self.assertTrue(block.reason.startswith(self.say("job.stop.note.lost", text="")), block.reason[:80])
+        self.assertFalse(block.reason.startswith(self.say("job.stop.note", text="")))
+        self.assertEqual(promptsource.source_of(block.reason), promptsource.BOARD)
+        self.assertEqual(watches.find(self.root, TASK, record["id"])["told"], "stop")
+        self.assertIsNone(handler.watch_stop(ctx, dict(self.NEWS)))
+        self.assertEqual(handler.watched_news(ctx, dict(self.NEWS), "prompt", "job.prompt.note", "job.prompt.note.lost"), "")
+        self.assertEqual(self.board().watch_wake(TASK), "")
+
+    def test_the_person_writes_first_and_the_lost_job_comes_with_the_message(self) -> None:
+        record = self.blind()
+        ctx = types.SimpleNamespace(root=self.root)
+        text = handler.watched_news(ctx, dict(self.NEWS), "prompt", "job.prompt.note", "job.prompt.note.lost")
+        self.assertTrue(text.startswith(self.say("job.prompt.note.lost", text="")), text[:80])
+        self.assertEqual(watches.find(self.root, TASK, record["id"])["told"], "prompt")
+        self.assertIsNone(handler.watch_stop(ctx, dict(self.NEWS)))
+        self.assertEqual(self.board().watch_wake(TASK), "")
+
+    def test_an_end_keeps_its_own_line_and_a_mixed_message_has_both_parts(self) -> None:
+        done = self.record(probe=READ.replace("--name j", "--name k"))
+        self.look(done, (0, "SUCCEEDED"))
+        self.timed_out()
+        ctx = types.SimpleNamespace(root=self.root)
+        text = handler.watch_stop(ctx, dict(self.NEWS)).reason
+        self.assertTrue(text.startswith(self.say("job.stop.note", text="")))
+        self.assertLess(text.index(self.say("job.wake.head", count=1)), text.index(self.say("job.lost.head", count=1)))
+
+    def test_the_warm_wait_gives_a_lost_job_and_nothing_wakes_for_it_after(self) -> None:
+        record = self.timed_out()
+        found = jobwatch.wait(self.root, record["id"], board=True, clock=Clock(), sleep=lambda s: None)
+        self.assertEqual(found["exit_code"], 1)
+        self.assertIn(self.say("job.lost.head", count=1), found["next"])
+        self.assertEqual(watches.find(self.root, TASK, record["id"])["told"], "wait")
+        again = jobwatch.wait(self.root, record["id"], board=True, clock=Clock(), sleep=lambda s: None)
+        self.assertEqual(again["next"], self.say("job.next.told_lost", id=record["id"]))
+        self.assertEqual(self.board().watch_wake(TASK), "")
+        self.assertIsNone(handler.watch_stop(types.SimpleNamespace(root=self.root), dict(self.NEWS)))
+
+    def test_a_first_look_that_is_blind_is_told_by_the_command_and_not_again(self) -> None:
+        answers = [(True, "cloud", "dev", ""), (False, "cloud", "dev", "job.not_allowed")]  # the command's own judgment passes; the look's does not
+        with mock.patch.object(watches, "judge", side_effect=lambda *a, **k: answers.pop(0)):
+            found = self.watch([])
+        self.assertEqual((found["state"], found["exit_code"]), ("blind", 1))
+        self.assertEqual(watches.find(self.root, TASK, found["id"])["told"], "wait")
+        self.assertEqual(self.board().watch_wake(TASK), "")
+        self.assertIsNone(handler.watch_stop(types.SimpleNamespace(root=self.root), dict(self.NEWS)))
+
+    def test_watched_again_after_a_timeout_its_end_is_news_again(self) -> None:
+        record = self.timed_out()
+        stub = self.board()
+        self.assertEqual(stub.watch_wake(TASK), "message")
+        watches.set_state(self.root, TASK, record["id"], watches.WATCHING, now=2400.0)
+        self.assertEqual(watches.find(self.root, TASK, record["id"])["told"], "")
+        self.assertEqual(stub.watch_wake(TASK), "")  # it runs: nothing to tell
+        self.look(record, (0, "SUCCEEDED"), at=2500.0)
+        self.assertEqual(stub.watch_wake(TASK), "message")
+        self.assertEqual(stub.watch_wake(TASK), "")
+        self.assertEqual(len(stub.sends), 2)
+        self.assertIn(self.say("job.wake.head", count=1), stub.sends[1])
+
+    def test_a_job_watched_again_between_the_boards_choice_and_its_mark_is_not_sent(self) -> None:
+        record = self.timed_out()
+        stub = self.board()
+        original = watches.wake_text
+
+        def watched_again_meanwhile(root: Any, task: str, records: Any, say: Any) -> str:
+            watches.set_state(self.root, TASK, record["id"], watches.WATCHING, now=2400.0)
+            return original(root, task, records, say)
+
+        with mock.patch.object(watches, "wake_text", watched_again_meanwhile):
+            self.assertEqual(stub.watch_wake(TASK), "")
+        self.assertEqual((stub.sends, watches.find(self.root, TASK, record["id"])["told"]), ([], ""))
+        self.look(record, (0, "SUCCEEDED"), at=2500.0)
+        self.assertEqual(stub.watch_wake(TASK), "message")  # its end is still told
+
+    def test_the_same_read_handed_over_again_takes_the_place_of_a_lost_watch_not_yet_told(self) -> None:
+        old = self.timed_out()
+        new = self.record()  # the agent looked itself and hands the job over again, before anything told it of the timeout
+        ids = [item["id"] for item in watches.read(self.root, TASK)]
+        self.assertEqual(ids, [new["id"]])
+        self.assertIsNone(handler.watch_stop(types.SimpleNamespace(root=self.root), dict(self.NEWS)))
+        told = self.timed_out(probe=READ.replace("--name j", "--name k"))
+        self.assertEqual(self.board().watch_wake(TASK), "message")
+        self.record(probe=READ.replace("--name j", "--name k"))
+        self.assertIn(told["id"], [item["id"] for item in watches.read(self.root, TASK)])  # one the agent was told of stays in the record
+        self.assertNotEqual(old["id"], new["id"])
+
+    def test_the_boards_wake_names_the_command(self) -> None:
+        """F3 of the 2026-12-02 lab: the board's message went out with `{command}` in it."""
+        record = self.record()
+        self.look(record, (0, "SUCCEEDED"))
+        stub = self.board()
+        stub.watch_wake(TASK)
+        self.assertNotIn("{command}", stub.sends[0])
+        self.assertIn("`%s task run record --run-by agent`" % cli_command(), stub.sends[0])
 
 
 class JobWatchCommandTests(HarnessTestCase):

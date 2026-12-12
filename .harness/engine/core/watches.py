@@ -13,7 +13,8 @@ Files of a task (only the engine writes them; the agent does not):
   <task>/RUNS/<ENV>/job-<id>.txt   the last output, whole, redacted
 
 A record's `state`: `watching`, `done`, `failed`, `timeout` (past `give_up`), `blind` (three errors in a row, or the gate no longer passes the read),
-`stopped` (the person or the agent stopped it). `told` says whether the agent has the end: `wait` (the warm wait gave it), `stop` (the stop hook),
+`stopped` (the person or the agent stopped it). The agent is told once of `done`, `failed`, `timeout` and `blind` (`TELL`); the last two in other words: the job can no longer
+be seen, which is not a result. `told` says whether the agent has it: `wait` (the warm wait gave it), `stop` (the stop hook),
 `prompt` (put before the person's message), `message` (the board sent a turn); `calling` while the board is at it, `unsure` when a send had no clear answer.
 
 Nothing here knows a system: the read, the words for done and failed come from the agent, which takes them from a tool pack's skill (`sqlserver-jobs`).
@@ -37,7 +38,9 @@ LOGS = Path(".task") / "watches"
 RUNS = "RUNS"
 
 WATCHING, DONE, FAILED, TIMEOUT, BLIND, STOPPED = "watching", "done", "failed", "timeout", "blind", "stopped"
-ENDED = (DONE, FAILED)  # ends the agent is woken for
+ENDED = (DONE, FAILED)  # the job ended: its result is known
+LOST = (TIMEOUT, BLIND)  # the board stopped looking and does not know how the job stands: the agent is told of these too, or it waits for a wake that never comes
+TELL = ENDED + LOST  # what the agent is told of, once
 STATE_WORDS = {WATCHING: "job.state.watching", DONE: "job.state.done", FAILED: "job.state.failed", TIMEOUT: "job.state.timeout", BLIND: "job.state.blind", STOPPED: "job.state.stopped"}  # the message of each state
 STATES = (WATCHING, DONE, FAILED, TIMEOUT, BLIND, STOPPED)
 TOLD_DONE = ("wait", "stop", "prompt", "message")  # the agent has it
@@ -364,7 +367,8 @@ def register(root: Path, task: str, label: str, probe: str, done: str, fail: str
     }
 
     def change(items: List[Dict[str, Any]]) -> None:
-        items[:] = [item for item in items if not (item.get("probe") == probe and item.get("state") == WATCHING)]
+        # the same read again: not two looks at one job, and no late news of the watch it replaces (a lost one the agent was not told of yet: it hands the job over again itself)
+        items[:] = [item for item in items if not (item.get("probe") == probe and (item.get("state") == WATCHING or (item.get("state") in LOST and item.get("told") not in TOLD_DONE + ("calling", "unsure"))))]
         items.append(record)
 
     update(root, task, change)
@@ -527,6 +531,8 @@ def set_state(root: Path, task: str, watch_id: str, state: str, why: str = "", n
             first_length = max(int(record.get("give_up") or 0), 60)
             if record.get("state") == TIMEOUT:
                 record["give_up"] = int(now - float(record.get("created") or now)) + first_length
+            if record.get("state") in LOST:
+                record.update(told="", told_at=None)  # watched again: its next end is news again
             record.update(state=WATCHING, ended=None, why="", errors=0, next_at=now)
         else:
             if record.get("state") != WATCHING:
@@ -544,8 +550,8 @@ def told(root: Path, task: str, watch_id: str, how: str, now: Optional[float] = 
 
     def change(items: List[Dict[str, Any]]) -> bool:
         record = next((item for item in items if item.get("id") == watch_id), None)
-        if record is None or record.get("told") in TOLD_DONE or (how == "calling" and record.get("told") in ("calling", "unsure")):
-            return False
+        if record is None or record.get("told") in TOLD_DONE or (how == "calling" and (record.get("told") in ("calling", "unsure") or record.get("state") not in TELL)):
+            return False  # `calling` only for a job there is something to tell of: one watched again meanwhile is left alone
         record.update(told=how, told_at=now)
         return True
 
@@ -553,14 +559,14 @@ def told(root: Path, task: str, watch_id: str, how: str, now: Optional[float] = 
 
 
 def claim(root: Path, task: str, watch_ids: List[str], how: str, now: Optional[float] = None) -> List[Dict[str, Any]]:
-    """Mark these ended records as told (`how`) in one step, and return the ones this call marked: the others were told already, by another route.
+    """Mark these ended or lost records as told (`how`) in one step, and return the ones this call marked: the others were told already, by another route.
     One route wins: the warm wait, the stop hook, the prompt hook or the board, whichever comes first (LJ-16)."""
     now = time.time() if now is None else now
 
     def change(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         out = []
         for item in items:
-            if item.get("id") in watch_ids and item.get("state") in ENDED and item.get("told") not in TOLD_DONE and item.get("told") != "calling" and (how == "wait" or item.get("told") != "unsure"):
+            if item.get("id") in watch_ids and item.get("state") in TELL and item.get("told") not in TOLD_DONE and item.get("told") != "calling" and (how == "wait" or item.get("told") != "unsure"):
                 item.update(told=how, told_at=now)
                 out.append(dict(item))
         return out
@@ -569,37 +575,68 @@ def claim(root: Path, task: str, watch_ids: List[str], how: str, now: Optional[f
 
 
 def untold(root: Path, task: str) -> List[Dict[str, Any]]:
-    """The ended jobs of this task the agent has not been told of (and the board is not at)."""
-    return [item for item in read(root, task) if item.get("state") in ENDED and item.get("told") not in TOLD_DONE and item.get("told") not in ("calling", "unsure")]  # `unsure`: the board's message may have arrived; only the person sends it again
+    """The jobs of this task that ended, or that the board can no longer see, and that the agent has not been told of (and the board is not at)."""
+    return [item for item in read(root, task) if item.get("state") in TELL and item.get("told") not in TOLD_DONE and item.get("told") not in ("calling", "unsure")]  # `unsure`: the board's message may have arrived; only the person sends it again
 
 
 def ready_to_wake(root: Path, task: str) -> List[Dict[str, Any]]:
-    """LJ-13: the ended jobs to wake the agent for now. A failed one at once; done ones only when nothing else of the task is still watched (one wake for all)."""
+    """LJ-13: the jobs to wake the agent for now. A failed one, or one the board can no longer see, at once (the agent has something to do); done ones only when
+    nothing else of the task is still watched (one wake for all)."""
     items = read(root, task)
-    ended = [item for item in items if item.get("state") in ENDED and item.get("told") not in TOLD_DONE and item.get("told") not in ("calling", "unsure")]
+    ended = [item for item in items if item.get("state") in TELL and item.get("told") not in TOLD_DONE and item.get("told") not in ("calling", "unsure")]
     if not ended:
         return []
-    if any(item.get("state") == FAILED for item in ended):
+    if any(item.get("state") == FAILED or item.get("state") in LOST for item in ended):
         return ended
     if any(item.get("state") == WATCHING for item in items):
         return []
     return ended
 
 
+def only_lost(records: List[Dict[str, Any]]) -> bool:
+    """Every one of these is a job the board can no longer see: the words around the message must not say "ended"."""
+    return bool(records) and all(item.get("state") in LOST for item in records)
+
+
+def _output(root: Path, task: str, record: Dict[str, Any]) -> str:
+    try:
+        return out_file(root, task, record).read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
+def lost_why(record: Dict[str, Any], full: str, say: Callable[..., str]) -> str:
+    """Why the board stopped looking, with the fact the agent needs: the give-up time; how many looks failed and the last line they printed; what the gate said."""
+    if record.get("state") == TIMEOUT:
+        return say("job.lost.timeout", give_up=short_time(float(record.get("give_up") or 0)))
+    if record.get("why") == "job.errors":
+        lines = [line.strip() for line in (full or str(record.get("last_tail") or "")).splitlines() if line.strip()]
+        return say("job.lost.errors", count=int(record.get("errors") or 0), line=(lines[-1][:300] if lines else "-"))
+    return say("job.lost.gate", why=say(record.get("why") or "job.unjudged", system=record.get("system") or "-"))
+
+
 def wake_text(root: Path, task: str, records: List[Dict[str, Any]], say: Callable[..., str]) -> str:
     """LJ-14: the one message that tells the agent everything: per job its name, how it ended, how long it ran, the last lines of output (redacted),
-    the file with all of it, and what the agent wrote it would do next. `say(key, **values)` gives the words."""
-    parts = [say("job.wake.head", count=len(records))]
-    for record in records:
-        ran = short_time(float(record.get("ended") or time.time()) - float(record.get("created") or 0))
-        full = ""
-        try:
-            full = out_file(root, task, record).read_text(encoding="utf-8")
-        except OSError:
-            pass
-        parts.append(say("job.wake.item", label=record.get("label", ""), state=say(STATE_WORDS.get(str(record.get("state")), "job.state.stopped")), ran=ran,
-                         out=out_relative(root, task, record), tail=tail(full) or "-", then=record.get("then") or "-"))
-    parts.append(say("job.wake.tail"))
+    the file with all of it, and what the agent wrote it would do next. `say(key, **values)` gives the words.
+    The jobs the board can no longer see (`LOST`) come in a part of their own: that is not a result, and the agent is told to look once itself."""
+    parts = []
+    ended = [record for record in records if record.get("state") not in LOST]
+    lost = [record for record in records if record.get("state") in LOST]
+    if ended:
+        parts.append(say("job.wake.head", count=len(ended)))
+        for record in ended:
+            ran = short_time(float(record.get("ended") or time.time()) - float(record.get("created") or 0))
+            parts.append(say("job.wake.item", label=record.get("label", ""), state=say(STATE_WORDS.get(str(record.get("state")), "job.state.stopped")), ran=ran,
+                             out=out_relative(root, task, record), tail=tail(_output(root, task, record)) or "-", then=record.get("then") or "-"))
+        parts.append(say("job.wake.tail"))
+    if lost:
+        parts.append(say("job.lost.head", count=len(lost)))
+        for record in lost:
+            ran = short_time(float(record.get("ended") or time.time()) - float(record.get("created") or 0))
+            full = _output(root, task, record)
+            parts.append(say("job.lost.item", label=record.get("label", ""), why=lost_why(record, full, say), ran=ran, looks=int(record.get("looks") or 0),
+                             probe=record.get("probe", ""), done=record.get("done") or "-", fail=record.get("fail") or "-", out=out_relative(root, task, record) if full else "-", tail=tail(full) or "-", then=record.get("then") or "-"))
+        parts.append(say("job.lost.tail"))
     return "\n\n".join(parts)
 
 

@@ -373,11 +373,13 @@ const SUPERFEED = (function () {
   }
 
   // ---------- words typed while it answered ----------
+  const HELD = {asleep: "super.off.asleep", limit: "super.off.limit", off: "super.off.off", unguarded: "super.off.unguarded"};  // why the words could not go out (`superbrain.held`), in plain words; any other: not available
+  const queuedWords = (why) => why ? t("super.feed.queued.held", {why: t(HELD[why] || "super.off.none")}) : t("super.feed.queued");
   function queuedBubble(info) {
     const id = str(info.id), text = str(info.text);
     if (!id || !text || queuedRows.has(id) || !ctx || typeof ctx.add !== "function") return Boolean(id && queuedRows.has(id));
     const why = str(info.why), cross = h("button", {type: "button", class: "sf-x", title: t("super.feed.unqueue"), "aria-label": t("super.feed.unqueue")}, "✕");
-    const line = h("div", {class: "sf-qline"}, h("span", {class: "sf-qtext"}, why ? t("super.feed.queued.held", {why}) : t("super.feed.queued")), cross);
+    const line = h("div", {class: "sf-qline"}, h("span", {class: "sf-qtext"}, queuedWords(why)), cross);
     const row = h("div", {class: "sa-row me sf-queued", "data-queued": id}, h("div", {class: "sa-bub"}, h("div", {class: "sa-ytext"}, info.redo || /^\/redo\s+\S/.test(text) ? t("super.grow.fix.said", {say: text.replace(/^\/redo\s+/, "")}) : text), line), personAvatar());  // a correction reads "Correction: <words>", not the command
     const entry = {row, born: Date.now(), seen: Boolean(info.seen), id, local: Boolean(info.local)};  // `local`: drawn at the keypress, before the server gave its id (`rebind`)
     if (entry.local) cross.disabled = true;  // nothing to take back until the server has it
@@ -407,6 +409,9 @@ const SUPERFEED = (function () {
   // A "you" message of the talk. True: this file drew it (a queued one), super.js does not. False: super.js draws it as before.
   function you(message) {
     if (!message || message.role !== "you" || message.queued !== true || typeof message.id !== "string" || !message.id) return false;
+    const entry = queuedRows.get(message.id);  // W3-02: drawn before: its line follows the server's reason now (it said "sent when the answer is done" for ever)
+    const qtext = entry && !entry.gone && !entry.local ? entry.row.querySelector(".sf-qtext") : null;
+    if (qtext) { const words = queuedWords(str(message.why)); if (qtext.textContent !== words) qtext.textContent = words; }
     return queuedBubble(message);
   }
   // super.js `ask` calls this when the server said "queued": the bubble of the typed words is replaced by this one at once (the talk that lists them later finds it and draws nothing).

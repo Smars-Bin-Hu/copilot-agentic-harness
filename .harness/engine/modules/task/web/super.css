@@ -693,3 +693,25 @@ ul.sa-told-v{padding-left:16px}
 .sa-pw-note{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
 .sa-pw-go{align-self:flex-start}
 @media (prefers-reduced-motion:reduce){.sa-pw-bar>i{transition:none}}
+/* H2 (2026-12-11): one live card per task. The reply of a task the super agent sent to is on its card: a small mark in the head (its times in the hover), its words four lines and "Show all", which opens
+   them in the card (they scroll there). The old place of a card that moved down is a grey line with a down mark (a click goes to the card). A card the person works in stands still: a "news" mark in its
+   head and a line at the foot of the chat that moves it. H3: the button that brings the waiting cards down. A follow-up line that says a reply on a card again is not drawn. */
+.sa-rmark{display:inline-flex;align-items:center;color:var(--good-dot);cursor:help;flex:none}
+.sa-what.sa-reply4{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;line-clamp:4;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere;cursor:auto}
+.sa-what.sa-reply4.open{display:block;-webkit-line-clamp:unset;line-clamp:unset;max-height:340px;overflow:auto;overscroll-behavior:contain}
+.sa-more4{border:0;background:none;padding:0;margin:2px 0 0;font:inherit;font-size:12px;color:var(--soft);cursor:pointer;text-decoration:underline;text-underline-offset:2px;align-self:flex-start}
+.sa-more4:hover{color:var(--ink)}
+.sa-more4[hidden]{display:none}
+.sa-newsmark{display:inline-flex;align-items:center;gap:2px;font-size:11.5px;color:var(--hot);font-weight:600;cursor:help;flex:none;white-space:nowrap}
+.sa-moved{display:inline-flex;align-items:center;gap:3px;color:var(--soft)}
+.sa-row.note.dim.sa-movedrow{cursor:pointer}
+.sa-row.note.dim.sa-movedrow:hover .sa-bub{opacity:1;border-color:var(--line2)}
+.sg-line.sa-newsline{align-items:center}
+.sa-newsline .sg-txt{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.sa-newsline .sa-newsgo{margin:0 0 0 auto;display:inline-flex;align-items:center;gap:4px}
+.sa-newsdot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--hot-dot);box-shadow:0 0 0 3px var(--hot-bg);flex:none}
+.sa-quick button.sa-pull{display:inline-flex;align-items:center;gap:4px;color:var(--hot);border-color:var(--hot-line)}
+.sa-quick button.sa-pull:hover{background:var(--hot-bg)}
+.sa-row.sa-quiet .sa-bub{opacity:.8}
+.sg-line.sa-twin{display:none}
+.sa-quick button.sa-pull[hidden]{display:none}

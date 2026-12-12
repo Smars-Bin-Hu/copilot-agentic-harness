@@ -104,9 +104,9 @@ class FlowTests(ActsCase):
         self.assertTrue(one["did"]["said"])
         start = self.did()[0]
         self.assertEqual((start["state"], start["act"]), ("start", "send"))
-        text = start["text"]  # the template of the task's kind in the board's language, the fields, then the person's words as typed
-        self.assertTrue("rerun the load" in text and "the load ran" in text and "{goal}" not in text and "{scope}" not in text)
-        self.assertTrue(text.endswith("\n" + words) and len(text.splitlines()) > 4)
+        text = start["text"]  # the template of the task's kind in the board's language and the fields; nothing of the person's words (1.10)
+        self.assertTrue("rerun the load" in text and "the load ran" in text and "{goal}" not in text and "{scope}" not in text and "{words}" not in text)
+        self.assertTrue(words not in text and "{yesterday}" not in text and len(text.splitlines()) > 3)
         self.assertEqual(one["text"], start["text"])  # the card shows what the board sent
         self.assertEqual(self.did()[1]["state"], "failed")
 

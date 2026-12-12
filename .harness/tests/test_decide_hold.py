@@ -221,6 +221,31 @@ assert.ok(ring.length > 20 && ring[ring.length - 1] < ring[0]);                 
 assert.ok(posts.some((post) => post.path === "/api/extend" && post.body.exact === true));   // and the board was told exactly what is left when it left
 """)
 
+    def test_while_the_pointer_holds_a_press_the_stamp_says_so_and_its_word_comes_back_after(self) -> None:  # walk W5-05 / W12-09: a press waited 2 min under the pointer and nothing said why
+        self.run_js(r"""
+TEXT["waits.decide.paused"] = "Paused while the pointer is here";
+let T = 1000; Object.defineProperty(globalThis, "performance", {value: {now: () => T}, configurable: true}); Date.now = () => 1.7e12 + T;
+const label = {textContent: "", parentNode: {setAttribute() {}}}, arc = {v: "", setAttribute(k, v) { this.v = v; }}, word = {textContent: "Accepted"};
+const node = {attrs: {"data-cid": "", "data-rank": "1", "data-yes": "1", "data-word": "Accepted"}, cls: new Set(), isConnected: true, hover: false, clientWidth: 0,
+  get classList() { const c = this.cls; return {add: (x) => c.add(x), remove: (...xs) => xs.forEach((x) => c.delete(x)), contains: (x) => c.has(x), toggle: (x, on) => { if (on) c.add(x); else c.delete(x); }}; },
+  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }, setAttribute(k, v) { this.attrs[k] = v; }, getClientRects() { return [1]; }, closest() { return this; },
+  querySelector(sel) { return sel === ".arc" ? arc : sel === ".s" ? label : sel === ".stamp-w" ? word : null; }, matches(sel) { return sel === ":hover" ? this.hover : false; }, append() {}};
+ACTIONS.call("/api/act", {action: "accept", task: "a", step: "act"}, {act: "accept"}); const cid = posts[0].body.cid; node.attrs["data-cid"] = cid;
+posts[0].ok(answerHold(cid, 4.8)); await settle();
+INTENT.watch({querySelectorAll: (sel) => (sel === ".dz[data-cid]" ? [node] : []), defaultView: {}});
+T += 250; INTENT.sync();
+assert.strictEqual(word.textContent, "Accepted");
+node.hover = true; T += 250; INTENT.sync();
+assert.ok(node.cls.has("paused"));
+assert.strictEqual(word.textContent, TEXT["waits.decide.paused"]);
+T += 60000; INTENT.sync();
+assert.strictEqual(word.textContent, TEXT["waits.decide.paused"]);              // a minute later it still says why
+node.hover = false; T += 250; INTENT.sync();
+assert.strictEqual(word.textContent, "Accepted");
+""")
+        for language in ("en", "zh"):
+            self.assertTrue(json.loads((CORE / f"messages.{language}.json").read_text(encoding="utf-8")).get("waits.decide.paused"), language)
+
     # ---- the window of a decision ----
     def test_the_window_closes_when_the_call_is_placed_and_a_failure_after_that_is_told_to_late(self) -> None:
         self.run_js(r"""

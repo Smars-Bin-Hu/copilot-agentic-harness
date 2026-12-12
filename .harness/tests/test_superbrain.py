@@ -177,6 +177,18 @@ class ChatTests(BrainCase):
         self.assertTrue(text.endswith(f"Person asks: look at {name}"))
         self.assertLessEqual(text.count("Brief of "), 2)  # the named one, and the top waiting one
 
+    def test_after_a_pick_the_picked_task_has_the_brief_and_the_one_not_picked_has_none(self) -> None:  # walk W7-04
+        self.rows = result(row("fx-rate-backfill", "accept", 600), row("reconcile-revenue-finance"), row("q3-revenue-recon"))
+        self.brain.ask("what is the recon task doing?")  # no pick: the words name the first one (a start of its name)
+        self.assertIn("Brief of reconcile-revenue-finance:", self.link.sent[-1]["text"])
+        self.link.finish("Two recon tasks are open. Which one do you mean?")
+        self.brain.ask("what is the recon task doing?", picked={"ref": "The  recon task", "task": "q3-revenue-recon"})
+        text = self.link.sent[-1]["text"]
+        self.assertIn('The person picked q3-revenue-recon for "The recon task".', text)
+        self.assertIn("Brief of q3-revenue-recon:", text)
+        self.assertNotIn("Brief of reconcile-revenue-finance:", text)
+        self.assertIn("Brief of fx-rate-backfill:", text)  # the top waiting one, as before
+
     def test_the_summary_has_only_the_top_waiting_brief(self) -> None:
         self.assertEqual(self.brain.summary(), {"ok": True})
         text = self.link.sent[0]["text"]
@@ -211,8 +223,16 @@ class ChatTests(BrainCase):
 
     def test_the_summary_is_a_fixed_request(self) -> None:
         self.assertEqual(self.brain.summary(), {"ok": True})
-        self.assertTrue(self.link.sent[0]["text"].endswith(superbrain.SUMMARY_ASK))
+        self.assertTrue(self.link.sent[0]["text"].endswith(superbrain.SUMMARY_ASK + self.brain.lang_line()))  # E1: a button's request carries the reply language as the advice does
+        self.assertIn(superbrain.LANG_LINES["zh"], self.link.sent[0]["text"])  # the person chose none: the board's language (zh in these tests)
         self.assertEqual(self.brain.talk()["messages"][0], {"id": "turn-1:you", "role": "you", "text": superbrain.SUMMARY_SHOWN, "at": mock.ANY, "kind": "summary", "open": True})
+
+    def test_the_summary_follows_the_reply_language_the_person_chose_last(self) -> None:  # E1: every request the board composes itself (a button, advice, stop summaries) takes `lang_line`
+        self.brain.ask("hello", lang="en")
+        self.link.finish("Ok.")
+        self.assertEqual(self.brain.summary(), {"ok": True})
+        self.assertTrue(self.link.sent[-1]["text"].endswith(superbrain.SUMMARY_ASK + "\n\n" + superbrain.LANG_LINES["en"]))
+        self.assertIn(superbrain.SUMMARY_SHOWN, [item["text"] for item in self.brain.talk()["messages"]])  # the chat shows the short words, not the line
 
     def test_one_chat_a_day_and_a_new_one_the_next_day(self) -> None:
         self.brain.ask("one")

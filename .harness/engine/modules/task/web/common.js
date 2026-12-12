@@ -513,6 +513,9 @@ const UI_ICONS = {
   list: [16, ["M2.5 4h11M2.5 8h11M2.5 12h11"]],
   history: [24, ["M4.5 12a7.5 7.5 0 1 0 2.2-5.3", "M4.5 4.5v3.2h3.2"]],
   "chevron-down": [16, ["M4 6.2l4 4 4-4"]],
+  "arrow-down": [16, ["M8 3v9.5", "M4.3 8.8L8 12.5l3.7-3.7"]],  // H2 (2026-12-11): a Super card moved down (its grey old place, the "news" mark)
+  "bring-down": [16, ["M8 2.5v8", "M4.3 7l3.7 3.7L11.7 7", "M3 13.5h10"]],  // H3: bring the waiting cards down to the foot of the chat
+  reply: [16, ["M6.5 4L3 7.5 6.5 11", "M3 7.5h6.5a3.5 3.5 0 0 1 3.5 3.5v1.5"]],  // H2: the reply of a task the super agent sent to
   info: [16, ["M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2z", "M8 7.2v3.6M8 5.1h.01"]],
   filter: [16, ["M2 3h12L9.5 8.5V13l-3-1.5V8.5z"]],
   sort: [16, ["M5 3v10M2.5 10.5L5 13l2.5-2.5", "M11 13V3M8.5 5.5L11 3l2.5 2.5"]],

@@ -962,7 +962,9 @@ const CHAT = (function () {
       clearErrs();
       state.busy = true; const backWords = SERVE.waiting(go, t("board.new.working")); sync(); said.replaceChildren();
       const sent = body("act");
-      ask("/api/create", {...sent, attachments: files.list()}).then((found) => {
+      const asked = ask("/api/create", {...sent, attachments: files.list()});
+      if (preset && typeof preset.placed === "function") preset.placed(asked);  // H1: the Super card the form came from
+      asked.then((found) => {
         clearTimeout(state.timer);
         state.placing = true; draftCleared();  // 1.9.2 (N3): made: the draft is done with
         justMade(found.name || sent.name);
@@ -988,7 +990,9 @@ const CHAT = (function () {
       state.placing = true;  // 1.9.2 (N3): the form closes now and the draft stays until the board says the task was made; a refusal keeps it (and Retry opens the form from the row)
       justMade(form.name);
       close();
-      ACTIONS.run({path: "/api/create", body: sent, pending: {name: form.name, kind: form.kind, act: "create", since: at, form}}).then(() => { draftCleared(); SERVE.done(); }, () => { /* the row says it */ });
+      const made = ACTIONS.run({path: "/api/create", body: sent, pending: {name: form.name, kind: form.kind, act: "create", since: at, form}});
+      if (preset && typeof preset.placed === "function") preset.placed(made);  // H1: the Super card the form came from shows that it is being made, or why not
+      made.then(() => { draftCleared(); SERVE.done(); }, () => { /* the row says it */ });
     }
     // The options answer fills source, model, thinking, the knowledge base and the link types. It never resets what the person has already picked (kind, source, model, thinking), and it can come again (F4).
     function fill(found) {

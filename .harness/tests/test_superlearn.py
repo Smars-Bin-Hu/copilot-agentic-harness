@@ -159,16 +159,16 @@ class SentenceTests(HarnessTestCase):
     def test_the_sentence_is_put_into_a_message_to_a_task_of_that_kind_once(self) -> None:
         self.three()
         row = {"kind": "dev"}
-        made = superprompt.compose(self.root, row, {"goal": "Fix it"}, "please")
+        made = superprompt.compose(self.root, row, {"goal": "Fix it"})
         self.assertEqual(made["text"].count("Reply in English."), 1)
-        again = superprompt.compose(self.root, row, {"goal": "Fix it. Reply in English."}, "please")
+        again = superprompt.compose(self.root, row, {"goal": "Fix it. Reply in English."})
         self.assertEqual(again["text"].count("Reply in English."), 1)  # the agent put it in itself
-        self.assertNotIn("Reply in English.", superprompt.compose(self.root, {"kind": "qa"}, {"goal": "Fix it"}, "please")["text"])
+        self.assertNotIn("Reply in English.", superprompt.compose(self.root, {"kind": "qa"}, {"goal": "Fix it"})["text"])
 
 
     def test_a_counted_rule_is_counted_as_used_once_for_each_proposal_and_the_list_says_so(self) -> None:
         self.three()
-        made = superprompt.compose(self.root, {"kind": "dev"}, {"goal": "Fix it"}, "please")
+        made = superprompt.compose(self.root, {"kind": "dev"}, {"goal": "Fix it"})
         self.assertEqual(len(made["used"]), 1)
         item = made["used"][0]
         superlearn.note_rule_used(self.root, made["used"], "t1:0")
@@ -176,7 +176,7 @@ class SentenceTests(HarnessTestCase):
         self.assertEqual(superlearn.uses_of(self.root), {item: 1})
         superlearn.note_rule_used(self.root, made["used"], "t2:0")
         self.assertEqual(superlearn.uses_of(self.root)[item], 2)
-        again = superprompt.compose(self.root, {"kind": "dev"}, {"goal": "Fix it. Reply in English."}, "please")
+        again = superprompt.compose(self.root, {"kind": "dev"}, {"goal": "Fix it. Reply in English."})
         self.assertEqual(again["used"], [])  # the agent put it in itself: not used
         shown = [one for one in supercontext.learned(self.root, {"op": "list"})["shelves"]["rule"] if one["id"] == item][0]
         self.assertEqual(shown["used"], 2)
@@ -194,18 +194,18 @@ class SendRuleTests(SentenceTests):
     def test_a_rule_the_person_taught_for_a_kind_is_added_like_a_counted_one(self) -> None:
         supermemory.commit(self.root, [{"op": "add", "shelf": "rule", "when": "send:dev", "text": "Give the branch name."}], "said")
         row = {"kind": "dev"}
-        made = superprompt.compose(self.root, row, {"goal": "Fix it"}, "please")
+        made = superprompt.compose(self.root, row, {"goal": "Fix it"})
         self.assertEqual(made["text"].count("Give the branch name."), 1)
         self.assertEqual(len(made["used"]), 1)
-        self.assertEqual(superprompt.compose(self.root, row, {"goal": "Fix it. Give the branch name!"}, "please")["used"], [])  # already in the text
-        self.assertNotIn("Give the branch name.", superprompt.compose(self.root, {"kind": "qa"}, {"goal": "Fix it"}, "please")["text"])
+        self.assertEqual(superprompt.compose(self.root, row, {"goal": "Fix it. Give the branch name!"})["used"], [])  # already in the text
+        self.assertNotIn("Give the branch name.", superprompt.compose(self.root, {"kind": "qa"}, {"goal": "Fix it"})["text"])
         with mock.patch.object(superact, "MAX_SEND", len(made["text"]) - 5):
-            self.assertNotIn("Give the branch name.", superprompt.compose(self.root, row, {"goal": "Fix it"}, "please")["text"])  # no room: not added
+            self.assertNotIn("Give the branch name.", superprompt.compose(self.root, row, {"goal": "Fix it"})["text"])  # no room: not added
 
     def test_a_rule_the_tidy_kept_is_added_too(self) -> None:
         supermemory.commit(self.root, [{"op": "add", "shelf": "rule", "when": "send:dev", "text": "Give the branch name."}], "said")
         self.assertIsNotNone(supermemory.commit(self.root, [{"op": "set", "id": "R1", "text": "Always give the branch name."}], "tidy"))
-        self.assertIn("Always give the branch name.", superprompt.compose(self.root, {"kind": "dev"}, {"goal": "Fix it"}, "please")["text"])
+        self.assertIn("Always give the branch name.", superprompt.compose(self.root, {"kind": "dev"}, {"goal": "Fix it"})["text"])
 
     def test_a_counted_rule_unused_for_sixty_days_is_taken_away_with_a_home_line_and_an_undo(self) -> None:
         self.three()
@@ -225,7 +225,7 @@ class SendRuleTests(SentenceTests):
 
     def test_a_counted_rule_that_was_used_lately_stays(self) -> None:
         self.three()
-        made = superprompt.compose(self.root, {"kind": "dev"}, {"goal": "Fix it"}, "please")
+        made = superprompt.compose(self.root, {"kind": "dev"}, {"goal": "Fix it"})
         superlearn.note_rule_used(self.root, made["used"], "t1:0")
         self.assertEqual(superlearn.load(self.root)["used_at"][made["used"][0]], superhome.local_day())
         superlearn.sweep(self.root, self.later(superlearn.UNUSED_DAYS - 1))

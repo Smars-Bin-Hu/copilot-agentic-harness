@@ -89,7 +89,7 @@ class KindTests(NotesCase):
     def test_an_answer_is_handled_when_its_task_waits_for_nothing_any_more(self) -> None:
         superjournal.append(self.root, "did", state="done", task="x-task", act="send", moment=None)
         notes = self.make()
-        stopped = view(item("x-task", "stopped", since="2999-01-01T00:00:00Z", said="Columns renamed."), mates=["x-task"])
+        stopped = view(item("x-task", "stopped", since=supernotes.stamp(datetime.now(timezone.utc)), said="Columns renamed."), mates=["x-task"])  # H2: the reply's wait began after the send and around the time it is noted (a wait far later is another one)
         self.assertEqual(len(notes.update(stopped)), 1)  # one note: the answer, not a second one for the stopped wait
         self.assertFalse(notes.topic(stopped)["items"][0]["handled"])
         quiet = view(mates=["x-task"])

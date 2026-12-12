@@ -172,7 +172,7 @@ class NotesSideTests(HarnessTestCase):
         notes = line["queue"]["notes"]
         self.assertEqual([(note["task"], note["kind"], note["handled"]) for note in notes["items"]], [("orders-nightly-load", "wait", False)])
         self.assertEqual(notes["items"][0]["said"], "Plan waits for you")
-        self.assertEqual(set(notes["items"][0]), {"id", "task", "kind", "said", "at", "handled"})
+        self.assertEqual(set(notes["items"][0]), {"id", "task", "kind", "said", "at", "handled", "why"})
         records = [record for record in self.board.side.lags if record["id"] == notes["items"][0]["id"]]
         self.assertEqual(len(records), 1)
         self.assertIsNotNone(records[0]["lag"])

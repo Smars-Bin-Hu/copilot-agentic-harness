@@ -582,7 +582,7 @@ def run_result(
         "at": utc_now(),
         "branch": branch,
         "repos": {
-            repo["name"]: {"path": repo["path"], "base_commit": repo["base_commit"], "current_branch": repo["current_branch"], **({"commit": repo["commit"]} if repo.get("commit") else {}), **pushes.get(repo["name"], {})}
+            repo["name"]: {"path": repo["path"], "base_commit": repo["base_commit"], "current_branch": repo["base_ref"] if repo.get("direct") else branch, **({"commit": repo["commit"]} if repo.get("commit") else {}), **pushes.get(repo["name"], {})}
             for repo in result["repos"]
         },
         **summary_of(result["repos"], pushes),

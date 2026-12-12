@@ -314,6 +314,16 @@ class RunTests(PromoteCase):
         self.assertEqual(record["repos"]["repo_b"]["base_commit"], main)
         self.assertEqual(sorted(f["path"] for f in record["files"]), ["repo_b/src/a.sql", "repo_b/src/new.sql"])
 
+    def test_the_record_names_the_branch_the_repository_is_left_on(self) -> None:
+        """W1-13 / W9-09: the record said `current_branch: main` (read at plan time) while promote leaves the repository on the task's branch (it never switches back)."""
+        request_id = self.flow({"repo_b/src/a.sql": "select 1, 2;\n"}, fetched=["repo_b/src/a.sql"])
+        self.dry_run(request_id)
+        self.approve(request_id)
+        self.promote_now(request_id)
+        record = self.request(request_id)["promote"]
+        self.assertEqual(record["repos"]["repo_b"]["current_branch"], run_git(self.repo_b, "symbolic-ref", "--short", "HEAD"))
+        self.assertEqual(record["repos"]["repo_b"]["current_branch"], BRANCH)
+
     def test_two_repositories_go_onto_the_same_branch_name(self) -> None:
         request_id = self.flow({"repo_b/src/a.sql": "select 1, 2;\n", "repo_a/a.sql": "select 9, 9;\n"})
         self.dry_run(request_id)

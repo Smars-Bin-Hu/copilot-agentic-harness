@@ -624,7 +624,7 @@ class PauseTests(BoardCase):
         log.write_text("\n".join(json.dumps(item) for item in rows + [extra]) + "\n", encoding="utf-8")
         self.copilot_record(S1, one_prompt(first, 10, 1, 40000) + one_prompt(later, 20, 2, 41000))
         info = taskinsight.of_task(self.root, f"{BASE}/job")
-        self.assertEqual((round(info["totals"]["waiting_s"]), round(info["totals"]["paused_s"])), (90, 250))
+        self.assertEqual((round(info["totals"]["waiting_s"]), round(info["totals"]["paused_s"])), (100, 250))  # 90 s between the prompts and 5 s of approval in each (W9-03)
         self.assertIn("paused", [item["kind"] for item in info["findings"]])
 
 
@@ -659,6 +659,57 @@ class TextBoardTests(BoardCase):
 
 
 class InsightTests(BoardCase):
+    # W9-03 / W9-04, the walk's clean case (test/W9/T-table.txt): the hook log of a Copilot CLI chat, seconds after the first prompt. A curl held by the gate (no end row), two laps of
+    # `harness wait --approval` (240.3 s and 18.5 s), the end of the turn; 18.3 s later the next turn's session start and prompt, 4.7 s of work.
+    WALK = (("UserPromptSubmit", 0.0), ("PreToolUse", 5.0), ("PreToolUse", 6.8), ("PostToolUse", 247.1), ("PreToolUse", 247.9), ("PostToolUse", 266.4), ("Stop", 272.98),
+            ("SessionStart", 290.9), ("UserPromptSubmit", 291.3), ("Stop", 296.0))
+
+    def walk_log(self, marked: bool = True) -> None:
+        """The rows as the hook writes them (the hook runs), at the walk's times. `marked` False: a log written before the wait calls were marked (`waits`), as the walk's was."""
+        self.new()
+        term = lambda command: {"command": command, "explanation": "t", "isBackground": False}  # noqa: E731
+        curl, wait = "curl -sL --max-time 20 https://example.com/rates", ".harness/bin/harness wait --approval W-8375E84E"
+        self.hook({**payload("PreToolUse", S1, tool_name="run_in_terminal", tool_input=term(curl)), "cwd": str(self.root.resolve())})
+        for _lap in range(2):
+            self.hook({**payload("PreToolUse", S1, tool_name="run_in_terminal", tool_input=term(wait)), "cwd": str(self.root.resolve())})
+            self.hook({**payload("PostToolUse", S1, tool_name="run_in_terminal", tool_input=term(wait), tool_result={"result_type": "success", "text_result_for_llm": "no answer yet"}), "cwd": str(self.root.resolve())})
+        self.stop()
+        self.hook(payload("SessionStart", S1))
+        self.prompt()
+        self.stop()
+        path = self.root / ".harness" / "runtime" / "logs" / "vscode" / f"{S1}.jsonl"
+        rows = self.session_log(S1)
+        self.assertEqual([row["event"] for row in rows], [event for event, _at in self.WALK])
+        self.assertEqual(rows[1]["decision"], "deny", "the curl is held or refused: it never runs")
+        self.assertEqual([bool(row.get("waits")) for row in rows[2:6]], [True] * 4, "the wait's rows are marked")
+        start = datetime.fromisoformat(rows[0]["at"])
+        for row, (_event, seconds) in zip(rows, self.WALK):
+            row["at"] = (start + timedelta(seconds=seconds)).isoformat()
+            if not marked:
+                row.pop("waits", None)
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+    def test_the_wait_for_the_person_is_waiting_not_agent_work_in_the_hook_log(self) -> None:
+        """W9-03: shown were "Agent time 4 min 56 s, Waited for you 0 s" for about 24 s of work: the wait call and the gap to the next turn counted as working."""
+        self.walk_log()
+        info = taskinsight.of_task(self.root, f"{BASE}/job")
+        totals = info["totals"]
+        self.assertEqual((info["source"], totals["prompts"]), ("hook-log", 2))
+        self.assertEqual((round(totals["active_s"], 1), round(totals["approval_s"], 1), round(totals["waiting_s"], 1)), (18.9, 258.8, 277.1))
+        self.assertEqual([round(entry["active_s"], 1) for entry in info["prompts"]], [14.2, 4.7])
+        self.assertEqual(round(info["prompts"][0]["waited_after_s"], 1), 18.3)
+        brief = taskinsight.brief(info)  # the head of the task page and the list row
+        self.assertEqual((brief["active_s"], brief["waiting_s"]), (totals["active_s"], totals["waiting_s"]))
+        self.assertEqual(taskinsight.for_agent(info)["totals"]["active_s"], totals["active_s"])
+        self.assertLessEqual(sum(tool["total_s"] for tool in info["tools"]), info["span"]["wall_s"])
+
+    def test_a_held_call_with_no_end_row_does_not_shift_the_time_of_the_calls_after_it(self) -> None:
+        """W9-04: "Bash 8 min 45 s, longest 4 min 20 s" in a span of 4 min 56 s: the held call's start was paired with the next call's end, and every later pair moved by one."""
+        self.walk_log(marked=False)
+        info = taskinsight.of_task(self.root, f"{BASE}/job")
+        (tool,) = info["tools"]
+        self.assertEqual((tool["calls"], round(tool["total_s"], 1), round(tool["max_s"], 1)), (3, 258.8, 240.3))
+        self.assertLessEqual(tool["total_s"], info["span"]["wall_s"])
     def test_from_the_hook_log_alone_there_is_time_and_no_usage(self) -> None:
         self.new()
         self.hook(payload("PreToolUse", S1, tool_name="view", tool_input={"path": "/workspace/a"}))
@@ -681,7 +732,7 @@ class InsightTests(BoardCase):
         info = taskinsight.of_task(self.root, f"{BASE}/job")
         totals = info["totals"]
         self.assertEqual((info["source"], totals["prompts"], totals["aiu"], totals["premium_requests"], totals["subagent_tokens"]), ("copilot-events", 2, 30.0, 2.0, 6000.0))
-        self.assertEqual((round(totals["active_s"]), round(totals["model_s"]), round(totals["approval_s"]), round(totals["subagent_s"]), round(totals["tool_s"])), (120, 56, 10, 24, 30))
+        self.assertEqual((round(totals["active_s"]), round(totals["model_s"]), round(totals["approval_s"]), round(totals["subagent_s"]), round(totals["tool_s"])), (110, 56, 10, 24, 30))  # W9-03: the 10 s of approval are not working
         self.assertEqual((totals["context_tokens_first"], totals["context_tokens_max"], totals["failed_tool_calls"]), (40000, 70000, 2))
         self.assertEqual(info["prompts"][1]["aiu"], 20.0)
         kinds = [item["kind"] for item in info["findings"]]
@@ -783,7 +834,7 @@ class InsightTests(BoardCase):
         log.write_text("\n".join(json.dumps(item) for item in rows + [extra]) + "\n", encoding="utf-8")
         self.copilot_record(S1, one_prompt(first, 10, 1, 40000) + one_prompt(later, 20, 2, 41000))
         info = taskinsight.of_task(self.root, f"{BASE}/job")
-        self.assertEqual(round(info["totals"]["waiting_s"]), 340)
+        self.assertEqual(round(info["totals"]["waiting_s"]), 350)  # 340 s between the prompts and 5 s of approval in each (W9-03: the person's time)
         self.assertEqual((info["waits"][0]["after_prompt"], info["waits"][0]["reason"]), (1, "reply"))
         self.assertEqual(info["findings"][0]["kind"], "waiting")
 
@@ -800,7 +851,7 @@ class InsightTests(BoardCase):
         self.copilot_record(S1, one_prompt(first, 10, 1, 40000))
         self.copilot_record(S2, one_prompt(later, 20, 2, 41000))
         info = taskinsight.of_task(self.root, f"{BASE}/job")
-        self.assertEqual(round(info["totals"]["waiting_s"]), 340)
+        self.assertEqual(round(info["totals"]["waiting_s"]), 350)  # 340 s between the prompts and 5 s of approval in each (W9-03)
         self.assertEqual((info["waits"][0]["after_prompt"], info["waits"][0]["reason"]), (1, "reply"))
 
     def test_a_message_copilot_queued_itself_goes_on_with_the_prompt_before_it(self) -> None:
@@ -808,7 +859,7 @@ class InsightTests(BoardCase):
         first = self.prompt_times()[0]
         self.copilot_record(S1, one_prompt(first, 10, 1, 40000) + one_prompt(first + timedelta(seconds=70), 15, 1, 41000))
         info = taskinsight.of_task(self.root, f"{BASE}/job")
-        self.assertEqual((info["totals"]["prompts"], round(info["totals"]["active_s"]), info["totals"]["aiu"]), (1, 130, 15.0))
+        self.assertEqual((info["totals"]["prompts"], round(info["totals"]["active_s"]), info["totals"]["aiu"]), (1, 120, 15.0))  # 130 s with 10 s of approval in it (W9-03: not working)
 
     def test_prompts_before_the_task_and_of_another_task_are_not_counted(self) -> None:
         self.prompt()  # a second prompt with no task
@@ -1309,8 +1360,8 @@ class RoundsTests(TaskCase):
             self.assertEqual(round(one["totals"][key] + two["totals"][key], 2), round(info["totals"][key], 2), key)
         self.assertEqual([entry["n"] for entry in two["prompts"]], [2])
         self.assertEqual((one["span"]["from"][:19], two["span"]["from"][:19]), (self.first.isoformat()[:19], self.second.isoformat()[:19]))
-        self.assertEqual(one["totals"]["waiting_s"], info["waits"][0]["seconds"])  # the long wait before the person came back is round 1's
-        self.assertEqual(two["totals"]["waiting_s"], 0.0)
+        self.assertEqual(one["totals"]["waiting_s"], round(info["waits"][0]["seconds"] + one["totals"]["approval_s"], 3))  # the long wait before the person came back is round 1's, with its approval (W9-03)
+        self.assertEqual(two["totals"]["waiting_s"], two["totals"]["approval_s"])
 
     def test_the_agent_gets_all_rounds_and_no_round_tables(self) -> None:
         found = taskinsight.for_agent(taskinsight.of_task(self.root, TASK), True)
@@ -1332,7 +1383,8 @@ class RoundsTests(TaskCase):
         rows = {item["name"]: item for item in taskboard.board_rows(self.root, True)[0]["tasks"]}
         spent = rows[NAME]["brief"]["time"]
         self.assertEqual((round(spent["model_s"]), round(spent["tool_s"]), round(spent["approval_s"]), round(spent["subagent_s"]), spent["known"]), (56, 30, 10, 24, True))  # two prompts of one_prompt
-        self.assertEqual(spent["waiting_s"], taskinsight.of_task(self.root, TASK)["totals"]["waiting_s"])
+        totals = taskinsight.of_task(self.root, TASK)["totals"]
+        self.assertEqual(spent["waiting_s"], round(totals["waiting_s"] - totals["approval_s"], 3))  # between prompts: the approvals are a part of their own beside it (W9-03)
         self.assertIn("time", rows[NAME]["brief"]["current"])
 
     def test_the_time_is_not_known_without_copilots_record(self) -> None:

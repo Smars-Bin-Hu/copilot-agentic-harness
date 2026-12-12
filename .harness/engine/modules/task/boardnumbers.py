@@ -5,7 +5,7 @@ and when the person changes the period; nothing runs on a timer, and no board lo
                                           `period`: `today`, `week` (today and the six days before) or `month` (this calendar month). `ok: false, why: period` for any other.
 
 Where each figure comes from (all of it exists already; only the sum by date is new):
-  credits, agent_s, waited_s   the task report's own numbers of every prompt (`taskinsight.of_task`: `aiu`, `active_s`, `waited_after_s`). Credits and agent time count on the local day the prompt began; the wait after a prompt is cut at midnight
+  credits, agent_s, waited_s   the task report's own numbers of every prompt (`taskinsight.of_task`: `aiu`, `active_s`, `approval_s` and `waited_after_s` waited). Credits and agent time count on the local day the prompt began; the wait after a prompt is cut at midnight
                                and counts on the days it ran (a prompt on Monday that the person answers on Thursday waited on each of the days between). The report and this window give the same figures; a wait that is still running is not in them.
   tasks                        tasks with a prompt in the period, closed ones too; `delivered` of them were closed in it (an event `close` of the task's own record).
   split.super                  the super agent's own spend of the days (`Brain.history` for the days that ended, today's record for today).
@@ -124,7 +124,8 @@ def figures_of(root: Path, task: str, data: Dict[str, Any]) -> Optional[Dict[str
         one["n"] = one.get("n", 0) + 1
         one["aiu"] += float(entry.get("aiu") or 0.0)
         one["active_s"] += float(entry.get("active_s") or 0.0)
-        for day_, seconds in wait_days(at + float(entry.get("active_s") or 0.0), float(entry.get("waited_after_s") or 0.0)).items():  # the wait after the prompt, on the days it ran
+        one["waited_s"] += float(entry.get("approval_s") or 0.0)  # the wait for an answer or approval inside the prompt is the person's, as in the report's `waiting_s` (W9-03)
+        for day_, seconds in wait_days(at + float(entry.get("active_s") or 0.0) + float(entry.get("approval_s") or 0.0), float(entry.get("waited_after_s") or 0.0)).items():  # the wait after the prompt, on the days it ran
             days.setdefault(day_, {"aiu": 0.0, "active_s": 0.0, "waited_s": 0.0, "models": {}, "n": 0})["waited_s"] += seconds
         names = [str(name) for name in entry.get("models") or [] if name]
         for name in names:

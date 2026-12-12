@@ -94,6 +94,31 @@ class HoldTests(TerminalCardCase):
         self.assertEqual(again["permissionDecision"], "deny")  # used up: held again with a new handle
         self.assertNotEqual(handle_of(again["permissionDecisionReason"]), handle)
 
+    def test_the_agent_actions_say_an_approved_command_that_the_gate_used_ran_not_that_its_approval_ran_out(self) -> None:
+        """W8-02: the line of an approved terminal command said "not run yet", then "not run: the approval ran out", though the gate used the approval (`state: used`) and the command ran:
+        the outcome looked for `external` lines only, and a terminal command's line has the gate's `kind` instead."""
+        import time
+        from unittest import mock
+
+        from modules.task import task as task_ops, tasktrace
+
+        self.term("curl -sL --max-time 20 https://example.com")
+        code = self.entry()["code"]
+        self.assertTrue(self.approve(code)["approved"])
+        with task_ops.locked(self.root, TASK) as data:  # what the board notes when the person approves (the walk's record: `facts: {batch, code, env, files, system}`)
+            task_ops.note(data, "approve-call", code, code=code, batch=0, files={}, system="terminal", env="")
+        self.assertEqual(self.term("curl -sL --max-time 20 https://example.com"), {})  # the gate uses the approval: the command runs
+        later = time.time() + 24 * 3600  # long after the approval's minutes
+        with mock.patch.object(tasktrace.time, "time", return_value=later):
+            (row,) = [one for one in tasktrace.decisions(self.root, tasks.read(self.root, TASK), TASK) if one["what"] == "approved"]
+        self.assertEqual(row["outcome"], "ran")
+        self.term("rm -r build")  # held, and an approval after it with no run: that one really ran out, and the first one's run is not given to it
+        with task_ops.locked(self.root, TASK) as data:
+            task_ops.note(data, "approve-call", "AAAAAA", code="AAAAAA", batch=0, files={}, system="terminal", env="")
+        with mock.patch.object(tasktrace.time, "time", return_value=later):
+            outcomes = [one["outcome"] for one in tasktrace.decisions(self.root, tasks.read(self.root, TASK), TASK) if one["what"] == "approved"]
+        self.assertEqual(outcomes, ["ran", "expired"])
+
     def test_a_changed_command_needs_its_own_approval(self) -> None:
         self.term("rm -r build")
         self.approve(self.entry()["code"])

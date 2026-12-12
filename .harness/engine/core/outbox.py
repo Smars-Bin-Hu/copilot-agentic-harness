@@ -199,7 +199,7 @@ def agent_place(item: Dict[str, Any], now: Optional[float] = None) -> str:
 def agent_left(root: Path, task: str) -> int:
     """The agent delivered the work of this task and stops (1.7.38, C12 TB-03): a held call it never started a wait on is a call it went on without, at once, not after the grace of `START_GRACE_S`.
     Called when it delivers and again when it stops after delivering (F3 U4: a call held in the same step as the delivery, a moment after `task deliver` ran, was left out of the first and had two minutes of grace).
-    1.9.31 (walk W2-12): a call it ended an earlier turn on (`timeout`, `lap`) is left too: the agent came back and delivered (or promoted) the work, so it waits for no call any more; the mark of that old turn
+    1.9.32 (walk W2-12): a call it ended an earlier turn on (`timeout`, `lap`) is left too: the agent came back and delivered (or promoted) the work, so it waits for no call any more; the mark of that old turn
     kept the call a wait of the person's for the day the entry lives, so "to accept" never came and the old cards stood as if they waited. Only a wait that runs right now is left as it is. How many calls were marked.
     The calls stay in the outbox: the person may still approve or dismiss them (the page lists them as left behind)."""
     count = 0

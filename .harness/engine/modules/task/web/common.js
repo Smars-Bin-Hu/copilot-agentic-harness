@@ -170,7 +170,7 @@ const heldMark = (size) => h("span", {class: "held-mark", "aria-hidden": "true"}
 const STATE_WORDS = {working: "board.state.word.working", waiting: "board.state.word.waiting", error: "board.state.word.error", paused: "board.state.word.paused", quiet: "board.state.word.quiet", unheld: "board.state.word.unheld", closed: "board.state.word.closed", new: "board.state.word.new", broken: "board.state.word.broken"};
 // The one word of a state (R5). The reason is the hover or a small second word, never another word for the state.
 const stateWord = (state) => (STATE_WORDS[state] ? t(STATE_WORDS[state]) : t("board.state.word.quiet"));
-// 1.9.31 (walk W5-01): the one count of "wait for you": an open task whose one state (the server's) is waiting. The Super button's badge, the Super head, the list's numbers card and the Runtime panel count with it; the
+// 1.9.32 (walk W5-01): the one count of "wait for you": an open task whose one state (the server's) is waiting. The Super button's badge, the Super head, the list's numbers card and the Runtime panel count with it; the
 // list's "Needs you" group is these and the tasks in error (board.js `needs`), which the Super head counts beside them as errors.
 const waitsForYou = (row) => Boolean(row) && row.status === "open" && stateOf(row, true) === "waiting";
 const PROMOTED_WORDS = {pushed: "super.why.accept.pushed", committed: "super.why.accept.committed", held: "super.why.accept.held", failed: "super.why.accept.failed"};  // literal keys: the message tests find every key a page names
@@ -416,7 +416,7 @@ const isHot = (row, item) => Boolean(row.waiting) && !CONTROLS.includes(item.act
 // A served task with no chat to talk to: the chat buttons are grey with the reason, and with VS Code up a button beside them makes a new chat that picks the task up.
 const chatGone = (row) => typeof SERVE !== "undefined" && Boolean(row.chat) && !row.chat.bound;
 const chatNew = (row) => chatGone(row) && ["", "no-chat", "no-session"].includes(row.chat.why || "");
-// 1.9.31: the one answer to "can a chat take this press?", read by the list row, the task page and Super alike: a button that talks to the chat (Send aside: its panel lets the person copy the message) is off when
+// 1.9.32: the one answer to "can a chat take this press?", read by the list row, the task page and Super alike: a button that talks to the chat (Send aside: its panel lets the person copy the message) is off when
 // the task has no chat to talk to, and the way on is a new chat (`goOnButton`), when one can be made.
 const needsChat = (row, action) => chatGone(row) && CHAT_ACTIONS.includes(action) && action !== "send";
 const newChatNow = (row) => chatNew(row) && !row.starting;  // 1.9.13: not while the board makes the chat: a second press would make a second chat

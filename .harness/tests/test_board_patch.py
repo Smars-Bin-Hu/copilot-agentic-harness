@@ -663,7 +663,7 @@ class WalkThroughTests(unittest.TestCase):
         self.assertIn('DOCK.start("harness-my-task", t("board.go.words", {task: name}), null, name);', common)
         self.assertIn('chatGone(row) && ["", "no-chat", "no-session"].includes(row.chat.why || "")', common)
         self.assertIn('else if (goOn) main = goOnButton(row.name, "br-main");', (WEB / "board.js").read_text(encoding="utf-8"))
-        self.assertIn('const needsChat = (row, action) => chatGone(row) && CHAT_ACTIONS.includes(action) && action !== "send";', common)  # 1.9.31: the one answer, read by actionButton
+        self.assertIn('const needsChat = (row, action) => chatGone(row) && CHAT_ACTIONS.includes(action) && action !== "send";', common)  # 1.9.32: the one answer, read by actionButton
         self.assertIn("  if (needsChat(row, item.action)) {", common)
         self.assertIn("chat: desk.chat, ask: desk.ask", (WEB / "desk.js").read_text(encoding="utf-8"))
 

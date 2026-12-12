@@ -22,7 +22,7 @@ class HeldCallTests(unittest.TestCase):
 
     def test_a_held_call_comes_first_whatever_the_task_waits_for_before_it(self) -> None:
         for why in ("req", "plan", "promote", "recover", "review"):
-            row = dict(self.row(why), held_calls=2)  # 1.9.31: counted once, by `tasklife.task_row` (`held_waits`)
+            row = dict(self.row(why), held_calls=2)  # 1.9.32: counted once, by `tasklife.task_row` (`held_waits`)
             taskboard.with_held_call(Path("."), row, ("approve-action",))
             self.assertEqual([item["action"] for item in row["actions"]][:2], ["approve-action", "confirm-req"], why)
             self.assertEqual(row["held_calls"], 2)

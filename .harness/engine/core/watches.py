@@ -367,7 +367,8 @@ def register(root: Path, task: str, label: str, probe: str, done: str, fail: str
     }
 
     def change(items: List[Dict[str, Any]]) -> None:
-        items[:] = [item for item in items if not (item.get("probe") == probe and item.get("state") == WATCHING)]
+        # the same read again: not two looks at one job, and no late news of the watch it replaces (a lost one the agent was not told of yet: it hands the job over again itself)
+        items[:] = [item for item in items if not (item.get("probe") == probe and (item.get("state") == WATCHING or (item.get("state") in LOST and item.get("told") not in TOLD_DONE + ("calling", "unsure"))))]
         items.append(record)
 
     update(root, task, change)
@@ -549,8 +550,8 @@ def told(root: Path, task: str, watch_id: str, how: str, now: Optional[float] = 
 
     def change(items: List[Dict[str, Any]]) -> bool:
         record = next((item for item in items if item.get("id") == watch_id), None)
-        if record is None or record.get("told") in TOLD_DONE or (how == "calling" and record.get("told") in ("calling", "unsure")):
-            return False
+        if record is None or record.get("told") in TOLD_DONE or (how == "calling" and (record.get("told") in ("calling", "unsure") or record.get("state") not in TELL)):
+            return False  # `calling` only for a job there is something to tell of: one watched again meanwhile is left alone
         record.update(told=how, told_at=now)
         return True
 
@@ -634,7 +635,7 @@ def wake_text(root: Path, task: str, records: List[Dict[str, Any]], say: Callabl
             ran = short_time(float(record.get("ended") or time.time()) - float(record.get("created") or 0))
             full = _output(root, task, record)
             parts.append(say("job.lost.item", label=record.get("label", ""), why=lost_why(record, full, say), ran=ran, looks=int(record.get("looks") or 0),
-                             probe=record.get("probe", ""), out=out_relative(root, task, record), tail=tail(full) or "-", then=record.get("then") or "-"))
+                             probe=record.get("probe", ""), done=record.get("done") or "-", fail=record.get("fail") or "-", out=out_relative(root, task, record) if full else "-", tail=tail(full) or "-", then=record.get("then") or "-"))
         parts.append(say("job.lost.tail"))
     return "\n\n".join(parts)
 

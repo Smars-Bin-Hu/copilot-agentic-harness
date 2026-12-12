@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import config, targets, tasks
+from . import config, procenv, targets, tasks
 from .events import HookEvent
 from .logs import read_lines, session_files
 
@@ -41,7 +41,7 @@ def moved_to(command: str, homes: List[Path]) -> List[Path]:
     for word, target in zip(words, words[1:]):
         if word not in ("cd", "pushd") or target.startswith("-"):
             continue
-        path = Path(target).expanduser()
+        path = procenv.expanded(target)
         for home in [] if path.is_absolute() else found[:1] + homes:
             if (home / path).is_dir():
                 path = home / path

@@ -230,7 +230,7 @@ const PET = (function () {
       menu.remove(); menu = null;
       removeEventListener("pointerdown", outside, true); removeEventListener("keydown", escape, true);
     }
-    const outside = (event) => { if (menu && !menu.contains(event.target)) closeMenu(); };
+    const outside = (event) => { if (menu && !menu.contains(event.target)) { closeMenu(); eatNextClick(); } };
     const escape = (event) => {
       if (event.key === "Escape") { event.stopPropagation(); closeMenu(); node.focus(); return; }
       if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;

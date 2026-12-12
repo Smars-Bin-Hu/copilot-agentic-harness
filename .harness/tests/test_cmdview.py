@@ -44,6 +44,40 @@ class LayoutTests(unittest.TestCase):
             self.assertIsNone(cmdview.layout("sqlcmd -i ../../etc/passwd.sql", folder)["script"])  # outside the task: not read
             self.assertIsNone(cmdview.layout("sqlcmd -i DEV/missing.sql", folder)["script"])
 
+    def test_a_file_sent_with_at_is_shown_or_the_window_says_why_not(self) -> None:
+        # W2-03: `az rest --body @OUTBOX/state.json` showed neither the body nor that the file was missing: the person approved a write without seeing it
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "repo"
+            folder = root / "tasks" / "t1"
+            (folder / "OUTBOX").mkdir(parents=True)
+            line = "az rest --method patch --uri https://dev.example.local/x/1 --body @{}"
+            missing = cmdview.layout(line.format("tasks/t1/OUTBOX/state.json"), folder, root)["scripts"]
+            self.assertEqual([(one["path"], one["missing"], one["text"]) for one in missing], [("tasks/t1/OUTBOX/state.json", "missing", "")])
+            (folder / "OUTBOX" / "state.json").write_text('[{"op": "add", "path": "/fields/System.State", "value": "Done"}]', encoding="utf-8")
+            found = cmdview.layout(line.format("tasks/t1/OUTBOX/state.json"), folder, root)["scripts"][0]
+            self.assertEqual((found["at"], found["lines"], found["cut"], found.get("missing")), (True, 1, False, None))
+            self.assertIn("System.State", found["text"])
+            quoted = cmdview.layout("curl -X POST -d '@tasks/t1/OUTBOX/state.json' https://x.example.local", folder, root)["scripts"]
+            self.assertIn("System.State", quoted[0]["text"], "a quoted @file is the same file")
+            (folder / "OUTBOX" / "big.txt").write_text("x" * (cmdview.SCRIPT_CHARS + 50), encoding="utf-8")
+            big = cmdview.layout(line.format("tasks/t1/OUTBOX/big.txt"), folder, root)["scripts"][0]
+            self.assertEqual((len(big["text"]), big["cut"], big["cap"]), (cmdview.SCRIPT_CHARS, True, cmdview.SCRIPT_CHARS), "read up to the cap, and said")
+            (folder / "OUTBOX" / ".env").write_text("TOKEN=abc", encoding="utf-8")
+            secret = cmdview.layout(line.format("tasks/t1/OUTBOX/.env"), folder, root)["scripts"][0]
+            self.assertEqual((secret["missing"], secret["text"]), ("sensitive", ""), "a sensitive file is never read")
+            outside = Path(temp) / "elsewhere.json"
+            outside.write_text('{"secret": 1}', encoding="utf-8")
+            far = cmdview.layout(line.format(outside.as_posix()), folder, root)["scripts"][0]
+            self.assertEqual((far["missing"], far["text"]), ("outside", ""))
+        page = (Path(cmdview.__file__).parent / "web" / "callview.js").read_text(encoding="utf-8")
+        self.assertIn("t(FILE_WHY[script.missing] || FILE_WHY.unreadable, {path: script.path})", page, "View says why the text is not there")
+        self.assertIn("scripts.map(fileBlock)", page)
+        import json
+        for lang in ("en", "zh"):
+            table = json.loads((Path(cmdview.__file__).parents[2] / "core" / f"messages.{lang}.json").read_text(encoding="utf-8"))
+            for key in ("missing", "outside", "sensitive", "unreadable", "cut", "sends", "sends.one", "notshown"):
+                self.assertIn("desk.outbox.file." + key, table, (lang, key))
+
     def test_a_line_of_several_commands_is_cut_outside_quotes_and_a_semicolon_is_not_part_of_a_value(self) -> None:
         """1.7.38 (C11 T2-03): `--param loadDate=2026-11-08;` showed the `;` in the value; a `;` inside a quoted text cut the line."""
         line = 'ado queue orders-ci --branch main --param loadDate=2026-11-08; ado retry 901 --stage Build'

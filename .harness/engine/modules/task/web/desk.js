@@ -892,7 +892,8 @@
     ui.more = h("span", {class: "tk-more"}, ui.moreBtn, ui.menu);
     ui.moreBtn.addEventListener("click", () => (menuOpen ? closeMenu() : openMenu()));
     ui.menu.addEventListener("click", (event) => { if (event.target.closest("a,button")) setTimeout(closeMenu, 0); });  // after the click has done its work
-    document.addEventListener("click", (event) => { if (menuOpen && !ui.more.contains(event.target)) closeMenu(); });
+    // W3-14: a click outside the open menu only closes it (capture: nothing under it sees the click)
+    document.addEventListener("click", (event) => { if (menuOpen && !ui.more.contains(event.target)) { closeMenu(); event.stopPropagation(); event.preventDefault(); } }, true);
     document.addEventListener("keydown", (event) => { if (event.key === "Escape" && menuOpen) { closeMenu(); ui.moreBtn.focus(); } });
     // The head (front-end rework, F2/F10): the name, then one line with the stages, the TODO, the time and the credits of all rounds. Right: the state as a dot and a word, the brain level when the
     // board has one, the context only when it fills, and three icons: the report, This task (its settings) and the menu. What the old info line said is in the hover cards of these marks.
@@ -959,9 +960,9 @@
     const plain = confirmedTag(row, live), info = stateInfo(row, live);
     const handed = handedOff(row);  // 1.9.5: a closed task just handed to an agent (Reopen and hand to the agent): the head says it starts, as the list does, not "Closed"
     const long = handed ? "" : plain.textContent.trim(), why = handed ? startingTip(row.starting) : plain.title && plain.title !== long ? plain.title : "";
-    let kind = handed ? "starting" : row.status === "closed" ? "done" : row.status === "new" ? "new" : row.paused_since || info.state === "paused" ? "paused" : "";
+    let kind = handed ? "starting" : row.status === "closed" ? "done" : row.status === "new" ? (info.state === "broken" ? "failed" : "new") : row.paused_since || info.state === "paused" ? "paused" : "";
     if (!kind) { const hit = STATE_KINDS.find(([cls]) => plain.classList.contains(cls)); kind = hit ? hit[1] : "quiet"; }
-    if (info.state === "broken" && kind === "quiet") kind = "failed";
+    if (info.state === "broken" && kind === "quiet") kind = "failed";  // W6-22: a damaged task.json is "Damaged" in the head too (its status stays "new": nothing else of it can be read), never "Not started"
     const word = info.promoted && kind === "waits" ? info.long : info.state === "broken" && kind === "failed" ? info.word : stateWord(KIND_STATE[kind]);  // 1.9.4: "Pushed · waits for your Accept"
     const stale = STALE.age();
     const node = h("span", {class: "tk-st k-" + kind + (stale ? " is-stale" : ""), tabindex: "0", title: [word === long ? "" : long, why, info.stuck ? stuckTip(info) : "", stale ? t("board.state.stale", {n: stale}) : ""].filter(Boolean).join("\n") || word},

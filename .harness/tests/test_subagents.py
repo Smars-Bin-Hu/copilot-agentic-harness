@@ -93,6 +93,31 @@ class SetStatusTests(SubCase):
         self.assertEqual((found["workers"], found["credits"], found["review"]), (2, 50, 1), "[review]=1 came from the prompt of `prepare`")
         self.assertEqual(self.set(workers=0)["subagents"]["workers"], 1, "0 is taken as off")
 
+    def test_a_typed_limit_is_taken_whole_or_refused_never_cleaned_up(self) -> None:
+        # W4-01: the page dropped non-digits ("1.5" was stored as 15, "1e3" as 13, "-5" as 5, "0" as no limit). The command line and the page both refuse, with the reason
+        self.prepare()
+        self.set(credits=50)
+        for typed in ("1.5", "1e3", "-5", "0", "00", "15 credits", "\u00b2", "\u0663", "9" * 5000, "1,000"):
+            with self.assertRaises(CommandError, msg=typed) as caught:
+                self.set(credits=typed)
+            self.assertIn(subagents.say("subagents.set.credits", high=subagents.MAX_CREDITS), str(caught.exception))
+        self.assertEqual(self.status()["credits"], 50, "nothing was stored")
+        self.assertEqual(self.set(credits=" 15 ")["subagents"]["credits"], 15)
+        import shutil
+        import subprocess
+        if not shutil.which("node"):
+            self.skipTest("node is not installed: the page's check is not run")
+        page = (Path(subagents.__file__).parent / "web" / "subagents.js").read_text(encoding="utf-8")
+        piece = "\n".join(line for line in page.splitlines() if line.strip().startswith(("const LIMIT_MAX =", "const limitOk =")))
+        self.assertNotIn("replace(/[^0-9]/g", page, "the field never strips what was typed")
+        self.assertNotIn("maxlength: 9", page, "a pasted number is never cut")
+        samples = ["", "1", "15", "1000000000", "1.5", "1e3", "-5", "0", "007", "1000000001", "12a", "\u00b2"]
+        out = subprocess.run(["node", "-e", piece + "\nconsole.log(JSON.stringify(" + json.dumps(samples) + ".map(limitOk)));"], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(dict(zip(samples, json.loads(out))), {"": True, "1": True, "15": True, "1000000000": True, "1.5": False, "1e3": False, "-5": False, "0": False, "007": True,
+                                                              "1000000001": False, "12a": False, "\u00b2": False})
+        self.assertIn("LIMIT_MAX = 1000000000;", page)
+        self.assertEqual(subagents.MAX_CREDITS, 1000000000, "the page's top is the server's")
+
     def test_a_closed_task_is_refused(self) -> None:
         self.prepare()
         self.run_cli("task", "close", "--todo-open", "test")

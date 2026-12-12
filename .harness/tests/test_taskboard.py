@@ -627,6 +627,32 @@ class PauseTests(BoardCase):
         self.assertEqual((round(info["totals"]["waiting_s"]), round(info["totals"]["paused_s"])), (100, 250))  # 90 s between the prompts and 5 s of approval in each (W9-03)
         self.assertIn("paused", [item["kind"] for item in info["findings"]])
 
+    def test_time_closed_is_not_counted_as_waiting(self) -> None:
+        # W9-05: the hours a task lay closed counted as "waiting for you" after a reopen. The close and the reopen are written by their own code; only their times are moved
+        from modules.task import taskreopen
+
+        self.new()
+        first = self.prompt_times()[0]
+        later = first + timedelta(seconds=9200)
+        self.cli_json("task", "close", "--task", "job")
+        taskreopen.reopen(self.root, f"{BASE}/job")
+        path = self.root / BASE / "job" / ".task" / "task.json"
+        data = self.data()
+        moved = {"close": first + timedelta(seconds=100), "reopen": first + timedelta(seconds=9000)}
+        for event in data["events"]:
+            if event["what"] in moved:
+                event["at"] = moved[event["what"]].isoformat()
+        path.write_text(json.dumps(data), encoding="utf-8")
+        log = self.root / ".harness" / "runtime" / "logs" / "vscode" / f"{S1}.jsonl"
+        rows = self.session_log(S1)
+        extra = {**rows[0], "at": later.isoformat(), "kind": "task", "task": f"{BASE}/job"}
+        log.write_text("\n".join(json.dumps(item) for item in rows + [extra]) + "\n", encoding="utf-8")
+        self.copilot_record(S1, one_prompt(first, 10, 1, 40000) + one_prompt(later, 20, 2, 41000))
+        info = taskinsight.of_task(self.root, f"{BASE}/job")
+        self.assertEqual((round(info["totals"]["waiting_s"]), round(info["totals"]["paused_s"])), (40 + 200, 0))  # 60 s to the close, and from the reopen to the next prompt; 8,900 s closed are neither
+        self.assertEqual(round(info["prompts"][0]["waited_after_s"]), 240, "the window of the board in numbers reads this one")
+        self.assertEqual(taskinsight.closed_spans([(1.0, "close"), (5.0, "reopen"), (9.0, "close")]), [(1.0, 5.0), (9.0, float("inf"))])
+
 
 class TextBoardTests(BoardCase):
     def test_the_table_is_text_with_the_waiting_task_marked(self) -> None:

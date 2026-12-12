@@ -165,7 +165,7 @@ const REPLY = (function () {
     else if (event.key === "ArrowUp" && count) { event.preventDefault(); skill.at = (skill.at - 1 + count) % count; paintSkillOn(); }
     else if (event.key === "Enter") { event.preventDefault(); const row = skillList.querySelector('.rp-skill-o[data-at="' + skill.at + '"]'); if (row) pickSkill(row._skill); }
   });
-  document.addEventListener("mousedown", (event) => { if (skill.open && !skillMenu.contains(event.target) && !skillBtn.contains(event.target)) closeSkills(false); }, true);
+  document.addEventListener("mousedown", (event) => { if (skill.open && !skillMenu.contains(event.target) && !skillBtn.contains(event.target)) { closeSkills(false); eatNextClick(); } }, true);
   addEventListener("resize", () => { if (skill.open) placeSkillMenu(); });
   const fillSkills = () => {};  // 1.6.64's chips: now the menu above, filled when it opens
   const head = h("div", {class: "rp-h", title: t("desk.reply.move")}, h("b", null, t("desk.reply.title")), close);

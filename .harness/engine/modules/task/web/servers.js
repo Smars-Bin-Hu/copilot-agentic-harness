@@ -410,11 +410,10 @@ const SERVERS = (function () {
       prodNote.hidden = envSel.value !== "prod" || envField.hidden;
     }
     function changed() { passed = null; outcome.replaceChildren(); refresh(); }
-    const checkName = () => {  // on leaving the box (RULES 14): one red line under it
+    const checkName = () => {  // on pressing a Test or Save that is off, never on leaving the box: a line that appears then moves the buttons and the press is lost (W14-04): one red line under the box
       const name = alias.value.trim();
       aliasErr.textContent = !name || edit ? "" : !ALIAS.test(name) ? t("connections.form.name.bad") : taken.has(name) ? t(own.has(name) ? "connections.form.name.mine" : "connections.form.name.company") : "";
     };
-    alias.addEventListener("blur", checkName);
     alias.addEventListener("input", () => { aliasErr.textContent = ""; changed(); });
     about.addEventListener("input", changed);
     envSel.addEventListener("change", changed);
@@ -435,9 +434,9 @@ const SERVERS = (function () {
         return passed;
       }, (error) => { testing = false; outcome.replaceChildren(h("span", {class: "bad"}, error.message)); refresh(); return null; });
     }
-    testBtn.addEventListener("click", () => { if (testBtn.getAttribute("aria-disabled") !== "true") runTest(); });
+    testBtn.addEventListener("click", () => { if (testBtn.getAttribute("aria-disabled") !== "true") runTest(); else checkName(); });
     saveBtn.addEventListener("click", () => {
-      if (saveBtn.getAttribute("aria-disabled") === "true") return;
+      if (saveBtn.getAttribute("aria-disabled") === "true") { checkName(); return; }
       const sent = body();
       const go = () => {
         saveBtn.classList.add("is-off"); saveBtn.setAttribute("aria-disabled", "true"); saveBtn.textContent = t("waits.intent.saving");

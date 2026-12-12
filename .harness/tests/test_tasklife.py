@@ -319,6 +319,32 @@ class ListTests(LifeCase):
         self.assertEqual((rows["t-bad"]["state"], rows["t-bad"]["status"]), ("broken", "new"))
         self.assertEqual(rows["t-new"]["state"], "new")
 
+    def test_every_reader_says_a_damaged_task_file_is_damaged_and_none_takes_it_for_a_fresh_task(self) -> None:
+        # W6-22: list and board said "task file damaged"; `task status` and `task report` said "has not started, run task open", and `task open` wrote a fresh task.json over the damaged one
+        import doctor
+
+        from modules.task import taskinsight
+
+        self.new("job")
+        path = tasks.state_file(self.root, f"{BASE}/job")
+        path.write_text(path.read_text(encoding="utf-8")[:40], encoding="utf-8")  # cut short, as the walk did by hand
+        damaged = path.read_bytes()
+        file = path.relative_to(self.root).as_posix()
+        for command in (("task", "status", "--task", "job"), ("task", "report", "--task", "job"), ("task", "open", "job", "--session-id", S1)):
+            said = self.refused(*command)
+            self.assertIn(file, said, command)
+            self.assertNotIn("task open job --session-id", said, command)
+        self.assertEqual(path.read_bytes(), damaged, "nothing was written over it")
+        with self.assertRaises(CommandError) as caught:
+            taskinsight.of_task(self.root, f"{BASE}/job")
+        self.assertEqual(str(caught.exception), messages.text("task.damaged", task=f"{BASE}/job", file=file))
+        report = doctor.Report()
+        doctor.check_task_files(report, self.root)
+        self.assertEqual(report.lines, ["[WARN]  " + messages.text("doctor.task.damaged", task=f"{BASE}/job", file=file)])
+        self.assertIn("task_files", doctor.RECORD_STEPS)
+        page = (ENGINE / "modules" / "task" / "web" / "desk.js").read_text(encoding="utf-8")
+        self.assertIn('row.status === "new" ? (info.state === "broken" ? "failed" : "new")', page, "the head says Damaged, not Not started")
+
     def test_no_tasks(self) -> None:
         self.assertEqual(self.listed(), {"tasks": [], "open": 0, "waiting": 0, "paused": 0, "promote_queue": []})
 

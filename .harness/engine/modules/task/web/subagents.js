@@ -12,6 +12,9 @@ const SUBAGENTS = (function () {
   const QUICK = [500, 1000, 2000];
   const absent = (error) => Boolean(error && error.status === 404);
   const nonEmpty = (value) => value !== null && value !== undefined && value !== "";
+  const LIMIT_MAX = 1000000000;  // subagents.MAX_CREDITS
+  // W4-01: the limit is taken as typed or refused with the reason; nothing is stripped ("1.5" was stored as 15). Empty is no limit; 0, a sign, a point or a letter is refused
+  const limitOk = (text) => text === "" || (/^[0-9]{1,10}$/.test(text) && Number(text) >= 1 && Number(text) <= LIMIT_MAX);
 
   // --- the figures: SVG built from nodes (no markup strings) -------------------------------------------------------------
   function sv(name, attrs, ...kids) {
@@ -134,7 +137,7 @@ const SUBAGENTS = (function () {
     const legend = h("div", {class: "sgd-leg sub"}, [["m", "main"], ["a", "worker"], ["r", "reviewer"], ["p", "check"]].map(([cls, key]) => h("span", null, h("i", {class: "lg " + cls}), t("desk.sa.leg." + key))));
     const example = h("section", {class: "sgd-now", "aria-live": "polite"}, h("div", {class: "sgd-nowh"}, h("b", null, t("desk.sa.example")), sayLine), laneBox, legend);
     // the credits limit
-    const num = h("input", {type: "text", inputmode: "numeric", class: "sgd-num", "aria-label": t("desk.sa.limit"), title: t("desk.sa.limit.num.tip"), placeholder: t("desk.sa.limit.none"), maxlength: 9});
+    const num = h("input", {type: "text", inputmode: "numeric", class: "sgd-num", "aria-label": t("desk.sa.limit"), title: t("desk.sa.limit.num.tip"), placeholder: t("desk.sa.limit.none")});
     const quick = h("span", {class: "chips", role: "group", "aria-label": t("desk.sa.limit.quick")}, QUICK.map((v) => h("button", {type: "button", class: "chip", "data-v": String(v)}, amount(v))),
       h("button", {type: "button", class: "chip", "data-v": "", title: t("desk.sa.limit.none.tip")}, t("desk.sa.limit.none")));
     const usedBar = h("span", {class: "sgd-used"}, h("i"));
@@ -183,10 +186,13 @@ const SUBAGENTS = (function () {
       for (const [select, key] of [[selMain, "main"], [selWork, "work"], [selComp, "comp"]]) select.classList.toggle("miss", !S[key]);
       // the limit
       const v = S.limit;
-      num.value = v;
+      if (num.value !== v) num.value = v;
+      const badLimit = !limitOk(v.trim());
+      num.classList.toggle("bad", badLimit); num.setAttribute("aria-invalid", String(badLimit));
+      if (badLimit) said.textContent = t("desk.sa.limit.bad"); else if (said.textContent === t("desk.sa.limit.bad")) said.textContent = "";
       for (const c of quick.children) c.classList.toggle("on", c.dataset.v === v);
       const used = ctx.used;
-      usedBar.hidden = !v || used === null || used === undefined;
+      usedBar.hidden = !v || badLimit || used === null || used === undefined;
       if (!usedBar.hidden) usedBar.firstElementChild.style.width = Math.min(100, (used / Math.max(1, Number(v))) * 100).toFixed(1) + "%";
       usedWords.textContent = used === null || used === undefined ? t("desk.sa.used.unknown") : t("desk.sa.used", {n: amount(used)});
       usedWords.title = used === null || used === undefined ? t("desk.sa.used.unknown.tip") : t("desk.sa.used.tip", {n: amount(used)});
@@ -195,9 +201,9 @@ const SUBAGENTS = (function () {
       for (const c of quick.children) c.disabled = num.disabled;
       // Apply: grey with the reason while a pick is missing (RULES 14); a part this board cannot do is said under the cards before the press
       const missing = missingPicks(), off = unavailable();
-      apply.classList.toggle("is-off", missing.length > 0);
-      apply.setAttribute("aria-disabled", String(missing.length > 0));
-      apply.title = missing.length ? t("desk.sa.need", {what: missing.map((key) => t("desk.sa.ar." + key)).join(", ")}) : t("desk.sa.apply.tip");
+      apply.classList.toggle("is-off", missing.length > 0 || badLimit);
+      apply.setAttribute("aria-disabled", String(missing.length > 0 || badLimit));
+      apply.title = badLimit ? t("desk.sa.limit.bad") : missing.length ? t("desk.sa.need", {what: missing.map((key) => t("desk.sa.ar." + key)).join(", ")}) : t("desk.sa.apply.tip");
       needNote.hidden = !missing.length; needNote.textContent = missing.length ? t("desk.sa.need.short") : "";
       const lines = [];
       if (off.length) lines.push(t("desk.sa.notyet", {what: off.join(", ")}));
@@ -231,7 +237,7 @@ const SUBAGENTS = (function () {
     nRv.addEventListener("click", (event) => { const b = event.target.closest(".chip"); if (b && !b.disabled) { S.rv = Number(b.dataset.v); draw(); } });
     nWk.addEventListener("click", (event) => { const b = event.target.closest(".chip"); if (b && !b.disabled) { S.wk = Number(b.dataset.v); draw(); } });
     quick.addEventListener("click", (event) => { const b = event.target.closest(".chip"); if (b && !b.disabled) { S.limit = b.dataset.v; draw(); } });
-    num.addEventListener("input", () => { const clean = num.value.replace(/[^0-9]/g, "").replace(/^0+/, ""); S.limit = clean; draw(); });
+    num.addEventListener("input", () => { S.limit = num.value.trim() === "" ? "" : num.value; draw(); });  // as typed: draw() writes back the same text, so the caret stays
     for (const [select, key] of [[selMain, "main"], [selWork, "work"], [selComp, "comp"]]) select.addEventListener("change", () => { S[key] = select.value; draw(); });
 
     // The model lists of the three picks: what autorun's Start form offers today (`/api/autorun/on` preview). SUBAGENTS-API draft 1 does not carry them (autorun goal, model routing).
@@ -293,7 +299,7 @@ const SUBAGENTS = (function () {
         const body = {task: ctx.task};
         if (S.rv !== was.rv) body.review = S.rv;
         if (S.wk !== was.wk) body.workers = S.wk;
-        if (S.limit !== was.limit) body.credits = S.limit === "" ? null : Number(S.limit);
+        if (S.limit !== was.limit) body.credits = S.limit === "" ? null : Number(S.limit.trim());
         if (S.ar !== was.ar) body.autorun = S.ar;  // on: the run starts with the picks below; off: the Stop of the run card
         if (S.ar && !was.ar && !ctx.harness) Object.assign(body, {main_model: S.main, worker_model: S.work, compact_percent: Number(S.comp)});  // cost optimization on: left out, the server keeps "auto"
         if (Object.keys(body).length > 1) steps.push(() => ACTIONS.call("/api/subagents", body, {act: "subagents"}).then((data) => { refused = (data && data.result && data.result.refused) || null; }));  // class 2, as boardacts.PATHS lists it

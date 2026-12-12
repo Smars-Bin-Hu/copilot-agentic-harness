@@ -474,6 +474,21 @@ def pauses(events: List[Tuple[float, str]]) -> List[Tuple[float, float]]:
     return found
 
 
+def closed_spans(events: List[Tuple[float, str]]) -> List[Tuple[float, float]]:
+    """When the task lay closed (`close` to `reopen`, or to now). W9-05: closed time is neither the agent's work nor a wait for the person."""
+    found: List[Tuple[float, float]] = []
+    began: Optional[float] = None
+    for at, what in events:
+        if what == "close" and began is None:
+            began = at
+        elif what == "reopen" and began is not None:
+            found.append((began, at))
+            began = None
+    if began is not None:
+        found.append((began, float("inf")))
+    return found
+
+
 def aside(spans: List[Tuple[float, float]], start: float, end: float) -> float:
     """How much of start..end the task was put aside."""
     return sum(max(0.0, min(end, right) - max(start, left)) for left, right in spans)
@@ -675,6 +690,7 @@ def build(root: Path, task: str, data: Dict[str, Any], use_events: bool = True, 
     kind = str(data.get("kind") or "")
     envs = tuple(env_names(root, task)) if kind == "test" else ()
     paused = pauses(events)
+    closed = closed_spans(events)
     sessions = task_sessions(root, task, data, use_events)
 
     mine: List[Dict[str, Any]] = sorted((prompt for found in sessions for prompt in found["prompts"] if prompt["mine"]), key=lambda prompt: prompt["at"])
@@ -720,7 +736,7 @@ def build(root: Path, task: str, data: Dict[str, Any], use_events: bool = True, 
         # The wait runs to the next prompt of the task, in whatever session: a person who opens a new chat was away in between.
         following = mine[number]["at"] if number < len(mine) else None
         put_aside = aside(paused, prompt["end"], following) if following is not None else 0.0
-        waited = max(0.0, following - prompt["end"] - put_aside) if following is not None else None  # time aside is not waiting
+        waited = max(0.0, following - prompt["end"] - put_aside - aside(closed, prompt["end"], following)) if following is not None else None  # time aside is not waiting, nor time closed (W9-05)
         slowest = max(prompt["tools"], key=lambda tool: tool["seconds"], default=None)
         entry = {
             "n": number, "session_id": prompt["session_id"], "at": utc_text(prompt["at"]), "stage": "",
@@ -1225,6 +1241,9 @@ def brief(result: Dict[str, Any]) -> Dict[str, Any]:
 def of_task(root: Path, task: str, use_events: Optional[bool] = None, steps: bool = False) -> Dict[str, Any]:
     data = tasks.read(root, task)
     if data is None:
+        from . import task as task_ops  # W6-22: a damaged task.json is said as damaged, not as a task that has not started
+
+        task_ops.refuse_damaged(root, task)
         raise common.CommandError(say("insight.not_started", task=task))
     if use_events is None:
         use_events = events_allowed(root)

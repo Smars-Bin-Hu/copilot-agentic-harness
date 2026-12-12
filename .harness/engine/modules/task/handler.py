@@ -365,7 +365,7 @@ def on_user_prompt(event: HookEvent, ctx: Context) -> Optional[Decision]:
             pass
     context = prompt_text(ctx, asked)
     if data is not None:
-        news = watched_news(ctx, data, "prompt", "job.prompt.note")  # 1.9: a watched job ended and the person writes first: the result comes with the message
+        news = watched_news(ctx, data, "prompt", "job.prompt.note", "job.prompt.note.lost")  # 1.9: a watched job ended and the person writes first: the result comes with the message
         if news:
             context = (context + "\n\n" if context else "") + news
         if loose and state["prompt"].get("by") == "person":  # 1.9.15: lines ticked by hand in an earlier turn do not count; the agent is told the one way they can, before it acts
@@ -746,10 +746,10 @@ def wait_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
     return Decision(block=True, reason=say("task.wait.reminder", count=len(open_calls), call=one_line(first.get("command"), 200), code=approvals.ref(first)), facts={"kind": "held_call_not_waited"})  # 1.9.2 (U12): the handle of the call, not the code the person types
 
 
-def watched_news(ctx: Context, data: Dict[str, Any], how: str, note: str = "") -> str:
+def watched_news(ctx: Context, data: Dict[str, Any], how: str, note: str = "", lost_note: str = "") -> str:
     """1.9, the long job watch (LJ-16): the watched jobs of this task that ended, or that the board can no longer see (timeout, blind), and that the agent has not been told of,
     marked told (`how`: `stop` or `prompt`), as the text that tells it. Empty when there are none, or when another route (the warm wait, the board) took them first.
-    `note`: the message key of the line put before it; `<note>.lost` when none of them ended (the line must not say "ended")."""
+    `note`: the message key of the line put before it; `lost_note` when none of them ended (the line must not say "ended")."""
     try:
         from core import notify, watches
 
@@ -761,14 +761,14 @@ def watched_news(ctx: Context, data: Dict[str, Any], how: str, note: str = "") -
             return ""
         notify.changed(ctx.root, str(data["task"]).replace("\\", "/").rsplit("/", 1)[-1], "wait")
         text = watches.wake_text(ctx.root, data["task"], mine, lambda key, **values: say(key, **values))
-        return say(note + (".lost" if watches.only_lost(mine) else ""), text=text) if note else text
+        return say(lost_note if lost_note and watches.only_lost(mine) else note, text=text) if note else text
     except Exception:  # noqa: BLE001 - a helper: the board tells it later
         return ""
 
 
 def watch_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
     """A watched job ended while the agent worked on something else (Q6): at the end of its turn it is told, and goes on in a new turn while the cache is warm."""
-    text = watched_news(ctx, data, "stop", "job.stop.note")
+    text = watched_news(ctx, data, "stop", "job.stop.note", "job.stop.note.lost")
     if not text:
         return None
     return Decision(block=True, reason=text, facts={"kind": "watched_job_ended"})

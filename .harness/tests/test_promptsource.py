@@ -37,8 +37,7 @@ class TableTests(unittest.TestCase):
         self.assertEqual(len(blocks), 10, "a new `block=True` in handler.py: register its key in promptsource.MESSAGE_KEYS and count it here")
         named = {key for line in blocks for key in re.findall(r'say\("([a-z0-9_.]+)"', line)} | set(re.findall(r'say\("(task\.done\.[a-z]+)"', HANDLER))
         named.add("autorun.push")  # the autorun block is `autorun.on_stop`'s text: `say("autorun.push") + the next step`
-        self.assertIn('watched_news(ctx, data, "stop", "job.stop.note")', HANDLER)
-        named |= {"job.stop.note", "job.stop.note.lost"}  # the watched-job block is `watched_news`'s text: the note, or `<note>.lost` when no job of it ended
+        named |= set(re.findall(r'watched_news\(ctx, data, "stop", "([a-z.]+)", "([a-z.]+)"\)', HANDLER)[0])  # the watched-job block is `watched_news`'s text: the note, or the second one when no job of it ended
         self.assertGreaterEqual(len(named), 10)
         for key in sorted(named):
             self.assertIn(key, promptsource.MESSAGE_KEYS, key)

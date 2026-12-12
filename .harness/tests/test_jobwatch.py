@@ -502,13 +502,13 @@ class JobWatchTests(HarnessTestCase):
         self.assertEqual(promptsource.source_of(block.reason), promptsource.BOARD)
         self.assertEqual(watches.find(self.root, TASK, record["id"])["told"], "stop")
         self.assertIsNone(handler.watch_stop(ctx, dict(self.NEWS)))
-        self.assertEqual(handler.watched_news(ctx, dict(self.NEWS), "prompt", "job.prompt.note"), "")
+        self.assertEqual(handler.watched_news(ctx, dict(self.NEWS), "prompt", "job.prompt.note", "job.prompt.note.lost"), "")
         self.assertEqual(self.board().watch_wake(TASK), "")
 
     def test_the_person_writes_first_and_the_lost_job_comes_with_the_message(self) -> None:
         record = self.blind()
         ctx = types.SimpleNamespace(root=self.root)
-        text = handler.watched_news(ctx, dict(self.NEWS), "prompt", "job.prompt.note")
+        text = handler.watched_news(ctx, dict(self.NEWS), "prompt", "job.prompt.note", "job.prompt.note.lost")
         self.assertTrue(text.startswith(self.say("job.prompt.note.lost", text="")), text[:80])
         self.assertEqual(watches.find(self.root, TASK, record["id"])["told"], "prompt")
         self.assertIsNone(handler.watch_stop(ctx, dict(self.NEWS)))

@@ -69,7 +69,7 @@ const CALLVIEW = (function () {
       git.commits.length ? h("ul", {class: "tk-commits"}, git.commits.map(commit)) : h("p", {class: "sub tk-goes-none"}, t("desk.git.goes.none")),
       git.folded && git.folded.length ? h("details", {class: "tk-raw"}, h("summary", null, t("desk.git.goes.more", {n: git.more})), h("ul", {class: "tk-commits"}, git.folded.map(commit))) : null) : null;
     return [
-      git.why ? h("p", {class: "tk-git-why"}, h("b", null, t("desk.git.why") + ": "), cap(git.why)) : null,
+      git.why ? h("p", {class: "tk-git-why"}, h("b", null, t("desk.git.why") + t("board.colon")), cap(git.why)) : null,
       goes,
       git.push ? h("p", {class: "sub tk-git-note"}, git.base ? t("desk.git.push.note", {base: git.base}) : t("desk.git.push.note.nobase")) : null];
   }

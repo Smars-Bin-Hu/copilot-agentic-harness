@@ -148,8 +148,8 @@ const WORKBENCH = (function () {
       cell.className = "wb-cell" + (now.full ? " full" : now.left < .2 ? " low" : now.left < .5 ? " mid" : "");
       cellBar.style.width = Math.round(now.left * 100) + "%";
       pct.textContent = Math.round(now.left * 100) + "%";
-      batt.title = [t("super.sp.credits") + ": " + t("super.sp.credits.pct", {n: Math.round(now.left * 100)}), now.tip || now.label || "", t("super.sp.credits.tip")].filter(Boolean).join("\n");
-      batt.setAttribute("aria-label", t("super.sp.credits") + ": " + t("super.sp.credits.pct", {n: Math.round(now.left * 100)}) + (now.label ? ". " + now.label : ""));
+      batt.title = [t("super.sp.credits") + t("board.colon") + t("super.sp.credits.pct", {n: Math.round(now.left * 100)}), now.tip || now.label || "", t("super.sp.credits.tip")].filter(Boolean).join("\n");
+      batt.setAttribute("aria-label", t("super.sp.credits") + t("board.colon") + t("super.sp.credits.pct", {n: Math.round(now.left * 100)}) + (now.label ? ". " + now.label : ""));
     }
     function costChanged() { cost = readCost(); fresh = null; drawBatt(); if (!pop.hidden) drawPop(); }
     let talk = null;  // the last talk answer (spent, limit, base, extra)
@@ -277,8 +277,8 @@ const WORKBENCH = (function () {
       const sum = totals();
       if (!sum) { runtimeBtn.title = t("super.rt.title"); return; }
       rtDot.hidden = !sum.looks;
-      runtimeBtn.title = [t("super.rt.title"), t("super.rt.open") + ": " + sum.open, t("super.rt.waits") + ": " + sum.waiting, t("super.rt.longest") + ": " + sum.longest, t("super.rt.worked") + ": " + sum.worked,
-        t("super.rt.credits") + ": " + sum.credits, sum.looks ? t("super.rt.looks", {n: sum.looks}) : "", t("super.rt.click")].filter(Boolean).join("\n");
+      runtimeBtn.title = [t("super.rt.title"), t("super.rt.open") + t("board.colon") + sum.open, t("super.rt.waits") + t("board.colon") + sum.waiting, t("super.rt.longest") + t("board.colon") + sum.longest, t("super.rt.worked") + t("board.colon") + sum.worked,
+        t("super.rt.credits") + t("board.colon") + sum.credits, sum.looks ? t("super.rt.looks", {n: sum.looks}) : "", t("super.rt.click")].filter(Boolean).join("\n");
     }
     function drawRuntime() {
       if (!rtView) return;

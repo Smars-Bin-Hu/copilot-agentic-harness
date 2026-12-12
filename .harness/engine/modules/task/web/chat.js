@@ -56,9 +56,9 @@ const CHAT = (function () {
     if (item) {
       const wait = item.reason === "cache_warm_wait" && item.later;
       if (wait && item.later.model && named(item.later.model) !== named(item.model)) lines.push(item.model ? t("ui.brain.card.model.later", {now: named(item.model), later: named(item.later.model)}) : t("ui.brain.card.model.later.only", {later: named(item.later.model)}));
-      else if (item.model) lines.push(t("desk.set.model") + ": " + named(item.model));
+      else if (item.model) lines.push(t("desk.set.model") + t("board.colon") + named(item.model));
       if (wait && item.later.effort) lines.push(item.effort ? t("desk.rw.brain.later", {now: named(item.effort), later: named(item.later.effort)}) : t("desk.rw.brain.later.only", {later: named(item.later.effort)}));
-      else if (item.effort) lines.push(t("desk.set.thinking") + ": " + named(item.effort));
+      else if (item.effort) lines.push(t("desk.set.thinking") + t("board.colon") + named(item.effort));
       if (item.context_reason) lines.push(t("ui.brain.ctx." + item.context_reason, {size: item.context ? tokens(item.context) : "", reread: read && read.reread ? tokens(read.reread) : "", n: read && read.compactions ? read.compactions : 2}));
       if (item.reason) lines.push(t("ui.brain.why." + item.reason));
       if (typeof item.switch_credits === "number" && item.switch_credits > 0) lines.push(t("ui.brain.card.switch", {credits: amount(item.switch_credits)}));
@@ -681,7 +681,7 @@ const CHAT = (function () {
       setSum.textContent = found.short;
       setSum.title = found.count ? found.tip : "";
       setBtn.title = found.tip;
-      setBtn.setAttribute("aria-label", t("ts.new.btn") + (found.count ? ": " + found.short : ""));
+      setBtn.setAttribute("aria-label", t("ts.new.btn") + (found.count ? t("board.colon") + found.short : ""));
     }
     // The model the first message will run on, shown in the panel and never picked there (the Brain level and the kind decide it, or the three fields while "Harness cost optimization" is off).
     function modelNow() {

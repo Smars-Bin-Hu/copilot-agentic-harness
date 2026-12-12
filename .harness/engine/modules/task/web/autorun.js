@@ -174,7 +174,7 @@ const AUTORUN = (function () {
     const count = (state) => segs.filter((seg) => seg.state === state).length;
     const words = ["done", "running", "parked", "not_verified", "todo"].filter((state) => count(state)).map((state) => t("desk.sa.run.seg." + state, {n: count(state)})).join(", ");
     const tip = [t("desk.sa.run.bar", {n: segs.length, words}), Array.isArray(card.steps) ? card.steps.map((step) => t("desk.sa.run.step", {n: step.n, state: t("desk.sa.run.state." + (STATES[step.state] !== undefined ? step.state : "todo"))}) + (step.needs && step.needs.length ? " · " + t("desk.sa.run.needs", {n: step.needs.join(", ")}) : "")).join("\n") : "",
-      t("desk.autorun.n.done.tip") + ": " + (card.done || 0) + " / " + t("desk.autorun.n.parked.tip") + ": " + (card.parked || 0) + " / " + t("desk.autorun.n.left.tip") + ": " + (card.left || 0)].filter(Boolean).join("\n");
+      t("desk.autorun.n.done.tip") + t("board.colon") + (card.done || 0) + " / " + t("desk.autorun.n.parked.tip") + t("board.colon") + (card.parked || 0) + " / " + t("desk.autorun.n.left.tip") + t("board.colon") + (card.left || 0)].filter(Boolean).join("\n");
     const many = segs.length > 24;  // a long plan: one thin bar in parts, not a pill each
     return h("span", {class: "ar-segs" + (many ? " many" : ""), role: "img", tabindex: "0", "aria-label": t("desk.sa.run.bar", {n: segs.length, words}), title: tip}, segs.map((seg) => h("i", {class: STATES[seg.state] || null})));
   }
@@ -189,7 +189,7 @@ const AUTORUN = (function () {
     const list = Array.isArray(card.questions) ? card.questions : [];
     const n = list.length ? list.filter((item) => !item.answered).length : card.questions_open || 0;
     if (!n || (!open && list.length)) return null;  // at the end the questions are listed under the head: their count is said there, once (RULES 6)
-    const asked = list.filter((item) => !item.answered), tip = [t("desk.sa.run.q.tip"), ...asked.slice(0, 8).map((item, i) => (i + 1) + " · " + whereOf(item) + ": " + oneLine(item.text, 90)), asked.length > 8 ? t("desk.aq.more", {n: asked.length - 8}) : ""].filter(Boolean).join("\n");  // 50 questions are not 50 lines of a hover
+    const asked = list.filter((item) => !item.answered), tip = [t("desk.sa.run.q.tip"), ...asked.slice(0, 8).map((item, i) => (i + 1) + " · " + whereOf(item) + t("board.colon") + oneLine(item.text, 90)), asked.length > 8 ? t("desk.aq.more", {n: asked.length - 8}) : ""].filter(Boolean).join("\n");  // 50 questions are not 50 lines of a hover
     return h("span", {class: "ar-qm", tabindex: "0", title: tip}, h("i", {class: "qd"}), t(n === 1 ? "desk.sa.run.q.one" : "desk.sa.run.q", {n}));
   }
   const whereOf = (item) => (item.checkpoint ? t("desk.sa.run.q.check", {n: item.checkpoint}) : item.step ? t("desk.sa.run.step.short", {n: item.step}) : t("desk.sa.run.q.task"));
@@ -359,7 +359,7 @@ const AUTORUN = (function () {
 
   function cardNodes(card) {
     const on = card.autorun === "on";
-    const timeTip = [t("desk.autorun.relay.tip") + ": " + t("desk.autorun.relay", {n: card.relay || 0}), t("desk.autorun.pushed.tip.n", {n: card.pushed || 0}), t("desk.autorun.pits.tip") + ": " + t("desk.autorun.pits", {n: card.pits || 0})].join("\n");
+    const timeTip = [t("desk.autorun.relay.tip") + t("board.colon") + t("desk.autorun.relay", {n: card.relay || 0}), t("desk.autorun.pushed.tip.n", {n: card.pushed || 0}), t("desk.autorun.pits.tip") + t("board.colon") + t("desk.autorun.pits", {n: card.pits || 0})].join("\n");
     const left = h("span", {class: "fact ar-more", tabindex: "0", title: timeTip}, icon(CLOCK, 13), t("desk.autorun.relay", {n: card.relay || 0}));  // AUTORUN-API: no time or step cap any more
     const name = on ? t("desk.sa.ar") : card.autorun === "questions" ? t("desk.sa.run.waiting") : card.stopped ? t("desk.sa.run.stopped") : t("desk.sa.run.ended");
     const head = h("div", {class: "ar-head"}, h("b", {class: "ar-name"}, name), stepBar(card), creditsFact(card), left, questionsMark(card, on),

@@ -202,12 +202,12 @@ const TASKSET = (function () {
   function changes(state, model) {
     const lines = [], short = [];
     if (state.writes.length) { lines.push(t("ts.sum.writes", {names: state.writes.join(", ")})); short.push(t("ts.sum.writes", {names: state.writes.join(", ")})); }
-    if (state.review) { const w = state.review > 1 ? t("desk.sa.sum.rv", {n: state.review}) : t("desk.sa.rv"); lines.push(t("desk.sa.rv") + (state.review > 1 ? ": " + t("desk.sa.sum.rv", {n: state.review}) : "")); short.push(w); }
-    if (state.workers > 1) { lines.push(t("desk.sa.wk") + ": " + t("desk.sa.sum.wk", {n: state.workers})); short.push(t("desk.sa.sum.wk", {n: state.workers})); }
+    if (state.review) { const w = state.review > 1 ? t("desk.sa.sum.rv", {n: state.review}) : t("desk.sa.rv"); lines.push(t("desk.sa.rv") + (state.review > 1 ? t("board.colon") + t("desk.sa.sum.rv", {n: state.review}) : "")); short.push(w); }
+    if (state.workers > 1) { lines.push(t("desk.sa.wk") + t("board.colon") + t("desk.sa.sum.wk", {n: state.workers})); short.push(t("desk.sa.sum.wk", {n: state.workers})); }
     if (state.autorun) { lines.push(t("ts.new.autorun")); short.push(t("ts.new.autorun.short")); }
-    if (state.credits) { lines.push(t("desk.sa.limit.short") + ": " + state.credits); short.push(t("ts.sum.credits", {n: state.credits})); }
+    if (state.credits) { lines.push(t("desk.sa.limit.short") + t("board.colon") + state.credits); short.push(t("ts.sum.credits", {n: state.credits})); }
     if (state.tickets.length) { lines.push(t("ts.sum.tickets", {refs: state.tickets.join(", ")})); short.push(t("ts.sum.tickets", {refs: state.tickets.join(", ")})); }
-    return {lines, short: short.join(" · "), count: lines.length, tip: [lines.length ? t("ts.hover.head") : t("ts.hover.same"), ...lines, model && model.words ? t("ts.new.model") + ": " + model.words : ""].filter(Boolean).join("\n")};
+    return {lines, short: short.join(" · "), count: lines.length, tip: [lines.length ? t("ts.hover.head") : t("ts.hover.same"), ...lines, model && model.words ? t("ts.new.model") + t("board.colon") + model.words : ""].filter(Boolean).join("\n")};
   }
   function newTask(opts) {
     const state = fresh(opts.state);

@@ -26,7 +26,7 @@ function makingInfo(item) {
 }
 function makingTip(item) { return makingInfo(item).tips.join("\n"); }
 function makingDismiss(item) {
-  const x = h("button", {type: "button", class: "mk-x", title: t(item.pending ? "waits.pending.remove.tip" : "waits.stage.dismiss"), "aria-label": t(item.pending ? "waits.pending.remove" : "waits.stage.dismiss") + ": " + item.name}, "\u00d7");
+  const x = h("button", {type: "button", class: "mk-x", title: t(item.pending ? "waits.pending.remove.tip" : "waits.stage.dismiss"), "aria-label": t(item.pending ? "waits.pending.remove" : "waits.stage.dismiss") + t("board.colon") + item.name}, "\u00d7");
   x.addEventListener("click", (event) => {
     event.stopPropagation(); x.disabled = true;
     if (item.pending) { STORE.drop(item.cid); return; }  // 1.9.x: the person's own pending row that failed: nothing was made, only this row goes

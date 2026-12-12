@@ -31,11 +31,11 @@ The **setup wizard** (the page `/setup`) opens by itself the first time, for a c
 
 A thing you skipped is never lost: it shows as a **dot on your avatar** at the top right of the board, and **Settings** in that menu has a page for it. The name, the language, the programs and Copilot are the only things the wizard will not let you skip. The first start also pairs this browser by itself.
 
-The **Enter screen** of a copy that is set up shows only the word HARNESS, the robot and one button. When nothing blocks the work the button is **Enter**. When something does, the button is the fix: **Sign in to Copilot** (gh's web sign-in: the screen shows the code and the address), **Preparing Copilot** and a percent (the agent host is being prepared), **Find GitHub CLI** or **Find VS Code** (the programs of the wizard's Programs page), **Show 2 problems** (what `harness doctor` found), **Start Copilot again** (the agent host stopped), **Pair this browser**, or **Get set up** (the copy was never set up: it opens the wizard). It turns into Enter by itself when the fix is done. The dot on the gear is the list of what you skipped; hover it to read each item and what it costs.
+The **Enter screen** of a copy that is set up shows only the word HARNESS, the robot and one button. When nothing blocks the work the button is **Enter**. When something does, the button is the fix: **Sign in to Copilot** (gh's web sign-in: the screen shows the code and the address), **Preparing Copilot** and a percent (the agent host is being prepared), **Find GitHub CLI** or **Find VS Code** (the programs of the wizard's Programs page), **Show 2 problems** (what `harness doctor` found), **Start Copilot again** (the agent host stopped), **Pair this browser**, or **Get set up** (the copy was never set up: it opens the wizard). It turns into Enter by itself when the fix is done. The dot on your avatar is the list of what you skipped; hover it to read each item and what it costs.
 
 The board keeps its agent host up by itself: when you change the network (tool folders, CA bundle, proxy) or a saved identity in **Settings**, it restarts the host as soon as no chat is working, and says who it waits for. After Enter, the top of the board shows a red block, *The agent cannot work right now*, when a required thing fails later (gh signed out, say), with the button that mends it; it cannot be hidden.
 
-**Settings** (in the account menu at the top right) has the same pages as the wizard, without the steps, in two groups: **Harness** (**You**, **Programs**, **Copilot**) and **Company** (**Knowledge base**, **Tool packs**, **Code repositories**, **Connections**), then **Advanced** alone (Network, the Python install command, paths not to touch, MCP, bringing settings from an older copy). At the bottom left are the GitHub account (with **Sign out**) and **Restart board**. A yellow dot on a page says something of it is not set up.
+**Settings** (in the account menu at the top right) has the same pages as the wizard, without the steps, in four places: **You** (name, language, Copilot), **This computer** (Programs, Code repositories, Network with the Python install command, Older copy, Storage), **Knowledge & packs** (Knowledge base, Tool packs with the MCP switch) and **Connections**. At the bottom left are the GitHub account (with **Sign out**) and **Restart board**. A yellow dot on a page says something of it is not set up.
 
 The launchers are in `.harness/bin/`: `harness` on macOS/Linux, `harness.cmd` on Windows. There is one thing to do: get it on PATH.
 
@@ -145,11 +145,11 @@ A task that changes no repository (an RCA, a design) has no steps 4 to 6, 8 and 
 
 ## 6. See which tasks there are
 
-Open the board. One line per task: the kind, what it waits for from you, and for how long. The ones waiting for you are orange and come first.
+Open the board. One line per task: a small icon for its kind, what it waits for from you, and for how long. The ones waiting for you are orange and come first.
 
-- **Filter and search**: buttons for all, waiting for you, working, quiet, no session, paused and closed (each with its count), a menu of kinds, and a search box.
-- **Sort**: click a column head; again to reverse; a third time to go back.
-- **Closed tasks** stay on the board (the newest 50), so you can look back. An **Archive** button on each closed one moves it out of the repository, after you check where it goes; tick several to archive them together.
+- **Filter and search**: two buttons, **Needs you** and **All**, a search box (by name or kind), and the **More filters** menu: working, quiet, no session, paused and closed (each with its count), and a kind. A filter you pick shows as a chip that you click to clear.
+- **Sort**: in the same menu: by state (the default), name, longest wait, time or credits.
+- **Closed tasks** stay on the board (the newest 50), so you can look back. An **Archive** button on each closed one moves it out of the repository, after you check where it goes; tick several (**More filters**, then **Select closed tasks**) to archive them together.
 
 In a terminal, `harness task list` lists the tasks that are not closed (`--all` adds the closed ones).
 
@@ -185,7 +185,7 @@ Until you set them, nothing is checked.
 
 ## Language
 
-The harness speaks English by default, and can speak Chinese. The setting covers what the CLI and the hooks print, the templates of the task files, and the language the agent is told to answer and write in. To change it, create `.harness/policies/user.override.json` (ignored by git):
+The harness speaks English by default, and can speak Chinese. The setting covers what the CLI and the hooks print (not the `--help` texts and usage errors of the CLI, which stay English), the templates of the task files, and the language the agent is told to answer and write in. To change it, create `.harness/policies/user.override.json` (ignored by git):
 
 ```json
 { "language": "zh" }

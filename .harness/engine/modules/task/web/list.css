@@ -5,6 +5,7 @@
    28 px sides), centred in what is left, and the top bar needs no 100vw bleed (which slid off the window as soon as the list was not centred: a docked Super pane or task window). */
 html.br-board main.br-main{max-width:none;margin:0;padding:0 0 56px}
 html.br-board main.br-main>:not(.br-top){margin-left:max(28px,calc(50% - 562px));margin-right:max(28px,calc(50% - 562px))}
+@media (min-width:901px){html.br-board main.br-main>:not(.br-top){margin-right:max(76px,calc(50% - 562px))}}  /* the book and ? stand one above the other at the right edge here (dock.css): a row's ring and menu never pass under them, also on a board narrowed by a task window (W5-04) */
 @media (max-width:560px){html.br-board main.br-main{padding:0 0 48px}html.br-board main.br-main>:not(.br-top){margin-left:14px;margin-right:14px}}
 .sysi{position:relative;display:inline-grid;place-items:center;width:34px;height:34px;border-radius:12px;color:var(--soft);cursor:default;transition:color .25s ease,background .25s ease}
 .sysi:hover,.sysi:focus-visible{color:var(--ink);background:var(--hover)}

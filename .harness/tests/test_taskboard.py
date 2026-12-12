@@ -649,7 +649,7 @@ class PauseTests(BoardCase):
         log.write_text("\n".join(json.dumps(item) for item in rows + [extra]) + "\n", encoding="utf-8")
         self.copilot_record(S1, one_prompt(first, 10, 1, 40000) + one_prompt(later, 20, 2, 41000))
         info = taskinsight.of_task(self.root, f"{BASE}/job")
-        self.assertEqual((round(info["totals"]["waiting_s"]), round(info["totals"]["paused_s"])), (40 + 200, 0))  # 60 s to the close, and from the reopen to the next prompt; 8,900 s closed are neither
+        self.assertEqual((round(info["totals"]["waiting_s"]), round(info["totals"]["paused_s"])), (40 + 200 + 2 * 5, 0))  # 40 s to the close, and 200 s from the reopen to the next prompt; 8,900 s closed are neither. 5 s in each prompt waited for an approval: the person's time too (W9-03)
         self.assertEqual(round(info["prompts"][0]["waited_after_s"]), 240, "the window of the board in numbers reads this one")
         self.assertEqual(taskinsight.closed_spans([(1.0, "close"), (5.0, "reopen"), (9.0, "close")]), [(1.0, 5.0), (9.0, float("inf"))])
 

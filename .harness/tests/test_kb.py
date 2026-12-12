@@ -231,6 +231,20 @@ class ReadLogTests(KbCase):
         found = self.run_cli("kb", "reads")
         self.assertEqual([(row["file"], row["tasks"]) for row in found["files"]], [("kb/README.md", ["job1"])])
 
+    def test_one_shell_call_that_goes_into_a_domain_counts_every_file_it_reads(self) -> None:
+        """W6-07: `cd` into a domain, then four files by their names there: `kb reads` and the task report count four."""
+        for name in ("domain.yaml", "architecture.md", "objects/job.md", "objects/index.jsonl"):
+            (self.kb / "domains" / "orders" / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.kb / "domains" / "orders" / name).write_text("x\n", encoding="utf-8")
+        self.new(kind="qa")
+        self.prompt("问一下")
+        self.read("Bash", {"command": f'cd {KB}/domains/orders && cat domain.yaml; grep -n -i "nightly\\|job" architecture.md | head -30; cat objects/job.md | head -80; cat objects/index.jsonl | head -40'})
+        files = ["kb/domains/orders/architecture.md", "kb/domains/orders/domain.yaml", "kb/domains/orders/objects/index.jsonl", "kb/domains/orders/objects/job.md"]
+        self.assertEqual(sorted(row["file"] for row in self.run_cli("kb", "reads")["files"]), files)
+        self.assertEqual(sorted(row["file"] for row in kbreads.of_task(self.root, "job1")), files)  # what the task report lists
+        text = (self.root / self.run_cli("task", "report")["report"]).read_text(encoding="utf-8")
+        self.assertTrue(all(f"| {name} | 1 |" in text for name in files), text)
+
     def test_the_task_report_lists_them(self) -> None:
         self.new(kind="qa")
         self.prompt("问一下")

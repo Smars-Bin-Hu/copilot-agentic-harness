@@ -8,7 +8,7 @@ You do not have to write it by hand: set your connections up in Settings, Connec
 {
   "connections": {
     "orders-dev": {"type": "sqlserver", "env": "dev", "auth": "windows", "host": "sql-dev.example.local", "port": "1433", "database": "orders", "label": "Orders, DEV"},
-    "tickets": {"type": "demotracker", "env": "none", "auth": "signin", "project": "DEMO", "label": "Demo tracker"}
+    "tickets": {"type": "azure-devops", "env": "none", "auth": "signin", "org": "acme", "project": "Orders", "label": "Orders board"}
   }
 }
 ```

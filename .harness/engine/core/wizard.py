@@ -6,7 +6,7 @@ The page (`web/wizard.js`) draws and asks; every sentence of the list is made he
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from . import launchenv, messages, readyitems, setup, targets
 
@@ -257,6 +257,12 @@ def refuse_finish(root: Path, programs: Dict[str, Any], copilot: Dict[str, Any])
         raise ValueError(say("setup.w.finish.need", what=", ".join(lacking)))
 
 
+def programs_found(programs: Dict[str, Any]) -> Tuple[int, int]:
+    """(found, listed) of the Programs step: every row it lists counts, the optional `harness` command too; a row is found when it is there and answers."""
+    found = programs.get("rows") or []
+    return len([row for row in found if row.get("found") and not row.get("blocked") and not row.get("trouble")]), len(found)
+
+
 def summary(root: Path, programs: Dict[str, Any], copilot: Dict[str, Any], bundle: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """`{rows}`: one row for each thing the wizard asked, `{id, done, label, detail, effect}`, in ORDER. Tool packs and connections show only when there is something of the kind.
     `programs` is the answer of the step `programs`, `copilot` the Copilot line of `/api/ready`, `bundle` the state of the certificate bundle job (`bundlejob`). `effect`: what is lost while it is not done; empty when done."""
@@ -264,9 +270,6 @@ def summary(root: Path, programs: Dict[str, Any], copilot: Dict[str, Any], bundl
     kept = setup.kept(root, "user")
     name = str(kept.get("name") or "")
     language = str(kept.get("language") or messages.language())
-    found = programs.get("rows") or []
-    have = [row for row in found if row.get("required") and row.get("found") and not row.get("blocked") and not row.get("trouble")]
-    total = len([row for row in found if row.get("required")])
     kb = items.get("kb") or {}
     out: List[Dict[str, Any]] = []
 
@@ -274,11 +277,12 @@ def summary(root: Path, programs: Dict[str, Any], copilot: Dict[str, Any], bundl
         out.append({"id": key, "required": key in REQUIRED, "done": done, "label": say(LABELS[key]), "detail": detail if detail != readyitems.DASH else "", "effect": "" if done else effect})
 
     add("you", bool(name) and has_language(root), f"{name} · {language_name(language)}" if name else "", say("setup.w.you.effect"))
-    add("programs", bool(programs.get("all_found")), say("setup.w.programs.detail", n=len(have), total=total), say("setup.w.programs.effect"))
+    have, total = programs_found(programs)
+    add("programs", bool(programs.get("all_found")), say("setup.w.programs.detail", n=have, total=total), say("setup.w.programs.effect"))
     ok = copilot_done(copilot)
     add("copilot", ok, str(copilot.get("login") or "") if ok else "", say("setup.w.copilot.effect"))
     held = setup.kb_state(root)  # the same name and version as the knowledge base card of the wizard page (`prefix` and `version`)
-    kb_detail = (str(held.get("prefix") or "") or say("wizard.k.name")) + (f" · {held['version']}" if held.get("version") else "") if held.get("here") else ""
+    kb_detail = (str(held.get("prefix") or "") or str(held.get("path") or "")) + (f" · {held['version']}" if held.get("version") else "") if held.get("here") else ""  # a value, never the row's own label: the name the knowledge base gives itself, else where it is
     add("kb", bool(kb.get("found")), kb_detail if kb.get("found") else "", say("ready.effect.kb"))
     if kb.get("found") and (items.get("packs") or {}).get("names"):
         add("packs", items["packs"]["state"] == "ok", str(items["packs"].get("detail") or ""), say("ready.effect.packs"))

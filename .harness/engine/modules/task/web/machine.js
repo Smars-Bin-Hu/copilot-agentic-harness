@@ -194,7 +194,7 @@ const MACHINE = (function () {
     const paint = () => { paintFolders(); return paintPacks(); };
     const paintPacks = () => ask("toolpacks").then((found) => {
       const rows = found.toolpacks;
-      const fact = rows.filter((row) => row.from === "harness" && (!row.sample || row.active)), own = rows.filter((row) => row.from === "company");  // a sample pack shows only once a knowledge base turns it on (1.8.32)
+      const fact = shippedPacks(rows), own = rows.filter((row) => row.from === "company");
       heads.shipped.textContent = " · " + t("machine.pack.shipped.n", {n: fact.length, used: fact.filter((row) => row.used).length});
       heads.company.textContent = own.length ? " · " + own.length : "";
       nokb.hidden = Boolean(found.company);
@@ -256,5 +256,7 @@ const MACHINE = (function () {
       programs: found.programs.map((row) => ({program: row.program, found: row.found, path: row.path})), mcp: found.mcp.allowed}));
   }
 
-  return {localPanel, packsPanel, summary, toolpacksSummary};
+  // The packs Settings lists as shipped with the harness, with a knowledge base or without (one rule for both): every row of `toolpack list` from the harness
+  function shippedPacks(rows) { return (rows || []).filter((row) => row.from === "harness"); }
+  return {localPanel, packsPanel, summary, toolpacksSummary, shippedPacks};
 })();

@@ -8,9 +8,8 @@ These folders ship with the harness. They are read where they lie: nothing is in
 |---|---|---|---|
 | `ado/` | Azure DevOps: work items, pipelines, releases, with its own program `ado` | the Azure CLI sign-in or a token | none: the program is the way |
 | `sqlserver/` | SQL Server, with `sqlcmd` | an identity the person types once, kept on their computer | none |
-| `demotracker/` | a made-up ticket board, with its own little program | the program's own sign-in | an MCP server too, used only where MCP is allowed |
 
-`../examples/connections.json` lists connections for `sqlserver` and `demotracker`, in the form a company keeps in `company/tools/connections.json`.
+`../examples/connections.json` lists connections for `sqlserver` and `ado` (type `azure-devops`), in the form a company keeps in `company/tools/connections.json`.
 
 ## Turn one on
 

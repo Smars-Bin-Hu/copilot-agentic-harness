@@ -763,8 +763,10 @@ class TicketFieldTests(English, TaskCase):
         self.assertIn(messages.text("toolpack.links.bad"), toolpacks.problems(self.root, folder))
 
     def test_the_shipped_packs_pass_and_the_page_uses_the_sample(self) -> None:
-        for name in ("ado", "demotracker"):
-            self.assertEqual(toolpacks.problems(self.root, REPO / ".harness" / "toolpacks" / name), [], name)
+        from support import pack_source
+
+        for name in ("ado", "demotracker"):  # the factory one and the tests' own
+            self.assertEqual(toolpacks.problems(self.root, pack_source(name)), [], name)
         text = (WEB / "tasksettings.js").read_text(encoding="utf-8")  # 1.9.2 (N2): the tickets box is the settings panel's, in New task and on the task page
         self.assertIn("types.slice(0, 2).map((one) => one.type + \":\" + (one.example || \"id\"))", text)
         both_languages(self, "task.link.id")

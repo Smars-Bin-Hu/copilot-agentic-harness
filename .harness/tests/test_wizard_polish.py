@@ -342,3 +342,47 @@ class InlineCodeTest(unittest.TestCase):
             reset = text[text.index(plain):].split("}", 1)[0]
             self.assertIn("color:inherit", reset, sheet)
             self.assertIn("background:none", reset, sheet)
+
+
+class FirstStartTests(unittest.TestCase):
+    """2026-12-11, a new colleague's first start (H6, H8, H10): read in the page's files; the Terminal's end of a failed sign-in runs in node when it is there."""
+
+    def test_the_shell_says_loading_until_the_first_page_replaces_it(self) -> None:  # H6: under the top line and the bar the page was empty while the first reads ran
+        shell = SCRIPT[SCRIPT.index("function buildShell(root)"):SCRIPT.index("const barState")]
+        self.assertIn('const content = el("div", "wz-pg", h("p", {class: "wz-sub", role: "status"}, t("settings.loading")))', shell)
+        render = SCRIPT[SCRIPT.index("function render()"):SCRIPT.index("function welcomeLife")]
+        self.assertIn("const old = shell.content;", render)
+        self.assertIn("old.replaceWith(content);", render)  # the first page takes the place of the line
+        for code in ("en", "zh"):
+            self.assertTrue(TEXTS[code].get("settings.loading"), code)
+
+    def test_the_guide_has_the_stop_board_button_of_a_page_without_the_menu(self) -> None:  # H8: a board started by double-click has no terminal to stop it from
+        page = taskhtml.setup_page({"actions": [], "refresh": 3})
+        self.assertIn("const STOP =", page)
+        self.assertNotIn("const TOPMENU =", page)  # stop.js draws its own button (hd-stop) and the confirm card
+        self.assertLess(page.index("const TERM ="), page.index("const STOP ="))  # the Terminal button is there when stop.js moves it into its pill
+        self.assertIn(".hd-stop", page)  # dock.css: the button, the card and the stopped page
+        self.assertIn("body.wz-doc .hd-acct .term-toggle{top:auto;right:auto}", SHEET)
+        self.assertIn("html.has-hd .wz-top{padding-right:var(--hd-right,72px)}", SHEET)
+
+    def test_a_sign_in_that_failed_on_the_certificate_says_so_on_its_row(self) -> None:  # H10: the row said nothing; the Terminal ended with code 1
+        servers = (WEB / "servers.js").read_text(encoding="utf-8")
+        self.assertEqual(servers.count('t("connections.signin.cert")'), 2)  # the row's Sign in, and Sign in of a new connection's form
+        for code in ("en", "zh"):
+            self.assertIn("company/tools/computer.json", TEXTS[code]["connections.signin.cert"], code)
+        self.assertIn("Settings > Network", TEXTS["en"]["connections.signin.cert"])
+        import shutil
+        import subprocess
+
+        if not shutil.which("node"):
+            self.skipTest("node is not installed: the Terminal's end of a failed run is not run")
+        cert = re.search(r"const CERT = (/.*?/i);", servers).group(1)
+        said = "ERROR: HTTPSConnectionPool: Max retries exceeded (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate')))\n"
+        stubs = ("const SERVE = {post: (path, body) => Promise.resolve({result: body.op === 'start' ? {id: 'j1'} : {text: " + json.dumps(said) + ", next: 1, done: true, code: 1}})};"
+                 "const t = (key) => key; const h = () => ({}); const inFront = (fn) => setTimeout(fn, 0); const sessionStorage = {getItem: () => null, setItem: () => {}};"
+                 "const document = {readyState: 'complete', hidden: false, documentElement: {classList: {contains: () => false, toggle: () => {}}}, addEventListener: () => {}, querySelector: () => null, activeElement: null, body: {}};")
+        script = stubs + "\n" + (WEB / "term.js").read_text(encoding="utf-8").replace("else TERM.mount();", "") + "\n" + "const CERT = " + cert + ";\n" + \
+            "TERM.run('harness connections login lab-ado', () => console.log('done'), (text) => console.log(JSON.stringify({failed: true, cert: CERT.test(text)})));"
+        out = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout.strip().splitlines()[-1]), {"failed": True, "cert": True})

@@ -672,6 +672,12 @@ def manifest_fault(error: Exception) -> str:
         return say("company.update.bad.part", file=MANIFEST_PATH, part=key)
     if isinstance(error, (TypeError, AttributeError)):
         return say("company.update.bad.shape", file=MANIFEST_PATH)
+    if isinstance(error, zipfile.BadZipFile):
+        return say("company.update.bad.not_zip")
+    if isinstance(error, (json.JSONDecodeError, UnicodeDecodeError)):
+        return say("company.update.bad.json", file=MANIFEST_PATH)
+    if isinstance(error, OSError):
+        return say("company.update.bad.read", reason=error.strerror or type(error).__name__)
     return str(error)
 
 
@@ -682,13 +688,15 @@ def load(raw: str) -> Tuple[Path, Dict[str, Any]]:
         raise CompanyError(say("company.update.from", path=raw))
     try:
         with zipfile.ZipFile(path) as package:
+            if MANIFEST_PATH not in package.namelist():
+                raise CompanyError(say("company.update.not_package", path=str(path), file=MANIFEST_PATH))
             manifest = json.loads(package.read(MANIFEST_PATH).decode("utf-8"))
             files = manifest["files"]
             if set(package.namelist()) != set(files) | {MANIFEST_PATH} or not all(safe_name(name) for name in files):
-                raise ValueError("the files do not match the manifest")
+                raise ValueError(say("company.update.bad.files", file=MANIFEST_PATH))
             for name, wanted in files.items():
                 if digest(package.read(name)) != wanted:
-                    raise ValueError(f"{name} is damaged")
+                    raise ValueError(say("company.update.bad.damaged", name=name))
             str(manifest["version"])
     except (OSError, KeyError, TypeError, AttributeError, ValueError, zipfile.BadZipFile) as error:
         raise CompanyError(say("company.update.bad_zip", path=str(path), error=manifest_fault(error))) from None

@@ -2967,9 +2967,10 @@ class Board:
                 found["files_put"] = locals().get("put_files") or []
             if str(data.get("step", "")) != "toolpacks":  # a pack turned on, updated or removed may bring or take a bin folder or a trust variable (H5)
                 found["agent_host"] = self.apply_local()
-            known, env = conn_core.types(self.root), conn_core.read_env(self.root)
+            known = conn_core.types(self.root)
+            signed = {one["alias"]: bool(one["signed"]) for one in servers_view(self.root, False)["connections"]}  # H11: the `signed` of the Connections window, so the guide's row and the window never say two things
             for row in found["toolpacks"]:
-                row["connections"] = [{"alias": alias, "saved": bool(conn_core.identity_of(env, alias, known.get(str(server.get("type"))) or {}, server))}
+                row["connections"] = [{"alias": alias, "saved": signed.get(alias, False)}
                                   for alias, server in conn_core.listed(self.root).items() if (known.get(str(server.get("type"))) or {}).get("toolpack") == row["name"]]
             return found
         if step not in ("state", "paths", "drop"):

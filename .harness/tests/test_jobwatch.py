@@ -289,7 +289,9 @@ class JobWatchTests(HarnessTestCase):
 
     def board(self, chat: str = "idle", sent: str = "") -> Any:
         """A stand-in Board with the watcher's methods: the chat is `idle` (steer refused) or `busy`; `sent` is the refusal of the send ("" = it went)."""
-        stub = types.SimpleNamespace(root=self.root, sends=[], WATCH_IDLE_S=60.0, WATCH_JUMP_S=120.0)
+        stub = types.SimpleNamespace(root=self.root, sends=[], WATCH_IDLE_S=60.0, WATCH_JUMP_S=120.0, WATCH_ALL_S=900.0)
+        stub.watch_names = lambda: boardserve.Board.watch_names(stub)
+        stub.watch_heard = lambda task, part: boardserve.Board.watch_heard(stub, task, part)
         stub.link = types.SimpleNamespace(check=lambda task, kind: "not-busy" if chat == "idle" else "")
         stub.wake_reason = lambda task, text: (stub.sends.append(text), (sent, sent))[1]
         stub.watch_mark = lambda name, watch_id, how: boardserve.Board.watch_mark(stub, name, watch_id, how)
@@ -591,6 +593,107 @@ class JobWatchTests(HarnessTestCase):
         stub.watch_wake(TASK)
         self.assertNotIn("{command}", stub.sends[0])
         self.assertIn("`%s task run record --run-by agent`" % cli_command(), stub.sends[0])
+
+    # -- the defects of the 2026-12-02 lab that were left (F4, F5, F6, F9, F10) --------------------------------------
+
+    def test_a_first_look_that_fails_is_not_watched_and_shows_the_line(self) -> None:
+        """F4: the answer said "can run the read (1 error(s))" and told the agent to wait."""
+        found = self.watch([(1, "Sqlcmd: Error: x\nLogin failed for user 'y'.\n")])
+        self.assertEqual((found["state"], found["exit_code"]), ("stopped", 1))
+        self.assertIn("Login failed for user 'y'.", found["next"])
+        self.assertNotIn("job wait", found["next"])
+        self.assertEqual(watches.due(self.root, now=10**12), [])
+        self.assertEqual(watches.untold(self.root, TASK), [], "the agent has it in the answer: nothing wakes it later")
+
+    def test_a_first_look_the_harness_could_not_make_is_tried_again(self) -> None:
+        record = watches.register(self.root, TASK, "L", READ, "OK", "", 600, limits=self.limits)
+        self.assertEqual(watches.look_failed(self.root, TASK, record["id"])["state"], "watching")
+
+    def test_a_read_that_prints_nothing_again_and_again_is_not_a_running_job(self) -> None:
+        """F10: a wrong start time found no row; the board waited to the give-up time."""
+        record = self.record()
+        self.assertEqual(self.look(record, (0, " \n"), at=1010.0)["state"], "watching")
+        self.assertEqual(self.look(record, (0, ""), at=1030.0)["state"], "watching", "a job just started may write its row a moment later")
+        found = self.look(record, (0, ""), at=1095.0)
+        self.assertEqual((found["state"], found["why"]), ("blind", "job.empty"))
+        stub = self.board()
+        stub.watch_wake(TASK)
+        self.assertIn(self.say("job.lost.empty", count=3), stub.sends[0])
+
+    def test_a_row_between_two_empty_reads_counts_from_none(self) -> None:
+        record = self.record()
+        for at, text in ((1100.0, ""), (1200.0, "RUNNING"), (1300.0, "")):
+            self.assertEqual(self.look(record, (0, text), at=at)["state"], "watching")
+
+    def test_a_short_job_is_looked_at_often_and_a_long_one_is_not(self) -> None:
+        """F5: a 30-second job was seen after two minutes."""
+        self.assertEqual([watches.every_default(seconds, self.limits) for seconds in (30, 300, 900, 1200, 3600, 10**5)], [20, 20, 60, 120, 240, 900])
+
+    def test_the_message_says_when_the_end_was_seen_not_how_long_the_job_ran(self) -> None:
+        record = self.record()
+        self.look(record, (0, "RUNNING"), at=1040.0)
+        self.look(record, (0, "SUCCEEDED"), at=1100.0)
+        item = watches.find(self.root, TASK, record["id"])
+        self.assertEqual(item["unseen"], 60)
+        self.assertIn(self.say("job.wake.item", label="L", state=self.say("job.state.done"), ran="1m", unseen="1m", out="RUNS/ENV/job-%s.txt" % record["id"], tail="SUCCEEDED", then="-"),
+                      watches.wake_text(self.root, TASK, [item], self.say))
+
+    def test_a_probe_no_approval_would_help_is_refused_by_the_hook(self) -> None:
+        """F6: a write as --probe went to the person for approval; approved, the command refused it all the same."""
+        def answer(command: str) -> Dict[str, Any]:
+            data = pre_tool("w", "run_in_terminal", {"command": command, "explanation": "t", "isBackground": False})
+            data["cwd"] = str(self.root)
+            return self.hook(data)
+
+        write = "cloudctl --sub dev start --name j"
+        for spelling in ('--probe "%s"', '--probe="%s"'):
+            found = answer(("harness job watch --label x " + spelling + " --done OK --expect 20m") % write)
+            self.assertEqual(found["permissionDecision"], "deny")
+            self.assertIn(self.say("job.not_read", system="cloud"), found["permissionDecisionReason"])
+        self.assertNotEqual(answer('harness job watch --label x --probe "%s" --done OK --expect 20m' % READ).get("permissionDecision"), "deny")
+
+    def test_a_wait_for_a_job_with_long_to_go_ends_at_once(self) -> None:
+        """F9: `job watch` said do not wait, `job wait` waited 15 minutes."""
+        record = watches.register(self.root, TASK, "L", READ, "OK", "", 7200, limits=self.limits)
+        clock = Clock()
+        found = jobwatch.wait(self.root, record["id"], board=True, clock=clock, sleep=clock.sleep)
+        self.assertEqual((clock.now, found["next"]), (0.0, self.say("job.next.leave", id=record["id"], minutes=15)))
+        watches.update(self.root, TASK, lambda items: [item.update(created=time.time() - 7000) for item in items])  # nearly over: a warm wait is worth it
+        self.assertTrue(jobwatch.wait(self.root, record["id"], board=True, clock=clock, sleep=clock.sleep).get("again"))
+
+    # -- told, not searched -------------------------------------------------------------------------------------------
+
+    def test_with_nothing_watched_a_round_looks_at_no_task_folder(self) -> None:
+        stub = self.board()
+        boardserve.Board.watch_once(stub)  # the first round lists them all
+        with mock.patch.object(watches, "all_tasks", side_effect=AssertionError("listed")), mock.patch.object(watches, "read", side_effect=AssertionError("read")):
+            self.assertEqual(boardserve.Board.watch_once(stub), 60.0)
+
+    def test_a_job_named_by_a_notice_is_looked_at_and_let_go_when_it_is_told(self) -> None:
+        stub = self.board()
+        stub.watch_nudge = types.SimpleNamespace(set=lambda: None)
+        self.assertEqual(stub.watch_names(), [])
+        record = self.record()
+        self.assertEqual(stub.watch_names(), [], "not told yet")
+        stub.watch_heard(TASK, "watch")
+        self.assertEqual(stub.watch_names(), [TASK])
+        self.look(record, (0, "SUCCEEDED"))
+        self.assertEqual(stub.watch_names(), [TASK], "its end is not told yet")
+        stub.watch_wake(TASK)
+        self.assertEqual((len(stub.sends), stub.watch_names()), (1, []))
+
+    def test_a_notice_that_never_came_is_made_good_by_the_listing(self) -> None:
+        stub = self.board()
+        self.assertEqual(stub.watch_names(), [])
+        self.record()
+        stub.watch_known = (stub.watch_known[0] - stub.WATCH_ALL_S, stub.watch_known[1])
+        self.assertEqual(stub.watch_names(), [TASK])
+
+    def test_the_command_tells_the_board_again_until_it_looked(self) -> None:
+        clock = Clock()
+        with mock.patch.object(jobwatch.notify, "changed") as told:
+            jobwatch.watch(self.root, "L", READ, "SUCCEEDED", "FAILED", "10m", task=TASK, runner=Runner([]), board=True, clock=clock, sleep=clock.sleep)
+        self.assertGreater(sum(1 for call in told.call_args_list if call.args[2] == "watch"), 5)
 
 
 class JobWatchCommandTests(HarnessTestCase):

@@ -46,7 +46,9 @@ STATES = (WATCHING, DONE, FAILED, TIMEOUT, BLIND, STOPPED)
 TOLD_DONE = ("wait", "stop", "prompt", "message")  # the agent has it
 
 # A look's outcome
-RUNNING, ERROR = "running", "error"
+RUNNING, ERROR, EMPTY = "running", "error", "empty"  # `empty`: the read worked and printed nothing
+EMPTY_LIMIT = 2  # empty looks in a row before the read is taken for one that finds no row of this run ...
+EMPTY_GRACE = 90  # ... but not in the first seconds: a job just started may write its row a moment later
 
 ROUND_SECONDS = 120  # one run of the read may not take longer (as `harness wait`)
 OUTPUT_CAP = 200_000  # characters of a look's output that are kept and matched: the end of it (a status is at the end; the agent's patterns never see more)
@@ -187,14 +189,16 @@ def plain_shape(command: str) -> bool:
 
 
 def outcome(text: str, code: Optional[int], done: str, fail: str) -> str:
-    """What one look says. `fail` first (both match: failed), then `done`; neither: exit code 0 is still running, else an error.
+    """What one look says. `fail` first (both match: failed), then `done`; neither: exit code 0 is still running (`empty` when it printed nothing at all), else an error.
     Nothing it cannot read is taken as done."""
     tail_text = text[-MATCH_TAIL:]
     if fail and re.search(fail, tail_text, re.MULTILINE):
         return FAILED
     if done and re.search(done, tail_text, re.MULTILINE):
         return DONE
-    return RUNNING if code == 0 else ERROR
+    if code != 0:
+        return ERROR
+    return RUNNING if tail_text.strip() else EMPTY
 
 
 def check_patterns(done: str, fail: str) -> None:
@@ -329,17 +333,22 @@ def all_tasks(root: Path) -> List[str]:
     return out
 
 
-def watching(root: Path) -> List[Tuple[str, Dict[str, Any]]]:
-    """Every record still watched, over all tasks: (task, record)."""
-    return [(task, item) for task in all_tasks(root) for item in read(root, task) if item.get("state") == WATCHING]
+def watching(root: Path, names: Optional[List[str]] = None) -> List[Tuple[str, Dict[str, Any]]]:
+    """Every record still watched: (task, record). Over all tasks, or only `names` (the board knows which tasks have a job: it is told)."""
+    return [(task, item) for task in (all_tasks(root) if names is None else names) for item in read(root, task) if item.get("state") == WATCHING]
 
 
 def new_id() -> str:
     return "w" + secrets.token_hex(3)
 
 
+SHORT_EVERY = 20  # the shortest default interval, for a job the agent waits for warm: a 30-second job looked at after 2 minutes kept the turn (and the person) waiting for nothing
+
+
 def every_default(expect: int, limits: Dict[str, int]) -> int:
-    return max(limits["every_default_low"], min(limits["every_default_high"], expect // 15))
+    """About 15 looks over the expected time. A job short enough to be waited for warm is looked at more often than a long one."""
+    low = min(SHORT_EVERY, limits["every_default_low"]) if expect <= limits["warm_minutes"] * 60 else limits["every_default_low"]
+    return max(low, min(limits["every_default_high"], expect // 15))
 
 
 def register(root: Path, task: str, label: str, probe: str, done: str, fail: str, expect: int, give_up: Optional[int] = None, every: Optional[int] = None,
@@ -419,18 +428,20 @@ def look(root: Path, task: str, watch_id: str, runner: Optional[Callable[[str], 
     except OSError:
         pass
     said = outcome(text, code, record.get("done", ""), record.get("fail", ""))
-    return _settle(root, task, watch_id, now_at, said, why="", code=code, text=text, limits=limits)
+    return _settle(root, task, watch_id, now_at, said, why="", code=code, text=text, limits=limits, refuse_first=True)
 
 
-def _settle(root: Path, task: str, watch_id: str, now: float, said: str, why: str, code: Optional[int], text: str, limits: Dict[str, int]) -> Optional[Dict[str, Any]]:
+def _settle(root: Path, task: str, watch_id: str, now: float, said: str, why: str, code: Optional[int], text: str, limits: Dict[str, int], refuse_first: bool = False) -> Optional[Dict[str, Any]]:
     def change(items: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         record = next((item for item in items if item.get("id") == watch_id), None)
         if record is None or record.get("state") != WATCHING:
             return None  # stopped or replaced while the read ran
         first = bool(record.get("first"))
+        before = record.get("last_at") or record.get("created") or now
         record.update(first=False, last_at=now, last_code=code, looks=int(record.get("looks") or 0) + 1)
         if text:
             record["last_tail"] = tail(text, 3)
+        record["empty"] = int(record.get("empty") or 0) + 1 if said == EMPTY else 0
         if said == BLIND:
             record.update(state=BLIND, ended=now, why=why or "job.unjudged")
         elif said in (DONE, FAILED) and first:
@@ -440,6 +451,11 @@ def _settle(root: Path, task: str, watch_id: str, now: float, said: str, why: st
             record.update(state=FAILED, ended=now, errors=0)
         elif said == DONE:
             record.update(state=DONE, ended=now, errors=0)
+        elif said == ERROR and first and refuse_first:
+            # the first look is made while the agent waits for the answer: a read that does not work is repaired now, not after three more tries
+            record.update(state=STOPPED, ended=now, why="job.first_failed")
+        elif said == EMPTY and record["empty"] >= EMPTY_LIMIT and now - float(record.get("created") or now) >= EMPTY_GRACE:
+            record.update(state=BLIND, ended=now, why="job.empty", errors=0)  # nothing at all, again and again: the read finds no row of this run (a wrong start time, a wrong name)
         elif said == ERROR:
             record["errors"] = int(record.get("errors") or 0) + 1
             record["errors_all"] = int(record.get("errors_all") or 0) + 1
@@ -447,6 +463,8 @@ def _settle(root: Path, task: str, watch_id: str, now: float, said: str, why: st
                 record.update(state=BLIND, ended=now, why="job.errors")
         else:
             record["errors"] = 0
+        if record["state"] in ENDED:
+            record["unseen"] = int(max(0, now - float(before)))  # it ended somewhere in this time before the look that saw it
         if record["state"] == WATCHING:
             if now - float(record.get("created") or now) >= float(record.get("give_up") or 0):
                 record.update(state=TIMEOUT, ended=now, why="job.gave_up")
@@ -485,16 +503,16 @@ def calling_to_unsure(root: Path) -> int:
     return count
 
 
-def due(root: Path, now: Optional[float] = None) -> List[Tuple[str, str]]:
+def due(root: Path, now: Optional[float] = None, names: Optional[List[str]] = None) -> List[Tuple[str, str]]:
     """(task, id) of the watched jobs whose look is due, the most overdue first."""
     now = time.time() if now is None else now
-    found = [(float(item.get("next_at") or 0), task, item["id"]) for task, item in watching(root) if float(item.get("next_at") or 0) <= now]
+    found = [(float(item.get("next_at") or 0), task, item["id"]) for task, item in watching(root, names) if float(item.get("next_at") or 0) <= now]
     return [(task, watch_id) for _at, task, watch_id in sorted(found)]
 
 
-def next_due(root: Path) -> Optional[float]:
+def next_due(root: Path, names: Optional[List[str]] = None) -> Optional[float]:
     """When the next look is due; None when nothing is watched."""
-    times = [float(item.get("next_at") or 0) for _task, item in watching(root)]
+    times = [float(item.get("next_at") or 0) for _task, item in watching(root, names)]
     return min(times) if times else None
 
 
@@ -514,6 +532,11 @@ def look_all_now(root: Path, now: Optional[float] = None) -> int:
         if any(item.get("state") == WATCHING for item in read(root, task)):
             count += update(root, task, change)
     return count
+
+
+def open_tasks(root: Path, names: List[str]) -> List[str]:
+    """Of these tasks, the ones the board still has something to do for: a job that is watched, or one whose end the agent was not told of."""
+    return [name for name in names if any(item.get("state") == WATCHING or (item.get("state") in TELL and item.get("told") not in TOLD_DONE + ("unsure",)) for item in read(root, name))]
 
 
 def set_state(root: Path, task: str, watch_id: str, state: str, why: str = "", now: Optional[float] = None) -> Optional[Dict[str, Any]]:
@@ -605,13 +628,20 @@ def _output(root: Path, task: str, record: Dict[str, Any]) -> str:
         return ""
 
 
+def last_line(text: str) -> str:
+    """The last line with words in it, cut: where a program says what went wrong."""
+    lines = [line.strip() for line in str(text or "").splitlines() if line.strip()]
+    return lines[-1][:300] if lines else "-"
+
+
 def lost_why(record: Dict[str, Any], full: str, say: Callable[..., str]) -> str:
     """Why the board stopped looking, with the fact the agent needs: the give-up time; how many looks failed and the last line they printed; what the gate said."""
     if record.get("state") == TIMEOUT:
         return say("job.lost.timeout", give_up=short_time(float(record.get("give_up") or 0)))
     if record.get("why") == "job.errors":
-        lines = [line.strip() for line in (full or str(record.get("last_tail") or "")).splitlines() if line.strip()]
-        return say("job.lost.errors", count=int(record.get("errors") or 0), line=(lines[-1][:300] if lines else "-"))
+        return say("job.lost.errors", count=int(record.get("errors") or 0), line=last_line(full or str(record.get("last_tail") or "")))
+    if record.get("why") == "job.empty":
+        return say("job.lost.empty", count=int(record.get("empty") or 0))
     return say("job.lost.gate", why=say(record.get("why") or "job.unjudged", system=record.get("system") or "-"))
 
 
@@ -626,7 +656,7 @@ def wake_text(root: Path, task: str, records: List[Dict[str, Any]], say: Callabl
         parts.append(say("job.wake.head", count=len(ended)))
         for record in ended:
             ran = short_time(float(record.get("ended") or time.time()) - float(record.get("created") or 0))
-            parts.append(say("job.wake.item", label=record.get("label", ""), state=say(STATE_WORDS.get(str(record.get("state")), "job.state.stopped")), ran=ran,
+            parts.append(say("job.wake.item", label=record.get("label", ""), state=say(STATE_WORDS.get(str(record.get("state")), "job.state.stopped")), ran=ran, unseen=short_time(float(record["unseen"] if record.get("unseen") is not None else record.get("every") or 0)),
                              out=out_relative(root, task, record), tail=tail(_output(root, task, record)) or "-", then=record.get("then") or "-"))
         parts.append(say("job.wake.tail"))
     if lost:

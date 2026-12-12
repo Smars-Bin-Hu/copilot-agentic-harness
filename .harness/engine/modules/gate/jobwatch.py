@@ -19,6 +19,7 @@ from core.paths import cli_command
 from .commands import CommandError
 
 POLL_SECONDS = 1.0
+AGAIN_SECONDS = 5.0  # the board is told of a new job again this often until it has looked: a notice is one small request nobody answers, and it may be lost
 
 
 def say(key: str, /, **values: Any) -> str:
@@ -79,11 +80,15 @@ def watch(root: Path, label: str, probe: str, done: str, fail: str, expect: str,
     looked = None
     if board:  # LJ-2: the board looks first, so the agent learns now whether the board's environment can run the read
         until = clock() + limits["first_probe_seconds"]
+        again = clock() + AGAIN_SECONDS
         while clock() < until:
             found = watches.find(root, name, record["id"])
             if found is None or found.get("looks"):
                 looked = found
                 break
+            if clock() >= again:
+                notify.changed(root, name, "watch")
+                again = clock() + AGAIN_SECONDS
             sleep(POLL_SECONDS)
     if looked is None:
         looked = watches.look(root, name, record["id"], runner=runner, limits=limits) or watches.find(root, name, record["id"]) or record
@@ -95,11 +100,13 @@ def watch(root: Path, label: str, probe: str, done: str, fail: str, expect: str,
     state = looked.get("state")
     if state == watches.STOPPED and looked.get("why") == "job.done_at_once":
         return {**facts, "exit_code": 1, "next": say("job.next.at_once", id=record["id"])}
+    if state == watches.STOPPED and looked.get("why") == "job.first_failed":
+        return {**facts, "exit_code": 1, "next": say("job.next.first_failed", line=watches.last_line(str(looked.get("last_tail") or "")), out=facts["out"])}
     if state == watches.BLIND:
         watches.claim(root, name, [record["id"]], "wait")  # the agent has it here, in this answer: no wake for it later
         return {**facts, "exit_code": 1, "next": say("job.next.blind", why=say(looked.get("why") or "job.errors", system=system), id=record["id"])}
     warm = watches.warm_seconds(limits)
-    first = say("job.first.board" if by == "board" else "job.first.here", errors=looked.get("errors") or 0)
+    first = say("job.first.retry" if looked.get("errors") else "job.first.empty" if looked.get("empty") else "job.first.board" if by == "board" else "job.first.here")
     if not board:
         return {**facts, "looked_by": by, "next": first + " " + say("job.next.no_board", id=record["id"], minutes=warm // 60)}
     if expect_s > warm:
@@ -116,6 +123,9 @@ def wait(root: Path, watch_id: str, runner: Optional[Callable[[str], Any]] = Non
         raise CommandError(say("job.none", id=watch_id or "-"))
     limits = watches.settings_of(root)
     record = watches.find(root, name, watch_id) or {}
+    ahead = float(record.get("created") or 0) + float(record.get("expect") or 0) - time.time()  # how long it should still run
+    if record.get("state") == watches.WATCHING and ahead > watches.warm_seconds(limits) and (watches.board_alive(root) if board is None else board):
+        return {**_facts(root, name, record), "waiting": True, "next": say("job.next.leave", id=watch_id, minutes=watches.warm_seconds(limits) // 60)}  # `job watch` said so too: a wait here only holds the turn
     left = watches.warm_seconds(limits) - int(record.get("warm_used") or 0)
     lap = min(_lap_seconds(root) if lap is None else lap, max(0, left))
     started = clock()
@@ -177,12 +187,12 @@ def register(subparsers: Any, repo_root: Callable[[], Path]) -> None:
     inner = job.add_subparsers(dest="job_command", required=True)
     watching = inner.add_parser("watch", help="hand a started job over: how to look at it, what output means done and failed, how long it should take")
     watching.add_argument("--label", required=True, help="a short name for the person, e.g. \"DEV load_orders run 4711\"")
-    watching.add_argument("--probe", required=True, help="the read-only command of a listed system that shows the job's state, whole, in quotes; it must name THIS run (its id, or a start time after you started it), not the job's last run")
+    watching.add_argument("--probe", required=True, help="the read-only command of a listed system that shows the job's state, whole, in quotes; it must name THIS run (its id, or a start time after you started it), not the job's last run, and print something while the job runs")
     watching.add_argument("--done", required=True, help="a regular expression: the output means the job ended well")
     watching.add_argument("--fail", default="", help="a regular expression: the output means the job failed (checked first)")
     watching.add_argument("--expect", required=True, help="how long it should take: 20m, 90m, 2h")
     watching.add_argument("--give-up", default="", help="stop looking after this long (default: 3 x --expect, at most 24h)")
-    watching.add_argument("--every", default="", help="time between looks (default: --expect / 15, 2m to 15m; not under 1m)")
+    watching.add_argument("--every", default="", help="time between looks (default: --expect / 15, at least 20s for a job of up to 15m, 2m to 15m for a longer one; not under 1m when you give it)")
     watching.add_argument("--then", default="", help="one sentence: what you will do first when it ends (it comes back in the message that wakes you)")
     watching.add_argument("--task", default="", help="the task (its name); left out, the one open task")
     watching.set_defaults(handler=lambda a: watch(repo_root(), a.label, a.probe, a.done, a.fail, a.expect, a.give_up, a.every, a.then, a.task))

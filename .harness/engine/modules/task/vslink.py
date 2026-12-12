@@ -334,6 +334,7 @@ class VsLink:
         self.shown: Dict[str, Dict[str, Any]] = {}  # task -> what its row showed of the chat when the connection went away (KEEP_SHOWN)
         self.lost_at = 0.0
         self.relay_at = 0.0  # monotonic time of the last look at the autorun chats
+        self.running: frozenset = frozenset()  # the open tasks whose autorun is on, as the last look knew them (`_look`): a switch is told to the board (every write of task.json sends a notice, the hub moves its mark), so nobody asks each task's file for it
         self.relay_hold: Dict[str, float] = {}  # task -> monotonic time before which its relay is not tried again
         self.starts: Dict[str, Dict[str, Any]] = {}  # 1.8 step 9: task -> the Start order of the board (`autorun_start`), done here on the thread; memory only
         self.start_at = 0.0  # monotonic time of the last look at the Start orders
@@ -2231,13 +2232,14 @@ class VsLink:
 
     def _autorun(self, link: ahp.Connection) -> None:
         """1.8, steps 7 and 8 of autorun: for each bound task whose autorun is on, look at its chat and, when the run needs it, wake the agent (relay) or end a turn to compact (pit stop). `autorun_relay.step` decides;
-        only this thread sends. Only bound chats of tasks in autorun are looked at, about once a second; a failure here never stops the link."""
+        only this thread sends. Only bound chats of tasks in autorun are looked at, about once a second; a failure here never stops the link.
+        Which tasks are in autorun comes from `running` (told, not asked): the file of a task that is not is never read here."""
         now = time.monotonic()
         if now - self.relay_at < RELAY_EVERY:
             return
         self.relay_at = now
         with self.lock:
-            bound = [(task, binding["chat"], binding["session"]) for task, binding in self.bound.items() if binding.get("chat")]
+            bound = [(task, binding["chat"], binding["session"]) for task, binding in self.bound.items() if binding.get("chat") and task in self.running]
         for task, chat, resource in bound:
             if self.relay_hold.get(task, 0.0) > now or self.starting(task):
                 continue
@@ -3088,7 +3090,7 @@ class VsLink:
         for task in (tasks.folders(self.root) if hint is None else hint):  # 1.9.x: the closed tasks are not read every few seconds; the file of each open one still is (a row has no `chat` of the task.json)
             data = tasks.read(self.root, task)
             if data and data.get("status") == "open":
-                out.append({"task": task, "name": data.get("name") or task_ops.name_of(task), "session_id": str(data.get("session_id") or ""), "held": tasklife.held(self.root, data), "chat": data.get("chat")})
+                out.append({"task": task, "name": data.get("name") or task_ops.name_of(task), "session_id": str(data.get("session_id") or ""), "held": tasklife.held(self.root, data), "chat": data.get("chat"), "autorun": autorun.is_on(data)})
         return out
 
     def _entries_viewed(self, view: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -3113,7 +3115,7 @@ class VsLink:
                 data = tasks.read(self.root, task)
                 if not data or data.get("status") != "open":
                     continue
-                entry = {"task": task, "name": data.get("name") or task_ops.name_of(task), "session_id": str(data.get("session_id") or ""), "held": False, "chat": data.get("chat")}
+                entry = {"task": task, "name": data.get("name") or task_ops.name_of(task), "session_id": str(data.get("session_id") or ""), "held": False, "chat": data.get("chat"), "autorun": autorun.is_on(data)}
                 if key[0] is not None and entry["session_id"] == session:
                     memo[task] = (key, dict(entry))
             if entry["session_id"] and sharing.get(entry["session_id"], 0) > 1:
@@ -3137,6 +3139,7 @@ class VsLink:
     def _look(self, link: ahp.Connection) -> None:
         """Read the tasks, read the chats that are still unknown, bind, and subscribe to the bound chats (and let go of the others)."""
         entries = self._entries(hinted=True)
+        self.running = frozenset(entry["task"] for entry in entries if entry.get("autorun"))
         self._adopt(link, entries)
         with self.lock:
             sessions = dict(self.sessions)

@@ -1570,6 +1570,7 @@ class Board:
     # --- watched jobs (1.9, the long job watch: core/watches.py) ------------------------------------------------------
 
     WATCH_IDLE_S = 60.0  # the longest the watcher sleeps: a job handed over meanwhile is noticed at once (`watch` notice) or by then
+    WATCH_ALL_S = 900.0  # between two listings of every task folder for jobs: the net under the notices
     WATCH_JUMP_S = 120.0  # the clock moved this much more than the sleep: the computer slept; every job is looked at at once (LJ-8)
 
     def watch_heard(self, task: str, part: str) -> None:
@@ -1577,7 +1578,20 @@ class Board:
         Not a listener of core.notify: a listener in this process would keep the process's own notices from going out (notify sends only when nobody listens), and jobs are handed over by commands only."""
         nudge = getattr(self, "watch_nudge", None)
         if part == "watch" and nudge is not None:
+            self.watch_new = getattr(self, "watch_new", frozenset()) | {str(task)}  # a new set each time: the round takes the old one whole
             nudge.set()
+
+    def watch_names(self) -> List[str]:
+        """The tasks with a job to look at or an end to tell. Told, not searched: `harness job watch` names its task in a notice (`watch_heard`; it says it again until the board has looked). All task folders are
+        listed at the start, after the computer slept, and every WATCH_ALL_S as the net for a notice that never came; not every minute while nothing is watched."""
+        now = time.monotonic()
+        kept = getattr(self, "watch_known", None)
+        if kept is None or now - kept[0] >= self.WATCH_ALL_S:
+            kept = (now, set(watches.all_tasks(self.root)))
+        fresh, self.watch_new = getattr(self, "watch_new", frozenset()), frozenset()
+        names = watches.open_tasks(self.root, sorted(kept[1] | fresh))
+        self.watch_known = (kept[0], set(names))
+        return names
 
     def watch_wait(self, seconds: float) -> bool:
         """Sleep until the next look is due, a job is handed over, or the board stops (True)."""
@@ -1604,6 +1618,7 @@ class Board:
             if wait(delay):
                 return
             if clock() - before > delay + self.WATCH_JUMP_S:
+                self.watch_known = None  # every task folder is listed again
                 try:
                     watches.look_all_now(self.root)
                 except Exception:  # noqa: BLE001
@@ -1616,7 +1631,8 @@ class Board:
         skip = getattr(self, "watch_skip", None)
         if skip is None:
             skip = self.watch_skip = {}  # (task, id) -> until when: a job whose look and whose error mark both failed (a lock) is not tried again every second
-        for name, watch_id in watches.due(self.root, now):
+        names = self.watch_names()
+        for name, watch_id in watches.due(self.root, now, names):
             if skip.get((name, watch_id), 0) > now:
                 continue
             found = tasks.read(self.root, f"{tasks.TASKS_DIR}/{name}") or {}
@@ -1632,12 +1648,12 @@ class Board:
                         skip[(name, watch_id)] = now + self.WATCH_IDLE_S
                     continue
             notify.changed(self.root, name, "wait")
-        for name in set(watches.all_tasks(self.root)):
+        for name in names:
             try:
                 self.watch_wake(name)
             except Exception:  # noqa: BLE001
                 continue
-        nxt = watches.next_due(self.root)
+        nxt = watches.next_due(self.root, names)
         if skip:
             skip = {key: until for key, until in skip.items() if until > time.time()}
             self.watch_skip = skip

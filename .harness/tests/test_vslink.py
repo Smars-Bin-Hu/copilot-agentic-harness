@@ -1256,6 +1256,32 @@ class QuietLookTests(LinkCase):
             self.link._entries(hinted=True)
         self.assertEqual(len(third.call_args_list), 1, "the mark moved: the file is read again")
 
+    def test_the_autorun_step_reads_no_file_of_a_task_that_is_not_in_autorun(self) -> None:
+        """The patrol of 2026-12-07: 193 of 403 file looks a minute were this step asking each bound task whether its autorun is on. The switch is told: the mark moves, the entry is read again."""
+        marks = [1]
+        self.link.open_view = lambda: [{"task": TASK, "name": "job1", "session_id": SESSION, "mark": marks[0]}]
+        self.link.bound = {TASK: {"chat": "c", "session": "s"}}
+
+        def step() -> int:
+            self.link.relay_at = -1e9
+            with mock.patch.object(tasks, "read", wraps=tasks.read) as read:
+                self.link._autorun(None)
+            return len(read.call_args_list)
+
+        with mock.patch.object(self.link, "_subscribe"), mock.patch.object(self.link, "_scan"), mock.patch.object(chatlink, "decide", side_effect=lambda entries, *more: {e["task"]: ({"chat": "c", "session": "s"}, "") for e in entries}):
+            self.link._look(None)
+            self.assertEqual((self.link.running, step()), (frozenset(), 0))
+            with task_ops.locked(self.root, TASK) as data:
+                data["autorun"] = {"state": "on"}
+            marks[0] = 2  # what the notice of that write does in the hub
+            self.link._look(None)
+            self.assertEqual((self.link.running, step()), (frozenset({TASK}), 1))
+            with task_ops.locked(self.root, TASK) as data:
+                data["autorun"] = {"state": "off"}
+            marks[0] = 3
+            self.link._look(None)
+            self.assertEqual((self.link.running, step()), (frozenset(), 0))
+
     def test_a_change_of_the_file_is_seen_when_the_mark_moves_and_a_closed_task_goes(self) -> None:
         marks = [1]
         self.link.open_view = lambda: [{"task": TASK, "name": "job1", "session_id": SESSION, "mark": marks[0]}]

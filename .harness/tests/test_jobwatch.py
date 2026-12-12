@@ -438,11 +438,77 @@ class JobWatchTests(HarnessTestCase):
 
     def test_the_page_gets_the_jobs_facts(self) -> None:
         record = self.record()
-        self.look(record, (0, "RUNNING"), at=1000.0 + 700)
-        found = watches.summary(self.root, TASK, now=1000.0 + 700)
-        row = found["watches"][0]
-        self.assertEqual((row["state"], row["late"], found["watching"], found["worst"]), ("watching", True, 1, "watching"))
-        self.assertEqual(row["kind"], "watch")
+        self.look(record, (0, "line 1\nRUNNING"), at=1000.0 + 700)
+        row = watches.page(self.root, TASK, self.say, now=1000.0 + 700)[0]
+        self.assertEqual((row["id"], row["state"], row["created"], row["last"], row["looks"], row["why"]), (record["id"], "watching", 1000.0, "RUNNING", 1, ""))
+        self.assertNotIn("late", row, "the expected time is a guess: the page is not told a job is late")
+
+    def test_what_the_page_shows_goes_after_a_while(self) -> None:
+        def shown(at: float) -> List[str]:
+            return [row["state"] for row in watches.page(self.root, TASK, self.say, now=at)]
+
+        record = self.record()
+        self.look(record, (0, "SUCCEEDED"), at=1100.0)
+        self.assertEqual(shown(1100.0 + 2000), ["done"], "the agent was not told yet")
+        watches.told(self.root, TASK, record["id"], "message")
+        self.assertEqual((shown(1200.0), shown(1100.0 + 2000)), (["done"], []))
+        first = self.record(probe=READ.replace("WHERE", "where"))
+        watches.update(self.root, TASK, lambda items: [item.update(state="stopped", ended=1100.0, why="job.first_failed") for item in items if item["id"] == first["id"]])
+        self.assertEqual(shown(1200.0), ["done"], "a hand-over that failed at once is not shown")
+        watches.update(self.root, TASK, lambda items: [item.update(why="job.stopped") for item in items if item["id"] == first["id"]])
+        self.assertEqual(shown(1200.0), ["done", "stopped"])
+
+    def test_the_persons_buttons_stop_look_again_and_tell_again(self) -> None:
+        stub, record = self.board(), self.record()
+        stub.target, heard = lambda data: (".workspace/sandbox/tasks/" + TASK, {}), []
+        stub.watch_heard = lambda *given: heard.append(given)
+        press = lambda do, ident=record["id"]: boardserve.Board.jobwatch(stub, {"task": TASK, "id": ident, "do": do})
+        state = lambda: {key: watches.find(self.root, TASK, record["id"]).get(key) for key in ("state", "told")}
+        press("stop")
+        self.assertEqual(state()["state"], "stopped")
+        press("again")
+        self.assertEqual(state()["state"], "watching")
+        self.assertEqual(heard, [(TASK, "watch")], "the watcher is told, it does not search")
+        self.look(record, (0, "SUCCEEDED"), at=time.time())
+        watches.told(self.root, TASK, record["id"], "unsure")
+        self.assertEqual(watches.ready_to_wake(self.root, TASK), [])
+        press("tell")
+        self.assertEqual([item["id"] for item in watches.ready_to_wake(self.root, TASK)], [record["id"]])
+        watches.told(self.root, TASK, record["id"], "message")
+        press("tell")
+        self.assertEqual(state()["told"], "message", "a message that went is not sent twice")
+        for do, ident in (("cancel", record["id"]), ("stop", "w0000000")):
+            with self.assertRaises(Exception):
+                press(do, ident)
+
+    def test_a_job_stopped_for_longer_than_its_give_up_time_is_really_looked_at_again(self) -> None:
+        record = self.record(give_up=1200)
+        watches.set_state(self.root, TASK, record["id"], "stopped", now=1100.0)
+        again = watches.set_state(self.root, TASK, record["id"], "watching", now=9000.0)
+        self.assertGreater(again["give_up"], 8000)
+
+    def test_the_live_answer_comes_again_when_a_job_changed_and_the_chat_did_not(self) -> None:
+        row = {"state": "quiet", "state_why": "idle", "state_v": 7, "watch": [{"id": "w1", "looks": 1}]}
+        link = types.SimpleNamespace(live=lambda task, rev, have: {"rev": "c1:3", "same": True} if rev == "c1:3" else {"rev": "c1:3", "items": []})
+        stub = types.SimpleNamespace(link=link, row_name=lambda task: TASK, peek_row=lambda name: row)
+        ask = lambda rev: boardserve.Board.live_answer(stub, TASK, rev, 5)
+        first = ask("")
+        self.assertEqual(first["row"]["watch"], row["watch"])
+        self.assertTrue(ask(first["rev"]).get("same"))
+        row["watch"] = [{"id": "w1", "looks": 2}]
+        self.assertEqual(ask(first["rev"])["row"]["watch"][0]["looks"], 2)
+        row["watch"] = []
+        self.assertNotIn("watch", ask(first["rev"])["row"])
+
+    def test_the_row_of_a_task_carries_its_jobs(self) -> None:
+        stub = self.board()
+        stub.watch_say = self.say
+        rows = [{"status": "open", "task": ".workspace/sandbox/tasks/" + TASK}, {"status": "closed", "task": ".workspace/sandbox/tasks/" + TASK}]
+        boardserve.Board._watch_rows(stub, rows)
+        self.assertNotIn("watch", rows[0])
+        watches.register(self.root, TASK, "L", READ, "SUCCEEDED", "FAILED", 600)
+        boardserve.Board._watch_rows(stub, rows)
+        self.assertEqual((rows[0]["watching"], rows[0]["watch"][0]["label"], "watch" in rows[1]), (1, "L", False))
 
     # -- a job the board can no longer see (timeout, blind) is told once too -------------------------------
 

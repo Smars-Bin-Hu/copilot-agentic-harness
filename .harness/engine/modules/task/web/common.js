@@ -517,6 +517,8 @@ const UI_ICONS = {
   filter: [16, ["M2 3h12L9.5 8.5V13l-3-1.5V8.5z"]],
   sort: [16, ["M5 3v10M2.5 10.5L5 13l2.5-2.5", "M11 13V3M8.5 5.5L11 3l2.5 2.5"]],
   eye: [16, ["M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z", "M8 6.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6z"]],
+  again: [16, ["M13 8a5 5 0 1 1-1.7-3.8", "M13.2 2.4v2.9h-2.9"]],  // the round arrow of reopen.js
+  "eye-off": [16, ["M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z", "M3 13L13 3"]],  // a watched job the board no longer looks at
   pencil: [16, ["M10.5 2.5l3 3L5 14H2v-3z"]],
   pause: [16, ["M5.5 3.2v9.6M10.5 3.2v9.6"]],
   play: [16, ["M5 3l8 5-8 5z"]],
@@ -534,6 +536,20 @@ function uiIcon(name, size, extra) {
   for (const d of def[1]) { const path = document.createElementNS(ns, "path"); path.setAttribute("d", d); svg.append(path); }
   return svg;
 }
+// The watched jobs of a row (`row.watch`, core/watches.py `page`), for the Live line and the mark in the list: one way to say what each one is. The agent's guess of the time is never a limit here:
+// no bar, no colour for "late"; only what is measured (how long it has run) and what went wrong.
+const JOBS = (function () {
+  const ORDER = ["failed", "lost", "unsure", "run", "done", "off"], ICON = {failed: "x", lost: "eye-off", unsure: "bell", run: "eye", done: "check", off: "eye-off"}, KEEP = 1800;
+  const gone = (job) => ["message", "stop", "prompt", "wait"].includes(job.told);
+  const kind = (job) => job.state === "watching" ? "run" : job.state === "stopped" ? "off" : job.told === "unsure" ? "unsure" : job.state === "timeout" || job.state === "blind" ? "lost" : job.state;
+  const now = () => Date.now() / 1000;
+  const list = (row) => (row && Array.isArray(row.watch) ? row.watch : []).filter((job) => job.state === "watching" || !(gone(job) || job.state === "stopped") || now() - (job.ended || 0) < KEEP)
+    .sort((a, b) => ORDER.indexOf(kind(a)) - ORDER.indexOf(kind(b)) || (a.created || 0) - (b.created || 0));
+  const open = (row) => list(row).filter((job) => !["done", "off"].includes(kind(job)));  // what is worth a mark: it runs, or something is wrong
+  const ran = (job) => Math.max(0, (job.ended || now()) - (job.created || now()));
+  const time = (job) => h("span", {class: "wj-t"}, job.state === "watching" ? liveClock(ran(job), true) : shortClock(ran(job)));
+  return {kind, list, open, time, icon: (job) => ICON[kind(job)] || "eye", now};
+})();
 // 1.9.5: a small copy icon beside a name: a click copies `text()` and shows a tick for 1.5 s (the icon of the head's chat title, and of every list row's task name). `tip`: its hover.
 function copyIcon(text, tip, cls) {
   const button = h("button", {type: "button", class: "ibtn copy-ic" + (cls ? " " + cls : ""), title: tip, "aria-label": tip}, uiIcon("copy", 13));

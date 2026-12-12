@@ -59,6 +59,8 @@ _WILD = re.compile(r"\.[*+]")  # `.*` and `.+`: more than two in one pattern gro
 TAIL_LINES = 20  # the lines of output a wake message carries
 TAIL_CHARS = 4000
 LOG_KEEP = 500  # lines kept per job's log
+PAGE_KEEP = 1800.0  # how long the page still shows a job that ended and that the agent was told of, or that the person stopped watching
+PAGE_KEEP_UNSURE = 86400.0  # and one the agent may not have been told of
 
 DEFAULTS = {
     "warm_minutes": 15,  # the most a turn waits warm (the person, 2026-12-01: minutes, not laps)
@@ -553,7 +555,7 @@ def set_state(root: Path, task: str, watch_id: str, state: str, why: str = "", n
             if record.get("state") in ENDED:
                 return dict(record)  # it ended: nothing to watch
             first_length = max(int(record.get("give_up") or 0), 60)
-            if record.get("state") == TIMEOUT:
+            if record.get("state") == TIMEOUT or now - float(record.get("created") or now) >= first_length:
                 record["give_up"] = int(now - float(record.get("created") or now)) + first_length
             if record.get("state") in LOST:
                 record.update(told="", told_at=None)  # watched again: its next end is news again
@@ -671,28 +673,37 @@ def wake_text(root: Path, task: str, records: List[Dict[str, Any]], say: Callabl
     return "\n\n".join(parts)
 
 
-def summary(root: Path, task: str, now: Optional[float] = None) -> Dict[str, Any]:
-    """What the page's `wait` block and the task's head need: the jobs not stopped long ago, each with its facts, and the tightest state."""
+def page(root: Path, task: str, say: Callable[..., str], now: Optional[float] = None) -> List[Dict[str, Any]]:
+    """The jobs the page shows for this task: what runs, what went wrong, what ended lately (PAGE_KEEP), and one the person stopped watching lately (it can be watched again).
+    Not shown: a hand-over whose first look failed (the agent has the answer) and the jobs of a closed task. Only measured times go out as facts; `expect` is the agent's guess."""
     now = time.time() if now is None else now
     rows = []
     for item in read(root, task):
-        if item.get("state") == STOPPED and item.get("told") in TOLD_DONE:
+        state, sent, ended = item.get("state"), item.get("told") or "", float(item.get("ended") or 0)
+        if state == STOPPED and (item.get("why") != "job.stopped" or now - ended > PAGE_KEEP):
             continue
-        ended = item.get("ended")
-        ran = float(ended or now) - float(item.get("created") or now)
-        late = item.get("state") == WATCHING and ran > float(item.get("expect") or 0)
+        if state in TELL and now - ended > (PAGE_KEEP if sent in TOLD_DONE else PAGE_KEEP_UNSURE):
+            continue
+        why = lost_why(item, _output(root, task, item), say) if state in LOST else ""
         rows.append({
-            "kind": "watch", "id": item["id"], "label": item.get("label", ""), "state": item.get("state"), "late": late, "ran": int(ran),
-            "expect": int(item.get("expect") or 0), "give_up": int(item.get("give_up") or 0), "system": item.get("system", ""), "env": item.get("env", ""),
-            "last_at": item.get("last_at"), "last_tail": item.get("last_tail", ""), "next_at": item.get("next_at") if item.get("state") == WATCHING else None,
-            "then": item.get("then", ""), "probe": item.get("probe", ""), "done": item.get("done", ""), "fail": item.get("fail", ""), "every": item.get("every"),
-            "looks": item.get("looks", 0), "errors": item.get("errors_all", 0), "why": item.get("why", ""), "told": item.get("told", ""),
-            "out": out_relative(root, task, item),
+            "id": item["id"], "label": item.get("label", ""), "state": state, "told": sent, "created": item.get("created"), "ended": item.get("ended"), "expect": int(item.get("expect") or 0),
+            "give_up": int(item.get("give_up") or 0), "system": item.get("system", ""), "env": item.get("env", ""), "last_at": item.get("last_at"), "last": last_line(item.get("last_tail", ""))[:200],
+            "next_at": item.get("next_at") if state == WATCHING else None, "then": item.get("then", ""), "probe": item.get("probe", ""), "done": item.get("done", ""), "fail": item.get("fail", ""),
+            "looks": item.get("looks", 0), "errors": item.get("errors_all", 0), "why": why, "out": out_relative(root, task, item),
         })
-    order = {FAILED: 0, BLIND: 1, TIMEOUT: 2, WATCHING: 3, DONE: 4, STOPPED: 5}
-    worst = min(rows, key=lambda row: (order.get(row["state"], 9), not row["late"]))["state"] if rows else ""
-    return {"watches": rows, "watching": sum(1 for row in rows if row["state"] == WATCHING), "worst": worst,
-            "late": any(row["late"] for row in rows)}
+    return rows
+
+
+def send_again(root: Path, task: str, watch_id: str) -> bool:
+    """The person's "tell the agent again": the board's message had no clear answer (`unsure`), so it counts as not sent. True when there was one."""
+    def change(items: List[Dict[str, Any]]) -> bool:
+        record = next((item for item in items if item.get("id") == watch_id and item.get("told") == "unsure" and item.get("state") in TELL), None)
+        if record is None:
+            return False
+        record.update(told="", told_at=None)
+        return True
+
+    return bool(update(root, task, change))
 
 
 def warm_seconds(limits: Dict[str, int]) -> int:

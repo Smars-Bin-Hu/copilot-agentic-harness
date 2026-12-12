@@ -444,10 +444,21 @@ section.lv:not(.sa-panel):not(.tr-lv){padding-bottom:96px}
 .lt-back{margin-left:auto;padding:1px 9px;border:1px solid var(--line2);border-radius:999px;font-size:12px;color:var(--ink);cursor:help;white-space:nowrap}
 .lv-life{flex-wrap:wrap}
 button.lt-back{background:none;font:12px var(--sans);cursor:pointer}
+/* what runs on after the turn: the chat's commands and the watched jobs, in one place. Amber and red only for what went wrong, never for "longer than expected" (that is a guess) */
+button.lt-back{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:min(60%,340px)}button.lt-back[hidden]{display:none}
+.lt-bn{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.wj-t{flex:none;color:var(--soft);font-variant-numeric:tabular-nums}
+.lt-back.j-lost,.lt-back.j-unsure{border-color:var(--hot-line);color:var(--hot)}.lt-back.j-failed{border-color:var(--bad-line);color:var(--bad)}.lt-back.j-lost .wj-t,.lt-back.j-unsure .wj-t,.lt-back.j-failed .wj-t{color:inherit}.lt-back.j-ended{color:var(--soft)}
 .lt-blist{flex:1 1 100%;margin:6px 0 0;padding:0;list-style:none;display:grid;gap:4px}
 .lt-blist li{display:flex;align-items:center;gap:8px;min-width:0;font-size:12.5px}
 .lt-bcmd{font:12px var(--mono);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1 1 auto}
 .lt-bname{min-width:0;flex:1 1 auto}
+.lt-blist[hidden]{display:none}.lt-blist{max-height:260px;overflow:auto}.lt-blist li.wj{flex-wrap:wrap;gap:4px 8px;padding:3px 0;font-family:var(--ui)}.wj .lt-bcmd,.wj .lt-bname{flex:1 1 60px}
+.wj-i{flex:none;display:inline-grid;place-items:center;width:18px;color:var(--soft)}.wj.j-lost .wj-i,.wj.j-lost .wj-w,.wj.j-unsure .wj-i,.wj.j-unsure .wj-w{color:var(--hot)}.wj.j-failed .wj-i,.wj.j-failed .wj-w{color:var(--bad)}.wj.j-done .wj-i{color:var(--good-dot)}
+.wj-n{flex:1 1 60px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:none;border:0;padding:0;font:inherit;color:var(--ink);text-align:left;cursor:pointer}.wj-n:hover{text-decoration:underline;text-underline-offset:3px}.wj.j-off .wj-n{color:var(--soft)}
+.wj-w{flex:none;font-size:12px;color:var(--soft)}.wj .lt-bsaid{flex:1 1 100%;margin-left:26px}.wj .lt-bsaid:empty{display:none}
+.wj-b{flex:none;display:inline-grid;place-items:center;width:24px;height:24px;padding:0;border:0;border-radius:7px;background:none;color:var(--soft);cursor:pointer}.wj-b:hover{background:var(--hover);color:var(--ink)}.wj-b.none{visibility:hidden}.wj-b:disabled{opacity:.45;cursor:default}
+.wj-o{flex:1 1 100%;min-width:0;margin:2px 0 4px 26px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--card);font-size:12.5px}
+.wj-o table{border-collapse:collapse;width:100%}.wj-o td{padding:2px 12px 2px 0;border:0;background:none;vertical-align:top;overflow-wrap:anywhere}.wj-o td:first-child{color:var(--soft);white-space:nowrap;width:1%}.wj-o code{font:11.5px/1.45 var(--mono)}
 /* after UX round 3: the card a line took you to glows once; narrow, the bar keeps its button and Latest */
 @keyframes lvflash{0%{box-shadow:0 0 0 0 var(--hot)}30%{box-shadow:0 0 0 4px var(--hot)}100%{box-shadow:0 0 0 0 transparent}}
 .lv-flash{animation:lvflash 1.5s ease-out;border-radius:12px}

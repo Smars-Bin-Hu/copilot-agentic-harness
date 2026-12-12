@@ -2143,6 +2143,18 @@ class SigninsOnTheBoard(ProgramNeeds):
         after = board.machine({"step": "paths", "paths": []})
         self.assertEqual(after["paths"], [], "a folder you added can be taken out again")
 
+    def test_the_guide_and_the_connections_window_read_the_same_signed_in(self) -> None:
+        """H11: a connection that signs in with its program (no account kept here) and whose last check got through: the window said Signed in, the guide said Sign in."""
+        from core import reach
+
+        reach.record(self.root, "board:none", reach.OK, "test")
+        board = self.board()
+        window = {row["alias"]: row["signed"] for row in board.servers({"step": "list"})["connections"]}
+        guide = {conn["alias"]: conn["saved"] for row in board.machine({"step": "toolpacks"})["toolpacks"] for conn in row["connections"]}
+        self.assertTrue(window["board"])
+        self.assertEqual(guide, {alias: window[alias] for alias in guide})
+        self.assertEqual(sorted(guide), ["board", "board-b", "board-t"])
+
     def test_the_servers_list_carries_the_signins(self) -> None:
         found = self.board().servers({"step": "list"})["signins"]
         self.assertEqual([row["alias"] for row in found["connections"]], ["board-t"])

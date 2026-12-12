@@ -158,6 +158,25 @@ class Abilities(ToolpackCase):
             toolpacks.company_files(self.root)
         self.assertEqual(ran.call_count, 1)
 
+    def test_the_review_row_of_the_guide_says_which_file_is_missing(self) -> None:
+        """H9: the guide's Review said "The tools of a pack whose program is missing cannot run" while the programs were found and a company file of the pack was missing."""
+        from core import readyitems, wizard
+
+        (self.factory / "bin" / "tracker").chmod(0o755)  # the program is found and runs: only the file is missing, as on the person's computer
+        patcher = mock.patch.dict("os.environ", {messages.ENVIRONMENT: "en"})
+        patcher.start()
+        messages.reset()
+        self.addCleanup(messages.reset)
+        self.addCleanup(patcher.stop)
+        toolpacks.set_use(self.root, "tracker", True)
+        (self.kb / "tools" / "tracker" / "approvers.json").unlink()
+        known = readyitems.packs_item(self.root)["problems"][0]["text"]
+        self.assertEqual(known, messages.text("ready.p.file.missing", label="Approvers", path="company/tools/tracker/approvers.json"))
+        row = {row["id"]: row for row in wizard.summary(self.root, {"rows": []}, {})["rows"]}["packs"]
+        self.assertFalse(row["done"])
+        self.assertEqual(row["effect"], known)
+        self.assertNotEqual(row["effect"], messages.text("ready.effect.packs"))
+
     def test_ready_and_doctor_tell_a_file_that_is_not_right(self) -> None:
         from core import readyitems
 

@@ -1035,7 +1035,7 @@ const WIZARD = (function () {
     const count = el("div", "wz-count");
     const bars = alone ? [] : SEGMENTS.map(() => h("i", null, h("b", {class: "f"}), h("b", {class: "s"})));
     const names = alone ? [] : SEGMENTS.map((key) => h("span", null, el("span", "wz-mk", el("span", "wz-tk", h("i", null), h("i", null)), dot("hot wz-skip")), el("span", "wz-nm", t(key))));
-    const content = el("div", "wz-pg"), footRow = el("div", "wz-row"), foot = el("div", "wz-foot", footRow);
+    const content = el("div", "wz-pg", h("p", {class: "wz-sub", role: "status"}, t("settings.loading"))), footRow = el("div", "wz-row"), foot = el("div", "wz-foot", footRow);  // H6: one quiet line while the first reads run; the first page replaces it
     const job = el("div", "wz-job"); job.hidden = true;
     const cert = el("div", "wz-job wz-cert"); cert.hidden = true;  // (1.8.34) the certificate bundle the board makes in the background
     const lines = el("div", "wz-lines none", job, cert);  // (1.8.34) the lines of what runs in the background: in the page's flow under the page, so none sits over its buttons; the room is the lines shown

@@ -257,6 +257,12 @@ def refuse_finish(root: Path, programs: Dict[str, Any], copilot: Dict[str, Any])
         raise ValueError(say("setup.w.finish.need", what=", ".join(lacking)))
 
 
+def reason(entry: Dict[str, Any], fixed: str, skip: str = "") -> str:
+    """H9: the reason a readiness item knows (its first problem's `text`: which file or program is missing, which connection), in place of the fixed sentence of the row."""
+    first = next((str(problem.get("text") or "") for problem in entry.get("problems") or [] if problem.get("text")), "")
+    return first if first and first != skip else fixed
+
+
 def summary(root: Path, programs: Dict[str, Any], copilot: Dict[str, Any], bundle: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """`{rows}`: one row for each thing the wizard asked, `{id, done, label, detail, effect}`, in ORDER. Tool packs and connections show only when there is something of the kind.
     `programs` is the answer of the step `programs`, `copilot` the Copilot line of `/api/ready`, `bundle` the state of the certificate bundle job (`bundlejob`). `effect`: what is lost while it is not done; empty when done."""
@@ -281,14 +287,15 @@ def summary(root: Path, programs: Dict[str, Any], copilot: Dict[str, Any], bundl
     kb_detail = (str(held.get("prefix") or "") or say("wizard.k.name")) + (f" · {held['version']}" if held.get("version") else "") if held.get("here") else ""
     add("kb", bool(kb.get("found")), kb_detail if kb.get("found") else "", say("ready.effect.kb"))
     if kb.get("found") and (items.get("packs") or {}).get("names"):
-        add("packs", items["packs"]["state"] == "ok", str(items["packs"].get("detail") or ""), say("ready.effect.packs"))
+        add("packs", items["packs"]["state"] == "ok", str(items["packs"].get("detail") or ""), reason(items["packs"], say("ready.effect.packs")))
     if kb.get("found") and (items.get("connections") or {}).get("names"):
-        add("connections", items["connections"]["state"] == "ok", str(items["connections"].get("detail") or ""), say("ready.effect.connections"))
+        add("connections", items["connections"]["state"] == "ok", str(items["connections"].get("detail") or ""), reason(items["connections"], say("ready.effect.connections")))
     if launchenv.recipe(root).get("host") or launchenv.recipe(root).get("proxy"):  # (1.8.34) the recipe asks for a certificate bundle: a row once it is there, or when it is not and no make is under way
         made = launchenv.bundle_path(root) is not None
         if made or (bundle or {}).get("state") != "making":
             why = str((bundle or {}).get("why") or "")
             add("bundle", made, "", say("setup.w.bundle.effect") + (f" ({why})" if why and (bundle or {}).get("state") == "failed" else ""))
     repos = items.get("repos") or {}
-    add("repos", repos.get("state") == "ok", str(repos.get("detail") or "") if repos.get("state") == "ok" else "", say("ready.effect.repos"))
+    none = say("ready.p.repos")  # no repositories at all: the fixed sentence says it; a repository that cannot be used says its own reason (H9)
+    add("repos", repos.get("state") == "ok", str(repos.get("detail") or "") if repos.get("state") == "ok" else "", reason(repos, say("ready.effect.repos"), skip=none))
     return {"rows": sorted(out, key=lambda row: ORDER.index(row["id"]))}

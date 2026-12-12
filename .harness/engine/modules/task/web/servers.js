@@ -11,6 +11,7 @@ const SERVERS = (function () {
   const ALIAS = /^[a-z][a-z0-9-]{0,40}$/;  // core.connections.ALIAS: the name of a connection of one's own
   const MANY = 8;  // more connections than this: a Filter box over the list
   const quietly = (fn) => (typeof HOVER !== "undefined" ? HOVER.quietly(fn) : fn());
+  const CERT = /certificate[ _]verify[ _]failed|self[- ]signed certificate in certificate chain|unable to get local issuer certificate/i;  // H10: a sign-in that ended on TLS trust (az, Python: CERTIFICATE_VERIFY_FAILED)
 
   // Icons of this page that the board's set has no drawing for (16 px grid, the stroke of uiIcon)
   const OWN_ICONS = {
@@ -199,7 +200,7 @@ const SERVERS = (function () {
       if (row.identity === "tool") {  // the kind's own sign-in, in the Terminal window; when it ends the row tests and keeps the account. The command is never shown (RULES 10)
         if (typeof TERM === "undefined" || !row.login) { env.notes.set(key, {said: t("connections.signin.noterm"), bad: true}); again(); return; }
         env.notes.set(key, {said: t("connections.signin.term"), bad: false}); again();
-        TERM.run("harness connections login " + key, () => { env.notes.delete(key); test(); });
+        TERM.run("harness connections login " + key, () => { env.notes.delete(key); test(); }, (text) => { if (CERT.test(text)) { env.notes.set(key, {said: t("connections.signin.cert"), bad: true}); again(); } });
         return;
       }
       form.hidden = false;
@@ -354,7 +355,7 @@ const SERVERS = (function () {
           const name = alias.value.trim() || "new", made = values();
           const word = (text) => (/^[\w.:@\/-]+$/.test(text) ? text : '"' + String(text).replace(/"/g, "") + '"');
           go.disabled = true; note.textContent = t("connections.signin.term");
-          TERM.run(["harness connections login", word(name), "--type", word(made.type), ...Object.entries(made).filter(([key, value]) => !["type", "env", "about", "auth"].includes(key) && value).map(([key, value]) => "--set " + word(key + "=" + value))].join(" "), () => { termDone = true; go.disabled = false; go.textContent = t("connections.menu.signin.again"); note.textContent = t("connections.tool.retest"); passed = null; refresh(); });
+          TERM.run(["harness connections login", word(name), "--type", word(made.type), ...Object.entries(made).filter(([key, value]) => !["type", "env", "about", "auth"].includes(key) && value).map(([key, value]) => "--set " + word(key + "=" + value))].join(" "), () => { termDone = true; go.disabled = false; go.textContent = t("connections.menu.signin.again"); note.textContent = t("connections.tool.retest"); passed = null; refresh(); }, (text) => { if (CERT.test(text)) note.textContent = t("connections.signin.cert"); });
         });
         signPart.replaceChildren(h("p", {class: "sub"}, t(edit && orig.auth === auth.value && row.signed ? "connections.tool.saved" : "connections.tool.hint", {account: (row && (row.account || row.who)) || ""})), h("div", {class: "sv-acts"}, go, note));
         return;

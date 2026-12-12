@@ -643,6 +643,7 @@
   "gate.git.why.deep": "git 出现在套得太深的 shell 里，gate 读不到",
   "gate.git.why.exotic": "它带了会改配置或写文件的选项",
   "gate.git.why.grep_open": "`git grep -O` 会运行别的程序",
+  "gate.git.why.remote": "`git ls-remote` 要连的地址不是仓库里按名字记下的远程（是一个 URL），或者带了会运行或发送东西的选项",
   "gate.git.why.writes": "`git {subcommand}` 会改仓库",
   "gate.git.why.gh_pr": "它会在远程创建或改动 pull request",
   "gate.git.why.inline": "内联脚本里有 git",

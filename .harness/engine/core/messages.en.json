@@ -643,6 +643,7 @@
   "gate.git.why.deep": "git is named inside shells nested too deep for the gate to read",
   "gate.git.why.exotic": "it has an option that changes settings or writes a file",
   "gate.git.why.grep_open": "`git grep -O` runs another program",
+  "gate.git.why.remote": "`git ls-remote` reaches an address that is not a remote of the repository by its name (a URL), or has an option that runs or sends something",
   "gate.git.why.writes": "`git {subcommand}` changes the repository",
   "gate.git.why.gh_pr": "it creates or changes a pull request on the remote",
   "gate.git.why.inline": "an inline script runs git",

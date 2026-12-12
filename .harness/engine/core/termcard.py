@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from . import messages
 
@@ -33,9 +33,25 @@ def folder_of(cwd: str) -> str:
     return os.path.basename(str(cwd or "").rstrip("/\\"))
 
 
+def _rule_texts() -> List[Any]:
+    """The reasons of the rules of `gate.json` (`terminal.ask` and `terminal.deny`), one text per language: what a card's reason is said again from."""
+    from . import config, paths  # here, not at the top: the gate's policy is read only when a card is drawn
+
+    rules = config.policy_or_empty(paths.repo_root(), "gate").get("terminal") or {}
+    return [rule.get("why") for kind in ("ask", "deny") for rule in (rules.get(kind) or []) if isinstance(rule, dict)]
+
+
+def why_of(entry: Dict[str, Any]) -> str:
+    """The reason of the card in the language of the page (fix/gate-false-holds, W8-14): the hook wrote it in its own language, which may not be the board's now."""
+    why = str(entry.get("why") or "")
+    if not why.strip():
+        return ""
+    return " ".join(messages.respoken(why, _rule_texts()).replace("`", "").split())
+
+
 def title(entry: Dict[str, Any]) -> str:
     """What the command does, in a line: the rule's reason with a capital ("It deletes files"), else that a command waits."""
-    why = " ".join(str(entry.get("why") or "").replace("`", "").split())
+    why = why_of(entry)
     return why[:1].upper() + why[1:] if why else messages.text("desk.term.title.plain")
 
 
@@ -47,4 +63,4 @@ def line(entry: Dict[str, Any]) -> str:
 
 def view(entry: Dict[str, Any]) -> Dict[str, Any]:
     """What the page draws of a terminal command beyond the common fields of a card: plain data, no markup."""
-    return {"title": title(entry), "line": line(entry), "verb": str(entry.get("verb") or ""), "folder": str(entry.get("folder") or ""), "why": " ".join(str(entry.get("why") or "").replace("`", "").split())}
+    return {"title": title(entry), "line": line(entry), "verb": str(entry.get("verb") or ""), "folder": str(entry.get("folder") or ""), "why": why_of(entry)}

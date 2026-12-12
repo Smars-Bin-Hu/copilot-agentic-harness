@@ -195,7 +195,7 @@ def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: d
         return None
     permission, why = verdict
     if permission == "ask" and _open_task(ctx):
-        return check_terminal_ask(event, ctx, policy, why)  # 1.9.4 (step 4): a command a rule holds is a card of the board; with no task open there is no page to draw it on, and the host asks as before
+        return check_terminal_ask(event, ctx, policy, why, compiled)  # 1.9.4 (step 4): a command a rule holds is a card of the board; with no task open there is no page to draw it on, and the host asks as before
     reason = rules.terminal_denied(why, event.command) if permission == "deny" else rules.terminal_ask(why)
     return Decision(permission=permission, reason=reason)
 
@@ -268,7 +268,7 @@ def lists_verdict(event: HookEvent, ctx: Context, compiled: Compiled, protect: A
     for text in readings.blocks(command):  # a script block is read as the commands in it, for a refusal
         if keep(_judge_line(text, event, compiled, protect, exempt, judged, deny_only=True)):
             return held
-    sensitive = listrules.sensitive(command) or listrules.sensitive_glob(command)  # 1.9.4 review (10): a glob that could name a file of the list is held like the file
+    sensitive = listrules.sensitive(command) or listrules.sensitive_glob(command, posix=not power_shell(event))  # 1.9.4 review (10): a glob that could name a file of the list is held like the file; a pattern of marks in quotes (`grep -c '.*'`) is no file name to a POSIX shell
     if sensitive:
         keep(("ask", sensitive, ""))
     deleted = listrules.api_deletes(command)  # 1.9.4 review (8): `python -c "shutil.rmtree('/')"`, `node -e "fs.rmSync(...)"`
@@ -290,7 +290,32 @@ def lists_verdict(event: HookEvent, ctx: Context, compiled: Compiled, protect: A
     return held
 
 
-def check_terminal_ask(event: HookEvent, ctx: Context, policy: dict, why: str) -> Decision:
+_FOLDER_ONLY = frozenset(["cd", "pushd", "popd", "chdir", "set-location", "sl", "push-location", "pop-location"])  # a command that only changes folder is never the "what" of a card
+
+
+def held_program(command: str, compiled: Optional[Compiled], why: str) -> str:
+    """The program the card's "what" names (fix/gate-false-holds, W8-01, W9-17): the one the `ask` rule of `gate.json` that held the line matched (`curl` in `cd x && curl ...`, in `cat a; curl ...`), else the first program
+    of the line that does more than change folder (`python3` in `cd x && python3 - <<EOF`). "" when none can be read."""
+    text = terminal.normalize(command)
+    for regex, said in (compiled.ask if compiled is not None else []):
+        if said != why:
+            continue
+        for found in regex.finditer(text):
+            name = termcard.program_of(text[found.start():].lstrip(" \t\r\n;&|({!"))
+            if name:
+                return name
+    try:
+        segments = gitcmd.split_segments(command, plain=True)
+    except Exception:  # noqa: BLE001 - the first word of the line is said, as before
+        segments = []
+    for segment in segments:
+        words = [word for word in segment if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", word)]
+        if words and shellwords.name(words[0]) not in _FOLDER_ONLY:
+            return termcard.program_of(words[0])
+    return termcard.program_of(command)
+
+
+def check_terminal_ask(event: HookEvent, ctx: Context, policy: dict, why: str, compiled: Optional[Compiled] = None) -> Decision:
     """A terminal command that a rule of `gate.json` holds (a delete, the network, an install) waits for a person (1.9.4, step 4): the same card as a git change. An entry of the action approvals with `system: "terminal"`
     (`core.termcard`); the agent is told the handle only, runs `harness wait --approval <handle>` and, once the person approved on the board, the same command once more (`kind: terminal-approved`, noted by `note_held_run`)."""
     minutes = approvals.minutes(policy)
@@ -300,7 +325,7 @@ def check_terminal_ask(event: HookEvent, ctx: Context, policy: dict, why: str) -
     data = _open_task(ctx)
     task = data["task"] if data else None
     cwd = event.cwd or ""
-    extra = {"system": termcard.SYSTEM, "env": "", "verb": termcard.program_of(event.command) or "run", "target": "", "task": task or "", "cwd": cwd, "named": True, "holds": [], "why": why, "folder": termcard.folder_of(cwd)}
+    extra = {"system": termcard.SYSTEM, "env": "", "verb": held_program(event.command, compiled, why) or "run", "target": "", "task": task or "", "cwd": cwd, "named": True, "holds": [], "why": why, "folder": termcard.folder_of(cwd)}
     try:
         code = approvals.request(ctx.root, event.surface, event.session_id, event.command, minutes, file=approvals.ACTIONS, extra=extra)
     except approvals.TooManyWaiting as full:

@@ -12,7 +12,8 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any, Dict, Optional
+import string
+from typing import Any, Dict, Iterable, List, Optional, Pattern, Tuple
 
 from . import procenv
 
@@ -116,6 +117,62 @@ def pick(value: Any) -> str:
         return str(value)
     spoken = language()
     return str(value.get(spoken) or value.get(DEFAULT_LANGUAGE) or next(iter(value.values()), ""))
+
+
+_SAID: Dict[str, List[Tuple["Pattern[str]", str]]] = {}
+
+
+def _said(language: str, prefix: str) -> List[Tuple["Pattern[str]", str]]:
+    """Each message of `language` whose name starts with `prefix`, as a pattern that matches its text with any values in it (built once)."""
+    cached = _SAID.get(language + prefix)
+    if cached is None:
+        cached: List[Any] = []
+        for key, template in table(language).items():
+            if not key.startswith(prefix):
+                continue
+            try:
+                parts, seen, said = [], [], ""
+                for literal, name, spec, conversion in string.Formatter().parse(template):
+                    parts.append(re.escape(literal))
+                    said += literal.strip()
+                    if name is None:
+                        continue
+                    if spec or conversion or not name.isidentifier():
+                        raise ValueError(key)
+                    parts.append(f"(?P={name})" if name in seen else f"(?P<{name}>.+?)")
+                    seen.append(name)
+                if len(said) >= 3:  # `"{text}"` would match any text in quotes
+                    cached.append((re.compile("".join(parts), re.DOTALL), key, len(said)))
+            except (ValueError, re.error):
+                continue
+        cached = [(regex, key) for regex, key, _size in sorted(cached, key=lambda item: -item[2])]  # the message with the most words of its own first: `{what}: {why}` only when no whole message matches
+        _SAID[language + prefix] = cached
+    return cached
+
+
+def respoken(text: str, texts: Iterable[Any] = (), prefix: str = "gate.", depth: int = 0) -> str:
+    """A reason kept from a process that spoke another language (the hold reason on a card: the hook that wrote it spoke zh, the board speaks en), said in this one: when it is a whole message whose name
+    starts with `prefix` (its values said again too), or one of `texts` (a text a policy file gives per language: `{"en": ..., "zh": ...}`). Anything else is given back as written. Never raises."""
+    spoken = language()
+    plain = str(text or "").strip()
+    try:
+        if not plain or plain in table(spoken).values():
+            return text
+        for value in texts:
+            if isinstance(value, dict) and value.get(spoken) and any(value.get(other) == plain for other in LANGUAGES if other != spoken):
+                return str(value[spoken])
+        for other in LANGUAGES:
+            if other == spoken:
+                continue
+            for regex, key in _said(other, prefix):
+                found = regex.fullmatch(plain)
+                template = table(spoken).get(key) if found else None
+                if template:
+                    values = {name: (respoken(value, texts, prefix, depth + 1) if depth < 2 else value) for name, value in found.groupdict().items()}
+                    return template.format(**values)
+    except Exception:  # noqa: BLE001 - a text is said as written rather than not at all
+        return text
+    return text
 
 
 def gap() -> str:

@@ -1082,6 +1082,37 @@ class QuietSpeedTests(TaskCase):
         self.idle(check)
         self.assertEqual(len(calls), 2)
 
+    def test_a_kept_host_starting_is_worked_out_again_after_the_short_gap_and_an_ok_answer_waits_the_quarter_hour(self) -> None:
+        """H12: the red block said "The agent host is starting" for up to 15 min after the host was linked: a quiet pass made while the host started was kept QUIET_EVERY s."""
+        check, now, calls = self.make()
+        check.link._host = "starting"
+        check.latest(True)
+        self.idle(check)
+        self.assertEqual((line(check.kept, "copilot")["state"], line(check.kept, "copilot")["why"]), ("wait", "host-starting"))
+        check.link._host = "ready"  # the link comes up: nothing marks the kept answer stale
+        now[0] += ready.WAIT_EVERY - 1
+        check.latest(True)
+        self.idle(check)
+        self.assertEqual(len(calls), 1, "inside the short gap: the kept answer")
+        now[0] += 2
+        check.latest(True)
+        self.idle(check)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(line(check.latest(True), "copilot")["state"], "ok")
+        now[0] += ready.WAIT_EVERY + 1  # a kept ok answer still waits QUIET_EVERY
+        check.latest(True)
+        self.idle(check)
+        self.assertEqual(len(calls), 2)
+        check.link._host = "failed"  # a host that is really down is a fail: its normal schedule
+        now[0] += ready.QUIET_EVERY
+        check.latest(True)
+        self.idle(check)
+        self.assertEqual(line(check.latest(True), "copilot")["why"], "host-failed")
+        now[0] += ready.WAIT_EVERY + 1
+        check.latest(True)
+        self.idle(check)
+        self.assertEqual(len(calls), 3)
+
     def test_a_live_ask_starts_the_worker_and_keeps_today_s_pace(self) -> None:
         check, now, calls = self.make()
         with mock.patch.object(ready, "KEEP_EVERY", 0.01):

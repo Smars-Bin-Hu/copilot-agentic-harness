@@ -12,7 +12,7 @@
   const rounds = whole.by_round ? Object.keys(whole.by_round).sort((a, b) => a - b) : [];
   let info, totals, credits, priced, hasTotal, active, waiting, hasSplit;  // the report on show: set by show()
   const app = document.getElementById("app");
-  const PARTS = ["model", "tool", "subagent", "approval", "other"];
+  const PARTS = ["model", "tool", "subagent", "other"];  // the parts of the working time: the wait for an approval is the person's time, in "waiting for you" (taskinsight.split)
   const CAUSES = ["read", "expired", "warm", "new", "output", "compaction"];
   const CAUSE_COLOR = {read: "var(--c-read)", expired: "var(--bad)", warm: "var(--hot-dot)", new: "var(--c-new)", output: "var(--ink)", compaction: "var(--run)"};
   const PART_COLOR = {model: "var(--model)", tool: "var(--tool)", subagent: "var(--c-sub)", approval: "var(--approval)", other: "var(--other)"};

@@ -219,9 +219,9 @@ class FindingWordsTests(unittest.TestCase):
         self.assertEqual([taskinsight.percent(value) for value in (0.998, 1.0, 0.0, 0.002, 0.5, 0.995)], [">99%", "100%", "0%", "<1%", "50%", ">99%"])
 
     def test_the_approval_wait_is_not_told_twice(self) -> None:
-        kinds = [item["kind"] for item in taskinsight.findings(self.result(model_s=10.0, tool_s=10.0, approval_s=300.0, other_s=80.0))]
-        self.assertIn("approval", kinds)
-        self.assertNotIn("time_split", kinds)
+        found = taskinsight.findings(self.result(model_s=10.0, tool_s=10.0, approval_s=300.0, other_s=80.0))
+        self.assertIn("approval", [item["kind"] for item in found])
+        self.assertNotIn(messages.text("insight.part.approval"), self.text(found, "time_split"))  # W9-03: the wait is no part of the working time; the split names a part of it
         self.assertIn("time_split", [item["kind"] for item in taskinsight.findings(self.result())])
 
     def credits(self, **reread: float) -> Dict[str, Any]:
@@ -284,11 +284,11 @@ class FindingWordsTests(unittest.TestCase):
         none = self.text(taskinsight.findings(dict(result, credits=None)), "cache_expired")
         self.assertNotIn("Credits", none)  # no price: no Credits clause
 
-    def test_the_split_is_dropped_only_when_the_approval_sentence_is_kept_and_the_freed_place_is_filled(self) -> None:
+    def test_the_approval_sentence_and_the_split_of_the_working_time_are_both_told(self) -> None:
         result = self.result(model_s=10.0, tool_s=10.0, approval_s=300.0, other_s=80.0, denied=1)
         kinds = [item["kind"] for item in taskinsight.findings(result)]
         self.assertIn("approval", kinds)
-        self.assertNotIn("time_split", kinds)
+        self.assertIn("time_split", kinds)  # W9-03: the split is of the working time, which no longer holds the wait: it tells something else
         self.assertIn("problems", kinds)
         with mock.patch.object(taskinsight, "FINDINGS_KEPT", 1):
             self.assertEqual([item["kind"] for item in taskinsight.findings(result)], ["approval"])

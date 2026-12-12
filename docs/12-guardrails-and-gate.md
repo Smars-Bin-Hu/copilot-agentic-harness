@@ -1,6 +1,6 @@
 # Guardrails and the gate
 
-How the harness keeps an agent's actions in bounds, why it is built this way, and what comes next. For how to set up outside systems, see [03 Configure](03-configure.md#outside-systems); for the whole design, [05 Design](05-design.md). What the gate passes, holds and refuses, command by command, and what it cannot see or stop: [15 The gate list](15-gate-list.md).
+How the harness keeps an agent's actions in bounds, why it is built this way, and what comes next. For how to set up outside systems, see [03 Configure](03-configure.md#tools-tool-packs-connections-local); for the whole design, [05 Design](05-design.md). What the gate passes, holds and refuses, command by command, and what it cannot see or stop: [15 The gate list](15-gate-list.md).
 
 ## A guardrail, not a sandbox
 
@@ -62,7 +62,7 @@ You decide when a call is held, not before: **Approve** is for that one command 
 
 Everything that waits for you is a card on the task page and in the super agent: an outside call, a git change, and a terminal command that an `ask` rule holds. No text sends you to a terminal to approve it.
 
-- **You** press **View**, read the command and its code, type the code and press **Approve**, or press **Do not approve**. A wrong code is refused at once: nothing is approved and nothing is held. The super agent shows only what the call does and where; the code and the command show after **View**.
+- **You** press **View**, read the command and its code, type the code and press **Approve**, or press **Do not approve**. A wrong code is refused at once: nothing is approved and nothing is held. The super agent's card shows what the call does, where, and the command (a long line cut at 110 characters, every line of a command of several lines); the code, and the whole command with what it reads, show after **View**.
 - **The agent** gets a handle (`W-...`), never the code. It runs `harness wait --approval <handle>` in the foreground (a wait in the background is refused, because its end would start a turn that costs Credits). After your yes it runs the same command once more.
 - **The record**: the call is written to `.task/calls.jsonl` with how it was approved.
 
@@ -131,7 +131,7 @@ A call that only asks for help or the version (`sqlcmd -?`, `--help`, `--version
 
 **Local work stays free.** Reading, writing in the task folder, running tests and every line that names no governed program pass as before while the gate works. When the gate cannot decide (it failed, or a guardrail file changed), a command and a write do not pass either: reads do, and the line says what to repair. A line that only talks about a program (`which sqlcmd`, `grep -rn sqlcmd .`, `echo sqlcmd`) names none.
 
-**The harness commands only a person may run** (`task close`, `approve-plan`, `approve-action`, `admin on`...) are refused when an agent runs them. The refusal names the board button that does the same, or says that you decide and nothing is asked (a command with no button, such as `admin on`; the table is `core/personcmds.py`). They are read as the shell reads them: `harness task 'close'`, `cl''ose`, `C=close; harness task $C`, `python3 -m cli task close` are `harness task close`. A harness command whose words the gate cannot read (a variable it did not see set, `xargs`, `python3 -c` that starts it) is refused: write it out.
+**The harness commands only a person may run** (`task close`, `approve-plan`, `approve-action`, `admin on`...) are refused when an agent runs them. The refusal says the person decides it on the board, or (a command with no board button, such as `admin on`) that the person decides it themselves, and tells the agent to ask for nothing; it names no button (the table is `core/personcmds.py`). They are read as the shell reads them: `harness task 'close'`, `cl''ose`, `C=close; harness task $C`, `python3 -m cli task close` are `harness task close`. A harness command whose words the gate cannot read (a variable it did not see set, `xargs`, `python3 -c` that starts it) is refused: write it out.
 
 **The list of knowledge bases.** A company's tool packs sit in its knowledge base, and a knowledge base registered in the target policy can be anywhere. When the target policy cannot be read the gate sees only `knowledge-base/` of this folder, and the packs elsewhere were judged by no one. Now the gate reads the text of the policy files (`path` and `repos_root` strings, valid JSON or not), finds the `company/` folders they name, and holds every program of the packs in them: the card and `harness doctor` name the file and the fault. While the list can be read, the gate also keeps the programs of such packs in a note (`.harness/runtime/kb-programs.json`, written only when they change, dropped when no knowledge base is registered elsewhere), so a file that was emptied or names no folder any more still leaves their programs held. What it never saw cannot be held: on a computer where the list was broken before the gate ever read the pack, and no file names the folder, nothing is known; that is a blind spot, and `harness doctor` still says ERROR for the target policy.
 

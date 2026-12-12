@@ -150,9 +150,9 @@ const SERVERS = (function () {
   }
   function nameTip(row, found) {  // the card of a name: what it is, then whose it is and what can be done with it
     const kind = found.types[row.type] || {};
-    const lines = [row.alias + (row.label && row.label !== row.alias ? " (" + row.label + ")" : ""), t("connections.card.kind") + ": " + (row.type_label || row.type || "-"), t("connections.card.way") + ": " + (row.auth_label || row.auth || "-")];
-    if (row.about) lines.push(t("connections.card.for") + ": " + row.about);
-    for (const [name, value] of Object.entries(row.fields || {})) if (value) lines.push(((kind.fields || {})[name] || {}).label + ": " + value);
+    const lines = [row.alias + (row.label && row.label !== row.alias ? " (" + row.label + ")" : ""), t("connections.card.kind") + t("board.colon") + (row.type_label || row.type || "-"), t("connections.card.way") + t("board.colon") + (row.auth_label || row.auth || "-")];
+    if (row.about) lines.push(t("connections.card.for") + t("board.colon") + row.about);
+    for (const [name, value] of Object.entries(row.fields || {})) if (value) lines.push(((kind.fields || {})[name] || {}).label + t("board.colon") + value);
     lines.push(row.own ? t("connections.card.yours") : t("connections.card.company", {pack: row.toolpack || "-"}));
     return lines.join("\n");
   }
@@ -461,7 +461,7 @@ const SERVERS = (function () {
     const go = h("button", {type: "button", class: "act hot live"}, t("dock.connections.share.go"));
     const no = h("button", {type: "button", class: "act"}, t("board.new.close"));
     const win = SERVE.dialog([h("h2", null, t("dock.connections.share.title", {alias: row.alias})), h("p", {class: "sub"}, t("dock.connections.share.lead")),
-      h("ul", {class: "kb-sv-lines"}, lines.map(([key, value]) => h("li", null, h("b", null, key + ": "), h("code", null, String(value))))), note, h("div", {class: "row win-foot"}, no, go)]);
+      h("ul", {class: "kb-sv-lines"}, lines.map(([key, value]) => h("li", null, h("b", null, key + t("board.colon")), h("code", null, String(value))))), note, h("div", {class: "row win-foot"}, no, go)]);
     win.box.classList.add("kb-sv-win");
     no.addEventListener("click", win.close);
     go.addEventListener("click", () => {
@@ -481,7 +481,7 @@ const SERVERS = (function () {
       ask("forget", {alias: item.name}).then((done) => { env.redraw(); undoLine(t("connections.forgot.signin", {name: item.name}), done && done.undo, env.redraw); }, (error) => { said.textContent = error.message; said.hidden = false; forget.disabled = false; });
     });
     return h("div", {class: "sv-item", "data-focus": "sign:" + item.name, "data-name": item.name.toLowerCase()}, h("div", {class: "sv-row"}, h("span", {class: "sv-kd", "aria-hidden": "true"}, icon("ring", 16)),
-      h("span", {class: "sv-name gone", tabindex: "0", title: t("machine.signins.orphan.tip", {name: item.name}) + (item.account ? "\n" + t("connections.card.account") + ": " + item.account : "")}, item.name),
+      h("span", {class: "sv-name gone", tabindex: "0", title: t("machine.signins.orphan.tip", {name: item.name}) + (item.account ? "\n" + t("connections.card.account") + t("board.colon") + item.account : "")}, item.name),
       h("span", {class: "sv-st"}, stateDot("quiet", t("connections.st.gone"), t("machine.signins.orphan"))), h("span", {class: "sv-slot"}, forget)), said);
   }
 

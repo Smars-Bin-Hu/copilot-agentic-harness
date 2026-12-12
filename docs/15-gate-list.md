@@ -498,7 +498,7 @@ A command that names one of these files waits for you, whatever it does with it 
 - **Statements in a here-string.** A statement that writes or destroys, sent into `sqlcmd` in a here-string (`@'...'@ | sqlcmd`, `sqlcmd <<< "..."`), is refused: it goes around the rules that read statements. A text piped in (`echo '...' | sqlcmd`) is held, because the gate cannot read what the program is given.
 - **Deleting inside the task folder.** A delete of named files that all lie inside the task folder passes. A folder (`-r`, `-Recurse`), a pattern (`*.sql`), a path that leaves the folder, and the person's folders of the task (`REQ/`, `REF/`, `INBOX/`) wait.
 
-The rules that are plain patterns (shutdown, deleting a drive or a system folder, `sudo`, stopping processes, `chmod`, a fork bomb, an open port, `Invoke-Command`, `harness logs prune`) are the `deny` and `ask` rules of `gate.json` ([04 Reference](04-reference.md#policies)); the rest is code in `.harness/engine/modules/gate/`.
+The rules that are plain patterns (shutdown, deleting a drive or a system folder, `sudo`, stopping processes, `chmod`, a fork bomb, an open port, `Invoke-Command`, `harness logs prune`) are the `deny` and `ask` rules of `gate.json` ([04 Reference](04-reference.md#policy-fields)); the rest is code in `.harness/engine/modules/gate/`.
 
 ## What the gate cannot see or stop
 

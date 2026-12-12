@@ -535,7 +535,7 @@ const SERVE = (function () {
   }
   function codeWindow(button, row, item, body, data, typed, nowake, why) {
     const asked = codeOf(data.result.ask);  // the code the server asks for
-    const input = h("input", {type: "text", class: "code fm-code", autocomplete: "off", spellcheck: "false", maxlength: 20, value: typed, "aria-label": asked ? t("ui.form.code.type", {code: asked}) : t("board.serve.code"), title: data.result.ask || null});
+    const input = h("input", {type: "text", class: "code fm-code", autocomplete: "off", spellcheck: "false", maxlength: 20, value: typed, "aria-label": asked ? t("ui.form.code.type", {code: asked}) : t("board.serve.code")});  // no hover of the terminal question: its "anything else cancels" is not true here
     const label = button.dataset.label || button.textContent || "";
     const yes = h("button", {class: "act primary", type: "button"}, item.action === "confirm-req" ? t("ui.form.code.confirm") : t("board.serve.confirm"));
     const no = h("button", {class: "act", type: "button"}, t("board.serve.cancel"));

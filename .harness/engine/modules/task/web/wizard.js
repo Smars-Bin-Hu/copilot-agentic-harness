@@ -512,7 +512,7 @@ const WIZARD = (function () {
         lineBox.append(el("span", "acct-sep", "\u00b7"), toggle);
       }
       const rules = found ? ACCT.policy(found.account) : null;
-      if (rules) lineBox.append(el("span", "acct-sep", "\u00b7"), hover(el("span", "acct-pol", t("acct.sw.short"), h("i", {class: "acct-pd " + rules.kind})), JSON.stringify(found.account.switches), () => ACCT.policy(found.account).node, t("acct.sw.title") + (rules.off.length ? ": " + rules.off.map((key) => t("acct.sw." + key)).join(", ") : "")));
+      if (rules) lineBox.append(el("span", "acct-sep", "\u00b7"), hover(el("span", "acct-pol", t("acct.sw.short"), h("i", {class: "acct-pd " + rules.kind})), JSON.stringify(found.account.switches), () => ACCT.policy(found.account).node, t("acct.sw.title") + (rules.off.length ? t("board.colon") + rules.off.map((key) => t("acct.sw." + key)).join(", ") : "")));
       const credits = found && found.account.credits;
       const nums = credits ? hover(el("div", "acct-n", ...ACCT.line(found.account)), String(found.read_at) + String(found.reading), () => ACCT.details(found, () => loadAcct(true)), ACCT.short(found.account)) : null;
       const block = credits ? el("div", "acct-q", el("div", "acct-cap", h("b", null, t("acct.title")), h("span", null, t("acct.month"))), ACCT.bar(credits), nums) : null;
@@ -846,7 +846,7 @@ const WIZARD = (function () {
           const found = list.filter((one) => one.row.found && !one.row.blocked);
           return el("div", "wz-li" + (ok ? "" : " miss"), el("span", "wz-ic", name.slice(0, 3)),
             el("div", "wz-main", el("div", "wz-name", h("b", null, name), h("small", null, ...[labelOf(name) ? labelOf(name) + " \u00b7 " : "", t("wizard.t.needs"), " ", ...needs.flatMap((part, i) => (i ? [", ", ...part] : part))])),
-              ...found.map((one) => el("div", "wz-where", h("bdi", null, (list.length > 1 ? one.row.program + ": " : "") + shortPath(one.row.path))))),
+              ...found.map((one) => el("div", "wz-where", h("bdi", null, (list.length > 1 ? one.row.program + t("board.colon") : "") + shortPath(one.row.path))))),
             ok ? el("span", "wz-state ok", dot("ok"), t("wizard.p.found")) : el("span", "wz-state hot", dot("hot"), t(list.some((one) => one.row.blocked) ? "wizard.p.blocked" : "wizard.p.nf")),
             ...list.filter((one) => !(one.row.found && !one.row.blocked)).map((one) => fix(one.row)));
         });
@@ -1000,7 +1000,7 @@ const WIZARD = (function () {
       const rows = summary.rows.slice();
       if (M.brain && !rows.some((row) => row.id === "brain")) {  // (round 3) cost optimization, from what the board keeps: never a thing to fix, so a done row after Copilot
         const at = rows.findIndex((row) => row.id === "copilot");
-        rows.splice(at < 0 ? rows.length : at + 1, 0, {id: "brain", done: true, label: t("wizard.v.brain"), detail: M.brain.models === "me" ? t("ui.brain.opt.offword") : t("ui.brain.opt.onword") + " \u00b7 " + t("ui.brain.cap.h") + ": " + capName(M.brain.cap)});
+        rows.splice(at < 0 ? rows.length : at + 1, 0, {id: "brain", done: true, label: t("wizard.v.brain"), detail: M.brain.models === "me" ? t("ui.brain.opt.offword") : t("ui.brain.opt.onword") + " \u00b7 " + t("ui.brain.cap.h") + t("board.colon") + capName(M.brain.cap)});
       }
       const ok = rows.filter((row) => row.done), no = rows.filter((row) => !row.done);
       if (title) title.textContent = t(no.length ? "wizard.v.title.check" : "wizard.v.title");

@@ -189,7 +189,7 @@ const SUPERFEED = (function () {
     } else if (status === "failed" || status === "not-applied") {
       mark = "✗"; cls = "bad";
       title = said ? what + "\n" + said : what;
-      out = h("span", {class: "sf-out", title: said || null}, t(status === "failed" ? "super.feed.did.failed" : "super.feed.did.notapplied"), said ? ": " + said : "");
+      out = h("span", {class: "sf-out", title: said || null}, t(status === "failed" ? "super.feed.did.failed" : "super.feed.did.notapplied"), said ? t("board.colon") + said : "");
     } else if (status === "skipped") {
       mark = "–"; cls = "skip";
       out = h("span", {class: "sf-out"}, t("super.feed.did.skipped"));
@@ -220,7 +220,8 @@ const SUPERFEED = (function () {
     let node;
     if (!text) node = extra.length ? h("div", {class: "sf-item"}, line, ...extra) : line;
     else {
-      const full = h("details", {class: "sf-full", "data-at": String(at)}, h("summary", null, t("super.feed.did.sent")), h("pre", null, text.length > MAX_TEXT ? text.slice(0, MAX_TEXT) + "…" : text));
+      const go = goWords(text);  // W9-12: a go-on message of the board in the page's language, the text as sent in the hover
+      const full = h("details", {class: "sf-full", "data-at": String(at)}, h("summary", null, t("super.feed.did.sent")), h("pre", {title: go ? text : null}, go || (text.length > MAX_TEXT ? text.slice(0, MAX_TEXT) + "…" : text)));
       if (opened.has(String(at))) full.open = true;
       node = h("div", {class: "sf-item"}, line, ...extra, full);
     }

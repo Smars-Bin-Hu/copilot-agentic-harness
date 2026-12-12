@@ -238,6 +238,29 @@ const STALE = (function () {
 // What a task waits for, in the language of the page. The server words it too (`row.waiting`), but a board that runs while the language is changed may still send the
 // old language for a while; the page's own table is always the one it shows. Waits with a detail in them (a command, a question, an environment) keep the server's words.
 const PLAIN_WAITS = ["plan", "promote", "recover", "review", "req", "commit", "stopped", "cancelled", "go-req", "go-plan", "go-promote", "go-recover", "go-review", "outbox", "asking", "accept"];
+// GO-SENT (W9-12): the go-on messages the board sends to a chat after an approval, exactly as chatsend.py `TEMPLATES` and `PLAIN` write them (test_task_page_faces.py fails when the two differ). They are
+// sent in English, for the agent, and stay so; the page shows them in its own language (`desk.faces.go.<why>`), the text as sent in the hover. The one list of the page: live.js finds the board's go-on
+// messages by the first sentence of each.
+const GO_SENT = {
+  "go-req": "Requirement confirmed (REQ.md). Go on.",
+  "go-plan": "Plan approved (PLAN.md). Go on with TODO.md.",
+  "go-promote": "Promote (write-back repo) approved. Go on with the promote, then stop and report.",
+  "go-recover": "The repositories are put back. Try the promote (write-back repo) again.",
+  "go-review": "The checks are decided. Go on.",
+};
+// The words of a go-on message in the page's language, or "" when `text` (without the `[ZH]` / `[EN]` mark) is not one: it must begin with a whole template, then end or go on with a new line (the person's notes,
+// which stay as written). A text that only begins like one is not translated; on a page whose words are the sent ones (English) it is "" too.
+function goWords(text) {
+  const bare = String(text === undefined || text === null ? "" : text).replace(/^\s*\[(ZH|EN)\]\s*/, "").trim();
+  for (const why of Object.keys(GO_SENT)) {
+    const sent = GO_SENT[why];
+    if (bare !== sent && !bare.startsWith(sent + "\n")) continue;
+    const words = t("desk.faces.go." + why.slice(3));
+    return words === sent ? "" : words + bare.slice(sent.length);  // the same words (an English page): nothing to translate
+  }
+  return "";
+}
+// GO-SENT end
 // A clock that goes on counting between the board's events (the hub sends the time fields at most every 30 s): the node holds the seconds of the row and the moment it was drawn, and one timer of the page
 // (it stops itself when no such node is on the page) writes seconds + the time since. Used for the "waited" of a row and the unheld time of a robot.
 // (front-end rework) A time on the surface of a row is short: 45 s, 12 min, 1 h 40 min, 2 d 3 h; the exact one is in its hover card (clock()).
@@ -897,7 +920,7 @@ function homeMark() {
   mark.classList.add("lb-home");
   mark.setAttribute("role", "link");
   mark.setAttribute("tabindex", "0");
-  mark.setAttribute("aria-label", t("board.brand") + ": " + t("dock.home"));
+  mark.setAttribute("aria-label", t("board.brand") + t("board.colon") + t("dock.home"));
   mark.addEventListener("click", () => DOCK.enterScreen());
   mark.addEventListener("keydown", (event) => { if (isEnter(event) || event.key === " ") { event.preventDefault(); DOCK.enterScreen(); } });
   return mark;

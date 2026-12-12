@@ -376,7 +376,7 @@ html.tk-page:not(.embed) .tk>.tk-head{margin:0;padding-left:max(20px,calc(50% - 
    settings as chips on the left (green when on, a plain grey border when off), the facts (stages, TODO, time, credits) on the right. ---- */
 .tk-head{flex-wrap:wrap;row-gap:0}
 .tk-head>.tk-info{flex:1 0 100%;order:10;min-width:0;min-height:0;padding:8px 0 0;flex-wrap:wrap}
-.tk-line2 .tk-info-l{justify-content:flex-end;flex:1 1 260px}
+.tk-line2 .tk-info-l{justify-content:flex-end;flex:1 1 auto}  /* auto, not a fixed basis: when the facts do not fit beside the chips they wrap to their own line, never spill left over the chips (700 px, W4-26) */
 .tk-hchips{flex:0 1 auto;display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0;max-width:100%}
 .tk-hchips[hidden]{display:none}
 .tk-sc{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;box-sizing:border-box;border:1px solid var(--line);border-radius:999px;background:transparent;font-family:var(--ui);font-size:12.5px;color:var(--ink);cursor:pointer;white-space:nowrap;min-width:0;max-width:100%}

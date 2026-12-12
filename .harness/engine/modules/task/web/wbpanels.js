@@ -392,7 +392,7 @@ const WBPANELS = (function () {
       const row = info.row, warn = Array.isArray(row.warn) ? row.warn.filter((item) => item && item.rule) : [];
       const rule = (name) => warn.find((item) => item.rule === name);
       const out = [];
-      if (info.kind === "err") out.push({key: "error", sev: 0, text: t("super.rt.mark.error") + (row.error && row.error.message ? ": " + clip(String(row.error.message), 160) : "")});
+      if (info.kind === "err") out.push({key: "error", sev: 0, text: t("super.rt.mark.error") + (row.error && row.error.message ? t("board.colon") + clip(String(row.error.message), 160) : "")});
       const stuck = rule("stuck");
       if (stuck) out.push({key: "stuck", sev: 1, text: t("super.rt.mark.stuck", {n: stuck.n})});
       const cost = rule("cost");
@@ -421,8 +421,8 @@ const WBPANELS = (function () {
     }
     function runtimeRow(info) {
       const row = info.row, marks = marksOf(info), worked = workedOf(row), pct = info.ctx ? Math.round(info.ctx.percent) : null;
-      const waited = info.kind === "wait" ? h("span", {class: "wbp-rw hot", title: t("super.rt.col.waited") + ": " + clock(info.waited)}, "⧗ ", runCell(h("span"), "waitshort", info.name)) : h("span", {class: "wbp-rw"});
-      const ctx = pct === null ? h("span", {class: "wbp-rc wbp-soft"}, NONE) : h("span", {class: "wbp-rc" + (pct >= RT_CTX ? " hot" : ""), title: t("super.rt.col.ctx") + ": " + pct + "%"}, h("span", {class: "wbp-rcb"}, h("b", {style: "width:" + clamp(pct, 0, 100) + "%"})), h("span", null, pct + "%"));
+      const waited = info.kind === "wait" ? h("span", {class: "wbp-rw hot", title: t("super.rt.col.waited") + t("board.colon") + clock(info.waited)}, "⧗ ", runCell(h("span"), "waitshort", info.name)) : h("span", {class: "wbp-rw"});
+      const ctx = pct === null ? h("span", {class: "wbp-rc wbp-soft"}, NONE) : h("span", {class: "wbp-rc" + (pct >= RT_CTX ? " hot" : ""), title: t("super.rt.col.ctx") + t("board.colon") + pct + "%"}, h("span", {class: "wbp-rcb"}, h("b", {style: "width:" + clamp(pct, 0, 100) + "%"})), h("span", null, pct + "%"));
       const icons = h("span", {class: "wbp-rm"}, marks.map((one) => h("span", {class: "wbp-mk wbp-mk-" + one.key, title: one.text, role: "img", "aria-label": one.text, tabindex: "0"}, lineSvg(MARK_ICON[one.key]))));
       let act = null;
       const top = marks.find((one) => one.key === "stuck" || one.key === "burn");

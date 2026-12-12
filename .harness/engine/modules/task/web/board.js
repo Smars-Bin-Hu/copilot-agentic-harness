@@ -269,7 +269,7 @@
       row.title ? mute(row.name) : null,
       mute(t("br.card.kind", {kind: kindText(row), round: (row.stages && row.stages.round) || 1})),
       tableOf([
-        [t("br.card.state"), word[1] + (word[2] ? ": " + word[2].split("\n")[0] : "")],
+        [t("br.card.state"), word[1] + (word[2] ? t("board.colon") + word[2].split("\n")[0] : "")],
         [t("br.card.model"), chat.model ? modelWords(chat, modelLabel(chat.model, chat.model_name, true)) : ""],
         [t("br.card.context"), ctx],
         [t("br.card.stages"), found ? found.steps.map((step) => step.label + " " + step.text).join(", ") : ""],
@@ -314,7 +314,7 @@
     const pose = poseOf(row);
     const bot = Lobby.robot(pose, row.kind || "", ((shownName(row).length * 0.37) % 3).toFixed(2));
     const word = wordOf(row);
-    const node = h("span", {class: "br-av" + (big ? " big" : ""), tabindex: "0", role: "img", "aria-label": shownName(row) + ": " + word[1]}, bot);
+    const node = h("span", {class: "br-av" + (big ? " big" : ""), tabindex: "0", role: "img", "aria-label": shownName(row) + t("board.colon") + word[1]}, bot);
     tipped(node, () => taskCard(row));
     if (typeof INTENT !== "undefined" && row.name) INTENT.badge(node, row.name);
     return node;
@@ -323,7 +323,7 @@
     const found = Status.stages(row, live);
     if (!found) return h("span", {class: "c-stage"});
     const bar = h("span", {class: "sbar"}, found.steps.map((step) => h("i", {class: "k-" + step.kind})));
-    const cell = h("span", {class: "c-stage", tabindex: "0", role: "img", "aria-label": t("board.status.stage.title") + ": " + found.steps.map((step) => step.label + " " + step.text).join(", ")}, bar);
+    const cell = h("span", {class: "c-stage", tabindex: "0", role: "img", "aria-label": t("board.status.stage.title") + t("board.colon") + found.steps.map((step) => step.label + " " + step.text).join(", ")}, bar);
     return tipped(cell, () => Status.stageList(found));
   }
   function todoCell(row) {
@@ -421,7 +421,7 @@
     if (row.status !== "open" || !chat || !chat.bound) return null;
     const meter = meterOf(chat), percent = meter ? meter.percent : -1;
     const node = h("span", {class: "br-ring " + (meter ? ctxClass(percent) : "none"), tabindex: "0", role: "button", "aria-haspopup": "dialog", "aria-expanded": "false",
-      "aria-label": meter ? t("board.status.context", {percent: Math.round(meter.percent * 10) / 10, used: amount(meter.used), window: amount(meter.window)}) : t("desk.ctx.label") + ": " + ctxNone(chat)},
+      "aria-label": meter ? t("board.status.context", {percent: Math.round(meter.percent * 10) / 10, used: amount(meter.used), window: amount(meter.window)}) : t("desk.ctx.label") + t("board.colon") + ctxNone(chat)},
       ctxRing(Math.max(0, percent)), meter && percent >= 50 ? h("b", {class: "br-rpct"}, Math.round(percent) + "%") : null);
     tipped(node, () => h("div", null, cardHead(meter ? t("desk.ctx.big", {percent: Math.round(meter.percent)}) : t("desk.ctx.label")),
       meter ? tableOf([[t("desk.ctx.used"), t("desk.ctx.of", {used: bigK(meter.used), window: bigK(meter.window)})], [t("br.card.model"), chat.model ? modelWords(chat, chat.model_name || Status.shortModel(chat.model)) : ""]]) : mute(ctxNone(chat)),
@@ -475,7 +475,7 @@
   function line(row) {
     const zone = zoneOf(row), hot = zone === "needs";
     const got = parts(row);
-    const more = h("button", {type: "button", class: "ibtn more", "aria-haspopup": "menu", "aria-expanded": "false", "aria-label": t("board.menu.more") + ": " + shownName(row), title: t("board.menu.more")}, uiIcon("dots", 16));
+    const more = h("button", {type: "button", class: "ibtn more", "aria-haspopup": "menu", "aria-expanded": "false", "aria-label": t("board.menu.more") + t("board.colon") + shownName(row), title: t("board.menu.more")}, uiIcon("dots", 16));
     more.addEventListener("click", (event) => rowMenu(row, got, more, event.detail === 0));
     return h("div", {class: "br-row" + (hot ? " hot" : "") + (row.status === "closed" ? " closed" : "") + (touched.has(row.name) ? " touched" : "") + (errored(row) ? " is-error" : ""), "data-name": row.name},
       h("span", {class: "avb"}, avatar(row, hot)),
@@ -1151,7 +1151,7 @@
     badge.hidden = !count;
     badge.textContent = count;
     superBtn.title = t("board.mode.super.tip") + (count ? "\n" + t("board.mode.super.badge", {n: count}) : "");
-    superBtn.setAttribute("aria-label", t("board.mode.super") + (count ? ": " + t("board.mode.super.badge", {n: count}) : ""));
+    superBtn.setAttribute("aria-label", t("board.mode.super") + (count ? t("board.colon") + t("board.mode.super.badge", {n: count}) : ""));
     if (workbench) workbench.update();
   }
   let listOld = true;

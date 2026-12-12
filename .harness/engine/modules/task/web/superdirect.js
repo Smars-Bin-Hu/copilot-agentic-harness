@@ -119,7 +119,7 @@ const SUPERDIRECT = (function () {
       const level = mine === null ? undefined : mine;
       const note = brief(count(), level, own);
       button.querySelector(".sa-ddot").hidden = !different(level, own) && !count();
-      button.title = t(own ? "super.opts.own" : "super.direct.opts") + (note ? ": " + note : "");
+      button.title = t(own ? "super.opts.own" : "super.direct.opts") + (note ? t("board.colon") + note : "");
       button.setAttribute("aria-label", button.title);
       if (self.onchange) self.onchange();
     }

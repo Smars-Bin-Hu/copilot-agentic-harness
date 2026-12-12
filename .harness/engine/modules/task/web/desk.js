@@ -707,7 +707,7 @@
     ui.model.node.classList.toggle("me", !on);
     ui.model.node.classList.toggle("is-next", Boolean(open && next));
     ui.model.node.setAttribute("role", pickable() ? "button" : "img");
-    ui.model.node.setAttribute("aria-label", t("desk.mark.label") + ": " + (next ? next.name + " (" + t("desk.mark.next") + ")" : now.name || "—"));
+    ui.model.node.setAttribute("aria-label", t("desk.mark.label") + t("board.colon") + (next ? next.name + " (" + t("desk.mark.next") + ")" : now.name || "—"));
   }
   document.addEventListener("harness:brain", (event) => {  // a Brain slider of this task moved (here or in another window): the mark names what the next message runs on, at once
     if (!event.detail || event.detail.task !== desk.name || !ui.model) return;
@@ -724,7 +724,7 @@
     ui.ctx.set(open ? JSON.stringify([meter && [meter.percent, meter.used, meter.window], Boolean(chat && chat.bound)]) : "", () => (open ? [ringOf(Math.max(0, percentNow)), meter && percentNow >= 50 ? h("b", {class: "tk-cpct"}, Math.round(percentNow) + "%") : meter ? null : h("span", {class: "tk-cnone"}, "—")] : null));
     ui.ctx.node.hidden = !open;
     ui.ctx.node.className = "tk-ctx" + (meter ? " " + ctxClass(percentNow) : " none");
-    ui.ctx.node.setAttribute("aria-label", meter ? t("board.status.context", {percent: Math.round(meter.percent * 10) / 10, used: amount(meter.used), window: amount(meter.window)}) : t("desk.ctx.label") + ": " + ctxNone(chat));
+    ui.ctx.node.setAttribute("aria-label", meter ? t("board.status.context", {percent: Math.round(meter.percent * 10) / 10, used: amount(meter.used), window: amount(meter.window)}) : t("desk.ctx.label") + t("board.colon") + ctxNone(chat));
   }
   // U2: while any connection is open to the agent (writes and runs stop asking you), an orange mark with how many; its hover lists them, a click opens This task.
   // --- the settings chips and the warning of the head (1.9.5, task-head.html) -------------------------------------------------------------------------------------
@@ -754,10 +754,10 @@
     const review = info ? (closed ? info.after_n || 0 : info.n || 0) : 0, workers = Number(sub.workers) > 1 ? Number(sub.workers) : 1, run = Boolean(desk.autorun);
     const modes = [];
     const lines = [];
-    if (review > 0) { modes.push([uiIcon("shield", 14), review > 1 ? String(review) : ""]); lines.push(t("desk.sa.rv") + ": " + t(review > 1 ? "desk.sa.sum.rv" : "desk.chip.sub.rv1", {n: review})); }
-    if (workers > 1) { modes.push([uiIcon("columns", 14), String(workers)]); lines.push(t("desk.sa.wk") + ": " + t("desk.chip.sub.wk", {n: workers})); }
+    if (review > 0) { modes.push([uiIcon("shield", 14), review > 1 ? String(review) : ""]); lines.push(t("desk.sa.rv") + t("board.colon") + t(review > 1 ? "desk.sa.sum.rv" : "desk.chip.sub.rv1", {n: review})); }
+    if (workers > 1) { modes.push([uiIcon("columns", 14), String(workers)]); lines.push(t("desk.sa.wk") + t("board.colon") + t("desk.chip.sub.wk", {n: workers})); }
     if (run) { modes.push([uiIcon("loop", 14), ""]); lines.push(t("desk.chip.sub.ar")); }
-    const limit = typeof sub.credits === "number" ? t("desk.chip.sub.limit", {n: amount(sub.credits)}) + (typeof sub.spent === "number" ? " · " + t("desk.chip.sub.spent", {n: amount(sub.spent)}) : "") : t("desk.sa.limit.short") + ": " + t("desk.sa.limit.none");
+    const limit = typeof sub.credits === "number" ? t("desk.chip.sub.limit", {n: amount(sub.credits)}) + (typeof sub.spent === "number" ? " · " + t("desk.chip.sub.spent", {n: amount(sub.spent)}) : "") : t("desk.sa.limit.short") + t("board.colon") + t("desk.sa.limit.none");
     lines.push(limit);
     const tip = (modes.length ? lines : [t("desk.chip.sub.off.tip"), limit]).concat("", t("desk.chip.sub.click")).join("\n");
     const click = () => openSubagents();
@@ -983,7 +983,7 @@
   // Every stage as a short bar, the one that is now named beside them; the card of the stages on hover (the same card the ribbon had).
   function stageBar(found) {
     const now = found.steps.find((step) => !["done", "todo"].includes(step.kind)) || [...found.steps].reverse().find((step) => step.kind === "done") || found.steps[0];
-    const node = h("span", {class: "tk-stagebar", tabindex: "0", role: "group", "aria-label": t("board.status.stage.title") + ": " + found.steps.map((step) => step.label + " " + step.text).join(", ")},
+    const node = h("span", {class: "tk-stagebar", tabindex: "0", role: "group", "aria-label": t("board.status.stage.title") + t("board.colon") + found.steps.map((step) => step.label + " " + step.text).join(", ")},
       h("span", {class: "tk-segs"}, found.steps.map((step) => h("i", {class: "k-" + step.kind}))), h("span", {class: "tk-stage-n"}, now ? now.label : ""),
       found.review ? h("span", {class: "tk-revmark"}, found.review.states.map((kind) => h("i", {class: "k-" + kind}))) : null);
     return Status.card(node, stageCardNow);
@@ -2720,7 +2720,7 @@
     files.reduce((chain, file) => chain.then(() => {
       if (file.size > limit) { intake.error = t("desk.intake.big", {name: file.name, mb: desk.intake.limit_mb}); return null; }
       return fileBase64(file).then((data) => intakeCall("upload", {name: file.name, data, include_hidden: intake.hidden}))
-        .then((result) => { intake.done.unshift({name: file.name, result}); }, (error) => { intake.error = file.name + ": " + error.message; });
+        .then((result) => { intake.done.unshift({name: file.name, result}); }, (error) => { intake.error = file.name + t("board.colon") + error.message; });
     }), Promise.resolve()).then(() => intakeRefresh()).then(() => { intake.busy = false; draw(true); });
   }
 

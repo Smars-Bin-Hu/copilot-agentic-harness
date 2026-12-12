@@ -144,5 +144,54 @@ class AssetRouteTests(ServeCase):
         self.assertNotRegex(done.stdout, r'>setup\.title<')
 
 
+WEB = Path(taskhtml.__file__).resolve().parent / "web"
+NARROW = """<!doctype html><html class="{root}" lang="en"><head><meta charset="utf-8">{links}</head><body>{body}
+<script>window.onload = () => {{ const r = (s) => document.querySelector(s).getBoundingClientRect(); const out = {{}}; {measure}; document.body.setAttribute("data-out", JSON.stringify(out)); }};</script></body></html>"""
+
+
+@unittest.skipUnless(CHROME, "no Chrome to render the page")
+class NarrowLayoutTests(unittest.TestCase):
+    """The walk of 2026-12-11: at a narrow window a bar or the dock lay over other controls. The real style files, in a real browser, at the width it was seen."""
+
+    def render(self, width: int, files: list, root: str, body: str, measure: str) -> dict:
+        import json
+        import tempfile
+        links = "".join(f'<link rel="stylesheet" href="{(WEB / name).as_uri()}">' for name in files)
+        with tempfile.TemporaryDirectory() as folder:
+            page = Path(folder) / "page.html"
+            page.write_text(NARROW.format(root=root, links=links, body=body, measure=measure), encoding="utf-8")
+            done = subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--allow-file-access-from-files", f"--user-data-dir={folder}/profile", f"--window-size={width},700", "--virtual-time-budget=2000", "--dump-dom", page.as_uri()], capture_output=True, text=True, check=False, timeout=90)
+        found = re.search(r'data-out="([^"]*)"', done.stdout)
+        self.assertIsNotNone(found, done.stderr[-500:])
+        return json.loads(found.group(1).replace("&quot;", '"'))
+
+    def test_the_facts_of_the_task_head_wrap_below_the_chips_and_never_lie_over_them(self) -> None:  # W4-26, W2-07
+        body = ('<main class="wide"><div class="tk"><header class="tk-head"><span class="tk-namebox"><b class="tk-name">orders-late-rca</b></span><span class="tk-sp"></span><span class="tk-right"></span>'
+                '<div class="tk-info tk-line2"><div class="tk-hchips"><button class="tk-sc">No connections</button><button class="tk-sc">Subagents off</button><button class="tk-sc">Link ticket</button></div>'
+                '<div class="tk-info-l"><span class="tk-stagebar"><span class="tk-segs"><i></i><i></i><i></i><i></i><i></i></span><span class="tk-stage-n">Developing</span></span>'
+                '<span class="tk-todobar"><span class="tk-todo-t"></span>5/5</span><span class="tk-num"><b>3 min 44 s</b></span></div></div></header></div></main>')
+        for width in (700, 800):
+            out = self.render(width, ["tokens.css", "ui.css", "forms.css", "page.css", "desk.css"], "tk-page", body,
+                              "const c = r('.tk-hchips'), f = r('.tk-stagebar'); out.overlap = f.left < c.right && f.top < c.bottom")
+            self.assertFalse(out["overlap"], width)
+
+    def test_a_row_of_the_list_ends_left_of_the_book_and_the_help_button(self) -> None:  # W5-04
+        rows = "".join('<div class="row" style="display:flex;justify-content:space-between;height:90px"><span>task</span><b class="menu">...</b></div>' for _ in range(8))
+        body = f'<main class="br-main"><div class="br-top">top</div><div class="br-list">{rows}</div></main><button class="dock-btn dock-book">B</button><button class="dock-btn">?</button>'
+        for width in (1000, 1200):
+            out = self.render(width, ["tokens.css", "ui.css", "shell.css", "list.css", "dock.css", "taskwin.css"], "br-board", body,
+                              "out.row = r('.br-list').right; out.dock = Math.min(r('.dock-btn').left, r('.dock-book').left)")
+            self.assertLessEqual(out["row"], out["dock"], width)
+
+    def test_an_open_help_window_lies_over_the_minimized_task_strip(self) -> None:  # W10-07
+        body = ('<main>board</main><section class="hp dock-panel"><div style="flex:1">Help</div><div class="hp-ask"><textarea class="ask">question</textarea></div></section>'
+                '<div class="tw-strip"><button class="tw-b">^</button><div class="tw-chips"><button class="tw-chip">Super</button><button class="tw-chip on"><span>dq-null-check-customer-dim</span></button></div></div>')
+        for width in (700, 560):
+            out = self.render(width, ["tokens.css", "ui.css", "dock.css", "help.css", "taskwin.css"], "br-board", body,
+                              "const a = r('.ask'), s = r('.tw-strip'); const x = Math.max(a.left, s.left) + 4, y = Math.max(a.top, s.top) + 4; out.both = x < Math.min(a.right, s.right) && y < Math.min(a.bottom, s.bottom); out.top = document.elementFromPoint(x, y).className")
+            if out["both"]:
+                self.assertEqual(out["top"], "ask", width)
+
+
 if __name__ == "__main__":
     unittest.main()

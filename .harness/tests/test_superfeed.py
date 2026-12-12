@@ -155,7 +155,8 @@ const posts = [];
 const SERVE = {post: (path, body) => new Promise((ok, no) => posts.push({path, body, ok, no}))};
 const settle = () => new Promise((r) => setImmediate(r));
 function boot() {
-  const make = new Function("h", "t", "amount", "clock", "SERVE", "PET", "Date", "uiIcon", fs.readFileSync(W + "/superfeed.js", "utf8") + "\nreturn SUPERFEED;");
+  const common = fs.readFileSync(W + "/common.js", "utf8"), go = common.slice(common.indexOf("// GO-SENT (W9-12)"), common.indexOf("// GO-SENT end"));  // the page's list of the go-on messages and goWords (W9-12)
+  const make = new Function("h", "t", "amount", "clock", "SERVE", "PET", "Date", "uiIcon", go + fs.readFileSync(W + "/superfeed.js", "utf8") + "\nreturn SUPERFEED;");
   const SF = make(h, t, amount, clock, SERVE, undefined, Date, uiIcon);
   const env = {added: [], asked: [], fronted: [], forms: [], refreshes: 0, talk: {messages: [], acting: false}, data: {items: []}};
   SF.bind({refresh: () => { env.refreshes += 1; }, form: (task) => env.forms.push(task), rich: (x) => x, ask: (body, label) => env.asked.push({body, label}), add: (node, mine) => env.added.push({node, mine}), data: () => env.data, talk: () => env.talk, front: (task) => env.fronted.push(task)});
@@ -166,10 +167,10 @@ function boot() {
 
 @unittest.skipUnless(NODE, "node is not installed")
 class FeedDrawingTests(unittest.TestCase):
-    def run_js(self, body: str) -> None:
+    def run_js(self, body: str, language: int = 0) -> None:
         with tempfile.TemporaryDirectory() as folder:
             words = Path(folder) / "words.json"
-            words.write_text(json.dumps(tables()[0]), encoding="utf-8")
+            words.write_text(json.dumps(tables()[language]), encoding="utf-8")
             file = Path(folder) / "check.js"
             file.write_text(PRELUDE + "\n(async () => {\n" + body + "\n})().then(() => console.log('ok'), (e) => { console.error(e); process.exit(1); });\n", encoding="utf-8")
             done = subprocess.run([NODE, str(file), str(WEB), str(words)], capture_output=True, text=True, check=False)
@@ -220,6 +221,24 @@ const bot = SF.botAvatar("hot");
 assert.ok(bot.className.includes("sa-bot") && bot.className.includes("sa-mini") && bot.className.includes("hot"));
 assert.strictEqual(bot.title, "Super agent");
 """)
+
+    def test_a_go_on_message_the_board_sent_is_shown_in_the_page_s_language_with_the_sent_text_in_the_hover(self) -> None:
+        """W9-12: the go-on words are sent in English (chatsend.py); a Chinese page shows its own words, the text as sent in the hover. Something that only begins like one stays as it was sent."""
+        from modules.task import chatsend
+
+        sent = chatsend.compose(chatsend.TEMPLATES["go-plan"], "zh", [])  # `[ZH] Plan approved (PLAN.md). Go on with TODO.md.`, as the board sends it
+        like = "Plan approved (PLAN.md). Go on with the other plan."
+        for language, zh in ((0, False), (1, True)):
+            self.run_js(r"""
+const {SF} = boot();
+const pre = (text) => SF.under({id: "g" + text.length, role: "agent", text: "ok", layer: "super", proposals: [{kind: "send", ok: true, task: "orders-nightly-load", text, auto: "do", did: {status: "done", said: "", at: "x"}}]}).byClass("sf-full")[0].children[1];
+const go = pre(%s), zh = %s;
+if (zh) { assert.strictEqual(go.textContent, TEXT["desk.faces.go.plan"]); assert.strictEqual(go.title, %s); }
+else { assert.strictEqual(go.textContent, %s); assert.strictEqual(go.title, ""); }
+const like = pre(%s);
+assert.strictEqual(like.textContent, %s);
+assert.strictEqual(like.title, "");
+""" % (json.dumps(sent), "true" if zh else "false", json.dumps(sent), json.dumps(sent), json.dumps(like), json.dumps(like)), language)
 
     def test_under_draws_the_rows_of_what_the_board_did(self) -> None:
         self.run_js(r"""

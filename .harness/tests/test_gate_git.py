@@ -132,6 +132,18 @@ class GateGitTests(HarnessTestCase):
                 self.assertEqual(self.decision(output), "deny")
                 self.assertIn("只能由 promote 写", self.reason(output))
 
+    def test_a_terminal_write_by_a_relative_path_into_a_target_working_tree_is_denied(self) -> None:  # W8-08
+        for command in (
+            "echo x >> source/repos/repo_b/docs/x.md", "echo x >> ./source/repos/repo_b/docs/x.md", "sed -i '' 's/1/2/' source/repos/repo_b/src/a.sql",
+            "mv source/repos/repo_b/src/a.sql source/repos/repo_b/src/c.sql", "echo x >> repo_b/src/a.sql",
+        ):
+            with self.subTest(command):
+                output = self.term(command, cwd=command.endswith(" repo_b/src/a.sql") and str(self.repos) or None)
+                self.assertEqual(self.decision(output), "deny")
+                self.assertIn("只能由 promote 写", self.reason(output))
+        self.assertEqual(self.term("cat source/repos/repo_b/src/a.sql"), {})  # a read stays free
+        self.assertEqual(self.term("echo x >> source/repos/notes.md"), {})  # beside the repositories, not in one
+
     def test_reads_of_a_git_folder_are_not_blocked(self) -> None:
         self.assertEqual(self.pre("read_file", {"filePath": f"{self.repos}/repo_b/.git/config"}), {})
 

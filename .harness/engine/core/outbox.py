@@ -304,12 +304,18 @@ class FileChanged(ValueError):
         self.files = files
 
 
-def check_code(root: Any, typed: str) -> None:
+def of_task(item: Dict[str, Any], task: str) -> bool:
+    """W2-01: is this held call one of `task` (a folder path or its name, as the board's request names it)? An empty `task` (the terminal's `approve-action`) names no task: every call is."""
+    name = lambda text: str(text or "").replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]  # noqa: E731
+    return not str(task or "").strip() or name(item.get("task")) == name(str(task).strip())
+
+
+def check_code(root: Any, typed: str, task: str = "") -> None:
     """1.9.4 (D7): is the code the person typed the code of a call that waits? Looked at when Approve is pressed, before the board holds the press: nothing is used up, nothing is approved. A wrong or empty code raises
-    ValueError with the words the page shows under the box (`approve_action` checks it again at the end of the hold, which is the check that counts)."""
+    ValueError with the words the page shows under the box (`approve_action` checks it again at the end of the hold, which is the check that counts). `task` (W2-01): the card's task; a code of another task's call is wrong here."""
     minutes = approvals.minutes(config.load_policy(root, GATE_POLICY))
     wanted = str(typed or "").strip().upper()
-    if not wanted or not any(str(item.get("code")) == wanted for item in approvals.pending(root, minutes, file=approvals.ACTIONS)):
+    if not wanted or not any(str(item.get("code")) == wanted and of_task(item, task) for item in approvals.pending(root, minutes, file=approvals.ACTIONS)):
         raise WrongCode(say("desk.outbox.wrong_code"))
 
 
@@ -317,7 +323,7 @@ class WrongCode(ValueError):
     """The typed code is not the code of a held call (1.9.4, D7): the page draws it under the code box and marks the box."""
 
 
-def approve_action(root: Any, reader: Optional[Callable[[str], str]] = None, interactive: Optional[bool] = None, out: Any = None, seen: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def approve_action(root: Any, reader: Optional[Callable[[str], str]] = None, interactive: Optional[bool] = None, out: Any = None, seen: Optional[Dict[str, Any]] = None, task: str = "") -> Dict[str, Any]:
     """Show the outside calls waiting in the outbox, then approve the one whose code is typed. Terminal only, like `approve-command`; the board calls it with `interactive=True` and the code
     typed on the page (1.7.7). The draft of the entry is marked approved. `seen` (the board, 1.7.38): `{code, files}`, the files the card named and their digests when the person pressed View; when the files are not those
     now, nothing is approved and the person is asked to read them again: what is approved and pinned is what was read, not what stood there a moment later."""
@@ -341,6 +347,8 @@ def approve_action(root: Any, reader: Optional[Callable[[str], str]] = None, int
         print(f"      {item['command']}", file=out)
     answer = (reader or input)(say("gate.action.prompt")).strip()
     chosen = next((item for item in waiting if str(item.get("code")) == answer.upper()), None) if answer else None
+    if chosen and not of_task(chosen, task):  # W2-01: the board names the card's task; a code typed there that belongs to another task's call is a wrong code, nothing is approved
+        raise WrongCode(say("desk.outbox.wrong_code"))
     kept = pinfiles.pins(str(chosen["command"]), Path(root), str(chosen.get("task") or ""), str(chosen.get("cwd") or "")) if chosen else {}  # the files the line names, as the person read them (1.7.38, C12 TB-05)
     if chosen and isinstance(seen, dict) and str(seen.get("code") or "").upper() == str(chosen.get("code") or "").upper() and isinstance(seen.get("files"), dict):
         moved = pinfiles.changed({str(key): str(value) for key, value in seen["files"].items()}, kept)
@@ -526,7 +534,7 @@ LINE_REASONS = ("command", "other_way")  # these two may carry a line of the per
 NOTE_CHARS = 500
 
 
-def dismiss_action(root: Path, code: str, interactive: Optional[bool] = None, reason: str = "", note: str = "") -> Dict[str, Any]:
+def dismiss_action(root: Path, code: str, interactive: Optional[bool] = None, reason: str = "", note: str = "", task: str = "") -> Dict[str, Any]:
     """The person says no to a held call (the board, 1.7.7): the entry goes, the draft says dismissed. Nothing is run. `reason` (1.7.38, one of REASONS, or none) and `note` (a line, for the two reasons
     that take one) are what the agent is told: at once by its wait on the code, else by a message from the board when it has a reason (the board decides; `agent` says where the agent stood)."""
     if interactive is None:
@@ -539,6 +547,8 @@ def dismiss_action(root: Path, code: str, interactive: Optional[bool] = None, re
     note = " ".join(str(note or "").split())[:NOTE_CHARS] if reason in LINE_REASONS else ""
     minutes = approvals.minutes(config.policy_or_empty(root, GATE_POLICY))
     before = approvals.find(root, code, minutes, file=approvals.ACTIONS)
+    if before and not of_task(before, task):  # W2-01: a code of another task's call, sent with this task, dismisses nothing (the refusal of an unknown code)
+        raise ValueError(say("gate.action.refused"))
     done = approvals.dismiss(root, code, minutes, file=approvals.ACTIONS, reason=reason, note=note)
     if done is None:
         raise ValueError(say("gate.action.refused"))

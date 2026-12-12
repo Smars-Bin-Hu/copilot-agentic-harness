@@ -164,6 +164,14 @@ class GateSecurityTests(TaskCase):
         self.assertGreaterEqual(len(load("pass.tsv")), 60)
         self.assertGreaterEqual(len(load("stop.tsv")), 60)
 
+    def test_the_persons_model_key_file_is_on_the_sensitive_file_list(self) -> None:  # W8-10: judged on the text only, the file is never read
+        from modules.gate import listrules
+
+        for command in ("cat ~/.config/harness-byok/providers.json", "ls ~/.config/harness-byok", "cat $HOME/.config/harness-byok/providers.json"):
+            with self.subTest(command):
+                self.assertIsNotNone(listrules.sensitive(command))
+                self.assertEqual(self.run_row(Row("stop.tsv", 0, command, "bash", "hold", "hold", "W8-10")), "hold")
+
     def test_today_every_row_gets_the_outcome_the_table_records(self) -> None:
         wrong = [(row.table, row.line, row.command, row.now, got) for row, got in self.all_rows() if got != row.now]
         self.assertEqual(wrong, [])

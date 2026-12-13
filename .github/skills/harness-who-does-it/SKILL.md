@@ -60,7 +60,7 @@ When the switch is off (N is 1) and autorun is off, you may not call a mapper or
 
 ### C. Workers
 
-Follow the step rules in `AGENTS.md` and [agents.instructions.md](../../instructions/agents.instructions.md): each call starts with the step's whole line from `TODO.md`, steps whose `(files: ...)` overlap never run together, and you tick the step and write the `LOG.md` line when its worker replies.
+Follow [Parallel workers](../harness-autorun/SKILL.md#parallel-workers) of the skill `harness-autorun` (it holds with autorun off too) and [agents.instructions.md](../../instructions/agents.instructions.md): each call starts with the step's whole line from `TODO.md`, steps whose `(files: ...)` overlap never run together, and you tick the step and write the `LOG.md` line when its worker replies.
 
 ### D. Propose a new task
 

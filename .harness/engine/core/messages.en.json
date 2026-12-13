@@ -130,7 +130,7 @@
   "desk.review.given_back": "not counted: no finding left",
   "desk.review.invalid": "no finding left (counted: the free ones are used)",
   "desk.review.dropped": "Findings the script dropped:",
-  "review.promote.refused": "It cannot be promoted yet: independent check passes needed in a row: {n}; so far: {passes}.",
+  "review.promote.refused": "It cannot be promoted yet: independent check passes needed in a row: {n}; so far: {passes}. ",
   "review.call.other": "With a task, only the subagent `{agent}` can be called (you called: {called}), and a check must be started first.",
   "review.call.no_round": "Before calling `{agent}`, run `{command} task review start`: it saves this version of the work and writes the review package. Then call it.",
   "review.stop": "Independent checks are on for task {task}, and this version of the work does not have enough passes yet. {next}",

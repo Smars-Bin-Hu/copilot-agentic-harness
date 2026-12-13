@@ -16,7 +16,7 @@ board-order: 7
 
 Autorun is a mode of a task. The default agent does not do the steps itself: it calls the `worker` once per step of `TODO.md`, ticks the step, and goes on. A step that cannot be settled is parked (`[?]`) with its question in `QUESTIONS.md`, and the run goes on with the next one. The work is checked at the checkpoints of the plan. When no step can move, all open questions are asked at once.
 
-It hands over control, so only the user can switch it on: the Subagents window of the task page (`harness task autorun on --main-model M --worker-model W --compact N` is the same thing in a terminal, for the person only). No code is typed. The three picks are the model of the chat that schedules, the model of the worker, and the percent of the chat window at which the board compacts the chat. With Harness cost optimization on, a pick left out is `auto`: the model routing picks it ([which model runs what](../../../docs/06-cost-optimization.md#subagents-which-model-runs-what)). With it off, all three are needed. You cannot switch autorun on.
+It hands over control, so only the user can switch it on: the Subagents window of the task page or the super agent's card of the board (`harness task autorun on --main-model M --worker-model W --compact N` is the same thing in a terminal, for the person only). No code is typed. The three picks are the model of the chat that schedules, the model of the worker, and the percent of the chat window at which the board compacts the chat. With Harness cost optimization on, a pick left out is `auto`: the model routing picks it ([which model runs what](../../../docs/06-cost-optimization.md#subagents-which-model-runs-what)). With it off, all three are needed. You cannot switch autorun on.
 
 How many workers run at once is the task's workers switch, set only by the person: `harness task subagents set --workers 2` (1 is off; with autorun on it means one at a time). The spend limit is the task's Credits limit (`harness task subagents set --credits N`). When Copilot's record of the spend cannot be read, the limit does not stop calls.
 
@@ -142,7 +142,7 @@ There is no time limit and no step limit. Run `harness task autorun off --reason
 - **Do not tick a step the worker did not finish.** The reviewer and the user check it.
 - **Do not settle a trade-off the plan does not cover.** The worker takes a safe way and reports it in `took`, or you park the step. The user decides at the end.
 - **Do not start a step after an unpassed checkpoint.** Check it first.
-- **Do not call a subagent other than `worker` and `reviewer`.**
+- **Do not call a subagent other than `worker`, `reviewer` and `mapper`.**
 - **A new session carries on the same run.** Read `TASK.md`, `TODO.md` and `QUESTIONS.md`.
 
 ## Troubleshooting

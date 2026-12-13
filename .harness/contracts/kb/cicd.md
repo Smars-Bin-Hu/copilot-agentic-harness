@@ -34,7 +34,7 @@ From the code: `harness kb cicd <object id or <repository>/<path>>` says which s
 A step names **paths**; a domain's `objects/index.jsonl` names the path of each object. The program joins the two when asked. So a card never lists objects or domains, and a new table under a path that is there needs no change.
 
 - `<repository>/<path>`: a registered target repository. `*` stays inside one folder, `**` goes through all; a path that ends in `/` is all below it.
-- At most three `**` in a path.
+- At most three `**` and six `*` in a path.
 - `<artifact>/<file>`: a file a build made. Which folders it is built from stands once, in `packs` of that artifact in `pipeline.json`.
 
 ## `index.jsonl`
@@ -43,12 +43,33 @@ A step names **paths**; a domain's `objects/index.jsonl` names the path of each 
 {"pipeline": "orders-release", "what": "deploys the orders database and its agent jobs", "kind": "classic release", "definition": 7, "revision": 14, "repos": ["orders-db", "deploy-framework"], "stages": ["DEV", "IST", "QAT", "PRD"], "card": "orders-release/pipeline.md"}
 ```
 
+## `shared.jsonl`
+
+```json
+{"id": "taskgroup:deploy-dacpac", "what": "publishes a dacpac, then runs a script of grants", "used_by": ["orders-release"]}
+```
+
+`what` is required. The program writes `used_by`.
+
+## `pipeline.md`
+
+`# <pipeline>`, a few sentences of what it deploys and how, then `## When you change something`, `## Traps`, `## Not known`. An empty section and a `<...>` left from the template are errors: write "Nothing known." where there is nothing to say.
+
 ## `pipeline.json`
+
+```json
+{"name": "orders-release", "definition": 7, "revision": 14,
+ "artifacts": [{"alias": "_orders", "built_by": "orders-build", "packs": [{"file": "drop/Orders.dacpac", "from": ["orders-db/Orders/**"]}], "level": "verified"}, {"alias": "_framework", "repo": "deploy-framework"}],
+ "stages": [{"name": "DEV", "starts": "when a release starts", "steps": "own"}, {"name": "PRD", "starts": "after DEV", "approval": "Release Owner", "steps": "as DEV", "differs": [{"n": "4", "step": "Back up", "is": "added"}]}],
+ "uses": ["taskgroup:deploy-dacpac"], "variables": ["SqlServer"], "secrets": ["Key"]}
+```
+
+You write `packs`, `level`, `evidence` and, when the repository is registered under another name, `repo`. Everything else in this file is the program's: a rerun writes it again.
 
 | Field | What it holds |
 | --- | --- |
 | `name`, `definition`, `revision` | Which definition, as it was when it was learned. The folder keeps its name when the definition gets another |
-| `artifacts[]` | `alias`; `repo` (files straight from a repository: its registered name), `built_by` (a build) or `source` (anything else, such as a package feed); `packs`: `[{"file": "drop/Orders.dacpac", "from": ["orders-db/Orders/**"]}]`, which folders a built file comes from; `level`, `evidence` |
+| `artifacts[]` | `alias`; `repo` (files straight from a repository: its registered name), `built_by` (a build) or `source` (anything else, such as a package feed); `packs`: `[{"file": "drop/Orders.dacpac", "from": ["orders-db/Orders/**"]}]`, which folders a built file comes from; `level`, `evidence`; `check`, written by the program when the artifact is from another build or repository now |
 | `stages[]` | `name`, `starts`, `approval` (who, when somebody must), `steps`: `own`, `same as <stage>` or `as <stage>` with `differs`: `[{"n": "4", "step": "...", "is": "added"}]`; `is` is `added`, `gone`, `on`, `off` or `changed`; `n` is the number in this stage (for `gone`: in the other), `of` the number in the other stage when it is not the same; `job` when the stage has several; `what` says what changed |
 | `uses[]` | Ids of `shared.jsonl`: `taskgroup:<name>`, `vargroup:<name>` |
 | `variables[]`, `secrets[]` | Names only |
@@ -67,12 +88,12 @@ One line per step of a stage whose steps are its `own`, and per step that anothe
 | `off` | `true` for a step that is turned off. Nothing has to be written about it; what was written before stays |
 | `does` | Required. One sentence |
 | `runs` | The scripts it starts |
-| `deploys` | What it brings to the environment. A file it only reads or checks with goes into `runs`. Left out: it brings nothing. `"unknown"`: it brings something, and which files is not known |
+| `deploys` | What it brings to the environment. A file it only reads or checks with goes into `runs`. Left out: it brings nothing. `"unknown"`: it brings something, and which files is not known. The program writes that for a step that names no file: say which, or take the field out |
 | `picks` | Only when not every file of `deploys` goes: `changed`, `listed`, or `unknown` |
 | `changes` | What is different afterwards, as ids or a few words |
 | `rerun`, `why` | Required. May it run twice? `yes` or `no` with the reason the script or the definition gives; else `unknown`. A rerun that once went well is no reason |
 | `level`, `evidence` | Required: a level of [the standard](README.md). `verified` only when the script was read; with `inferred`, `evidence` says from what |
-| `more` | `pipeline.md#<heading>` when one sentence is not enough |
+| `more` | `pipeline.md#<heading>` (`pipeline.md#traps`) when one sentence is not enough |
 | `group`, `when`, `goes_on_after_an_error` | From the definition |
 | `check` | Written by the program when the step changed in the definition: read it again, correct the line, take `check` out |
 

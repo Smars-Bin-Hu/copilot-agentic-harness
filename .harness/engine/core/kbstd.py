@@ -319,6 +319,8 @@ def check_path(root: Path, folder: Optional[Path]) -> Dict[str, Any]:
     """`kb check --path`: one domain folder anywhere (a migration in a task's DEV/)."""
     if folder is not None and not folder.is_dir():
         raise KbError(say("kb.check.no_folder", folder=folder))
+    if folder is not None and (folder / "steps.jsonl").is_file() and folder.resolve().parent.name == "cicd":
+        raise KbError(say("kbcicd.whole_folder", folder=folder.resolve().parent))
     cicd = folder is not None and folder.resolve().name == "cicd" and not (folder / DOMAIN_FILE).is_file()
     result = _cicd().check_folder(root, folder.resolve()) if cicd else check_domain(root, folder.resolve()) if folder else {}
     result["exit_code"] = 1 if result.get("errors") else 0

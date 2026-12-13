@@ -37,7 +37,7 @@ class CicdCase(HarnessTestCase):
         self.pipe = self.folder / "shop-release"
         self.pipe.mkdir(parents=True)
         (self.folder / "_snapshots").mkdir()
-        self.line = {"pipeline": "shop-release", "what": "deploys the shop", "kind": "classic release", "definition": 7, "revision": 3, "repos": ["shop_db"], "stages": ["DEV", "IST", "PRD", "DR"], "card": "shop-release/pipeline.md"}
+        self.line = {"pipeline": "shop-release", "what": "deploys the shop", "kind": "classic release", "definition": 7, "revision": 3, "repos": ["shop_db", "tools"], "stages": ["DEV", "IST", "PRD", "DR"], "card": "shop-release/pipeline.md"}
         self.facts = {"definition": 7, "revision": 3, "artifacts": [{"alias": "_shop", "built_by": "shop-ci", "packs": [{"file": "drop/Shop.dacpac", "from": ["shop_db/Shop/**"]}]}, {"alias": "_tools", "repo": "tools"}],
                       "stages": [{"name": "DEV", "starts": "now", "steps": "own"}, {"name": "IST", "starts": "after DEV", "steps": "same as DEV"},
                                  {"name": "PRD", "starts": "after IST", "steps": "as DEV", "differs": [{"n": "2", "step": "Back up", "is": "added"}, {"n": "3", "step": "Run load", "is": "off"}, {"n": "2", "step": "Make jobs", "is": "gone"}, {"n": "4", "step": "Report", "is": "on"}]},
@@ -49,9 +49,14 @@ class CicdCase(HarnessTestCase):
                       {"stage": "DEV", "n": "4", "step": "Report", "off": True, "does": "z"},
                       {"stage": "PRD", "n": "2", "step": "Back up", **filled}]
         self.shared = [{"id": "taskgroup:dacpac", "what": "publishes", "used_by": ["shop-release"]}]
-        self.shot = {"definition": 7, "revision": 3, "stages": {"DEV": {"steps": [{"n": step["n"], "job": "J", "name": step["step"], "on": True, "mark": "a"} for step in self.steps[:4]]}, "IST": {}, "PRD": {}, "DR": {}}}
+        self.shot = {"definition": 7, "revision": 3, "stages": {"DEV": {"steps": self.taken("1Publish", "2Make jobs", "3Run load", "4Report-")}, "IST": {"steps": self.taken("1Publish", "2Make jobs", "3Run load", "4Report-")},
+                                                                  "PRD": {"steps": self.taken("1Publish", "2Back up", "3Run load-", "4Report")}, "DR": {"steps": self.taken("1Publish", "2Back up", "3Run load-", "4Report")}}}
         self.card = CARD
         self.write()
+
+    @staticmethod
+    def taken(*names: str) -> list:
+        return [{"n": name[0], "job": "J", "name": name[1:].rstrip("-"), "on": not name.endswith("-"), "mark": "a"} for name in names]
 
     def domain(self, name: str, objects: list) -> None:
         folder = self.kb / "domains" / name
@@ -219,6 +224,26 @@ class Form(CicdCase):
                               (lambda: setattr(self, "card", CARD + "\n## Not known\n"), "not written yet: Not known")):
             change()
             self.assertRegex(self.errors(), words)
+
+    def test_a_stage_that_differs_is_checked_too(self) -> None:
+        back_up = self.steps.pop()
+        self.assertRegex(self.errors(), "PRD adds step #2")
+        self.steps += [back_up, {**back_up, "stage": "IST"}]
+        self.assertRegex(self.errors(), "step IST #2 Back up: pipeline.json does not name")
+
+    def test_the_index_says_what_the_facts_say(self) -> None:
+        self.line.update(stages=["DEV"], definition=8, repos=["x"])
+        found = self.errors()
+        for field in ("stages", "definition", "repos"):
+            self.assertIn(f"says `{field}`", found)
+
+    def test_an_artifact_to_look_at_again(self) -> None:
+        self.facts["artifacts"][0]["check"] = "it was from a"
+        self.assertIn("artifact _shop is to be looked at again", self.errors())
+
+    def test_one_pipeline_is_not_the_folder(self) -> None:
+        with self.assertRaisesRegex(kbstd.KbError, "whole folder"):
+            kbstd.check_path(self.root, self.pipe)
 
     def test_several_jobs_need_their_names(self) -> None:
         self.shot["stages"]["DEV"]["steps"][3]["job"] = "K"

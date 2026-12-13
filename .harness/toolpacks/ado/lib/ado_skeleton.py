@@ -86,8 +86,7 @@ def jsonl(rows: list) -> str:
 
 def source_of(art: dict) -> tuple:
     """("repo" | "built_by" | "source", name) of an artifact: files straight from a repository, what a build made, or anything else (a package feed, a container registry)."""
-    ref, kind = art.get("definitionReference") or {}, str(art.get("type")).lower()
-    name = str((ref.get("definition") or {}).get("name") or (ref.get("repository") or {}).get("name") or "")
+    kind, name = str(art.get("type")).lower(), ado_defview.source_name(art)
     if kind in ("build", "jenkins", "pipeline"):
         return "built_by", name
     return ("repo", name.rsplit("/", 1)[-1]) if kind in ("git", "github", "githubrelease", "bitbucket") else ("source", name)
@@ -97,16 +96,26 @@ def artifacts_of(found: dict, old: dict, sources: dict) -> tuple:
     """(the artifacts for pipeline.json, {repository a path was written with: the one it is now}). What was written by hand stays as long as the definition names the same source as when it
     was read (`sources`, kept in the snapshot)."""
     was = {str(one.get("alias")): one for one in old.get("artifacts") or [] if isinstance(one, dict)}
+    now = {str(art.get("alias") or "") for art in found.get("artifacts") or []}
+    free = [one for alias, one in was.items() if alias not in now]  # their alias is gone: another alias of the same source is the same artifact
     out, moved = [], {}
     for art in found.get("artifacts") or []:
         branch = ((art.get("definitionReference") or {}).get("defaultVersionBranch") or (art.get("definitionReference") or {}).get("branches") or {}).get("name") or ""
-        key, source = source_of(art)
+        (key, source), raw = source_of(art), ado_defview.source_name(art)
+
+        def same(one: dict) -> bool:  # the same source as when it was read; a snapshot of before has none
+            return sources[str(one.get("alias"))] == raw if str(one.get("alias")) in sources else one.get(key) == source
+
         row = {"alias": str(art.get("alias") or ""), **({key: source} if source else {}), **({"branch": branch} if branch else {})}
-        before = was.get(row["alias"]) or {}
-        if before and sources.get(row["alias"], before.get(key)) == source:
-            row.update({name: before[name] for name in ("repo", "packs", "level", "evidence") if name in before})
-        elif before.get("repo"):
-            moved[str(before["repo"])] = source
+        before = was.get(row["alias"]) or next((one for one in free if source and same(one)), {})
+        if before and same(before):
+            row.update({name: before[name] for name in ("repo", "packs", "level", "evidence", "check") if name in before and (name != "repo" or key == "repo")})
+        elif before:
+            if before.get("repo"):
+                moved[str(before["repo"])] = source
+            if before.get("packs"):
+                row.update({name: before[name] for name in ("packs", "level", "evidence") if name in before})
+                row["check"] = f"it was from {sources.get(str(before.get('alias'))) or before.get('built_by') or before.get('repo') or before.get('source')}"
         out.append(row)
     return out, moved
 
@@ -130,6 +139,8 @@ def line_of(row: dict, stage: str, many_jobs: bool, aliases: dict) -> dict:
     if row["keeps_going"]:
         line["goes_on_after_an_error"] = True
     names = [where(name, aliases) for name in ado_defview.files_of(row)]
+    if not any(not name.lower().endswith(RUNS) for name in names):
+        line["deploys"] = "unknown"  # an inline script, a task that names no file: the reader says what it brings, or takes the field out
     for key, rows in (("runs", [name for name in names if name.lower().endswith(RUNS)]), ("deploys", [name for name in names if not name.lower().endswith(RUNS)])):
         if rows:
             line[key] = rows
@@ -213,6 +224,9 @@ def kept(steps: list, old_rows: list, old_marks: dict, moved: dict, revision) ->
             if before is not None:
                 found[at] = before
                 left = [row for row in left if row is not before]
+    def likes(rows: list, mark: str) -> list:
+        return [row for row in rows if mark_of(row) == mark]
+
     out, fresh, again = [], 0, 0
     for at, (line, mark) in enumerate(steps):
         before = found.get(at)
@@ -220,13 +234,16 @@ def kept(steps: list, old_rows: list, old_marks: dict, moved: dict, revision) ->
             fresh += 1
             out.append(line)
             continue
-        hand = {key: before[key] for key in HAND if key in before} if written(before) else {}
+        hand = {key: before[key] for key in HAND if key in before} if written(before) or mark_of(before) == mark else {}  # not read yet and changed: the definition's paths, not the old ones
         if hand and not line.get("off"):
-            old = [name for path in (before.get("runs") or []) + (before.get("deploys") or []) for name in [str(path).partition("/")[0]] if name in moved]
-            named = line.get("runs", []) + line.get("deploys", [])
+            old = [name for key in ("runs", "deploys") for path in (before.get(key) if isinstance(before.get(key), list) else []) for name in [str(path).partition("/")[0]] if name in moved]
+            named = line.get("runs", []) + [name for name in line.get("deploys", []) if isinstance(line["deploys"], list)]
             why = [f"it was called {before.get('step')}"] if before.get("step") != line["step"] else []
             why += [f"the artifact from {old[0]} is from {moved[old[0]] or 'another source'} now"] if old else []
-            if mark_of(before) != mark or why:
+            alike = likes(old_rows, mark)
+            if len({json.dumps([row.get(key) for key in HAND]) for row in alike}) > 1 and len(alike) > sum(1 for _line, one in steps if one == mark):
+                why.append("several steps were just like it, and one is gone: is this its text")
+            if written(before) and (mark_of(before) != mark or why):
                 hand["check"] = f"changed by revision {revision}" + "".join("; " + one for one in why) + (f"; it names {', '.join(named)} now" if named else "")
             elif before.get("check"):
                 hand["check"] = before["check"]
@@ -285,6 +302,8 @@ def release_skeleton(ado, args) -> str:
     stages, steps = read(ado, found, envs, groups, {one["alias"].lower(): one for one in artifacts})
     lines, fresh, again, gone = kept(steps, old_rows, marks_of(shot, old_rows), moved, found.get("revision"))
     ids = list(dict.fromkeys(str(one) for holder in [found, *envs] for one in holder.get("variableGroups") or []))
+    if any(one == "?" for one in names_of(m.group_names(ado, ids))):
+        raise m.Stop(f"the names of the variable groups {', '.join(ids)} cannot be read (a missing right, or a group that is gone): nothing was written. Ask for the right to read the library, then run it again")
     uses = [f"taskgroup:{group.get('name') or key}" for key, group in groups.items()] + [f"vargroup:{one}" for one in names_of(m.group_names(ado, ids))]
     variables = [(key, bool((value or {}).get("isSecret"))) for holder in [found, *envs] for key, value in (holder.get("variables") or {}).items()]
     card = {"name": found.get("name"), "definition": found.get("id"), "revision": found.get("revision"), "artifacts": artifacts, "stages": stages, "uses": uses,
@@ -302,7 +321,7 @@ def release_skeleton(ado, args) -> str:
         if one.get("id") not in uses and name in (one.get("used_by") or []):
             one["used_by"] = [item for item in one["used_by"] if item != name]
     files = {f"{name}/pipeline.json": json.dumps(card, indent=2, ensure_ascii=False) + "\n", f"{name}/steps.jsonl": jsonl(lines),
-             f"_snapshots/{name}.json": json.dumps({"note": f"For the programs only. To read about this pipeline: harness kb cicd {name}", **ado_defview.snapshot(ado, found, envs, groups), "artifacts": {str(art.get("alias") or ""): source_of(art)[1] for art in found.get("artifacts") or []}}, separators=(",", ":"), ensure_ascii=False) + "\n"}
+             f"_snapshots/{name}.json": json.dumps({"note": f"For the programs only. To read about this pipeline: harness kb cicd {name}", **ado_defview.snapshot(ado, found, envs, groups)}, separators=(",", ":"), ensure_ascii=False) + "\n"}
     if not (folder / "pipeline.md").is_file():
         files[f"{name}/pipeline.md"] = CARD.format(name=name)
     files["index.jsonl"] = jsonl(sorted([item for item in index if item is not before] + [row], key=lambda item: str(item.get("pipeline"))))
@@ -319,5 +338,5 @@ def release_skeleton(ado, args) -> str:
     return "\n".join([f"release definition {found.get('id')}  {found.get('name')}  revision {found.get('revision')} -> {args.out}/{name}",
                       f"{len(stages)} stages; {len(lines)} step lines ({off} off): {fresh} new, {len(lines) - fresh - again} kept, {again} to read again, {len(gone)} gone",
                       *([f"these steps are no more in the definition; what was written about them is taken out of steps.jsonl. Use what still holds:", *("  " + json.dumps(row, ensure_ascii=False) for row in lost)] if lost else []),
-                      f"left to write: per step `does`, `changes`, `rerun`, `why`, `level`; which folders each artifact is built from (`packs`); `what` in index.jsonl and shared.jsonl; {name}/pipeline.md",
+                      f"left to write: per step `does`, `deploys` where it says unknown (take the field out when the step brings nothing), `changes`, `rerun`, `why`, `level`, `evidence`; which folders each artifact is built from (`packs`); `what` in index.jsonl and shared.jsonl; {name}/pipeline.md",
                       f"then: harness kb check --path {args.out}"])

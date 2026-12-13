@@ -168,6 +168,68 @@ class Skeleton(view.AdoReleaseSteps):
         self.assertEqual(json.loads((self.folder / "pipeline.json").read_text(encoding="utf-8"))["artifacts"][-1]["repo"], "tools-b")
         self.assertIn("the artifact from tools-corrected is from tools-b now", self.does()[("DEV", "Run load sql")][1])
 
+    def packed(self) -> dict:
+        path = self.folder / "pipeline.json"
+        facts = json.loads(path.read_text(encoding="utf-8"))
+        facts["artifacts"][0].update(packs=[{"file": "drop.zip", "from": ["orders-db/**"]}], level="verified")
+        path.write_text(json.dumps(facts), encoding="utf-8")
+        return facts["artifacts"][0]
+
+    def artifact(self) -> dict:
+        return json.loads((self.folder / "pipeline.json").read_text(encoding="utf-8"))["artifacts"][0]
+
+    def test_packs_go_with_the_artifact(self) -> None:
+        self.filled()
+        self.packed()
+        art = view.DEFINITION["artifacts"][0]
+        art["alias"] = "_orders2"
+        self.run_it()
+        self.assertEqual((self.artifact()["alias"], self.artifact()["packs"][0]["from"], self.artifact().get("check")), ("_orders2", ["orders-db/**"], None))
+        snapshot = OUT + "/_snapshots/orders-release.json"
+        art["definitionReference"]["definition"]["name"] = "orders-build-v2"
+        self.assertIn("artifact _orders2: from orders-build -> orders-build-v2", self.ado("release-steps", "7", "--since", snapshot).stdout)
+        self.run_it()
+        self.assertEqual((self.artifact()["packs"][0]["from"], self.artifact()["check"]), (["orders-db/**"], "it was from orders-build"))
+        self.run_it()
+        self.assertEqual(self.artifact()["check"], "it was from orders-build")
+
+    def test_names_of_variable_groups_that_cannot_be_read(self) -> None:
+        view.DEFINITION["variableGroups"] = [4711]  # the stand-in has no such group
+        done = self.ado("release-skeleton", "7", "--out", OUT)
+        self.assertIn("nothing was written", done.stderr)
+        self.assertFalse(self.folder.exists())
+
+    def test_no_password_of_an_address_and_no_file_of_a_step_that_is_off(self) -> None:
+        for env in view.DEFINITION["environments"][:3]:
+            env["deployPhases"][0]["workflowTasks"][4]["inputs"]["arguments"] = "--get https://svc:Pa55w0rd@host.example/a/data.zip"
+        self.run_it()
+        steps = {row["step"]: row for row in self.steps() if row["stage"] == "DEV"}
+        self.assertEqual(steps["Run load sql"]["deploys"], ["https://host.example/a/data.zip"])
+        self.assertEqual(steps["Deploy database"]["deploys"], ["orders.dacpac"])  # smoke.sql is in a step of the task group that is off
+
+    def test_a_step_that_names_no_file_is_not_known(self) -> None:
+        self.run_it()
+        self.assertEqual({row["step"]: row for row in self.steps()}["Ask the owner"]["deploys"], "unknown")
+
+    def test_a_path_corrected_before_anything_else_stays(self) -> None:
+        self.run_it()
+        rows = self.steps()
+        rows[0]["deploys"] = ["orders-db/sql/mine.sql"]
+        self.write_steps(rows)
+        self.run_it()
+        self.assertEqual(self.steps()[0]["deploys"], ["orders-db/sql/mine.sql"])
+
+    def test_two_steps_just_alike_and_one_is_taken_out(self) -> None:
+        for env in view.DEFINITION["environments"][:3]:
+            tasks = env["deployPhases"][0]["workflowTasks"]
+            tasks.insert(1, copy.deepcopy(tasks[0]))
+        self.run_it()
+        self.write_steps([{**row, "does": f"number {row['n']}"} for row in self.steps()])
+        for env in view.DEFINITION["environments"][:3]:
+            env["deployPhases"][0]["workflowTasks"].pop(0)
+        self.run_it()
+        self.assertIn("just like it", self.does()[("DEV", "Extract files")][1])
+
     def test_other_sources_are_no_repositories(self) -> None:
         kinds = {"GitHub": {"repo": "shop"}, "PackageManagement": {"source": "acme/shop"}, "Build": {"built_by": "acme/shop"}}
         for kind, said in kinds.items():

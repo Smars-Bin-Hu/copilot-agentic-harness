@@ -217,7 +217,7 @@ class AdoReleaseSteps(HarnessTestCase):
         out = self.ok("release-steps", "7", "--stage", "DEV", "--files")
         lines = out.splitlines()
         self.assertEqual(lines[0], "release definition 7  orders-release  revision 14  stage DEV: the files its steps name")
-        self.assertEqual(lines[1:], ["Agent job", "  #1 Extract files: $(System.DefaultWorkingDirectory)/_orders/drop.zip", "  #4 Deploy database: orders.dacpac, smoke.sql",
+        self.assertEqual(lines[1:], ["Agent job", "  #1 Extract files: $(System.DefaultWorkingDirectory)/_orders/drop.zip", "  #4 Deploy database: orders.dacpac",
                                      "  #5 Run load sql: _framework/run.py, sql/load_orders.sql", "  no file named: #2"])
 
     def test_a_snapshot_and_what_changed_since(self) -> None:

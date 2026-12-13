@@ -393,6 +393,16 @@ def ask(root: Path, query: str = "", step: str = "", stage: str = "", folder: Op
 # --- the form ---------------------------------------------------------------------------------------
 
 
+def slug(heading: str) -> str:
+    return re.sub(r"[^\w -]", "", heading.lower()).replace(" ", "-")
+
+
+def repos_of(pipe: Pipeline) -> List[str]:
+    """The repositories the artifacts are from, and those a build packs."""
+    arts = dicts(pipe.facts.get("artifacts"))
+    return sorted({str(one["repo"]) for one in arts if one.get("repo")} | {name.partition("/")[0] for one in arts for pack in dicts(one.get("packs")) for name in words(pack.get("from"))})
+
+
 def check_pipeline(pipe: Pipeline, files: Files) -> Tuple[List[str], List[str]]:
     errors, warnings = list(pipe.bad), []
     card = pipe.folder / CARD
@@ -411,12 +421,17 @@ def check_pipeline(pipe: Pipeline, files: Files) -> Tuple[List[str], List[str]]:
     if not pipe.facts:
         return errors + [say("kbcicd.file_missing", file=FACTS)], warnings
     stages = [str(item.get("name")) for item in pipe.stages()]
-    own = [str(item.get("name")) for item in pipe.stages() if pipe.base_of(item) == str(item.get("name"))]
+    errors += [say("kbcicd.index_differs", field=field, said=json.dumps(pipe.line.get(field)), real=json.dumps(real)) for field, real in (("stages", stages), ("definition", pipe.facts.get("definition")), ("repos", repos_of(pipe)))
+               if pipe.line and pipe.line.get(field) != real]
     for item in pipe.stages():
         if pipe.base_of(item) not in stages:
             errors.append(say("kbcicd.stage_base", stage=item.get("name"), base=pipe.base_of(item)))
         errors += [say("kbcicd.differs", stage=item.get("name"), words=", ".join(CHANGES)) for row in item.get("differs") or [] if not isinstance(row, dict) or row.get("is") not in CHANGES]
     for artifact in dicts(pipe.facts.get("artifacts")):
+        if artifact.get("check"):
+            errors.append(say("kbcicd.artifact_check", alias=artifact.get("alias"), why=artifact["check"]))
+        if artifact.get("repo") and not files.repo(str(artifact["repo"])):
+            warnings.append(say("kbcicd.artifact_repo", alias=artifact.get("alias"), repo=artifact["repo"]))
         for source in [name for pack in dicts(artifact.get("packs")) for name in words(pack.get("from"))]:
             repo, _, glob = source.partition("/")
             if not files.repo(repo) or not glob or wide(glob):
@@ -425,9 +440,10 @@ def check_pipeline(pipe: Pipeline, files: Files) -> Tuple[List[str], List[str]]:
                 (warnings if files.repo(repo) in files.failed else errors).append(files.failed.get(str(files.repo(repo))) or say("kbcicd.path.nothing", path=source))
     seen = set()
     unfilled: Dict[str, List[str]] = {}
-    headings = {re.sub(r"[^\w -]", "", name.lower()).replace(" ", "-") for name in kbstd.anchors(card)} if card.is_file() else set()
+    headings = {slug(name) for name in kbstd.anchors(card)} if card.is_file() else set()
     for step in pipe.steps:
         at = f"{step.get('stage')} {number(step)}"
+        short = " ".join(str(part) for part in (step.get("stage"), step.get("job"), f"#{step.get('n')}") if part)
         key = (step.get("stage"), step.get("job"), str(step.get("n")))
         if not step.get("n") or not step.get("step") or step.get("stage") not in stages:
             errors.append(say("kbcicd.step_field", step=at))
@@ -441,16 +457,16 @@ def check_pipeline(pipe: Pipeline, files: Files) -> Tuple[List[str], List[str]]:
             errors.append(say("kbcicd.step_check", step=at, why=step["check"]))
         for field in ("does", "rerun", "level"):
             if not step.get(field):
-                unfilled.setdefault(field, []).append(f"{step.get('stage')} #{step.get('n')}")
+                unfilled.setdefault(field, []).append(short)
         if step.get("level") == "inferred" and not step.get("evidence"):
-            unfilled.setdefault("evidence", []).append(f"{step.get('stage')} #{step.get('n')}")
+            unfilled.setdefault("evidence", []).append(short)
         if step.get("picks") and step["picks"] not in PICKS:
             errors.append(say("kbcicd.step_picks", step=at, words=", ".join(PICKS)))
         if step.get("rerun") and step["rerun"] not in RERUN or step.get("rerun") in ("yes", "no") and not step.get("why"):
             errors.append(say("kbcicd.step_rerun", step=at))
         if step.get("level") and step["level"] not in kbstd.LEVELS:
             errors.append(say("kbcicd.step_level", step=at, levels=", ".join(kbstd.LEVELS)))
-        if step.get("more") and str(step["more"]).partition("#")[2] not in headings:
+        if step.get("more") and (str(step["more"]).partition("#")[0] != CARD or slug(str(step["more"]).partition("#")[2]) not in headings):
             errors.append(say("kbcicd.step_more", step=at, more=step["more"]))
         for path in words(step.get("runs")) + words(step.get("deploys")):
             found, why = sources(pipe, files, path)
@@ -472,13 +488,17 @@ def check_pipeline(pipe: Pipeline, files: Files) -> Tuple[List[str], List[str]]:
         taken = shot.get("stages") if isinstance(shot.get("stages"), dict) else {}
         if set(taken) != set(stages):
             errors.append(say("kbcicd.snapshot_stages"))
-        for stage in own:
+        for stage in stages:
             there = dicts((taken.get(stage) or {}).get("steps"))
+            rows = pipe.rows(stage)
             many = len({str(row.get("job")) for row in there}) > 1
-            then = [(str(row.get("job")) if many else "", str(row.get("n")), str(row.get("name"))) for row in there]
-            now = [(str(step.get("job") or "") if many else "", str(step.get("n")), str(step.get("step"))) for step in pipe.steps if step.get("stage") == stage]
-            if sorted(then) != sorted(now):
+            then = sorted((str(row.get("job")).lower() if many else "", str(row.get("n")), str(row.get("name")).lower(), bool(row.get("on"))) for row in there)
+            now = sorted((str(row["job"] or "").lower() if many else "", row["n"], str((row["line"] or {}).get("step")).lower(), row["on"]) for row in rows)
+            if then != now:
                 errors.append(say("kbcicd.snapshot_steps", stage=stage))
+            errors += [say("kbcicd.step_no_line", stage=stage, n=row["n"]) for row in rows if row["line"] is None]
+    used = {id(row["line"]) for stage in stages for row in pipe.rows(stage)}
+    errors += [say("kbcicd.step_unused", step=f"{step.get('stage')} {number(step)}") for step in pipe.steps if step.get("stage") in stages and id(step) not in used]
     for file in sorted(pipe.folder.iterdir()):
         if file.is_file() and file.suffix in kbstd.TEXT_SUFFIXES:
             hit = kbstd.LOCAL_PATH.search(file.read_text(encoding="utf-8", errors="replace"))

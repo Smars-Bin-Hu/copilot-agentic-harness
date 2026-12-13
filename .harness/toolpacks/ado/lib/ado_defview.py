@@ -285,9 +285,10 @@ def files_of(row: dict) -> list:
     seen: list = []
     for value in row["inputs"].values():
         for name in FILE.findall(str(value)):
+            name = re.sub(r"//[^/@]*@", "//", name)  # a name and a password in an address
             if name not in seen:
                 seen.append(name)
-    for inner in row["inside"]:
+    for inner in [one for one in row["inside"] if one["on"]]:
         seen += [name for name in files_of(inner) if name not in seen]
     return seen
 
@@ -308,6 +309,12 @@ def mark(row: dict) -> str:
     return hashlib.sha1(whole_key(row).encode("utf-8")).hexdigest()[:12]
 
 
+def source_name(art: dict) -> str:
+    """Where an artifact is from, as the definition names it: a build, a repository, a feed."""
+    ref = art.get("definitionReference") or {}
+    return str((ref.get("definition") or {}).get("name") or (ref.get("repository") or {}).get("name") or "")
+
+
 def snapshot(ado, found: dict, envs: list, groups: dict) -> dict:
     stages = {}
     for env in envs:
@@ -315,7 +322,7 @@ def snapshot(ado, found: dict, envs: list, groups: dict) -> dict:
         stages[str(env.get("name"))] = {"starts": starts(env), "before": m.approvers(env.get("preDeployApprovals")), "after": m.approvers(env.get("postDeployApprovals")),
                                         "steps": [{"n": row["n"], "job": row["job"], "name": row["name"], "on": row["on"], "mark": mark(row)} for row in rows]}
     return {"definition": found.get("id"), "name": found.get("name"), "revision": found.get("revision"), "read": time.strftime("%Y-%m-%d", time.gmtime()),
-            "variables": sorted(found.get("variables") or {}), "stages": stages,
+            "variables": sorted(found.get("variables") or {}), "stages": stages, "artifacts": {str(art.get("alias") or ""): source_name(art) for art in found.get("artifacts") or []},
             "task_groups": {str(group.get("name") or key): group.get("revision") for key, group in sorted(groups.items(), key=lambda pair: str(pair[0])) if group}}
 
 
@@ -348,6 +355,9 @@ def since_text(old: dict, new: dict) -> str:
     for key, word in (("variables", "variable"),):
         gone, more = sorted(set(old.get(key) or []) - set(new[key])), sorted(set(new[key]) - set(old.get(key) or []))
         lines += [f"  {word} {one}: gone" for one in gone] + [f"  {word} {one}: new" for one in more]
+    if isinstance(old.get("artifacts"), dict):  # a snapshot of before 0.6.0-smars.5 has none
+        lines += [f"  artifact {one}: from {old['artifacts'].get(one) or 'nothing'} -> {new['artifacts'].get(one) or 'nothing'}"
+                  for one in sorted({*old["artifacts"], *new["artifacts"]}) if old["artifacts"].get(one) != new["artifacts"].get(one)]
     groups_was = old.get("task_groups") or {}
     for name, revision in new["task_groups"].items():
         if name in groups_was and groups_was[name] != revision:

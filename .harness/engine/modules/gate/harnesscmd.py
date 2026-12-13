@@ -10,7 +10,7 @@ command out in full. It reads the same lines through `bash -c`, `pwsh -Command`,
 from __future__ import annotations
 
 import re
-from typing import Any, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from core import messages, personcmds
 
@@ -143,6 +143,28 @@ def job_task_refusal(command: str, bound: str, root: Any = None) -> Optional[str
                 name = value.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
                 if name != mine:
                     return name
+    return None
+
+
+def job_probe_refusal(command: str, root: Any, folder: Any = None) -> Optional[Dict[str, str]]:
+    """A `harness job watch` whose `--probe` is a write, or a read the policy holds for the person, is refused here: the command takes only a read that passes by itself, so an approval (what the gate asks for
+    otherwise) would lead nowhere. The message key and the system; None when the probe is fine or cannot be told here (the gate and the command then judge it as before)."""
+    if "job" not in command:
+        return None
+    from core import watches
+
+    words, _unreadable = call_words(command)
+    for args in words:
+        positional = [item for item in args if not item.startswith("-")]
+        if [item.lower() for item in positional[:2]] != ["job", "watch"]:
+            continue
+        for index, word in enumerate(args):
+            value = args[index + 1] if word == "--probe" and index + 1 < len(args) else word[len("--probe="):] if word.startswith("--probe=") else None
+            if value is None:
+                continue
+            ok, system, _env, why = watches.judge(root, value, folder)
+            if not ok and why in ("job.not_read", "job.not_allowed"):
+                return {"key": why, "system": system or "-"}
     return None
 
 

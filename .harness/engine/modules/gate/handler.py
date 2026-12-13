@@ -159,6 +159,9 @@ def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: d
     other = harnesscmd.job_task_refusal(event.command, str(ctx.state.get("active_task") or ""), ctx.root)  # 1.9 (LJ-3): a job is watched for this chat's own task only
     if other:
         return Decision(permission="deny", reason=rules.say("job.other_task", task=other), facts={"kind": "job-other-task"})
+    probe = harnesscmd.job_probe_refusal(event.command, ctx.root, (ctx.root / held) if held else None)
+    if probe:
+        return Decision(permission="deny", reason=rules.say(probe["key"], system=probe["system"]), facts={"kind": "job-probe"})
     said = scriptcheck.dynamic_refusal(event.command, policy, admin=bool(ctx.admin))  # hook speed round 3 (red team): a write whose target is built at run time (`d=.harness; printf x > $d/runtime/x.json`) and names a guardrail folder
     if said:
         return Decision(permission="deny", reason=said, facts={"kind": "dynamic-guardrail"})

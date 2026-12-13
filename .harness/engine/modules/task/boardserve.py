@@ -102,7 +102,7 @@ KNOWN_POST = frozenset((
     "/api/act", "/api/answer", "/api/archive", "/api/autorun/answers", "/api/autorun/on", "/api/autorun/stop", "/api/batch", "/api/bgstop", "/api/board", "/api/callrecord", "/api/cancel",
     "/api/chatconfig", "/api/close", "/api/compact", "/api/company", "/api/confirm", "/api/connections", "/api/copilot-account", "/api/create",
     "/api/desk", "/api/doctor-again", "/api/draft", "/api/export", "/api/extend", "/api/file", "/api/fileop", "/api/gh", "/api/guardon", "/api/held", "/api/hook-ack", "/api/host", "/api/inbox",
-    "/api/intake", "/api/integrity", "/api/kb", "/api/language", "/api/live", "/api/machine", "/api/making", "/api/meter", "/api/pair", "/api/propose/dismiss", "/api/propose/start", "/api/queue",
+    "/api/intake", "/api/integrity", "/api/jobwatch", "/api/kb", "/api/language", "/api/live", "/api/machine", "/api/making", "/api/meter", "/api/pair", "/api/propose/dismiss", "/api/propose/start", "/api/queue",
     "/api/reach", "/api/ready", "/api/reboard", "/api/reopen", "/api/report/save", "/api/resume", "/api/retake", "/api/rewind", "/api/rounds", "/api/run", "/api/send", "/api/setting",
     "/api/setup", "/api/shutdown", "/api/skill", "/api/status", "/api/storage", "/api/steer", "/api/stop", "/api/subagents", "/api/super", "/api/super/ask", "/api/super/clean", "/api/super/history",
     "/api/super/history/act", "/api/think", "/api/super/learned", "/api/super/loops", "/api/super/power", "/api/super/preview", "/api/super/pulse", "/api/super/recharge", "/api/super/route", "/api/super/seen", "/api/super/send",
@@ -1206,6 +1206,21 @@ class Board:
             except Exception:  # noqa: BLE001
                 pass
 
+    def _watch_rows(self, rows: List[Dict[str, Any]]) -> None:
+        """`watch` on an open row with watched jobs (core/watches.py `page`): the Live line and the mark in the list draw it. `watching`: how many still run (such a task does not rest). One stat for a task with none."""
+        for row in rows:
+            if row.get("status") != "open":
+                continue
+            try:
+                name = task_ops.name_of(str(row["task"]))
+                if not watches.file_of(self.root, name).is_file():
+                    continue
+                jobs = watches.page(self.root, name, self.watch_say)
+            except Exception:  # noqa: BLE001 - a mark is a help: the row goes without it
+                continue
+            if jobs:
+                row["watch"], row["watching"] = jobs, sum(1 for job in jobs if job["state"] == watches.WATCHING)
+
     def _cid_row(self, row: Dict[str, Any]) -> None:
         cid = self.link.cid_of(str(row.get("name") or ""))  # 1.9.x: the row of a task the page made carries the cid of that call, so the page's pending row goes in the frame the real one comes
         if cid:
@@ -1220,6 +1235,7 @@ class Board:
         step changed the row's state (`moved`) or the row waits for an ask (`asked`). `sort`: sort the list between the steps as the full build does."""
         self.link.overlay(rows)
         self._think_rows(rows)
+        self._watch_rows(rows)
         info: Dict[int, Dict[str, Any]] = {}
         for row in rows:
             self._cid_row(row)
@@ -1576,6 +1592,7 @@ class Board:
     # --- watched jobs (1.9, the long job watch: core/watches.py) ------------------------------------------------------
 
     WATCH_IDLE_S = 60.0  # the longest the watcher sleeps: a job handed over meanwhile is noticed at once (`watch` notice) or by then
+    WATCH_ALL_S = 900.0  # between two listings of every task folder for jobs: the net under the notices
     WATCH_JUMP_S = 120.0  # the clock moved this much more than the sleep: the computer slept; every job is looked at at once (LJ-8)
 
     def watch_heard(self, task: str, part: str) -> None:
@@ -1583,7 +1600,20 @@ class Board:
         Not a listener of core.notify: a listener in this process would keep the process's own notices from going out (notify sends only when nobody listens), and jobs are handed over by commands only."""
         nudge = getattr(self, "watch_nudge", None)
         if part == "watch" and nudge is not None:
+            self.watch_new = getattr(self, "watch_new", frozenset()) | {str(task)}  # a new set each time: the round takes the old one whole
             nudge.set()
+
+    def watch_names(self) -> List[str]:
+        """The tasks with a job to look at or an end to tell. Told, not searched: `harness job watch` names its task in a notice (`watch_heard`; it says it again until the board has looked). All task folders are
+        listed at the start, after the computer slept, and every WATCH_ALL_S as the net for a notice that never came; not every minute while nothing is watched."""
+        now = time.monotonic()
+        kept = getattr(self, "watch_known", None)
+        if kept is None or now - kept[0] >= self.WATCH_ALL_S:
+            kept = (now, set(watches.all_tasks(self.root)))
+        fresh, self.watch_new = getattr(self, "watch_new", frozenset()), frozenset()
+        names = watches.open_tasks(self.root, sorted(kept[1] | fresh))
+        self.watch_known = (kept[0], set(names))
+        return names
 
     def watch_wait(self, seconds: float) -> bool:
         """Sleep until the next look is due, a job is handed over, or the board stops (True)."""
@@ -1610,6 +1640,7 @@ class Board:
             if wait(delay):
                 return
             if clock() - before > delay + self.WATCH_JUMP_S:
+                self.watch_known = None  # every task folder is listed again
                 try:
                     watches.look_all_now(self.root)
                 except Exception:  # noqa: BLE001
@@ -1622,7 +1653,8 @@ class Board:
         skip = getattr(self, "watch_skip", None)
         if skip is None:
             skip = self.watch_skip = {}  # (task, id) -> until when: a job whose look and whose error mark both failed (a lock) is not tried again every second
-        for name, watch_id in watches.due(self.root, now):
+        names = self.watch_names()
+        for name, watch_id in watches.due(self.root, now, names):
             if skip.get((name, watch_id), 0) > now:
                 continue
             found = tasks.read(self.root, f"{tasks.TASKS_DIR}/{name}") or {}
@@ -1638,12 +1670,12 @@ class Board:
                         skip[(name, watch_id)] = now + self.WATCH_IDLE_S
                     continue
             notify.changed(self.root, name, "wait")
-        for name in set(watches.all_tasks(self.root)):
+        for name in names:
             try:
                 self.watch_wake(name)
             except Exception:  # noqa: BLE001
                 continue
-        nxt = watches.next_due(self.root)
+        nxt = watches.next_due(self.root, names)
         if skip:
             skip = {key: until for key, until in skip.items() if until > time.time()}
             self.watch_skip = skip
@@ -1877,13 +1909,15 @@ class Board:
         if row is None or not row.get("state_why"):
             return self.link.live(task, base, have)
         version = int(row.get("state_v") or 0)
-        moved = bool(seen) and seen != str(version)  # the page holds an older state of this row than the board has
+        jobs = row.get("watch")
+        mark = str(version) + ("%010d" % int(hashlib.sha256(json.dumps(jobs, sort_keys=True).encode("utf-8")).hexdigest()[:8], 16) if jobs else "")  # the watched jobs of the row count too: a look, an end or a button of the page shows at once
+        moved = bool(seen) and seen != mark  # the page holds an older state of this row than the board has
         answer = self.link.live(task, (base + "~" if base else "") if moved else base, have)  # "~": a rev that never matches, so the chat is answered again, but `have` still counts (a rev of this chat), so the items the page holds stay stubs
         if answer.get("same"):
             return {"rev": rev, "same": True}
         out = dict(answer)
-        out["rev"] = f"{answer.get('rev', '')}|{version}"
-        out["row"] = {"state": row["state"], "why": row["state_why"], "v": version, "since": str(row.get("working_since") or ""), **({"promoted": str(row["promoted_wait"])} if row.get("promoted_wait") else {})}
+        out["rev"] = f"{answer.get('rev', '')}|{mark}"
+        out["row"] = {"state": row["state"], "why": row["state_why"], "v": version, "since": str(row.get("working_since") or ""), **({"promoted": str(row["promoted_wait"])} if row.get("promoted_wait") else {}), **({"watch": jobs} if jobs else {})}
         return out
 
     def peek_row(self, name: str) -> Optional[Dict[str, Any]]:
@@ -3584,6 +3618,21 @@ class Board:
             pass
         return {"stopped": done.get("stopped", False)}
 
+    def jobwatch(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """The person on one watched job (`id`, as the page lists it): `do` = `stop` (no more looks; the job goes on and the agent is not woken for it), `again` (look again) or `tell` (the message that
+        may not have arrived goes once more). The watcher is told, so the look or the message comes at once."""
+        task, _found = self.target(data)
+        name, ident, do = task.split("/")[-1], str(data.get("id", ""))[:40], str(data.get("do", ""))
+        if do not in ("stop", "again", "tell") or watches.find(self.root, name, ident) is None:
+            raise CommandError(say("ask.refused.shown"))
+        if do == "tell":
+            watches.send_again(self.root, name, ident)
+        else:
+            watches.set_state(self.root, name, ident, watches.STOPPED if do == "stop" else watches.WATCHING, why="job.stopped" if do == "stop" else "")
+        if do != "stop":
+            self.watch_heard(name, "watch")
+        return {"done": do}
+
     def stop(self, data: Dict[str, Any]) -> Dict[str, Any]:
         task, found = self.target(data)
         try:
@@ -4454,7 +4503,7 @@ def handler_for(board: Board) -> type:
                     return self.answer(200, {"result": result})
                 except Exception as error:  # noqa: BLE001 - a refusal is shown on the page
                     return self.answer(409, {"error": str(error)})
-            if path in ("/api/send", "/api/steer", "/api/queue", "/api/unqueue", "/api/stop", "/api/resume", "/api/compact", "/api/draft", "/api/setting", "/api/think", "/api/chatconfig", "/api/undo", "/api/rewind", "/api/verdict", "/api/export", "/api/confirm", "/api/answer", "/api/title", "/api/bgstop", "/api/guardon", "/api/retake", "/api/subagents"):  # talk to the chat, its settings, the Gate verdicts, the Subagents switches: the paired browser, nothing else
+            if path in ("/api/send", "/api/steer", "/api/queue", "/api/unqueue", "/api/stop", "/api/resume", "/api/compact", "/api/draft", "/api/setting", "/api/think", "/api/chatconfig", "/api/undo", "/api/rewind", "/api/verdict", "/api/export", "/api/confirm", "/api/answer", "/api/title", "/api/bgstop", "/api/jobwatch", "/api/guardon", "/api/retake", "/api/subagents"):  # talk to the chat, its settings, the Gate verdicts, the Subagents switches: the paired browser, nothing else
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 try:

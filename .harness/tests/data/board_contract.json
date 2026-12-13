@@ -92,6 +92,7 @@
   "kbatlas.js": {},
   "live.js": {
    "/api/bgstop": 1,
+   "/api/jobwatch": 1,
    "/api/live": 10
   },
   "lobby.js": {
@@ -573,6 +574,7 @@
    "/api/guardon",
    "/api/hook-ack",
    "/api/integrity",
+   "/api/jobwatch",
    "/api/making",
    "/api/queue",
    "/api/report/save",
@@ -902,6 +904,11 @@
    "/api/integrity": {
     "callers": [
      "readyui.js"
+    ]
+   },
+   "/api/jobwatch": {
+    "callers": [
+     "live.js"
     ]
    },
    "/api/kb": {

@@ -11,6 +11,26 @@ The releases of the line `smars-beta` (2.x) are the last part of this page: [The
 
 To see which version you have: `harness --version`.
 
+## 1.9.33 (2026-12-12)
+
+### Added
+
+- The board shows the jobs it watches. The Live tab's line of background work names each one with the time it has run; open it for what the last look printed and three buttons: stop looking, look again, tell the agent again. The task list shows a small eye on a task with a watched job.
+
+### Changed
+
+- Long job watch: without `--give-up` the board gives up after 6 hours (after 24 hours when the expected time is 6 hours or more). Before, it was three times the agent's guess, so a wrong guess ended the watch too early.
+- Long job watch: `harness job watch` runs the read once at once and shows the agent what it printed. A read that fails is refused on the spot and nothing is watched. Before, the agent heard of it only after three failed looks.
+- Long job watch: a short job is looked at more often, so the agent hears soon after it ended.
+- The board is told when autorun or a watched job changes; it no longer reads every task's files again and again to find out. It reads fewer files, idle and at work.
+
+### Fixed
+
+- Long job watch: a read that finds no row of the job looked like a job that still runs. The agent is told after about two minutes.
+- Long job watch: a command that writes, given as the read (`--probe`), is refused at once and asks for no approval.
+- `harness job wait` on a long job answers at once that the board will wake the agent, in place of holding its turn.
+- The skill `sqlserver-jobs` (SQL Server pack 1.3.6) keeps `-b` in its read: without it `sqlcmd` ends without an error after a SQL error, and the job looked as if it still ran.
+
 ## 1.9.32 (2026-12-12)
 
 ### Changed
@@ -981,6 +1001,12 @@ To see which version you have: `harness --version`.
 ## The smars-beta line
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
+
+## 2.0.6 (2026-12-12)
+
+### Changed
+
+- Holds 1.9.33: the board shows the jobs it watches, with buttons to stop looking, look again and tell the agent again; `harness job watch` runs the read once and shows what it printed; the board gives up after 6 hours by default; it is told of autorun and watched jobs instead of reading every task. The details are under 1.9.33.
 
 ## 2.0.5 (2026-12-12)
 

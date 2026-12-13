@@ -170,6 +170,7 @@ html.br-board main.br-main>:not(.br-top){margin-left:max(28px,calc(50% - 562px))
 .mk-st .mk-why{color:var(--soft)}.mk-guard:disabled{opacity:.6;cursor:default}  /* 1.9.2 (F2): the reason is one grey line (its whole text is the hover); the button is off while its call runs */
 /* 1.9.2 (U2, P3): two small marks after a task's name: the orange triangle (a connection is open to the agent: no asking), the grey moon (the board rests from looking at it). Neither covers the name: it is cut first. */
 .br-row .nmw .mk-open,.br-row .nmw .mk-rest{flex:none;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:5px;cursor:help}
+.br-row .nmw .mk-job{flex:none;display:inline-flex;align-items:center;gap:3px;height:18px;border-radius:5px;padding:0 2px;font:12px var(--ui);color:var(--soft);cursor:help}.br-row .nmw .mk-job.j-lost,.br-row .nmw .mk-job.j-unsure{color:var(--hot)}.br-row .nmw .mk-job.j-failed{color:var(--bad)}.br-row .nmw .mk-job:hover,.br-row .nmw .mk-job:focus-visible{background:var(--hover)}
 .br-row .nmw .mk-open{color:var(--good-dot)}.br-row .nmw .mk-rest{color:var(--soft)}
 .br-row .nmw .mk-open:hover,.br-row .nmw .mk-rest:hover,.br-row .nmw .mk-open:focus-visible,.br-row .nmw .mk-rest:focus-visible{background:var(--hover)}
 tr.making td.state{max-width:0;overflow:hidden}

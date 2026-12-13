@@ -1497,7 +1497,7 @@ const LIVE = (function () {
     const taken = rows.map((row) => STATEV.take(row, name));
     return taken[taken.length - 1];
   }
-  const rowOfAnswer = (task, one) => ({name: task, state: one.state, state_why: one.why, state_v: one.v, working_since: one.since, promoted_wait: one.promoted || ""});
+  const rowOfAnswer = (task, one) => ({name: task, state: one.state, state_why: one.why, state_v: one.v, working_since: one.since, promoted_wait: one.promoted || "", watch: one.watch});
   function paintLife(data) {
     const bound = Boolean(data && data.bound);
     const row = bound ? stateNow() : null, info = row ? stateInfo(row, true) : null;
@@ -1531,25 +1531,66 @@ const LIVE = (function () {
     // B15: while it works, what it does now: the host's own words when it gives some (loading plugins, settings), else the step that runs, else that it waits for the model
     lifeDoing.hidden = !doing;
     setText(lifeDoing, doing ? "\u00b7 " + doing : "");
-    // B16: shells and subagents that run on after their call, after the round too
-    const back = bound && Array.isArray(data.background) ? data.background : [];
-    lifeBack.hidden = !back.length;
-    setText(lifeBack, back.length ? t("desk.live.background", {n: back.length}) : "");
-    if (!back.length) backList.hidden = true;
-    const sig = JSON.stringify(back);
-    if (backList.dataset.sig !== sig) {
-      backList.dataset.sig = sig;
-      backList.replaceChildren(...back.map((work) => {
-        const shell = work.kind === "shell";
-        const stop = shell ? h("button", {type: "button", class: "act lt-bstop"}, t("desk.live.background.stop")) : null;
-        const said = h("span", {class: "bad lt-bsaid"});
-        if (stop) stop.addEventListener("click", () => {
-          stop.disabled = true; stop.textContent = t("board.serve.working");  // 1.9.x: worked out behind (actions.js)
-          ACTIONS.call("/api/bgstop", {task: st.task.split("/").pop(), id: work.id}, {act: "bgstop", key: work.id}).then(() => { setText(said, ""); kick(); }, (error) => { stop.disabled = false; stop.textContent = t("desk.live.background.stop"); setText(said, (error && error.message) || String(error)); });
-        });
-        return h("li", null, h("span", {class: shell ? "lt-bcmd" : "lt-bname"}, shell ? "$ " + (work.command || work.label || "") : (work.label || work.kind || "")), stop, said);
-      }));
-    }
+    paintBack(bound && Array.isArray(data.background) ? data.background : [], bound ? JOBS.list(jobRow()) : [], kind === "calm" && !doing);
+  }
+  // B16: what runs on after the turn, in one place: the shells and subagents of the chat, and the jobs on a server that the board watches for it (`harness job watch`). One: its name and how long it has run; several:
+  // how many. The colour is the most urgent one's. It opens to the list; a name opens the job's details.
+  const jobRow = () => { const name = st.task ? st.task.split("/").pop() : ""; return (typeof STORE !== "undefined" && STORE.on() && name ? STORE.get(name) : null) || st.row; };  // before the store has the row: the Live answer's
+  let openJob = "", backSig = "";
+  const lookedAt = (stamp) => timeWords(new Date(stamp * 1000).toISOString());
+  const jobTable = (pairs) => h("table", null, pairs.filter((pair) => pair[1]).map(([key, value]) => h("tr", null, h("td", null, t("desk.live.job." + key)), h("td", null, value))));
+  const far = (stamp) => shortClock(Math.max(0, stamp - JOBS.now()));
+  const placeOf = (job) => [job.system, String(job.env || "").toUpperCase()].filter(Boolean).join(" \u00b7 ");
+  const agentWord = (job) => job.told === "unsure" ? t("desk.live.job.agent.unsure") : ["message", "stop", "prompt", "wait"].includes(job.told) ? t("desk.live.job.agent.told") : t("desk.live.job.agent.soon");
+  function jobCard(job) {
+    const is = job.state === "watching", lost = job.state === "timeout" || job.state === "blind";
+    return jobTable([["system", placeOf(job)], ["why", lost ? h("span", {class: "hotw"}, job.why) : ""],
+      ["last", job.last_at ? [t("desk.live.job.ago", {time: shortClock(JOBS.now() - job.last_at)}), !lost && job.last && job.last !== "-" ? [" \u00b7 ", h("code", null, job.last)] : null] : ""],
+      ["next", is && job.next_at ? t("desk.live.job.in", {time: far(job.next_at)}) : ""], ["guess", is && job.expect ? t("desk.live.job.about", {time: shortClock(job.expect)}) : ""],
+      ["giveup", is ? t("desk.live.job.in", {time: far(job.created + job.give_up)}) : ""], ["then", job.then], ["job", lost ? t("desk.live.job.mayrun") : ""], ["agent", is ? t("desk.live.job.agent.wakes") : job.state === "stopped" ? "" : agentWord(job)]]);
+  }
+  const jobOpen = (job) => h("div", {class: "wj-o"}, jobTable([["system", placeOf(job)], ["last", job.last_at ? [lookedAt(job.last_at), job.last && job.last !== "-" ? [" \u00b7 ", h("code", null, job.last)] : null] : ""],
+    ["then", job.then], ["looks", String(job.looks || 0) + (job.errors ? " \u00b7 " + job.errors + " \u2717" : "")], ["read", h("code", null, job.probe)],
+    ["words", ["\u2713 ", h("code", null, job.done), job.fail ? [" \u00b7 \u2717 ", h("code", null, job.fail)] : null]], ["output", job.looks ? h("code", null, job.out) : ""]]));
+  function backButton(icon, tip, act) {  // the one button of a line: it says what went wrong beside itself
+    const said = h("span", {class: "bad lt-bsaid"});
+    const button = h("button", {type: "button", class: "wj-b", title: tip, "aria-label": tip}, uiIcon(icon, 13));
+    button.addEventListener("click", () => { button.disabled = true; act().then(() => { setText(said, ""); kick(); }, (error) => { button.disabled = false; setText(said, (error && error.message) || String(error)); }); });
+    return [button, said];
+  }
+  const jobDo = (job, act) => () => ACTIONS.call("/api/jobwatch", {task: st.task.split("/").pop(), id: job.id, do: act}, {act: "jobwatch", key: job.id});
+  function jobLine(job) {
+    const kind = JOBS.kind(job);
+    const name = h("button", {type: "button", class: "wj-n", "data-tip": "job", "aria-expanded": String(openJob === job.id)}, job.label);
+    name._tip = () => jobCard(job);
+    name.addEventListener("click", () => { openJob = openJob === job.id ? "" : job.id; paintLife(st.data); });
+    const button = kind === "run" ? backButton("eye-off", t("desk.live.job.stop"), jobDo(job, "stop")) : kind === "lost" || kind === "off" ? backButton("again", t("desk.live.job.again"), jobDo(job, "again")) : kind === "unsure" ? backButton("bell", t("desk.live.job.tell"), jobDo(job, "tell")) : null;
+    return h("li", {class: "wj j-" + kind, "data-id": job.id}, h("span", {class: "wj-i"}, uiIcon(JOBS.icon(job), 14)), name, kind === "run" ? null : h("span", {class: "wj-w"}, t("desk.live.job." + kind)), JOBS.time(job), button || h("span", {class: "wj-b none"}), openJob === job.id ? jobOpen(job) : null);
+  }
+  function workLine(work) {
+    const shell = work.kind === "shell";
+    return h("li", {class: "wj", "data-id": work.id || ""}, h("span", {class: "wj-i"}, uiIcon(shell ? "run" : "agent", 14)), h("span", {class: shell ? "lt-bcmd" : "lt-bname", title: shell ? work.command || work.label || "" : null}, shell ? "$ " + (work.command || work.label || "") : (work.label || work.kind || "")),
+      shell ? backButton("square", t("desk.live.background.stop"), () => ACTIONS.call("/api/bgstop", {task: st.task.split("/").pop(), id: work.id}, {act: "bgstop", key: work.id})) : null);
+  }
+  function paintBack(back, jobs, calm) {
+    const live = jobs.filter((job) => !["done", "off"].includes(JOBS.kind(job))), n = live.length + back.length, first = live[0];
+    const lone = n === 1 ? (first ? [h("span", {class: "lt-bn"}, first.label), JOBS.time(first)] : h("span", {class: "lt-bn"}, back[0].kind === "shell" ? "$ " + (back[0].command || back[0].label || "") : (back[0].label || back[0].kind || ""))) : null;
+    if (calm && live.some((job) => job.state === "watching")) { lifeDoing.hidden = false; setText(lifeDoing, "\u00b7 " + t("desk.live.job.waits")); }
+    lifeBack.hidden = !(n || jobs.length);
+    if (lifeBack.hidden) { backList.hidden = true; lifeBack.setAttribute("aria-expanded", "false"); }
+    const sig = JSON.stringify([back, jobs, openJob]);
+    if (backSig === sig) return;
+    backSig = sig;
+    setClass(lifeBack, "lt-back " + (first ? "j-" + JOBS.kind(first) : n ? "" : "j-ended"));
+    lifeBack.replaceChildren(uiIcon(first ? JOBS.icon(first) : back.length ? (back[0].kind === "shell" ? "run" : "agent") : JOBS.icon(jobs[0] || {}), 13), ...(lone ? [lone].flat() : [h("span", null, n ? t("desk.live.background", {n}) : t("desk.live.job.ended", {n: jobs.length}))]));
+    // drawn again after a look of the board: the card the person reads and the button the keyboard is on stay
+    const idOf = (node) => { const line = node && node.closest("li"); return line ? line.dataset.id : ""; };
+    const read = idOf(backList.querySelector("[aria-describedby=hover-card]")), at = backList.contains(document.activeElement) ? [idOf(document.activeElement), document.activeElement.classList[0]] : null;
+    backList.replaceChildren(...live.map(jobLine), ...back.map(workLine), ...jobs.filter((job) => !live.includes(job)).map(jobLine));
+    const lineOf = (id) => Array.from(backList.children).find((line) => line.dataset.id === id);
+    const name = read && lineOf(read) ? lineOf(read).querySelector(".wj-n") : null, node = at && lineOf(at[0]) ? lineOf(at[0]).querySelector("." + at[1]) : null;
+    if (node) HOVER.quietly(() => node.focus({preventScroll: true}));
+    if (name) HOVER.open(name);
   }
   function doingNow() {  // the newest item of the round that runs: a call (its word and target), a thought; nothing running: the model has the turn
     const items = order().map((id) => st.full.get(id)).filter(Boolean);
@@ -1645,6 +1686,8 @@ const LIVE = (function () {
     STORE.watch(() => {
       if (!STORE.on() || !st.task) return;
       const name = st.task.split("/").pop(), row = STORE.get(name);
+      const jobs = row && row.watch ? JSON.stringify(row.watch) : "";
+      if (jobs !== (st.jobs || "")) { st.jobs = jobs; if (st.data) paintLife(st.data); }  // a watched job was looked at, ended, or the person pressed its button
       if (st.storeName !== name) { st.storeName = name; st.storeV = row ? row.v : undefined; st.storeSV = row ? row.state_v : undefined; return; }
       if (row && !row.pending && row.state_v !== st.storeSV) { st.storeSV = row.state_v; if (st.data) { paintLife(st.data); paintBar(st.data); } }  // 1.9.2 (U8): the line and the bar follow the row in the frame the list does
       if (!row || row.pending || row.v === st.storeV) return;

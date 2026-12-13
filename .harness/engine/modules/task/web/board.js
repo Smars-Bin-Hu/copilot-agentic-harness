@@ -380,7 +380,7 @@
     const bell = (row.warn && row.warn.length) || late ? tipped(h("span", {class: "badge hot", tabindex: "0", role: "img", "aria-label": t("board.warn.label")}, uiIcon("bell", 12)), () => warnCard(row)) : null;
     const tick = view.select && row.status === "closed" && canArchive ? h("input", {type: "checkbox", class: "tick", "aria-label": row.name}) : null;
     if (tick) { tick.checked = selected.has(row.name); tick.addEventListener("change", () => { tick.checked ? selected.add(row.name) : selected.delete(row.name); drawSelection(); }); }
-    return h("div", {class: "nmw"}, tick, link, copyIcon(() => row.name, t("br.copyname"), "br-copyi"), bell, openMark(row), restMark(row));  // 1.9.5: the copy icon after the name (it was ⋯ > Copy task name)
+    return h("div", {class: "nmw"}, tick, link, copyIcon(() => row.name, t("br.copyname"), "br-copyi"), bell, jobMark(row), openMark(row), restMark(row));  // 1.9.5: the copy icon after the name (it was ⋯ > Copy task name)
   }
   // 1.9.2 (U2), 1.9.5: a small green connection mark (the one colour of "on"; the triangle is for warnings only) after the name while a connection (or the task's items) is open to the agent: writes and runs there go through without asking. The hover lists them. No number: the task page head has it.
   function openMark(row) {
@@ -388,6 +388,14 @@
     if (row.status !== "open" || !names.length) return null;
     const tip = t("ts.env.strip", {names: names.join(", ")}) + "\n" + t("ts.env.risk.tip");
     return h("span", {class: "mk-open", tabindex: "0", role: "img", title: tip, "aria-label": tip.split("\n")[0]}, uiIcon("db", 14));
+  }
+  // A small eye after the name: the task waits for a job on a server that the board watches (a number when there are several). Amber: the board can no longer see one; red: one failed. The hover names each with its time.
+  function jobMark(row) {
+    const jobs = row.status === "open" ? JOBS.open(row) : [];
+    if (!jobs.length) return null;
+    const tip = t("br.jobs.tip");
+    return tipped(h("span", {class: "mk-job j-" + JOBS.kind(jobs[0]), tabindex: "0", role: "img", "aria-label": tip}, uiIcon(JOBS.icon(jobs[0]), 14), jobs.length > 1 ? String(jobs.length) : null),
+      () => h("div", null, cardHead(tip), tableOf(jobs.map((job) => [job.label, h("span", {class: JOBS.kind(job) === "failed" ? "no" : JOBS.kind(job) === "run" ? "" : "hotw"}, JOBS.time(job), JOBS.kind(job) === "run" ? null : " \u00b7 " + t("desk.live.job." + JOBS.kind(job)))]))));
   }
   // 1.9.2 (P3): a small moon after the name while the board rests from looking at the task (no turn, no hook call, nothing touched for 30 minutes). The state word and the wait count do not change: it is the board's own looking that rests.
   function restMark(row) {

@@ -18,6 +18,7 @@ Writes   release-set                                     (one release's variable
          stage-add, def-clone                            (a new stage as a copy of one; a new definition as a copy of one: lib/ado_defedit.py; held like a write, `--check` is a read)
          release-steps                                   (a release definition in parts: lib/ado_defview.py; a read)
          release-diff                                    (what changed since the last release in which a stage succeeded: lib/ado_why.py, which also holds why and release-why; a read)
+         release-skeleton                                (a release definition as the files of a knowledge base's cicd/: lib/ado_skeleton.py; a read that writes into a task folder only)
          release-history                                 (what the last releases of a definition did, per stage and per step: lib/ado_defhistory.py; a read)
 Exec     queue, cancel, retry, deploy, release-create        (the gate holds them like a write: the person approves each on the task page)
 There is no delete. `--json` (before or after the command) prints what Azure DevOps answered, whole (why and log: the same facts as JSON). `--conn NAME` picks a connection: the saved one, or, while the harness tests a connection not saved yet, the one in HARNESS_CONNECTION_<NAME>_* variables.
@@ -72,6 +73,11 @@ try:
     import ado_why  # noqa: E402 - it needs ado_defview and ado_defhistory: without it, `why` and `release-why` are the short ones of this file and there is no release-diff
 except (ImportError, SyntaxError):
     ado_why = None
+
+try:
+    import ado_skeleton  # noqa: E402 - it needs ado_defview: without it, no release-skeleton
+except (ImportError, SyntaxError):
+    ado_skeleton = None
 
 PR_REVIEWERS_FILE = ("tools", "ado", "pr-reviewers.json")  # in `company/` of the knowledge base: the approvers of pull requests, as Azure DevOps names them
 RESOURCE = "499b84ac-1321-427f-aa17-267ca6975798"  # Azure DevOps itself
@@ -2092,7 +2098,7 @@ def pr(ado: Ado, args) -> str:
 
 # --- the command line ----------------------------------------------------------------------------------------------------------------------------------------
 
-PACK_VERSION = "0.6.0-smars.4"  # the same as toolpack.json
+PACK_VERSION = "0.6.0-smars.5"  # the same as toolpack.json
 
 
 def parser() -> argparse.ArgumentParser:
@@ -2293,6 +2299,8 @@ def parser() -> argparse.ArgumentParser:
         ado_defedit.register(add)  # stage-add, def-clone (lib/ado_defedit.py)
     if ado_why:
         ado_why.register(add)  # release-diff (lib/ado_why.py; it also takes over why and release-why)
+    if ado_skeleton:
+        ado_skeleton.register(add)  # release-skeleton (lib/ado_skeleton.py)
     one = add("release-defs", "the classic release definitions", )
     one.add_argument("--name", default="", help="a part of the name")
     one.add_argument("--folder", default="", help="only those in this folder (\\\\Team\\\\Data)")
@@ -2350,12 +2358,14 @@ if ado_defedit:
     COMMANDS.update({"stage-add": lambda ado, args: ado_defedit.stage_add(ado, args), "def-clone": lambda ado, args: ado_defedit.def_clone(ado, args)})
 if ado_why:
     COMMANDS.update({"why": lambda ado, args: ado_why.run_why(ado, args), "release-why": lambda ado, args: ado_why.release_why(ado, args), "release-diff": lambda ado, args: ado_why.release_diff(ado, args)})
+if ado_skeleton:
+    COMMANDS["release-skeleton"] = lambda ado, args: ado_skeleton.release_skeleton(ado, args)
 
 KINDS = [  # `ado --help` and `ado help <kind>`: the commands by kind, so a reader takes only the kind it needs
     ("workitems", "work items: read, search, comment, change", ["me", "item", "items", "comments", "history", "links", "attachments", "queries", "query", "tags", "types", "states", "fields", "areas", "iterations",
                                                                "comment", "update", "create", "link", "unlink", "attach"]),
     ("pipelines", "build and YAML pipelines: runs, why a run failed, logs, tests, changes, approvals; queue, cancel, retry", ["pipelines", "pipeline", "runs", "run", "why", "log", "artifacts", "tests", "changes", "approvals", "queue", "cancel", "retry"]),
-    ("releases", "classic releases: definitions and their steps, releases, why one failed, task logs, tests; create, change, deploy", ["release-defs", "release-def", *(["release-steps"] if ado_defview else []), "releases", "release", *(["release-history"] if ado_defhistory else []), "release-why", *(["release-diff"] if ado_why else []), "release-log", "release-tests",
+    ("releases", "classic releases: definitions and their steps, releases, why one failed, task logs, tests; create, change, deploy", ["release-defs", "release-def", *(["release-steps"] if ado_defview else []), *(["release-skeleton"] if ado_skeleton else []), "releases", "release", *(["release-history"] if ado_defhistory else []), "release-why", *(["release-diff"] if ado_why else []), "release-log", "release-tests",
                                                                                                                             "release-create", "release-set", *(["step-add", "step-set"] if ado_steps else []), *(["stage-add", "def-clone"] if ado_defedit else []), "deploy"]),
     ("environments", "environments of YAML pipelines: deployments, approvals and checks", ["environments", "environment", "approvals"]),
     ("library", "variable groups", ["vargroups", "vargroup"]),
@@ -2470,6 +2480,8 @@ if ado_defedit:
     ado_defedit.bind(globals())
 if ado_why:
     ado_why.bind(globals())
+if ado_skeleton:
+    ado_skeleton.bind(globals())
 
 if __name__ == "__main__":
     sys.exit(main())

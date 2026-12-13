@@ -186,6 +186,12 @@ def check_domain(root: Path, folder: Path) -> Dict[str, Any]:
     return {"domain": folder.name, "objects": len(rows), "errors": errors, "warnings": warnings}
 
 
+def _cicd() -> Any:
+    from . import kbcicd  # it reads this module: loaded when asked for
+
+    return kbcicd
+
+
 def check(root: Path, only: Optional[List[str]] = None) -> Dict[str, Any]:
     known = domainskills.domains(root)
     asked = {name: domainskills.find(known, name) for name in only or []}
@@ -194,6 +200,7 @@ def check(root: Path, only: Optional[List[str]] = None) -> Dict[str, Any]:
     results = [check_domain(root, known[name]) for name in wanted]
     if not only:
         results += [{"domain": name, "objects": 0, "errors": [say("kb.domain.folder_name")], "warnings": []} for name in domainskills.bad_names(root)]
+        results += _cicd().check(root)
     errors = sum(len(item["errors"]) for item in results)
     return {
         "domains": len(wanted), "errors": errors,  # the domains checked (as every count of domains); a folder with a bad name is no domain, only its error is counted
@@ -310,7 +317,8 @@ def knowledge_for(root: Path, keys: List[str]) -> List[Dict[str, Any]]:
 
 def check_path(root: Path, folder: Optional[Path]) -> Dict[str, Any]:
     """`kb check --path`: one domain folder anywhere (a migration in a task's DEV/)."""
-    result = check_domain(root, folder.resolve()) if folder else {}
+    cicd = folder is not None and folder.resolve().name == "cicd" and not (folder / DOMAIN_FILE).is_file()
+    result = _cicd().check_folder(root, folder.resolve()) if cicd else check_domain(root, folder.resolve()) if folder else {}
     result["exit_code"] = 1 if result.get("errors") else 0
     return result
 

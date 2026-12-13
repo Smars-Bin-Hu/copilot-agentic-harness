@@ -157,7 +157,7 @@ console.log("ok");
 class RowMarksTests(unittest.TestCase):
     def test_the_marks_are_after_the_name_and_say_nothing_when_nothing_is_open_or_resting(self) -> None:
         board = source("board.js")
-        self.assertIn("return h(\"div\", {class: \"nmw\"}, tick, link, copyIcon(() => row.name, t(\"br.copyname\"), \"br-copyi\"), bell, openMark(row), restMark(row));", board)
+        self.assertIn("return h(\"div\", {class: \"nmw\"}, tick, link, copyIcon(() => row.name, t(\"br.copyname\"), \"br-copyi\"), bell, jobMark(row), openMark(row), restMark(row));", board)
         self.assertIn('if (row.status !== "open" || !names.length) return null;', board)
         self.assertIn('if (row.status !== "open" || !row.dormant) return null;', board)
         self.assertIn('uiIcon("db", 14)', board)  # 1.9.5: a green connection mark; the triangle is for warnings only

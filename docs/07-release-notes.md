@@ -9,6 +9,16 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.34 (2026-12-13)
+
+### Added
+
+- `harness kb show <id or name>`: what the knowledge base knows about one object, in one answer: its card, its source and whether that changed since the card was written, what was seen of it in an environment, and what is still asked. A name or a part of the id is enough, and several objects can be asked at once. The rules of the knowledge base tell the agent to use it in place of opening the index and the card files, so it reads less. Nothing in your knowledge base has to change.
+
+### Fixed
+
+- `harness doctor` stopped with `KeyError: 'warnings'` when the knowledge base had no error in its form (since 1.9.32). It reports the knowledge base again.
+
 ## 1.9.33 (2026-12-12)
 
 ### Added

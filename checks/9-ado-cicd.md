@@ -1,7 +1,7 @@
 # 检查 9：ADO 包的 pipeline 能力，统一一轮
 
-> 版本：`smars-beta-2.0.7`，和检查 10 是同一个版本，更新一次就够（`harness --version` 显示 2.0.7）。
-> 2026-12-13：这里的命令在 2.0.7 上对着模拟服务器都跑过一遍（E-3 用的是现成的 task group）；真的 Azure DevOps 上还没有。
+> 版本：`smars-beta-2.0.8`（`harness --version` 显示 2.0.8）。检查 10 写的是 2.0.7，用 2.0.8 做也可以，更新一次就够。
+> 2026-12-13：A、C、D、E 段的命令在 2.0.7 上、B 段的命令在 2.0.8 上，对着模拟服务器都跑过一遍（E-3 用的是现成的 task group）；真的 Azure DevOps 上还没有。
 > 照片编号：`9-<段>-<步>`，例如 `9-B-2`。
 > **规则：前一段不过，后面的段不做。** C 段之后的每一条写命令都只对 C 段复制出来的那条 pipeline 跑，不碰任何在用的。
 > 每条写命令会在任务页出审批卡：先拍卡片，再批准。
@@ -19,34 +19,25 @@
 | A-5 | `ado release-history <DEF>`，再 `ado release-history <DEF> --stage <同上>` | 成功/失败/取消的次数和你印象是否对得上；失败的步骤下面有没有错误信息；耗时像不像。**报错也拍**（状态字段没对过真实服务器） |
 | A-6 | `ado release-steps <DEF> --snapshot --out snapshot.json`，然后 `ado release-steps <DEF> --since snapshot.json` | 第二条应说 `nothing changed`。拍。`snapshot.json` 留着，C-4 还要用；再存一次要换个文件名，已有的文件不会被覆盖 |
 
-## B 段：用新命令重学同一条 pipeline（和检查 8 对比）
+## B 段：用新格式学同一条 pipeline（和检查 8 对比）
 
-新开一个任务，把下面这段发给 agent（英文原样）：
+这一段要 2.0.8。卡片的格式换了：事实由 `ado release-skeleton` 写，agent 只写它读懂的部分，查的时候用 `harness kb cicd`。
 
-```text
-Learn the classic release definition <DEF> and write what you learn as cards under cicd/<DEF>/ in the task folder.
-Use only these commands; do not write a script:
-  ado release-steps <DEF>                       (overview: which stages share steps)
-  ado release-steps <DEF> --stage S             (steps of the base stage)
-  ado release-steps <DEF> --stage S --step '#N' (one step whole, when its purpose is not clear from its name)
-  ado release-steps <DEF> --stage S --files     (files the steps name)
-  ado release-history <DEF> --stage S --out <task folder>/cicd/<DEF>/history-raw.txt
-  ado release-steps <DEF> --snapshot --out <task folder>/cicd/<DEF>/snapshot.json
+1. 新开一个 chat，开一个 `kb` 任务，然后说（把名字换成检查 8 用的那条）：
 
-Write three files:
-1. pipeline.md: one sentence on what it deploys; a table of artifacts (alias, built by, repository and branch); a table of stages (number, name, how it starts, who approves before, and "base", "same as <base>" or "as <base>, N differences"); the task groups, variable groups and variable NAMES it uses; a short list "Not known".
-2. steps.md: the base stage in full as a table: # | Step | Does | Runs | Changes | Safe to rerun. "Runs" is the task or the script file. "Changes" is what the step writes to (a folder, a database and its objects, a job). "Safe to rerun" is yes, no or unknown, with a few words of why. The steps that are turned off are one line "Off: #3 name, #7 name". Every other stage is only its differences from the base, one line each; stages with the same steps are named in one line.
-3. history.md: from history-raw.txt, a table per stage: # | Step | Runs | Failed | Median | Failures seen; then one sentence per step that failed on what its failures mean for someone who sees one.
+   > 把 release definition `<名字>` 学进知识库的 `cicd/`。先读 `.harness/contracts/kb/cicd.md`，再用 `ado release-skeleton` 写骨架，只填骨架留空的部分。脚本和 build 定义要真的打开看，没看过的写 `inferred` 或 `unknown`。写完跑 `harness kb check --path <那个文件夹>`，直到没有 error。先不要写回知识库。
 
-Rules: never write a variable's value. What you read in the definition needs no mark; mark what you infer as (inferred) and what you cannot know as (unknown). Do not paste a script; say what it does and how many lines it has.
-```
+2. 记下四个数：用时、token（看板上的）、`steps.jsonl` 有几行、`kb check` 最后剩几条 warning。
+3. 再新开一个 chat（不给它看第一个 chat），问三个问题，每个问题单独一个 chat：
 
-做完后记下并拍：用时、credits、context 百分比、`cicd/<DEF>/` 下每个文件的大小。然后**新开一个对话**，只给它这几张卡片，问四个问题，拍回答：
+   - 「`<一个你熟悉的存储过程>` 是哪一步带到 PROD 的？经过哪些 stage？」
+   - 「`<PRD 的某一步>` 失败了，可以直接重跑吗？为什么？」
+   - 「PRD 和 DEV 的步骤有什么不同？」
 
-1. What does this pipeline deploy, and through which stages?
-2. What is step N of stage S for, and is it safe to rerun? （N 选一个你知道答案的）
-3. I am adding a new table to the database. Which step do I change, and how?
-4. Which task groups and variable groups does it use, and which other pipelines are affected if one changes?
+   记下每个问题：答得对不对、用时、它有没有运行 `harness kb cicd`。
+4. 再跑一次 `ado release-skeleton`（同一个 `--out`）。应该说 `0 new`、`0 gone`，写过的内容还在。
+
+要发回来的：第 2 步的四个数、三个问题的对错、第 4 步那一行输出。不要发文件内容和名字。
 
 对比检查 8：29 分钟、39.3 credits、16 KB、只写了一个 stage。
 
@@ -84,4 +75,4 @@ Rules: never write a variable's value. What you read in the definition needs no 
 
 - 在 ADO 网页里**手动删掉** `zz-harness-try`（包里没有删除命令，这是有意的）和 `zz-harness-tg`。
 - 删掉 harness 文件夹里的 `snapshot.json`。
-- 带回来：每段的照片；B 段的四个回答；你觉得卡片哪里有用、哪里没用。
+- 带回来：每段的照片；B 段第 2 步的四个数、三个问题的对错、第 4 步那一行输出；你觉得卡片哪里有用、哪里没用。

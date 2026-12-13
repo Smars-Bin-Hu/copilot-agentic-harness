@@ -11,6 +11,16 @@ The releases of the line `smars-beta` (2.x) are the last part of this page: [The
 
 To see which version you have: `harness --version`.
 
+## 1.9.34 (2026-12-13)
+
+### Added
+
+- `harness kb show <id or name>`: what the knowledge base knows about one object, in one answer: its card, its source and whether that changed since the card was written, what was seen of it in an environment, and what is still asked. A name or a part of the id is enough, and several objects can be asked at once. The rules of the knowledge base tell the agent to use it in place of opening the index and the card files, so it reads less. Nothing in your knowledge base has to change.
+
+### Fixed
+
+- `harness doctor` stopped with `KeyError: 'warnings'` when the knowledge base had no error in its form (since 1.9.32). It reports the knowledge base again.
+
 ## 1.9.33 (2026-12-12)
 
 ### Added
@@ -1001,6 +1011,28 @@ To see which version you have: `harness --version`.
 ## The smars-beta line
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
+
+## 2.0.8 (2026-12-13)
+
+Holds [1.9.34](#1934-2026-12-13).
+
+### Added
+
+- **The knowledge base knows how the code gets to each environment**: a folder `cicd/` beside `domains/`, one folder per pipeline ([its form](../.harness/contracts/kb/cicd.md)). `pipeline.md` explains; the stages and steps are data, read by record.
+- `harness kb cicd`: the learned pipelines; the stages and steps of one (`--stage`, with that stage's own step numbers); one step whole (`--step`), with what it deploys by domain, whether it may run again and why; or, from an object or a file, the steps that carry it and the stages they run in. What is not known is said to be not known.
+- `ado release-skeleton <definition> --out <task>/DEV/<knowledge base>/cicd` (tool pack `ado` 0.6.0-smars.5, [its notes](../.harness/toolpacks/ado/STEPS.md)): writes what a classic release definition says into that form, with no variable value. Run again after the definition changed, it keeps what was written and marks the steps to read again.
+- `harness kb check` checks `cicd/` too. A knowledge base without the folder is as before.
+
+### Changed
+
+- The agent is told to run `harness kb cicd` first for a question about a pipeline or a release, in the Copilot instructions and in the skills `ado-release`, `ado-release-edit` and `ado-release-triage`.
+- `ado release-steps --since` also says when an artifact is from another build or repository. `--files` leaves out the files of a step that is off inside a task group, and the name and password in an address.
+
+### Fixed
+
+- `ado release-history --stage` said that the definition has no such stage when only the releases it read had none.
+
+Checked against a stand-in server, with the commands and with a real agent; not yet on a real Azure DevOps, nor on Windows.
 
 ## 2.0.7 (2026-12-13)
 

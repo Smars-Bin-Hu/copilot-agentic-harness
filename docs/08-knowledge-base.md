@@ -31,6 +31,7 @@ knowledge-base/
     environment.md                     facts of one environment, from results a person gave
     requests.md                        what a person must still give
     discovery/                         inputs, not facts: research notes, the learn plan
+  cicd/                                how the code gets to each environment, one folder per pipeline; read it with `harness kb cicd`
   toolkit/                             how the map reads your code (below)
 <the code>                          4. the source of truth
 ```

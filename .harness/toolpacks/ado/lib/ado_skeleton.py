@@ -23,6 +23,7 @@ import ado_defview
 m = None  # the ado program (bin/ado), set by bind()
 RUNS = (".py", ".ps1", ".psm1", ".sh", ".cmd", ".bat")  # a script the step runs; any other file it names is taken as what it deploys
 HAND = ("does", "runs", "deploys", "picks", "changes", "rerun", "why", "level", "evidence", "more")  # what a person or an agent writes into a step
+ORDER = ("stage", "job", "n", "step", "off", "check", "group", "when", "goes_on_after_an_error", "does", "runs", "deploys", "picks", "changes", "rerun", "why", "level", "evidence", "more")  # the fields of a line, as written
 ROOT = re.compile(r"^\$\((?:System\.DefaultWorkingDirectory|System\.ArtifactsDirectory|Agent\.ReleaseDirectory)\)/", re.IGNORECASE)
 CARD = """# {name}
 
@@ -156,16 +157,18 @@ def read(ado, found: dict, envs: list, groups: dict, aliases: dict) -> tuple:
         rows, many = ado_defview.flat(jobs), len(jobs) > 1
         approval = m.approvers(env.get("preDeployApprovals"))
         stage = {"name": str(env.get("name")), "starts": ado_defview.starts(env), **({"approval": approval} if approval != "automatic" else {})}
-        best = max(seen, key=lambda one: ado_defview.likeness(one[1], rows), default=None) if rows else None
+        best = max((one for one in seen if one[3]), key=lambda one: ado_defview.likeness(one[1], rows), default=None) if rows else None
+        equal = next((one[0] for one in seen if rows and one[2] == many and [ado_defview.whole_key(row) for row in one[1]] == [ado_defview.whole_key(row) for row in rows]), None)
         take = rows
-        if best and best[2] == many and [ado_defview.whole_key(row) for row in best[1]] == [ado_defview.whole_key(row) for row in rows]:
-            stage["steps"], take = f"same as {best[0]}", []
+        if equal:
+            stage["steps"], take = f"same as {equal}", []
         elif best and best[2] == many and ado_defview.likeness(best[1], rows) >= ado_defview.NEAR:
             told, take = differs(best[1], rows, many)
             stage.update(steps=f"as {best[0]}", differs=told)
+            seen.append((stage["name"], rows, many, False))
         else:
             stage["steps"] = "own"
-            seen.append((stage["name"], rows, many))
+            seen.append((stage["name"], rows, many, True))
         stages.append(stage)
         steps += [(line_of(row, stage["name"], many, aliases), ado_defview.mark(row)) for row in take]
     return stages, steps
@@ -192,7 +195,10 @@ def kept(steps: list, old_rows: list, old_marks: dict, revision) -> tuple:
         elif before.get("check") and hand:
             again += 1
             hand["check"] = before["check"]
-        out.append({**line, **hand})
+        if before.get("does") and hand:  # somebody read this step: its paths are theirs, also the ones taken out
+            line = {key: value for key, value in line.items() if key not in ("runs", "deploys")}
+        both = {**line, **hand}
+        out.append({key: both[key] for key in sorted(both, key=lambda key: ORDER.index(key) if key in ORDER else len(ORDER))})
     return out, fresh, again
 
 

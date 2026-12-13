@@ -2121,7 +2121,7 @@ def parser() -> argparse.ArgumentParser:
         for option in ("conn", "org", "project"):
             one.add_argument("--" + option, default=argparse.SUPPRESS, help="as before the command")
         for arg in positional:
-            if arg in ("id", "run") and name not in ("pipeline", "release", "releases", "queue", "query", "release-def", "release-steps", "environment", "vargroup", "pool"):
+            if arg in ("id", "run") and name not in ("pipeline", "release", "releases", "queue", "query", "release-def", "release-steps", "release-skeleton", "environment", "vargroup", "pool"):
                 one.add_argument(arg, type=number)
             else:
                 one.add_argument(arg)

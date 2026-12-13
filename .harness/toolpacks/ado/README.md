@@ -36,6 +36,7 @@ ado pool <id|name>                                                each agent onl
 ado release-defs [--name PART] [--folder F]                       the classic release definitions
 ado release-def <id|name> [--values]                              artifacts, stages in order, what starts each, approvers before and after, variables, variable groups
 ado release-why <release> [--env E] [--out DIR]                   each stage's attempts; each failed task: its step and inputs, errors, its log made short against the last good release; --out keeps the whole logs
+ado release-skeleton <definition> --out <task>/DEV/<kb>/cicd      the definition as the files of the knowledge base's cicd/ (STEPS.md)
 ado release-diff <release> --env E [--with RELEASE]               what differs from the last release in which the stage succeeded: artifacts and commits, steps, names of variables
 ado release-log <release> --env E --task T [--job J] [--attempt N] [--lines A-B] [--grep W] [--tail N] [--out F]   one task's log
 ado release-tests <release> [--env E] [--stack]                   the test runs a release published, with the failed cases

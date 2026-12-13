@@ -92,6 +92,16 @@ class CheckTests(CheckCase):
         self.assertEqual(result["objects"], 2)
         self.assertEqual(kbstd.check(self.root)["exit_code"], 0)
 
+    def test_doctor_reads_the_answer_of_a_knowledge_base_in_the_form(self) -> None:
+        """1.9.32 lost `warnings` in a comment: `harness doctor` raised KeyError on every knowledge base without an error."""
+        import doctor
+
+        self.assertEqual(kbstd.check(self.root)["warnings"], 0)
+        report = mock.Mock()
+        doctor.check_kb_form(report, self.root)
+        report.ok.assert_called_once()
+        report.warn.assert_not_called()
+
     def test_a_folder_whose_name_is_no_domain_name_is_an_error_not_silence(self) -> None:
         (self.folder.parent / "with space").mkdir()
         (self.folder.parent / ".hidden").mkdir()

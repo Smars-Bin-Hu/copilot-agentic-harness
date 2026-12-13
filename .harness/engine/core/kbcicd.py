@@ -7,7 +7,7 @@
       pipeline.md            what explains: what it is, what to change, traps, not known
       pipeline.json          the facts: artifacts, stages and how they differ, variable names
       steps.jsonl            one line per step of a stage with steps of its own, with the paths it runs and deploys
-      snapshot.json          for the program only: the revision and one mark per step, when it was learned
+    _snapshots/<pipeline>.json   for the programs only: the revision and one mark per step, when it was learned. Away from the cards: it is large, and `cat <pipeline>/*` would read it
 
 A pipeline deploys every domain at once, so nothing here names a domain or lists objects. A step names the paths of the repository it deploys; a domain's index names the
 path of each object; `harness kb cicd` joins the two when asked. The contract is `.harness/contracts/kb/cicd.md`. Nothing here reaches Azure DevOps.
@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import domainskills, gitread, kbstd, messages, targets
 
 FOLDER = "cicd"
-INDEX, SHARED, FACTS, STEPS, SNAPSHOT, CARD = "index.jsonl", "shared.jsonl", "pipeline.json", "steps.jsonl", "snapshot.json", "pipeline.md"
+INDEX, SHARED, FACTS, STEPS, SNAPSHOTS, CARD = "index.jsonl", "shared.jsonl", "pipeline.json", "steps.jsonl", "_snapshots", "pipeline.md"
 INDEX_REQUIRED = ("pipeline", "what", "kind", "definition", "revision", "stages", "card")
 RERUN = ("yes", "no", "unknown")
 CHANGES = ("added", "gone", "on", "off", "changed")
@@ -120,7 +120,7 @@ class Pipeline:
 def load(folder: Path) -> Tuple[List[Pipeline], List[str]]:
     rows, bad = read_lines(folder / INDEX)
     lines = {str(row.get("pipeline")): row for row in rows}
-    return [Pipeline(item, lines.get(item.name)) for item in sorted(folder.iterdir()) if item.is_dir() and not item.name.startswith(".")], bad
+    return [Pipeline(item, lines.get(item.name)) for item in sorted(folder.iterdir()) if item.is_dir() and not item.name.startswith((".", "_"))], bad
 
 
 # --- paths: from what a step names to the files of a repository ----------------------------------------
@@ -408,9 +408,9 @@ def check_pipeline(pipe: Pipeline, files: Files) -> Tuple[List[str], List[str]]:
                 if not files.match(repo, glob):
                     (warnings if repo in files.failed else errors).append(f"{at}: " + (files.failed.get(repo) or say("kbcicd.path.nothing", path=f"{repo}/{glob}")))
     errors += [say("kbcicd.step_open", field=field, steps=", ".join(steps)) for field, steps in unfilled.items()]
-    shot = read_json(pipe.folder / SNAPSHOT)
+    shot = read_json(pipe.folder.parent / SNAPSHOTS / f"{pipe.name}.json")
     if not shot:
-        warnings.append(say("kbcicd.file_missing", file=SNAPSHOT))
+        warnings.append(say("kbcicd.file_missing", file=f"{SNAPSHOTS}/{pipe.name}.json"))
     else:
         if len({str(value) for value in (shot.get("revision"), pipe.facts.get("revision"), pipe.line.get("revision", pipe.facts.get("revision")))}) > 1:
             errors.append(say("kbcicd.revision"))

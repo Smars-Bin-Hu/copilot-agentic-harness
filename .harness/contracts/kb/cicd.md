@@ -14,7 +14,7 @@ The domains say what the code does; `cicd/` says how it gets to DEV, IST, QAT an
     pipeline.md          what explains, at most 60 lines: what it is · When you change something · Traps · Not known
     pipeline.json        the facts: artifacts, stages, how the stages differ, names of variables
     steps.jsonl          one line per step
-    snapshot.json        for the programs only: the revision and one mark per step. Do not read it
+  _snapshots/            for the programs only: per pipeline the revision and one mark per step. Never read them: they are large and say nothing to a reader
 ```
 
 Markdown only explains. Whatever has fields is JSON, and a fact is written once.
@@ -79,4 +79,4 @@ One line per step of a stage whose steps are its `own`, and per step another sta
 
 In a task of kind `kb`, like the domains. For an Azure DevOps release, `ado release-skeleton <definition> --out <task>/DEV/<knowledge base>/cicd` writes everything the definition says; run again after a change it keeps what was written and marks the steps that changed. What is left is reading: what each step does, which folders the build packs, what explains. `harness kb check --path <that folder>` names what is open.
 
-Whether a definition changed since it was learned: `ado release-steps <definition> --since <pipeline>/snapshot.json`. `harness kb stale` does not say it: the `harness` commands reach no CI system.
+Whether a definition changed since it was learned: `ado release-steps <definition> --since <cicd folder>/_snapshots/<pipeline>.json`. `harness kb stale` does not say it: the `harness` commands reach no CI system.

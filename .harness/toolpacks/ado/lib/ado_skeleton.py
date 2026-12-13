@@ -3,7 +3,7 @@
   ado release-skeleton <definition> --out <task>/DEV/<knowledge base>/cicd
 
 writes what the definition says, so that nobody copies it by hand: `<pipeline>/pipeline.json` (artifacts, stages, how each stage differs, variable names),
-`<pipeline>/steps.jsonl` (one line per step, with the files it names), `<pipeline>/snapshot.json`, an empty `<pipeline>/pipeline.md`, and the lines of the pipeline in
+`<pipeline>/steps.jsonl` (one line per step, with the files it names), `_snapshots/<pipeline>.json`, an empty `<pipeline>/pipeline.md`, and the lines of the pipeline in
 `index.jsonl` and `shared.jsonl`. What a step does, changes, and whether it may run twice is left to the reader; `harness kb check` names what is open.
 
 Run again after the definition changed, it keeps what was written: a step that is the same keeps its line; a step that changed keeps its text and gets `check`, which
@@ -229,13 +229,13 @@ def release_skeleton(ado, args) -> str:
     envs = sorted((one for one in found.get("environments") or [] if isinstance(one, dict)), key=lambda one: one.get("rank") or 0)
     if not envs:
         raise m.Stop(f"release definition {found.get('id')} has no stage: nothing to write")
-    name = re.sub(r"[^\w.-]+", "-", str(found.get("name"))).strip("-.") or f"definition-{found.get('id')}"
+    name = re.sub(r"[^\w.-]+", "-", str(found.get("name"))).strip("-._") or f"definition-{found.get('id')}"
     index, shared = records(out / "index.jsonl"), records(out / "shared.jsonl")
     before = next((row for row in index if str(row.get("pipeline")) == name), {})
     if before and str(before.get("definition")) != str(found.get("id")):
         raise m.Stop(f"{out}/{name} is release definition {before.get('definition')}, not {found.get('id')}: two definitions of one name")
     folder = out / name
-    old, old_rows, shot = facts(folder / "pipeline.json"), records(folder / "steps.jsonl"), facts(folder / "snapshot.json")
+    old, old_rows, shot = facts(folder / "pipeline.json"), records(folder / "steps.jsonl"), facts(out / "_snapshots" / f"{name}.json")
     groups: dict = {}
     artifacts = artifacts_of(found, old)
     stages, steps = read(ado, found, envs, groups, {one["alias"].lower(): one for one in artifacts})
@@ -257,12 +257,12 @@ def release_skeleton(ado, args) -> str:
     for one in shared:
         if one.get("id") not in uses and name in (one.get("used_by") or []):
             one["used_by"] = [item for item in one["used_by"] if item != name]
-    files = {"pipeline.json": json.dumps(card, indent=2, ensure_ascii=False) + "\n", "steps.jsonl": jsonl(lines),
-             "snapshot.json": json.dumps(ado_defview.snapshot(ado, found, envs, groups), indent=1, ensure_ascii=False) + "\n"}
+    files = {f"{name}/pipeline.json": json.dumps(card, indent=2, ensure_ascii=False) + "\n", f"{name}/steps.jsonl": jsonl(lines),
+             f"_snapshots/{name}.json": json.dumps(ado_defview.snapshot(ado, found, envs, groups), separators=(",", ":"), ensure_ascii=False) + "\n"}
     if not (folder / "pipeline.md").is_file():
-        files["pipeline.md"] = CARD.format(name=name)
+        files[f"{name}/pipeline.md"] = CARD.format(name=name)
     for file, text in files.items():
-        ado_defview.place(str(folder / file)).write_text(text, encoding="utf-8")
+        ado_defview.place(str(out / file)).write_text(text, encoding="utf-8")
     ado_defview.place(str(out / "index.jsonl")).write_text(jsonl(sorted([item for item in index if item is not before] + [row], key=lambda item: str(item.get("pipeline")))), encoding="utf-8")
     ado_defview.place(str(out / "shared.jsonl")).write_text(jsonl(sorted([one for one in shared if one.get("used_by")], key=lambda item: str(item.get("id")))), encoding="utf-8")
     off = sum(1 for line in lines if line.get("off"))

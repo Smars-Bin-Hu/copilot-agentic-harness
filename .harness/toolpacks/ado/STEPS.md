@@ -99,7 +99,7 @@ Both: `--check`, written last, reads and says what would be written, and writes 
 ado release-skeleton <definition> --out .workspace/sandbox/tasks/<task>/DEV/<knowledge base>/cicd
 ```
 
-Writes the files of the knowledge base's `cicd/` folder ([their form](../../contracts/kb/cicd.md)) that the definition can fill: `pipeline.json` (artifacts, stages, how the stages differ, names of variables), `steps.jsonl` (a line per step, with the files it names), `snapshot.json`, and the pipeline's lines in `index.jsonl` and `shared.jsonl`. It writes no variable value, no input and no script, and only into a task's `DEV/`.
+Writes the files of the knowledge base's `cicd/` folder ([their form](../../contracts/kb/cicd.md)) that the definition can fill: `pipeline.json` (artifacts, stages, how the stages differ, names of variables), `steps.jsonl` (a line per step, with the files it names), `_snapshots/<pipeline>.json`, and the pipeline's lines in `index.jsonl` and `shared.jsonl`. It writes no variable value, no input and no script, and only into a task's `DEV/`.
 
 What a step does, what it changes and whether it may run twice is left to write; `harness kb check --path <the folder>` names what is open. Run again after the definition changed: a step that is the same keeps its line, a step that changed keeps its text and gets `check`, an error of `kb check` until somebody read it again.
 

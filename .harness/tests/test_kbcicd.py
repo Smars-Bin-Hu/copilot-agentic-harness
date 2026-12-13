@@ -36,6 +36,7 @@ class CicdCase(HarnessTestCase):
         self.folder = self.kb / "cicd"
         self.pipe = self.folder / "shop-release"
         self.pipe.mkdir(parents=True)
+        (self.folder / "_snapshots").mkdir()
         self.line = {"pipeline": "shop-release", "what": "deploys the shop", "kind": "classic release", "definition": 7, "revision": 3, "repos": ["shop_db"], "stages": ["DEV", "IST", "PRD", "DR"], "card": "shop-release/pipeline.md"}
         self.facts = {"definition": 7, "revision": 3, "artifacts": [{"alias": "_shop", "built_by": "shop-ci", "packs": [{"file": "drop/Shop.dacpac", "from": ["shop_db/Shop/**"]}]}, {"alias": "_tools", "repo": "tools"}],
                       "stages": [{"name": "DEV", "starts": "now", "steps": "own"}, {"name": "IST", "starts": "after DEV", "steps": "same as DEV"},
@@ -62,7 +63,7 @@ class CicdCase(HarnessTestCase):
 
     def write(self) -> None:
         for path, text in ((self.folder / "index.jsonl", lines([self.line])), (self.folder / "shared.jsonl", lines(self.shared)), (self.pipe / "pipeline.json", json.dumps(self.facts)),
-                           (self.pipe / "steps.jsonl", lines(self.steps)), (self.pipe / "snapshot.json", json.dumps(self.shot)), (self.pipe / "pipeline.md", self.card)):
+                           (self.pipe / "steps.jsonl", lines(self.steps)), (self.folder / "_snapshots" / "shop-release.json", json.dumps(self.shot)), (self.pipe / "pipeline.md", self.card)):
             path.write_text(text, encoding="utf-8")
 
 
@@ -143,7 +144,7 @@ class Form(CicdCase):
                  (lambda: step(more=None, check="changed by revision 4"), "to be read again"),
                  (lambda: step(check=None, stage="UAT"), "the stage must be one"),
                  (lambda: step(stage="DEV", n="2"), "there twice|are not those"),
-                 (lambda: step(n="1", step="Other"), "not those of snapshot.json"),
+                 (lambda: step(n="1", step="Other"), "not those of its snapshot"),
                  (lambda: (step(step="Publish"), self.line.update(revision=4)), "same revision"),
                  (lambda: (self.line.update(revision=3), self.line.pop("what")), "no `what`"),
                  (lambda: (self.line.update(what="x"), self.shared.clear()), "no line in shared.jsonl"),

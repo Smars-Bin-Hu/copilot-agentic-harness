@@ -593,6 +593,7 @@ const setClass = (node, value) => { kind = value; }, setText = (node, value) => 
 const running = () => { clock = "run"; }, stopped = () => { clock = "stop"; };
 const lifeDoing = {hidden: false}, lifeBack = {hidden: false}, backList = {hidden: false, dataset: {}, replaceChildren() {}};  // B15/B16: what it does now, shells that run on
 const order = () => [], wordOf = () => "";
+const JOBS = {list: () => []};  // common.js: the watched jobs (1.9.33); none here
 st.full = new Map(); st.skew = 0; st.task = "t/a";
 """ + source + r"""
 const busy = {bound: true, state: "busy", started: "2026-11-08T10:00:00Z"};

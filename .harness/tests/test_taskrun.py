@@ -110,6 +110,29 @@ class RunRouteTests(ServeCase):
         self.assertEqual(status, 409, data)
 
 
+@unittest.skipIf(sys.platform == "win32", "the commands here are for a POSIX shell")
+class RunEndTests(ServeCase):
+    def test_reading_the_output_looks_at_no_task_and_the_end_of_the_run_looks_at_its_own_once(self) -> None:
+        """The page reads the output every 0.6 s: each read made the board look at every task again. That look is also how the board saw what the command had changed, so the end of the run tells it."""
+        board, cookie = self.served_boards[-1], self.pair()
+        task = tasks.folders(self.root)[0]
+        with mock.patch.dict("os.environ", {"SHELL": "/bin/sh"}), mock.patch.object(board, "hub", mock.Mock()) as hub:
+            run = self.request("POST", "/api/run", {"op": "start", "task": TASK, "command": "sleep 1; echo done"}, cookie=cookie)[1]["result"]
+            time.sleep(0.2)
+            hub.touch.reset_mock()  # the start itself
+            for _ in range(4):
+                self.assertEqual(self.request("POST", "/api/run", {"op": "read", "id": run["id"], "since": 0}, cookie=cookie)[1]["result"]["state"], "running")
+            time.sleep(0.1)
+            self.assertEqual(hub.touch.call_args_list, [])
+            deadline = time.time() + 15  # nobody reads any more (the page is hidden or closed)
+            while not hub.touch.called and time.time() < deadline:
+                time.sleep(0.05)
+            self.assertIn("run.end", {event["what"] for event in tasks.read(self.root, task)["events"]}, "the record is written before the board is told")
+            self.assertEqual(self.request("POST", "/api/run", {"op": "read", "id": run["id"], "since": 0}, cookie=cookie)[1]["result"]["state"], "done")
+            time.sleep(0.1)
+            self.assertEqual(hub.touch.call_args_list, [mock.call(board.row_name(task))])
+
+
 class AskAgentTests(unittest.TestCase):
     def test_the_message_holds_the_command_in_a_fence_longer_than_any_inside(self) -> None:
         with mock.patch.object(chatsend, "drafts", side_effect=AssertionError("drafts are for the next message")), mock.patch.object(chatsend, "reply_of", return_value="en"), mock.patch.object(chatsend, "with_english", side_effect=lambda root, task, lang, text: text):

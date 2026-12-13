@@ -98,8 +98,111 @@ class Skeleton(view.AdoReleaseSteps):
         self.assertIn("line 1 is not one JSON object", done.stderr)
         self.assertEqual((self.folder / "steps.jsonl").read_text(encoding="utf-8"), "{oops\n")
 
+    def filled(self) -> None:
+        self.run_it()
+        self.write_steps([row if row.get("off") else {**row, "does": "does " + row["step"], "rerun": "unknown", "level": "verified"} for row in self.steps()])
+
+    def does(self) -> dict:
+        return {(row["stage"], row["step"]): (row.get("does"), row.get("check")) for row in self.steps()}
+
+    def test_what_was_written_goes_with_the_step(self) -> None:
+        envs = view.DEFINITION["environments"]
+        self.filled()
+        envs[0]["name"] = "Dev 1"  # another name of the stage: the same steps
+        self.assertIn("0 new", self.run_it())
+        self.assertEqual(self.does()[("Dev 1", "Run load sql")], ("does Run load sql", None))
+        sandbox = {**copy.deepcopy(envs[0]), "name": "Sandbox", "rank": 0, "id": 99}  # a stage in front: the others are told from it now
+        envs.insert(0, sandbox)
+        self.assertIn("0 new", self.run_it())
+        self.assertEqual(self.does()[("Sandbox", "Extract files")], ("does Extract files", None))
+        for env in envs[:4]:
+            env["deployPhases"][0]["workflowTasks"][0]["name"] = "Unpack"
+        self.run_it()
+        does, check = self.does()[("Sandbox", "Unpack")]
+        self.assertEqual(does, "does Extract files")
+        self.assertIn("it was called Extract files", check)
+
+    def test_a_second_job_and_a_step_off_and_on(self) -> None:
+        self.filled()
+        envs = view.DEFINITION["environments"][:3]
+        for env in envs:
+            env["deployPhases"].append({"name": "Second", "rank": 2, "phaseType": 1, "workflowTasks": [{"taskId": "x", "version": "1", "name": "More", "enabled": True, "inputs": {}}]})
+            env["deployPhases"][0]["workflowTasks"][4]["enabled"] = False
+        self.run_it()
+        self.assertEqual(self.does()[("DEV", "Extract files")], ("does Extract files", None))
+        self.assertEqual(self.does()[("DEV", "Run load sql")], ("does Run load sql", None))  # off: kept, nothing to read
+        for env in envs:
+            env["deployPhases"][0]["workflowTasks"][4]["enabled"] = True
+        self.run_it()
+        does, check = self.does()[("DEV", "Run load sql")]
+        self.assertEqual(does, "does Run load sql")
+        self.assertIn("changed by revision", check)
+
+    def test_a_step_taken_out_gives_its_text_back(self) -> None:
+        self.filled()
+        for env in view.DEFINITION["environments"][:5]:
+            env["deployPhases"][0]["workflowTasks"] = [task for task in env["deployPhases"][0]["workflowTasks"] if task["name"] != "Run load sql"]
+        said = self.run_it()
+        self.assertIn("1 gone", said)
+        self.assertIn("does Run load sql", said)
+
+    def test_a_line_nobody_wrote_into_follows_the_definition(self) -> None:
+        self.run_it()
+        for env in view.DEFINITION["environments"][:3]:
+            env["deployPhases"][0]["workflowTasks"][4]["inputs"]["arguments"] = "--sql sql/other.sql"
+        self.assertIn("0 to read again", self.run_it())
+        self.assertEqual({row["step"]: row for row in self.steps() if row["stage"] == "DEV"}["Run load sql"]["deploys"], ["sql/other.sql"])
+
+    def test_an_artifact_from_another_repository(self) -> None:
+        source = {"alias": "_framework", "type": "Git", "definitionReference": {"definition": {"name": "tools-a"}}}
+        view.DEFINITION["artifacts"].append(source)
+        self.filled()
+        facts = json.loads((self.folder / "pipeline.json").read_text(encoding="utf-8"))
+        facts["artifacts"][-1]["repo"] = "tools-corrected"  # the name the repository has here: stays while the definition names the same source
+        (self.folder / "pipeline.json").write_text(json.dumps(facts), encoding="utf-8")
+        self.run_it()
+        self.assertEqual(json.loads((self.folder / "pipeline.json").read_text(encoding="utf-8"))["artifacts"][-1]["repo"], "tools-corrected")
+        self.write_steps([{**row, "runs": ["tools-corrected/run.py"]} if row.get("runs") else row for row in self.steps()])
+        source["definitionReference"]["definition"]["name"] = "tools-b"
+        self.run_it()
+        self.assertEqual(json.loads((self.folder / "pipeline.json").read_text(encoding="utf-8"))["artifacts"][-1]["repo"], "tools-b")
+        self.assertIn("the artifact from tools-corrected is from tools-b now", self.does()[("DEV", "Run load sql")][1])
+
+    def test_other_sources_are_no_repositories(self) -> None:
+        kinds = {"GitHub": {"repo": "shop"}, "PackageManagement": {"source": "acme/shop"}, "Build": {"built_by": "acme/shop"}}
+        for kind, said in kinds.items():
+            view.DEFINITION["artifacts"] = [{"alias": "_a", "type": kind, "definitionReference": {"definition": {"name": "acme/shop"}}}]
+            self.run_it()
+            self.assertEqual(json.loads((self.folder / "pipeline.json").read_text(encoding="utf-8"))["artifacts"], [{"alias": "_a", **said}])
+
+    def test_the_folder_stays_with_its_definition(self) -> None:
+        self.filled()
+        view.DEFINITION["name"] = "Orders, the new name"
+        self.assertEqual(self.ado("release-skeleton", "7", "--out", OUT).returncode, 0)
+        index = [json.loads(line) for line in (self.root / OUT / "index.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([(row["pipeline"], row["definition"]) for row in index], [("orders-release", 7)])
+        (self.root / OUT / "index.jsonl").write_text(json.dumps({"pipeline": "ORDERS-release", "definition": 70}) + "\n", encoding="utf-8")  # another definition has the name, in other case
+        view.DEFINITION["name"] = "orders-release"
+        self.assertIn("orders-release-7\n", self.run_it())
+
+    def test_a_link_out_of_the_folder_stops_before_anything_is_written(self) -> None:
+        self.run_it()
+        before = (self.folder / "pipeline.json").read_text(encoding="utf-8")
+        outside = self.root / ".workspace" / "state.json"
+        outside.write_text("{}", encoding="utf-8")
+        snapshot = self.root / OUT / "_snapshots" / "orders-release.json"
+        snapshot.unlink()
+        try:
+            snapshot.symlink_to(outside)
+        except OSError:
+            self.skipTest("no links here")
+        view.DEFINITION["revision"] = 99
+        done = self.ado("release-skeleton", "7", "--out", OUT)
+        self.assertIn("nothing was written", done.stderr)
+        self.assertEqual((outside.read_text(encoding="utf-8"), (self.folder / "pipeline.json").read_text(encoding="utf-8")), ("{}", before))
+
     def test_only_into_the_cicd_folder_of_a_task(self) -> None:
-        for out in ("cicd", "knowledge-base/cicd", ".workspace/sandbox/tasks/t/DEV/kb", "../cicd", ".harness/cicd", ".workspace/sandbox/cicd"):
+        for out in ("cicd", "knowledge-base/cicd", ".workspace/sandbox/tasks/t/DEV/kb", "../cicd", ".harness/cicd", ".workspace/sandbox/cicd", ".workspace/DEV/cicd", ".workspace/sandbox/tasks/t/IST/DEV/cicd"):
             done = self.ado("release-skeleton", "7", "--out", out)
             self.assertNotEqual(done.returncode, 0, out)
             self.assertIn("--out", done.stderr)

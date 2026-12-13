@@ -40,13 +40,13 @@ class CicdCase(HarnessTestCase):
         self.line = {"pipeline": "shop-release", "what": "deploys the shop", "kind": "classic release", "definition": 7, "revision": 3, "repos": ["shop_db"], "stages": ["DEV", "IST", "PRD", "DR"], "card": "shop-release/pipeline.md"}
         self.facts = {"definition": 7, "revision": 3, "artifacts": [{"alias": "_shop", "built_by": "shop-ci", "packs": [{"file": "drop/Shop.dacpac", "from": ["shop_db/Shop/**"]}]}, {"alias": "_tools", "repo": "tools"}],
                       "stages": [{"name": "DEV", "starts": "now", "steps": "own"}, {"name": "IST", "starts": "after DEV", "steps": "same as DEV"},
-                                 {"name": "PRD", "starts": "after IST", "steps": "as DEV", "differs": [{"n": "2", "step": "Back up", "is": "added"}, {"n": "4", "of": "3", "step": "Run load", "is": "off"}, {"n": "2", "step": "Make jobs", "is": "gone"}, {"n": "5", "of": "4", "step": "Report", "is": "on"}]},
+                                 {"name": "PRD", "starts": "after IST", "steps": "as DEV", "differs": [{"n": "2", "step": "Back up", "is": "added"}, {"n": "3", "step": "Run load", "is": "off"}, {"n": "2", "step": "Make jobs", "is": "gone"}, {"n": "4", "step": "Report", "is": "on"}]},
                                  {"name": "DR", "starts": "after PRD", "steps": "same as PRD"}], "uses": ["taskgroup:dacpac"], "variables": [], "secrets": ["Key"]}
-        filled = {"does": "x", "rerun": "unknown", "level": "inferred"}
+        filled = {"does": "x", "rerun": "unknown", "level": "inferred", "evidence": "its name"}
         self.steps = [{"stage": "DEV", "n": "1", "step": "Publish", **filled, "deploys": ["_shop/drop/Shop.dacpac"], "group": "taskgroup:dacpac"},
                       {"stage": "DEV", "n": "2", "step": "Make jobs", **filled, "deploys": ["shop_db/jobs/*.sql"]},
                       {"stage": "DEV", "n": "3", "step": "Run load", **filled, "rerun": "no", "why": "batches", "runs": ["_tools/run.py"], "deploys": ["tools/sql/"], "more": "pipeline.md#traps"},
-                      {"stage": "DEV", "n": "4", "step": "Report", "off": True},
+                      {"stage": "DEV", "n": "4", "step": "Report", "off": True, "does": "z"},
                       {"stage": "PRD", "n": "2", "step": "Back up", **filled}]
         self.shared = [{"id": "taskgroup:dacpac", "what": "publishes", "used_by": ["shop-release"]}]
         self.shot = {"definition": 7, "revision": 3, "stages": {"DEV": {"steps": [{"n": step["n"], "job": "J", "name": step["step"], "on": True, "mark": "a"} for step in self.steps[:4]]}, "IST": {}, "PRD": {}, "DR": {}}}
@@ -71,10 +71,25 @@ class Asking(CicdCase):
     def test_level_by_level(self) -> None:
         self.assertEqual(kbcicd.ask(self.root)["pipelines"], [{"pipeline": "shop-release", "what": "deploys the shop", "stages": "DEV > IST > PRD > DR"}])
         found = kbcicd.ask(self.root, "Shop-Release")
-        self.assertEqual(found["steps"]["DEV"], ["#1 Publish: x", "#2 Make jobs: x", "#3 Run load: x", "#4 Report: ?"])  # off in DEV, on in PRD
+        self.assertEqual(found["steps"]["DEV"], ["#1 Publish: x", "#2 Make jobs: x", "#3 Run load: x", "#4 Report: z"])  # off in DEV, on in PRD
         self.assertEqual(found["card"], "knowledge-base/cicd/shop-release/pipeline.md")
         here = kbcicd.ask(self.root, "shop-release", stage="dr")
-        self.assertEqual(here["steps"], {"DEV": ["#1 Publish: x", "#4 Report: ?"], "PRD": ["#2 Back up: x"]})
+        self.assertEqual(here["steps"], {"DR": ["#1 Publish: x", "#2 Back up: x", "#4 Report: z"]})
+
+    def test_a_stage_counts_its_steps_itself(self) -> None:
+        self.facts["stages"][2]["differs"] = [{"n": "2", "step": "Back up", "is": "added"}, {"n": "3", "step": "Run load", "is": "gone"}]
+        self.write()
+        steps = kbcicd.ask(self.root, "shop-release", step="3", stage="prd")["steps"]
+        self.assertEqual([(one["step"], one["n"], one["in_stage"], one["on"]) for one in steps], [("Make jobs", "3", "PRD", True)])
+        self.assertEqual([row["n"] + row["line"]["step"] for row in kbcicd.load(self.folder)[0][0].rows("DR")], ["1Publish", "2Back up", "3Make jobs", "4Report"])
+
+    def test_the_pipeline_by_its_number_or_its_name_in_the_ci_system(self) -> None:
+        self.facts["name"] = "Shop / Release"
+        self.write()
+        for query in ("7", "shop / release", "shop-release"):
+            self.assertEqual(kbcicd.ask(self.root, query)["pipeline"], "shop-release")
+        with self.assertRaisesRegex(kbstd.KbError, "Name the pipeline"):
+            kbcicd.ask(self.root, step="3")
 
     def test_a_step_says_what_it_carries_by_domain(self) -> None:
         one = kbcicd.ask(self.root, "shop-release", step="#1")["steps"][0]
@@ -85,7 +100,7 @@ class Asking(CicdCase):
 
     def test_a_stage_that_runs_the_step_with_other_files(self) -> None:
         self.facts["stages"][2]["differs"] = [{"n": "2", "step": "Back up", "is": "added"}, {"n": "4", "of": "3", "step": "Run load", "is": "changed", "what": "inputs arguments"}]
-        self.steps.append({"stage": "PRD", "n": "4", "step": "Run load", "does": "y", "rerun": "unknown", "level": "inferred", "deploys": ["tools/sql/load.sql"]})
+        self.steps.append({"stage": "PRD", "n": "4", "step": "Run load", "does": "y", "rerun": "unknown", "level": "inferred", "evidence": "e", "deploys": ["tools/sql/load.sql"]})
         self.steps[2]["deploys"] = ["tools/sql/deep/more.sql"]
         self.write()
         self.assertEqual([one["stages"] for one in kbcicd.ask(self.root, "tools/sql/deep/more.sql")["carried_by"]], [["DEV", "IST"]])
@@ -119,6 +134,15 @@ class Asking(CicdCase):
                 with self.assertRaisesRegex(kbstd.KbError, words):
                     kbcicd.ask(self.root, query)
 
+    def test_not_known_is_never_none(self) -> None:
+        query = "shop_db/docs/a.md"
+        for change in (lambda: self.steps[1].update(deploys="unknown"), lambda: (self.steps[1].pop("deploys"), self.steps[1].pop("does"))):
+            change()
+            self.write()
+            self.assertEqual(kbcicd.ask(self.root, query)["files_not_clear_in"], ["shop-release DEV #2 Make jobs"])
+        with mock.patch.object(kbcicd.gitread, "listing", side_effect=kbcicd.gitread.GitError("git says no")), self.assertRaisesRegex(kbstd.KbError, "git says no"):
+            kbcicd.ask(self.root, query)
+
     def test_wrong_names(self) -> None:
         for arguments, words in ((dict(query="other", step="1"), "No learned pipeline"), (dict(query="shop-release", stage="UAT"), "No stage"), (dict(query="shop-release", step="99"), "No step")):
             with self.assertRaisesRegex(kbstd.KbError, words):
@@ -126,7 +150,7 @@ class Asking(CicdCase):
 
     def test_patterns(self) -> None:
         for glob, path, hit in (("a/*.sql", "a/b.sql", True), ("a/*.sql", "a/c/b.sql", False), ("a/**/*.sql", "a/b.sql", True), ("a/**/*.sql", "A/c/d/B.SQL", True), ("a/", "a/b/c", True),
-                                ("a/**", "ab/c", False), ("a/b+c.sql", "a/b+c.sql", True), ("a/?.sql", "a/bb.sql", False)):
+                                ("a/**", "ab/c", False), ("**/a/**/b/**/c/**/d", "a/b/c/d", False), ("a/b+c.sql", "a/b+c.sql", True), ("a/?.sql", "a/bb.sql", False)):
             self.assertEqual(bool(kbcicd.pattern(glob).match(path)), hit, (glob, path))
 
 
@@ -185,6 +209,25 @@ class Form(CicdCase):
             kbcicd.check_folder(self.root, self.folder)
             kbcicd.ask(self.root, "shop-release")
             kbcicd.ask(self.root, "customers")
+
+    def test_what_is_not_written_yet(self) -> None:
+        for change, words in ((lambda: self.steps[0].pop("evidence"), "`evidence` is not filled in"),
+                              (lambda: self.steps[0].update(evidence="e", picks="some"), "`picks` is one of"),
+                              (lambda: self.steps[0].update(picks="changed", deploys=["shop_db/**/a/**/b/**/c/**"]), "At most three"),
+                              (lambda: (self.steps[0].pop("deploys"), self.shared[0].update(what="")), "has no `what`"),
+                              (lambda: (self.shared[0].update(what="x"), setattr(self, "card", CARD.replace("Deploys the shop.", "<What it deploys.>"))), "not written yet"),
+                              (lambda: setattr(self, "card", CARD + "\n## Not known\n"), "not written yet: Not known")):
+            change()
+            self.assertRegex(self.errors(), words)
+
+    def test_several_jobs_need_their_names(self) -> None:
+        self.shot["stages"]["DEV"]["steps"][3]["job"] = "K"
+        self.assertIn("steps of stage DEV", self.errors())
+
+    def test_files_with_a_mark_in_front(self) -> None:
+        for path in self.folder.rglob("*.json*"):
+            path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
+        self.assertEqual(kbcicd.check_folder(self.root, self.folder)["errors"], [])
 
     def test_a_folder_that_is_not_there(self) -> None:
         for name in ("cicd", "orders"):

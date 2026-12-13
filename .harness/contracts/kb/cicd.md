@@ -23,7 +23,7 @@ Markdown only explains. Whatever has fields is JSON, and a fact is written once.
 
 1. `harness kb cicd`: the pipelines, a line each.
 2. `<pipeline>/pipeline.md`: how it works and what to change.
-3. `harness kb cicd <pipeline>`: its stages, and its steps with a sentence each. `--stage PRD`: only what runs there.
+3. `harness kb cicd <pipeline>`: its stages, and its steps with a sentence each. `<pipeline>` is the folder, or the definition's name or number. `--stage PRD`: what runs there, with the step numbers of that stage.
 4. `harness kb cicd <pipeline> --step 6`: one step whole, and what it deploys, by domain.
 5. The script or the object card it names.
 
@@ -34,6 +34,7 @@ From the code: `harness kb cicd <object id or <repository>/<path>>` says which s
 A step names **paths**; a domain's `objects/index.jsonl` names the path of each object. The program joins the two when asked. So a card never lists objects or domains, and a new table under a path that is there needs no change.
 
 - `<repository>/<path>`: a registered target repository. `*` stays inside one folder, `**` goes through all; a path that ends in `/` is all below it.
+- At most three `**` in a path.
 - `<artifact>/<file>`: a file a build made. Which folders it is built from stands once, in `packs` of that artifact in `pipeline.json`.
 
 ## `index.jsonl`
@@ -46,9 +47,9 @@ A step names **paths**; a domain's `objects/index.jsonl` names the path of each 
 
 | Field | What it holds |
 | --- | --- |
-| `definition`, `revision` | Which definition, as it was when it was learned |
-| `artifacts[]` | `alias`; `repo` (files straight from a repository) or `built_by` (a build); `packs`: `[{"file": "drop/Orders.dacpac", "from": ["orders-db/Orders/**"]}]`, which folders a built file comes from; `level`, `evidence` |
-| `stages[]` | `name`, `starts`, `approval` (who, when somebody must), `steps`: `own`, `same as <stage>` or `as <stage>` with `differs`: `[{"n": "4", "step": "...", "is": "added"}]`; `is` is `added`, `gone`, `on`, `off` or `changed`; `n` is the number in this stage (for `gone`: in the other), `of` the number in the other stage when it is not the same |
+| `name`, `definition`, `revision` | Which definition, as it was when it was learned. The folder keeps its name when the definition gets another |
+| `artifacts[]` | `alias`; `repo` (files straight from a repository: its registered name), `built_by` (a build) or `source` (anything else, such as a package feed); `packs`: `[{"file": "drop/Orders.dacpac", "from": ["orders-db/Orders/**"]}]`, which folders a built file comes from; `level`, `evidence` |
+| `stages[]` | `name`, `starts`, `approval` (who, when somebody must), `steps`: `own`, `same as <stage>` or `as <stage>` with `differs`: `[{"n": "4", "step": "...", "is": "added"}]`; `is` is `added`, `gone`, `on`, `off` or `changed`; `n` is the number in this stage (for `gone`: in the other), `of` the number in the other stage when it is not the same; `job` when the stage has several; `what` says what changed |
 | `uses[]` | Ids of `shared.jsonl`: `taskgroup:<name>`, `vargroup:<name>` |
 | `variables[]`, `secrets[]` | Names only |
 
@@ -63,20 +64,20 @@ One line per step of a stage whose steps are its `own`, and per step that anothe
 | Field | Rule |
 | --- | --- |
 | `stage`, `n`, `step` | Required. `n` is the number in the definition, steps that are off counted. `job` too, when the stage has several |
-| `off` | `true` for a step that is turned off: nothing else is written |
+| `off` | `true` for a step that is turned off. Nothing has to be written about it; what was written before stays |
 | `does` | Required. One sentence |
 | `runs` | The scripts it starts |
-| `deploys` | What it brings to the environment. A file it only reads or checks with goes into `runs` |
+| `deploys` | What it brings to the environment. A file it only reads or checks with goes into `runs`. Left out: it brings nothing. `"unknown"`: it brings something, and which files is not known |
 | `picks` | Only when not every file of `deploys` goes: `changed`, `listed`, or `unknown` |
 | `changes` | What is different afterwards, as ids or a few words |
 | `rerun`, `why` | Required. May it run twice? `yes` or `no` with the reason the script or the definition gives; else `unknown`. A rerun that once went well is no reason |
-| `level`, `evidence` | Required: a level of [the standard](README.md). `verified` only when the script was read; with `inferred`, the evidence |
+| `level`, `evidence` | Required: a level of [the standard](README.md). `verified` only when the script was read; with `inferred`, `evidence` says from what |
 | `more` | `pipeline.md#<heading>` when one sentence is not enough |
 | `group`, `when`, `goes_on_after_an_error` | From the definition |
 | `check` | Written by the program when the step changed in the definition: read it again, correct the line, take `check` out |
 
 ## Writing it
 
-In a task of kind `kb`, like the domains. For an Azure DevOps release, `ado release-skeleton <definition> --out <task>/DEV/<knowledge base>/cicd` writes everything the definition says; run again after a change it keeps what was written and marks the steps that changed. What is left is reading: what each step does, which folders the build packs, what explains. `harness kb check --path <that folder>` names what is open.
+In a task of kind `kb`, like the domains. For an Azure DevOps release, `ado release-skeleton <definition> --out <task>/DEV/<knowledge base>/cicd` writes everything the definition says; run again after a change it keeps what was written, also when a step, a job or a stage got another name, and marks the steps that changed. What was written about a step that is gone it prints, so that it can be used elsewhere. What is left is reading: what each step does, which folders the build packs, what explains. `harness kb check --path <that folder>` names what is open.
 
 Whether a definition changed since it was learned: `ado release-steps <definition> --since <cicd folder>/_snapshots/<pipeline>.json`. `harness kb stale` does not say it: the `harness` commands reach no CI system.

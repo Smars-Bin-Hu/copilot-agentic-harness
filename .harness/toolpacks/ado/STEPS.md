@@ -101,7 +101,7 @@ ado release-skeleton <definition> --out .workspace/sandbox/tasks/<task>/DEV/<kno
 
 Writes the files of the knowledge base's `cicd/` folder ([their form](../../contracts/kb/cicd.md)) that the definition can fill: `pipeline.json` (artifacts, stages, how the stages differ, names of variables), `steps.jsonl` (a line per step, with the files it names), `_snapshots/<pipeline>.json`, and the pipeline's lines in `index.jsonl` and `shared.jsonl`. It writes no variable value, no input and no script, and only into a task's `DEV/`.
 
-What a step does, what it changes and whether it may run twice is left to write; `harness kb check --path <the folder>` names what is open. Run again after the definition changed: a step that is the same keeps its line, a step that changed keeps its text and gets `check`, an error of `kb check` until somebody read it again.
+What a step does, what it changes and whether it may run twice is left to write; `harness kb check --path <the folder>` names what is open. Run again after the definition changed: a step that is the same keeps its line, a step that changed or got another name keeps its text and gets `check`, an error of `kb check` until somebody read it again. What was written about a step that is gone is printed, not lost. The folder stays the same when the definition is renamed.
 
 ## Why a release failed: `ado release-why`, `ado release-diff`
 

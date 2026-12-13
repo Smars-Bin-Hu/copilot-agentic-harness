@@ -26,6 +26,8 @@ FOLDER = "cicd"
 INDEX, SHARED, FACTS, STEPS, SNAPSHOTS, CARD = "index.jsonl", "shared.jsonl", "pipeline.json", "steps.jsonl", "_snapshots", "pipeline.md"
 INDEX_REQUIRED = ("pipeline", "what", "kind", "definition", "revision", "stages", "card")
 RERUN = ("yes", "no", "unknown")
+PICKS = ("changed", "listed", "unknown")
+UNKNOWN = "unknown"  # in `deploys`: it brings something, and nobody knows which files
 CHANGES = ("added", "gone", "on", "off", "changed")
 CARD_LINES = 60
 SHOWN = 20  # objects or files an answer lists before it only counts
@@ -40,7 +42,7 @@ def say(key: str, /, **values: Any) -> str:
 
 def read_json(path: Path) -> Dict[str, Any]:
     try:
-        found = json.loads(path.read_text(encoding="utf-8"))
+        found = json.loads(path.read_text(encoding="utf-8-sig"))  # an editor on Windows may put a mark in front
     except (OSError, ValueError):
         return {}
     return found if isinstance(found, dict) else {}
@@ -50,7 +52,7 @@ def read_lines(path: Path) -> Tuple[List[Dict[str, Any]], List[str]]:
     """(the records, the lines that are not one JSON object each)."""
     rows, bad = [], []
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8-sig")
     except (OSError, ValueError):
         return [], []
     for number, line in enumerate(text.splitlines(), 1):
@@ -88,6 +90,7 @@ class Pipeline:
         self.folder, self.name, self.line = folder, folder.name, line or {}
         self.facts = read_json(folder / FACTS)
         self.steps, self.bad = read_lines(folder / STEPS)
+        self.placed: Dict[int, List[str]] = {}
 
     def stages(self) -> List[Dict[str, Any]]:
         return dicts(self.facts.get("stages"))
@@ -97,25 +100,47 @@ class Pipeline:
         steps = str(stage.get("steps") or "own")
         return steps.split(" as ", 1)[1] if steps.startswith("same as ") else steps[3:] if steps.startswith("as ") else str(stage.get("name"))
 
+    def rows(self, stage: str, seen: Tuple[str, ...] = ()) -> List[Dict[str, Any]]:
+        """The steps of a stage in order, `{job, n, line, on}`: `n` is the number in this stage, `line` the line of steps.jsonl that tells of the step (of another stage, when the two
+        have the step alike; None when nobody wrote the line of a step this stage adds)."""
+        item = next((one for one in self.stages() if str(one.get("name")) == stage), None)
+        if item is None or stage in seen:
+            return []
+        base, own = self.base_of(item), [line for line in self.steps if line.get("stage") == stage]
+        if base == stage:
+            return [{"job": line.get("job"), "n": str(line.get("n")), "line": line, "on": not line.get("off")} for line in own]
+        out = self.rows(base, (*seen, stage))
+        if str(item.get("steps")).startswith("same as "):
+            return out
+
+        def key(job: Any, n: Any) -> Tuple[str, str]:
+            return str(job or "").lower(), str(n)
+
+        mine = {key(line.get("job"), line.get("n")): line for line in own}
+        told = dicts(item.get("differs"))
+        of_base = {key(one.get("job"), one.get("of", one.get("n"))): one for one in told if one.get("is") != "added"}
+        jobs: Dict[str, List[Dict[str, Any]]] = {}
+        for row in out:
+            one = of_base.get(key(row["job"], row["n"])) or {}
+            if one.get("is") == "gone":
+                continue
+            line = mine.get(key(one.get("job"), one.get("n"))) if one.get("is") in ("on", "changed") else None
+            on = {"on": True, "off": False}.get(str(one.get("is")), row["on"])
+            jobs.setdefault(str(row["job"] or ""), []).append({**row, "line": line or row["line"], "on": on})
+        for one in sorted((one for one in told if one.get("is") == "added"), key=lambda one: int(one["n"]) if str(one.get("n")).isdigit() else 0):
+            line = mine.get(key(one.get("job"), one.get("n")))
+            steps = jobs.setdefault(str(one.get("job") or ""), [])
+            steps.insert(int(one["n"]) - 1 if str(one.get("n")).isdigit() else len(steps), {"job": one.get("job"), "n": "", "line": line, "on": not (line or {}).get("off")})
+        return [{**row, "n": str(at)} for steps in jobs.values() for at, row in enumerate(steps, 1)]
+
     def runs_in(self, step: Dict[str, Any]) -> List[str]:
         """The stages in which this step is there and turned on."""
-        stages = {str(item.get("name")): item for item in self.stages()}
-
-        def there(name: str, left: int) -> Optional[bool]:
-            """True: on in this stage; False: off; None: not there."""
-            if name == step.get("stage"):
-                return not step.get("off")
-            stage = stages.get(name)
-            if stage is None or self.base_of(stage) == name or not left:
-                return None
-            on = there(self.base_of(stage), left - 1)
-            for item in dicts(stage.get("differs")) if on is not None else []:
-                if str(item.get("of", item.get("n"))) == str(step.get("n")) and item.get("step") == step.get("step") and item.get("job") in (None, step.get("job")):
-                    own = any(line.get("stage") == name and str(line.get("n")) == str(item.get("n")) and line.get("job") in (None, item.get("job")) for line in self.steps)
-                    on = None if own and item.get("is") in ("on", "changed") else {"gone": None, "off": False, "on": True}.get(str(item.get("is")), on)
-            return on
-
-        return [name for name in stages if there(name, len(stages))]
+        if not self.placed:
+            for item in self.stages():
+                for row in self.rows(str(item.get("name"))):
+                    if row["on"] and row["line"] is not None:
+                        self.placed.setdefault(id(row["line"]), []).append(str(item.get("name")))
+        return self.placed.get(id(step), [])
 
 
 def load(folder: Path) -> Tuple[List[Pipeline], List[str]]:
@@ -127,8 +152,15 @@ def load(folder: Path) -> Tuple[List[Pipeline], List[str]]:
 # --- paths: from what a step names to the files of a repository ----------------------------------------
 
 
+def wide(glob: str) -> bool:
+    """Too many wildcards: matching one path would take seconds. `kb check` says so."""
+    return glob.count("**") > 3 or len(re.findall(r"\*+", glob)) > 6
+
+
 def pattern(glob: str) -> "re.Pattern[str]":
     """`**` is any number of folders, `*` and `?` stay inside one name. A path that ends in `/` is everything below it. Case is ignored, as on the agents of a Windows team."""
+    if wide(glob):
+        return re.compile(r"(?!)")
     glob = glob.strip("/") + "/**" if glob.endswith("/") else glob
     out, at = "", 0
     while at < len(glob):
@@ -177,11 +209,15 @@ class Files:
 
 def sources(pipe: Pipeline, files: Files, path: str) -> Tuple[List[Tuple[str, str]], str]:
     """([(repository, glob)], why not) of one path a step names: `<repository>/<path>`, or `<artifact alias>/<file in it>`."""
+    if path == UNKNOWN:
+        return [], say("kbcicd.path.unknown")
+    if wide(path):
+        return [], say("kbcicd.path.wide", path=path)
     first, _, rest = path.partition("/")
     for artifact in dicts(pipe.facts.get("artifacts")):
         if str(artifact.get("alias", "")).lower() != first.lower():
             continue
-        if artifact.get("repo"):
+        if artifact.get("repo") and not artifact.get("packs"):
             first = str(artifact["repo"])
             break
         packs = [pack for pack in dicts(artifact.get("packs")) if pattern(str(pack.get("file", ""))).match(rest) or pattern(rest).match(str(pack.get("file", "")))]
@@ -191,8 +227,8 @@ def sources(pipe: Pipeline, files: Files, path: str) -> Tuple[List[Tuple[str, st
         for pack in packs:
             for source in words(pack.get("from")):
                 repo, _, glob = source.partition("/")
-                if not files.repo(repo) or not glob:
-                    return [], say("kbcicd.path.no_repo", path=source)
+                if not files.repo(repo) or not glob or wide(glob):
+                    return [], say("kbcicd.path.wide" if wide(glob) else "kbcicd.path.no_repo", path=source)
                 out.append((str(files.repo(repo)), glob))
         return (out, "") if out else ([], say("kbcicd.path.no_pack", path=path))
     if not rest or not files.repo(first):
@@ -238,12 +274,13 @@ def carried(root: Path, pipe: Pipeline, step: Dict[str, Any], files: Files) -> D
     for repo, path in paths:
         owners = known.get((repo.lower(), path.lower()))
         for domain, ident in owners or []:
-            domains.setdefault(domain, []).append(ident)
+            if ident not in domains.setdefault(domain, []):
+                domains[domain].append(ident)
         if not owners:
             left.append(f"{repo}/{path}")
     out: Dict[str, Any] = {"files": len(paths), "objects_by_domain": {name: len(ids) for name, ids in sorted(domains.items())}}
     if 0 < sum(map(len, domains.values())) <= SHOWN:
-        out["objects"] = sorted(ident for ids in domains.values() for ident in ids)
+        out["objects"] = sorted({ident for ids in domains.values() for ident in ids})
     if left:
         out["not_learned"] = {"files": len(left), "sample": sorted(left)[:5]}
     if unclear:
@@ -258,7 +295,7 @@ def find_object(root: Path, query: str, files: Files) -> Tuple[List[Tuple[str, s
     known = objects_by_path(root)
     if repo:
         hits = [path for path in files.of(repo) if path.lower() == rest.lower()]
-        return [(ident, domain, repo, path) for path in hits for domain, ident in known.get((repo.lower(), path.lower())) or [("", "")]], ""
+        return [(ident, domain, repo, path) for path in hits for domain, ident in known.get((repo.lower(), path.lower())) or [("", "")]], files.failed.get(repo, "")
     low = query.lower()
     rows = []
     for domain, folder in domainskills.domains(root).items():
@@ -288,15 +325,17 @@ def trace(root: Path, query: str, pipes: List[Pipeline]) -> Dict[str, Any]:
         return {"query": query, "matches": idents[:SHOWN], "total": len(idents), "next": say("kbcicd.many")}
     if not found:
         raise kbstd.KbError(say("kbcicd.no_object", query=query) + (f" ({why})" if why else ""))
-    out: Dict[str, Any] = {"object": found[0][0] or query, "domain": found[0][1] or None, "files": sorted({f"{repo}/{path}" for _id, _domain, repo, path in found}), "carried_by": []}
+    out: Dict[str, Any] = {"object": found[0][0] or query, "domain": ", ".join(sorted({row[1] for row in found if row[1]})) or None, "files": sorted({f"{repo}/{path}" for _id, _domain, repo, path in found}), "carried_by": []}
     unclear: List[str] = []
     for pipe in pipes:
         for step in pipe.steps:
             stages = pipe.runs_in(step)
+            if stages and not step.get("deploys") and not step.get("does"):  # nobody read it yet
+                unclear.append(f"{pipe.name} {step.get('stage')} {number(step)}")
             for key, role in (("carried_by", "deploys"), ("run_by", "runs")) if stages else ():
                 for path in words(step.get(role)):
                     where, missing = sources(pipe, files, path)
-                    if missing:
+                    if missing or any(repo in files.failed or not files.of(repo) for repo, _glob in where):
                         unclear.append(f"{pipe.name} {step.get('stage')} {number(step)}")
                     if any(repo.lower() == has.lower() and pattern(glob).match(file) for repo, glob in where for _id, _domain, has, file in found):
                         out.setdefault(key, []).append({"pipeline": pipe.name, "step": number(step), "stages": stages, "does": step.get("does"), "through": path,
@@ -317,9 +356,12 @@ def ask(root: Path, query: str = "", step: str = "", stage: str = "", folder: Op
     pipes = [pipe for place in places for pipe in load(place)[0]]
     if not pipes:
         raise kbstd.KbError(say("kbcicd.none"))
+    if not query and (step or stage):
+        raise kbstd.KbError(say("kbcicd.which", known=", ".join(item.name for item in pipes)))
     if not query:
         return {"pipelines": [{"pipeline": pipe.name, "what": pipe.line.get("what"), "stages": " > ".join(words(pipe.line.get("stages")))} for pipe in pipes], "next": say("kbcicd.list.next")}
-    pipe = next((item for item in pipes if item.name.lower() == query.lower()), None)
+    low = query.strip().lower()
+    pipe = next((item for test in (lambda item: item.name, lambda item: item.facts.get("name"), lambda item: item.facts.get("definition")) for item in pipes if str(test(item)).lower() == low), None)
     if pipe is None:
         if step or stage:
             raise kbstd.KbError(say("kbcicd.no_pipeline", name=query, known=", ".join(item.name for item in pipes)))
@@ -327,21 +369,24 @@ def ask(root: Path, query: str = "", step: str = "", stage: str = "", folder: Op
     names = [str(item.get("name")) for item in pipe.stages()]
     if stage and stage.lower() not in [name.lower() for name in names]:
         raise kbstd.KbError(say("kbcicd.no_stage", stage=stage, known=", ".join(names)))
-    shown = [item for item in pipe.steps if not stage or stage.lower() in [name.lower() for name in pipe.runs_in(item)]]
+    here = next((name for name in names if name.lower() == stage.lower()), "")
+    # the steps as one stage has them, with its own numbers; without a stage: every line, with the numbers of the stage it is written for
+    shown = [row for row in pipe.rows(here) if row["line"] is not None] if here else [{"job": item.get("job"), "n": str(item.get("n")), "line": item, "on": bool(pipe.runs_in(item))} for item in pipe.steps]
     if step:
         wanted = step.strip().lstrip("#").lower()
-        hits = [item for item in shown if str(item.get("n")) == wanted] or [item for item in shown if str(item.get("step", "")).lower() == step.strip().lower()]
+        hits = [row for row in shown if row["n"] == wanted] or [row for row in shown if str(row["line"].get("step", "")).lower() == step.strip().lower()]
         if not hits:
             raise kbstd.KbError(say("kbcicd.no_step", step=step, pipeline=pipe.name))
         files = Files(root)
-        return {"pipeline": pipe.name, "steps": [{**item, "runs_in": pipe.runs_in(item), **({"carries": carried(root, pipe, item, files)} if words(item.get("deploys")) else {})} for item in hits]}
+        return {"pipeline": pipe.name, "steps": [{**row["line"], **({"in_stage": here, "n": row["n"], "on": row["on"]} if here else {}), "runs_in": pipe.runs_in(row["line"]),
+                                                  **({"carries": carried(root, pipe, row["line"], files)} if words(row["line"].get("deploys")) else {})} for row in hits]}
     groups: Dict[str, List[str]] = {}
-    for item in shown:
-        if not item.get("off") or pipe.runs_in(item):
-            head = " / ".join(str(part) for part in (item.get("stage"), item.get("job")) if part)
-            groups.setdefault(head, []).append(f"{number(item)}: {item.get('does') or '?'}")
+    for row in shown:
+        if row["on"]:
+            head = " / ".join(str(part) for part in (here or row["line"].get("stage"), row["job"]) if part)
+            groups.setdefault(head, []).append(f"#{row['n']} {row['line'].get('step')}: {row['line'].get('does') or '?'}")
     return {"pipeline": pipe.name, "what": pipe.line.get("what"),
-            "stages": [{"stage": item.get("name"), **{key: item[key] for key in ("starts", "approval", "steps", "differs") if item.get(key)}} for item in pipe.stages() if not stage or str(item.get("name")).lower() == stage.lower()],
+            "stages": [{"stage": item.get("name"), **{key: item[key] for key in ("starts", "approval", "steps", "differs") if item.get(key)}} for item in pipe.stages() if not here or item.get("name") == here],
             "steps": groups, "card": domainskills.shown_path(root, pipe.folder / CARD), "next": say("kbcicd.steps.next", pipeline=pipe.name)}
 
 
@@ -355,6 +400,11 @@ def check_pipeline(pipe: Pipeline, files: Files) -> Tuple[List[str], List[str]]:
         errors.append(say("kbcicd.file_missing", file=CARD))
     elif len(card.read_text(encoding="utf-8", errors="replace").splitlines()) > CARD_LINES:
         warnings.append(say("kbcicd.card_long", limit=CARD_LINES))
+    if card.is_file():
+        text = re.sub(r"```.*?```", "x", card.read_text(encoding="utf-8", errors="replace"), flags=re.S)
+        empty = [part.split("\n", 1)[0].strip() for part in re.split(r"^## ", text, flags=re.M)[1:] if not part.partition("\n")[2].strip()]
+        if empty or re.search(r"^<[^>\n]+>\s*$", text, flags=re.M):
+            errors.append(say("kbcicd.card_open", parts=", ".join(empty) or "<...>"))
     if not pipe.line:
         errors.append(say("kbcicd.not_in_index"))
     errors += [say("kbcicd.index_field", field=field) for field in INDEX_REQUIRED if pipe.line and not pipe.line.get(field)]
@@ -369,8 +419,8 @@ def check_pipeline(pipe: Pipeline, files: Files) -> Tuple[List[str], List[str]]:
     for artifact in dicts(pipe.facts.get("artifacts")):
         for source in [name for pack in dicts(artifact.get("packs")) for name in words(pack.get("from"))]:
             repo, _, glob = source.partition("/")
-            if not files.repo(repo) or not glob:
-                errors.append(say("kbcicd.path.no_repo", path=source))
+            if not files.repo(repo) or not glob or wide(glob):
+                errors.append(say("kbcicd.path.wide" if wide(glob) else "kbcicd.path.no_repo", path=source))
             elif not files.match(repo, glob):
                 (warnings if files.repo(repo) in files.failed else errors).append(files.failed.get(str(files.repo(repo))) or say("kbcicd.path.nothing", path=source))
     seen = set()
@@ -392,6 +442,10 @@ def check_pipeline(pipe: Pipeline, files: Files) -> Tuple[List[str], List[str]]:
         for field in ("does", "rerun", "level"):
             if not step.get(field):
                 unfilled.setdefault(field, []).append(f"{step.get('stage')} #{step.get('n')}")
+        if step.get("level") == "inferred" and not step.get("evidence"):
+            unfilled.setdefault("evidence", []).append(f"{step.get('stage')} #{step.get('n')}")
+        if step.get("picks") and step["picks"] not in PICKS:
+            errors.append(say("kbcicd.step_picks", step=at, words=", ".join(PICKS)))
         if step.get("rerun") and step["rerun"] not in RERUN or step.get("rerun") in ("yes", "no") and not step.get("why"):
             errors.append(say("kbcicd.step_rerun", step=at))
         if step.get("level") and step["level"] not in kbstd.LEVELS:
@@ -404,7 +458,7 @@ def check_pipeline(pipe: Pipeline, files: Files) -> Tuple[List[str], List[str]]:
                 held = files.holding(path)
                 why += " " + say("kbcicd.path.held", places=", ".join(held[:3])) if held else ""
             if why:
-                (warnings if why == say("kbcicd.path.no_pack", path=path) else errors).append(f"{at}: {why}")
+                (warnings if why in (say("kbcicd.path.no_pack", path=path), say("kbcicd.path.unknown")) else errors).append(f"{at}: {why}")
             for repo, glob in found:
                 if not files.match(repo, glob):
                     (warnings if repo in files.failed else errors).append(f"{at}: " + (files.failed.get(repo) or say("kbcicd.path.nothing", path=f"{repo}/{glob}")))
@@ -419,8 +473,10 @@ def check_pipeline(pipe: Pipeline, files: Files) -> Tuple[List[str], List[str]]:
         if set(taken) != set(stages):
             errors.append(say("kbcicd.snapshot_stages"))
         for stage in own:
-            then = [(str(row.get("n")), str(row.get("name"))) for row in dicts((taken.get(stage) or {}).get("steps"))]
-            now = [(str(step.get("n")), str(step.get("step"))) for step in pipe.steps if step.get("stage") == stage]
+            there = dicts((taken.get(stage) or {}).get("steps"))
+            many = len({str(row.get("job")) for row in there}) > 1
+            then = [(str(row.get("job")) if many else "", str(row.get("n")), str(row.get("name"))) for row in there]
+            now = [(str(step.get("job") or "") if many else "", str(step.get("n")), str(step.get("step"))) for step in pipe.steps if step.get("stage") == stage]
             if sorted(then) != sorted(now):
                 errors.append(say("kbcicd.snapshot_steps", stage=stage))
     for file in sorted(pipe.folder.iterdir()):
@@ -441,6 +497,7 @@ def check_folder(root: Path, folder: Path) -> Dict[str, Any]:
     errors += [say("kbcicd.index_gone", name=name) for name in sorted(set(listed) - {pipe.name for pipe in pipes})]
     shared, bad = read_lines(folder / SHARED)
     errors += bad
+    errors += [say("kbcicd.shared_what", id=row.get("id")) for row in shared if not row.get("what")]
     known = {str(row.get("id")) for row in shared}
     for pipe in pipes:
         found, told = check_pipeline(pipe, files)

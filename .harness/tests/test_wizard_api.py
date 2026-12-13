@@ -41,6 +41,10 @@ def setUpModule() -> None:  # noqa: N802 - the words are English whatever langua
     unittest.addModuleCleanup(patcher.stop)
 
 
+def tearDownModule() -> None:  # noqa: N802 - Python 3.9 runs the module cleanups only for a module that has a tearDownModule (later versions always), and pytest only through it: without it the English (no HARNESS_LANGUAGE, the language kept as en) and the signed-in gh stayed for every file run after this one in the same process
+    unittest.case.doModuleCleanups()
+
+
 def write_user(root: Path, **values: Any) -> None:
     path = config.override_path(root, "user")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -640,12 +644,24 @@ class SummaryTests(HarnessTestCase):
         self.assertEqual(rows["kb"]["effect"], "No tool packs and no connections: the agent has only what the harness brings. You can bring one in later in Settings.")
         self.assertEqual((rows["kb"]["done"], rows["kb"]["detail"]), (False, ""))
         self.assertEqual((rows["you"]["done"], rows["you"]["detail"], rows["you"]["effect"], rows["you"]["label"]), (True, "Alex · English", "", "Name and language"))
-        self.assertEqual((rows["programs"]["done"], rows["programs"]["detail"]), (False, "1 of 2 found"))
+        self.assertEqual((rows["programs"]["done"], rows["programs"]["detail"]), (False, "1 of 3 found"))  # every row the Programs step lists (W10-08)
         self.assertTrue(rows["programs"]["effect"])
         self.assertEqual((rows["copilot"]["done"], rows["repos"]["done"], rows["repos"]["effect"]), (False, False, "New tasks have no repository to work in."))
         for row in found["rows"]:
             self.assertEqual(set(row), {"id", "required", "done", "label", "detail", "effect"})
         self.assertEqual([row["id"] for row in found["rows"] if row["required"]], ["you", "programs", "copilot"])
+
+    def test_the_programs_row_counts_the_rows_the_programs_step_lists(self) -> None:
+        """W10-08: the step lists Python, Git, VS Code, GitHub CLI and the `harness` command; the review counts the same five, found as the step marks them."""
+        write_user(self.root, name="Alex", language="en")
+        listed = [{"id": name, "required": True, "found": True, "blocked": "", "trouble": ""} for name in ("python", "git", "vscode", "gh")]
+        for harness, words in ((True, "5 of 5 found"), (False, "4 of 5 found")):
+            answer = {"rows": listed + [{"id": "harness", "required": False, "found": harness, "blocked": "", "trouble": ""}], "all_found": True}
+            row = self.rows(wizard.summary(self.root, answer, {"state": "ok", "login": "a"}))["programs"]
+            self.assertEqual((row["done"], row["detail"]), (True, words))
+            self.assertEqual(wizard.programs_found(answer), (4 + harness, len(answer["rows"])))
+        slow = {"rows": listed[:3] + [dict(listed[3], trouble="slow")], "all_found": False}  # a program still asked for its version is not found yet, as on the step
+        self.assertEqual(self.rows(wizard.summary(self.root, slow, {"state": "ok", "login": "a"}))["programs"]["detail"], "3 of 4 found")
 
     def test_confirm_needs_the_name_the_language_the_programs_and_the_copilot_sign_in(self) -> None:
         every = {"rows": [{"id": "python", "required": True, "found": True, "blocked": ""}], "all_found": True}
@@ -696,7 +712,8 @@ class SummaryTests(HarnessTestCase):
         found = wizard.summary(self.root, self.PROGRAMS, {"state": "ok", "login": "a"})
         rows = self.rows(found)
         self.assertEqual((rows["kb"]["done"], rows["kb"]["effect"]), (True, ""))
-        self.assertEqual(rows["kb"]["detail"], "Knowledge base")  # the name of the card of the wizard page: no prefix, no version yet
+        self.assertEqual(rows["kb"]["detail"], setup.kb_state(self.root)["path"])  # W10-08: no prefix, no version yet: where it is, never the row's own label
+        self.assertNotEqual(rows["kb"]["detail"], rows["kb"]["label"])
         (kb / targets.COMPANY_DIR).mkdir(parents=True, exist_ok=True)
         (kb / targets.COMPANY_DIR / "company.json").write_text('{"skill_prefix": "sample"}', encoding="utf-8")
         (kb / targets.COMPANY_DIR / "manifest.json").write_text('{"version": "3.2.0"}', encoding="utf-8")
@@ -807,6 +824,34 @@ class BoardSteps(ServeCase):
         self.assertEqual(read_user(self.root)["skill_prefix"], "acme")
         self.assertEqual(self.post("save", {"part": "advanced", "skill_prefix": "Bad Word"})[0], 409)
         self.assertEqual(self.post("save", {"part": "advanced"}, cookie="x")[0], 403)
+
+    def test_the_network_save_keeps_the_proxy_and_refuses_one_that_is_no_address(self) -> None:  # W14-08: "Saved", and the field was empty after a reload; nonsense was "Saved" too
+        def save(proxy: str, install: str = "") -> Any:
+            return self.post("save", {"part": "advanced", "install_command": install, "proxy": proxy, "stamp": self.post("state")[1]["result"]["stamp"]})
+
+        def policies() -> Dict[str, bytes]:
+            return {path.name: path.read_bytes() for path in (self.root / ".harness" / "policies").glob("*.json")}
+
+        def shown() -> str:  # what the Network part fills its field with after a reload (machine.js: the kept proxy first)
+            return self.post("", {"step": "state"}, "/api/machine")[1]["result"]["bundle"]["proxy"]
+
+        with mock.patch.dict(os.environ), mock.patch.object(launchenv, "_system_proxies", return_value={}), mock.patch.object(launchenv, "looked_up", return_value={"found": "", "by": ""}), \
+                mock.patch.object(boardserve.Board, "apply_local", return_value={"state": "same"}) as host:
+            for name in launchenv.PROXY_NAMES:
+                os.environ.pop(name, None)
+            status, data, _ = save("proxy.example.test:3128")
+            self.assertEqual((status, data["result"]["saved"]), (200, True))
+            self.assertEqual(shown(), "proxy.example.test:3128")
+            host.assert_called_once()  # the agent host follows the new proxy
+            before = policies()
+            for bad in ("not a proxy:::", "proxy.example.test:99999"):
+                status, data, _ = save(bad, install="pip install {package}")
+                self.assertEqual(status, 409, bad)
+                self.assertIn(messages.text("launchenv.proxy.bad", value=bad), json.dumps(data, ensure_ascii=False).replace("\\\"", "\""), bad)
+                self.assertEqual(shown(), "proxy.example.test:3128", "nothing was written")
+                self.assertEqual(policies(), before, "the other fields of the Save were not written either")
+            self.assertEqual(save("")[0], 200)
+            self.assertEqual(shown(), "", "an empty field takes the kept proxy away")
 
     def test_the_host_button_restarts_the_host_only_while_no_chat_works(self) -> None:
         with mock.patch.object(vslink.VsLink, "restart_host", return_value={"state": "starting"}) as restart:

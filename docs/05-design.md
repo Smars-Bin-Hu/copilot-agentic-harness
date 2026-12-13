@@ -103,7 +103,7 @@ task close -> the report is written by itself
 A conversation gets compressed, and sessions change. So the state of a task is all in files:
 
 - `TASK.md` is the handover file: how far it is, the next step, what is decided. A new session picks up by reading just this.
-- `REQ.md` is the requirement. The agent writes it from the conversation and you confirm it; when the requirement changes in the conversation, it changes this file first. An independent check goes by it alone.
+- `REQ.md` is the requirement. The agent writes it from the conversation; on the `full` tier and for the kind `other` you confirm it before the plan and the delivery (for `qa`, `rca` and `design` nothing waits for a confirmation, and you judge the delivery when you accept); when the requirement changes in the conversation, it changes this file first. An independent check goes by it alone.
 - `.task/task.json` is the state for machines to read. `task list` reads it, not Markdown: progress an agent writes by hand misses ticks and gets things wrong.
 
 Why your exact words are not kept: a prompt may leave things out or be unclear, and the requirement changes over several turns. The exact words are not the requirement.
@@ -206,7 +206,7 @@ So `doctor` tries to run Python once and reads Copilot's own record for hooks it
 Approving a plan, writing back to a repository (promote), recovering a repository, waiving independent checks and approving a held call (an outside call, a git change, a terminal command a rule holds) all need you to type a code on the task page:
 
 - A held call is a card on the task page and in the super agent: **View** shows the command and its code, then **Approve** or **Do not approve**. The agent gets only a handle (`W-...`). It runs `harness wait --approval <handle>` in the foreground (a wait in the background is refused), and after your yes it runs the same command once more. The call is recorded in `.task/calls.jsonl` with how it was approved. The super agent shows no code and no command before you press **View**.
-- A command only a person may run is refused when an agent runs it, and the refusal names the board button that does the same.
+- A command only a person may run is refused when an agent runs it, and the refusal says the person decides it on the board.
 - A pop-up confirmation is not enough: "Allow in this Session" of VS Code switches it off, so the key approvals do not use pop-ups.
 - The code comes from the plan or the command itself; when the plan changes after the approval, it no longer holds.
 

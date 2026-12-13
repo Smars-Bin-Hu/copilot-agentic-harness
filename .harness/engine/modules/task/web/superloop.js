@@ -148,7 +148,7 @@ const SUPERLOOP = (function () {
     if (kind === "dropped") return {text: t("super.away.row.dropped"), more: ""};
     if (kind === "pressed") {
       const at = first.indexOf(" "), act = at < 0 ? first : first.slice(0, at), rest = at < 0 ? "" : first.slice(at + 1).trim();
-      return {text: actWords(act) + (rest ? ": " + rest : ""), more: ""};
+      return {text: actWords(act) + (rest ? t("board.colon") + rest : ""), more: ""};
     }
     const best = lines.slice().sort((a, b) => b.length - a.length)[0] || "";  // a note has up to two lines of the task's words: the longer one is shown, all of them are in the hover
     return {text: best, more: lines.length > 1 ? lines.join("\n") : ""};

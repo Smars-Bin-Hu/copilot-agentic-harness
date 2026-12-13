@@ -6,6 +6,8 @@ For a team that wants its agent to know its code base: how the harness helps you
 
 **See where it stands**: the book button at the bottom right of the board opens the knowledge base window. It shows the steps and the next one, each domain with its cards, learning progress, stale cards and last read, and the buttons that start the next chat. The number on the book button is the count of stale cards.
 
+**Two numbers, one meaning everywhere**: a **domain** is a folder with a valid name under `domains/` of the knowledge base; a **card** is a line of a domain's `objects/index.jsonl` with an id. The Overview tiles, the Map, Settings, the setup guide and `kb status` (`totals`, and `count` of the domains step) give the same two numbers. A domain only listed in the README, or still learned in a task, has a row on Overview and Domains, but is not counted until it is written back; its row shows the cards it has in the task.
+
 ## The idea
 
 - **The code is the source of truth.** The knowledge base is an index and a summary of it, read first because it is cheaper. Where the two disagree, the code wins.
@@ -71,7 +73,7 @@ The skills behind the steps: `generic-kb-toolkit-design`, `generic-kb-toolkit-bu
 
 Open the knowledge base window (the book at the bottom right of the board, or the same button on the Enter screen) and press **Map**. The **Company** tab beside it lists what the company part of the knowledge base gives the agent (tools, skills, standards). It shows which domain uses which. What others build on stands left, and what comes last stands right. An arrow means "uses".
 
-- **Who uses what**: click a domain to see what it uses and what uses it. Click a row to see the objects behind it.
+- **Who uses what**: each domain shows its cards, as on Overview. Click a domain to see what it uses and what uses it. Click a row to see the objects behind it.
 - **If this changes**: click a domain to see which domains a change can reach, step by step.
 - **Find a domain or an object**: an object tells you which domain it is in.
 

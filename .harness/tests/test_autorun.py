@@ -320,6 +320,29 @@ class StopTests(AutorunCase):
         self.assertIsNone(self.run_state()["stopped"])
         self.assertIsNone(autorun.on_stop(self.root, TASK), "nothing is pushed in that state")
 
+    def test_the_agent_cannot_deliver_while_the_run_is_on_or_waits_for_answers(self) -> None:  # W12-01: five deliveries in one run, and "Accept" beside "Autorun waits for your answers"
+        self.prepare(review=False, todo="# TODO\n\n- [ ] only step\n")
+        self.on()
+        said = self.refused("task", "deliver", "--task", TASK, "--summary", "done", "--todo-open", "lab run")
+        self.assertIn(autorun.say("accept.autorun"), said)
+        for _ in range(4):
+            self.stop()
+        self.assertEqual(self.run_state()["state"], "questions")
+        self.assertIn(autorun.say("accept.autorun"), self.refused("task", "deliver", "--task", TASK, "--summary", "done", "--todo-open", "lab run"))
+        self.assertNotIn("deliver", self.data(), "nothing was delivered: the task does not wait for an Accept")
+        self.assertNotEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "accept")
+        autorun.turn_off(self.root, TASK, interactive=True)
+        self.assertTrue(self.run_cli("task", "deliver", "--task", TASK, "--summary", "done", "--todo-open", "lab run")["delivered"], "a run that ended no longer stands in the way")
+
+    def test_the_push_promises_no_check_of_a_parked_step_after_its_answer(self) -> None:  # W12-02: a self PASS stays counted after the answer (`taskreview.checkpoints`); `answer` makes no new check
+        from core import messages
+
+        for language in ("en", "zh"):
+            for key in ("autorun.next.review_parked", "autorun.next.checkpoint"):
+                text = messages.table(language)[key]
+                self.assertNotIn("after their answers", text, (language, key))
+                self.assertNotIn("等答复后再查", text, (language, key))
+
     def test_a_plan_that_was_changed_stops_the_run_as_integrity(self) -> None:
         self.prepare()
         self.on()
@@ -884,6 +907,15 @@ class StepScopeTests(AutorunCase):
             (1, "load rows", True), (2, "first word", True), (3, "middle here", True), (4, "done one", True), (5, "plain", False), (6, "last, no mark", True),
         ])
         self.assertEqual((steps[2]["files"], steps[2]["model"], steps[3]["files"], steps[3]["model"]), (["a.sql"], "m-a", ["b.sql"], "m-b"))
+
+    def test_a_call_is_matched_to_its_whole_step_line_not_to_a_step_that_starts_alike(self) -> None:  # W4-10: four steps with the same first 60+ characters all became step 1
+        lines = ["- [ ] Add the NULL-id header comment and `WHERE r.id IS NOT NULL` to dbo.usp_load_returns_%s.sql (PLAN §How) (files: DEV/shop_dw/dbo/dbo.usp_load_returns_%s.sql)" % (name, name)
+                 for name in ("request", "refund", "reason", "item")]
+        lines += ["- [ ] Change A [check]", "- [ ] Change A and B (model: m-x)"]
+        self.prepare(todo="# TODO\n\n" + "\n".join(lines) + "\n")
+        found = [autorun.step_for(self.root, TASK, line + "\n\n" + TASK) for line in lines]  # the line copied unchanged from TODO.md, then the task path (the skill)
+        self.assertEqual([step["n"] if step else None for step in found], [1, 2, 3, 4, 5, 6])  # "Change A" is the start of step 6 too: the longer one wins
+        self.assertEqual(found[0]["files"], ["DEV/shop_dw/dbo/dbo.usp_load_returns_request.sql"])
 
     def test_an_old_plan_with_no_check_mark_has_the_last_step_marked_and_an_empty_plan_none(self) -> None:
         self.prepare(todo="# TODO\n\n- [ ] a\n- [ ] b\n- [ ] c\n")

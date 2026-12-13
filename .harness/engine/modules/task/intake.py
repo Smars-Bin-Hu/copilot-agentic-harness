@@ -325,7 +325,7 @@ def add_file(root: Path, raw_task: str, filename: str, data: bytes, include_hidd
     if report:
         (folder / report).write_text(report_text(original, len(data), digest, made, written, all_notes), encoding="utf-8")
     with task_ops.locked(root, task) as fresh:
-        task_ops.note(fresh, "intake", f"{original}: {len(written)} file(s)")
+        task_ops.note(fresh, "intake", say("intake.note.files", name=original, count=len(written)))
     return {"task": task, "original": f"{REQ_DIR}/{original}" if passthrough else f"{REQ_DIR}/{ORIGINALS}/{original}", "files": [f"{REQ_DIR}/{name}" for name in written],
             "report": f"{REQ_DIR}/{report}" if report else "", "notes": all_notes,
             "sheets": [{key: value for key, value in item.items() if key != "preview"} for item in made.get("sheets", [])],

@@ -227,7 +227,7 @@ const WIZARD = (function () {
     // is the part of the bar (0..5) already fine by what the computer says?
     1: () => Boolean(M.progs && M.progs.all_found),
     2: () => Boolean(copilotSignedIn(copilotLine())),
-    3: () => Boolean(M.saved.brain),  // asked once in each walk: the switch has a default, the page says it
+    3: () => Boolean(M.saved.brain || M.brain),  // the switch has a default, the page says it: set once it was saved in this walk or the board's choice is read (the review reads it, and lists it as set)
     4: () => Boolean(M.st && M.st.kb && M.st.kb.here && M.extras && !kbRest()),
     5: () => Boolean(M.saved.repos || (M.scan && M.scan.rows.some((row) => row.picked))),
   };
@@ -512,7 +512,7 @@ const WIZARD = (function () {
         lineBox.append(el("span", "acct-sep", "\u00b7"), toggle);
       }
       const rules = found ? ACCT.policy(found.account) : null;
-      if (rules) lineBox.append(el("span", "acct-sep", "\u00b7"), hover(el("span", "acct-pol", t("acct.sw.short"), h("i", {class: "acct-pd " + rules.kind})), JSON.stringify(found.account.switches), () => ACCT.policy(found.account).node, t("acct.sw.title") + (rules.off.length ? ": " + rules.off.map((key) => t("acct.sw." + key)).join(", ") : "")));
+      if (rules) lineBox.append(el("span", "acct-sep", "\u00b7"), hover(el("span", "acct-pol", t("acct.sw.short"), h("i", {class: "acct-pd " + rules.kind})), JSON.stringify(found.account.switches), () => ACCT.policy(found.account).node, t("acct.sw.title") + (rules.off.length ? t("board.colon") + rules.off.map((key) => t("acct.sw." + key)).join(", ") : "")));
       const credits = found && found.account.credits;
       const nums = credits ? hover(el("div", "acct-n", ...ACCT.line(found.account)), String(found.read_at) + String(found.reading), () => ACCT.details(found, () => loadAcct(true)), ACCT.short(found.account)) : null;
       const block = credits ? el("div", "acct-q", el("div", "acct-cap", h("b", null, t("acct.title")), h("span", null, t("acct.month"))), ACCT.bar(credits), nums) : null;
@@ -846,7 +846,7 @@ const WIZARD = (function () {
           const found = list.filter((one) => one.row.found && !one.row.blocked);
           return el("div", "wz-li" + (ok ? "" : " miss"), el("span", "wz-ic", name.slice(0, 3)),
             el("div", "wz-main", el("div", "wz-name", h("b", null, name), h("small", null, ...[labelOf(name) ? labelOf(name) + " \u00b7 " : "", t("wizard.t.needs"), " ", ...needs.flatMap((part, i) => (i ? [", ", ...part] : part))])),
-              ...found.map((one) => el("div", "wz-where", h("bdi", null, (list.length > 1 ? one.row.program + ": " : "") + shortPath(one.row.path))))),
+              ...found.map((one) => el("div", "wz-where", h("bdi", null, (list.length > 1 ? one.row.program + t("board.colon") : "") + shortPath(one.row.path))))),
             ok ? el("span", "wz-state ok", dot("ok"), t("wizard.p.found")) : el("span", "wz-state hot", dot("hot"), t(list.some((one) => one.row.blocked) ? "wizard.p.blocked" : "wizard.p.nf")),
             ...list.filter((one) => !(one.row.found && !one.row.blocked)).map((one) => fix(one.row)));
         });
@@ -1000,7 +1000,7 @@ const WIZARD = (function () {
       const rows = summary.rows.slice();
       if (M.brain && !rows.some((row) => row.id === "brain")) {  // (round 3) cost optimization, from what the board keeps: never a thing to fix, so a done row after Copilot
         const at = rows.findIndex((row) => row.id === "copilot");
-        rows.splice(at < 0 ? rows.length : at + 1, 0, {id: "brain", done: true, label: t("wizard.v.brain"), detail: M.brain.models === "me" ? t("ui.brain.opt.offword") : t("ui.brain.opt.onword") + " \u00b7 " + t("ui.brain.cap.h") + ": " + capName(M.brain.cap)});
+        rows.splice(at < 0 ? rows.length : at + 1, 0, {id: "brain", done: true, label: t("wizard.v.brain"), detail: M.brain.models === "me" ? t("ui.brain.opt.offword") : t("ui.brain.opt.onword") + " \u00b7 " + t("ui.brain.cap.h") + t("board.colon") + capName(M.brain.cap)});
       }
       const ok = rows.filter((row) => row.done), no = rows.filter((row) => !row.done);
       if (title) title.textContent = t(no.length ? "wizard.v.title.check" : "wizard.v.title");
@@ -1016,7 +1016,7 @@ const WIZARD = (function () {
     }
     put(box, ...head(opts, "wizard.s.rev", t("wizard.v.title.check"), t("wizard.v.sub")), holder, said);
     const title = box.querySelector("h1");  // "Ready to go" only when nothing is left to set up (1.8.32)
-    api.setup("summary").then((found) => { summary = found; return brainNow().catch(() => null).then(() => paint()); }, (error) => { said.textContent = errorText(error); said.hidden = false; });
+    api.setup("summary").then((found) => { summary = found; return brainNow().catch(() => null).then(() => { paint(); paintBar(wanted()); }); }, (error) => { said.textContent = errorText(error); said.hidden = false; });
     const confirm = () => { finishing = true; opts.changed(); said.hidden = true; return api.setup("finish").then(() => { try { sessionStorage.removeItem(KEEP); } catch (error) { /* nothing kept */ } return toEnter(); }, (error) => { finishing = false; said.textContent = errorText(error); said.hidden = false; opts.changed(); }); };
     const lacking = () => (summary ? summary.rows.filter((row) => row.required && !row.done).map((row) => row.label) : []);  // what Confirm needs: the server refuses too (409)
     return {stop() {}, foot: () => { const need = lacking(); return {back: true, later: null, why: need.length ? t("wizard.v.need", {what: need.join(", ")}) : "", main: {label: t("wizard.v.go"), off: !summary || finishing || need.length > 0, go: confirm}}; }};
@@ -1035,7 +1035,7 @@ const WIZARD = (function () {
     const count = el("div", "wz-count");
     const bars = alone ? [] : SEGMENTS.map(() => h("i", null, h("b", {class: "f"}), h("b", {class: "s"})));
     const names = alone ? [] : SEGMENTS.map((key) => h("span", null, el("span", "wz-mk", el("span", "wz-tk", h("i", null), h("i", null)), dot("hot wz-skip")), el("span", "wz-nm", t(key))));
-    const content = el("div", "wz-pg"), footRow = el("div", "wz-row"), foot = el("div", "wz-foot", footRow);
+    const content = el("div", "wz-pg", h("p", {class: "wz-sub", role: "status"}, t("settings.loading"))), footRow = el("div", "wz-row"), foot = el("div", "wz-foot", footRow);  // H6: one quiet line while the first reads run; the first page replaces it
     const job = el("div", "wz-job"); job.hidden = true;
     const cert = el("div", "wz-job wz-cert"); cert.hidden = true;  // (1.8.34) the certificate bundle the board makes in the background
     const lines = el("div", "wz-lines none", job, cert);  // (1.8.34) the lines of what runs in the background: in the page's flow under the page, so none sits over its buttons; the room is the lines shown
@@ -1132,6 +1132,7 @@ const WIZARD = (function () {
       paintJob();
     };
     if (!dir) {  // the first page, or the same page drawn again (a state that changed): no turn
+      turning = false;  // W5-29: a redraw ends a turn still playing (the turn's own resets skip it: `run` moved on), else no press is taken again
       change();
       if (first) {
         void root.offsetWidth;  // the bar was there before: its fill is a move from empty

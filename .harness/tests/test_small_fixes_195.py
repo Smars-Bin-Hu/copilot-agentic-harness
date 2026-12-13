@@ -44,8 +44,8 @@ class NameWhyTests(unittest.TestCase):
         self.assertEqual(got[2], "con is a reserved name on Windows.")
         self.assertIn("com3 is a reserved", got[3])
         self.assertIn("48 characters at most", got[4])
-        self.assertIn("starting with a letter", got[5])
-        self.assertIn("starting with a letter", got[6])
+        self.assertIn("starts with a letter", got[5])  # the words of ts.new.name.err.form (they now also say where other words go)
+        self.assertIn("starts with a letter", got[6])
         self.assertEqual(got[7:], ["", ""])
 
     def test_the_words_exist_in_both_languages(self) -> None:

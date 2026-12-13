@@ -72,13 +72,13 @@ class Links(TaskCase):
 
 
 class HeldCallCard(TaskCase):
-    """1.7.20 (⑫): the sample pack's `say` and `body` make the card of a held comment: a sentence, the text it writes, the raw command folded away."""
+    """1.7.20 (⑫): the tests' pack's (demotracker) `say` and `body` make the card of a held comment: a sentence, the text it writes, the raw command folded away."""
 
     def setUp(self) -> None:
         super().setUp()
-        from support import REPO
+        from support import FIXTURE_PACKS
 
-        toolpacks.add(self.root, str(REPO / ".harness" / "toolpacks" / "demotracker"))
+        toolpacks.add(self.root, str(FIXTURE_PACKS / "demotracker"))  # the tests' pack, added from its folder the way a person tries one
         (self.root / ".harness/policies/connections.company.json").write_text(json.dumps({"connections": {"demo": {"type": "demotracker", "env": "none", "project": "DEMO"}}}), encoding="utf-8")
         self.new(kind="qa")
         for ref in ("demo:7", "demo:9"):
@@ -97,7 +97,7 @@ class HeldCallCard(TaskCase):
     def test_a_comment_from_a_file_shows_the_sentence_and_the_file(self) -> None:
         relative = self.task.relative_to(self.root).as_posix() + "/notes.md"
         card = self.held(f"demotracker --project DEMO comment 7 --file {relative}")
-        self.assertEqual(card["say"], "给工单 7 加评论")  # the tests run in zh (support.py): the sample pack's say text has both languages (1.7.30)
+        self.assertEqual(card["say"], "给工单 7 加评论")  # the tests run in zh (support.py): the pack's say text has both languages (1.7.30)
         self.assertEqual((card["body"]["from"], card["body"]["lines"], card["body"]["text"]), ("file", 2, "Checked the load.\nAll good.\n"))
 
     def test_the_facts_a_type_shows_are_on_the_card(self) -> None:

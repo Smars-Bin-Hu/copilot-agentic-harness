@@ -110,6 +110,15 @@ class CheckTests(CheckCase):
         with self.assertRaises(ValueError):
             kbstd.stale(self.root, "nope")
 
+    def test_a_domain_asked_for_that_is_not_there_is_named_with_the_ones_that_are(self) -> None:
+        # W6-05: `kb check --domain nope` said "No domain found" while domains were there
+        from core import messages
+
+        result = kbstd.check(self.root, ["nope"])
+        self.assertEqual((result["domains"], result["missing"], result["exit_code"]), (0, ["nope"], 1))
+        self.assertEqual(result["next"], messages.text("kb.check.missing", missing="`nope`", known="orders"))
+        self.assertNotIn(messages.text("kb.check.none"), result["next"])
+
     def test_objects_listed_in_domain_yaml_are_a_warning(self) -> None:
         self.write_domain("abc1234", "core_objects:\n  jobs:\n    - job:Nightly_Orders\n")
         self.assertTrue(any("core_objects" in item for item in self.result()["warnings"]))

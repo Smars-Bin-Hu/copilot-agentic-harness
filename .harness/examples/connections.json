@@ -27,12 +27,13 @@
       "database": "orders",
       "label": "Orders, QAT"
     },
-    "demo": {
-      "type": "demotracker",
+    "tickets": {
+      "type": "azure-devops",
       "env": "none",
       "auth": "signin",
-      "project": "DEMO",
-      "label": "Demo tracker"
+      "org": "acme",
+      "project": "Orders",
+      "label": "Orders board"
     }
   }
 }

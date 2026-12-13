@@ -108,6 +108,7 @@
 .tw-sheet{position:fixed;inset:0;z-index:1199;cursor:grabbing}
 /* The minimized strip: bottom centre, clear of the dock at the bottom right. */
 .tw-strip{position:fixed;left:50%;transform:translateX(-50%);bottom:14px;z-index:164;display:flex;align-items:center;gap:4px;max-width:calc(100vw - 340px);padding:4px;background:var(--pop);border:1px solid var(--line2);border-radius:999px;box-shadow:var(--glass-shadow)}  /* not see-through: the board's text must not show between the chips */
+html:has(.dock-panel:not([hidden])) .tw-strip{z-index:160}  /* a window of the dock (Help) is open: it lies over the strip, so its question box is never under the strip on a narrow screen (W10-07) */
 html.has-reply .tw-strip{bottom:76px}  /* 1.9.5 (U-d): the Say something bar is in the same place and never steps aside: the strip stands above it */
 .tw-chips{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;min-width:0}
 .tw-chips::-webkit-scrollbar{display:none}

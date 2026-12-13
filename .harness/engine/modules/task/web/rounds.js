@@ -44,7 +44,7 @@ const ROUNDS = (function () {
   }
   function said(prompt, source, shown) {
     const found = FACES.speaker(prompt, source), side = found.who === "ag" || found.who === "su" ? "hx" : found.who;
-    return h("div", {class: "rd-line " + side + (found.who === "su" ? " su" : "")}, faceOf(found, "sm"), h("div", {class: "rd-prompt " + side + (found.who === "su" ? " su" : "")}, shown || found.text));
+    return h("div", {class: "rd-line " + side + (found.who === "su" ? " su" : "")}, faceOf(found, "sm"), h("div", {class: "rd-prompt " + side + (found.who === "su" ? " su" : ""), title: !shown && found.shown ? found.text : null}, shown || found.shown || found.text));  // W9-12: a go-on message in the page's language, as sent in the hover
   }
   // 1.9.3, 1.9.5: a subagent's call (worker, reviewer, mapper) inside the round that called it: the one card the Live feed draws too (live.js `saCard`): its robot, its model and effort, its name, the words it was given,
   // then its time, credits and calls; opened, where it stands: the words it was given, then its own thoughts, calls and results in order (the stream's, drawn as the Live feed draws them), else the last thing it
@@ -116,7 +116,7 @@ const ROUNDS = (function () {
     face.removeAttribute("title");
     tipped(face, "rd-" + item.n + "-face", () => (su ? h("div", null, h("div", {class: "st-head"}, t("super.name")), h("div", {class: "st-tx"}, t("desk.faces.super"))) : hx ? h("div", null, h("div", {class: "st-head"}, t(ag ? "desk.faces.agent" : "desk.faces.hx")), h("div", {class: "st-tx"}, t("desk.faces.kind." + said.kind))) : h("div", null, h("div", {class: "st-head"}, personNameOf() || t("menu.you")))));
     const kind = h("span", {class: "rd-kind"}, ag ? FACES.kindIcon(said.kind, 14) : null);
-    const head = h("span", {class: "rd-head"}, item.shown || said.text || t("desk.rounds.empty"), item.subs ? h("span", {class: "rd-badge"}, t(item.subs === 1 ? "desk.rounds.sub.one" : "desk.rounds.sub.many", {n: item.subs})) : null);
+    const head = h("span", {class: "rd-head", title: !item.shown && said.shown ? said.text : null}, item.shown || said.shown || said.text || t("desk.rounds.empty"), item.subs ? h("span", {class: "rd-badge"}, t(item.subs === 1 ? "desk.rounds.sub.one" : "desk.rounds.sub.many", {n: item.subs})) : null);
     const node = h("details", {class: "rd-row" + (hx ? " hx" : ""), "data-n": String(item.n)}, h("summary", null, at, dot, face, kind, head, count, back), body);
     node.addEventListener("toggle", () => { if (node.open) fill(body, item.n); });
     rec.node = node; rec.hx = hx && !su; rec.ag = ag; rec.ms = ms;  // the super agent's round is rewound as the person's own

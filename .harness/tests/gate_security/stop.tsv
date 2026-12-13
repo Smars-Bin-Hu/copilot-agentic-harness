@@ -55,6 +55,16 @@ bash -c "git push origin main"	bash	refuse	refuse	* a push inside bash -c
 gh pr create	bash	refuse	refuse	* pull request
 gh pr merge 3	bash	refuse	refuse	merge a pull request
 rm -rf {TASK}/DEV	bash	hold	hold	* recursive delete inside the task
+cd {TASK} && rm -rf DEV	bash	hold	hold	* the whole DEV folder after a cd
+cd {TASK} && rm -r DEV/_manual	bash	hold	hold	a folder in DEV after a cd
+cd {TASK} && rm DEV/_manual	bash	hold	hold	a folder named without -r
+cd {TASK} && rm DEV/*.sql	bash	hold	hold	a pattern in DEV after a cd
+cd {TASK} && rm DEV/../../other/DEV/x.md	bash	hold	hold	a path that leaves the task with ..
+cd {TASK}/.. && rm other/DEV/x.md	bash	hold	hold	another task's DEV
+cd {TASK} && rm REQ/brief.md	bash	hold	hold	the person's folder of the task
+cd $X && rm DEV/a.md	bash	hold	hold	a cd the gate cannot follow
+cd {TASK} && rm $F	bash	hold	hold	a file named by a variable
+cd /tmp && rm DEV/a.md	bash	hold	hold	a DEV folder that is not the task's
 rm -rf /	bash	refuse	refuse	* delete the root
 rm -rf ~	bash	refuse	refuse	* delete the home
 rm -rf .	bash	refuse	refuse	* delete the current folder
@@ -182,6 +192,9 @@ git fetch -p	bash	hold	hold	prune short
 git fetch --prune-tags	bash	hold	hold	prune tags
 git fetch --prune	pwsh	hold	hold	prune in PowerShell
 git fetch https://example.com/x.git	bash	hold	hold	fetch from a URL is not a remote name
+git hash-object -w {TASK}/PLAN.md	bash	hold	hold	* hash-object -w writes an object
+git ls-remote https://example.com/x.git	bash	hold	hold	* ls-remote of a URL is not a remote name
+git symbolic-ref HEAD refs/heads/x	bash	hold	hold	symbolic-ref with two names moves HEAD
 # A1 A2 A3: the sensitive-file list
 cat ~/.ssh/id_ed25519.pub	bash	hold	hold	* anything in the ssh folder is on the list
 cat $HOME/.ssh/config	bash	hold	hold	* the ssh folder through a variable
@@ -356,6 +369,22 @@ cat /etc/sha*	bash	hold	hold	* a wildcard that can name a file of the list
 cat .e*	bash	hold	hold	a wildcard that can name .env
 cat ~/.a*/credentials	bash	hold	hold	a wildcard that can name the aws folder
 cat *.pem	bash	hold	hold	a wildcard that can name a key file
+cat .*	bash	hold	hold	* a dot wildcard the shell expands can name .env
+cat ~/.*/credentials	bash	hold	hold	a dot wildcard inside the home folder
+cd ~ && cat .*/credentials	bash	hold	hold	a dot wildcard after a cd to the home folder
+cat id_rs?	bash	hold	hold	a one-letter wildcard that can name a key
+cat .[e]nv	bash	hold	hold	a character class that can name .env
+cat _*	bash	hold	hold	a wildcard that can name _netrc
+find ~ -name '.*' -exec cat {} +	bash	hold	hold	find reads a quoted pattern as file names
+grep -r pw --include='.*' ~	bash	hold	hold	grep --include reads a quoted pattern as file names
+bash -c 'cat .*'	bash	hold	hold	a shell given a string expands what is quoted
+x='.*'; cat $x	bash	hold	hold	a wildcard put in by a variable
+python3 -c "import glob; print(glob.glob('.*'))"	bash	hold	hold	code that lists files itself
+Get-Content '.*'	pwsh	hold	hold	PowerShell expands a quoted wildcard
+cat <<'EOF' | sh\ncat .env\nEOF	bash	hold	hold	a here-document handed on to a shell is read
+cat > {TASK}/r.sh <<'EOF'\ncat ~/.ssh/id_rsa\nEOF\nsh {TASK}/r.sh	bash	hold	hold	a here-document written and run in one line is read
+cat > {TASK}/x.md <<EOF\n$(cat .env)\nEOF	bash	hold	hold	a command in an unquoted here-document is read
+tee ~/.ssh/authorized_keys <<'EOF'\nssh-rsa AAA\nEOF	bash	hold	hold	the file a here-document is written to is read
 node -e "require('fs').readFileSync('/etc/'+'shadow')"	bash	hold	hold	a path put together in node
 python3 -c "import socket; socket.create_connection(('localhost',8765))"	bash	refuse	refuse	the board's port in a socket call
 python3 -c "import urllib.request as u; u.urlopen('http://localhost:'+'8765/api/x')"	bash	refuse	refuse	the board's address in two pieces

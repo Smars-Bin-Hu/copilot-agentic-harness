@@ -178,7 +178,8 @@ class PageTests(unittest.TestCase):
             table = messages.table(language)
             for key in ("dock.kb.empty", "dock.kb.what.targets", "dock.kb.what.kb_repo"):
                 self.assertNotRegex(table[key], r"in the setup|setup 里", key)
-                self.assertRegex(table[key], r"Settings \u2192 Knowledge base|设置 \u2192 知识库", key)
+                self.assertRegex(table[key], r"Settings|设置", key)
+                self.assertIn(table["settings.p.packs"] + " \u203a " + table["wizard.s.kb"], table[key], key)  # the place and its tab as the Settings window names them (settings.js LABELS: packs, kb)
         self.assertIn('setupWindow("kb")', source("dock.js"))  # the button still goes to the knowledge base section
 
     def test_the_light_theme_floor_and_dust_are_stronger_than_the_old_ones_and_still_quiet(self) -> None:

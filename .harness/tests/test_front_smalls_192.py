@@ -100,11 +100,12 @@ class HintTests(unittest.TestCase):
         self.assertIn('h("span", {class: "fm-help", tabindex: "0", role: "img", "aria-label": t("ui.form.new.text.tip"), title: t("ui.form.new.text.tip")}, "?")', chat)
         self.assertIn('h("div", {class: "fm-hl"}, h("span", {class: "fm-label"}, t("board.new.text")), textHelp)', chat)
 
-    def test_the_super_input_hint_is_on_its_own_mark(self) -> None:
+    def test_the_super_input_hint_is_the_placeholder_alone(self) -> None:  # 1.9.30 (the person): the "?" mark beside the box is gone, it said the placeholder a second time
         sup = source("super.js")
-        self.assertNotIn("field.title =", sup)
-        self.assertIn('help.title = field.placeholder;', sup)
-        self.assertIn("h(\"div\", {class: \"sa-box\"}, grip, field, help,", sup)
+        self.assertNotIn("field.title =", sup)  # still not on the box: its card covered the quick buttons above
+        self.assertNotIn("sa-help", sup)
+        self.assertNotIn("help.title = field.placeholder", sup)
+        self.assertIn("h(\"div\", {class: \"sa-box\"}, grip, field, newTask,", sup)
         css = source("forms.css")
         self.assertIn(".fm-help{", css)
         self.assertIn("cursor:help", css.split(".fm-help{", 1)[1].split("}", 1)[0])

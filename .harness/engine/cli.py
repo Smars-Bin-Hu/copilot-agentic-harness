@@ -241,6 +241,9 @@ def main(argv=None) -> int:
         except Exception as error:  # noqa: BLE001
             if getattr(error, "harness_load", False):
                 _cannot_load(error)
+            if isinstance(error, approval.Refused):  # W6-09: --accept and --accept-hooks without a person: one line, as every person-only command
+                print(f"harness: {error}", file=sys.stderr)
+                return 1
             raise
     try:
         result = args.handler(args)

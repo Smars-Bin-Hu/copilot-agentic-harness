@@ -466,13 +466,13 @@ def prompts_of(prompts: List[Dict[str, Any]], session: str, part: Dict[str, Any]
 
 def timed(out: Dict[str, Any], entries: List[Dict[str, Any]]) -> None:
     """Give each prompt the time, the Credits and the stage of the report's prompt with the same number (B2: one list of prompts). `work_s` is the working time with the waiting for an
-    approval in it, the report's `active_s` (B3); `net_work_s` is the same without it."""
+    approval in it (B3); `net_work_s` is the same without it, the report's `active_s` (W9-03: the report's working time no longer holds the wait)."""
     for item, entry in zip(out["prompts"], entries):
         item["stage"] = entry["stage"]
         item["seconds"] = entry["active_s"]
-        item["work_s"] = entry["active_s"]
+        item["work_s"] = round(entry["active_s"] + (entry["approval_s"] or 0.0), 3)
         item["model_s"], item["tool_s"], item["person_s"], item["subagent_s"] = entry["model_s"], entry["tool_s"], entry["approval_s"], entry["subagent_s"]
-        item["net_work_s"] = round(max(0.0, entry["active_s"] - entry["approval_s"]), 3) if entry["approval_s"] is not None else None
+        item["net_work_s"] = entry["active_s"] if entry["approval_s"] is not None else None
         item["aiu"], item["cause"] = entry["aiu"], entry.get("cause")
         item["tool_calls"], item["running_calls"] = entry["tool_calls"], entry["running_calls"]  # the main agent's ended calls and its calls with no result: the report's numbers
 
@@ -754,6 +754,7 @@ def totals(root: Path, task: str, out: Dict[str, Any], report: Dict[str, Any]) -
     found["tool_calls"], found["running_calls"] = top["tool_calls"], top["running_calls"]  # the report's: the main agent's ended calls and its calls with no result; `calls` = those two + `subagent_calls`
     for key, source in (("seconds", "active_s"), ("work_s", "active_s"), ("model_s", "model_s"), ("tool_s", "tool_s"), ("person_s", "approval_s"), ("subagent_s", "subagent_s"), ("other_s", "other_s"), ("aiu", "aiu")):
         found[key] = top.get(source)
+    found["work_s"] = round(top["active_s"] + (top.get("approval_s") or 0.0), 3) if top.get("active_s") is not None else None  # with the wait for an approval in it, as each prompt's (`timed`)
     values = [item["net_work_s"] for item in prompts if item.get("net_work_s") is not None]
     found["net_work_s"] = round(sum(values), 3) if values else None  # the working time without the waiting for an approval in it
     found["model_calls"] = dict(top.get("model_calls") or {})

@@ -244,7 +244,7 @@ const Status = (function () {
   function stageMark(row, live, key, focusable) {
     const found = stages(row, live);
     if (!found) return null;
-    const label = t("board.status.stage.title") + ": " + found.steps.map((step) => step.label + " " + step.text + (step.ahead && step.ahead.length ? " (" + t("stage.ahead", {list: step.ahead.map((one) => one.env + " \u00d7" + one.n).join(", ")}) + ")" : "")).join(", ");
+    const label = t("board.status.stage.title") + t("board.colon") + found.steps.map((step) => step.label + " " + step.text + (step.ahead && step.ahead.length ? " (" + t("stage.ahead", {list: step.ahead.map((one) => one.env + " \u00d7" + one.n).join(", ")}) + ")" : "")).join(", ");
     return marked(ribbon(found), key, () => stageList(found), label, true);
   }
 

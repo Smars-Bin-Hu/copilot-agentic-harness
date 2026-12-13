@@ -974,8 +974,8 @@ def on_subagent_call(root: Path, task: str, tool_input: Dict[str, Any], tool_use
 
 
 def step_for(root: Path, task: str, prompt: str) -> Optional[Dict[str, Any]]:
-    """The step a call message is about: the first step whose first `STEP_MATCH` characters are in the message, or None (a reader, or a one-off job)."""
-    return next((step for step in steps_of(root, task) if step["text"][:STEP_MATCH] in prompt), None)
+    """The step a call message is about: the step whose whole text is in the message (W4-10: steps may start alike), the longest when one step's text starts another's; None for a reader or a one-off job."""
+    return max((step for step in steps_of(root, task) if step["text"] in prompt), key=lambda step: len(step["text"]), default=None)
 
 
 def hold(run: Dict[str, Any], number: Any, paths: List[str]) -> None:
@@ -1261,7 +1261,6 @@ def on_writes(root: Path, task: str, session: str, paths: List[str], kind: str =
 # --- step 3 (hook and gate): the worker's ledger lines, the held calls, the time of a question -------
 
 WORKER = "worker"
-STEP_MATCH = 60
 FAILED_STOPS = ("error", "failed", "failure", "aborted", "cancelled", "canceled", "timeout")
 REPLY_DONE = re.compile(r"^\s*DONE:\s*(.*)$", re.MULTILINE)
 SUMMARY_SHOWN = 300

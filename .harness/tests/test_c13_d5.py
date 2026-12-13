@@ -66,8 +66,10 @@ class OwnConnectionFormTests(ConnectionsCase):
     def test_the_tickets_packs_of_the_harness_say_they_have_no_environment(self) -> None:
         import json
 
-        for pack, name in (("ado", "azure-devops"), ("demotracker", "demotracker")):
-            kind = json.loads((ENGINE.parent / "toolpacks" / pack / "types" / f"{name}.json").read_text(encoding="utf-8"))
+        from support import pack_source
+
+        for pack, name in (("ado", "azure-devops"), ("demotracker", "demotracker")):  # the factory one and the tests' own
+            kind = json.loads((pack_source(pack) / "types" / f"{name}.json").read_text(encoding="utf-8"))
             self.assertEqual((kind["env"], connections.type_problems(kind)), ("none", []))
 
     def test_the_form_has_no_kind_chosen_and_hides_the_environment_for_a_type_without_one(self) -> None:
@@ -157,7 +159,8 @@ class HeldCardTests(HarnessTestCase):
         source = (WEB / "callview.js").read_text(encoding="utf-8")
         self.assertIn("scriptsOf(item).map((script)", source)
         self.assertIn('files.map((script) => script.text).join("\\n")', source)
-        self.assertIn("scripts.map((script) =>", source)
+        self.assertIn("scripts.map(fileBlock)", source)  # each file in View, by one function (W2-03 also draws an `@file`, or why it is not shown)
+        self.assertIn("function fileBlock(script)", source)
         self.assertIn('t("desk.outbox.body.on"', source)
         self.assertIn("part.system ? systemFact(part.system, part.env)", source)
 

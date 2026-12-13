@@ -9,6 +9,13 @@ const TEXT = DATA.text || window.PAGE_TEXT || {};
 // Enter that ends a line. Not the Enter that picks a word in an input method: Chinese is typed with it.
 const isEnter = (event) => event.key === "Enter" && !event.isComposing && event.keyCode !== 229;
 
+// W3-14: a menu that closes on a press outside (pointerdown) must not let the click that follows act on what is under it. The next click is taken before anything sees it; it is dropped if none comes.
+function eatNextClick() {
+  const eat = (event) => { event.stopPropagation(); event.preventDefault(); document.removeEventListener("click", eat, true); };
+  document.addEventListener("click", eat, true);
+  setTimeout(() => document.removeEventListener("click", eat, true), 800);
+}
+
 // A message by name with its {placeholders} filled in. An unknown name shows itself.
 function t(key, values) {
   const template = Object.prototype.hasOwnProperty.call(TEXT, key) ? TEXT[key] : key;
@@ -71,8 +78,9 @@ function fileSize(bytes) {
   return (bytes / 1073741824).toFixed(1) + " GB";
 }
 
+// Credits for a person. The one rule: a spend that is not known (null) is the dash, never 0 (the list, the card, the numbers window).
 function amount(value) {
-  if (value === null || value === undefined) return "-";
+  if (value === null || value === undefined) return "\u2013";
   if (Math.abs(value - Math.round(value)) < 0.05) return Math.round(value).toLocaleString("en-US");
   return value.toLocaleString("en-US", {minimumFractionDigits: 1, maximumFractionDigits: 1});
 }
@@ -162,6 +170,9 @@ const heldMark = (size) => h("span", {class: "held-mark", "aria-hidden": "true"}
 const STATE_WORDS = {working: "board.state.word.working", waiting: "board.state.word.waiting", error: "board.state.word.error", paused: "board.state.word.paused", quiet: "board.state.word.quiet", unheld: "board.state.word.unheld", closed: "board.state.word.closed", new: "board.state.word.new", broken: "board.state.word.broken"};
 // The one word of a state (R5). The reason is the hover or a small second word, never another word for the state.
 const stateWord = (state) => (STATE_WORDS[state] ? t(STATE_WORDS[state]) : t("board.state.word.quiet"));
+// 1.9.32 (walk W5-01): the one count of "wait for you": an open task whose one state (the server's) is waiting. The Super button's badge, the Super head, the list's numbers card and the Runtime panel count with it; the
+// list's "Needs you" group is these and the tasks in error (board.js `needs`), which the Super head counts beside them as errors.
+const waitsForYou = (row) => Boolean(row) && row.status === "open" && stateOf(row, true) === "waiting";
 const PROMOTED_WORDS = {pushed: "super.why.accept.pushed", committed: "super.why.accept.committed", held: "super.why.accept.held", failed: "super.why.accept.failed"};  // literal keys: the message tests find every key a page names
 const PROMOTED_LONG = {pushed: "task.waiting.accept.pushed", committed: "task.waiting.accept.committed", held: "task.waiting.accept.held", failed: "task.waiting.accept.failed"};
 // What a row says of its state: `{state, why, word, working, starting, stuck, since, idle_s}`. A page that is not kept fresh cannot say "working" (stateOf).
@@ -227,6 +238,29 @@ const STALE = (function () {
 // What a task waits for, in the language of the page. The server words it too (`row.waiting`), but a board that runs while the language is changed may still send the
 // old language for a while; the page's own table is always the one it shows. Waits with a detail in them (a command, a question, an environment) keep the server's words.
 const PLAIN_WAITS = ["plan", "promote", "recover", "review", "req", "commit", "stopped", "cancelled", "go-req", "go-plan", "go-promote", "go-recover", "go-review", "outbox", "asking", "accept"];
+// GO-SENT (W9-12): the go-on messages the board sends to a chat after an approval, exactly as chatsend.py `TEMPLATES` and `PLAIN` write them (test_task_page_faces.py fails when the two differ). They are
+// sent in English, for the agent, and stay so; the page shows them in its own language (`desk.faces.go.<why>`), the text as sent in the hover. The one list of the page: live.js finds the board's go-on
+// messages by the first sentence of each.
+const GO_SENT = {
+  "go-req": "Requirement confirmed (REQ.md). Go on.",
+  "go-plan": "Plan approved (PLAN.md). Go on with TODO.md.",
+  "go-promote": "Promote (write-back repo) approved. Go on with the promote, then stop and report.",
+  "go-recover": "The repositories are put back. Try the promote (write-back repo) again.",
+  "go-review": "The checks are decided. Go on.",
+};
+// The words of a go-on message in the page's language, or "" when `text` (without the `[ZH]` / `[EN]` mark) is not one: it must begin with a whole template, then end or go on with a new line (the person's notes,
+// which stay as written). A text that only begins like one is not translated; on a page whose words are the sent ones (English) it is "" too.
+function goWords(text) {
+  const bare = String(text === undefined || text === null ? "" : text).replace(/^\s*\[(ZH|EN)\]\s*/, "").trim();
+  for (const why of Object.keys(GO_SENT)) {
+    const sent = GO_SENT[why];
+    if (bare !== sent && !bare.startsWith(sent + "\n")) continue;
+    const words = t("desk.faces.go." + why.slice(3));
+    return words === sent ? "" : words + bare.slice(sent.length);  // the same words (an English page): nothing to translate
+  }
+  return "";
+}
+// GO-SENT end
 // A clock that goes on counting between the board's events (the hub sends the time fields at most every 30 s): the node holds the seconds of the row and the moment it was drawn, and one timer of the page
 // (it stops itself when no such node is on the page) writes seconds + the time since. Used for the "waited" of a row and the unheld time of a robot.
 // (front-end rework) A time on the surface of a row is short: 45 s, 12 min, 1 h 40 min, 2 d 3 h; the exact one is in its hover card (clock()).
@@ -382,6 +416,12 @@ const isHot = (row, item) => Boolean(row.waiting) && !CONTROLS.includes(item.act
 // A served task with no chat to talk to: the chat buttons are grey with the reason, and with VS Code up a button beside them makes a new chat that picks the task up.
 const chatGone = (row) => typeof SERVE !== "undefined" && Boolean(row.chat) && !row.chat.bound;
 const chatNew = (row) => chatGone(row) && ["", "no-chat", "no-session"].includes(row.chat.why || "");
+// 1.9.32: the one answer to "can a chat take this press?", read by the list row, the task page and Super alike: a button that talks to the chat (Send aside: its panel lets the person copy the message) is off when
+// the task has no chat to talk to, and the way on is a new chat (`goOnButton`), when one can be made.
+const needsChat = (row, action) => chatGone(row) && CHAT_ACTIONS.includes(action) && action !== "send";
+const newChatNow = (row) => chatNew(row) && !row.starting;  // 1.9.13: not while the board makes the chat: a second press would make a second chat
+// The chat is linked but Copilot dropped its extension and it never gets it back (the guard's `nostart`): only a new chat goes on. The task page's guard card and the list row both offer it from this.
+const guardNewChat = (row) => typeof SERVE !== "undefined" && Boolean(row && row.status === "open" && row.chat && row.chat.bound && row.chat.guard && row.chat.guard.state === "nostart") && SERVE.runs("send");
 function chatGoOn(name) {
   DOCK.start("harness-my-task", t("board.go.words", {task: name}), null, name);
 }
@@ -407,7 +447,7 @@ function actionButton(row, item, extra) {
   if (locked) button.disabled = true;
   if (live) SERVE.running(row.name, item.action, button);  // an approval that goes on behind the page (serve.js): a button drawn again says "working" too
   if (live && typeof INTENT !== "undefined" && INTENT.held(row.name, item.action) && !button.disabled) { button.disabled = true; button.title = t("waits.intent.conflict"); }  // another state change of this task is on its way (1.9.x, step 51)
-  if (chatGone(row) && CHAT_ACTIONS.includes(item.action) && item.action !== "send") {  // Send stays: its panel lets the person copy the message
+  if (needsChat(row, item.action)) {  // Send stays: its panel lets the person copy the message
     button.disabled = true;
     button.classList.remove("hot");  // it asks for nothing now, and the button beside it is the one to press
     button.title = t("board.vs.why." + (row.chat.why || "no-chat"));
@@ -896,7 +936,7 @@ function homeMark() {
   mark.classList.add("lb-home");
   mark.setAttribute("role", "link");
   mark.setAttribute("tabindex", "0");
-  mark.setAttribute("aria-label", t("board.brand") + ": " + t("dock.home"));
+  mark.setAttribute("aria-label", t("board.brand") + t("board.colon") + t("dock.home"));
   mark.addEventListener("click", () => DOCK.enterScreen());
   mark.addEventListener("keydown", (event) => { if (isEnter(event) || event.key === " ") { event.preventDefault(); DOCK.enterScreen(); } });
   return mark;

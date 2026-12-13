@@ -39,15 +39,27 @@ def domains(root: Path) -> Dict[str, Path]:
     found: Dict[str, Path] = {}
     seen = set()
     for _name, base in targets.knowledge_bases(root):
-        folder = base / DOMAINS_DIR
-        try:
-            items = sorted(folder.iterdir()) if folder.is_dir() else []
-        except OSError:
-            items = []
-        for item in items:
-            if item.is_dir() and NAME.match(item.name) and item.name.lower() not in seen:
+        for item in domain_folders(base):
+            if item.name.lower() not in seen:
                 found[item.name] = item
                 seen.add(item.name.lower())
+    return found
+
+
+def domain_folders(base: Path) -> List[Path]:
+    """The domains of one knowledge base folder: each folder under `domains/` with a valid name, sorted; of two whose names
+    differ only in case, the first. The one definition of a domain: every count of domains is the length of this or of `domains`."""
+    folder = base / DOMAINS_DIR
+    try:
+        items = sorted(folder.iterdir()) if folder.is_dir() else []
+    except OSError:
+        items = []
+    found: List[Path] = []
+    seen = set()
+    for item in items:
+        if item.is_dir() and NAME.match(item.name) and item.name.lower() not in seen:
+            found.append(item)
+            seen.add(item.name.lower())
     return found
 
 
@@ -66,6 +78,16 @@ def shown_path(root: Path, path: Path) -> str:
         return str(path)
 
 
+def skill_pages(folder: Path) -> List[Path]:
+    """The SKILL.md of each skill of one domain folder (`skills/<skill>/SKILL.md`): every count of domain skills counts these."""
+    base = folder / SKILLS_DIR
+    try:
+        items = sorted(base.iterdir()) if base.is_dir() else []
+    except OSError:
+        items = []
+    return [item / "SKILL.md" for item in items if (item / "SKILL.md").is_file()]
+
+
 def skills(root: Path, only: List[str] | None = None) -> List[Dict[str, Any]]:
     """The skills of the domains in `only` (all domains when None): domain, name, description, who starts it, path."""
     out: List[Dict[str, Any]] = []
@@ -73,15 +95,8 @@ def skills(root: Path, only: List[str] | None = None) -> List[Dict[str, Any]]:
     for domain, folder in domains(root).items():
         if wanted is not None and domain.lower() not in wanted:
             continue
-        base = folder / SKILLS_DIR
-        try:
-            items = sorted(base.iterdir()) if base.is_dir() else []
-        except OSError:
-            items = []
-        for item in items:
-            page = item / "SKILL.md"
-            if not page.is_file():
-                continue
+        for page in skill_pages(folder):
+            item = page.parent
             try:
                 fields, _body = skillcheck.frontmatter(page.read_text(encoding="utf-8", errors="replace"))
             except OSError:

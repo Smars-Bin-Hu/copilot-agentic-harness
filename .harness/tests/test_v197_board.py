@@ -38,6 +38,10 @@ def setUpModule() -> None:  # noqa: N802 - gh is signed in (test_board_enter's o
     enter.setUpModule()
 
 
+def tearDownModule() -> None:  # noqa: N802 - Python 3.9 runs the module cleanups only for a module that has a tearDownModule (later versions always), and pytest only through it: without it the signed-in gh stayed for every file run after this one in the same process
+    unittest.case.doModuleCleanups()
+
+
 class ModelsLineTests(TaskCase):
     def test_no_model_is_refused_only_when_the_host_was_read(self) -> None:
         waiting = enter.settled(ready.Ready(self.root, LateLink(read=False), enter.clean))
@@ -61,7 +65,7 @@ class RowTests(unittest.TestCase):
         board = source("board.js")
         at = board.index("if (!main && needs(row) && row.status === \"open\") {")
         block = board[at:board.index("if (main && hot && !main.getAttribute(\"title\")", at)]
-        self.assertIn('else if (chatNew(row) && !row.starting) main = goOnButton(row.name, "br-main");', block)
+        self.assertIn('else if (newChatNow(row) || (live && guardNewChat(row))) main = goOnButton(row.name, "br-main");', block)
         self.assertIn('chatGone(row) && row.chat.why', block)  # the chat is out of reach for another reason: the same button, grey, with the reason
         self.assertIn('t("board.vs.why." + row.chat.why)', block)
 
@@ -92,7 +96,7 @@ class OffWorkTests(unittest.TestCase):
 class SuperTests(unittest.TestCase):
     def test_the_held_card_has_its_shield_and_keeps_it_when_the_card_is_drawn_again(self) -> None:
         text = source("super.js")
-        self.assertIn("HELD_WHYS.includes(item.why) ? heldMark(11) : null", text)
+        self.assertIn("HELD_WHYS.includes(item.why) || heldCall(rowFor(item.task)) ? heldMark(11) : null", text)
         self.assertIn("entry.why.replaceChildren(...whyNodes(item));", text)  # textContent wiped the dot
         self.assertNotIn("entry.why.textContent = whyText(item)", text)
 

@@ -59,7 +59,7 @@ const FACES = (function () {
     ["start", /^This task is made from the board\./],
     ["deliver", /^This task was delivered before, and the user went on talking/],
     ["deliver", /^\u8fd9\u4e2a\u4efb\u52a1\u4e4b\u524d\u4ea4\u4ed8\u8fc7/],
-    ["go", /^(Requirement confirmed \(REQ\.md\)\. Go on\.|Plan approved \(PLAN\.md\)\.|Promote \(write-back repo\) approved\.|The repositories are put back\.|The checks are decided\. Go on\.)/],
+    ["go", new RegExp("^(" + Object.values(GO_SENT).map((sent) => sent.slice(0, sent.indexOf(". ") + 1 || sent.length).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")")],  // the first sentence of each go-on message (common.js GO_SENT)
     ["go", /^Approved: .*Run the exact command now/],
     ["go", /^\u5df2\u6279\u51c6\uff1a/],
     ["go", /^I opened .* for this task\. Run the same command again now/],
@@ -69,14 +69,16 @@ const FACES = (function () {
   ];
   // 1.9.3: the server says who said a prompt (`source`: person | board | agent, from the one table in promptsource.py: every hook block reason and every text the board sends, in both languages). The pattern list above is
   // only the fallback for an answer that has no `source` (an older server) and the way to tell which kind of mark a board text gets (`hook` when no opening above knows it).
+  // `shown` (W9-12): a go-on message of the board in the page's language (common.js goWords); `text` stays the text as sent, for the hover. Not for the person's own words, nor the agent's.
   function speaker(raw, source) {
     const text = String(raw === undefined || raw === null ? "" : raw), bare = text.replace(/^\s*\[(ZH|EN)\]\s*/, "");
     const found = HARNESS.find(([, pattern]) => pattern.test(bare));
+    const board = (kind) => { const shown = kind === "go" ? goWords(bare) : ""; return shown ? {who: "hx", kind, text: bare.trim(), shown} : {who: "hx", kind, text: bare.trim()}; };
     if (source === "person") return {who: "me", kind: "", text: bare};
     if (source === "agent") return {who: "ag", kind: "agent", text: bare.trim()};
     if (source === "super") return {who: "su", kind: "", text: bare};  // 1.9.9: the super agent sent it (the board's record says so)
-    if (source === "board") return {who: "hx", kind: found ? found[0] : "hook", text: bare.trim()};
-    if (found) return {who: "hx", kind: found[0], text: bare.trim()};
+    if (source === "board") return board(found ? found[0] : "hook");
+    if (found) return board(found[0]);
     return {who: "me", kind: "", text: bare};
   }
   const KIND_PATHS = {
@@ -305,7 +307,8 @@ const LIVE = (function () {
       if (rec.hx && !rec.ag) {  // the board: its kind icon and one line in the middle, the whole text on a click, its time after it
         rec.face = h("span", {hidden: ""});
         rec.bub = h("button", {type: "button", class: "hx-bub", "aria-expanded": "false"}, h("span", {class: "hx-k"}, FACES.kindIcon(rec.hx, 13)), h("span", {class: "hx-t"}, rec.mtx));
-        Status.card(rec.bub, () => ({sig: rec.hx, build: () => h("div", {class: "tk-said"}, h("div", {class: "st-head"}, t("desk.faces.hx")), h("div", {class: "sub"}, t("desk.faces.kind." + rec.hx)), h("div", {class: "sub"}, t("desk.faces.open")))}), "");
+        Status.card(rec.bub, () => ({sig: rec.hx + "|" + (rec.sent || ""), build: () => h("div", {class: "tk-said"}, h("div", {class: "st-head"}, t("desk.faces.hx")), h("div", {class: "sub"}, t("desk.faces.kind." + rec.hx)),
+          rec.sent ? h("div", {class: "sub"}, t("desk.faces.go.sent")) : null, rec.sent ? h("div", {class: "tk-said-t"}, rec.sent) : null, h("div", {class: "sub"}, t("desk.faces.open")))}), "");  // W9-12: the text as sent, under the page's words
         rec.bub.addEventListener("click", () => { rec.mopen = !rec.mopen; paintMe(rec); });
         rec.mfiles = h("div", {hidden: ""}); rec.mall = h("span", {hidden: ""});
         body.append(h("div", {class: "sys-line"}, rec.bub, rec.at));
@@ -621,8 +624,9 @@ const LIVE = (function () {
     rec.item = item;
     if (item.k === "me") {
       const said = FACES.speaker(item.text, item.source);  // the words without the wrapper the board put round them
-      const words = typeof item.shown === "string" && item.shown ? item.shown : said.text;  // 1.9.9: New task's first message: the person's words only
-      rec.face.setAttribute("aria-label", (rec.su ? t("super.name") : rec.hx ? t(rec.ag ? "desk.faces.agent" : "desk.faces.hx") : t("menu.you")) + ": " + words.slice(0, 200));
+      const words = typeof item.shown === "string" && item.shown ? item.shown : said.shown || said.text;  // 1.9.9: New task's first message: the person's words only; W9-12: a go-on message in the page's language
+      rec.sent = !(typeof item.shown === "string" && item.shown) && said.shown ? said.text : "";  // ... and its text as sent, in the bubble's hover card
+      rec.face.setAttribute("aria-label", (rec.su ? t("super.name") : rec.hx ? t(rec.ag ? "desk.faces.agent" : "desk.faces.hx") : t("menu.you")) + t("board.colon") + words.slice(0, 200));
       setText(rec.mtx, words + (item.cut ? " \u2026" : ""));
       FACES.stampOf(rec.at, item.t0);
       if (rec.hx) rec.bub.title = "";
@@ -645,8 +649,8 @@ const LIVE = (function () {
       setText(rec.say, label);
       rec.say.classList.toggle("mono", item.kind === "run" && Boolean(item.word));
       const gate = held === "approved" ? t("desk.live.approved") : held === "past" ? t("desk.live.held.past") : held === "refused" ? t("desk.live.refused") : held ? t("desk.live.held") : "";
-      rec.say.title = why ? label + ": " + why : label;  // what the gate said, in the words it gave
-      if (named) rec.say.title = [gate && why ? gate + ": " + why : gate, item.say || ""].filter(Boolean).join(" \u00b7 ") || label;  // a word with a kind: the gate's words and the agent's sentence
+      rec.say.title = why ? label + t("board.colon") + why : label;  // what the gate said, in the words it gave
+      if (named) rec.say.title = [gate && why ? gate + t("board.colon") + why : gate, item.say || ""].filter(Boolean).join(" \u00b7 ") || label;  // a word with a kind: the gate's words and the agent's sentence
       setText(rec.tg, item.target || "");
       rec.tg.hidden = !item.target;
       rec.tg.title = (item.target || "") + (item.cut ? " …" : "");
@@ -1038,7 +1042,7 @@ const LIVE = (function () {
           again.addEventListener("click", () => { if (typeof REPLY !== "undefined" && REPLY.retry) REPLY.retry(item); });
           drop.addEventListener("click", () => STORE.drop(item.cid));
           const why = item.why ? (typeof INTENT !== "undefined" && INTENT.firstSentence ? INTENT.firstSentence(item.why) : String(item.why)) : "";  // the reason's first sentence: no command text on the board
-          one.line.replaceChildren(item.unapplied ? t("waits.intent.notapplied", {why}) : t("desk.live.pending.failed") + (why ? ": " + why : ""), again, drop);  // a send the server did not apply (the state had changed) says so, not "Not sent"
+          one.line.replaceChildren(item.unapplied ? t("waits.intent.notapplied", {why}) : t("desk.live.pending.failed") + (why ? t("board.colon") + why : ""), again, drop);  // a send the server did not apply (the state had changed) says so, not "Not sent"
         } else one.line.replaceChildren(t("desk.live.pending.sending"));
       }
       if (order || one.li.parentNode !== feed) feed.append(one.li);

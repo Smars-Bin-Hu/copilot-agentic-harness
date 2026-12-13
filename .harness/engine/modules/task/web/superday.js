@@ -64,7 +64,7 @@ const SUPERDAY = (function () {
     else if (cid && undo.can === "redo") tail.push(SUPERFEED.undoButton(cid, "redo", t("super.feed.redo"), t("super.feed.redo.tip"), false));
     const why = str(row.why);  // a press that did not end done says why (the board's own words), on hover
     const ms = Date.parse(str(row.at));
-    const result_ = h("span", {class: "sg-rs" + (GOOD.has(result) ? " good" : BAD.has(result) ? " bad" : result === "held" ? " held" : ""), title: why ? words + ": " + why : words, role: "img", "aria-label": why ? words + ": " + why : words}, uiIcon(ICON[result] || "info", 15));
+    const result_ = h("span", {class: "sg-rs" + (GOOD.has(result) ? " good" : BAD.has(result) ? " bad" : result === "held" ? " held" : ""), title: why ? words + t("board.colon") + why : words, role: "img", "aria-label": why ? words + t("board.colon") + why : words}, uiIcon(ICON[result] || "info", 15));
     return h("div", {class: "sg-trow" + (result === "undone" ? " undone" : ""), title: act + " \u00b7 " + words + (why ? "\n" + why : "")},
       h("span", {class: "sg-tm", title: Number.isFinite(ms) ? SUPERFEED.stampFull(ms) : null}, when(str(row.at), 11, 16)), by === "you" ? SUPERFEED.personAvatar("sm") : SUPERFEED.botAvatar("sm"),
       str(row.task) ? h("span", {class: "sg-tk"}, link(str(row.task))) : h("span", {class: "sg-tk"}), h("span", {class: "sg-ac"}, act), result_, ...tail);

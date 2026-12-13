@@ -157,7 +157,7 @@
     return Object.assign({}, task, {
       past: found, round: number, status: "closed", state: "", waiting: "", waiting_why: "", waited_s: null, paused_since: "", handoff: null, held: false, autorun: false, active: false,
       branch: found.branch, docs: found.docs, files: found.files, changes: found.changes, review: found.review, history: found.history, stages,
-      commit: null, test: null, intake: null, actions: [], todo: {done: 0, total: 0}, todo_left: 0, req_placeholders: 0, req_sections: [], link_types: [], req_unconfirmed: false, req_changed: false, report: "",
+      commit: null, test: null, intake: null, actions: [], todo: {done: 0, total: 0}, todo_left: 0, req_placeholders: 0, req_sections: [], link_types: [], needs_req: false, req_unconfirmed: false, req_changed: false, report: "",
     });
   }
   const hashOf = (tab) => "#" + (desk.past ? "r" + desk.past.round + "/" : "") + tab;
@@ -575,7 +575,7 @@
       result_missing: FILES[desk.kind] && ["design", "rca"].includes(desk.kind) && !doc(FILES[desk.kind]) ? FILES[desk.kind] : ""};  // a design or an RCA task without its result file: the close dialog warns
   }
   const OPTIONAL = ["pause", "resume", "autorun on", "close"];  // the person may do these any time; the rest is what the task waits for
-  const isOptional = (item) => OPTIONAL.includes(item.action) || (item.action === "confirm-req" && desk.tier !== "full");  // a light or medium task needs no confirmed requirement (1.7.20): the button is there, nothing waits on it
+  const isOptional = (item) => OPTIONAL.includes(item.action) || (item.action === "confirm-req" && !desk.needs_req);  // a light or medium task needs no confirmed requirement (1.7.20): the button is there, nothing waits on it
   const offersChat = (item) => ["send", "answer"].includes(item.action) && chatNew(actionRow());
   const talkButtons = (row, item) => [actionButton(row, item, "big"), offersChat(item) ? goOnButton(row.name, "big") : null];
   const hintOf = (item) => (offersChat(item) ? t("desk.hint.newchat") : item.action === "approve-promote" && desk.promote_direct ? t("desk.hint.approve-promote.kb") : t("desk.hint." + item.action.replace(" ", "-")));
@@ -707,7 +707,7 @@
     ui.model.node.classList.toggle("me", !on);
     ui.model.node.classList.toggle("is-next", Boolean(open && next));
     ui.model.node.setAttribute("role", pickable() ? "button" : "img");
-    ui.model.node.setAttribute("aria-label", t("desk.mark.label") + ": " + (next ? next.name + " (" + t("desk.mark.next") + ")" : now.name || "—"));
+    ui.model.node.setAttribute("aria-label", t("desk.mark.label") + t("board.colon") + (next ? next.name + " (" + t("desk.mark.next") + ")" : now.name || "—"));
   }
   document.addEventListener("harness:brain", (event) => {  // a Brain slider of this task moved (here or in another window): the mark names what the next message runs on, at once
     if (!event.detail || event.detail.task !== desk.name || !ui.model) return;
@@ -724,7 +724,7 @@
     ui.ctx.set(open ? JSON.stringify([meter && [meter.percent, meter.used, meter.window], Boolean(chat && chat.bound)]) : "", () => (open ? [ringOf(Math.max(0, percentNow)), meter && percentNow >= 50 ? h("b", {class: "tk-cpct"}, Math.round(percentNow) + "%") : meter ? null : h("span", {class: "tk-cnone"}, "—")] : null));
     ui.ctx.node.hidden = !open;
     ui.ctx.node.className = "tk-ctx" + (meter ? " " + ctxClass(percentNow) : " none");
-    ui.ctx.node.setAttribute("aria-label", meter ? t("board.status.context", {percent: Math.round(meter.percent * 10) / 10, used: amount(meter.used), window: amount(meter.window)}) : t("desk.ctx.label") + ": " + ctxNone(chat));
+    ui.ctx.node.setAttribute("aria-label", meter ? t("board.status.context", {percent: Math.round(meter.percent * 10) / 10, used: amount(meter.used), window: amount(meter.window)}) : t("desk.ctx.label") + t("board.colon") + ctxNone(chat));
   }
   // U2: while any connection is open to the agent (writes and runs stop asking you), an orange mark with how many; its hover lists them, a click opens This task.
   // --- the settings chips and the warning of the head (1.9.5, task-head.html) -------------------------------------------------------------------------------------
@@ -754,10 +754,10 @@
     const review = info ? (closed ? info.after_n || 0 : info.n || 0) : 0, workers = Number(sub.workers) > 1 ? Number(sub.workers) : 1, run = Boolean(desk.autorun);
     const modes = [];
     const lines = [];
-    if (review > 0) { modes.push([uiIcon("shield", 14), review > 1 ? String(review) : ""]); lines.push(t("desk.sa.rv") + ": " + t(review > 1 ? "desk.sa.sum.rv" : "desk.chip.sub.rv1", {n: review})); }
-    if (workers > 1) { modes.push([uiIcon("columns", 14), String(workers)]); lines.push(t("desk.sa.wk") + ": " + t("desk.chip.sub.wk", {n: workers})); }
+    if (review > 0) { modes.push([uiIcon("shield", 14), review > 1 ? String(review) : ""]); lines.push(t("desk.sa.rv") + t("board.colon") + t(review > 1 ? "desk.sa.sum.rv" : "desk.chip.sub.rv1", {n: review})); }
+    if (workers > 1) { modes.push([uiIcon("columns", 14), String(workers)]); lines.push(t("desk.sa.wk") + t("board.colon") + t("desk.chip.sub.wk", {n: workers})); }
     if (run) { modes.push([uiIcon("loop", 14), ""]); lines.push(t("desk.chip.sub.ar")); }
-    const limit = typeof sub.credits === "number" ? t("desk.chip.sub.limit", {n: amount(sub.credits)}) + (typeof sub.spent === "number" ? " · " + t("desk.chip.sub.spent", {n: amount(sub.spent)}) : "") : t("desk.sa.limit.short") + ": " + t("desk.sa.limit.none");
+    const limit = typeof sub.credits === "number" ? t("desk.chip.sub.limit", {n: amount(sub.credits)}) + (typeof sub.spent === "number" ? " · " + t("desk.chip.sub.spent", {n: amount(sub.spent)}) : "") : t("desk.sa.limit.short") + t("board.colon") + t("desk.sa.limit.none");
     lines.push(limit);
     const tip = (modes.length ? lines : [t("desk.chip.sub.off.tip"), limit]).concat("", t("desk.chip.sub.click")).join("\n");
     const click = () => openSubagents();
@@ -892,7 +892,8 @@
     ui.more = h("span", {class: "tk-more"}, ui.moreBtn, ui.menu);
     ui.moreBtn.addEventListener("click", () => (menuOpen ? closeMenu() : openMenu()));
     ui.menu.addEventListener("click", (event) => { if (event.target.closest("a,button")) setTimeout(closeMenu, 0); });  // after the click has done its work
-    document.addEventListener("click", (event) => { if (menuOpen && !ui.more.contains(event.target)) closeMenu(); });
+    // W3-14: a click outside the open menu only closes it (capture: nothing under it sees the click)
+    document.addEventListener("click", (event) => { if (menuOpen && !ui.more.contains(event.target)) { closeMenu(); event.stopPropagation(); event.preventDefault(); } }, true);
     document.addEventListener("keydown", (event) => { if (event.key === "Escape" && menuOpen) { closeMenu(); ui.moreBtn.focus(); } });
     // The head (front-end rework, F2/F10): the name, then one line with the stages, the TODO, the time and the credits of all rounds. Right: the state as a dot and a word, the brain level when the
     // board has one, the context only when it fills, and three icons: the report, This task (its settings) and the menu. What the old info line said is in the hover cards of these marks.
@@ -959,9 +960,9 @@
     const plain = confirmedTag(row, live), info = stateInfo(row, live);
     const handed = handedOff(row);  // 1.9.5: a closed task just handed to an agent (Reopen and hand to the agent): the head says it starts, as the list does, not "Closed"
     const long = handed ? "" : plain.textContent.trim(), why = handed ? startingTip(row.starting) : plain.title && plain.title !== long ? plain.title : "";
-    let kind = handed ? "starting" : row.status === "closed" ? "done" : row.status === "new" ? "new" : row.paused_since || info.state === "paused" ? "paused" : "";
+    let kind = handed ? "starting" : row.status === "closed" ? "done" : row.status === "new" ? (info.state === "broken" ? "failed" : "new") : row.paused_since || info.state === "paused" ? "paused" : "";
     if (!kind) { const hit = STATE_KINDS.find(([cls]) => plain.classList.contains(cls)); kind = hit ? hit[1] : "quiet"; }
-    if (info.state === "broken" && kind === "quiet") kind = "failed";
+    if (info.state === "broken" && kind === "quiet") kind = "failed";  // W6-22: a damaged task.json is "Damaged" in the head too (its status stays "new": nothing else of it can be read), never "Not started"
     const word = info.promoted && kind === "waits" ? info.long : info.state === "broken" && kind === "failed" ? info.word : stateWord(KIND_STATE[kind]);  // 1.9.4: "Pushed · waits for your Accept"
     const stale = STALE.age();
     const node = h("span", {class: "tk-st k-" + kind + (stale ? " is-stale" : ""), tabindex: "0", title: [word === long ? "" : long, why, info.stuck ? stuckTip(info) : "", stale ? t("board.state.stale", {n: stale}) : ""].filter(Boolean).join("\n") || word},
@@ -982,7 +983,7 @@
   // Every stage as a short bar, the one that is now named beside them; the card of the stages on hover (the same card the ribbon had).
   function stageBar(found) {
     const now = found.steps.find((step) => !["done", "todo"].includes(step.kind)) || [...found.steps].reverse().find((step) => step.kind === "done") || found.steps[0];
-    const node = h("span", {class: "tk-stagebar", tabindex: "0", role: "group", "aria-label": t("board.status.stage.title") + ": " + found.steps.map((step) => step.label + " " + step.text).join(", ")},
+    const node = h("span", {class: "tk-stagebar", tabindex: "0", role: "group", "aria-label": t("board.status.stage.title") + t("board.colon") + found.steps.map((step) => step.label + " " + step.text).join(", ")},
       h("span", {class: "tk-segs"}, found.steps.map((step) => h("i", {class: "k-" + step.kind}))), h("span", {class: "tk-stage-n"}, now ? now.label : ""),
       found.review ? h("span", {class: "tk-revmark"}, found.review.states.map((kind) => h("i", {class: "k-" + kind}))) : null);
     return Status.card(node, stageCardNow);
@@ -1095,7 +1096,7 @@
       return [found ? stageBar(found) : null, desk.todo && desk.todo.total ? todoBar(desk.todo) : null, timeMark(brief), creditsMark(brief, chat, room), desk.autorun ? tag(t("desk.autorun"), "good") : null];
     });
     ui.rounds.set(JSON.stringify([roundNumbers(), desk.past && desk.past.round, routeWait && wantRound]), () => roundSwitch());  // the numbers, not the rounds themselves (hundreds of KB on a long task, on every drawing)
-    const canReopen = served() && full.status === "closed" && !desk.past && !handedOff(desk) && Boolean(desk.reopen) && SERVE.runs("reopen") && typeof REOPEN !== "undefined";  // 1.8.21: a closed task, not an earlier round's view
+    const canReopen = served() && !ui.gone && full.status === "closed" && !desk.past && !handedOff(desk) && Boolean(desk.reopen) && SERVE.runs("reopen") && typeof REOPEN !== "undefined";  // 1.8.21: a closed task, not an earlier round's view
     ui.reopen.set(canReopen ? JSON.stringify(desk.reopen) : "", () => (canReopen ? REOPEN.pill(desk.name, desk.reopen) : null));
     ui.pill.set(live ? JSON.stringify([desk.vscode, chat && chat.bound]) : "", () => (live ? [SHELL.vsPill(desk.vscode, chat), SERVE.pairMark(true)] : null));  // shown only when something is wrong (desk.css): all well, they are lines of the This task card
     ui.forks.set("", () => null);  // 1.9.x rework: the forks are in the card of the name, the linked tickets in This task
@@ -1105,7 +1106,7 @@
   const LINK_FORM = /^[a-z][a-z0-9]{0,15}:[A-Za-z0-9._#/-]{1,64}$/;
   // A light or medium task has no wait card for the requirement, so the button is here, on the tab where it is read (1.7.20).
   function reqOffer() {
-    const item = desk.tier === "full" ? null : desk.actions.find((one) => one.action === "confirm-req");
+    const item = desk.needs_req ? null : desk.actions.find((one) => one.action === "confirm-req");  // 1.9.32: a task that stands on a confirmation has the wait card (tasks.needs_req), not this button
     return item && canAct() ? h("div", {class: "tk-act"}, tipped(actionButton(actionRow(), item), hintOf(item))) : null;
   }
 
@@ -1595,7 +1596,7 @@
   // The one button of the guard's cards: Turn on and send (the extension setting is off), Check again (a policy or the files: the board cannot change them), Try again (the extension did not start, or went away: a short "go on" starts it again).
   function guardButton() {
     const code = guardCode();
-    if (code === "nostart" && desk.chat && desk.chat.bound && SERVE.runs("send")) {  // ext-startup: Copilot dropped this chat's extension (it gives one 30 s) and the chat never gets it back: a new chat starts its own
+    if (code === "nostart" && guardNewChat(desk)) {  // ext-startup: Copilot dropped this chat's extension (it gives one 30 s) and the chat never gets it back: a new chat starts its own
       const button = h("button", {type: "button", class: "act chat-act", title: t("desk.guard.newchat.tip")}, t("desk.newchat.go"));
       button.addEventListener("click", () => chatGoOn(desk.name));
       return button;
@@ -1739,8 +1740,9 @@
     if (!found || desk.waiting_why !== "accept") return null;
     const item = desk.actions.find((entry) => entry.action === "accept");
     const yes = item ? actionButton(actionRow(), item, "big") : null;
-    const notOpen = () => served() && canAct() && typeof REPLY !== "undefined";
-    const not = h("button", {type: "button", class: "act big", "data-act": "not-yet", title: t("desk.accept.not_yet.tip"), disabled: notOpen() && !SERVE.running(desk.name, "accept") ? null : "disabled"}, t("desk.accept.not_yet"));
+    const noChat = needsChat(actionRow(), "answer");  // 1.9.32: "Not yet" opens the reply box, which talks to the chat: with none it is off, with the reason, as every chat button (common.js `needsChat`)
+    const notOpen = () => served() && canAct() && typeof REPLY !== "undefined" && !noChat;
+    const not = h("button", {type: "button", class: "act big", "data-act": "not-yet", title: noChat ? t("board.vs.why." + ((desk.chat && desk.chat.why) || "no-chat")) : t("desk.accept.not_yet.tip"), disabled: notOpen() && !SERVE.running(desk.name, "accept") ? null : "disabled"}, t("desk.accept.not_yet"));
     not.addEventListener("click", () => { if (typeof REPLY !== "undefined") REPLY.open(); });
     // While Accept and close runs, "Not yet" is off too (a person who says "not yet" while the task closes would race it); it is on again when the call ends without closing (a refusal, a window that was cancelled).
     const guard = () => { const busy = SERVE.running(desk.name, "accept"); not.disabled = !notOpen() || busy; if (busy && not.isConnected) setTimeout(guard, 200); };
@@ -1910,6 +1912,7 @@
   function callsLine() {
     const n = heldCalls().length;
     if (!n) return null;
+    if (saved) return h("section", {class: "tk-need tk-callsline"}, h("span", {class: "tk-callsline-t"}, t(n === 1 ? "desk.calls.held.line.one" : "desk.calls.held.line", {n})), h("ul", {class: "sub"}, heldCalls().map((item) => h("li", null, shortTitle(item)))));  // a saved copy has no server to approve on and no window code: the calls are listed, nothing to press
     const go = h("button", {type: "button", class: "act hot", "data-act": "handle-calls"}, t("desk.calls.held.handle") + " \u2192");
     go.addEventListener("click", () => openCalls(""));
     return h("section", {class: "tk-need tk-callsline"}, h("span", {class: "tk-callsline-t"}, t(n === 1 ? "desk.calls.held.line.one" : "desk.calls.held.line", {n})), go);
@@ -2717,7 +2720,7 @@
     files.reduce((chain, file) => chain.then(() => {
       if (file.size > limit) { intake.error = t("desk.intake.big", {name: file.name, mb: desk.intake.limit_mb}); return null; }
       return fileBase64(file).then((data) => intakeCall("upload", {name: file.name, data, include_hidden: intake.hidden}))
-        .then((result) => { intake.done.unshift({name: file.name, result}); }, (error) => { intake.error = file.name + ": " + error.message; });
+        .then((result) => { intake.done.unshift({name: file.name, result}); }, (error) => { intake.error = file.name + t("board.colon") + error.message; });
     }), Promise.resolve()).then(() => intakeRefresh()).then(() => { intake.busy = false; draw(true); });
   }
 
@@ -3451,8 +3454,9 @@
     if (error && error.offline) throw error;
     if (error && error.data && error.data.gone && !ui.gone) {  // archived or removed while this page was open: what it shows is no longer there
       ui.gone = true;
+      ui.reopen.set("", () => null);  // 1.9.32: nothing is left to reopen: the button goes with the task (its press only said the folder does not exist)
       ui.wait.hidden = false;
-      ui.wait.replaceChildren(h("section", {class: "tk-need strong"}, h("p", {class: "tk-need-p"}, error.message), h("a", {class: "act", href: "/"}, t("desk.gone.back"))));
+      ui.wait.replaceChildren(h("section", {class: "tk-need strong"}, h("p", {class: "tk-need-p"}, plainWords(error.message)), h("a", {class: "act", href: "/"}, t("desk.gone.back"))));  // the engine's words are written for a terminal: no backticks on the page
     }
   }
   if (typeof SERVE !== "undefined" && DATA.serve.refresh) {

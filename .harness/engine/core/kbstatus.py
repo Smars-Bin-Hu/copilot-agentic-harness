@@ -14,7 +14,7 @@ import shlex
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import kbgraph, kblearn, kbmap, messages, targets, tasks
+from . import domainskills, kbgraph, kblearn, kbmap, kbstd, messages, targets, tasks
 from .kbgraph import MapError
 
 STEPS = ("targets", "kb_repo", "toolkit", "map", "audit", "domains", "learn", "maintain")
@@ -147,11 +147,24 @@ def learning_tasks(root: Path, kb_name: str) -> Dict[str, Dict[str, Any]]:
     return found
 
 
-def cards(folder: Path) -> int:
+def card_rows(folder: Path) -> List[Dict[str, Any]]:
+    """The cards of a domain folder: the lines of its `objects/index.jsonl` that are an object with an id (a bad line is `kb check`'s to report)."""
     try:
-        return sum(1 for line in (folder / "objects" / "index.jsonl").read_text(encoding="utf-8", errors="replace").splitlines() if line.strip())
-    except OSError:
-        return 0
+        return [row for row in kbstd.read_index(folder / kbstd.INDEX_FILE)[0] if isinstance(row.get("id"), str)]
+    except (OSError, ValueError):
+        return []  # listed, nothing learned yet
+
+
+def cards(folder: Path) -> int:
+    return len(card_rows(folder))
+
+
+def totals(root: Path) -> Dict[str, int]:
+    """`{domains, cards}` of the knowledge base: its domains (`domainskills.domains`) and the cards in them. A domain only
+    listed in the README or still learned in a task is not in the knowledge base yet; its cards in the task are not counted here.
+    Every place that says how many domains or cards the knowledge base has reads this."""
+    known = domainskills.domains(root)
+    return {"domains": len(known), "cards": sum(cards(folder) for folder in known.values())}
 
 
 def status(root: Path, deep: bool = True) -> Dict[str, Any]:
@@ -165,6 +178,7 @@ def status(root: Path, deep: bool = True) -> Dict[str, Any]:
     steps["targets"].update(done=bool(code), repos=[repo.name for repo in code], **({"problems": problems} if problems else {}))
     steps["kb_repo"].update(done=kb is not None, **({"repo": kb.name} if kb else {}))
     domains: List[Dict[str, Any]] = []
+    counted = totals(root)
     if kb is not None:
         kit_folder = kb.path / kbmap.TOOLKIT_DIR
         kit = None
@@ -195,16 +209,13 @@ def status(root: Path, deep: bool = True) -> Dict[str, Any]:
         steps["audit"].update(done=bool(text and PASSED.search(text) and kit is not None and kit.signature in text),
                               **({"note": say("kbstatus.audit.old")} if text and kit is not None and kit.signature not in text else {}))
         folder = kb.path / "domains"
-        try:
-            names = sorted(item for item in folder.iterdir() if item.is_dir() and not item.name.startswith(".")) if folder.is_dir() else []
-        except OSError:
-            names = []
+        names = domainskills.domain_folders(kb.path)
         learning = learning_tasks(root, kb.name)
         have = {item.name.lower() for item in names}  # not `(folder / name).is_dir()`: that ignores case on Windows and macOS only
         listed = [name for name in listed_domains(kb.path / "README.md") if name.lower() not in have]
         listed += [name for name in sorted(learning) if name.lower() not in have | {item.lower() for item in listed}]
         domains = [in_task(root, learning, item.name, item, deep) for item in names] + [in_task(root, learning, name, folder / name, deep, listed=True) for name in listed]
-        steps["domains"].update(done=bool(domains), count=len(domains), **({"not_started": listed} if listed else {}))
+        steps["domains"].update(done=bool(domains), count=counted["domains"], **({"not_started": listed} if listed else {}))  # count: the domains in the knowledge base (as `totals`); the rest are named in not_started
         steps["learn"].update(done=bool(domains) and all(item["done"] for item in domains))
     steps["maintain"]["done"] = all(steps[name]["done"] for name in STEPS[:-1])
     current = next(name for name in STEPS if not steps[name]["done"]) if not steps["maintain"]["done"] else "maintain"
@@ -213,8 +224,15 @@ def status(root: Path, deep: bool = True) -> Dict[str, Any]:
         "stage": current, "step": STEPS.index(current) + 1, "of": len(STEPS),
         "steps": [{"step": name, **steps[name]} for name in STEPS], "domains": domains,
         "next": say(f"kbstatus.next.{current}", domain=(learning or {}).get("domain", "")) if current != "learn" else learn_next(learning),
-        "requests_open": sum(item["requests_open"] for item in domains),
+        "requests_open": sum(item["requests_open"] for item in domains), "totals": counted, "unwritten": unwritten(domains),
     }
+
+
+def unwritten(rows: List[Dict[str, Any]]) -> Dict[str, int]:
+    """The rows of `status` that are not in the knowledge base yet, beside `totals` (the hover of the Overview tiles): `planned` (only listed in the README),
+    `learning` (learned in a task, not written back) and the `cards` those have in their task."""
+    out = [item for item in rows if item.get("listed")]
+    return {"planned": sum(1 for item in out if not item.get("task")), "learning": sum(1 for item in out if item.get("task")), "cards": sum(int(item.get("cards") or 0) for item in out)}
 
 
 def in_task(root: Path, learning: Dict[str, Dict[str, Any]], name: str, folder: Path, deep: bool, listed: bool = False) -> Dict[str, Any]:

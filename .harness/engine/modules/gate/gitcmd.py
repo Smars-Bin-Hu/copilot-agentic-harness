@@ -1,6 +1,6 @@
 """git commands in a terminal call: what only reads, what needs a person's approval, what is never approved (A5).
 
-An agent may read with git (and `git fetch`, which only updates the remote-tracking refs). Anything else changes a repository, so a person
+An agent may read with git (and `git fetch` and `git ls-remote` to a remote named in the repository: the first only updates the remote-tracking refs, the second only prints them). Anything else changes a repository, so a person
 approves that exact command on a card on the board (1.9.4: the agent gets a `W-` handle, never the code). That includes `git push` to a branch that is not protected.
 Some commands are never approved: they throw away history and work (`clean`, `reset --hard`, `branch -D`, any force), and a push that is
 forced, goes to a protected branch (`protected_branches` in target.json), sends tags, deletes, mirrors, or goes to a branch the gate cannot
@@ -30,8 +30,11 @@ MAX_DEPTH = 3
 READ_ONLY = frozenset(
     "status diff log show blame annotate rev-parse rev-list ls-files ls-tree cat-file describe shortlog grep show-ref "
     "for-each-ref name-rev merge-base diff-tree diff-files diff-index check-ignore check-attr count-objects version help "
-    "whatchanged cherry range-diff show-branch verify-commit verify-tag var archive".split()
+    "whatchanged cherry range-diff show-branch verify-commit verify-tag var archive check-ref-format check-mailmap patch-id stripspace get-tar-commit-id show-index verify-pack".split()
 )
+HASH_OBJECT_PLAIN = frozenset(["-t", "--stdin", "--stdin-paths", "--no-filters", "--literally", "--"])  # `git hash-object` with these only prints a hash; `-w` writes the object
+LS_REMOTE_PLAIN = frozenset(["-h", "--heads", "-t", "--tags", "--refs", "-q", "--quiet", "--exit-code", "--symref", "--get-url"])  # `--upload-pack`, `--exec`, `-o` run or send something: not these
+REMOTE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 NEVER_SUBCOMMANDS = {
     "clean": "clean",
     "filter-branch": "rewrite",
@@ -279,7 +282,13 @@ def _reads(subcommand: str, arguments: List[str]) -> bool:
     if subcommand == "worktree":
         return first == "list"
     if subcommand == "fetch":  # only updates remote-tracking refs: no option, a remote name, at most one branch name. `--prune`, `--all`, a refspec with `:`, a URL are not this.
-        return not flags and len(words) <= 2 and (not words or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", words[0]) is not None) and all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_./-]*", item) is not None for item in words[1:])
+        return not flags and len(words) <= 2 and (not words or REMOTE_NAME.fullmatch(words[0]) is not None) and all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_./-]*", item) is not None for item in words[1:])
+    if subcommand == "ls-remote":  # like `fetch`: a remote of the repository by its name (or none), at most one branch name, options that only choose what is printed. A URL is not this (fix/gate-false-holds)
+        return all(item in LS_REMOTE_PLAIN or item.startswith("--sort=") for item in flags) and len(words) <= 2 and (not words or REMOTE_NAME.fullmatch(words[0]) is not None) and all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_./-]*", item) is not None for item in words[1:])
+    if subcommand == "hash-object":  # prints the hash of a file; `-w` writes it into the repository (fix/gate-false-holds)
+        return all(item in HASH_OBJECT_PLAIN or item.startswith("--path=") for item in flags)
+    if subcommand == "symbolic-ref":  # one name reads where it points; a second name, `-d` or `-m` changes it
+        return len(words) == 1 and all(item in ("-q", "--quiet", "--short", "--no-recurse") for item in flags)
     if subcommand == "reflog":
         return first in ("", "show", "exists")
     if subcommand == "submodule":
@@ -420,6 +429,8 @@ def _git(tokens: List[str], start: int, env: Optional[_Env] = None) -> Tuple[str
         return APPROVE, _why("grep_open")
     if _reads(subcommand, arguments):
         return NONE, ""
+    if subcommand == "ls-remote":
+        return APPROVE, _why("remote")  # it changes nothing: it reaches an address that is not a remote of the repository by its name, or with an option that runs or sends something
     return APPROVE, _why("writes", subcommand=subcommand)
 
 

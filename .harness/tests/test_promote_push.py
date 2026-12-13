@@ -345,6 +345,41 @@ class StaysOpenTests(PushCase):
         self.assertEqual(self.data(self.last)["status"], "open")
         self.assertNotIn("promoted", self.data(self.last)["deliver"])
 
+    def stopped(self) -> None:
+        """The agent ends its turn (the Stop hook; a Stop the harness blocks once is answered, and the second one is the real one)."""
+        from support import payload
+        from taskcase import SESSION
+
+        if self.hook(payload("Stop", SESSION)).get("decision") == "block":
+            self.hook(payload("Stop", SESSION, stop_hook_active=True))
+
+    def test_after_not_yet_the_accept_comes_back_when_the_agent_turn_ends(self) -> None:  # W1-09: only Close was left, the work still committed on its branch
+        self.promote({"repo_b/src/a.sql": "select 1, 2;\n"})
+        task = self.last
+        summary = self.data(task)["deliver"]["summary"]
+        self.stopped()
+        self.assertEqual(tasklife.waiting(self.root, task, self.data(task))["why"], "accept")
+        tasklife.set_waiting(self.root, task, None)  # "Not yet": the board sends the person's words and takes the card away
+        self.prompt("Not yet: say in the log why the column is needed.")
+        self.assertIsNone(accept.view(self.data(task)), "while the agent works there is nothing to accept")
+        self.assertNotEqual(tasklife.waiting(self.root, task, self.data(task))["why"], "accept")
+        self.stopped()
+        data = self.data(task)
+        self.assertEqual(tasklife.waiting(self.root, task, data)["why"], "accept")
+        self.assertEqual(accept.view(data)["summary"], summary)
+        self.assertEqual(accept.view(data)["promoted"]["branch"], BRANCH)
+        accept.accept(self.root, task)
+        self.assertEqual(self.data(task)["status"], "closed")
+
+    def test_after_not_yet_an_agent_delivery_still_comes_first(self) -> None:
+        self.promote({"repo_b/src/a.sql": "select 1, 2;\n"})
+        task = self.last
+        self.stopped()
+        self.prompt("Not yet: open the pull request.")
+        accept.deliver(self.root, task, summary="The pull request is open.")
+        self.stopped()
+        self.assertEqual(accept.view(self.data(task))["summary"], "The pull request is open.")
+
     def test_the_words_when_nothing_was_pushed(self) -> None:
         data = {"deliver": {"promoted": True}, "promote": {"state": "done", "branch": "feature/x", "pushed": False, "push_error": "x"}}
         self.assertEqual(tasklife.waiting_text(data, "accept"), messages.text("task.waiting.accept.failed"))

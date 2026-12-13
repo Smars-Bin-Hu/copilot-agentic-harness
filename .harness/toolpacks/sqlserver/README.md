@@ -1,4 +1,4 @@
-# sqlserver: a sample tool pack (1.3.0)
+# sqlserver: the SQL Server tool pack (1.3.0)
 
 A ready tool pack for SQL Server reached with `sqlcmd`: copy it, list your connections, and colleagues only type their own account in Get ready. The harness knows no connection type; SQL Server is one this pack brings.
 

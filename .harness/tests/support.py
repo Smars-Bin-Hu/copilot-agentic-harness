@@ -30,6 +30,7 @@ if "HARNESS_INTEGRITY_DIR" not in os.environ:  # the lists of accepted guardrail
 
 REPO = Path(__file__).resolve().parents[2]
 ENGINE = REPO / ".harness" / "engine"
+FIXTURE_PACKS = REPO / ".harness" / "tests" / "fixtures" / "toolpacks"  # tool packs the tests use that are not shipped (demotracker, a made-up ticket board)
 HOOK = ENGINE / "hook.py"
 CLI = ENGINE / "cli.py"
 FIXTURES = REPO / ".harness" / "eval" / "fixtures" / "hooks" / "copilot-sdk"
@@ -286,11 +287,18 @@ def add_path(root: Path, folder: Path) -> None:
     ledger.write_text(json.dumps(book), encoding="utf-8")
 
 
+def pack_source(name: str) -> Path:
+    """The folder of a pack by name: a factory pack of the repository, else one of the tests' fixtures."""
+    shipped = REPO / ".harness" / "toolpacks" / name
+    return shipped if shipped.is_dir() else FIXTURE_PACKS / name
+
+
 def use_packs(root: Path, *names: str) -> None:
-    """Turn factory packs on the way a company does (1.7.30): copy them from the repository into this root and name them in `company/tools/packs.json` of the knowledge base."""
+    """Turn factory packs on the way a company does (1.7.30): copy them from the repository into this root and name them in `company/tools/packs.json` of the knowledge base.
+    A pack of the tests' own (`FIXTURE_PACKS`) stands in for a factory pack the same way: its files in the copy's `.harness/toolpacks/`, where a release puts a factory pack."""
     company = root / "knowledge-base" / "company"
     (company / "tools").mkdir(parents=True, exist_ok=True)
     (root / "knowledge-base" / "README.md").touch()
     for name in names:
-        shutil.copytree(REPO / ".harness" / "toolpacks" / name, root / ".harness" / "toolpacks" / name, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(pack_source(name), root / ".harness" / "toolpacks" / name, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
     (company / "tools" / "packs.json").write_text(json.dumps({"use": list(names)}), encoding="utf-8")

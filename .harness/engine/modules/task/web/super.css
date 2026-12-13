@@ -564,7 +564,6 @@ a.sa-task:hover{text-decoration:underline}
 .sa-row.handled .sa-bub{border-color:var(--good-line)}
 .sa-row.handled .sa-what,.sa-row.handled .sa-nwords{opacity:.75}
 .sa-noundo{font-size:12px;color:var(--soft);cursor:help}
-.sa-help{align-self:center}
 
 /* 1.9.2 (N4; R1, R4, R8): the Super chat as a minimal chat app. The person is the round account avatar on the right, the Super agent its square robot mark on the left (the rail's own dark square),
    no name or time on a message; a centred grey line says the time between two messages only after 5 minutes or a new day; one small line under an answer says what it cost. */

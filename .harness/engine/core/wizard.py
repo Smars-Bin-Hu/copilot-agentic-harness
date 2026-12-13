@@ -6,7 +6,7 @@ The page (`web/wizard.js`) draws and asks; every sentence of the list is made he
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from . import launchenv, messages, readyitems, setup, targets
 
@@ -257,6 +257,18 @@ def refuse_finish(root: Path, programs: Dict[str, Any], copilot: Dict[str, Any])
         raise ValueError(say("setup.w.finish.need", what=", ".join(lacking)))
 
 
+def reason(entry: Dict[str, Any], fixed: str, skip: str = "") -> str:
+    """H9: the reason a readiness item knows (its first problem's `text`: which file or program is missing, which connection), in place of the fixed sentence of the row."""
+    first = next((str(problem.get("text") or "") for problem in entry.get("problems") or [] if problem.get("text")), "")
+    return first if first and first != skip else fixed
+
+
+def programs_found(programs: Dict[str, Any]) -> Tuple[int, int]:
+    """(found, listed) of the Programs step: every row it lists counts, the optional `harness` command too; a row is found when it is there and answers."""
+    found = programs.get("rows") or []
+    return len([row for row in found if row.get("found") and not row.get("blocked") and not row.get("trouble")]), len(found)
+
+
 def summary(root: Path, programs: Dict[str, Any], copilot: Dict[str, Any], bundle: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """`{rows}`: one row for each thing the wizard asked, `{id, done, label, detail, effect}`, in ORDER. Tool packs and connections show only when there is something of the kind.
     `programs` is the answer of the step `programs`, `copilot` the Copilot line of `/api/ready`, `bundle` the state of the certificate bundle job (`bundlejob`). `effect`: what is lost while it is not done; empty when done."""
@@ -264,9 +276,6 @@ def summary(root: Path, programs: Dict[str, Any], copilot: Dict[str, Any], bundl
     kept = setup.kept(root, "user")
     name = str(kept.get("name") or "")
     language = str(kept.get("language") or messages.language())
-    found = programs.get("rows") or []
-    have = [row for row in found if row.get("required") and row.get("found") and not row.get("blocked") and not row.get("trouble")]
-    total = len([row for row in found if row.get("required")])
     kb = items.get("kb") or {}
     out: List[Dict[str, Any]] = []
 
@@ -274,21 +283,23 @@ def summary(root: Path, programs: Dict[str, Any], copilot: Dict[str, Any], bundl
         out.append({"id": key, "required": key in REQUIRED, "done": done, "label": say(LABELS[key]), "detail": detail if detail != readyitems.DASH else "", "effect": "" if done else effect})
 
     add("you", bool(name) and has_language(root), f"{name} · {language_name(language)}" if name else "", say("setup.w.you.effect"))
-    add("programs", bool(programs.get("all_found")), say("setup.w.programs.detail", n=len(have), total=total), say("setup.w.programs.effect"))
+    have, total = programs_found(programs)
+    add("programs", bool(programs.get("all_found")), say("setup.w.programs.detail", n=have, total=total), say("setup.w.programs.effect"))
     ok = copilot_done(copilot)
     add("copilot", ok, str(copilot.get("login") or "") if ok else "", say("setup.w.copilot.effect"))
     held = setup.kb_state(root)  # the same name and version as the knowledge base card of the wizard page (`prefix` and `version`)
-    kb_detail = (str(held.get("prefix") or "") or say("wizard.k.name")) + (f" · {held['version']}" if held.get("version") else "") if held.get("here") else ""
+    kb_detail = (str(held.get("prefix") or "") or str(held.get("path") or "")) + (f" · {held['version']}" if held.get("version") else "") if held.get("here") else ""  # a value, never the row's own label: the name the knowledge base gives itself, else where it is
     add("kb", bool(kb.get("found")), kb_detail if kb.get("found") else "", say("ready.effect.kb"))
     if kb.get("found") and (items.get("packs") or {}).get("names"):
-        add("packs", items["packs"]["state"] == "ok", str(items["packs"].get("detail") or ""), say("ready.effect.packs"))
+        add("packs", items["packs"]["state"] == "ok", str(items["packs"].get("detail") or ""), reason(items["packs"], say("ready.effect.packs")))
     if kb.get("found") and (items.get("connections") or {}).get("names"):
-        add("connections", items["connections"]["state"] == "ok", str(items["connections"].get("detail") or ""), say("ready.effect.connections"))
+        add("connections", items["connections"]["state"] == "ok", str(items["connections"].get("detail") or ""), reason(items["connections"], say("ready.effect.connections")))
     if launchenv.recipe(root).get("host") or launchenv.recipe(root).get("proxy"):  # (1.8.34) the recipe asks for a certificate bundle: a row once it is there, or when it is not and no make is under way
         made = launchenv.bundle_path(root) is not None
         if made or (bundle or {}).get("state") != "making":
             why = str((bundle or {}).get("why") or "")
             add("bundle", made, "", say("setup.w.bundle.effect") + (f" ({why})" if why and (bundle or {}).get("state") == "failed" else ""))
     repos = items.get("repos") or {}
-    add("repos", repos.get("state") == "ok", str(repos.get("detail") or "") if repos.get("state") == "ok" else "", say("ready.effect.repos"))
+    none = say("ready.p.repos")  # no repositories at all: the fixed sentence says it; a repository that cannot be used says its own reason (H9)
+    add("repos", repos.get("state") == "ok", str(repos.get("detail") or "") if repos.get("state") == "ok" else "", reason(repos, say("ready.effect.repos"), skip=none))
     return {"rows": sorted(out, key=lambda row: ORDER.index(row["id"]))}

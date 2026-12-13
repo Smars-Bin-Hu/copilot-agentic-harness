@@ -15,7 +15,7 @@ from unittest import mock
 
 import support  # noqa: F401 - HARNESS_VSCODE_CLI=off
 from taskcase import TASK
-from test_judgeguard import CONNECTED, NOW, GuardLinkTests, call, chat, kinds
+from test_judgeguard import CONNECTED, NOW, GuardLinkCase, call, chat, kinds
 from test_vslink import LinkCase, chat_state, summary, until
 
 from core import ahp, tasks
@@ -434,7 +434,7 @@ class ReclaimLookTests(LetGoCase):
             self.assertIn("doctor.extension.held", data)
 
 
-class StartSlotTests(GuardLinkTests):
+class StartSlotTests(GuardLinkCase):
     def test_a_board_start_takes_back_recent_chats_a_few_at_a_time(self) -> None:
         now = time.monotonic()
         self.link.ext_starting = {"ahp-session:/s%d" % n: (now, "") for n in range(2)}  # two extensions are starting
@@ -696,7 +696,7 @@ class StampTests(unittest.TestCase):
         self.assertTrue(link._in_use("t", binding, time.monotonic(), time.time(), 1800.0))
 
 
-class LetGoGuardTests(GuardLinkTests):
+class LetGoGuardTests(GuardLinkCase):
     """1.9.2 (final): the extension of a chat ends because the board let the chat go (the host releases the session): no loss. The same exit of a chat the board holds is."""
 
     def setUp(self) -> None:

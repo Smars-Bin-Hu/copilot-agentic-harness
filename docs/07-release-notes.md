@@ -9,6 +9,65 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.32 (2026-12-12)
+
+### Changed
+
+- Delivery needs a confirmed requirement: `harness task deliver` is refused while `REQ.md` is still the template or waits for your confirmation. This holds for a task of the full tier (development, test and knowledge base by default) and for a task of kind `other`. A Q&A, an RCA and a design task deliver without one. The agent is told to write the requirement, end its turn and say that it waits for you. Before, such a task could show **Accept and close** and **Confirm the requirement** together.
+- A change under a deeper heading of "Done when" (`### Shown by ...`) now counts as a change of the requirement, so the confirmation and the plan approval lapse. Before, only an edit above the first sub-heading did.
+- `harness task deliver` is refused while autorun is on or waits for your answers: the run says when the work is done. Before, an agent could deliver in the middle of a run and **Accept** appeared beside "Autorun waits for your answers".
+- The line about the session id on every prompt names the five commands that take `--session-id`: `task new`, `task fork`, `task propose`, `task open` and `task review after`. An agent that read the old line added it to `task deliver` and `task set-domain`, which refuse it, and lost a turn.
+- Close: the dialog says "Closing voids N held calls", and the same words are on **Accept and close**. Before, it said that calls "still wait for you", which is not what the number counts. **Void it and close** and Accept with held calls are now held 5 seconds with **Undo**, like a plain Close.
+- New task: the Name box no longer rewrites what you type. Chinese letters, spaces and capitals stay in the box; the line under it says what **Create** will use or why the name cannot be used, and the board checks that same name when you send. Before, the box moved your words to Display name, cut a mixed name at the other script and showed "Will use: x" beside "x- cannot be used".
+- Dismiss on a proposed task waits 5 seconds as one quiet line, "Dismissed", with **Undo**, then goes through. It also goes through when you leave the page. In the Super view the buttons of the card swap for the same line.
+- Search in the task list treats a space, `-` and `_` alike and needs every word, in any order: "returns restock" finds `returns-restock-load-rca`.
+- A held call that sends a file (`az rest --body @file`) shows the file in **View**, as it is now. When the file is missing, outside the task folder and the target repositories, or on the sensitive-file list, the window says so instead of showing text. Before, you approved a write without seeing it.
+- The Credits limit takes a whole number from 1 to 1,000,000,000, on the page and in `harness task subagents set --credits`. Before, the page dropped what was not a digit (`1.5` became 15, `-5` became 5, `0` meant no limit). `0` is not a limit and is refused with the reason.
+- The messages of autorun no longer promise a check of a parked step after its answer, or a line in `QUESTIONS.md` for a refused outside call. The words say what happens: the run goes on with the next step or waits for your answers.
+- Messages that point to a place in Settings use the places that exist: **You**, **This computer** (Network), **Knowledge & packs** (Knowledge base, Tool packs). They named **Advanced**, **Tools** and a gear that were gone.
+- The Chinese board names each thing once and in Chinese: Super, the packs section, and a few words left in English or said twice. One colon per language: a full-width colon in Chinese.
+
+### Fixed
+
+- Gate, holds that were false: these pass now. `git hash-object` without `-w`, `git ls-remote` of a remote named in the repository, a character class or regular expression in quotes (`grep -o '"[a-zA-Z_]*"'`), prose with `.*` written into a file in the task folder, and a delete of a file of `DEV/` after a `cd` to the task.
+- Gate, holds that were missed: a write by a relative path into a target repository's working tree; the file with your own model API key (`.config/harness-byok`); a read through a wildcard that the shell expands to a name of the sensitive-file list (`cat .*`, `cat .e*`); a shell script that reads such a file; and, in `python -c` and `node -e`, a command the code starts (`os.system('curl ...')`). A shell script is now read for the programs of a tool pack that is on, and is held when it cannot be read. `git ls-remote` of a URL stays held.
+- Gate, held card: the first word of the reason is the held program, not the first word of the line (after a `cd` it names the program that was held). A reason written in Chinese is shown in English on an English board, and the other way round. A held `git ls-remote` of a URL says why.
+- A code typed on one card could approve another task's held call, with no **View**, and the pressed card showed **Approved**. The code is wrong on a card of another task now; the terminal still takes it.
+- After you approve a promote, the rule on each prompt tells the agent to run `harness task promote` now. It still said that promote was not its command, and the agent hesitated or asked again.
+- After **Not yet** on a promoted task and one turn of the agent, **Accept** came back no more (only **Reply** and **Close** were left). It comes back when the agent's turn ends.
+- After a promote, the old held calls of the agent's earlier turns stay on the page as waits, and the stage showed Done with no **Accept**. They are left, and **Accept** comes. The record of a promote names the branch the repository is left on, not `main`.
+- A reopened task offered the **Accept** of the round before. A task archived while open offered **Reopen**, which could only fail, with the engine's backticks in the text. Neither is offered.
+- Autorun matched a step by its first 60 characters, so steps that start alike were all taken for step 1 and their calls refused. It matches the whole step line.
+- A reviewer's finding on a file whose path has a space was dropped, and the review round became invalid. It counts now.
+- A task file that cannot be read says so everywhere: the list, the board, `task status`, `task report` and `doctor` (a new `doctor` check). Before, `task status` said the task had not started and `task open` wrote a fresh `task.json` over it.
+- Super view: a button that needs a chat is on only when a chat can take it. The list row, the task page and Super read one answer. **Stop** on a question of a task with no chat, and **Not yet** with no chat linked, did nothing and said nothing.
+- Super view: a go-on message the board sent is shown in the page's language, with the text as sent in the hover.
+- One count for what waits for you: the list's **Needs you**, Super and the stats read one definition. A call held behind a question or the requirement shows on every row, with its shield mark, from one count.
+- A click outside an open menu only closes it; it no longer also opens the task under it. This holds for the row menus, the filter menu and the task page menu.
+- Saved task page ("Save this task as a file to send"): the page was blank for every task. It loads, shows the held calls as a list with no button that cannot work, and carries no approval code of a held call; the home folder is written as `~`.
+- Setup guide: **Continue** and **Back** on the knowledge base page did nothing after the page drew itself again during a turn. The buttons work.
+- The first start of a new copy: the page shows "Loading" until the first page is there (it was empty); the guide has the **Stop board** button when the board was started by double-click; a sign-in that fails on the network's certificate says so on its row; the red "agent host is starting" block clears within 15 seconds of the link coming up (it stayed up to 15 minutes).
+- Setup guide: a zip of a knowledge base made by hand says to make the package with `harness company pack` (it showed Python's "There is no item named ... in the archive"). The Review row says which company file of a pack is missing. The Connections window and the guide both say Signed in for a connection that signs in with its program. The programs row counts the five programs of the step.
+- Settings, Network: **Save** keeps the proxy you typed and refuses a value that is not `host:port` (port 1 to 65535). It said "Saved" and the field was empty after a reload.
+- `harness doctor --accept` from a pipe ends in one line, as the other commands only a person may run. Before, it was a traceback.
+- `doctor` no longer warns "extension is gone" for a Copilot CLI run you started yourself; only the chats of the board count.
+- `harness kb check --domain nope` says that the domain is not there and names the ones that are. `harness kb reads` refuses a task that is not there and `--days` under 1, instead of an empty list with exit 0.
+- Numbers: the time an agent waits inside a prompt for an approval or an answer counts as waiting for you, not as working, in the report, the task page and the stats. Before the page said "Agent time 4 min 56 s, Waited for you 0 s" for about 24 s of work.
+- Numbers: a held call with no end record no longer shifts the time of the calls after it (the report showed Bash 8 min 45 s in a span of 4 min 56 s).
+- Numbers: the time a task lay closed is not counted as waiting for you after a reopen.
+- Numbers: Credits that were not recorded show as not known (a dash) on every line and in the window, never as 0 (the window said "Today: credits 0" over "Credits –").
+- Numbers: an approved terminal command that the gate used reads "ran", not "the approval ran out".
+- Knowledge base: the Overview tiles, the Map, Settings, the setup guide and `harness kb status` (`totals`) give the same two numbers. A domain is a folder with a valid name under `domains/`; a card is a line of its `objects/index.jsonl` with an id. A domain only listed or still learned in a task has a row but is not counted until it is promoted. The Map says **cards**, not objects.
+- Knowledge base: `kb reads` and the report count every file a terminal command names, also by a name relative to a folder it went into with `cd`. Before, one shell call with four files counted one.
+- Overview: the tiles have hovers. In a hover, Credits that are not known are a dash.
+- The page at 700 px: the facts of the task head wrap below the chips, the list row ends left of the book and help buttons, and an open Help window lies over the minimized task strip. The window to archive a task no longer moves its buttons when you leave the folder box.
+- Docs: the pages follow the code. The `--json` flag has three exceptions, and the `--help` text stays English in Chinese; `kb reads`, `kb status`, `task list` (a state `broken`), `task deliver` (any kind) and the table of `task new` kinds say what they do. The Deep level costs 1.1x to 1.7x, close to 1x for a very large chat. The Subagents example drawing is said to be only an example. Dead links between pages are mended.
+
+### Retired
+
+- The sample tool pack `demotracker` is no longer shipped. Settings and `harness toolpack list` list the same shipped packs, `ado` and `sqlserver`; the examples in the docs use `ado`. A copy that had it on goes on without it: a connection that used its type shows as gone. A copy updated by unzip keeps the old folder `.harness/toolpacks/demotracker` on disk; you may delete it.
+- The move of typed text from the Name box of a new task into Display name is gone (see the Name box above).
+
 ## 1.9.31 (2026-12-12)
 
 ### Fixed

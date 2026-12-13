@@ -77,6 +77,7 @@ class TableTests(unittest.TestCase):
         # the code that writes them, not a copy: the reminder of a delivered task, the wait reminder, a joined block
         from modules.task import handler
 
+        self.addCleanup(messages.reset)  # the language set here is not left for the tests after it
         for language in ("en", "zh"):
             messages.reset()
             messages._LANGUAGE = language  # noqa: SLF001

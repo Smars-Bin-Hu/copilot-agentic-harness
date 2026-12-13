@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": "1.9.31",
+  "version": "1.9.32",
   "released": "2026-12-09",
   "copyright": "Smars Hu",
   "contributors": [
@@ -238,6 +238,11 @@
         ".harness/tests/test_record_words.py",
         ".harness/tests/test_small_fixes_195.py",
         ".harness/tests/test_page_fixes_197.py",
+        ".harness/tests/test_gate_false_holds.py",
+        ".harness/tests/test_kbcounts.py",
+        ".harness/tests/test_page_contradictions.py",
+        ".harness/tests/test_propose_dismiss_undo.py",
+        ".harness/tests/test_walk_inputs_1930.py",
         ".harness/tests/test_v195_area_fixes.py",
         ".harness/tests/test_v197_be.py",
         ".harness/tests/test_v198_be.py",
@@ -447,6 +452,7 @@
         ".harness/tests/test_gate_redteam.py",
         ".harness/tests/test_gate_security.py",
         ".harness/tests/gate_security/",
+        ".harness/tests/fixtures/",
         ".harness/tests/test_ado_pipelines.py",
         ".harness/tests/test_ado_pr.py",
         ".harness/tests/test_git_card.py",

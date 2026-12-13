@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from core import calls, config, copilot_events, postmatch, redact
+from core import calls, config, copilot_events, gitcard, postmatch, redact, termcard
 from core.logs import read_tail, reading_path
 
 from . import callmatch, common, taskinsight
@@ -131,13 +131,24 @@ def draft_command(root: Path, task: str, code: str) -> str:
     return ""
 
 
+GATE_KINDS = {"terminal-approved": (termcard.SYSTEM, True), "git-approved": (gitcard.SYSTEM, True), "terminal-approval": (termcard.SYSTEM, False), "git-approval": (gitcard.SYSTEM, False)}  # a held command's line has no `external`: its `kind` says the system, and whether the gate used an approval for it (W8-02)
+
+
+def _call_of(one: Dict[str, Any]) -> Dict[str, Any]:
+    """What a hook line says of the call: `external` for an outside call; for a terminal or git command the gate held or let through on an approval (state `used`), the same from its `kind`."""
+    if isinstance(one.get("external"), dict):
+        return one["external"]
+    system, approved = GATE_KINDS.get(str(one.get("kind") or ""), ("", False))
+    return {"system": system, "env": "", "approved": approved} if system else {}
+
+
 def _outcome(rows: List[Dict[str, Any]], row: Dict[str, Any], taken: set, minutes: int, now: float) -> None:
     """What became of an approved call, from the hook log: the first run of the same system and environment after the approval that is not another approval's is its run. No run, and the approval is still good: waiting.
     No run, and a call of the same system was held again within FOLLOW_S: the agent came back with another command. No run, and the approval ran out: expired."""
     given = copilot_events.seconds(row["at"]) or 0.0
     for index, one in enumerate(rows):
         ran = copilot_events.seconds(one.get("at"))
-        external = one.get("external") if isinstance(one.get("external"), dict) else {}
+        external = _call_of(one)
         if index in taken or one.get("event") != "PreToolUse" or ran is None or ran < given or not external.get("approved"):
             continue
         if (external.get("system"), external.get("env")) == (row.get("system"), row.get("env") or external.get("env")):
@@ -145,7 +156,7 @@ def _outcome(rows: List[Dict[str, Any]], row: Dict[str, Any], taken: set, minute
             row.update(outcome="ran", ran_at=one["at"])
             return
     again = next((one for one in rows if one.get("event") == "PreToolUse" and given < (copilot_events.seconds(one.get("at")) or 0.0) <= given + FOLLOW_S and common.is_held(one)
-                  and isinstance(one.get("external"), dict) and one["external"].get("system") == row.get("system")), None)
+                  and _call_of(one).get("system") == row.get("system")), None)
     row["outcome"] = "changed" if again is not None else "expired" if now > given + minutes * 60.0 else "waiting"
 
 

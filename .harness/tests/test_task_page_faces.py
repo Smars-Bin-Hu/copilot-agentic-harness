@@ -16,7 +16,7 @@ from typing import Any, Dict, List
 
 import support  # noqa: F401  (puts the engine on sys.path)
 from core import messages
-from modules.task import taskinsight
+from modules.task import chatsend, taskinsight
 
 WEB = Path(__file__).resolve().parents[1] / "engine" / "modules" / "task" / "web"
 REGISTRY = Path(__file__).resolve().parents[1] / "registry.json"
@@ -27,11 +27,17 @@ def source(name: str) -> str:
     return (WEB / name).read_text(encoding="utf-8")
 
 
+def go_block() -> str:
+    """common.js's list of the board's go-on messages and `goWords` (W9-12): live.js's `speaker` uses them."""
+    text = source("common.js")
+    return text[text.index("// GO-SENT (W9-12)"):text.index("// GO-SENT end")]
+
+
 def faces_block() -> str:
     text = source("live.js")
     start = text.index("const FACES = (function () {")
     end = text.index("})();", start) + len("})();")
-    return text[start:end]
+    return go_block() + text[start:end]
 
 
 PRELUDE = r"""
@@ -146,6 +152,63 @@ assert.strictEqual(FACES.speaker("Check the review package .workspace/a/REVIEW/r
 assert.strictEqual(FACES.speaker("Plan approved (PLAN.md). Go on with TODO.md.", "person").who, "me");  // the server said so: the person's own words
 assert.strictEqual(FACES.speaker("Plan approved (PLAN.md). Go on with TODO.md.").who, "hx");  // no source: the old list
 """)
+
+    def test_the_page_s_go_on_messages_are_the_ones_chatsend_sends(self) -> None:
+        """W9-12: the page keeps one list of the go-on messages (common.js GO_SENT); it must be what chatsend.py sends, or the page stops knowing them."""
+        sent = {**chatsend.TEMPLATES, **chatsend.PLAIN}
+        self.assertEqual(set(sent), set(chatsend.GO))
+        self.run_js("assert.deepStrictEqual(GO_SENT, %s);" % json.dumps(sent))
+
+    def test_a_go_on_message_of_the_board_is_shown_in_the_page_s_language_and_kept_as_sent(self) -> None:
+        sent = {**chatsend.TEMPLATES, **chatsend.PLAIN}
+        for language in ("en", "zh"):
+            table = messages.table(language)
+            cases = []
+            for why, template in sent.items():
+                words = table["desk.faces.go." + why[3:]]
+                self.assertTrue(words, (language, why))
+                if language == "en":
+                    self.assertEqual(words, template, why)  # the English page has the words as sent: nothing is translated
+                notes = chatsend.compose(template, language, ["look at order_lines too"])  # what the board sends: the [ZH] mark, the template, the person's notes
+                cases.append({"why": why, "plain": template, "notes": notes, "board": chatsend.compose(template, "en", []), "words": words,
+                              "rest": notes.split(template, 1)[1]})
+            self.run_js(r"""
+const cases = %s, zh = %s;
+for (const one of cases) {
+  for (const [text, source] of [[one.plain, undefined], [one.plain, "board"], [one.board, "board"], [one.notes, undefined], [one.notes, "board"]]) {
+    const found = FACES.speaker(text, source);
+    assert.strictEqual(found.who, "hx", text);
+    assert.strictEqual(found.kind, "go", text);
+    if (zh) {
+      assert.strictEqual(found.shown, one.words + (text === one.notes ? one.rest : ""), text);  // the person's notes stay as written
+      assert.strictEqual(found.text, text.replace(/^\[ZH\] /, ""), text);  // the text as sent, for the hover
+    } else assert.strictEqual(found.shown, undefined, text);
+  }
+  assert.strictEqual(FACES.speaker(one.plain, "person").shown, undefined);  // the person's own words are never translated
+  assert.strictEqual(FACES.speaker(one.plain, "super").shown, undefined);
+  assert.strictEqual(goWords(one.plain), zh ? one.words : "");
+}
+// only looks like one: the same opening, other words; the template with more on the same line; a quote of it
+for (const text of ["Plan approved (PLAN.md). Go on with the other plan.", "Requirement confirmed (REQ.md). Go on. And check the index.", "The checks are decided. Go on.Now", "Note: Requirement confirmed (REQ.md). Go on."]) {
+  assert.strictEqual(FACES.speaker(text).shown, undefined, text);
+  assert.strictEqual(goWords(text), "", text);
+}
+assert.strictEqual(FACES.speaker("Plan approved (PLAN.md). Go on with the other plan.").kind, "go");  // still the board's, by its first sentence, as before
+assert.strictEqual(FACES.speaker("Note: Requirement confirmed (REQ.md). Go on.").who, "me");
+""" % (json.dumps(cases), "true" if language == "zh" else "false"), language)
+
+    def test_every_place_that_shows_a_sent_message_uses_the_page_s_words(self) -> None:
+        live, rounds, feed = source("live.js"), source("rounds.js"), source("superfeed.js")
+        self.assertIn("said.shown || said.text", live)  # the chat bubble of the Live tab
+        self.assertIn('rec.sent ? h("div", {class: "tk-said-t"}, rec.sent) : null', live)  # its hover card has the text as sent
+        self.assertIn("shown || found.shown || found.text", rounds)  # a round opened
+        self.assertIn("item.shown || said.shown || said.text", rounds)  # the head of an earlier round
+        self.assertEqual(rounds.count("title: !"), 2)  # both with the text as sent in the hover
+        self.assertIn("const go = goWords(text);", feed)  # the Super feed's "what was sent"
+        self.assertIn('h("pre", {title: go ? text : null}', feed)
+        for name in ("live.js", "rounds.js", "superfeed.js", "desk.js", "super.js", "chat.js", "reply.js"):
+            for template in [*chatsend.TEMPLATES.values(), *chatsend.PLAIN.values()]:
+                self.assertNotIn(template.split(". ")[0], source(name), name)  # no copy of the words outside common.js
 
     def test_the_chinese_openings_of_the_board_are_known_too(self) -> None:
         self.run_js(r"""

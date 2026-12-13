@@ -607,6 +607,13 @@ class HookService:
             pass
         return False
 
+    def is_board_session(self, session_id: str) -> bool:
+        """`board_session`, as a plain bool that never raises."""
+        try:
+            return self.board_session(session_id) is True
+        except BaseException:  # noqa: BLE001
+            return False
+
     def present(self, session_id: str) -> Dict[str, Any]:
         """(extension) `{"state": "connected"|"gone"|"never", "since": epoch, "pid": int, "why": "end"|"error"|"timeout"|"bad"}` (`since` `pid` for the first two, `why` for gone only) of the newest extension connection of the session."""
         with self.present_lock:
@@ -716,6 +723,8 @@ class HookService:
                 if not self.ending:  # a stopping service has removed its file, and it stays removed
                     with self.present_lock:
                         table = {key: {name: record[name] for name in ("state", "since", "pid", "why") if name in record} for key, record in self.presence.items()}
+                    for key, row in table.items():  # outside `present_lock`: `board_session` takes the link's lock, which is taken before this one elsewhere
+                        row["board"] = self.is_board_session(key)  # doctor warns only for these: the board holds the calls of its own chats alone (a Copilot CLI chat a person runs is not one, and its extension ends with each run)
                     state.atomic_write(presence_file(self.root), {"at": time.time(), "pid": os.getpid(), "sessions": table})
         except BaseException:  # noqa: BLE001
             pass

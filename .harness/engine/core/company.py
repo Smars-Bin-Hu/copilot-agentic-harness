@@ -30,7 +30,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import approval, filecache, gitread, kbstd, messages, skillcheck, standards, targets, treewatch
+from . import approval, domainskills, filecache, gitread, kbstd, messages, skillcheck, standards, targets, treewatch
 from .paths import runtime_dir
 from .registry import harness_version
 from . import procrun
@@ -409,11 +409,7 @@ def misplaced(kb: Path, word: str, wanted: str) -> List[str]:
 def layout(kb: Path) -> List[Dict[str, Any]]:
     """How a knowledge base folder stands against the layout the harness reads, part by part: `{key, ok, count, text}`. A look at files; nothing runs and nothing is refused."""
     company = kb / targets.COMPANY_DIR
-    domains = kb / "domains"
-    try:
-        count = sum(1 for item in domains.iterdir() if item.is_dir() and not item.name.startswith("."))
-    except OSError:
-        count = 0
+    count = len(domainskills.domain_folders(kb))
     out: List[Dict[str, Any]] = [{"key": "domains", "ok": count > 0, "count": count, "text": say("setup.layout.domains", n=count) if count else say("setup.layout.domains.none")}]
     if not company.is_dir():
         out.append({"key": "company", "ok": False, "count": 0, "text": say("setup.layout.company.none")})
@@ -672,6 +668,12 @@ def manifest_fault(error: Exception) -> str:
         return say("company.update.bad.part", file=MANIFEST_PATH, part=key)
     if isinstance(error, (TypeError, AttributeError)):
         return say("company.update.bad.shape", file=MANIFEST_PATH)
+    if isinstance(error, zipfile.BadZipFile):
+        return say("company.update.bad.not_zip")
+    if isinstance(error, (json.JSONDecodeError, UnicodeDecodeError)):
+        return say("company.update.bad.json", file=MANIFEST_PATH)
+    if isinstance(error, OSError):
+        return say("company.update.bad.read", reason=error.strerror or type(error).__name__)
     return str(error)
 
 
@@ -682,13 +684,15 @@ def load(raw: str) -> Tuple[Path, Dict[str, Any]]:
         raise CompanyError(say("company.update.from", path=raw))
     try:
         with zipfile.ZipFile(path) as package:
+            if MANIFEST_PATH not in package.namelist():
+                raise CompanyError(say("company.update.not_package", path=str(path), file=MANIFEST_PATH))
             manifest = json.loads(package.read(MANIFEST_PATH).decode("utf-8"))
             files = manifest["files"]
             if set(package.namelist()) != set(files) | {MANIFEST_PATH} or not all(safe_name(name) for name in files):
-                raise ValueError("the files do not match the manifest")
+                raise ValueError(say("company.update.bad.files", file=MANIFEST_PATH))
             for name, wanted in files.items():
                 if digest(package.read(name)) != wanted:
-                    raise ValueError(f"{name} is damaged")
+                    raise ValueError(say("company.update.bad.damaged", name=name))
             str(manifest["version"])
     except (OSError, KeyError, TypeError, AttributeError, ValueError, zipfile.BadZipFile) as error:
         raise CompanyError(say("company.update.bad_zip", path=str(path), error=manifest_fault(error))) from None

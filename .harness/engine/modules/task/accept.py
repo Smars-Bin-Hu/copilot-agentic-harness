@@ -48,12 +48,21 @@ def deliver(root: Path, raw_task: str = "", summary: str = "", skipped: Optional
     text = paragraphs(summary, SUMMARY_CHARS)
     if not text:
         raise CommandError(say("accept.summary.none"))
+    if tasks.autorun_live(task_ops.read(root, task)):  # W12-01: a run that is on, or waits for answers, decides when the work is done; a delivery in the middle put "Accept" beside the run
+        raise CommandError(say("accept.autorun"))
     left = task_ops.todo_left(root, task)
     if left and not todo_open.strip():
         shown = "\n".join(f"- {line[:100]}" for line in left[:5]) + (f"\n- ... (+{len(left) - 5})" if len(left) > 5 else "")
         raise CommandError(say("accept.todo", count=len(left), steps=shown, task=task))
     with task_ops.locked(root, task) as data:
         task_ops.require_open(data)
+        if tasks.autorun_live(data):  # the same, under the lock: a run switched on in between
+            raise CommandError(say("accept.autorun"))
+        state = task_ops.req_state(root, task) if tasks.needs_req(data) else ""
+        if state == "unwritten":  # 1.9.32: a full task (dev, test, kb) and a task of kind `other` stand on a requirement the person confirmed (`tasks.needs_req`); a template REQ.md is no requirement at all
+            raise CommandError(say("accept.req_unwritten", task=task_ops.name_of(task)))
+        if state in ("open", "changed"):  # written, and it waits for the person's confirmation (the same states as the board's wait `req`)
+            raise CommandError(say("accept.req_open", task=task_ops.name_of(task)))
         data["deliver"] = {
             "at": utc_now(), "summary": text, "skipped": [one_line(line, SKIPPED_CHARS) for line in (skipped or []) if one_line(line, SKIPPED_CHARS)][:SKIPPED_MAX],
             **({"todo_open": one_line(todo_open, 300)} if left else {}),

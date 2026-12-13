@@ -244,7 +244,7 @@ def runner(root: Path, action: str, task: str) -> Callable[..., Dict[str, Any]]:
         "review waive": lambda **kw: taskreview.waive(root, task, **kw),
         "review dismiss": lambda **kw: taskreview.dismiss(root, task, **kw),
         "recover": lambda **kw: task_ops.recover(root, task, **kw),
-        "approve-action": lambda **kw: outbox.approve_action(root, **kw),  # a call to an outside system held in the outbox (1.7.7): the person reads the command and types its code
+        "approve-action": lambda **kw: outbox.approve_action(root, task=task, **kw),  # a call to an outside system held in the outbox (1.7.7): the person reads the command and types its code; W2-01: only a call of this task
     }  # `review set` is not here: it asks no code (see `Board.act`)
     return table[action]
 
@@ -2156,6 +2156,11 @@ class Board:
         for past in found["rounds"]:
             taskfiles.embed(self.root, found["task"], past["files"])
         taskdesk.embed_images(self.root, name, [found["docs"], found["test"], [item.get("doc") for item in found["files"]]])
+        for item in found["outbox"]:  # W10-04: the copy goes to others: the code of a held call would approve it
+            item["code"] = ""
+        home = json.dumps(str(Path.home()), ensure_ascii=False)[1:-1]
+        if len(home) > 1:  # W10-04: nor the person's home folder: `~` in its place
+            found = json.loads(json.dumps(found, ensure_ascii=False).replace(home, "~"))
         stem = re.sub(r"[^\w.-]+", "-", found["name"]).strip("-.") or "task"
         return f"{stem}-{time.strftime('%Y-%m-%d')}.html", taskhtml.desk_page(found)
 
@@ -2264,10 +2269,10 @@ class Board:
             result["agent"] = self.after_decision(task, stood, messages.text("desk.outbox.tell.body", calls=self.calls_words([code for code, _place in stood])))
         return result
 
-    def check_typed(self, code: str) -> None:
-        """1.9.4 (D7): CommandError (with `wrong`) when `code` is not the code of a call that waits."""
+    def check_typed(self, code: str, task: str = "") -> None:
+        """1.9.4 (D7): CommandError (with `wrong`) when `code` is not the code of a call that waits (W2-01: of `task`, when named)."""
         try:
-            outbox.check_code(self.root, str(code or ""))
+            outbox.check_code(self.root, str(code or ""), str(task or ""))
         except ValueError as error:
             refusal = CommandError(str(error))
             refusal.wrong = True
@@ -2277,7 +2282,7 @@ class Board:
         """1.9.4 (D7): an Approve the board is about to hold (`/api/act` approve-action, `/api/batch`) is checked first: a wrong code is refused now and nothing is held. The page asks first with `step: check`; this is the same
         look for a call that comes without it."""
         if path == "/api/act" and str(data.get("action", "")) == "approve-action":
-            self.check_typed(str(data.get("code", "")))
+            self.check_typed(str(data.get("code", "")), str(data.get("task", "")))
         elif path.endswith("/batch"):  # `/api/batch`
             codes = [str(one) for one in data.get("codes") or []] if isinstance(data.get("codes"), list) else []
             try:
@@ -2313,7 +2318,7 @@ class Board:
         if action not in self.actions:
             raise CommandError(say("serve.action.off", action=action))
         if action == "approve-action" and step == "check":  # 1.9.4 (D7): the typed code is looked at when Approve is pressed, before the board holds the press; nothing is used up and nothing is approved
-            self.check_typed(code)
+            self.check_typed(code, task)
             return {"ok": True}
         still = False if action in SETTINGS or action in CALL_DECISIONS else self.idle(action, task)
         if action == "accept" and step == "preview":  # the calls of the task that still wait for the person: the page lists them and asks before it closes the task (1.7.38, C13 FB-4)
@@ -2325,7 +2330,7 @@ class Board:
             return result
         if action == "dismiss action":  # the person says no to a held call (1.7.7): the code names it, nothing runs. A reason (1.7.38) goes to the agent: at once by its wait, else by a message when its turn ended
             try:
-                result = outbox.dismiss_action(self.root, str(code or ""), interactive=True, reason=str(reason or ""), note=str(note or ""))
+                result = outbox.dismiss_action(self.root, str(code or ""), interactive=True, reason=str(reason or ""), note=str(note or ""), task=str(task or ""))
             except ValueError as error:
                 raise CommandError(str(error)) from None
             noted(self.root, task, action)
@@ -3001,9 +3006,10 @@ class Board:
                 found["files_put"] = locals().get("put_files") or []
             if str(data.get("step", "")) != "toolpacks":  # a pack turned on, updated or removed may bring or take a bin folder or a trust variable (H5)
                 found["agent_host"] = self.apply_local()
-            known, env = conn_core.types(self.root), conn_core.read_env(self.root)
+            known = conn_core.types(self.root)
+            signed = {one["alias"]: bool(one["signed"]) for one in servers_view(self.root, False)["connections"]}  # H11: the `signed` of the Connections window, so the guide's row and the window never say two things
             for row in found["toolpacks"]:
-                row["connections"] = [{"alias": alias, "saved": bool(conn_core.identity_of(env, alias, known.get(str(server.get("type"))) or {}, server))}
+                row["connections"] = [{"alias": alias, "saved": signed.get(alias, False)}
                                   for alias, server in conn_core.listed(self.root).items() if (known.get(str(server.get("type"))) or {}).get("toolpack") == row["name"]]
             return found
         if step not in ("state", "paths", "drop"):
@@ -3097,8 +3103,12 @@ class Board:
         if part == "repos":
             return {"saved": True, "n": core_wizard.save_repos(self.root, data)}
         if part == "advanced":  # Settings, Advanced: three fields; no sync and no doctor run
+            proxy = data.get("proxy") if isinstance(data.get("proxy"), str) else None  # W14-08: Settings, Network sends its proxy field with this Save
+            if proxy is not None:
+                launchenv.checked_proxy(proxy)  # ValueError before anything is written
             core_wizard.save_advanced(self.root, data)
-            return {"saved": True, "stamp": core_setup.stamp(self.root)}
+            moved = proxy is not None and launchenv.keep_proxy(self.root, proxy)
+            return {"saved": True, "stamp": core_setup.stamp(self.root), **({"agent_host": self.apply_local()} if moved else {})}
         if part == "kb":
             core_wizard.stamp_ok(self.root, data)
             core_wizard.mark(self.root)

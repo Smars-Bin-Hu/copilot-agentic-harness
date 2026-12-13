@@ -56,9 +56,9 @@ const CHAT = (function () {
     if (item) {
       const wait = item.reason === "cache_warm_wait" && item.later;
       if (wait && item.later.model && named(item.later.model) !== named(item.model)) lines.push(item.model ? t("ui.brain.card.model.later", {now: named(item.model), later: named(item.later.model)}) : t("ui.brain.card.model.later.only", {later: named(item.later.model)}));
-      else if (item.model) lines.push(t("desk.set.model") + ": " + named(item.model));
+      else if (item.model) lines.push(t("desk.set.model") + t("board.colon") + named(item.model));
       if (wait && item.later.effort) lines.push(item.effort ? t("desk.rw.brain.later", {now: named(item.effort), later: named(item.later.effort)}) : t("desk.rw.brain.later.only", {later: named(item.later.effort)}));
-      else if (item.effort) lines.push(t("desk.set.thinking") + ": " + named(item.effort));
+      else if (item.effort) lines.push(t("desk.set.thinking") + t("board.colon") + named(item.effort));
       if (item.context_reason) lines.push(t("ui.brain.ctx." + item.context_reason, {size: item.context ? tokens(item.context) : "", reread: read && read.reread ? tokens(read.reread) : "", n: read && read.compactions ? read.compactions : 2}));
       if (item.reason) lines.push(t("ui.brain.why." + item.reason));
       if (typeof item.switch_credits === "number" && item.switch_credits > 0) lines.push(t("ui.brain.card.switch", {credits: amount(item.switch_credits)}));
@@ -588,10 +588,10 @@ const CHAT = (function () {
   // fields (hidden while "Harness cost optimization" is on: the brain slider is there instead, round 3); More holds Fork, Knowledge base, Tickets, Reply language and Ask me first,
   // with a count of what is set; the first message is behind the eye. Every sentence of help is a hover card. Create is the one button; Cancel is the ✕ and Esc.
   function create(preset) {  // preset: {name, kind, domains, text, skill, note, thinking, back} for a skill; `back` opens the place the person came from; `text` is then only the words for the skill
-    const state = {skill: "", lang: "en", busy: false, ready: false, pending: false, seq: 0, closed: false, touched: {model: false, thinking: false}, tries: 0, retry: null, timer: null, models: [], options: null, domainList: null, domains: new Set(), linkTypes: [], named: false, problem: "", blocked: "", plain: !preset, placing: false, saved: "", draftTimer: null, movedTitle: false, lastAuto: "", run: false, runBase: "", runTimer: 0, composing: false};
+    const state = {skill: "", lang: "en", busy: false, ready: false, pending: false, seq: 0, closed: false, touched: {model: false, thinking: false}, tries: 0, retry: null, timer: null, models: [], options: null, domainList: null, domains: new Set(), linkTypes: [], named: false, problem: "", blocked: "", plain: !preset, placing: false, saved: "", draftTimer: null};
     const errLine = () => h("p", {class: "fm-ferr", hidden: ""});
     const field = (label, control, err, extra) => h("label", {class: "fm-field" + (extra && extra.cls ? " " + extra.cls : "")}, h("span", {class: "fm-label", title: extra && extra.tip ? extra.tip : null}, label, extra && extra.req ? h("span", {class: "fm-req", "aria-hidden": "true"}, "*") : null), control, err || null);  // 1.9.2 (U1): `req` marks the label with a red star (the hover of the label says it is required)
-    const name = h("input", {type: "text", class: "send-body fm-in", maxlength: 120, autocomplete: "off", spellcheck: "false", placeholder: t("board.new.name.ph"), "aria-label": t("board.new.name")});
+    const name = h("input", {type: "text", class: "send-body fm-in", autocomplete: "off", spellcheck: "false", placeholder: t("board.new.name.ph"), "aria-label": t("board.new.name")});
     const nameHelp = h("span", {class: "fm-help", tabindex: "0", role: "img", "aria-label": t("ui.form.new.name.tip"), title: t("ui.form.new.name.tip")}, "?");  // 1.9.2 (U4): the hint is on the "?" only, as the description's is
     const nameErr = errLine();
     const nameCount = h("span", {class: "fm-count", "aria-live": "off"}, "0/" + NAME_MAX);  // 1.9.2 (U3): n/48, while typing
@@ -681,7 +681,7 @@ const CHAT = (function () {
       setSum.textContent = found.short;
       setSum.title = found.count ? found.tip : "";
       setBtn.title = found.tip;
-      setBtn.setAttribute("aria-label", t("ts.new.btn") + (found.count ? ": " + found.short : ""));
+      setBtn.setAttribute("aria-label", t("ts.new.btn") + (found.count ? t("board.colon") + found.short : ""));
     }
     // The model the first message will run on, shown in the panel and never picked there (the Brain level and the kind decide it, or the three fields while "Harness cost optimization" is off).
     function modelNow() {
@@ -713,7 +713,8 @@ const CHAT = (function () {
         side),
       SERVE.foot(said, [problem, back, go], h("span", {class: "fm-lead"}, eye, setBtn, setSum))], false, {cls: "fm big new-wide", focus: preset && preset.text ? name : text});
     files.zone(view.box);
-    const body = (step) => ({step, name: name.value.trim(), kind: kind.value, source: source.value, text: grill.checked ? text.value.trimEnd() + "\n\nFirst use the skill generic-grill-me: ask me what is unclear." : text.value,
+    // W5-08: the server is asked about the name the line under the box says it will use ("walk-w5" for "walk-w5-"), so the two never contradict
+    const body = (step) => ({step, name: usedName(name.value), kind: kind.value, source: source.value, text: grill.checked ? text.value.trimEnd() + "\n\nFirst use the skill generic-grill-me: ask me what is unclear." : text.value,
       ...(harness() ? {think: slider.level()} : {model: model.value, thinking: thinking.value, context: sizes.chosen()}), lang: state.lang, domains: Array.from(state.domains), links: linksOf(), settings: settingsBody(), title: display.value.trim(), skill: state.skill,
       super_files: files.refList().map((item) => item.path), file_names: files.names(), ...(preset && preset.card ? {card: preset.card} : {})});  // the Super card the form came from: that card then says "Task created"
     // The draft (1.9.2, N3): what is typed and chosen, in this browser, a moment after the last change and when the dialog closes; one draft, the line at the top says since when and has Clear. A form that a skill, Super or Retry filled
@@ -878,59 +879,18 @@ const CHAT = (function () {
       }, 250);
     }
     // 1.9.5 (U-l): every way out (the ✕, Esc, a click beside the window) ends here: the draft is written and the timers stop. Esc and the click are not stopped by the typing (`holds`): it is kept as the draft.
-    const close = () => { if (state.runTimer) moveRun(); saveNow(); clearTimeout(state.timer); clearTimeout(state.retry); clearTimeout(state.draftTimer); state.closed = true; state.seq++; waiting = null; view.close(); };
+    const close = () => { saveNow(); clearTimeout(state.timer); clearTimeout(state.retry); clearTimeout(state.draftTimer); state.closed = true; state.seq++; waiting = null; view.close(); };
     view.onclose = () => { if (!state.closed) close(); };  // Esc and the click beside the window come through serve.js, which runs this first
     view.holds = () => (state.plain && state.options ? false : [...view.box.querySelectorAll("textarea, input:not([type=file]):not([type=checkbox]):not([type=radio])")].some((node) => node.value.trim()));  // a plain New task keeps what is typed as a draft: nothing is lost by Esc
     top.x.addEventListener("click", close);
     if (back) back.addEventListener("click", () => { close(); preset.back(); });
-    // 1.9.2 (U3 fix): another script cannot be a folder name, so what was typed goes to the display name. That happens once per typed run, not per key: while an input method is
-    // composing nothing is touched; a run ends on the commit of the composition, on a pause (RUN_MS), or on leaving the box. What moves is exactly what the run inserted (the box as it was
-    // when the run began against the box now, common start and end cut off), so the name made from the description that sits in the box is never taken for typing and never doubled.
-    const RUN_MS = 450;
-    const insertedBy = (before, now) => {
-      let head = 0;
-      while (head < before.length && head < now.length && before[head] === now[head]) head++;
-      let tail = 0;
-      while (tail < before.length - head && tail < now.length - head && before[before.length - 1 - tail] === now[now.length - 1 - tail]) tail++;
-      return now.slice(head, now.length - tail);
-    };
-    const moveRun = () => {
-      clearTimeout(state.runTimer); state.runTimer = 0;
-      const base = state.runBase;
-      let typed = insertedBy(base, name.value);
-      if (base && typed.includes(base)) typed = typed.split(base).join("");  // two separate insertions (before and after the suggested name): the name is cut out of what lies between
-      typed = typed.trim();
-      state.run = false;
-      if (typed && (!display.value.trim() || state.movedTitle)) { display.value = ((state.movedTitle ? display.value : "") + typed).slice(0, TITLE_MAX); state.movedTitle = true; }  // a second run goes on after the first
-      if (state.named && base) { name.value = base; } else { name.value = autoName(text.value); state.lastAuto = name.value; state.named = false; }  // a name the person typed stays; else the folder name is suggested once, from the description
-      openMore(true); nameUsed.title = t("ts.new.name.moved");
-      showErr("name", ""); paintName(); paintMore(); refresh();
-    };
-    // `how`: "input" (a key or a paste), "end" (the composition was committed), "blur" (the box was left)
-    const nameChanged = (how) => {
-      if (state.composing && how !== "end") return;
-      const raw = name.value;
-      if (!state.run) { state.run = true; state.runBase = state.lastAuto && raw.includes(state.lastAuto) ? state.lastAuto : ""; }  // beforeinput did not see it (a script changed the box)
-      if (/[^\u0000-\u007f]/.test(raw)) {
-        if (how === "input") { clearTimeout(state.runTimer); state.runTimer = setTimeout(moveRun, RUN_MS); return; }  // the run is still going
-        moveRun(); return;
-      }
-      clearTimeout(state.runTimer); state.runTimer = 0; state.run = false;
-      if (how === "blur") return;  // nothing was waiting: leaving the box changes nothing
-      state.lastAuto = "";
-      const at = name.selectionStart, fixed = fixName(raw);
-      if (fixed !== raw) { name.value = fixed; try { name.setSelectionRange(Math.max(0, at - (raw.length - fixed.length)), Math.max(0, at - (raw.length - fixed.length))); } catch (error) { /* the caret stays at the end */ } }
-      state.named = Boolean(name.value.trim());
-      showErr("name", ""); paintName(); paintMore(); refresh();
-    };
-    name.addEventListener("beforeinput", () => { if (!state.run) { state.run = true; state.runBase = name.value; } });  // the box as it was when the run began
-    name.addEventListener("compositionstart", () => { state.composing = true; });
-    name.addEventListener("compositionend", () => { state.composing = false; setTimeout(() => nameChanged("end"), 0); });  // the last input event of the composition has the value by then
-    name.addEventListener("blur", () => { if (state.run) nameChanged("blur"); });
-    name.addEventListener("input", () => nameChanged("input"));
-    display.addEventListener("input", () => { state.movedTitle = false; showErr("display", ""); paintMore(); refresh(); });
+    // W5-08 (2026-12-11, the person's choice a): the box keeps exactly what was typed. Nothing moves to Display name, nothing is rewritten under the caret, the focus stays. The line under the box
+    // says what Create will take (`usedName`), or why the name cannot be used (`nameWhy`: another script, a character the name cannot hold, too long), and the server is asked about that same name.
+    const nameChanged = () => { state.named = Boolean(name.value.trim()); showErr("name", ""); paintName(); paintMore(); refresh(); };
+    name.addEventListener("input", nameChanged);
+    display.addEventListener("input", () => { showErr("display", ""); paintMore(); refresh(); });
     text.addEventListener("input", () => {
-      if (!state.named) { name.value = autoName(text.value); state.lastAuto = name.value; paintName(); }  // the name follows the first words until the person types one
+      if (!state.named) { name.value = autoName(text.value); paintName(); }  // the name follows the first words until the person types one
       showErr("text", "");
       refresh();
     });
@@ -972,7 +932,7 @@ const CHAT = (function () {
     // the form again with it. An answer that fails turns the row red with the server's reason (ACTIONS.run); one that is ok changes nothing here: the server's `making` entry or the row takes the place.
     function place() {
       const sent = {...body("act"), attachments: files.list()};
-      const form = {files: files.refList(), name: name.value.trim(), display: display.value.trim(), settings: settingsBody(), kind: kind.value, domains: Array.from(state.domains), text: text.value, skill: state.skill, thinking: thinking.value, source: source.value, links: linksOf(), lang: state.lang, grill: grill.checked, model: model.value, context: sizes.chosen(), ...(harness() ? {think: slider.level()} : {})};
+      const form = {files: files.refList(), name: usedName(name.value), display: display.value.trim(), settings: settingsBody(), kind: kind.value, domains: Array.from(state.domains), text: text.value, skill: state.skill, thinking: thinking.value, source: source.value, links: linksOf(), lang: state.lang, grill: grill.checked, model: model.value, context: sizes.chosen(), ...(harness() ? {think: slider.level()} : {})};
       const at = new Date().toISOString();
       state.placing = true;  // 1.9.2 (N3): the form closes now and the draft stays until the board says the task was made; a refusal keeps it (and Retry opens the form from the row)
       justMade(form.name);

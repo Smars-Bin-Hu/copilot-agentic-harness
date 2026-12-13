@@ -321,7 +321,7 @@ What follows from it:
 - Claude Haiku (questions and answers) is not in these results.
 - The vendor's advice is to run an effort sweep on your own evals. The harness has not done that on its tasks yet; until it does, the ladder rests on the evidence above.
 
-**A highest level.** **Settings**, **You**, **Preference**, **Models: Harness** can set the highest level any task may use (`think_max` in `user.override.json`). The slider and every message stop there. A task keeps the level it was set to, and gets it back when the highest level is raised again.
+**A highest level.** **Settings**, **You**, **Preference**, **Harness cost optimization** (on) can set the highest level any task may use (`think_max` in `user.override.json`). The slider and every message stop there. A task keeps the level it was set to, and gets it back when the highest level is raised again.
 
 ### A batch of queries: a file, yourself, or a subagent
 

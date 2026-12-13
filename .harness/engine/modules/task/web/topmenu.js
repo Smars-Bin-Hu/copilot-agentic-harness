@@ -51,9 +51,9 @@ const TOPMENU = (function () {
     button.classList.toggle("out", ACCT.level(credits) === "out");
     button.style.setProperty("--left", share === null ? "0" : String(Math.round(share * 1000) / 10));
     button.querySelector(".hd-dot").hidden = !notes.length;
-    const said = [name || t("menu.you"), credits ? t("menu.copilot") + ": " + ACCT.short(found.account) : "", notes.length ? t("menu.notes", {n: notes.length}) : ""].filter(Boolean).join(" · ");
+    const said = [name || t("menu.you"), credits ? t("menu.copilot") + t("board.colon") + ACCT.short(found.account) : "", notes.length ? t("menu.notes", {n: notes.length}) : ""].filter(Boolean).join(" · ");
     button.title = said;
-    button.setAttribute("aria-label", t("menu.open") + ": " + said);
+    button.setAttribute("aria-label", t("menu.open") + t("board.colon") + said);
   }
 
   function read(fresh) {
@@ -102,7 +102,7 @@ const TOPMENU = (function () {
     parts.push(h("div", {class: "hm-hr", role: "separator"}));
     if (typeof SETTINGS !== "undefined") {  // the setup items that were skipped: a dot on the item, their names and what each costs in its hover card (forms m9-m10)
       const node = item(t("dock.setup"), "gear", () => SETTINGS.open(), notes.length ? h("i", {class: "hm-dot"}) : null);
-      if (notes.length) node.title = [t("board.enter.notes.title"), ...notes.map((note) => note.text + (note.effect ? ": " + note.effect : ""))].join("\n");
+      if (notes.length) node.title = [t("board.enter.notes.title"), ...notes.map((note) => note.text + (note.effect ? t("board.colon") + note.effect : ""))].join("\n");
       parts.push(node);
     }
     if (typeof harnessTheme !== "undefined") {

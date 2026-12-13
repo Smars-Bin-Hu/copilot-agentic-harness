@@ -90,6 +90,7 @@ class DeliverTests(AcceptCase):
 
     def test_steps_of_the_todo_not_ticked_stop_it_unless_it_says_why(self) -> None:
         self.new(kind="test")
+        confirm_requirement(self.root, TASK)  # 1.9.32: a full task delivers only on a requirement written and confirmed (accept.deliver)
         (self.task / "TODO.md").write_text("# TODO\n\n- [ ] run DEV\n- [x] write the guide\n", encoding="utf-8")
         self.assertIn("run DEV", self.refused("task", "deliver", "--task", NAME, "--summary", "done"))
         self.deliver("--summary", "DEV passed; IST and UAT skipped.", "--todo-open", "IST and UAT are skipped")
@@ -97,6 +98,7 @@ class DeliverTests(AcceptCase):
 
     def test_a_skipped_environment_is_kept_with_its_reason(self) -> None:
         self.new(kind="test")
+        confirm_requirement(self.root, TASK)  # 1.9.32: a full task delivers only on a requirement written and confirmed (accept.deliver)
         self.deliver("--summary", "DEV and IST passed.", "--skipped", "UAT: skipped on the user's word: the release is frozen", "--skipped", " QAT:  not in scope ")
         self.assertEqual(self.data()["deliver"]["skipped"], ["UAT: skipped on the user's word: the release is frozen", "QAT: not in scope"])
         view = accept.view(dict(self.data(), waiting={"since": "x", "why": "accept"}))
@@ -158,6 +160,7 @@ class WaitTests(AcceptCase):
 
     def test_the_page_gets_the_summary_and_the_board_the_one_button(self) -> None:
         self.new(kind="test")
+        confirm_requirement(self.root, TASK)  # 1.9.32: a full task delivers only on a requirement written and confirmed (accept.deliver)
         self.deliver("--summary", SUMMARY, "--skipped", "UAT: skipped on the user's word")
         self.stop()
         desk = taskdesk.desk(self.root, NAME, ("accept", "close"))
@@ -204,42 +207,112 @@ class RedeliverTests(AcceptCase):
 
 
 class DeliveredWithAnOpenRequirementTests(AcceptCase):
-    """C12 TB-01: a full test task delivered before its requirement was confirmed. The acceptance comes first; confirming the requirement tells the agent nothing and takes nothing away."""
+    """1.9.32 (walk W4-02; replaces C12 TB-01): a full task stands on a requirement the person confirmed. `task deliver` is refused while it waits for the confirmation, and a requirement that changed after the delivery
+    comes before the acceptance: the page never offers Accept beside Confirm requirement. A task of kind `other` (no fixed standard of done) stands on a confirmation on every tier that has REQ.md;
+    qa, rca and design deliver without one (`tasks.needs_req`)."""
 
-    def delivered(self) -> None:
-        self.new(kind="test")
-        self.assertEqual(task_ops.req_state(self.root, TASK), "unwritten")
+    def written(self, kind: str = "test", tier: str = "full") -> None:
+        self.new(kind=kind)
         req = self.task / "REQ.md"  # every line of the template written: a line left as `<...>` keeps the confirm button away
         lines = [("Run DEV and IST." if task_ops._PLACEHOLDER.match(line.strip()) else line) for line in req.read_text(encoding="utf-8").splitlines()]
         req.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        self.assertEqual((self.data()["tier"], task_ops.req_state(self.root, TASK)), ("full", "open"))
-        self.deliver("--summary", SUMMARY, "--skipped", "UAT: skipped on the user's word")
-        self.stop()
+        self.assertEqual((self.data()["tier"], task_ops.req_state(self.root, TASK)), (tier, "open"))
 
-    def test_the_acceptance_comes_before_the_requirement_that_waits_for_a_confirmation(self) -> None:
-        self.delivered()
-        self.assertEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "accept")
-        desk = taskdesk.desk(self.root, NAME, ("accept", "close", "confirm-req"))
-        self.assertEqual(desk["waiting_why"], "accept")
-        names = [item["action"] for item in desk["actions"]]
-        self.assertIn("accept", names)
-        self.assertIn("confirm-req", names, "the confirmation is still there, beside the acceptance")
-        self.assertTrue(desk["req_unconfirmed"])
-
-    def test_confirming_the_requirement_does_not_wake_the_agent_nor_take_the_acceptance_away(self) -> None:
-        self.delivered()
+    def confirm(self) -> None:
         import hashlib
         import io
 
-        req = self.task / "REQ.md"
-        code = hashlib.sha256(req.read_bytes()).hexdigest()[:6]
+        code = hashlib.sha256((self.task / "REQ.md").read_bytes()).hexdigest()[:6]
         task_ops.confirm_req(self.root, TASK, reader=lambda _prompt: code, interactive=True, out=io.StringIO())
-        data = self.data()
-        self.assertEqual(data["waiting"]["why"], "accept")
-        self.assertIn("deliver", data)
-        self.assertEqual(tasklife.waiting(self.root, TASK, data)["why"], "accept")
-        self.assertNotIn("go-req", json.dumps(data["waiting"]))
-        self.assertEqual(self.board().act("accept", NAME, "act")["status"], "closed", "Accept and close is still there")
+
+    def test_a_full_task_is_not_delivered_on_a_requirement_that_waits_for_the_confirmation(self) -> None:
+        self.written()
+        said = self.refused("task", "deliver", "--task", NAME, "--summary", SUMMARY)
+        self.assertIn("req.md", said.lower())  # the reason, in either language
+        self.assertNotIn("deliver", self.data())
+        self.stop()
+        self.assertEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "req", "the board asks for the confirmation, and only for it")
+        desk = taskdesk.desk(self.root, NAME, ("accept", "close", "confirm-req"))
+        names = [item["action"] for item in desk["actions"]]
+        self.assertIn("confirm-req", names)
+        self.assertNotIn("accept", names)
+        self.assertIsNone(desk["accept"])
+
+    def test_a_full_task_whose_requirement_is_still_the_template_is_not_delivered(self) -> None:
+        self.new(kind="dev")
+        self.assertEqual(task_ops.req_state(self.root, TASK), "unwritten")
+        said = self.refused("task", "deliver", "--task", NAME, "--summary", SUMMARY)
+        self.assertIn(messages.text("accept.req_unwritten", task=NAME).split("REQ.md")[0].strip()[:12], said)  # the reason: write it first, then the person confirms
+        self.assertNotIn("deliver", self.data())
+        confirm_requirement(self.root, TASK)  # written and confirmed through the project's own code
+        self.assertTrue(self.deliver("--summary", SUMMARY)["delivered"])
+
+    def test_after_the_confirmation_the_work_is_delivered_and_accepted(self) -> None:
+        self.written()
+        self.confirm()
+        self.prompt("go on")
+        self.assertTrue(self.deliver("--summary", SUMMARY)["delivered"])
+        self.stop()
+        self.assertEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "accept")
+        self.assertEqual(self.board().act("accept", NAME, "act")["status"], "closed")
+
+    def test_a_requirement_changed_after_the_delivery_comes_before_the_acceptance(self) -> None:
+        self.written()
+        self.confirm()
+        self.prompt("go on")
+        self.deliver("--summary", SUMMARY)
+        self.stop()
+        req = self.task / "REQ.md"
+        req.write_text(req.read_text(encoding="utf-8").replace("Run DEV and IST.", "Run DEV, IST and QAT.", 1), encoding="utf-8")
+        self.assertEqual(task_ops.req_state(self.root, TASK), "changed")
+        self.assertEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "req")
+        desk = taskdesk.desk(self.root, NAME, ("accept", "close", "confirm-req"))
+        self.assertNotIn("accept", [item["action"] for item in desk["actions"]], "never Accept beside Confirm requirement")
+        with self.assertRaises(Exception):
+            self.board().act("accept", NAME, "act")
+
+    def test_an_other_task_on_the_medium_tier_waits_for_the_confirmation_and_delivers_after_it(self) -> None:
+        self.new(kind="other")
+        self.assertEqual((self.data()["tier"], task_ops.req_state(self.root, TASK)), ("medium", "unwritten"))
+        self.assertIn(messages.text("accept.req_unwritten", task=NAME).split("REQ.md")[0].strip()[:12], self.refused("task", "deliver", "--task", NAME, "--summary", SUMMARY))
+        req = self.task / "REQ.md"
+        lines = [("Map which jobs write the same tables." if task_ops._PLACEHOLDER.match(line.strip()) else line) for line in req.read_text(encoding="utf-8").splitlines()]
+        req.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        self.assertEqual(task_ops.req_state(self.root, TASK), "open")
+        self.assertIn(messages.text("accept.req_open", task=NAME).split("REQ.md")[0].strip()[:12], self.refused("task", "deliver", "--task", NAME, "--summary", SUMMARY))
+        self.stop()
+        self.assertEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "req", "the board waits for the person, as for a full task")
+        row = next(item for item in tasklife.list_tasks(self.root)["tasks"] if item["name"] == NAME)
+        self.assertEqual((row["state"], row["waiting_why"]), ("waiting", "req"))
+        rows, _problems = taskboard.board_rows(self.root, False, 0, ("confirm-req",), rewrite=False)
+        board_row = next(item for item in rows["tasks"] if item["task"] == TASK)
+        self.assertEqual(board_row["actions"][0]["action"], "confirm-req")
+        self.assertTrue(board_row["req_unconfirmed"])
+        desk = taskdesk.desk(self.root, NAME, ("accept", "close", "confirm-req"))
+        self.assertTrue((desk["needs_req"], desk["req_unconfirmed"]) == (True, True))
+        self.assertIn("confirm-req", [item["action"] for item in desk["actions"]])
+        self.confirm()
+        self.assertEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "go-req", "the same as a full task: the board tells the agent once")
+        self.prompt("go on")
+        self.assertEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "", "no plan on a medium task: the wait ended with the confirmation and does not come back")
+        self.assertTrue(self.deliver("--summary", SUMMARY)["delivered"])
+        self.stop()
+        self.assertEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "accept")
+        req.write_text(req.read_text(encoding="utf-8").replace("Map which jobs", "Map which nightly jobs", 1), encoding="utf-8")
+        self.assertEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "req", "a requirement changed after the confirmation waits again")
+
+    def test_qa_rca_and_design_deliver_without_a_confirmed_requirement(self) -> None:
+        for name, kind in (("look-a", "qa"), ("look-b", "rca"), ("look-c", "design")):
+            self.prompt("start", session="s-" + name)
+            self.new(name=name, kind=kind, session="s-" + name)
+            task = f".workspace/sandbox/tasks/{name}"
+            self.assertFalse(taskdesk.needs_req(self.data(task)), kind)
+            self.assertTrue(self.run_cli("task", "deliver", "--task", name, "--summary", SUMMARY)["delivered"], kind)
+
+    def test_an_other_task_on_the_light_tier_has_nothing_to_confirm(self) -> None:
+        self.new("--tier", "light", kind="other")
+        self.assertEqual((self.data()["tier"], task_ops.req_state(self.root, TASK)), ("light", "none"))
+        self.assertTrue(self.deliver("--summary", SUMMARY)["delivered"])
 
     def test_without_a_delivery_the_confirmation_still_tells_the_agent_to_go_on(self) -> None:
         self.new(kind="test")
@@ -247,7 +320,9 @@ class DeliveredWithAnOpenRequirementTests(AcceptCase):
         self.assertEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "go-req")
 
     def test_a_call_held_for_an_answer_that_the_agent_waits_on_is_not_covered(self) -> None:
-        self.delivered()
+        self.new(kind="rca")
+        self.deliver("--summary", SUMMARY)
+        self.stop()
         from core import approvals
 
         approvals.request(self.root, "vscode", SESSION, "tk comment T-1 x", 10, file=approvals.ACTIONS, extra={"system": "tk", "env": "none", "verb": "write", "task": TASK})
@@ -285,13 +360,22 @@ class DeliveryLeavesHeldCallsBehindTests(AcceptCase):
         self.assertEqual(self.board().act("accept", NAME, "preview")["held"][0]["code"], code)
         self.assertEqual(self.board().act("accept", NAME, "act", void=True)["status"], "closed")
 
-    def test_a_call_the_agent_ended_its_turn_on_stays_what_it_was(self) -> None:
+    def test_a_call_the_agent_ended_an_earlier_turn_on_is_left_too(self) -> None:
+        """1.9.32 (walk W2-12): the agent came back and delivered, so it waits for that call no more; the old mark kept it a wait for a day and the task never showed "to accept"."""
         from core import approvals, outbox
 
         self.new(kind="rca")
-        code = self.held("timeout")
-        self.deliver("--summary", SUMMARY)
+        code = self.held()
+        self.stop()  # the Stop hook: the agent ended its turn on the held call (`outbox.agent_ended`)
         self.assertEqual(outbox.agent_place(approvals.find(self.root, code, 10, file=approvals.ACTIONS)), "ended")
+        self.assertEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "outbox")
+        self.prompt("go on without it")
+        self.deliver("--summary", SUMMARY)
+        self.assertEqual(outbox.agent_place(approvals.find(self.root, code, 10, file=approvals.ACTIONS)), "away")
+        self.stop()
+        self.assertEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "accept")
+        desk = taskdesk.desk(self.root, NAME, ("accept", "close", "approve-action"))
+        self.assertTrue(desk["outbox"][0]["moved_on"], "the card stays, to approve or dismiss, but not as a wait")
 
     def test_a_call_it_waits_on_is_not_touched(self) -> None:
         from core import approvals, outbox
@@ -331,6 +415,7 @@ class AcceptOnTheBoardTests(AcceptCase):
 
     def test_the_acceptance_of_a_task_with_steps_left_open_keeps_the_words(self) -> None:
         self.new(kind="test")
+        confirm_requirement(self.root, TASK)  # 1.9.32: a full task delivers only on a requirement written and confirmed (accept.deliver)
         (self.task / "TODO.md").write_text("# TODO\n\n- [ ] run UAT\n- [x] run DEV\n", encoding="utf-8")
         self.deliver("--summary", "DEV passed.", "--skipped", "UAT: skipped on the user's word", "--todo-open", "UAT is skipped")
         self.stop()

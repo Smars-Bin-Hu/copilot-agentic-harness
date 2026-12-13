@@ -709,6 +709,8 @@ def check_extension_chats(report: Report, root: Path) -> None:
             record = sessions[session]
             if not isinstance(record, dict):
                 continue
+            if record.get("board") is False:
+                continue  # W6-11: not a chat of the board (a Copilot CLI run a person started, a chat of their own in VS Code): the board holds none of its calls, and a CLI run's extension ends with the run
             if record.get("state") == "connected":
                 connected += 1
             elif record.get("state") == "gone":
@@ -877,6 +879,15 @@ def check_unseen(report: Report, root: Path) -> None:
         rows = [item for item in found if item.get("surface", "") == surface]
         items = "; ".join(f"{item.get('tool')} ({item.get('kind')}: {item.get('shape')})" for item in rows[-UNSEEN_SHOWN:])
         report.warn(say("doctor.unseen.tools", count=len(rows), surface=surface, items=items))
+
+
+def check_task_files(report: Report, root: Path) -> None:
+    """W6-22: a task whose task.json is there and cannot be read (`tasks.damaged`, the one check every reader uses). Nothing of it can be shown or changed until a person restores the file."""
+    from core import tasks
+
+    for task in tasks.folders(root):
+        if tasks.damaged(root, task):
+            report.warn(say("doctor.task.damaged", task=task, file=tasks.state_file(root, task).relative_to(root).as_posix()))
 
 
 def check_logs(report: Report, root: Path, registry: Dict[str, Any]) -> None:
@@ -1439,11 +1450,11 @@ def check_integrity(report: Report, root: Path) -> None:
 
 PROGRESS = "HARNESS_DOCTOR_PROGRESS"  # set by the board (1.7.43): each step is told on stderr as it starts, for the Enter screen's progress bar
 PROGRESS_MARK = "harness-doctor-step"
-STEPS = ('python', 'interpreter', 'short_command', 'files', 'hook_config', 'extension', 'extension_chats', 'extension_held', 'hook_start', 'messages', 'hook_timeouts', 'hook_python', 'hooks_ran', 'logs', 'unseen', 'overrides', 'output', 'user', 'super_home', 'targets', 'location', 'knowledge_base', 'skills', 'company', 'toolpacks', 'integrity', 'standards', 'vscode', 'systems', 'modules')
+STEPS = ('python', 'interpreter', 'short_command', 'files', 'hook_config', 'extension', 'extension_chats', 'extension_held', 'hook_start', 'messages', 'hook_timeouts', 'hook_python', 'hooks_ran', 'logs', 'unseen', 'task_files', 'overrides', 'output', 'user', 'super_home', 'targets', 'location', 'knowledge_base', 'skills', 'company', 'toolpacks', 'integrity', 'standards', 'vscode', 'systems', 'modules')
 
 
 PART = "HARNESS_DOCTOR_PART"  # (doctor-split) set by the board: `setup` or `records` runs only that part; anything else (a person's run) runs every step
-RECORD_STEPS = ('extension_chats', 'extension_held', 'hook_timeouts', 'hooks_ran', 'logs', 'unseen')  # what Copilot and the hooks recorded: it changes while sessions run. The rest is the setup: it changes only when a file does
+RECORD_STEPS = ('extension_chats', 'extension_held', 'hook_timeouts', 'hooks_ran', 'logs', 'unseen', 'task_files')  # what Copilot and the hooks recorded: it changes while sessions run. The rest is the setup: it changes only when a file does
 
 
 _current: List["Report"] = []  # the report of the run under way, for `tick`'s marks
@@ -1552,6 +1563,8 @@ def run(root: Path, accept: bool = False, accept_hooks: bool = False) -> int:
         check_logs(report, root, registry)
     if tick('check_unseen'):
         check_unseen(report, root)
+    if tick('check_task_files'):
+        check_task_files(report, root)
     if tick('check_overrides'):
         check_overrides(report, root)
     if tick('check_output'):

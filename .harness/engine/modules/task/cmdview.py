@@ -162,7 +162,34 @@ def _script_in(folder: Optional[Path], token: Dict[str, Any], root: Optional[Pat
     """The file this token names, when the token can be a path (one line, no operator)."""
     if folder is None or token.get("op") or "\n" in token["text"]:
         return None
+    if token["text"].startswith("@") and len(token["text"]) > 1:  # W2-03: `--body @OUTBOX/state.json` sends the file's content: View shows it, or says why it cannot
+        return at_file(folder, token["text"][1:], root, cwd, command)
     return script_of(folder, token["text"], root, cwd, command)
+
+
+def at_file(folder: Path, value: str, root: Optional[Path] = None, cwd: str = "", command: str = "") -> Dict[str, Any]:
+    """The file an `@file` value sends (`az rest --body @x.json`, `curl -d @x`), whatever its suffix, for View (W2-03): `{path, at, lines, text, cut}` when it is inside the task folder or a target
+    repository and readable, read once up to `SCRIPT_CHARS` characters (`cut` says there was more); else `{path, at, text: "", missing: "missing" | "outside" | "sensitive" | "unreadable"}`.
+    A file of the gate's sensitive-file list is never read here, by its name or by where it really is."""
+    shown = value.strip("\"'")[:400]
+    out: Dict[str, Any] = {"path": shown, "at": True, "lines": 0, "text": "", "cut": False}
+    if pinfiles.sensitive(shown):
+        return dict(out, missing="sensitive")
+    path = pinfiles.locate(shown, root or folder, folder, cwd, command)
+    if path is None:
+        return dict(out, missing="missing")
+    if pinfiles.sensitive(path.as_posix()):
+        return dict(out, missing="sensitive")
+    if pinfiles.home_of(path, folder, root or folder) is None:
+        return dict(out, missing="outside")
+    try:
+        with path.open(encoding="utf-8-sig", errors="replace") as handle:
+            text = handle.read(SCRIPT_CHARS + 1)
+    except (OSError, ValueError):
+        return dict(out, missing="unreadable")
+    cut = len(text) > SCRIPT_CHARS
+    text = text[:SCRIPT_CHARS]
+    return dict(out, lines=text.count("\n") + (1 if text and not text.endswith("\n") else 0), text=text, cut=cut, cap=SCRIPT_CHARS)
 
 
 def script_of(folder: Path, value: str, root: Optional[Path] = None, cwd: str = "", command: str = "") -> Optional[Dict[str, Any]]:

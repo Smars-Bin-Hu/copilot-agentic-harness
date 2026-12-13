@@ -121,7 +121,8 @@ class MigrateTests(HarnessTestCase):
         self.assertEqual(domain["entry_points"], ["job:Shop_Nightly"])
         self.assertEqual(domain["open_questions"][0]["id"], "active-rules")
         self.assertFalse((self.dev / "objects" / "indexes.json").exists())
-        self.assertTrue((self.dev / "environment.md").is_file())
+        self.assertFalse((self.dev / "environment.md").exists())  # no longer in the standard; what v0 said of environments is named, not lost in silence
+        self.assertIn("environment_validation", result["report"]["dropped_keys"])
         rows = {row["id"]: row for row in kbstd.read_index(self.dev / kbstd.INDEX_FILE)[0]}
         self.assertEqual(sorted(rows), ["family:rule_executor", "job:Shop_Nightly", "sp:Shop.dbo.usp_run_checks"])
         self.assertEqual(rows["family:rule_executor"]["members"], 3)

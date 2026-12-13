@@ -16,7 +16,7 @@ On an error: no TRY/CATCH; the error goes to the job step, nothing is logged.
 
 Logic: only rows whose date is a working day in dbo.calendar (L12-L16). See the card of `sp:Db.dbo.usp_log` for the log.
 
-Not known: which environments run it on holidays (req-0004).
+Not known: which environments run it on holidays (q-0004).
 
 Traps: a staging row with a NULL id is dropped by the MERGE, with no error (L19).
 ```
@@ -28,7 +28,7 @@ Traps: a staging row with a NULL id is dropped by the MERGE, with no error (L19)
 | `Level` | `verified` when you read it in the code now; the base commit of `harness target list` |
 | In / Out / Changes / Twice / On an error | The interface, from the code. A line the code does not answer: "not known" |
 | Logic | Rules, conditions, edge cases, each with its lines (`L12-L16`: line numbers of the source file). Not a copy of the code. Name the cards of what it uses instead of retelling them |
-| Not known | What only a run or an environment can tell, with the id of its row in `requests.md` |
+| Not known | What only a run or an environment can tell, with the id of its entry in `open_questions` of `domain.yaml` |
 | Traps | What goes wrong that the code shows. None seen: leave the line out; do not make one up |
 
-For a table: what a row is, the key, who writes it (from `Called by`), and anything the code shows about its life (truncated each run, kept for ever). For a job: its steps in order, its schedule as the script defines it (the environment's real schedule goes in `environment.md`, from a person).
+For a table: what a row is, the key, who writes it (from `Called by`), and anything the code shows about its life (truncated each run, kept for ever). For a job: its steps in order, its schedule as the script defines it (the real schedule of an environment may differ: say so, do not write it here).

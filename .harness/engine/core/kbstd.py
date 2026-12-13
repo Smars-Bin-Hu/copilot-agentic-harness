@@ -24,6 +24,7 @@ from . import domainskills, gitread, messages, miniyaml, targets, tasks
 SCHEMA_VERSION = 1
 DOMAIN_FILE = "domain.yaml"
 INDEX_FILE = "objects/index.jsonl"
+OLD_REQUESTS = "requests.md"
 LEVELS = ("verified", "supported", "inferred", "unknown", "conflict")
 DOMAIN_REQUIRED = ("schema_version", "domain", "description", "sources", "entry_points")
 DOMAIN_KNOWN = DOMAIN_REQUIRED + ("updated", "generated_by", "boundaries", "shared", "excluded", "systems", "files", "open_questions", "environment")
@@ -64,6 +65,29 @@ def read_index(path: Path) -> Tuple[List[Dict[str, Any]], List[str]]:
         row["_line"] = number
         rows.append(row)
     return rows, problems
+
+
+def open_questions(folder: Path) -> List[Dict[str, Any]]:
+    """What is not known of a domain and not refused: `open_questions` of its domain.yaml, without those that are `declined`. A file that cannot be read has none here; `check` reports it."""
+    try:
+        data = miniyaml.loads((folder / DOMAIN_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    listed = data.get("open_questions") if isinstance(data, dict) else None
+    return [item for item in listed if isinstance(item, dict) and not item.get("declined")] if isinstance(listed, list) else []
+
+
+def left_in_requests(folder: Path) -> int:
+    """The rows of a `requests.md` (a file the standard had before open_questions took its place) that nobody answered or declined."""
+    try:
+        lines = (folder / OLD_REQUESTS).read_text(encoding="utf-8-sig", errors="replace").splitlines()
+    except OSError:
+        return 0
+    rows = [[cell.strip().strip("*`_ ").lower() for cell in re.split(r"(?<!\\)\|", line.strip().strip("|"))] for line in lines if line.lstrip().startswith("|")]
+    if len(rows) < 3 or "status" not in rows[0]:
+        return 0
+    at = rows[0].index("status")
+    return sum(1 for row in rows[2:] if any(row) and not (row[at] if len(row) > at else "").startswith(("answered", "declined")))
 
 
 def anchors(path: Path) -> Dict[str, int]:
@@ -122,6 +146,12 @@ def check_domain(root: Path, folder: Path) -> Dict[str, Any]:
         for name, relative in (data.get("files") or {}).items() if isinstance(data.get("files"), dict) else []:
             if isinstance(relative, str) and not (folder / relative).exists():
                 errors.append(say("kb.domain.file_missing", name=name, path=relative))
+        questions = data.get("open_questions")
+        if questions and (not isinstance(questions, list) or not all(isinstance(item, dict) and all(item.get(key) and isinstance(item[key], (str, int)) for key in ("id", "note")) and isinstance(item.get("how") or "", str) for item in questions)):
+            warnings.append(say("kb.domain.questions"))
+    left = left_in_requests(folder)
+    if left:
+        warnings.append(say("kb.domain.old_requests", count=left))
     rows: List[Dict[str, Any]] = []
     index = folder / INDEX_FILE
     if not index.is_file():

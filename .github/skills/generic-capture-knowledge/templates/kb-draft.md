@@ -6,7 +6,7 @@ Dropped, and why: <one line each, or "none">
 
 ## 1. <short title>
 
-- **Place**: <card `domains/<d>/objects/<type>.md#<id>` | `domains/<d>/architecture.md` (section) | gotcha of skill `domain-...` | new skill>
+- **Place**: <card `domains/<d>/objects/<type>.md#<id>` | `domains/<d>/architecture.md` (section) | `open_questions` of `domains/<d>/domain.yaml` (add, or take out the answered `<id>`) | gotcha of skill `domain-...` | new skill>
 - **Id and level**: <id> · <verified | supported | inferred | unknown | conflict>
 - **Source**: <repo>/<path> at sha <short sha>
 - **Text** (ready to paste):

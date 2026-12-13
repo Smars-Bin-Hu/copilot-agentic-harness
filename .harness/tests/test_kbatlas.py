@@ -33,12 +33,14 @@ class AtlasTests(unittest.TestCase):
 
     def run_atlas(self, known: dict, out: dict, nodes: list) -> dict:
         graph = SimpleNamespace(out=out, nodes={name: {} for name in nodes})
-        status = {"domains": [{"domain": "orders", "done": True}, {"domain": "billing", "done": False, "to_learn": 7, "requests_open": 2}], "steps": [{"step": "audit", "done": True}], "totals": {"domains": len(known), "cards": 0}}
+        status = {"domains": [{"domain": "orders", "done": True}, {"domain": "billing", "done": False, "to_learn": 7}], "steps": [{"step": "audit", "done": True}], "totals": {"domains": len(known), "cards": 0}}
         with mock.patch.object(kbgraph, "need_map", return_value=graph), mock.patch.object(domainskills, "domains", return_value=known), mock.patch.object(kbstatus, "status", return_value=status), mock.patch.object(kbatlas, "outdated", return_value=0):
             return kbatlas.atlas(self.folder)
 
     def test_a_use_across_two_domains_is_a_line_and_one_inside_is_not(self) -> None:
         known = {"orders": self.domain("orders", ["job:a", "job:b"], "Takes orders"), "billing": self.domain("billing", ["sp:c"])}
+        with (known["billing"] / "domain.yaml").open("a", encoding="utf-8") as file:
+            file.write("open_questions:\n  - id: q-1\n    note: a\n  - id: q-2\n    note: b\n    declined: no\n")
         found = self.run_atlas(known, {"job:a": [("job:b", "calls"), ("sp:c", "calls")], "job:b": [("sp:c", "calls"), ("table:lost", "reads")], "sp:c": []}, ["job:a", "job:b", "sp:c", "table:lost"])
         self.assertEqual([(link["from"], link["to"], link["uses"]) for link in found["links"]], [("orders", "billing", 2)])
         self.assertEqual(found["links"][0]["pairs"], [["job:a", "sp:c"], ["job:b", "sp:c"]])
@@ -46,7 +48,7 @@ class AtlasTests(unittest.TestCase):
         by = {item["name"]: item for item in found["domains"]}
         self.assertEqual(by["orders"]["about"], "Takes orders")
         self.assertEqual(by["orders"]["entries"], ["job:a"])
-        self.assertEqual((by["billing"]["left"], by["billing"]["requests"], by["billing"]["done"]), (7, 2, False))
+        self.assertEqual((by["billing"]["left"], by["billing"]["questions"], by["billing"]["done"]), (7, 1, False))
         self.assertTrue(found["audited"])
         self.assertEqual(found["owners"]["sp:c"], "billing")
 

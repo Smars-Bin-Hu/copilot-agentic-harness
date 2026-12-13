@@ -51,10 +51,10 @@ def atlas(root: Path) -> Dict[str, Any]:
             else:
                 owners[row["id"]] = name
         about, state = spec(known[name]), states.get(name, {})
-        entries, questions = about.get("entry_points"), about.get("open_questions")
+        entries = about.get("entry_points")
         domains.append({"name": name, "about": str(about.get("description") or ""), "cards": len(rows), "types": dict(Counter(str(row.get("type") or "") for row in rows)),
-                        "entries": [str(item) for item in entries] if isinstance(entries, list) else [], "questions": len(questions) if isinstance(questions, list) else 0, "done": bool(state.get("done")),
-                        "left": int(state.get("to_learn") or 0), "requests": int(state.get("requests_open") or 0), "outdated": outdated(root, name)})
+                        "entries": [str(item) for item in entries] if isinstance(entries, list) else [], "questions": len(kbstd.open_questions(known[name])), "done": bool(state.get("done")),
+                        "left": int(state.get("to_learn") or 0), "outdated": outdated(root, name)})
     counts: Counter = Counter()
     pairs: Dict[Any, List[List[str]]] = {}
     loose: Counter = Counter()

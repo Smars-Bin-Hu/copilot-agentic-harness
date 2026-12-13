@@ -15,14 +15,10 @@ The form every domain of a knowledge base takes, so that code can check it and f
   domains/<domain>/
     domain.yaml              who the domain is (below). It lists no objects
     architecture.md          read first by every task of the domain (below)
-    environment.md           facts about DEV/IST/UAT/PROD, one table (below); filled only from results a person gave, cleaned
-    requests.md              what the code cannot tell and a person must give: one table (below)
     objects/index.jsonl      one line per object (below)
     objects/<type>.md        the cards: one `## <id>` section per object; one file per type (sp.md, jobs.md ...)
-    tasks/                   knowledge for one kind of task: debug.md, rca/, testing/
     discovery/               inputs, not facts: research notes kept as they came, the reviewed inventory, learn-plan.md
     skills/                  the skills of the domain (see skills.instructions.md)
-    exam.md                  5 to 10 questions only an expert answers right, with the answers: the test of the domain
 ```
 
 ## Ids and levels
@@ -56,13 +52,23 @@ systems:                      # optional
     level: <level>
 files:                        # name -> path in the domain folder
   architecture: architecture.md
-open_questions:
+open_questions:               # what is not known now (below)
   - id: <short id>
+    object: <id>              # when it is about one object; `harness kb show` then gives it with the card
     level: unknown | conflict
-    note: <what is not known, and what would settle it>
+    note: <what is not known, and why it matters>
+    how: <what would settle it: one read-only command or query a person can run as it is, and in which environment>
 ```
 
 Objects are not listed here (no `included_objects`, `core_objects`): they are in the index, once.
+
+**`open_questions` holds what the code cannot tell**: code that is in no repository (`harness kb gaps` gives the `git show` when git had it once), a value known only at run time, sources that disagree, a decision only a person can make. An agent adds one when it meets such a gap, and asks at its next stop, never in the middle of work.
+
+- One entry per object and gap: ten dynamic statements in one procedure are one question. `id`, `level` and `note` always; `object` and `how` when there are any.
+- **An answer ends the question**: it goes into the card, or into `architecture.md`, and the entry is taken out. Nothing is kept as "answered"; git has it.
+- A question a person refused stays, with one more key, `declined: <why>`: it is not asked again and not counted.
+- Put `note`, `how` and `declined` in single quotes, each on one line (a quote inside it twice: `''`). Without them the rest of the line after ` #` is lost as a comment, and a text in `[...]` becomes a list.
+- Never ask for a password or a whole table of personal data.
 
 ## objects/index.jsonl
 
@@ -84,36 +90,14 @@ One JSON object per line, sorted by id. To read one object, `harness kb show <id
 
 ## architecture.md
 
-Fixed sections, in this order, at most 300 lines: **Purpose** (what goes in, what comes out) · **Flows** (one per flow: entry point → steps → output, with ids) · **Key data** (the tables and files that matter, with ids) · **Where to start** (for each kind of task, RCA, new feature, change, test: which cards and which code first) · **Traps** (what an agent or a new colleague gets wrong) · **Limits** (boundaries, open questions, what the code cannot tell).
+Fixed sections, in this order, at most 300 lines: **Purpose** (what goes in, what comes out) · **Flows** (one per flow: entry point → steps → output, with ids) · **Key data** (the tables and files that matter, with ids) · **Where to start** (for each kind of task, RCA, new feature, change, test: which cards and which code first) · **Traps** (what an agent or a new colleague gets wrong) · **Limits** (where the knowledge stops and why, what the code cannot tell; no counts: `harness kb status` has the cards by level and the open questions).
 
-## environment.md
+## What does not go in
 
-What is true in one environment and not in the code: is a job enabled, its schedule, what a rule table holds, how many rows. Only from a result a person ran and gave; the harness connects to no environment. One table, one fact a row, newest first:
+- **What happened on one day**: a run, a failure, one RCA after another, who answered what. The knowledge base says what is true now. What an RCA found that stays true (a trap, a rule) goes to the card or to Traps of `architecture.md`.
+- **The state of an environment** (is a job enabled, its schedule there, the rows of a rule table). There is no place for it in this version: a task asks the user and keeps the answer in its own files.
 
-```markdown
-| Environment | Seen | Object | Code then | Fact | From | Level |
-| --- | --- | --- | --- | --- | --- | --- |
-| PROD | 2026-10-18 | `job:Daily_Load` | `3f1c0a9` | Enabled; runs 02:00 daily | export of msdb.dbo.sysjobs by <person> | verified |
-```
-
-- **Code then**: the `sources[].sha` of the object in the index on the day it was seen. When the sha in the index has moved on, the fact was seen against older code: read it with care, and see it again when it matters.
-- A card names a fact by one line, `Observed: see environment.md (<environment>, <date>)`; it does not copy it.
-
-## requests.md
-
-What a person must give for the knowledge to go on: code that is in no repository, a value known only at run time, something to find in git history, a decision. One table; an agent adds a row when it meets such a gap and asks at its next stop, never in the middle of work.
-
-```markdown
-| Id | Object | Kind | Why | How to get it | Status |
-| --- | --- | --- | --- | --- | --- |
-| req-0001 | `sp:Db.dbo.usp_run_rules` | runtime | Runs SQL built from `dbo.rules` at run time | In PROD: `SELECT rule_id, sql_text FROM dbo.rules WHERE active = 1`; remove names of people | open |
-| req-0002 | `table:Db.dbo.old_rates` | code | Read by 3 procedures; in no repository | `git show <commit>^:<path>` (from `kb gaps`), or a script of the table from the database | answered 2026-10-20 by <person>: card written |
-```
-
-- **Kind**: `code` (a source in no repository) · `runtime` (a value of one environment or a run) · `history` (to find in git: give the `git log -S <name>` command) · `decision` (only a person can say).
-- **How to get it**: a command or a query the person can run as it is, read only, and which environment. Never ask for a password or a whole table of personal data.
-- **Status**: `open` · `answered <date> by <who>: <where it went>` · `declined <date>: <why>`. A declined request is not asked again.
-- One row per object and kind: ten dynamic statements in one procedure are one request.
+A knowledge base from before may still hold `environment.md`, `requests.md`, `exam.md` or `tasks/` in a domain. Nothing reads them; `kb check` warns while a `requests.md` has rows without an answer.
 
 ## A card
 

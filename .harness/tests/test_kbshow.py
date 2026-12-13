@@ -11,7 +11,7 @@ from unittest import mock
 
 from support import HarnessTestCase, make_repo
 
-from core import kbreads, kbshow, kbstd
+from core import kbreads, kbshow, kbstd, messages
 from core.events import HookEvent
 
 CARDS = """# sp
@@ -32,15 +32,21 @@ Runs twice.
 
 - What: all
 """
-ENVIRONMENT = """| Environment | Seen | Object | Code then | Fact | From | Level |
-| --- | --- | --- | --- | --- | --- | --- |
-| PROD | 2026-10-18 | `sp:Shop.dbo.load_orders` | `3f1c0a9` | Runs 02:00 \\| daily | export | verified |
-| PROD | 2026-10-18 | `sp:Shop.dbo.load_all` | `3f1c0a9` | Off | export | verified |
-"""
-REQUESTS = """| Id | Object | Kind | Why | How to get it | Status |
-| --- | --- | --- | --- | --- | --- |
-| req-1 | `sp:Shop.dbo.load_orders` | runtime | a | b | **open** |
-| req-2 | `sp:Shop.dbo.load_orders` | code | a | b | answered 2026-10-20 |
+DOMAIN = """schema_version: 1
+domain: orders
+open_questions:
+  - id: q-1
+    object: "sp:shop.dbo.load_orders"
+    level: unknown
+    note: Which rules are active
+    how: 'In PROD: SELECT id FROM #rules WHERE name = ''a'''
+  - id: q-2
+    object: sp:Shop.dbo.load_orders
+    note: Who reads it
+    declined: nobody knows
+  - id: q-3
+    object: sp:Shop.dbo.load_all
+    note: other
 """
 
 
@@ -49,6 +55,8 @@ class Show(HarnessTestCase):
         super().setUp()
         english = mock.patch.dict(os.environ, {"HARNESS_LANGUAGE": "en"})
         english.start()
+        messages.reset()  # an earlier test file may have left the language of the process at zh
+        self.addCleanup(messages.reset)
         self.addCleanup(english.stop)
         repos = self.root / "repos"
         self.repo = repos / "shop_db"
@@ -57,10 +65,8 @@ class Show(HarnessTestCase):
         (self.root / ".harness" / "policies" / "target.override.json").write_text(json.dumps({"repos_root": str(repos)}), encoding="utf-8")
         self.folder = self.root / "knowledge-base" / "domains" / "orders"
         (self.folder / "objects").mkdir(parents=True)
-        (self.folder / "domain.yaml").write_text("schema_version: 1\ndomain: orders\n", encoding="utf-8")
+        (self.folder / "domain.yaml").write_text(DOMAIN, encoding="utf-8")
         (self.folder / "objects" / "sp.md").write_text(CARDS, encoding="utf-8")
-        (self.folder / "environment.md").write_text(ENVIRONMENT, encoding="utf-8")
-        (self.folder / "requests.md").write_text(REQUESTS, encoding="utf-8")
         self.rows = [self.row("sp:Shop.dbo.load_orders", "a/load orders.sql"), self.row("sp:Shop.dbo.load_all", "a/all.sql"),
                      {"id": "family:rules", "type": "family", "pattern": "dbo.run_rule_<n>", "members": 40, "card": "objects/sp.md#family:rules", "level": "supported"}]
         self.write()
@@ -81,8 +87,7 @@ class Show(HarnessTestCase):
         self.assertEqual(found["card"], "knowledge-base/domains/orders/objects/sp.md#sp:Shop.dbo.load_orders")
         self.assertTrue(found["text"].startswith("- What: loads the orders"))
         self.assertTrue(found["text"].endswith("Runs twice."))  # its own section whole, the code block and the smaller heading too, and nothing of the next card
-        self.assertEqual([(row["Environment"], row["Fact"]) for row in found["seen_in_environments"]], [("PROD", "Runs 02:00 \\| daily")])
-        self.assertEqual([row["Id"] for row in found["open_requests"]], ["req-1"])
+        self.assertEqual(found["open_questions"], [{"id": "q-1", "level": "unknown", "note": "Which rules are active", "how": "In PROD: SELECT id FROM #rules WHERE name = 'a'"}])  # not the refused one, not another object's
 
     def test_by_name(self) -> None:
         for name in ("SP:shop.DBO.load_orders", "Shop.dbo.load_orders", "dbo.load_orders", "load_orders", "`load_orders`", "oad_ord"):

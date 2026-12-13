@@ -56,8 +56,10 @@ class StatusTests(TaskCase):
         result = kbstatus.status(self.root)
         self.assertGreater(result["domains"][0]["to_learn"], 0)
         self.assertIn("generic-kb-learn-plan", result["next"])  # a plan and objects left, but no task learns it
-        (domain / "requests.md").write_text("| Id | Object | Kind | Why | How | Status |\n| --- | --- | --- | --- | --- | --- |\n| req-1 | x | code | y | z | open |\n| req-2 | x | code | y | z | declined 2026-10-18: no |\n", encoding="utf-8")
-        self.assertEqual(kbstatus.status(self.root)["requests_open"], 1)
+        (domain / "domain.yaml").write_text("domain: orders\nopen_questions:\n  - id: q-1\n    note: a\n  - id: q-2\n    note: b\n    declined: no\n", encoding="utf-8")
+        (domain / "objects" / "index.jsonl").write_text('{"id": "sp:a", "level": "verified"}\n{"id": "sp:b", "level": "unknown"}\n{"id": "sp:c", "level": "verified"}\n', encoding="utf-8")
+        result = kbstatus.status(self.root)
+        self.assertEqual((result["questions_open"], result["domains"][0]["levels"]), (1, {"unknown": 1, "verified": 2}))
 
     def test_a_repository_no_toolkit_reads_does_not_hold_the_map_back(self) -> None:
         self.kb()

@@ -23,7 +23,7 @@ A sample skill of the `sqlserver` tool pack (made-up names). In your copy of the
 
 **A job:**
 
-1. **Name the job and the environment.** DEV by default; IST only when the user said so for this task; QAT and PROD are the user's (hand them over with `harness task handoff run`). The job names are in the knowledge base (`environment.md` of the domain); UNKNOWN is not a name. The connection of each environment, and its command, is in `harness connections` (`call`).
+1. **Name the job and the environment.** DEV by default; IST only when the user said so for this task; QAT and PROD are the user's (hand them over with `harness task handoff run`). The job names are in the knowledge base (`harness kb show <part of the name>`), as the code names them; UNKNOWN is not a name. The connection of each environment, and its command, is in `harness connections` (`call`).
 2. **Start it.** A procedure is an `exec`: the gate holds it for the user (the outbox) unless the user opened that connection for this task (the button on the card of the held call). Run (with the connection's own sign-in options, as above):
 
    ```

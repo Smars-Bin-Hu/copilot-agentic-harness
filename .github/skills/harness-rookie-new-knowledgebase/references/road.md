@@ -25,4 +25,4 @@
 
 1. When code changes, the agent sees which pages went out of date (when it fetches code, and `kb stale`) and offers to fix them from the change (`generic-kb-refresh`). The user only says yes.
 2. When a task teaches something the pages did not say (a cause, a trap, a rule), the agent offers to write it in after the task (`generic-capture-knowledge`).
-3. What the code cannot tell is listed in each domain's `requests.md`; when someone gives an answer (a query result, a file), the agent writes it into the right page.
+3. What the code cannot tell is listed in `open_questions` of each domain's `domain.yaml`; when someone gives an answer (a query result, a file), the agent writes it into the right card and takes the question out.

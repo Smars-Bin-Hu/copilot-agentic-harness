@@ -28,13 +28,17 @@
    > 把 release definition `<名字>` 学进知识库的 `cicd/`。先读 `.harness/contracts/kb/cicd.md`，再用 `ado release-skeleton` 写骨架，只填骨架留空的部分。脚本和 build 定义要真的打开看，没看过的写 `inferred` 或 `unknown`。写完跑 `harness kb check --path <那个文件夹>`，直到没有 error。先不要写回知识库。
 
 2. 记下四个数：用时、token（看板上的）、`steps.jsonl` 有几行、`kb check` 最后剩几条 warning。
-3. 再新开一个 chat（不给它看第一个 chat），问三个问题，每个问题单独一个 chat：
+3. 再新开一个 chat（不给它看第一个 chat），问三个问题，每个问题单独一个 chat。卡片还没写回知识库，所以每个问题后面都加上这一句（换成第 1 步的文件夹）：
+
+   > 用 `harness kb cicd ... --path <那个文件夹>` 查，先运行 `harness kb cicd --path <那个文件夹>` 看有哪些 pipeline。
+
+   三个问题：
 
    - 「`<一个你熟悉的存储过程>` 是哪一步带到 PROD 的？经过哪些 stage？」
    - 「`<PRD 的某一步>` 失败了，可以直接重跑吗？为什么？」
    - 「PRD 和 DEV 的步骤有什么不同？」
 
-   记下每个问题：答得对不对、用时、它有没有运行 `harness kb cicd`。
+   记下每个问题：答得对不对、用时、token。
 4. 再跑一次 `ado release-skeleton`（同一个 `--out`）。应该说 `0 new`、`0 gone`，写过的内容还在。
 
 要发回来的：第 2 步的四个数、三个问题的对错、第 4 步那一行输出。不要发文件内容和名字。

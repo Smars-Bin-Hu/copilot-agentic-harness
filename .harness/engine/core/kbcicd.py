@@ -378,14 +378,14 @@ def ask(root: Path, query: str = "", step: str = "", stage: str = "", folder: Op
         if not hits:
             raise kbstd.KbError(say("kbcicd.no_step", step=step, pipeline=pipe.name))
         files = Files(root)
-        return {"pipeline": pipe.name, "steps": [{**row["line"], **({"in_stage": here, "n": row["n"], "on": row["on"]} if here else {}), "runs_in": pipe.runs_in(row["line"]),
+        return {"pipeline": pipe.name, "from": domainskills.shown_path(root, pipe.folder / STEPS), "steps": [{**row["line"], **({"in_stage": here, "n": row["n"], "on": row["on"]} if here else {}), "runs_in": pipe.runs_in(row["line"]),
                                                   **({"carries": carried(root, pipe, row["line"], files)} if words(row["line"].get("deploys")) else {})} for row in hits]}
     groups: Dict[str, List[str]] = {}
     for row in shown:
         if row["on"]:
             head = " / ".join(str(part) for part in (here or row["line"].get("stage"), row["job"]) if part)
             groups.setdefault(head, []).append(f"#{row['n']} {row['line'].get('step')}: {row['line'].get('does') or '?'}")
-    return {"pipeline": pipe.name, "what": pipe.line.get("what"),
+    return {"pipeline": pipe.name, "from": domainskills.shown_path(root, pipe.folder / STEPS), "what": pipe.line.get("what"),
             "stages": [{"stage": item.get("name"), **{key: item[key] for key in ("starts", "approval", "steps", "differs") if item.get(key)}} for item in pipe.stages() if not here or item.get("name") == here],
             "steps": groups, "card": domainskills.shown_path(root, pipe.folder / CARD), "next": say("kbcicd.steps.next", pipeline=pipe.name)}
 

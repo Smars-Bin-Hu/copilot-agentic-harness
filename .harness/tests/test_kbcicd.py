@@ -9,7 +9,8 @@ from unittest import mock
 
 from support import HarnessTestCase, make_repo
 
-from core import kbcicd, kbstd
+from core import kbcicd, kbreads, kbstd
+from core.events import HookEvent
 
 CARD = "# shop-release\n\nDeploys the shop.\n\n## When you change something\n\n- A table: nothing.\n\n## Traps\n\n- #3 commits batch by batch.\n"
 DOMAIN = "schema_version: 1\ndomain: {name}\ndescription: d\nsources: []\nentry_points: []\n"
@@ -147,6 +148,11 @@ class Asking(CicdCase):
             self.assertEqual(kbcicd.ask(self.root, query)["files_not_clear_in"], ["shop-release DEV #2 Make jobs"])
         with mock.patch.object(kbcicd.gitread, "listing", side_effect=kbcicd.gitread.GitError("git says no")), self.assertRaisesRegex(kbstd.KbError, "git says no"):
             kbcicd.ask(self.root, query)
+
+    def test_the_read_is_counted(self) -> None:
+        for step in ("", "1"):
+            event = HookEvent(surface="vscode", event="PostToolUse", session_id="s", cwd=str(self.root), tool_kind="terminal", command="harness kb cicd shop-release", tool_response=json.dumps(kbcicd.ask(self.root, "shop-release", step), indent=2))
+            self.assertEqual(kbreads.of_event(self.root, event), ["knowledge-base/cicd/shop-release/steps.jsonl"])
 
     def test_wrong_names(self) -> None:
         for arguments, words in ((dict(query="other", step="1"), "No learned pipeline"), (dict(query="shop-release", stage="UAT"), "No stage"), (dict(query="shop-release", step="99"), "No step")):

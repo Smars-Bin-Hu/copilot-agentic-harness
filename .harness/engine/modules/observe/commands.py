@@ -21,7 +21,7 @@ from core.lazywork import LazyModule
 from core.paths import repo_root
 
 
-kbaudit, kbcicd, kbgraph, kblearn, kbmap, kbmigrate, kbstatus, kbstd, kbstats, prune, stats = (LazyModule(name, __package__) for name in "core.kbaudit core.kbcicd core.kbgraph core.kblearn core.kbmap core.kbmigrate core.kbstatus core.kbstd .kbstats .prune .stats".split())
+kbaudit, kbcicd, kbgraph, kblearn, kbmap, kbmigrate, kbshow, kbstatus, kbstd, kbstats, prune, stats = (LazyModule(name, __package__) for name in "core.kbaudit core.kbcicd core.kbgraph core.kblearn core.kbmap core.kbmigrate core.kbshow core.kbstatus core.kbstd .kbstats .prune .stats".split())
 # What the parser shows of five of them (core/kbaudit.py and core/kblearn.py hold the values; test_cli_imports compares them)
 PER_TYPE, MIN_SCORE, BATCH, BUDGET, FLOW_DEPTH, FLOW_PATHS = 5, 0.95, 20, 1500, 6, 50
 
@@ -45,6 +45,13 @@ def cmd_stamp(args: Any) -> Dict[str, Any]:
     try:
         return kbstd.stamp(repo_root(), Path(args.path), args.id)
     except kbstd.KbError as error:
+        raise RuntimeError(str(error)) from None
+
+
+def cmd_show(args: Any) -> Dict[str, Any]:
+    try:
+        return kbshow.show(repo_root(), args.object, args.domain)
+    except ValueError as error:
         raise RuntimeError(str(error)) from None
 
 
@@ -99,6 +106,10 @@ def register(subparsers: Any) -> None:
     move.add_argument("--from", dest="source", required=True, help="the domain folder in the old form")
     move.add_argument("--to", dest="target", required=True, help="where the new form goes: inside .workspace/sandbox/tasks/<task>/DEV/; may be the same folder as --from")
     move.set_defaults(handler=cmd_migrate)
+    single = kb_commands.add_parser("show", help="what the knowledge base knows about an object: its card, its source and whether that changed since, what was seen of it in an environment, what is still asked. Reads one line and one card instead of whole files")
+    single.add_argument("object", nargs="+", help="an id (sp:Db.dbo.usp_x), a name (usp_x) or a part of one; several may be given")
+    single.add_argument("--domain", default="", help="only in this domain")
+    single.set_defaults(handler=cmd_show)
     old = kb_commands.add_parser("stale", help="which objects of a domain were learned from source files that changed since (git, on the base branch)")
     old.add_argument("--domain", required=True)
     old.add_argument("--diff", action="store_true", help="with what changed in each source since its card was written (cut after 120 lines)")

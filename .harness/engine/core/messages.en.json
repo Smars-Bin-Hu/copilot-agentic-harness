@@ -1530,6 +1530,7 @@
   "kbcicd.list.next": "`harness kb cicd <pipeline>` lists its steps; `harness kb cicd <object id or repository/path>` says which step carries it.",
   "kbcicd.steps.next": "Read the card first. One step whole, with what it deploys: `harness kb cicd {pipeline} --step N`.",
   "kbcicd.trace.next": "This says which step carries the file, not that a release did. Whether one ran is in the CI system.",
+  "kb.check.no_folder": "There is no folder `{folder}`.",
   "kbcicd.trace.unsure": "No step is known to carry it, but the steps in `files_not_clear_in` do not say which files they take: one of them may. Learned: {pipelines}.",
   "kbcicd.trace.none": "No step of a learned pipeline carries it. Learned: {pipelines}. A pipeline that was not learned may.",
   "kb.stale.no_domain": "No domain `{domain}`. Domains: {known}.",

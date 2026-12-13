@@ -48,13 +48,13 @@ A step names **paths**; a domain's `objects/index.jsonl` names the path of each 
 | --- | --- |
 | `definition`, `revision` | Which definition, as it was when it was learned |
 | `artifacts[]` | `alias`; `repo` (files straight from a repository) or `built_by` (a build); `packs`: `[{"file": "drop/Orders.dacpac", "from": ["orders-db/Orders/**"]}]`, which folders a built file comes from; `level`, `evidence` |
-| `stages[]` | `name`, `starts`, `approval` (who, when somebody must), `steps`: `own`, `same as <stage>` or `as <stage>` with `differs`: `[{"n": "4", "step": "...", "is": "added"}]`; `is` is `added`, `gone`, `on`, `off` or `changed` |
+| `stages[]` | `name`, `starts`, `approval` (who, when somebody must), `steps`: `own`, `same as <stage>` or `as <stage>` with `differs`: `[{"n": "4", "step": "...", "is": "added"}]`; `is` is `added`, `gone`, `on`, `off` or `changed`; `n` is the number in this stage (for `gone`: in the other), `of` the number in the other stage when it is not the same |
 | `uses[]` | Ids of `shared.jsonl`: `taskgroup:<name>`, `vargroup:<name>` |
 | `variables[]`, `secrets[]` | Names only |
 
 ## `steps.jsonl`
 
-One line per step of a stage whose steps are its `own`, and per step another stage adds or turns on.
+One line per step of a stage whose steps are its `own`, and per step that another stage adds, turns on or runs with other files.
 
 ```json
 {"stage": "DEV", "n": "6", "step": "Run load sql", "runs": ["deploy-framework/run.py"], "deploys": ["deploy-framework/sql/load/load_orders.sql"], "does": "loads the orders in batches", "changes": ["table:Shop.dbo.orders"], "rerun": "no", "why": "batches are committed one by one", "level": "verified"}

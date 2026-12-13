@@ -124,11 +124,11 @@ def line_of(row: dict, stage: str, many_jobs: bool, aliases: dict) -> dict:
 
 
 def differs(base: list, other: list, many_jobs: bool) -> tuple:
-    """([what this stage has different], [its steps that the base stage does not have, or has turned off])."""
+    """([what this stage has different], [its steps that need a line of their own: the base stage has none, has it off, or runs other files])."""
     told, more = [], []
 
-    def say(row: dict, word: str, what: str = "") -> None:
-        told.append({**({"job": row["job"]} if many_jobs else {}), "n": row["n"], "step": row["name"], "is": word, **({"what": what} if what else {})})
+    def say(row: dict, word: str, what: str = "", of: str = "") -> None:
+        told.append({**({"job": row["job"]} if many_jobs else {}), "n": row["n"], **({"of": of} if of and of != row["n"] else {}), "step": row["name"], "is": word, **({"what": what} if what else {})})
 
     keys = [[ado_defview.same_key(row) for row in rows] for rows in (base, other)]
     for tag, a0, a1, b0, b1 in difflib.SequenceMatcher(None, keys[0], keys[1], autojunk=False).get_opcodes():
@@ -141,11 +141,12 @@ def differs(base: list, other: list, many_jobs: bool) -> tuple:
             continue
         for old, new in zip(base[a0:a1], other[b0:b1]):
             if old["on"] != new["on"]:
-                say(new, "on" if new["on"] else "off")
+                say(new, "on" if new["on"] else "off", of=old["n"])
                 more += [new] if new["on"] else []
             elif ado_defview.whole_key(old) != ado_defview.whole_key(new):
                 inputs = sorted(key for key in set(old["inputs"]) | set(new["inputs"]) if old["inputs"].get(key) != new["inputs"].get(key))
-                say(new, "changed", "inputs " + ", ".join(inputs) if inputs else "its condition, its settings or the steps of its task group")
+                say(new, "changed", "inputs " + ", ".join(inputs) if inputs else "its condition, its settings or the steps of its task group", of=old["n"])
+                more += [new] if new["on"] and ado_defview.files_of(old) != ado_defview.files_of(new) else []
     return told, more
 
 

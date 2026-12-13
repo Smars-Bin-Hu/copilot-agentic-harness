@@ -1530,6 +1530,7 @@
   "kbcicd.list.next": "`harness kb cicd <pipeline>` 列出步骤；`harness kb cicd <对象 id 或 仓库/路径>` 说明它由哪一步带到环境。",
   "kbcicd.steps.next": "先读 card。看一步的全部内容和它部署了什么：`harness kb cicd {pipeline} --step N`。",
   "kbcicd.trace.next": "这里说的是哪一步会带上这个文件，不是说某次 release 已经部署了它。有没有跑过要看 CI 系统。",
+  "kb.check.no_folder": "没有文件夹 `{folder}`。",
   "kbcicd.trace.unsure": "没有已知的步骤带上它；但 `files_not_clear_in` 里的步骤没写清拿的是哪些文件，可能是其中之一。学过的：{pipelines}。",
   "kbcicd.trace.none": "学过的 pipeline 里没有哪一步带上它。学过的：{pipelines}。没学过的 pipeline 可能会。",
   "kb.stale.no_domain": "没有 domain `{domain}`。已有：{known}。",

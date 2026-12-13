@@ -83,6 +83,13 @@ class Skeleton(view.AdoReleaseSteps):
         self.run_it()  # the mark stays until somebody takes it out, although the snapshot is new
         self.assertIn("check", {row["step"]: row for row in self.steps()}["Run load sql"])
 
+    def test_a_stage_that_runs_another_file_gets_its_own_line(self) -> None:
+        view.DEFINITION["environments"][1]["deployPhases"][0]["workflowTasks"][4]["inputs"]["arguments"] = "--sql sql/only_here.sql"
+        self.run_it()
+        stages = {one["name"]: one for one in json.loads((self.folder / "pipeline.json").read_text(encoding="utf-8"))["stages"]}
+        self.assertEqual((stages["IST"]["steps"], [one["is"] for one in stages["IST"]["differs"]]), ("as DEV", ["changed"]))
+        self.assertEqual([row["deploys"] for row in self.steps() if row["stage"] == "IST"], [["sql/only_here.sql"]])
+
     def test_a_broken_file_is_not_written_over(self) -> None:
         self.run_it()
         (self.folder / "steps.jsonl").write_text("{oops\n", encoding="utf-8")

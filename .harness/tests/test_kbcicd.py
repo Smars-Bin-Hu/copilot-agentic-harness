@@ -40,7 +40,7 @@ class CicdCase(HarnessTestCase):
         self.line = {"pipeline": "shop-release", "what": "deploys the shop", "kind": "classic release", "definition": 7, "revision": 3, "repos": ["shop_db"], "stages": ["DEV", "IST", "PRD", "DR"], "card": "shop-release/pipeline.md"}
         self.facts = {"definition": 7, "revision": 3, "artifacts": [{"alias": "_shop", "built_by": "shop-ci", "packs": [{"file": "drop/Shop.dacpac", "from": ["shop_db/Shop/**"]}]}, {"alias": "_tools", "repo": "tools"}],
                       "stages": [{"name": "DEV", "starts": "now", "steps": "own"}, {"name": "IST", "starts": "after DEV", "steps": "same as DEV"},
-                                 {"name": "PRD", "starts": "after IST", "steps": "as DEV", "differs": [{"n": "2", "step": "Back up", "is": "added"}, {"n": "4", "step": "Run load", "is": "off"}, {"n": "3", "step": "Make jobs", "is": "gone"}, {"n": "5", "step": "Report", "is": "on"}]},
+                                 {"name": "PRD", "starts": "after IST", "steps": "as DEV", "differs": [{"n": "2", "step": "Back up", "is": "added"}, {"n": "4", "of": "3", "step": "Run load", "is": "off"}, {"n": "2", "step": "Make jobs", "is": "gone"}, {"n": "5", "of": "4", "step": "Report", "is": "on"}]},
                                  {"name": "DR", "starts": "after PRD", "steps": "same as PRD"}], "uses": ["taskgroup:dacpac"], "variables": [], "secrets": ["Key"]}
         filled = {"does": "x", "rerun": "unknown", "level": "inferred"}
         self.steps = [{"stage": "DEV", "n": "1", "step": "Publish", **filled, "deploys": ["_shop/drop/Shop.dacpac"], "group": "taskgroup:dacpac"},
@@ -82,6 +82,21 @@ class Asking(CicdCase):
         self.assertEqual(one["runs_in"], ["DEV", "IST", "PRD", "DR"])
         load = kbcicd.ask(self.root, "shop-release", step="run load")["steps"][0]
         self.assertEqual((load["runs_in"], load["carries"]["not_learned"]), (["DEV", "IST"], {"files": 2, "sample": ["tools/sql/deep/more.sql", "tools/sql/load.sql"]}))
+
+    def test_a_stage_that_runs_the_step_with_other_files(self) -> None:
+        self.facts["stages"][2]["differs"] = [{"n": "2", "step": "Back up", "is": "added"}, {"n": "4", "of": "3", "step": "Run load", "is": "changed", "what": "inputs arguments"}]
+        self.steps.append({"stage": "PRD", "n": "4", "step": "Run load", "does": "y", "rerun": "unknown", "level": "inferred", "deploys": ["tools/sql/load.sql"]})
+        self.steps[2]["deploys"] = ["tools/sql/deep/more.sql"]
+        self.write()
+        self.assertEqual([one["stages"] for one in kbcicd.ask(self.root, "tools/sql/deep/more.sql")["carried_by"]], [["DEV", "IST"]])
+        self.assertEqual([one["stages"] for one in kbcicd.ask(self.root, "tools/sql/load.sql")["carried_by"]], [["PRD", "DR"]])
+
+    def test_two_steps_of_one_name_are_told_apart(self) -> None:
+        self.steps[1]["step"] = "Run load"
+        self.facts["stages"][2]["differs"] = [{"n": "3", "step": "Run load", "is": "off"}]
+        self.write()
+        pipe = kbcicd.load(self.folder)[0][0]
+        self.assertEqual([pipe.runs_in(step) for step in pipe.steps[1:3]], [["DEV", "IST", "PRD", "DR"], ["DEV", "IST"]])
 
     def test_from_an_object_or_a_file(self) -> None:
         for query in ("table:Shop.dbo.customers", "Shop.dbo.Customers", "customers", "shop_db/Shop/Tables/customers.sql"):
@@ -170,6 +185,11 @@ class Form(CicdCase):
             kbcicd.check_folder(self.root, self.folder)
             kbcicd.ask(self.root, "shop-release")
             kbcicd.ask(self.root, "customers")
+
+    def test_a_folder_that_is_not_there(self) -> None:
+        for name in ("cicd", "orders"):
+            with self.assertRaisesRegex(kbstd.KbError, "no folder"):
+                kbstd.check_path(self.root, self.root / "gone" / name)
 
     def test_a_path_of_one_computer(self) -> None:
         self.card += "\nsee /Users/ana/x\n"

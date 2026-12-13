@@ -317,6 +317,8 @@ def knowledge_for(root: Path, keys: List[str]) -> List[Dict[str, Any]]:
 
 def check_path(root: Path, folder: Optional[Path]) -> Dict[str, Any]:
     """`kb check --path`: one domain folder anywhere (a migration in a task's DEV/)."""
+    if folder is not None and not folder.is_dir():
+        raise KbError(say("kb.check.no_folder", folder=folder))
     cicd = folder is not None and folder.resolve().name == "cicd" and not (folder / DOMAIN_FILE).is_file()
     result = _cicd().check_folder(root, folder.resolve()) if cicd else check_domain(root, folder.resolve()) if folder else {}
     result["exit_code"] = 1 if result.get("errors") else 0

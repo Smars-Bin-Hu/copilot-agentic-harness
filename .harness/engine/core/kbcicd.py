@@ -110,8 +110,9 @@ class Pipeline:
                 return None
             on = there(self.base_of(stage), left - 1)
             for item in dicts(stage.get("differs")) if on is not None else []:
-                if item.get("step") == step.get("step") and item.get("job") in (None, step.get("job")):
-                    on = {"gone": None, "off": False, "on": True}.get(str(item.get("is")), on)
+                if str(item.get("of", item.get("n"))) == str(step.get("n")) and item.get("step") == step.get("step") and item.get("job") in (None, step.get("job")):
+                    own = any(line.get("stage") == name and str(line.get("n")) == str(item.get("n")) and line.get("job") in (None, item.get("job")) for line in self.steps)
+                    on = None if own and item.get("is") in ("on", "changed") else {"gone": None, "off": False, "on": True}.get(str(item.get("is")), on)
             return on
 
         return [name for name in stages if there(name, len(stages))]

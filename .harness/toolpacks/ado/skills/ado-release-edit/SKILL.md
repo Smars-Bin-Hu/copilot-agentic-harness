@@ -31,6 +31,7 @@ When the user says "the pipeline", it is `--def`. Use `--release` only when they
 
 ## Step-by-Step Workflows
 
+0. `harness kb cicd <definition>`: when the pipeline was learned, its page says what to change for which wish, and its traps.
 1. Look first: `ado release-steps <definition> --stage <stage>` for a large definition (one step whole: `--step '#N'`), or `ado release-def <definition> --inputs` (the definition by id or name; `ado release-defs --name <part>` when unsure). It shows every stage, its jobs and steps in order (task groups unfolded) and each step's inputs. Find the step to change, or the step to put the new one after, and a step that already does what the new one should do (the same task: a Python script of the framework repository, a PowerShell, a SQL run).
 2. Write the command, with `--check` as its last word, and run it. It reads, says what would change and lists the job's steps as they would be, and writes nothing. For a task group it also lists the release definitions that use it.
    - A new step like one that is there (the usual way: the same task, version and inputs, then the inputs that differ):

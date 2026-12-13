@@ -29,6 +29,8 @@ CARD = """# {name}
 
 <What it deploys and how, in a few sentences.>
 
+Stages and steps: `harness kb cicd {name}`. One step, with what it deploys: add `--step N`.
+
 ## When you change something
 
 ## Traps
@@ -259,7 +261,7 @@ def release_skeleton(ado, args) -> str:
         if one.get("id") not in uses and name in (one.get("used_by") or []):
             one["used_by"] = [item for item in one["used_by"] if item != name]
     files = {f"{name}/pipeline.json": json.dumps(card, indent=2, ensure_ascii=False) + "\n", f"{name}/steps.jsonl": jsonl(lines),
-             f"_snapshots/{name}.json": json.dumps(ado_defview.snapshot(ado, found, envs, groups), separators=(",", ":"), ensure_ascii=False) + "\n"}
+             f"_snapshots/{name}.json": json.dumps({"note": f"For the programs only. To read about this pipeline: harness kb cicd {name}", **ado_defview.snapshot(ado, found, envs, groups)}, separators=(",", ":"), ensure_ascii=False) + "\n"}
     if not (folder / "pipeline.md").is_file():
         files[f"{name}/pipeline.md"] = CARD.format(name=name)
     for file, text in files.items():

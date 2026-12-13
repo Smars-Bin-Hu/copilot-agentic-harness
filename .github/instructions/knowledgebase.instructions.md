@@ -13,7 +13,7 @@ The form is [the standard](../../.harness/contracts/kb/README.md); `harness kb c
 
 1. Name the task's domain first (`harness task set-domain`; a name matches its folder in any case). No domain named: ask the user. Do not search several domains to guess.
 2. Read `domains/<d>/architecture.md` and `domain.yaml`. Stop when they answer the question or let you write the plan.
-3. Need an object: find its line in `objects/index.jsonl` by id or name, and read only its card (`card` is `file#section`). Never read a whole `objects/` folder, `discovery/`, or every RCA.
+3. Need an object: `harness kb show <id or name>` (several at once are fine) gives its card, its source, whether the source changed since, what was seen of it in an environment and what is still asked. Do not open `objects/index.jsonl` or a card file for that. Never read a whole `objects/` folder, `discovery/`, or every RCA.
 4. Need the code: open only the `sources` of that object (`<repo>/<path>`), with `task fetch` in a task. Code is evidence for DEV only; it says nothing certain about IST, UAT or PROD.
 5. Who else uses an object, in this domain or another: `harness kb near <id or name> --up --depth 2` answers from the repository map (`harness kb map`), not from other domains' pages.
 6. Each step deeper: write one line in the task's `LOG.md`: what was unknown, what you read, why the step before was not enough.

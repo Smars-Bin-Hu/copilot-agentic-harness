@@ -66,7 +66,7 @@ Objects are not listed here (no `included_objects`, `core_objects`): they are in
 
 ## objects/index.jsonl
 
-One JSON object per line, sorted by id. Written by scripts; a person or an agent edits the cards, not this file by hand.
+One JSON object per line, sorted by id. To read one object, `harness kb show <id or name>`: the line, its card and whether the source changed, without reading a whole file. Written by scripts; a person or an agent edits the cards, not this file by hand.
 
 ```json
 {"id": "sp:Db.dbo.usp_load_orders", "type": "stored-procedure", "name": "dbo.usp_load_orders", "repo": "repo_a", "sources": [{"path": "db/dbo/Stored Procedures/dbo.usp_load_orders.sql", "sha": "3f1c0a9"}], "card": "objects/sp.md#sp:Db.dbo.usp_load_orders", "level": "verified", "classification": "core"}

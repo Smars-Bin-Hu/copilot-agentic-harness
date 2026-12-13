@@ -35,6 +35,7 @@
       ".harness/tests/test_skillcheck.py",
       ".harness/tests/test_render.py",
       ".harness/tests/test_kbstd.py",
+      ".harness/tests/test_kbshow.py",
       ".harness/tests/test_reqbinding.py",
       ".harness/tests/test_kbmigrate.py",
       ".harness/tests/test_kbmap.py",

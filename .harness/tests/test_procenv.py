@@ -390,6 +390,10 @@ PATH_FUNCS = {"expanduser", "expandvars"}
 
 # Functions of the scanned files that read the environment, the home or the working folder themselves, because the hook never runs them. `(file under the engine folder, function)`: why.
 NOT_ON_THE_HOOK_PATH = {
+    ("core/acp.py", "find_copilot"): "finds the `copilot` program for the board's own agent (the CLI way)",
+    ("core/acp.py", "providers_path"): "where the person's API-key models are listed: the board's own agent (the CLI way)",
+    ("core/acp.py", "standard_places"): "the places the `copilot` program may be in: the board's own agent (the CLI way)",
+    ("core/acp.py", "switched_off"): "tests set `HARNESS_COPILOT_CLI=off` for the board's own agent (the CLI way)",
     ("core/agenthost.py", "Host._start"): "the board starts its agent host; no hook runs this",
     ("core/agenthost.py", "cli_data_dir"): "where the editor's host keeps its data: the board's own start of the host",
     ("core/ahp.py", "find_code"): "finds the editor's `code` program for the board's connection to the host",

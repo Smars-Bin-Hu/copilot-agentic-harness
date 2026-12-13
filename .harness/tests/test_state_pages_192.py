@@ -370,7 +370,7 @@ assert.strictEqual(follows, 1); assert.strictEqual(shifting, ""); assert.deepStr
 class HostRestartTests(unittest.TestCase):
     def test_the_first_minute_of_a_starting_host_is_a_neutral_note_not_the_red_alarm(self) -> None:
         bar = source("readybar.js")
-        self.assertIn('const SOFT = ["host-starting", "connecting", "models", "host-failed"], SOFT_FOR = 60000;', bar)
+        self.assertIn('const SOFT = ["host-starting", "connecting", "models", "host-failed", "cli-starting"], SOFT_FOR = 60000;', bar)
         self.assertIn("problem.key === \"copilot\" && SOFT.includes(problem.code)", bar)
         self.assertIn('h("section", {class: "rd-bar rd-soft", role: "status", title: t("board.ready.restart.sub")', bar)  # a status, not an alert; 1.9.2 (R2): its second line is the hover
         self.assertNotIn('h("div", {class: "rd-grp"}, t("board.ready.restart.sub"))', bar)

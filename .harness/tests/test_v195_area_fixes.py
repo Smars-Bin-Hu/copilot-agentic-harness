@@ -57,7 +57,8 @@ class ModelNameTests(unittest.TestCase):
     def test_the_new_task_window_writes_the_model_as_the_head_does(self) -> None:
         chat = source("chat.js")
         self.assertNotIn("h(\"option\", {value: item.id}, item.name)", chat)
-        self.assertEqual(chat.count('h("option", {value: item.id}, modelLabel(item.id, item.name, true))'), 2)
+        self.assertIn('h("option", {value: item.id}, label ? label(item) : modelLabel(item.id, item.name, true))', chat)  # one function writes the list for both pickers (grouped by source on the CLI way)
+        self.assertEqual(chat.count("...modelOptions(state.models))"), 2)
         self.assertIn("[modelLabel(found.id, found.name, true), level.value", chat)
         self.assertIn("const named = (one) => (one && (one.id || one.name) ? modelLabel(one.id, one.name, true) : \"\");", chat)
 

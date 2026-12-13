@@ -74,6 +74,22 @@ class LogViewTests(unittest.TestCase):
         self.assertEqual([line for line in seen["text"].splitlines() if "error handler" in line], [])
         self.assertIn("also in the log of the success", seen["text"])
 
+    def test_a_number_that_says_something_else_is_not_background(self) -> None:
+        """The review of 2026-12-13: `Rows loaded: 0` was hidden as "also in the log of the success"."""
+        good = log("start", "Rows loaded: 48211", "HTTP status 200", "took 12 s", "at 10:02:11 id 0f9e8d7c6b5a", "Waiting for lock on dbo.orders (try 1)", "done")
+        seen = VIEW.view(log("start", "Rows loaded: 0", "HTTP status 403", "took 31 s", "at 11:40:09 id 77aa88bb99cc", *(f"Waiting for lock on dbo.orders (try {n})" for n in range(1, 401)), "##[error]exit 1"), good)
+        self.assertIn("~ Rows loaded: 0   [the success says: Rows loaded: 48211]", seen["text"])
+        self.assertIn("~ HTTP status 403", seen["text"])
+        self.assertIn("[400 lines like this, 1 in the success]", seen["text"])
+        self.assertNotIn("~ took", seen["text"])  # a time, an id: another one in every run
+        self.assertNotIn("~ at", seen["text"])
+
+    def test_lines_of_a_kind_of_which_none_is_shown_are_not_called_shown(self) -> None:
+        text = log(*(f"word{chr(97 + a)}{chr(97 + b)} told once" for a in range(15) for b in range(15)), *(f"retry {n}: connection refused" for n in range(60)), *(f"tail{chr(97 + a)}{chr(97 + b)} told once" for a in range(15) for b in range(15)))
+        seen = VIEW.view(text)
+        self.assertNotIn("connection refused", seen["text"])
+        self.assertEqual(seen["over"], seen["total"] - seen["shown"])
+
     def test_every_line_is_shown_or_counted(self) -> None:
         import re
 
@@ -170,7 +186,7 @@ BAD_LOG = log("start", *noise(12), "Invalid object name 'dbo.orders_stage'.", *c
 
 
 def args(**values: Any) -> Any:
-    return types.SimpleNamespace(**{"json": False, "env": "", "out": "", "other": "", "tail": 30, **values})
+    return types.SimpleNamespace(**{"json": False, "env": "", "out": "", "other": "", "tail": None, **values})
 
 
 class ReleaseWhyTests(unittest.TestCase):
@@ -212,8 +228,35 @@ class ReleaseWhyTests(unittest.TestCase):
         one["environments"][0]["deploySteps"].append(attempt(2, 2, [task(3, "Run load sql", "succeeded")], "succeeded"))
         out = ADO.ado_why.release_why(FakeAdo([good(52, 900), one], {log_path(53, 1, 3): BAD_LOG}), args(id="53"))
         self.assertIn("attempt 2: succeeded", out)
-        self.assertIn("a later attempt ended otherwise", out)
+        self.assertIn("(the last attempt: succeeded; below is the last one that failed)", out)
         self.assertIn("Invalid object name", out)
+
+    def test_the_last_attempt_failed_before_any_task(self) -> None:
+        one = bad(53, 901)
+        one["environments"][0]["deploySteps"].append(dict(attempt(2, 2, [], "failed"), issues=[{"message": "No agent could be found in pool data-agents"}]))
+        out = ADO.ado_why.release_why(FakeAdo([good(52, 900), one], {log_path(53, 1, 3): BAD_LOG}), args(id="53"))
+        self.assertIn("error: No agent could be found in pool data-agents", out)
+        self.assertIn("the last attempt FAILED before a task did", out)
+
+    def test_two_steps_of_one_name_are_held_against_their_own_twin(self) -> None:
+        def twice(status: str, message: str = "") -> List[Dict[str, Any]]:
+            return [task(3, "Run load sql", "succeeded"), task(4, "Run load sql", status, message)]
+
+        logs = {log_path(52, 1, 3): log("the first script"), log_path(52, 1, 4): log("the second script"), log_path(53, 1, 4): log("the second script", "no such column")}
+        before, now = release(52, "succeeded", [attempt(1, 1, twice("succeeded"), "succeeded")], 900), release(53, "rejected", [attempt(1, 1, twice("failed", EXIT), "failed")], 901)
+        out = ADO.ado_why.release_why(FakeAdo([before, now], logs), args(id="53"))
+        self.assertIn("+ no such column", out)
+        self.assertNotIn("+ the second script", out)
+        before["environments"][0]["deploySteps"] = [attempt(1, 1, twice("succeeded")[:1], "succeeded")]
+        self.assertIn("2 steps of this name, release 52 had 1: not compared", ADO.ado_why.release_why(FakeAdo([before, now], logs), args(id="53")))
+
+    def test_an_input_with_the_name_of_a_secret_is_not_printed(self) -> None:
+        now = bad(53, 901)
+        now["environments"][0]["deployPhasesSnapshot"][0]["workflowTasks"][2]["inputs"].update(SqlPassword="typed-by-hand", apiToken="$(Token)")
+        ado = FakeAdo([good(52, 900), now], {log_path(53, 1, 3): BAD_LOG}, {"build/changes": {"value": []}})
+        both = ADO.ado_why.release_why(ado, args(id="53")) + ADO.ado_why.release_diff(ado, args(id="53", env="IST"))
+        self.assertNotIn("typed-by-hand", both)
+        self.assertIn("apiToken = $(Token)", both)
 
     def test_a_stage_that_failed_with_no_failed_task(self) -> None:
         one = release(53, "rejected", [dict(attempt(1, 1, [], "failed"), issues=[{"message": "No agent could be found in pool data-agents"}])], 901)
@@ -233,6 +276,13 @@ class ReleaseWhyTests(unittest.TestCase):
             try:
                 ADO.ado_why.release_why(ado, args(id="53", out="RUNS/ADO"))
                 self.assertEqual((Path(folder) / "RUNS/ADO/release-53-IST-task-3.txt").read_text(encoding="utf-8"), BAD_LOG)
+                with self.assertRaisesRegex(ADO.Stop, "there already"):  # a second time, outside .workspace: not over the first
+                    ADO.ado_why.release_why(ado, args(id="53", out="RUNS/ADO"))
+                for _time in range(2):  # the task folder takes it again
+                    ADO.ado_why.release_why(ado, args(id="53", out=".workspace/sandbox/tasks/t/RUNS/ADO"))
+                for wrong in ("conftest.py", ".husky/pre-commit", "package.json", ".gitignore"):
+                    with self.assertRaises(ADO.Stop, msg=wrong):
+                        ADO.out_file(wrong)
                 for wrong in (".harness/policies", "../elsewhere", ".github"):
                     with self.assertRaises(ADO.Stop, msg=wrong):
                         ADO.ado_why.release_why(ado, args(id="53", out=wrong))
@@ -298,7 +348,7 @@ class RunWhyTests(unittest.TestCase):
         def records(result: str) -> Dict[str, Any]:
             return {"records": [{"id": "j", "type": "Job", "name": "Build"}, {"id": "t", "parentId": "j", "type": "Task", "name": "Compile", "result": result, "log": {"id": 6}, "issues": [{"type": "error", "message": EXIT}] if result == "failed" else []}]}
 
-        more = {"build/builds/9": {"id": 9, "result": "failed", "sourceBranch": "refs/heads/main", "definition": {"id": 5, "name": "orders-ci"}}, "build/builds/9/timeline": records("failed"), "build/builds/8/timeline": records("succeeded"),
+        more = {"build/builds/9": {"id": 9, "queueTime": "2026-12-03T05:00:00Z", "result": "failed", "sourceBranch": "refs/heads/main", "definition": {"id": 5, "name": "orders-ci"}}, "build/builds/9/timeline": records("failed"), "build/builds/8/timeline": records("succeeded"),
                 "build/builds": {"value": [{"id": 12}, {"id": 8}, {"id": 7}]}, "build/builds/9/logs/6": BAD_LOG, "build/builds/8/logs/6": GOOD_LOG}
         ado = FakeAdo([], {}, more)
         out = ADO.ado_why.run_why(ado, args(id="9"))
@@ -306,7 +356,7 @@ class RunWhyTests(unittest.TestCase):
         self.assertIn("+ Invalid object name", out)
         self.assertIn("in run 8, the last good one", out)  # not run 12: it came after
         self.assertIn("ado log 9 6 --lines A-B", out)
-        self.assertEqual([query.get("branchName") for path, query in ado.asked if path == "build/builds"], ["refs/heads/main"])
+        self.assertEqual([(query.get("branchName"), query.get("maxTime")) for path, query in ado.asked if path == "build/builds"], [("refs/heads/main", "2026-12-03T05:00:00Z")])  # not only the 20 newest of all
         more["build/builds"] = {"value": []}
         self.assertIn("no run of this branch succeeded before it", ADO.ado_why.run_why(ado, args(id="9")))
 

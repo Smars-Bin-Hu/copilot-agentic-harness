@@ -891,7 +891,9 @@ def log(ado: Ado, args) -> str:
     if args.out:
         out_file(args.out).write_text(text, encoding="utf-8")
     if args.lines and text.strip():
-        return log_span(text, args.lines)
+        if args.grep or args.json:
+            raise Stop("--lines goes without --grep and --json")
+        return log_span(text, args.lines) + (f"\n(whole log: {args.out})" if args.out else "")
     lines = text.splitlines()
     if not lines:
         raise Stop(f"log {args.log} of run {args.run} is empty or does not exist; `ado run {args.run}` shows the log id of each task")
@@ -938,7 +940,7 @@ def why(ado: Ado, args) -> str:
                 lines.append(f"  whole log: {target}")
             every = text.splitlines()
             hits = [line for line in every if re.search(r"error|fail|exception|fatal", line, re.IGNORECASE)][-15:]
-            end = [line for line in every[-args.tail:] if line not in hits]  # a line is shown once
+            end = [line for line in every[-(args.tail or 30):] if line not in hits]  # a line is shown once
             one["error_lines"], one["end_of_log"] = [line[:300] for line in hits], [line[:300] for line in end]
             lines += ["  lines that name an error:", *("    " + line[:300] for line in hits)] if hits else []
             lines += ["  rest of the end of the log:", *("    " + line[:300] for line in end)] if end else []
@@ -1374,7 +1376,7 @@ def release_why(ado: Ado, args) -> str:
                     target.write_text(text, encoding="utf-8")
                     one["whole_log"] = str(target)
                     lines.append(f"  whole log: {target}")
-                one["error_lines"], one["end_of_log"] = error_lines(text, args.tail)
+                one["error_lines"], one["end_of_log"] = error_lines(text, args.tail or 30)
                 lines += ["  lines that name an error:", *("    " + line for line in one["error_lines"])] if one["error_lines"] else []
                 lines += ["  rest of the end of the log:", *("    " + line for line in one["end_of_log"])] if one["end_of_log"] else []
             facts.append(one)
@@ -1391,7 +1393,9 @@ def show_log(text: str, args, what: str, ask_again: str) -> str:
     if args.out:
         out_file(args.out).write_text(text, encoding="utf-8")
     if args.lines and text.strip():
-        return log_span(text, args.lines)
+        if args.grep or args.json:
+            raise Stop("--lines goes without --grep and --json")
+        return log_span(text, args.lines) + (f"\n(whole log: {args.out})" if args.out else "")
     lines = text.splitlines()
     if not lines:
         raise Stop(f"{what} is empty or does not exist; {ask_again}")
@@ -2245,7 +2249,7 @@ def parser() -> argparse.ArgumentParser:
     add("run", "one run as a tree: stage, job, task, each with its result, time and error", "id")
     one = add("why", "why a run failed: each failed task, its errors, and its log made short: what is not in the log of the last good run first", "id")
     one.add_argument("--out", default="", help="a folder to keep each failed task's whole log in (the task's RUNS/ADO, to record as evidence)")
-    one.add_argument("--tail", type=int, default=30, help="not used any more: the log is cut by what is new in it (one log: --tail of log and release-log)")
+    one.add_argument("--tail", type=int, default=None, help="not used any more: the log is cut by what is new in it (one log: --tail of log and release-log)")
     one = add("log", "one log of a run", "run", "log")
     one.add_argument("--grep", default="")
     one.add_argument("--tail", type=int, default=200)
@@ -2298,7 +2302,7 @@ def parser() -> argparse.ArgumentParser:
     one = add("release-why", "why a release failed: per stage the attempts, and each failed task: its step and inputs, its errors, its log made short (what is not in the log of the last good release first)", "id")
     one.add_argument("--env", default="", help="only this stage")
     one.add_argument("--out", default="", help="a folder to keep each failed task's whole log in (the task's RUNS/ADO, to record as evidence)")
-    one.add_argument("--tail", type=int, default=30, help="not used any more: the log is cut by what is new in it (one log: --tail of log and release-log)")
+    one.add_argument("--tail", type=int, default=None, help="not used any more: the log is cut by what is new in it (one log: --tail of log and release-log)")
     one = add("release-log", "the log of one task of a release's stage", "id")
     one.add_argument("--env", required=True, help="the stage (ado release <id> lists them)")
     one.add_argument("--task", required=True, help="the task's name, as `ado release-why` shows it")

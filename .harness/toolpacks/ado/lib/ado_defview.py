@@ -153,6 +153,11 @@ def counts(rows: list) -> str:
     return f"{len(rows)} steps" + (f", {off} off" if off else "") + (f", {groups} task groups" if groups else "")
 
 
+def shown(key: str, value):
+    """An input's value, unless its name says it is a secret written into the step by hand (a secret belongs in a variable: `$(Name)` is shown)."""
+    return "(not shown: its name says it is a secret)" if SECRET.search(str(key)) and not re.match(r"^\s*\$\([^)]*\)\s*$", str(value)) else value
+
+
 def step_line(row: dict, pad: str, inputs: bool) -> list:
     mark = "" if row["on"] else "  (off)"
     when_text = f"  when {row['when']}" if row["when"] and row["when"] != "succeeded()" else ""
@@ -160,7 +165,7 @@ def step_line(row: dict, pad: str, inputs: bool) -> list:
     lines = [f"{pad}#{row['n']} {row['name']}{group}{mark}{when_text}"]
     if inputs:
         for key, value in row["inputs"].items():
-            text = " ".join(str(value).split())
+            text = " ".join(str(shown(key, value)).split())
             lines.append(f"{pad}    {key} = {text[:CUT]}" + (f" … ({len(str(value))} characters: --step '#{row['n']}')" if len(text) > CUT else ""))
     for inner in row["inside"]:
         lines += step_line(inner, pad + "    ", inputs)
@@ -351,7 +356,9 @@ def since_text(old: dict, new: dict) -> str:
 
 
 KEPT_OUT = {".harness", ".github", ".copilot-harness", ".git", ".claude", ".vscode"}  # folders --out never writes into
-KEPT_FILES = {"agents.md", "claude.md", "readme.md"}
+KEPT_FILES = {"agents.md", "claude.md", "readme.md", "package.json", "requirements.txt"}
+SECRET = re.compile(r"passw|pwd|secret|token|apikey|api_key", re.IGNORECASE)
+NOTES = {"", ".txt", ".log", ".md", ".json", ".csv"}  # what an answer or a log is saved as; nothing that a tool runs or reads by its name
 
 
 def place(name: str) -> Path:
@@ -363,6 +370,11 @@ def place(name: str) -> Path:
         raise m.Stop(f"--out {name}: only into this folder or below it (the task folder is the place)") from None
     if {part.lower() for part in inside.parts} & KEPT_OUT or target.name.lower() in KEPT_FILES:
         raise m.Stop(f"--out {name}: not into a folder of the harness or of a tool (.harness, .github, .git, .claude, .vscode), and not over {target.name}. Write it into the task folder")
+    if inside.parts[:1] != (".workspace",):  # the tasks' own folder takes any name
+        if any(part.startswith(".") for part in inside.parts) or target.suffix.lower() not in NOTES:
+            raise m.Stop(f"--out {name}: outside .workspace only a .txt, .log, .md, .json or .csv file, not in a hidden folder. Write it into the task folder")
+        if target.exists():
+            raise m.Stop(f"--out {name}: that file is there already and is not written over. Give another name, or write into the task folder")
     target.parent.mkdir(parents=True, exist_ok=True)
     return target
 

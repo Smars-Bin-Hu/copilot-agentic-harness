@@ -45,12 +45,10 @@ def keep(folder: str, name: str, text: str) -> str:
 
 def log_lines(text: str, good: str, about_good: str, whole: str, more: str) -> tuple:
     """(the lines to print, the facts) of one log."""
-    if about_good and not good.strip() and "could not" not in about_good and "no " not in about_good:
-        about_good += " is empty: nothing to compare with"
     seen = ado_logview.view(text, good)
     head = f"  log ({seen['total']} lines, {seen['shown']} shown"
     if seen["compared"]:
-        head += f"; + marks what is not in {about_good}" + ("" if seen["new"] else ": nothing here is new against it")
+        head += f"; + is not in {about_good}; ~ is there with other numbers" + ("" if seen["new"] or seen["changed"] else ": nothing here differs from it")
     elif about_good:
         head += f"; {about_good}"
     lines = [head + "):", *("  " + line for line in seen["text"].splitlines())]
@@ -73,7 +71,7 @@ def error_text(errors: list) -> list:
 def good_run(ado, head: dict):
     """The last run of the same pipeline and branch that succeeded before this one, with its task records: (id, records) or (None, why not)."""
     try:
-        rows = ado.call("GET", ado.api + "build/builds", {"definitions": (head.get("definition") or {}).get("id"), "$top": 20, "queryOrder": "queueTimeDescending", "branchName": head.get("sourceBranch"),
+        rows = ado.call("GET", ado.api + "build/builds", {"definitions": (head.get("definition") or {}).get("id"), "$top": 20, "queryOrder": "queueTimeDescending", "maxTime": head.get("queueTime"), "branchName": head.get("sourceBranch"),
                                                           "resultFilter": "succeeded", "api-version": m.API}).get("value") or []
         before = [row for row in rows if row.get("id") and int(row["id"]) < int(head.get("id") or 0)]
         if not before:
@@ -116,12 +114,14 @@ def run_why(ado, args) -> str:
             if where in good_by_path:
                 try:
                     base, about = ado.call("GET", ado.api + f"build/builds/{good[0]}/logs/{good_by_path[where]['log']['id']}", {"api-version": m.API}, text=True), f"the same task's log in run {good[0]}, the last good one"
+                    about += "" if base.strip() else ", which is empty: not compared"
                 except m.Stop:
                     about = f"the log of the last good run ({good[0]}) could not be read"
             said, facts = log_lines(text, base, about, one["whole_log"], f"ado log {args.id} {record['log']['id']}")
             lines += said
             one.update(facts)
         found.append(one)
+    lines += tail_note(args)
     return json.dumps({"run": head.get("id"), "result": head.get("result"), "failed": found}, indent=2, ensure_ascii=False) if args.json else "\n".join(lines)
 
 
@@ -138,6 +138,16 @@ def result_of(step: dict) -> str:
 
 def bad_tasks(step: dict) -> list:
     return [one for one in tasks_of(step) if str(one[2].get("status") or "") in ("failed", "failure", "partiallySucceeded")]
+
+
+def stage_errors(step: dict) -> list:
+    """What Azure DevOps says of an attempt that failed with no failed task: an agent that never came, a gate, a check."""
+    said = [str(entry.get("message") or "") for entry in step.get("issues") or []] + [str(phase.get("errorLog") or "") for phase in step.get("releaseDeployPhases") or []]
+    return [one for one in said if one.strip()]
+
+
+def stage_error_text(said: list, pad: str) -> list:
+    return [f"{pad}error: {ado_logview.short(one)}" for one in said] or [f"{pad}it failed and no task did, and Azure DevOps gives no message: look at the stage there (an agent, a gate, an approval)"]
 
 
 def stage_of(found: dict, name: str):
@@ -213,6 +223,10 @@ def only_there(ado, found: dict, env: dict, step: dict, seen: list, number) -> l
     return ["    ANOTHER log than the one below; only in this attempt:", *rows[:12], *([f"    ... {len(rows) - 12} more such lines"] if len(rows) > 12 else []), f"    ({more})"]
 
 
+def tail_note(args) -> list:
+    return [] if args.tail is None else ["(--tail does nothing here any more: a log is cut by what is new in it; `ado log` and `ado release-log` take --tail)"]
+
+
 def release_why(ado, args) -> str:
     found, envs = m.release_env(ado, args.id, args.env)
     lines, facts, groups = [f"release {found.get('id')}  {found.get('name')}  {(found.get('releaseDefinition') or {}).get('name', '')}"], [], {}
@@ -222,8 +236,8 @@ def release_why(ado, args) -> str:
         if not failed:
             for number, step in enumerate(steps, 1):  # a deployment that failed before any task ran: an agent that never came, a gate, a check
                 if result_of(step) == ado_defhistory.FAILED:
-                    said = [str(entry.get("message") or "") for entry in step.get("issues") or []] + [str(entry.get("message") or "") for phase in step.get("releaseDeployPhases") or [] for entry in [{"message": phase.get("errorLog")}] if entry["message"]]
-                    lines += ["", f"✗ {env.get('name')}", attempt_line(number, step), *([f"  error: {ado_logview.short(one)}" for one in said] or ["  it failed and no task did: look at the stage in Azure DevOps (an agent, a gate, an approval)"])]
+                    said = stage_errors(step)
+                    lines += ["", f"✗ {env.get('name')}", attempt_line(number, step), *stage_error_text(said, "  ")]
                     facts.append({"env": env.get("name"), "job": "", "task": "", "errors": said, "whole_log": ""})
             continue
         last = failed[-1]
@@ -252,10 +266,15 @@ def release_why(ado, args) -> str:
                     one["whole_log"] = keep(args.out, f"release-{found.get('id')}-{re.sub(r'[^A-Za-z0-9_.-]+', '_', str(env.get('name')))}-task-{task.get('id')}.txt", text)
                 base, about = "", good[2] if good[0] is None else f"release {good[0].get('id')}, the last in which {env.get('name')} succeeded, ran no task of this name"
                 if good[0] is not None:
-                    twin = [part for part in tasks_of(good[2]) if part[2].get("name") == name and part[1] == job and part[2].get("status") in ado_defhistory.DONE]
+                    like = lambda step: [part for part in tasks_of(step) if part[2].get("name") == name and part[1] == job]  # noqa: E731 - used twice, here
+                    ours, theirs = like(last), like(good[2])
+                    twin = [theirs[at] for at, part in enumerate(ours) if part[2] is task and len(ours) == len(theirs) and theirs[at][2].get("status") in ado_defhistory.DONE]
+                    if len(theirs) and len(ours) != len(theirs):
+                        about = f"the job has {len(ours)} steps of this name, release {good[0].get('id')} had {len(theirs)}: not compared"
                     if twin:
                         try:
                             base, about = m.release_task_log(ado, good[0].get("id"), good[1], twin[0][0], twin[0][2]), f"the same step's log in release {good[0].get('id')}, the last in which {env.get('name')} succeeded"
+                            about += "" if base.strip() else ", which is empty: not compared"
                         except m.Stop:
                             about = f"the log of release {good[0].get('id')}, the last in which {env.get('name')} succeeded, could not be read"
                 logs += [text, base]
@@ -269,10 +288,16 @@ def release_why(ado, args) -> str:
                 told.append(attempt_line(number, step))
                 if step is not last and bad_tasks(step):
                     told += only_there(ado, found, env, step, logs, step.get("attempt") or number)
-            lines[at_attempts:at_attempts] = told + ["  (a later attempt ended otherwise; below is the last one that failed)"] * (steps[-1] is not last)
+                elif result_of(step) == ado_defhistory.FAILED and not bad_tasks(step):
+                    told += stage_error_text(stage_errors(step), "    ")
+                    facts.append({"env": env.get("name"), "job": "", "task": "", "attempt": step.get("attempt") or number, "errors": stage_errors(step), "whole_log": ""})
+            if steps[-1] is not last:
+                told.append("  (the last attempt FAILED before a task did, see above; below is the last attempt with a failed task)" if result_of(steps[-1]) == ado_defhistory.FAILED else f"  (the last attempt: {result_of(steps[-1])}; below is the last one that failed)")
+            lines[at_attempts:at_attempts] = told
         lines += ["", f"what changed since it last went well: ado release-diff {found.get('id')} --env \"{env.get('name')}\""]
     if not facts:
         lines.append("no failed task (" + ", ".join(f"{env.get('name')}:{env.get('status')}" for env in envs) + ")")
+    lines += tail_note(args)
     return json.dumps({"release": found.get("id"), "failed": facts}, indent=2, ensure_ascii=False) if args.json else "\n".join(lines)
 
 
@@ -324,8 +349,8 @@ def artifacts_text(ado, old: dict, new: dict) -> list:
 
 def inputs_text(old: dict, new: dict, pad: str = "      ") -> list:
     """The inputs of a step that differ, both values."""
-    cut = lambda value: ado_logview.short(" ".join(str(value).split())) if value not in (None, "") else "(empty)"  # noqa: E731 - one use
-    return [f"{pad}{key}: {cut(old['inputs'].get(key))}\n{pad}{' ' * len(key)}  -> {cut(new['inputs'].get(key))}" for key in sorted(set(old["inputs"]) | set(new["inputs"])) if old["inputs"].get(key) != new["inputs"].get(key)]
+    cut = lambda key, value: ado_logview.short(" ".join(str(ado_defview.shown(key, value)).split())) if value not in (None, "") else "(empty)"  # noqa: E731 - one use
+    return [f"{pad}{key}: {cut(key, old['inputs'].get(key))}\n{pad}{' ' * len(key)}  -> {cut(key, new['inputs'].get(key))}" for key in sorted(set(old["inputs"]) | set(new["inputs"])) if old["inputs"].get(key) != new["inputs"].get(key)]
 
 
 def steps_text(ado, old: dict, new: dict) -> list:
@@ -354,7 +379,7 @@ def variables_text(old: dict, new: dict) -> list:
             lines.append(f"{name}: " + ("new" if name not in was else "gone"))
         elif (was[name] or {}).get("isSecret") or (now[name] or {}).get("isSecret"):
             lines.append(f"{name}: a secret, cannot be compared")
-        elif (was[name] or {}).get("value") != (now[name] or {}).get("value"):
+        elif ((was[name] or {}).get("value") or "") != ((now[name] or {}).get("value") or ""):
             lines.append(f"{name}: another value")
     return lines
 

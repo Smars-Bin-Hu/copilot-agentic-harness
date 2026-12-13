@@ -280,7 +280,7 @@ def release_history(ado, args) -> str:
     if args.stage:
         stage = next((one for one in stages if one.lower() == args.stage.lower()), None)
         if stage is None:
-            raise m.Stop(f"release definition {definition} has no stage {args.stage}; its stages: " + (", ".join(stages) or "none"))
+            raise m.Stop(f"none of the {len(releases)} releases read has the stage {args.stage}; they have: {', '.join(stages) or 'none'}. The definition may have it (a stage added later): `ado release-steps {definition}`")
         text, facts = stage_view(head, records, stage, numbers_now(ado, definition, stage))
     else:
         text, facts = overview(head, records, stages)

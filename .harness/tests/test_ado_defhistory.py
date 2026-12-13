@@ -181,7 +181,7 @@ class AdoReleaseHistory(HarnessTestCase):
 
     def test_what_cannot_be_read_is_refused_clearly(self) -> None:
         for arguments, said in ((("release-history", "nothing-like-it"), "no release definition named nothing-like-it"),
-                                (("release-history", "orders-release", "--stage", "PRD"), "has no stage PRD; its stages: DEV, IST"),
+                                (("release-history", "orders-release", "--stage", "PRD"), "releases read has the stage PRD; they have: DEV"),
                                 (("release-history", "fresh-release"), "has no releases yet")):
             done = self.ado(*arguments)
             self.assertEqual(done.returncode, 1, arguments)

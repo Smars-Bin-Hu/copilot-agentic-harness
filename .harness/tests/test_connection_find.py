@@ -209,7 +209,7 @@ class SkillsTests(HarnessTestCase):
     def test_the_skills_of_the_packs_start_with_the_way_to_find_the_connection(self) -> None:
         from support import REPO
 
-        for pack, skills in (("ado", ("ado-workitem", "ado-pipeline-triage", "ado-release")), ("sqlserver", ("sqlserver-jobs",))):
+        for pack, skills in (("ado", ("ado-workitem", "ado-pipeline-triage", "ado-release", "ado-release-edit", "ado-release-triage")), ("sqlserver", ("sqlserver-jobs",))):
             for name in skills:
                 text = (REPO / ".harness" / "toolpacks" / pack / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
                 body = text.split("---", 2)[2]

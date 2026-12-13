@@ -6,7 +6,7 @@ The agent works with Azure DevOps through this pack's own program, `ado` (`bin/a
 |---|---|---|
 | `item`, `items`, `comments`, `history`, `links`, `attachments`, `queries`, `query`, `tags`, `types`, `states`, `fields`, `areas`, `iterations`, `me` | `comment`, `update` (`--tag`, `--untag`), `create`, `link`, `unlink`, `attach` | `queue`, `cancel`, `retry` (pipelines) |
 | `pipelines`, `pipeline`, `runs`, `run` (stage, job, task), `why`, `log`, `artifacts`, `tests`, `changes`, `approvals` | | `deploy` (a release) |
-| `release-defs`, `release-def`, `releases`, `release`, `release-why`, `release-log`, `release-tests` | `release-set` (one release) | `release-create` |
+| `release-defs`, `release-def`, `releases`, `release`, `release-why`, `release-diff`, `release-log`, `release-tests` | `release-set` (one release) | `release-create` |
 | `environments`, `environment`, `vargroups`, `vargroup`, `pools`, `pool` | | |
 | `pr list`, `pr show`, `pr reviewers`, `pr defaults`, `check pr-reviewers <file>` | `pr create`, `pr update`, `pr comment`, `pr link`, `pr complete` | |
 
@@ -35,8 +35,9 @@ ado pools [--name PART]                                           the agent pool
 ado pool <id|name>                                                each agent online or offline, what it runs now, its last job
 ado release-defs [--name PART] [--folder F]                       the classic release definitions
 ado release-def <id|name> [--values]                              artifacts, stages in order, what starts each, approvers before and after, variables, variable groups
-ado release-why <release> [--env E] [--out DIR] [--tail N]        each failed task of each stage: errors, the log lines that name an error, the end of the log; --out keeps the whole logs
-ado release-log <release> --env E --task T [--job J] [--grep W] [--tail N] [--out F]   one task's log
+ado release-why <release> [--env E] [--out DIR]                   each stage's attempts; each failed task: its step and inputs, errors, its log made short against the last good release; --out keeps the whole logs
+ado release-diff <release> --env E [--with RELEASE]               what differs from the last release in which the stage succeeded: artifacts and commits, steps, names of variables
+ado release-log <release> --env E --task T [--job J] [--attempt N] [--lines A-B] [--grep W] [--tail N] [--out F]   one task's log
 ado release-tests <release> [--env E] [--stack]                   the test runs a release published, with the failed cases
 ado environments [--name PART]                                    the environments of YAML pipelines
 ado environment <id|name> [--top N]                               its resources, its approvals and checks, its latest deployments (run, stage, job, result)
@@ -90,7 +91,7 @@ ado pr complete 12 --target main [--merge-type squash|merge|rebase|rebase-merge]
 
 0.4.13: an option `ado` does not have before the command (an agent that read the connection's `url` wrote `--url`) is named in one line, with the options there are, instead of argparse's `invalid choice`.
 
-Skills: `ado-workitem`, `ado-pr`, `ado-pipeline-triage`, `ado-release`. To name them with your company's skill prefix, rename the folders and their `name:` to `<prefix>-ado-...`.
+Skills: `ado-workitem`, `ado-pr`, `ado-pipeline-triage`, `ado-release`, `ado-release-edit`, `ado-release-triage`. To name them with your company's skill prefix, rename the folders and their `name:` to `<prefix>-ado-...`.
 
 ## Notes
 

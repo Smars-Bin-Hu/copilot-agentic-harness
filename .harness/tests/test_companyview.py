@@ -136,7 +136,7 @@ class Tools(ViewCase):
         shutil.copytree(support.REPO / ".harness/toolpacks/ado", self.root / ".harness/toolpacks/ado")
         put(self.kb, {**FILES, "company/tools/packs.json": '{"use": ["ado"]}'})
         pack = next(item for item in companyview.company(self.root, "en")["tools"] if item["name"] == "ado")
-        self.assertEqual((pack["reads"], len(pack["writes"]), len(pack["execs"])), (43, 10, 5))  # smars-beta: `stage-add` and `def-clone` are writes; smars-beta: `release-steps` and `release-history` are reads; 1.9.12: `ado check` is a read; ado 0.6.0: 12 reads of releases, environments, approvals, pools and variable groups, and `help`; release-set a write, release-create a run
+        self.assertEqual((pack["reads"], len(pack["writes"]), len(pack["execs"])), (44, 10, 5))  # smars-beta: `release-diff` is a read; smars-beta: `stage-add` and `def-clone` are writes; smars-beta: `release-steps` and `release-history` are reads; 1.9.12: `ado check` is a read; ado 0.6.0: 12 reads of releases, environments, approvals, pools and variable groups, and `help`; release-set a write, release-create a run
 
     def test_what_is_missing_is_named(self) -> None:
         self.install()

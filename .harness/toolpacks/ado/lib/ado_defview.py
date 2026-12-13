@@ -354,8 +354,8 @@ KEPT_OUT = {".harness", ".github", ".copilot-harness", ".git", ".claude", ".vsco
 KEPT_FILES = {"agents.md", "claude.md", "readme.md"}
 
 
-def write_out(name: str, text: str) -> str:
-    """--out: the gate lets these commands run as reads, so the file they write must not be a way to write over the harness, the repository's settings or a file outside the folder the program runs in."""
+def place(name: str) -> Path:
+    """Where --out may write: the gate lets these commands run as reads, so the file they write must not be a way to write over the harness, the repository's settings or a file outside the folder the program runs in."""
     target = Path(name).resolve()
     try:
         inside = target.relative_to(Path.cwd().resolve())
@@ -364,7 +364,11 @@ def write_out(name: str, text: str) -> str:
     if {part.lower() for part in inside.parts} & KEPT_OUT or target.name.lower() in KEPT_FILES:
         raise m.Stop(f"--out {name}: not into a folder of the harness or of a tool (.harness, .github, .git, .claude, .vscode), and not over {target.name}. Write it into the task folder")
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(text + "\n", encoding="utf-8")
+    return target
+
+
+def write_out(name: str, text: str) -> str:
+    place(name).write_text(text + "\n", encoding="utf-8")
     return f"wrote {len(text.splitlines())} lines to {name}"
 
 

@@ -17,6 +17,7 @@ Writes   release-set                                     (one release's variable
          step-add, step-set                              (the steps of a release definition, of one release or of a task group: lib/ado_steps.py; held like a write, `--check` is a read)
          stage-add, def-clone                            (a new stage as a copy of one; a new definition as a copy of one: lib/ado_defedit.py; held like a write, `--check` is a read)
          release-steps                                   (a release definition in parts: lib/ado_defview.py; a read)
+         release-diff                                    (what changed since the last release in which a stage succeeded: lib/ado_why.py, which also holds why and release-why; a read)
          release-history                                 (what the last releases of a definition did, per stage and per step: lib/ado_defhistory.py; a read)
 Exec     queue, cancel, retry, deploy, release-create        (the gate holds them like a write: the person approves each on the task page)
 There is no delete. `--json` (before or after the command) prints what Azure DevOps answered, whole (why and log: the same facts as JSON). `--conn NAME` picks a connection: the saved one, or, while the harness tests a connection not saved yet, the one in HARNESS_CONNECTION_<NAME>_* variables.
@@ -66,6 +67,11 @@ try:
     import ado_defedit  # noqa: E402 - it needs ado_steps: without it, no stage-add and def-clone
 except (ImportError, SyntaxError):
     ado_defedit = None
+
+try:
+    import ado_why  # noqa: E402 - it needs ado_defview and ado_defhistory: without it, `why` and `release-why` are the short ones of this file and there is no release-diff
+except (ImportError, SyntaxError):
+    ado_why = None
 
 PR_REVIEWERS_FILE = ("tools", "ado", "pr-reviewers.json")  # in `company/` of the knowledge base: the approvers of pull requests, as Azure DevOps names them
 RESOURCE = "499b84ac-1321-427f-aa17-267ca6975798"  # Azure DevOps itself
@@ -484,8 +490,7 @@ def attachments(ado: Ado, args) -> str:
         line = [last_id(row["url"])[:8], name, str(row["attrs"].get("resourceSize", "")), when(row["attrs"].get("resourceCreatedDate")), row["attrs"].get("comment", "")]
         if args.out:
             target = Path(args.out) / re.sub(r"[^\w.\- ]", "_", name)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(ado.call("GET", row["url"], {"fileName": name, "download": "true", "api-version": API}, binary=True))
+            out_file(str(target)).write_bytes(ado.call("GET", row["url"], {"fileName": name, "download": "true", "api-version": API}, binary=True))
             line.append("saved " + str(target))
         lines.append(line)
     return table(lines, ["id", "name", "bytes", "added", "comment"] + (["saved"] if args.out else []))
@@ -868,11 +873,25 @@ def run(ado: Ado, args) -> str:
     return "\n".join(lines)
 
 
+def out_file(name: str) -> Path:
+    """The file --out names: inside the folder the program runs in, not in one of the harness (the gate lets these commands run as reads)."""
+    if ado_defview:
+        return ado_defview.place(name)
+    raise Stop("--out needs lib/ado_defview.py, which is not here: reinstall the pack")
+
+
+def log_span(text: str, span: str) -> str:
+    if not ado_why:
+        raise Stop("--lines needs lib/ado_why.py, which is not here: reinstall the pack")
+    return ado_why.lines_of(text, span, "the log")
+
+
 def log(ado: Ado, args) -> str:
     text = ado.call("GET", ado.api + f"build/builds/{args.run}/logs/{args.log}", {"api-version": API}, text=True)
     if args.out:
-        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-        Path(args.out).write_text(text, encoding="utf-8")
+        out_file(args.out).write_text(text, encoding="utf-8")
+    if args.lines and text.strip():
+        return log_span(text, args.lines)
     lines = text.splitlines()
     if not lines:
         raise Stop(f"log {args.log} of run {args.run} is empty or does not exist; `ado run {args.run}` shows the log id of each task")
@@ -1370,8 +1389,9 @@ def release_why(ado: Ado, args) -> str:
 def show_log(text: str, args, what: str, ask_again: str) -> str:
     """A log cut as `log` cuts it: --grep, the last --tail lines, --out keeps the whole."""
     if args.out:
-        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-        Path(args.out).write_text(text, encoding="utf-8")
+        out_file(args.out).write_text(text, encoding="utf-8")
+    if args.lines and text.strip():
+        return log_span(text, args.lines)
     lines = text.splitlines()
     if not lines:
         raise Stop(f"{what} is empty or does not exist; {ask_again}")
@@ -1392,6 +1412,11 @@ def show_log(text: str, args, what: str, ask_again: str) -> str:
 def release_log(ado: Ado, args) -> str:
     found, envs = release_env(ado, args.id, args.env)
     env = envs[0]
+    if args.attempt:
+        of_it = [step for at, step in enumerate(env.get("deploySteps") or [], 1) if str(step.get("attempt") or at) == str(args.attempt)]
+        if not of_it:
+            raise Stop(f"{env.get('name')} of release {args.id} has no attempt {args.attempt}; it has {len(env.get('deploySteps') or [])}")
+        env = dict(env, deploySteps=of_it)
     every = release_tasks(env)
     match = [one for one in every if str(one[2].get("name", "")).lower() == args.task.lower() and (not args.job or str((one[1].get("job") or {}).get("name", "")).lower() == args.job.lower())]
     if not match:
@@ -2063,7 +2088,7 @@ def pr(ado: Ado, args) -> str:
 
 # --- the command line ----------------------------------------------------------------------------------------------------------------------------------------
 
-PACK_VERSION = "0.6.0-smars.3"  # the same as toolpack.json
+PACK_VERSION = "0.6.0-smars.4"  # the same as toolpack.json
 
 
 def parser() -> argparse.ArgumentParser:
@@ -2218,12 +2243,13 @@ def parser() -> argparse.ArgumentParser:
     one.add_argument("--branch", default="")
     one.add_argument("--result", default="", choices=["", "succeeded", "failed", "canceled", "partiallySucceeded"])
     add("run", "one run as a tree: stage, job, task, each with its result, time and error", "id")
-    one = add("why", "why a run failed: each failed task, its errors, the lines of its log that name an error, the end of the log", "id")
+    one = add("why", "why a run failed: each failed task, its errors, and its log made short: what is not in the log of the last good run first", "id")
     one.add_argument("--out", default="", help="a folder to keep each failed task's whole log in (the task's RUNS/ADO, to record as evidence)")
-    one.add_argument("--tail", type=int, default=30)
+    one.add_argument("--tail", type=int, default=30, help="not used any more: the log is cut by what is new in it (one log: --tail of log and release-log)")
     one = add("log", "one log of a run", "run", "log")
     one.add_argument("--grep", default="")
     one.add_argument("--tail", type=int, default=200)
+    one.add_argument("--lines", default="", metavar="A-B", help="these lines of the log, as why and release-why number them (500 at most)")
     one.add_argument("--out", default="", help="a file to keep the whole log in")
     add("artifacts", "what a run published", "run")
     one = add("tests", "the test results of a run: counts and the failed cases with their messages", "run")
@@ -2261,22 +2287,26 @@ def parser() -> argparse.ArgumentParser:
         ado_defhistory.register(add)  # release-history (lib/ado_defhistory.py)
     if ado_defedit:
         ado_defedit.register(add)  # stage-add, def-clone (lib/ado_defedit.py)
+    if ado_why:
+        ado_why.register(add)  # release-diff (lib/ado_why.py; it also takes over why and release-why)
     one = add("release-defs", "the classic release definitions", )
     one.add_argument("--name", default="", help="a part of the name")
     one.add_argument("--folder", default="", help="only those in this folder (\\\\Team\\\\Data)")
     one = add("release-def", "one release definition: artifacts, stages in order, what starts each, approvers, the steps of each stage (task groups unfolded), variables, variable groups", "id")
     one.add_argument("--values", action="store_true", help="also the variables' values (never a secret's)")
     one.add_argument("--inputs", action="store_true", help="also each step's inputs")
-    one = add("release-why", "why a release failed: each failed task of each stage, its errors, the lines of its log that name an error, the end of the log", "id")
+    one = add("release-why", "why a release failed: per stage the attempts, and each failed task: its step and inputs, its errors, its log made short (what is not in the log of the last good release first)", "id")
     one.add_argument("--env", default="", help="only this stage")
     one.add_argument("--out", default="", help="a folder to keep each failed task's whole log in (the task's RUNS/ADO, to record as evidence)")
-    one.add_argument("--tail", type=int, default=30)
+    one.add_argument("--tail", type=int, default=30, help="not used any more: the log is cut by what is new in it (one log: --tail of log and release-log)")
     one = add("release-log", "the log of one task of a release's stage", "id")
     one.add_argument("--env", required=True, help="the stage (ado release <id> lists them)")
     one.add_argument("--task", required=True, help="the task's name, as `ado release-why` shows it")
     one.add_argument("--job", default="", help="the job, when several jobs ran the task")
+    one.add_argument("--attempt", type=int, default=0, help="this deployment attempt (the last when left out)")
     one.add_argument("--grep", default="")
     one.add_argument("--tail", type=int, default=200)
+    one.add_argument("--lines", default="", metavar="A-B", help="these lines of the log, as why and release-why number them (500 at most)")
     one.add_argument("--out", default="", help="a file to keep the whole log in")
     one = add("release-tests", "the test results a release published: counts and the failed cases with their messages", "id")
     one.add_argument("--env", default="", help="only this stage")
@@ -2314,12 +2344,14 @@ if ado_defhistory:
     COMMANDS["release-history"] = lambda ado, args: ado_defhistory.release_history(ado, args)
 if ado_defedit:
     COMMANDS.update({"stage-add": lambda ado, args: ado_defedit.stage_add(ado, args), "def-clone": lambda ado, args: ado_defedit.def_clone(ado, args)})
+if ado_why:
+    COMMANDS.update({"why": lambda ado, args: ado_why.run_why(ado, args), "release-why": lambda ado, args: ado_why.release_why(ado, args), "release-diff": lambda ado, args: ado_why.release_diff(ado, args)})
 
 KINDS = [  # `ado --help` and `ado help <kind>`: the commands by kind, so a reader takes only the kind it needs
     ("workitems", "work items: read, search, comment, change", ["me", "item", "items", "comments", "history", "links", "attachments", "queries", "query", "tags", "types", "states", "fields", "areas", "iterations",
                                                                "comment", "update", "create", "link", "unlink", "attach"]),
     ("pipelines", "build and YAML pipelines: runs, why a run failed, logs, tests, changes, approvals; queue, cancel, retry", ["pipelines", "pipeline", "runs", "run", "why", "log", "artifacts", "tests", "changes", "approvals", "queue", "cancel", "retry"]),
-    ("releases", "classic releases: definitions and their steps, releases, why one failed, task logs, tests; create, change, deploy", ["release-defs", "release-def", *(["release-steps"] if ado_defview else []), "releases", "release", *(["release-history"] if ado_defhistory else []), "release-why", "release-log", "release-tests",
+    ("releases", "classic releases: definitions and their steps, releases, why one failed, task logs, tests; create, change, deploy", ["release-defs", "release-def", *(["release-steps"] if ado_defview else []), "releases", "release", *(["release-history"] if ado_defhistory else []), "release-why", *(["release-diff"] if ado_why else []), "release-log", "release-tests",
                                                                                                                             "release-create", "release-set", *(["step-add", "step-set"] if ado_steps else []), *(["stage-add", "def-clone"] if ado_defedit else []), "deploy"]),
     ("environments", "environments of YAML pipelines: deployments, approvals and checks", ["environments", "environment", "approvals"]),
     ("library", "variable groups", ["vargroups", "vargroup"]),
@@ -2432,6 +2464,8 @@ if ado_defhistory:
     ado_defhistory.bind(globals())
 if ado_defedit:
     ado_defedit.bind(globals())
+if ado_why:
+    ado_why.bind(globals())
 
 if __name__ == "__main__":
     sys.exit(main())

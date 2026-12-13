@@ -1,4 +1,4 @@
-# ado: the steps of a classic release (smars-beta, 0.6.0-smars.3)
+# ado: the steps of a classic release (smars-beta, 0.6.0-smars.4)
 
 On the line `smars-beta` only: kept apart from `README.md`, which `main` has too. Code in `lib/ado_steps.py` (not in `bin/`: every file there is a program on the agent's PATH); `bin/ado` loads it, and without the file has no step commands. Tests: `.harness/tests/test_ado_steps.py`. Skill: `ado-release-edit`.
 
@@ -92,3 +92,14 @@ ado def-clone D --name N [--folder PATH] [--count N] [--check]
 - Secret variables: Azure DevOps never returns a secret's value, so the copy has them with no value. The output lists their names (of the definition and of each stage) under "secret variables to fill in by hand". Do that in the Variables of the new definition before it runs.
 
 Both: `--check`, written last, reads and says what would be written, and writes nothing. The gate holds both as writes, and lets a line that ends in `--check` run as a read. Checked against a stand-in server only; the first real run should be a `--check`, then a copy that is made for trying.
+
+## Why a release failed: `ado release-why`, `ado release-diff`
+
+```
+ado release-why <release> [--env E] [--out DIR]
+ado release-diff <release> --env E [--with RELEASE]
+```
+
+A log is cut without a list of error words or error formats: logs come from every language and tool, and such a list is never whole. Lines that differ only in numbers, times or ids are shown once and counted; a kind of line that the log of the same step in the last good release has too is background; the marks `##[error]` of Azure DevOps say where it gave up. What is left out is named with its line numbers, and lines left out only because of the limit (120 lines, 16,000 characters) are counted apart. `ado why` does the same for a pipeline run, against the last good run of the branch.
+
+`release-diff` says what differs; it never says what the cause is. It prints the names of variables whose value differs, not the values. It cannot see a change inside a variable group or a task group, and says so. `--out` of `why`, `log`, `release-why`, `release-log` and `attachments` writes only below the folder the program runs in, and not into a folder of the harness.

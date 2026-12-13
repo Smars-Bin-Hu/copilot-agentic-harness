@@ -155,7 +155,9 @@ def counts(rows: list) -> str:
 
 def shown(key: str, value):
     """An input's value, unless its name says it is a secret written into the step by hand (a secret belongs in a variable: `$(Name)` is shown)."""
-    return "(not shown: its name says it is a secret)" if SECRET.search(str(key)) and not re.match(r"^\s*\$\([^)]*\)\s*$", str(value)) else value
+    if SECRET.search(str(key)) and not re.match(r"^\s*\$\([^)]*\)\s*$", str(value)):
+        return "(not shown: its name says it is a secret)"
+    return INSIDE.sub(lambda found: found.group(1) + "***", value) if isinstance(value, str) else value
 
 
 def step_line(row: dict, pad: str, inputs: bool) -> list:
@@ -357,7 +359,8 @@ def since_text(old: dict, new: dict) -> str:
 
 KEPT_OUT = {".harness", ".github", ".copilot-harness", ".git", ".claude", ".vscode"}  # folders --out never writes into
 KEPT_FILES = {"agents.md", "claude.md", "readme.md", "package.json", "requirements.txt"}
-SECRET = re.compile(r"passw|pwd|secret|token|apikey|api_key", re.IGNORECASE)
+SECRET = re.compile(r"passw|pwd|secret|token|credential|(?:api|access|account|private|shared|storage)[_-]?key", re.IGNORECASE)
+INSIDE = re.compile(r"((?:password|passwd|pwd|secret|token|access_?key|account_?key|shared_?access_?key|api_?key|sig)[\"']?\s*[=:]\s*|--?(?:password|pwd|secret|token|api-?key)\s+)(?!\$\()(\"[^\"]*\"|'[^']*'|[^;\s&\"']+)", re.IGNORECASE)  # a connection string, an argument
 NOTES = {"", ".txt", ".log", ".md", ".json", ".csv"}  # what an answer or a log is saved as; nothing that a tool runs or reads by its name
 
 

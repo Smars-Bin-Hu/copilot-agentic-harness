@@ -5,7 +5,8 @@ and none of them is a language:
 
   repeats    lines that differ only in numbers, times or ids are one kind of line: the first and the last of a kind are shown, the rest counted
   the good   the log of the same step the last time it succeeded: a kind of line that is not there is marked `+` and comes first. A kind that is there too is background, unless its
-             numbers say something else: a line that says one thing in each log, and not the same (`rows loaded: 0`, status 403), or that comes far more often now, is marked `~`
+             numbers say something else: a line that says one thing in each log, and not the same (`rows loaded: 0`, status 403), or that comes far more often now, is marked `~`. So is, in any log, a line whose number
+             stands out among the many lines of its own kind (`rows: 0` between lines that say 5000)
   ##[...]    the marks Azure DevOps itself puts into a log: `##[error]` says where it gave up (often only "exit code 1"), so the lines near it are kept
 
 Every line keeps its number in the whole log. Where lines are left out, a line says which, how many, and why.
@@ -52,6 +53,33 @@ def said(lines: list) -> dict:
     return out
 
 
+def odd_ones(kinds_at: dict, every: list) -> dict:
+    """{place: what the others say} of the lines that stand out among the lines of their own kind: a number that is the same in nearly all of them and another one here, or a 0 where the others have none."""
+    out: dict = {}
+    for where in kinds_at.values():
+        if len(where) < 5:
+            continue
+        rows = [re.findall(r"\d+", value(every[at])) for at in where]
+        wide = len(rows[0])
+        if any(len(row) != wide for row in rows):
+            continue
+        for column in range(wide):
+            count: dict = {}
+            for row in rows:
+                count[row[column]] = count.get(row[column], 0) + 1
+            most = max(count, key=lambda one: count[one])
+            few = max(2, len(where) // 20)
+            if len(count) > 1 and len(where) - count[most] <= few:
+                found = [(at, f"the others of its kind have {most} there") for at, row in zip(where, rows) if row[column] != most]
+            elif 0 < count.get("0", 0) <= few and most != "0":
+                found = [(at, "a 0 where the others of its kind have none") for at, row in zip(where, rows) if row[column] == "0"]
+            else:
+                continue
+            for at, words in found:
+                out.setdefault(at, words)
+    return out
+
+
 def short(line: str) -> str:
     if len(line) <= HEAD + TAIL + 40:
         return line
@@ -92,6 +120,9 @@ def view(text: str, good: str = "", lines: int = LINES, chars: int = CHARS) -> d
             was[places[name][0]] = "the success says: " + short(next(iter(old)))
         elif count >= 10 and count >= 5 * before:
             was[places[name][0]] = f"{count} lines like this, {before} in the success"
+    odd = odd_ones({name: where for name, where in places.items() if name and not (known and name not in known and len(where) < 5)}, every)
+    for at, words in odd.items():
+        was.setdefault(at, words)
     changed = sorted(was)
 
     wanted: list = []
@@ -103,6 +134,7 @@ def view(text: str, good: str = "", lines: int = LINES, chars: int = CHARS) -> d
         wanted += [near for at in marks[:1] + marks[-1:] for near in range(max(0, at - 10), min(total, at + NEAR + 1))]
         wanted += list(range(max(0, total - 5), total))
     else:
+        wanted += ends_first(changed)[:CHANGED]
         kept = sorted(ends)
         before = [at for at in kept if marks and at < marks[0]][::-1]  # from the first mark backwards
         last, first = kept[::-1], kept
@@ -126,13 +158,13 @@ def view(text: str, good: str = "", lines: int = LINES, chars: int = CHARS) -> d
         nonlocal over
         told = [at for at in gap if at not in blank]
         if told:
-            again = sum(1 for at in told if kinds[at] in seen_kinds)
-            other = sum(1 for at in told if kinds[at] not in seen_kinds and at in was)
+            again = sum(1 for at in told if kinds[at] in seen_kinds and at not in was)
+            other = sum(1 for at in told if at in was)
             same = sum(1 for at in told if kinds[at] not in seen_kinds and at not in was and kinds[at] in known)
             left = len(told) - again - same - other
             over += left + other
             why = [f"{again} like a line that is shown, numbers aside" if again else "", f"{same} also in the log of the success, numbers aside" if same else "",
-                   f"{other} also there with other numbers, NOT SHOWN" if other else "", f"{left} OVER THE LIMIT, not read" if left else ""]
+                   f"{other} with a number that stands out, NOT SHOWN" if other else "", f"{left} OVER THE LIMIT, not read" if left else ""]
             span = f"line {told[0] + 1}" if len(told) == 1 else f"lines {told[0] + 1}-{told[-1] + 1}"
             out.append(f"       ... {span} left out: " + ", ".join(part for part in why if part))
         gap.clear()

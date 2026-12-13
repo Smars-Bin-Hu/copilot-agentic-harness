@@ -84,6 +84,13 @@ class LogViewTests(unittest.TestCase):
         self.assertNotIn("~ took", seen["text"])  # a time, an id: another one in every run
         self.assertNotIn("~ at", seen["text"])
 
+    def test_a_number_that_stands_out_among_its_own_kind(self) -> None:
+        for good in ("", log(*(f"table {n} loaded, rows: {4000 + n}" for n in range(40)))):
+            for rows in ([5000] * 39, [4000 + 7 * n for n in range(39)]):
+                lines = [f"table {n} loaded, rows: {count}" for n, count in enumerate(rows)]
+                lines[20] = "table 20 loaded, rows: 0"
+                self.assertIn("~ table 20 loaded, rows: 0", VIEW.view(log(*lines, "##[error]exit 1"), good)["text"])
+
     def test_lines_of_a_kind_of_which_none_is_shown_are_not_called_shown(self) -> None:
         text = log(*(f"word{chr(97 + a)}{chr(97 + b)} told once" for a in range(15) for b in range(15)), *(f"retry {n}: connection refused" for n in range(60)), *(f"tail{chr(97 + a)}{chr(97 + b)} told once" for a in range(15) for b in range(15)))
         seen = VIEW.view(text)
@@ -220,7 +227,16 @@ class ReleaseWhyTests(unittest.TestCase):
         self.assertLess(out.index("deadlock victim"), out.index("a duplicate key in dbo.orders"))
         self.assertIn("(attempt 2)", out)
         logs[log_path(53, 1, 3)] = logs[log_path(53, 2, 3)]
-        self.assertIn("its log says nothing that the log below does not say", ADO.ado_why.release_why(FakeAdo([good(52, 900), one], logs), args(id="53")))
+        self.assertIn("its log has no kind of line that the log below has not", ADO.ado_why.release_why(FakeAdo([good(52, 900), one], logs), args(id="53")))
+
+    def test_two_attempts_that_differ_only_in_a_number(self) -> None:
+        one = bad(53, 901)
+        one["environments"][0]["deploySteps"].append(attempt(2, 2, [task(3, "Run load sql", "failed", EXIT)], "failed"))
+        logs = {log_path(52, 1, 3): GOOD_LOG, log_path(53, 1, 3): log("start", "HTTP status 500"), log_path(53, 2, 3): log("start", "HTTP status 403")}
+        out = ADO.ado_why.release_why(FakeAdo([good(52, 900), one], logs), args(id="53"))
+        self.assertIn("~ HTTP status 500   [the log below says: HTTP status 403]", out)
+        del logs[log_path(53, 2, 3)]
+        self.assertIn("the two are not compared", ADO.ado_why.release_why(FakeAdo([good(52, 900), one], logs), args(id="53")))
 
     def test_a_rerun_that_passed_still_shows_the_failure_before_it(self) -> None:
         one = bad(53, 901)
@@ -252,7 +268,7 @@ class ReleaseWhyTests(unittest.TestCase):
 
     def test_an_input_with_the_name_of_a_secret_is_not_printed(self) -> None:
         now = bad(53, 901)
-        now["environments"][0]["deployPhasesSnapshot"][0]["workflowTasks"][2]["inputs"].update(SqlPassword="typed-by-hand", apiToken="$(Token)")
+        now["environments"][0]["deployPhasesSnapshot"][0]["workflowTasks"][2]["inputs"].update(SqlPassword="typed-by-hand", apiToken="$(Token)", connectionString="Server=s;Password=typed-by-hand;Database=d", script="run --token typed-by-hand --pwd $(Pwd)")
         ado = FakeAdo([good(52, 900), now], {log_path(53, 1, 3): BAD_LOG}, {"build/changes": {"value": []}})
         both = ADO.ado_why.release_why(ado, args(id="53")) + ADO.ado_why.release_diff(ado, args(id="53", env="IST"))
         self.assertNotIn("typed-by-hand", both)
@@ -276,16 +292,18 @@ class ReleaseWhyTests(unittest.TestCase):
             try:
                 ADO.ado_why.release_why(ado, args(id="53", out="RUNS/ADO"))
                 self.assertEqual((Path(folder) / "RUNS/ADO/release-53-IST-task-3.txt").read_text(encoding="utf-8"), BAD_LOG)
-                with self.assertRaisesRegex(ADO.Stop, "there already"):  # a second time, outside .workspace: not over the first
-                    ADO.ado_why.release_why(ado, args(id="53", out="RUNS/ADO"))
+                again = ADO.ado_why.release_why(ado, args(id="53", out="RUNS/ADO"))  # a second time, outside .workspace: not over the first, and the answer is given all the same
+                self.assertIn("NOT kept", again)
+                self.assertIn("there already", again)
+                self.assertIn("Invalid object name", again)
                 for _time in range(2):  # the task folder takes it again
                     ADO.ado_why.release_why(ado, args(id="53", out=".workspace/sandbox/tasks/t/RUNS/ADO"))
                 for wrong in ("conftest.py", ".husky/pre-commit", "package.json", ".gitignore"):
                     with self.assertRaises(ADO.Stop, msg=wrong):
                         ADO.out_file(wrong)
                 for wrong in (".harness/policies", "../elsewhere", ".github"):
-                    with self.assertRaises(ADO.Stop, msg=wrong):
-                        ADO.ado_why.release_why(ado, args(id="53", out=wrong))
+                    self.assertIn("NOT kept", ADO.ado_why.release_why(ado, args(id="53", out=wrong)), wrong)
+                    self.assertFalse((Path(folder) / wrong).exists(), wrong)
                 for wrong in (".harness/policies/gate.json", "../x.txt"):
                     with self.assertRaises(ADO.Stop, msg=wrong):
                         ADO.show_log("a line", types.SimpleNamespace(out=wrong, lines="", grep="", tail=0, json=False), "the log", "")
@@ -319,7 +337,7 @@ class ReleaseDiffTests(unittest.TestCase):
     def test_nothing_different_is_said_and_what_was_not_compared_too(self) -> None:
         out = self.diff(bad(53, 900))
         self.assertIn("_orders: the same (b.900)", out)
-        self.assertIn("the same steps with the same inputs", out)
+        self.assertIn("the same steps, with the same inputs and settings", out)
         self.assertIn("not compared: the data, the servers, permissions", out)
 
     def test_commits_that_cannot_be_read_are_not_no_commits(self) -> None:
@@ -327,6 +345,25 @@ class ReleaseDiffTests(unittest.TestCase):
         self.assertIn("the commits could not be read", out)
         self.assertNotIn("names no commit", out)
         self.assertIn("names no commit between", self.diff(bad(53, 901), {"value": []}))
+
+    def test_settings_of_the_job_and_of_a_step_are_compared_too(self) -> None:
+        snapshot = steps()
+        snapshot[0]["deploymentInput"] = {"queueId": 14, "demands": []}
+        snapshot[0]["workflowTasks"][2].update(timeoutInMinutes=5, environment={"MODE": "hidden-value"})
+        out = self.diff(bad(53, 900, snapshot=snapshot))
+        for line in ("~ job Agent job: deploymentInput.queueId: (not set) -> 14", "~ #3 Run load sql: timeoutInMinutes: (not set) -> 5", "~ #3 Run load sql: environment.MODE: another value"):
+            self.assertIn(line, out)
+        self.assertNotIn("hidden-value", out)
+        self.assertNotIn("the same steps", out)
+
+    def test_an_artifact_of_another_source_or_with_no_version(self) -> None:
+        now = bad(53, 901)
+        now["artifacts"][0]["definitionReference"]["definition"] = {"id": "99", "name": "other-build"}
+        out = self.diff(now)
+        self.assertIn("from ANOTHER source", out)
+        self.assertNotIn("7c1e90ab", out)
+        now["artifacts"][0]["definitionReference"] = {}
+        self.assertIn("gives no version for it here: not compared", self.diff(now))
 
     def test_an_older_build_is_called_older(self) -> None:
         self.assertIn("an OLDER build than the good one", self.diff(bad(53, 899)))
@@ -357,6 +394,11 @@ class RunWhyTests(unittest.TestCase):
         self.assertIn("in run 8, the last good one", out)  # not run 12: it came after
         self.assertIn("ado log 9 6 --lines A-B", out)
         self.assertEqual([(query.get("branchName"), query.get("maxTime")) for path, query in ado.asked if path == "build/builds"], [("refs/heads/main", "2026-12-03T05:00:00Z")])  # not only the 20 newest of all
+        for number, result in ((9, "failed"), (8, "succeeded")):  # two tasks of one name: the first failed, the second did not run
+            more[f"build/builds/{number}/timeline"]["records"] = [{"id": "j", "type": "Job", "name": "Build"}, {"id": "t", "parentId": "j", "order": 1, "type": "Task", "name": "Compile", "result": result, "log": {"id": 6}},
+                                                                  {"id": "u", "parentId": "j", "order": 2, "type": "Task", "name": "Compile", "result": "skipped" if number == 9 else "succeeded", "log": {"id": 7}}]
+        more["build/builds/8/logs/7"] = log("another script")
+        self.assertNotIn("+ start", ADO.ado_why.run_why(ado, args(id="9")))
         more["build/builds"] = {"value": []}
         self.assertIn("no run of this branch succeeded before it", ADO.ado_why.run_why(ado, args(id="9")))
 

@@ -36,11 +36,15 @@ def register(add) -> None:
 
 # --- a log ------------------------------------------------------------------------------------------------------------------------------------------------
 
-def keep(folder: str, name: str, text: str) -> str:
-    """--out: the whole log as a file. These commands run as reads, so the same places are closed as for the other reads (ado_defview.place)."""
+def keep(folder: str, name: str, text: str) -> tuple:
+    """--out: the whole log as a file: (its path, "") or ("", why it was not written: the answer is given all the same). These commands run as reads, so the same places are closed as for the other reads
+    (ado_defview.place)."""
     target = str(Path(folder) / name)
-    ado_defview.place(target).write_text(text, encoding="utf-8")
-    return target
+    try:
+        ado_defview.place(target).write_text(text, encoding="utf-8")
+    except (m.Stop, OSError) as error:
+        return "", f"  (the whole log was NOT kept: {error})"
+    return target, ""
 
 
 def log_lines(text: str, good: str, about_good: str, whole: str, more: str) -> tuple:
@@ -48,7 +52,7 @@ def log_lines(text: str, good: str, about_good: str, whole: str, more: str) -> t
     seen = ado_logview.view(text, good)
     head = f"  log ({seen['total']} lines, {seen['shown']} shown"
     if seen["compared"]:
-        head += f"; + is not in {about_good}; ~ is there with other numbers" + ("" if seen["new"] or seen["changed"] else ": nothing here differs from it")
+        head += f"; + is not in {about_good}; ~ a number stands out" + ("" if seen["new"] or seen["changed"] else ": nothing here differs from it")
     elif about_good:
         head += f"; {about_good}"
     lines = [head + "):", *("  " + line for line in seen["text"].splitlines())]
@@ -97,11 +101,23 @@ def run_why(ado, args) -> str:
             parent = known.get(parent.get("parentId"))
         return " > ".join(names)
 
+    def numbered(rows, known):
+        """[(path, which of the tasks with this path, record)], in the order they ran."""
+        out, count = [], {}
+        for record in sorted((row for row in rows if row.get("type") == "Task"), key=lambda row: (str(row.get("parentId") or ""), row.get("order") or 0)):
+            where = path_of(record, known)
+            count[where] = count.get(where, 0) + 1
+            out.append((where, count[where], record))
+        return out
+
     good = good_run(ado, head) if any(record.get("log") for record in failed) else (None, "")
     good_by_path = {}
     if good[0] is not None:
         known = {record.get("id"): record for record in good[1]}
-        good_by_path = {path_of(record, known): record for record in good[1] if record.get("type") == "Task" and record.get("log") and record.get("result") == "succeeded"}
+        theirs, ours = numbered(good[1], known), numbered(records, by_id)
+        many = lambda rows, where: sum(1 for one in rows if one[0] == where)  # noqa: E731 - used here only
+        good_by_path = {record.get("id"): twin for where, number, record in ours for other, at, twin in theirs
+                        if (where, number) == (other, at) and many(ours, where) == many(theirs, where) and twin.get("log") and twin.get("result") == "succeeded"}
     for record in failed:
         where = path_of(record, by_id)
         one = {"path": where, "errors": errors_of(record), "log": (record.get("log") or {}).get("id"), "whole_log": ""}
@@ -109,11 +125,12 @@ def run_why(ado, args) -> str:
         if record.get("log"):
             text = ado.call("GET", ado.api + f"build/builds/{args.id}/logs/{record['log']['id']}", {"api-version": m.API}, text=True)
             if args.out:
-                one["whole_log"] = keep(args.out, f"run-{args.id}-log-{record['log']['id']}.txt", text)
-            base, about = "", good[1] if good[0] is None else f"the last good run ({good[0]}) has no log of this task"
-            if where in good_by_path:
+                one["whole_log"], not_kept = keep(args.out, f"run-{args.id}-log-{record['log']['id']}.txt", text)
+                lines += [not_kept] if not_kept else []
+            base, about = "", good[1] if good[0] is None else f"the last good run ({good[0]}) has no log to hold this task against (it ran no such task, skipped it, or ran another number of tasks of this name)"
+            if record.get("id") in good_by_path:
                 try:
-                    base, about = ado.call("GET", ado.api + f"build/builds/{good[0]}/logs/{good_by_path[where]['log']['id']}", {"api-version": m.API}, text=True), f"the same task's log in run {good[0]}, the last good one"
+                    base, about = ado.call("GET", ado.api + f"build/builds/{good[0]}/logs/{good_by_path[record.get('id')]['log']['id']}", {"api-version": m.API}, text=True), f"the same task's log in run {good[0]}, the last good one"
                     about += "" if base.strip() else ", which is empty: not compared"
                 except m.Stop:
                     about = f"the log of the last good run ({good[0]}) could not be read"
@@ -209,7 +226,10 @@ def only_there(ado, found: dict, env: dict, step: dict, seen: list, number) -> l
         text = m.release_task_log(ado, found.get("id"), env, phase, task)
     except m.Stop:
         return ["    its log could not be read"]
+    if not seen or not seen[0].strip():
+        return ["    (the log of the last failed attempt could not be read: the two are not compared; read this one)"]
     known = {ado_logview.kind(ado_logview.clean(line)) for one in seen for line in one.splitlines()}
+    here, last = ado_logview.said([ado_logview.clean(line) for line in text.splitlines()]), ado_logview.said([ado_logview.clean(line) for line in seen[0].splitlines()])
     rows, told = [], set()
     for at, line in enumerate(text.splitlines(), 1):
         line = ado_logview.clean(line)
@@ -217,9 +237,12 @@ def only_there(ado, found: dict, env: dict, step: dict, seen: list, number) -> l
         if name and name not in known and name not in told:
             told.add(name)
             rows.append(f"    {at:>6}+ {ado_logview.short(line)}")
+        elif name in last and name not in told and len(here[name][1]) == 1 and len(last[name][1]) == 1 and here[name][1] != last[name][1]:
+            told.add(name)
+            rows.append(f"    {at:>6}~ {ado_logview.short(line)}   [the log below says: {ado_logview.short(next(iter(last[name][1])))}]")
     more = f"ado release-log {found.get('id')} --env \"{env.get('name')}\" --task \"{task.get('name')}\" --attempt {number}"
     if not rows:
-        return ["    its log says nothing that the log below does not say"]
+        return ["    its log has no kind of line that the log below has not, and no single number that differs (numbers that vary from line to line were not compared)"]
     return ["    ANOTHER log than the one below; only in this attempt:", *rows[:12], *([f"    ... {len(rows) - 12} more such lines"] if len(rows) > 12 else []), f"    ({more})"]
 
 
@@ -263,8 +286,9 @@ def release_why(ado, args) -> str:
                 lines.append(f"  (no log: {str(error)[:200]})")
             if text:
                 if args.out:
-                    one["whole_log"] = keep(args.out, f"release-{found.get('id')}-{re.sub(r'[^A-Za-z0-9_.-]+', '_', str(env.get('name')))}-task-{task.get('id')}.txt", text)
-                base, about = "", good[2] if good[0] is None else f"release {good[0].get('id')}, the last in which {env.get('name')} succeeded, ran no task of this name"
+                    one["whole_log"], not_kept = keep(args.out, f"release-{found.get('id')}-{re.sub(r'[^A-Za-z0-9_.-]+', '_', str(env.get('name')))}-task-{task.get('id')}.txt", text)
+                    lines += [not_kept] if not_kept else []
+                base, about = "", good[2] if good[0] is None else f"release {good[0].get('id')}, the last in which {env.get('name')} succeeded, has no task of this name in a job of this name that succeeded: not compared"
                 if good[0] is not None:
                     like = lambda step: [part for part in tasks_of(step) if part[2].get("name") == name and part[1] == job]  # noqa: E731 - used twice, here
                     ours, theirs = like(last), like(good[2])
@@ -336,6 +360,13 @@ def artifacts_text(ado, old: dict, new: dict) -> list:
             lines.append(f"    {alias}: new, {version_of(artifact)[1]}")
             continue
         (a, a_name, a_branch), (b, b_name, b_branch) = version_of(was[alias]), version_of(artifact)
+        if "?" in (a_name, b_name):
+            lines.append(f"    {alias}: Azure DevOps gives no version for it here: not compared")
+            continue
+        sources = [str(((one.get("definitionReference") or {}).get("definition") or {}).get("id") or "") for one in (was[alias], artifact)]
+        if sources[0] != sources[1]:
+            lines.append(f"    {alias}: from ANOTHER source: {((was[alias].get('definitionReference') or {}).get('definition') or {}).get('name') or sources[0]} {a_name} -> {((artifact.get('definitionReference') or {}).get('definition') or {}).get('name') or sources[1]} {b_name}")
+            continue
         if a == b if a and b else a_name == b_name:
             lines.append(f"    {alias}: the same ({b_name})")
             continue
@@ -353,6 +384,44 @@ def inputs_text(old: dict, new: dict, pad: str = "      ") -> list:
     return [f"{pad}{key}: {cut(key, old['inputs'].get(key))}\n{pad}{' ' * len(key)}  -> {cut(key, new['inputs'].get(key))}" for key in sorted(set(old["inputs"]) | set(new["inputs"])) if old["inputs"].get(key) != new["inputs"].get(key)]
 
 
+TOLD = {"workflowTasks", "inputs", "name", "displayName", "enabled", "condition", "continueOnError", "taskId", "version", "task", "definitionType", "refName", "rank"}  # compared as steps, or only a name for a machine
+
+
+def leaves(node, path: str = "") -> dict:
+    """{path: value} of what a nested setting holds."""
+    if isinstance(node, dict):
+        return {key: value for name, one in node.items() for key, value in leaves(one, f"{path}.{name}" if path else str(name)).items()}
+    if isinstance(node, list):
+        return {path: json.dumps(node, sort_keys=True, default=str)} if node else {}
+    return {} if node in (None, "", False, 0) else {path: node}
+
+
+def settings_text(old: dict, new: dict) -> list:
+    """The settings of a job (agent pool, demands, timeouts) and of a step beside its inputs that differ. A step's own environment variables: the names only."""
+    lines = []
+
+    def tell(where: str, a: dict, b: dict) -> None:
+        was, now = ({key: value for key, value in leaves({name: one for name, one in side.items() if name not in TOLD}).items()} for side in (a, b))
+        for key in sorted(set(was) | set(now)):
+            if was.get(key) != now.get(key):
+                lines.append(f"~ {where}: {key}: " + ("another value" if key.startswith("environment.") else f"{ado_logview.short(str(ado_defview.shown(key, was.get(key, '(not set)'))))} -> {ado_logview.short(str(ado_defview.shown(key, now.get(key, '(not set)'))))}"))
+
+    was, now = old.get("deployPhasesSnapshot") or [], new.get("deployPhasesSnapshot") or []
+    for at, phase in enumerate(now):
+        twin = next((one for one in was if one.get("name") == phase.get("name")), was[at] if at < len(was) else None)
+        if twin is None:
+            continue
+        tell(f"job {phase.get('name') or at + 1}", twin, phase)
+        count: dict = {}
+        for number, task in enumerate(phase.get("workflowTasks") or [], 1):
+            name = str(task.get("name") or task.get("displayName") or "")
+            count[name] = count.get(name, 0) + 1
+            same = [one for one in twin.get("workflowTasks") or [] if str(one.get("name") or one.get("displayName") or "") == name]
+            if len(same) >= count[name]:
+                tell(f"#{number} {name}", same[count[name] - 1], task)
+    return lines
+
+
 def steps_text(ado, old: dict, new: dict) -> list:
     if not old.get("deployPhasesSnapshot") or not new.get("deployPhasesSnapshot"):
         return ["    Azure DevOps gave no steps for " + ("the good release" if not old.get("deployPhasesSnapshot") else "this release") + ": not compared"]
@@ -366,9 +435,10 @@ def steps_text(ado, old: dict, new: dict) -> list:
             twins = [row for row in was if here and ado_defview.same_key(row) == ado_defview.same_key(here)]
             if here and len(twins) == 1:
                 lines += inputs_text(twins[0], here)
+    lines += ["    " + line for line in settings_text(old, new)]
     if groups:
         lines.append("    (the steps inside a task group are read as they are today: a change there does not show. Task groups: " + ", ".join(str(group.get("name") or key) + f" revision {group.get('revision')}" + (f", changed {m.when(group.get('modifiedOn'))}" if group.get("modifiedOn") else "") if group else str(key) for key, group in groups.items()) + ")")
-    return lines if any(not line.startswith("    (") for line in lines) else ["    the same steps with the same inputs", *lines]
+    return lines if any(not line.startswith("    (") for line in lines) else ["    the same steps, with the same inputs and settings", *lines]
 
 
 def variables_text(old: dict, new: dict) -> list:

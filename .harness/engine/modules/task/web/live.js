@@ -1534,7 +1534,7 @@ const LIVE = (function () {
   // how many. The colour is the most urgent one's. It opens to the list; a name opens the job's details.
   const jobRow = () => { const name = st.task ? st.task.split("/").pop() : ""; return (typeof STORE !== "undefined" && STORE.on() && name ? STORE.get(name) : null) || st.row; };  // before the store has the row: the Live answer's
   let openJob = "", backSig = "";
-  const when = (stamp) => timeWords(new Date(stamp * 1000).toISOString());
+  const lookedAt = (stamp) => timeWords(new Date(stamp * 1000).toISOString());
   const jobTable = (pairs) => h("table", null, pairs.filter((pair) => pair[1]).map(([key, value]) => h("tr", null, h("td", null, t("desk.live.job." + key)), h("td", null, value))));
   const far = (stamp) => shortClock(Math.max(0, stamp - JOBS.now()));
   const placeOf = (job) => [job.system, String(job.env || "").toUpperCase()].filter(Boolean).join(" \u00b7 ");
@@ -1546,7 +1546,7 @@ const LIVE = (function () {
       ["next", is && job.next_at ? t("desk.live.job.in", {time: far(job.next_at)}) : ""], ["guess", is && job.expect ? t("desk.live.job.about", {time: shortClock(job.expect)}) : ""],
       ["giveup", is ? t("desk.live.job.in", {time: far(job.created + job.give_up)}) : ""], ["then", job.then], ["job", lost ? t("desk.live.job.mayrun") : ""], ["agent", is ? t("desk.live.job.agent.wakes") : job.state === "stopped" ? "" : agentWord(job)]]);
   }
-  const jobOpen = (job) => h("div", {class: "wj-o"}, jobTable([["system", placeOf(job)], ["last", job.last_at ? [when(job.last_at), job.last && job.last !== "-" ? [" \u00b7 ", h("code", null, job.last)] : null] : ""],
+  const jobOpen = (job) => h("div", {class: "wj-o"}, jobTable([["system", placeOf(job)], ["last", job.last_at ? [lookedAt(job.last_at), job.last && job.last !== "-" ? [" \u00b7 ", h("code", null, job.last)] : null] : ""],
     ["then", job.then], ["looks", String(job.looks || 0) + (job.errors ? " \u00b7 " + job.errors + " \u2717" : "")], ["read", h("code", null, job.probe)],
     ["words", ["\u2713 ", h("code", null, job.done), job.fail ? [" \u00b7 \u2717 ", h("code", null, job.fail)] : null]], ["output", job.looks ? h("code", null, job.out) : ""]]));
   function backButton(icon, tip, act) {  // the one button of a line: it says what went wrong beside itself

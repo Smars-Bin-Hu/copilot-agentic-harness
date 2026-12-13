@@ -36,7 +36,7 @@ class NoTaskTests(RuleCase):
         self.assertIn("照拒绝理由里的下一步做", text)
         for gone in ("Task Level", "L1", "L2", "/l2", "orchestrator", "搜索最多", "预算", "verifier"):
             self.assertNotIn(gone, text)
-        self.assertLess(len(text), 440)  # it rides on every prompt; 420 until the line named the five commands that take --session-id and the one agents gave it to (W1-20: 435)
+        self.assertLess(len(text), 480)  # it rides on every prompt; 420 until the line named the five commands that take --session-id and the one agents gave it to (W1-20: 435); 471 since the entry rule says a look at a server or at files is a Q&A task
 
     def test_session_start_says_the_same(self) -> None:
         text = self.start("fresh")

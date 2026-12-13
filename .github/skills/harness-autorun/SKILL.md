@@ -16,11 +16,11 @@ board-order: 7
 
 Autorun is a mode of a task. The default agent does not do the steps itself: it calls the `worker` once per step of `TODO.md`, ticks the step, and goes on. A step that cannot be settled is parked (`[?]`) with its question in `QUESTIONS.md`, and the run goes on with the next one. The work is checked at the checkpoints of the plan. When no step can move, all open questions are asked at once.
 
-It hands over control, so only the user can switch it on: the Subagents window of the task page or the super agent's card of the board (`harness task autorun on --main-model M --worker-model W --compact N` is the same thing in a terminal, for the person only). No code is typed. The three picks are the model of the chat that schedules, the model of the worker, and the percent of the chat window at which the board compacts the chat. With Harness cost optimization on, a pick left out is `auto`: the model routing picks it ([which model runs what](../../../docs/06-cost-optimization.md#subagents-which-model-runs-what)). With it off, all three are needed. You cannot switch autorun on.
+It hands over control, so only the user can switch it on: the Subagents window of the task page or the super agent's card of the board (`harness task autorun on --main-model M --worker-model W --compact N` is the same thing in a terminal, for the person only). No code is typed. The three picks are the model of the chat that schedules, the model of the worker, and the percent of the chat window at which the board compacts the chat. With Harness cost optimization on, a pick left out is `auto`: the model routing picks it. With it off, all three are needed.
 
 How many workers run at once is the task's workers switch, set only by the person: `harness task subagents set --workers 2` (1 is off; with autorun on it means one at a time). The spend limit is the task's Credits limit (`harness task subagents set --credits N`). When Copilot's record of the spend cannot be read, the limit does not stop calls.
 
-The file formats (`TODO.md`, `QUESTIONS.md`) and who may write what are in [workspace.instructions.md](../../instructions/workspace.instructions.md).
+The format of `TODO.md` is in [workspace.instructions.md](../../instructions/workspace.instructions.md); the format of `QUESTIONS.md` is in [C](#c-park-do-not-stop).
 
 ## When to Use This Skill
 
@@ -53,9 +53,9 @@ All are needed before switching on. `cannot_turn_on` of `harness task autorun st
 
 ### B. The scheduling loop
 
-You only schedule and keep the record. Take the first open step (not `[x]`, not `[?]`) and:
+You only schedule and keep the record: you write `TODO.md`, `TASK.md`, `LOG.md` and `QUESTIONS.md` and no other file (the worker writes none of the four). Take the first open step (not `[x]`, not `[?]`) and:
 
-1. Call `worker` with the step's whole line copied unchanged from `TODO.md`, then the task path. The push names the model to pass (the routing's pick for the step, the step's own `(model: x)`, or the person's worker default). Pass it as the `model` of the call, exactly as written. With no push (a new session), use the step's `(model: x)`; with none, the first refusal names an allowed one. The same holds with autorun off and workers on: the board picks the worker's model from the task's brain level (never below Sonnet at medium thinking), refuses a call with no `model` or another one and names the right one, and the model of this chat does not limit it. The reviewer always runs on the strong model, whatever the level. When workers is 2 or more (`harness task autorun status` shows the number as `parallel`), see [Parallel workers](#parallel-workers) below.
+1. Call `worker` with the step's whole line copied unchanged from `TODO.md`, then the task path. The push names the model to pass (the routing's pick for the step, the step's own `(model: x)`, or the person's worker default). Pass it as the `model` of the call, exactly as written. With no push (a new session), use the step's `(model: x)`; with none, the first refusal names an allowed one. The reviewer always runs on the strong model, whatever the level. When workers is 2 or more (`harness task autorun status` shows the number as `parallel`), see [Parallel workers](#parallel-workers) below.
 2. Read the reply. The worker must have run the check the step's SOP names and reported the result. If it did not, call it again for the check.
 3. Tick the step in `TODO.md`, update `TASK.md`, and add one line to `LOG.md`: what was done, and a decision with its reason if there was one. Every step gets its line, with no exception. Go to the next step.
 
@@ -91,7 +91,7 @@ Only when the task's workers switch is 2 or more (the person sets it: `harness t
 - Take up to N open steps whose files do not overlap and that do not need each other's result, and call a worker for each **in the same reply**. Only then do they run together. N is the workers number.
 - A step with no `(files: ...)` that changes files: call one worker for it while no other worker runs, and wait for its reply. Never do it yourself.
 - Read the `DONE:`, `REFUSED:` and `QUESTION:` lines of each reply and nothing else. Tick each step, update `TASK.md` and add the `LOG.md` line when its own worker replies, as in B.
-- The call is refused, the step is not. A refused call does not park the step. You cannot wait: read the replies you have or do other work, then call again; with nothing else to do, end the turn and the run goes on. Do not call again at once.
+- The call is refused, the step is not. A refused call does not park the step. You cannot wait: read the replies you have or do other work, then call again; with nothing else to do, end the turn (in autorun the run goes on by itself). Do not call again at once.
 
 | Refusal says | What to do |
 | --- | --- |
@@ -118,7 +118,7 @@ You park a step; you do not stop the run. To park: mark the step `[?]` and write
 - [ ] Q3 (step 5) Which calendar marks a late order: business days or all days? | options: Business days / All days | why: the cut-off date of step 5 depends on it | took: none
 ```
 
-`options:` (the choices, split by ` / `) and `why:` (what depends on the answer) are optional, in either order, before `took:`. Give options when there are a few clear ones. The code parks too, with its own question: a step with no progress after several calls, a checkpoint whose checks are used up, a handoff to run outside the harness.
+`options:` (the choices, split by ` / `) and `why:` (what depends on the answer) are optional, in either order, before `took:`. Give options when there are a few clear ones. `Qn` counts from 1 and is never reused; `(step N)` is the `TODO.md` step (`(check N)` is a checkpoint whose checks are used up: the harness writes it, and when it is answered the checkpoint is checked again). `took: none` means the step is `[?]`; any other `took` means the step is done and the person confirms it at the end. An answered line is `[x]` with ` | answer: <answer>` added; an answer of several lines goes on in the lines right after it, each starting with `  > `: read them as part of the answer. The code parks too, with its own question: a step with no progress after several calls, a checkpoint whose checks are used up, a handoff to run outside the harness.
 
 In autorun you cannot write `PLAN.md`: the write is refused. Write the change you want as a question, and mark each step it touches `[?]`.
 
@@ -137,11 +137,8 @@ There is no time limit and no step limit. Run `harness task autorun off --reason
 
 ## Gotchas
 
-- **Do not take a detour around a refusal.** Do what it says (see the table in Parallel workers); park the step only as the rules say. A refusal by the gate is no reason to stop the run.
-- **Do not write `PLAN.md`.** The write is refused. Write the change as a question.
 - **Do not tick a step the worker did not finish.** The reviewer and the user check it.
 - **Do not settle a trade-off the plan does not cover.** The worker takes a safe way and reports it in `took`, or you park the step. The user decides at the end.
-- **Do not start a step after an unpassed checkpoint.** Check it first.
 - **Do not call a subagent other than `worker`, `reviewer` and `mapper`.**
 - **A new session carries on the same run.** Read `TASK.md`, `TODO.md` and `QUESTIONS.md`.
 
@@ -150,9 +147,7 @@ There is no time limit and no step limit. Run `harness task autorun off --reason
 | Issue | Solution |
 | --- | --- |
 | `task autorun on` says it cannot be switched on | Supply what it lists |
-| A worker call is refused busy, overlap or claimed | Read the replies you have or do other work, then call again. Do not park the step, do not split it |
 | The run stopped | `harness task autorun status`, read `stopped`, tell the user |
-| You must stop it | `harness task autorun off --reason "<why>"` |
 | The run is in `questions` | The person answers all questions (board, or `harness task autorun answer`); it then goes on by itself |
 | The user is back and wants it to go on after a stop | They switch it on again (Subagents window, or `harness task autorun on` with the three picks) |
 | The user wants to see progress | `harness task list --watch` or `harness task autorun status` |

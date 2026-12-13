@@ -60,7 +60,7 @@ When the switch is off (N is 1) and autorun is off, you may not call a mapper or
 
 ### C. Workers
 
-Follow [Parallel workers](../harness-autorun/SKILL.md#parallel-workers) of the skill `harness-autorun` (it holds with autorun off too) and [agents.instructions.md](../../instructions/agents.instructions.md): each call starts with the step's whole line from `TODO.md`, steps whose `(files: ...)` overlap never run together, and you tick the step and write the `LOG.md` line when its worker replies.
+Follow [Parallel workers](../harness-autorun/SKILL.md#parallel-workers) of the skill `harness-autorun` (its bullets hold with autorun off too) and [agents.instructions.md](../../instructions/agents.instructions.md): each call starts with the step's whole line from `TODO.md`, steps whose `(files: ...)` overlap never run together, and you tick the step and write the `LOG.md` line when its worker replies. Pass the worker's model as the `model` of the call: the step's own `(model: x)`, else the one the refusal of a call without it names (the board picks it from the task's brain level; the model of this chat does not limit it).
 
 ### D. Propose a new task
 
@@ -80,7 +80,6 @@ Follow [Parallel workers](../harness-autorun/SKILL.md#parallel-workers) of the s
 - **A mapper cannot fix anything.** It has no edit tools and no terminal. Do not ask it to "fix it while you are there"; it will report instead, and you decide what to change.
 - **One worker, one step.** Do not give a worker a list of steps, and do not send two workers to steps that share a file.
 - **Do not split work that needs one shared understanding**, such as the parts of one design. Each part goes its own way and they do not fit.
-- **Do not send mappers to read what you can read yourself.** Three to five files are faster and cheaper by hand.
 - **A mapper's summary is not fact.** For a key conclusion, check the cited lines yourself.
 - **Do not get around the limit with several rounds.** When the Credits limit refuses calls, finish with the summaries you have.
 - **One test task covers every environment.** When proposing the test task after development, propose one task, not one per environment (the same rule as `harness-task-fork`).
@@ -91,9 +90,8 @@ Follow [Parallel workers](../harness-autorun/SKILL.md#parallel-workers) of the s
 
 | Issue | Solution |
 | --- | --- |
-| A call of `mapper` or `worker` is refused because the switch is off | Do the work yourself. Say once, in one line, that switching Parallel subagents on would help and what it costs |
 | Refused because the Credits limit is reached | Finish with what you have; tell the person what is missing |
-| A worker call fails or never runs | Workers are Claude agents: the chat must run on a Claude model. Do the step yourself and tell the person |
+| A worker call fails or never runs | Workers are Claude agents: the chat must run on a Claude model. Outside autorun, do the step yourself and tell the person; in autorun, follow the skill `harness-autorun` |
 | The mappers run one after another | Send all the calls of a round in the same reply |
 | A mapper did not run and gave no error | The platform does not run it when its model is a class above the main model. Tell the person to change the main model, or the `model` in `mapper.agent.md` |
 | The summaries fill your context | Give a line limit in each brief; cut finer next time |

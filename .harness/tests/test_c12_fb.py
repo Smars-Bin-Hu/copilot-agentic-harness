@@ -596,6 +596,7 @@ const order = () => [], wordOf = () => "";
 const JOBS = {list: () => []};  // common.js: the watched jobs (1.9.33); none here
 st.full = new Map(); st.skew = 0; st.task = "t/a";
 """ + source + r"""
+paintBack = () => {};  // the line of background work and watched jobs is not what this test looks at
 const busy = {bound: true, state: "busy", started: "2026-11-08T10:00:00Z"};
 paintLife(busy);
 assert.strictEqual(label, "word.working");

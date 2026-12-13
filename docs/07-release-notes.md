@@ -1002,6 +1002,23 @@ To see which version you have: `harness --version`.
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
 
+## 2.0.7 (2026-12-13)
+
+### Added
+
+- **What changed since a stage last went well** (tool pack `ado` 0.6.0-smars.4, [its notes](../.harness/toolpacks/ado/STEPS.md)): `ado release-diff <release> --env STAGE` finds the last release in which the stage succeeded and lists what differs: artifact versions with their commits, the steps with their inputs and settings, the job's settings, the names of variables. It reads only, and never prints a variable's value.
+- **A skill for a failed release**, `ado-release-triage`: from the release to the cause, with the evidence each kind of cause needs. Without it the agent says "Likely cause" or "Cause not found", and what is missing.
+- `ado log` and `ado release-log` take `--lines A-B`; `ado release-log` takes `--attempt N`.
+
+### Changed
+
+- **`ado why` and `ado release-why` show a log by what is new in it.** They hold it against the same step's log of the last success, mark the lines that are new or have another number, fold lines that repeat, and say which lines were left out. Before, they picked lines with words such as "error", and the line with the real cause was often not among them. `--tail` does nothing in these two any more.
+- `ado release-why` also says which step failed (its `#N` and its script) and how each deployment attempt ended.
+- `--out` of `ado why`, `log`, `release-why`, `release-log` and `attachments` writes only below the folder the command runs in. Outside `.workspace` it makes new text files only and overwrites nothing.
+- A step's input that is a password by its name, or holds `password=` and the like, is not printed. A secret typed into a script in another way cannot be told.
+
+Checked against a stand-in server, with the commands and with a real agent; not yet on a real Azure DevOps.
+
 ## 2.0.6 (2026-12-12)
 
 ### Changed

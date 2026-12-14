@@ -1,6 +1,6 @@
 ---
 name: harness-my-task
-description: 'Open a task, go on with a task, switch tasks, raise the tier of a task. Use it first when the user wants files produced or changed (RCA, design, development plan, development, tests, knowledge base update); also when the user says "go on with task X", "switch to task X" or "this task has to change the repository now". Ask with numbered options until things are clear, then run harness task new, task open or task upgrade. To fork a task, use harness-task-fork. Keywords: my task, new task, open task, go on, continue task, switch task, upgrade task, task folder, TASK.md, task new, task open.'
+description: 'Open a task, go on with a task, switch tasks, raise the tier of a task. Use it first when the user wants files produced or changed (RCA, design, development plan, development, fix, tests, knowledge base update); also when the user says "go on with task X", "switch to task X" or "this task has to change the repository now". Ask with numbered options until things are clear, then run harness task new, task open or task upgrade. To fork a task, use harness-task-fork. Keywords: my task, new task, open task, go on, continue task, switch task, upgrade task, task folder, TASK.md, task new, task open.'
 type: workflow
 specificTo: generic
 ---
@@ -102,7 +102,7 @@ Closing is the user's acceptance. You never run `task close` (the gate refuses i
 | `dev`, `fix`, `kb` | Write `COMMIT-MESSAGE.md` in the task folder before `task promote --dry-run` (it refuses without one): a subject line of at most 72 characters, a blank line, the body (what changed and why); with several repositories, each one's body under `## <repository>`. Do not write a contributor line: the harness adds it. The promote is the acceptance. After it, do what its output says (a `dev` task's repository on a branch: put the test task's card, asking nothing; a `fix` gets no test card: the retest is in the task that found the defect) and stop. The board closes the task when nothing else waits. Do not run `task close`. |
 | `qa`, `test`, `rca`, `design`, `other` | Write a short summary (what you delivered, where to look) and run `harness task deliver --task <name> --summary "<text>"` (`--summary-file <path in the task folder>` for a longer one). Then stop. The task shows **to accept** on the board: the user presses **Accept and close** (no chat, no tokens), or **Not yet** and writes what is missing. Go on from their words and deliver again. A look or a chore on a ticket ends the same way: the answer is under `## Answer` in `TASK.md`, the summary is a few lines of it. The user may go on talking in this task before they accept it; after they accept and close it, a new question is a new task. |
 
-A test where the user skipped an environment: the summary says it was skipped on their word, and why; give the same line to `--skipped "<env>: <why>"`. A development task with no target repository to promote to is delivered the same way.
+A test where the user skipped an environment: the summary says it was skipped on their word, and why; give the same line to `--skipped "<env>: <why>"`. A development or fix task with no target repository to promote to is delivered the same way.
 
 `task deliver` is refused for a promoted development task. Steps of `TODO.md` that are not ticked stop it: tick them, or say why with `--todo-open "<why>"`.
 

@@ -127,7 +127,8 @@ def task_text(ctx: Context, data: Dict[str, Any]) -> str:
     else:
         head = say("task.inject.head.plain", task=name, round=data["round"])
     lines = [head + task_ops.next_step(ctx.root, name, data)]
-    if (tasks.task_dir(ctx.root, name) / tasks.REQ_FILE).is_file():
+    has_req = (tasks.task_dir(ctx.root, name) / tasks.REQ_FILE).is_file()
+    if has_req:
         lines.append(say("task.inject.req", task=name))
     if taskreview.state_of(data)["n"]:  # the count needs the digest of every result file: only when checks are on
         info = taskreview.summary(ctx.root, name, data)
@@ -139,7 +140,7 @@ def task_text(ctx: Context, data: Dict[str, Any]) -> str:
     from . import taskqueue  # imported late, as task_ops above
 
     approved = taskqueue.stage(ctx.root, data) == taskqueue.READY  # W1-06: once the person approved the promote, the rule says to run it, not that promote is not the agent's command
-    lines.append(say(WHERE.get(task_ops.step_of(ctx.root, name, data), "task.inject.where"), task=name)
+    lines.append(say(WHERE.get(task_ops.step_of(ctx.root, name, data), "task.inject.where"), task=name, req=say("task.inject.where.req") if has_req else "")  # no REQ.md (a fix, a light task): the rule names none
                  + say("task.inject.scope", task=name, decide=say("task.inject.decide.promote" if approved else "task.inject.decide")))
     page = task_ops.page_url(ctx.root, name)
     if page:  # the person follows the task on its page: links to task files can point there

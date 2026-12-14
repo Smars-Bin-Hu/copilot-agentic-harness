@@ -137,6 +137,34 @@ class WriteBackTests(AcceptCase):
         self.assertEqual(self.board().act("accept", NAME, "act")["status"], "closed")
         self.assertEqual(taskreopen.plan_of(self.root, NAME)["again"], ["plan"], "a new round asks for a new plan, never a requirement")
 
+    def test_a_fix_that_has_a_requirement_file_still_confirms_none(self) -> None:
+        """A REQ.md can come with a fix (a Q&A task raised to a fix, a file somebody wrote): nothing waits for it, nothing offers to confirm it, and the plan is approved without it."""
+        self.new(kind="fix")
+        template = (support.REPO / ".harness" / "contracts" / "templates" / "task" / "en" / "REQ.md").read_text(encoding="utf-8")
+        (self.task / "REQ.md").write_text(template, encoding="utf-8")
+        self.write_req()  # written, with the confirmation line not filled in: any other kind would wait here
+        self.assertEqual(taskreview.req_confirmed(self.root, TASK), False, "the file has the confirmation line, not filled in")
+        self.write_plan("# Plan\n\nDefect: a.sql lacks a column.\n\nSelf-test on DEV: skipped, because the test has no DEV.\n")
+        self.assertEqual(task_ops.req_state(self.root, TASK), "none")
+        self.assertEqual(task_ops.step_of(self.root, TASK, self.data()), "approve", "the plan, never the requirement first")
+        self.assertNotEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "req")
+        desk = taskdesk.desk(self.root, NAME)
+        self.assertEqual((desk["needs_req"], desk["req_unconfirmed"]), (False, False))
+        self.assertNotIn("confirm-req", [item["action"] for item in desk["actions"]])
+        self.assertEqual(taskstages.of(self.root, TASK)["steps"][0]["id"], "plan")
+        self.approve_plan(with_req=False)
+        self.assertTrue(tasks.plan_approved(self.root, TASK, self.data()))
+
+    def test_the_fixed_rule_names_req_md_only_in_a_task_that_has_one(self) -> None:
+        """Every prompt says where files go. A fix has no REQ.md, so the rule names none: the step text says "there is no REQ.md", and two voices in one prompt would have the agent write one."""
+        clause = messages.text("task.inject.where.req")
+        self.assertTrue(clause.strip())
+        self.new(kind="fix")
+        told = self.context(self.prompt("go on"))
+        self.assertIn(messages.text("task.inject.where", task=TASK, req=""), told)
+        self.assertNotIn(clause, told)
+        self.assertNotIn("{req}", told)
+
     def test_a_fix_with_no_target_is_delivered_on_its_fixed_standard(self) -> None:
         text = task_ops.finish_text(f"{tasks.TASKS_DIR}/fix-alone", {"kind": "fix", "target_mode": False})
         self.assertEqual(text, task_ops.say("task.finish.fix", name="fix-alone"))

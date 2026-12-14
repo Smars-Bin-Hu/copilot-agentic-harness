@@ -14,6 +14,7 @@ The **kind** decides what counts as done. The **tier** decides which files the f
 | RCA | `rca` | There is a chain of evidence: what was seen, logs, root cause, verification | medium |
 | Design, development plan | `design` | There are options and trade-offs | medium |
 | Development | `dev` | The changes match the approved plan, with a record of self-testing | full |
+| Fix: a small defect of something that exists | `fix` | The defect the plan names is fixed and a record shows it; the change stays inside that defect. No `REQ.md` and no requirement to confirm | full |
 | Testing | `test` | Cases and results are on disk | full |
 | Knowledge base update | `kb` | The source is clear; it goes through promote (once the knowledge base is registered as a target repository, straight into a commit on its main branch) | full |
 | Other: a broad question, a one-off look at a situation, hard to say which kind | `other` | No fixed standard: the agent proposes one and writes it into "Done when" in `REQ.md`, and you confirm it before the work starts (see the requirement below) | medium |
@@ -401,6 +402,7 @@ A task page opens with its **stages**, by the kind of task:
 | Question | none |
 | Root cause analysis, design, other | *doing*, *done* |
 | Development, knowledge base update | *requirement*, *plan*, *developing*, *write-back*, *done* (developing is from the approved plan to the approved write-back) |
+| Fix | *plan*, *developing*, *write-back*, *done* (no requirement step) |
 | Test | *guide*, one step for each environment of its guide (IST when it names none; a section `## Optional: UAT` is no step), *done* |
 
 The step that is now moves: yellow and blinking when it waits for you, blue and turning while the agent works, green with a tick when it is done, black when it has not started. It is worked out from the files each time, so a task that starts over (the requirement changed, a new round) falls back to its plan by itself, and a *round 2* mark says so. When you asked for independent checks, a row under the stages shows the reviewer and one mark for each check: not yet, running, passed or failed, and a stamp when all have passed.

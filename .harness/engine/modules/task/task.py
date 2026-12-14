@@ -657,10 +657,12 @@ def req_unfilled(root: Path, task: str) -> List[str]:
 
 
 def req_state(root: Path, task: str) -> str:
-    """`none`: no REQ.md or no confirmation line. `unwritten`: the template is still empty. `open`: written, not confirmed.
+    """`none`: no REQ.md, no confirmation line, or a kind that confirms none (`tasks.NO_REQ_KINDS`). `unwritten`: the template is still empty. `open`: written, not confirmed.
     `changed`: confirmed, and what it asks for is different now. `confirmed`."""
     from . import taskreview
 
+    if (tasks.read(root, task) or {}).get("kind") in tasks.NO_REQ_KINDS:  # a fix confirms no requirement, also when a REQ.md came with it (a Q&A task raised to a fix, a file somebody wrote): nothing waits, nothing is offered
+        return "none"
     confirmed = taskreview.req_confirmed(root, task)
     if confirmed is None:
         return "none"

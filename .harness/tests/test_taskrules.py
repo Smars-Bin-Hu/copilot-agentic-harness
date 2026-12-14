@@ -188,12 +188,12 @@ class WhereRuleTests(TaskCase):
     def check(self, where: str, step_key: str, **values: str) -> None:
         text = self.told()
         whole = task_ops.say(step_key, task=TASK, dev=f"{TASK}/DEV", plan=f"{TASK}/PLAN.md", req=f"{TASK}/REQ.md", **values).strip()
-        self.assertIn(task_ops.say(where, task=TASK), text, where)
+        self.assertIn(task_ops.say(where, task=TASK, req=task_ops.say("task.inject.where.req")), text, where)
         self.assertIn(whole, text, "the step is said whole in the prompt")
         self.assertIn(whole, task_ops.status(self.root, TASK)["next"], "and in what `task status` prints")
         for other in ("task.inject.where", "task.inject.where.approved"):
             if other != where:
-                self.assertNotIn(task_ops.say(other, task=TASK), text, other)
+                self.assertNotIn(task_ops.say(other, task=TASK, req=task_ops.say("task.inject.where.req")), text, other)
 
     def test_only_the_approved_step_shortens_the_rule_and_no_fact_is_lost(self) -> None:
         self.new()
@@ -213,4 +213,4 @@ class WhereRuleTests(TaskCase):
         self.new()
         with task_ops.locked(self.root, TASK) as data:
             data["handoff"] = {"what": "tests", "env": "DEV", "detail": "run the guide"}
-        self.assertIn(task_ops.say("task.inject.where", task=TASK), self.told())
+        self.assertIn(task_ops.say("task.inject.where", task=TASK, req=task_ops.say("task.inject.where.req")), self.told())

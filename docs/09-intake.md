@@ -42,7 +42,7 @@ the intake files and what you found there: every item with its source, the objec
 affects, and what does not fit.
 ```
 
-- `<type>` is the type of the task (RCA, development, test, design, knowledge base update, general).
+- `<type>` is the type of the task (RCA, development, fix, test, design, knowledge base update, general).
 - The domain part says to scan the domain you chose. With *none / other* it says not to scan the knowledge base; with no choice it tells the agent to ask you which, naming the domains there are. A task that already has a domain (`task set-domain`) uses it.
 - Under *Human adds* you write what you want the agent to know or do, if anything: a deadline, a part to leave alone, a pointer to the important sheet. It can stay empty.
 - The agent writes the rest (what to do, what not to do, done when, sources, what is not clear) into `REQ.md`, and you confirm that.

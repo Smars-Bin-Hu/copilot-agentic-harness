@@ -161,7 +161,7 @@ Details: [configuration](docs/03-configure.md).
 
 | Feature | What it does |
 | --- | --- |
-| **Tasks** | One folder per piece of work: `TASK.md`, `REQ.md`, `PLAN.md`, `TODO.md`, the log and the results. Kinds: question, root cause, design, development, testing, knowledge base update |
+| **Tasks** | One folder per piece of work: `TASK.md`, `REQ.md`, `PLAN.md`, `TODO.md`, the log and the results. Kinds: question, root cause, design, development, fix, testing, knowledge base update, other |
 | **The gate** | A Copilot extension asks the board to judge every tool call before it runs. Writes outside the task, `.git` changes and dangerous commands are refused; what the gate cannot judge does not pass |
 | **Approvals by code** | Confirming the requirement, approving the plan and the write-back each need a code you type on the task page. A git write is a card; a push to a protected branch or a force push is never approved |
 | **Independent checks** | n passes in a row from reviewers that never saw the author's reasoning, counted by code against the current version of the work |

@@ -7306,7 +7306,7 @@
   "desk.faces.open": "点击看全文。",
   "desk.faces.go.req": "需求已确认 (REQ.md)，请继续。",
   "desk.faces.go.plan": "计划已批准 (PLAN.md)，请按 TODO.md 继续。",
-  "desk.faces.go.promote": "promote (write-back repo) 已批准。请继续 promote，然后停下汇报。",
+  "desk.faces.go.promote": "promote (write-back repo) 已批准。请继续 promote，照它的输出做，然后停下汇报。",
   "desk.faces.go.recover": "仓库已还原，请重试 promote (write-back repo)。",
   "desk.faces.go.review": "独立检查已处理，请继续。",
   "desk.faces.go.sent": "发给 agent 的原文（英文）：",

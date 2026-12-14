@@ -7306,7 +7306,7 @@
   "desk.faces.open": "Click to read it all.",
   "desk.faces.go.req": "Requirement confirmed (REQ.md). Go on.",
   "desk.faces.go.plan": "Plan approved (PLAN.md). Go on with TODO.md.",
-  "desk.faces.go.promote": "Promote (write-back repo) approved. Go on with the promote, then stop and report.",
+  "desk.faces.go.promote": "Promote (write-back repo) approved. Go on with the promote and do what its output says, then stop and report.",
   "desk.faces.go.recover": "The repositories are put back. Try the promote (write-back repo) again.",
   "desk.faces.go.review": "The checks are decided. Go on.",
   "desk.faces.go.sent": "As sent to the agent (in English):",

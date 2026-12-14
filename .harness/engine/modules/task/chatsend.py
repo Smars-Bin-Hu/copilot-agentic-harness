@@ -46,7 +46,7 @@ OWED_CHARS = 1200  # characters of one of them: the line of a refused call is a 
 TEMPLATES = {
     "go-req": "Requirement confirmed (REQ.md). Go on.",
     "go-plan": "Plan approved (PLAN.md). Go on with TODO.md.",
-    "go-promote": "Promote (write-back repo) approved. Go on with the promote, then stop and report.",
+    "go-promote": "Promote (write-back repo) approved. Go on with the promote and do what its output says, then stop and report.",
 }
 PLAIN = {"go-recover": "The repositories are put back. Try the promote (write-back repo) again.", "go-review": "The checks are decided. Go on."}
 COMPACT_TEXT = "/compact"  # the one control mark the board sends, and only when the person pressed the compact button (`Board.compact`); no template holds it

@@ -52,7 +52,7 @@ class TemplateTests(unittest.TestCase):
     def test_the_templates_say_what_the_design_says(self) -> None:
         self.assertEqual(chatsend.template("go-req"), "Requirement confirmed (REQ.md). Go on.")
         self.assertEqual(chatsend.template("go-plan"), "Plan approved (PLAN.md). Go on with TODO.md.")
-        self.assertEqual(chatsend.template("go-promote"), "Promote (write-back repo) approved. Go on with the promote, then stop and report.")
+        self.assertEqual(chatsend.template("go-promote"), "Promote (write-back repo) approved. Go on with the promote and do what its output says, then stop and report.")
         self.assertEqual(chatsend.template("go-recover"), "The repositories are put back. Try the promote (write-back repo) again.")
         self.assertEqual(chatsend.template("stopped"), "")  # a wait with no template
 

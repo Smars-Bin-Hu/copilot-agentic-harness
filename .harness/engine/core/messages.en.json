@@ -1537,6 +1537,7 @@
   "kbcicd.no_folder": "There is no folder {folder}.",
   "kbcicd.no_pipeline": "No learned pipeline `{name}`. Learned: {known}.",
   "kbcicd.no_stage": "No stage `{stage}`. The stages: {known}.",
+  "kbcicd.step_of_stage": "No step `{step}` is written for a stage of {pipeline} with that number, but a stage that counts its own steps has it: {stages}. Ask with the stage: `harness kb cicd {pipeline} --stage {stage} --step {step}`.",
   "kbcicd.no_step": "No step `{step}` in {pipeline}. `harness kb cicd {pipeline}` lists them.",
   "kbcicd.no_object": "Nothing is called `{query}`: no learned pipeline, no object of a domain or of the map, no file (`<repository>/<path>`).",
   "kbcicd.many": "Several objects match. Ask again with the id of one.",

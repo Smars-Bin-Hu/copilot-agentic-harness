@@ -1,6 +1,6 @@
 ---
 name: ado-release-triage
-description: 'Find the root cause of a failed Azure DevOps classic release with the ado program: which step failed and what it ran, what its log says that the log of the last good release does not, what changed since then (commits, steps, variables), then the cause in the code, the data, a permission or the pipeline, each claim with its evidence, or a plain "not found" with what is missing. Use when the user asks why a release or a stage failed, what broke a deployment, or for the RCA of a release. Read only: it deploys and changes nothing. Keywords: release failed, stage failed, deployment failed, root cause, RCA, why did the release fail, what changed, release log.'
+description: 'Find the root cause of a failed Azure DevOps classic release with the ado program: the failed step, what its log says that the last good one does not, what changed since (commits, steps, variables), then the cause in the code, the data, a permission or the pipeline, with evidence, or a plain "not found". Use when the user asks why a release or a stage failed, or for its RCA. Read only: it deploys and changes nothing. Keywords: release failed, stage failed, deployment failed, root cause, RCA, what changed, release log.'
 type: workflow
 specificTo: generic
 ---

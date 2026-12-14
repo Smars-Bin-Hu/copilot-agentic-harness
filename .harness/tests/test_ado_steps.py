@@ -57,12 +57,27 @@ TASKS = [
     {"id": "sq-b", "name": "SqlRun", "friendlyName": "Run SQL (B)", "author": "Team B", "version": {"major": 1, "minor": 0, "patch": 0}, "inputs": []}]
 
 
+BUILD = {"id": 41, "name": "orders-build", "revision": 9, "path": "\\Data", "repository": {"id": "r-orders", "name": "orders", "defaultBranch": "refs/heads/main"},
+         "variables": {"FeedKey": {"value": None, "isSecret": True}}, "process": {"type": 1, "phases": [
+             {"name": "Build", "refName": "Job_1", "condition": "succeeded()", "steps": [
+                 {"displayName": "Restore", "refName": "", "enabled": True, "condition": "succeeded()", "task": {"id": "cmd-1", "versionSpec": "2.*", "definitionType": "task"}, "inputs": {"script": "nuget restore"}},
+                 {"displayName": "Set version", "refName": "ver", "enabled": True, "condition": "succeeded()", "task": {"id": "ps-2", "versionSpec": "2.*", "definitionType": "task"},
+                  "inputs": {"targetType": "inline", "script": "$v = 1\nWrite-Host $v", "apiToken": "typed-in"}, "environment": {"MODE": "fast"}},
+                 {"displayName": "Pack", "refName": "", "enabled": False, "condition": "succeeded()", "task": {"id": "cmd-1", "versionSpec": "2.*", "definitionType": "task"}, "inputs": {"script": "pack $(ver.number)"}},
+                 {"displayName": "Deploy group", "refName": "", "enabled": True, "task": {"id": "tg-9", "versionSpec": "1.*", "definitionType": "metaTask"}, "inputs": {}}]},
+             {"name": "Publish", "refName": "Job_2", "steps": None}]}}
+YAML_BUILD = {"id": 42, "name": "orders-ci", "revision": 2, "repository": {"id": "r-orders", "name": "orders", "defaultBranch": "refs/heads/main"}, "process": {"type": 2, "yamlFilename": "/pipelines/orders-ci.yml"}}
+SERVER_YAML = "steps:\n- script: echo hi\n"
+
+
 class Server:
     def __init__(self) -> None:
         import http.server
 
         self.sent: list = []
         sent = self.sent
+        self.posted: list = []
+        posted = self.posted
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_PUT(self) -> None:  # noqa: N802 - the name the server calls
@@ -72,12 +87,30 @@ class Server:
                 sent.append(("PUT", part.path, {key: values[0] for key, values in parse_qs(part.query).items()}, body))
                 self.answer(body)
 
+            def do_POST(self) -> None:  # noqa: N802 - Pipelines - Preview: the file given, or the one on the server, "expanded"
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                posted.append((urlsplit(self.path).path, body))
+                text = body.get("yamlOverride", SERVER_YAML)
+                if "broken" in text:
+                    self.answer({"message": "/pipelines/orders-ci.yml (Line: 3, Col: 1): Unexpected value 'broken'" + " x" * 400 + " END"}, 400)
+                else:
+                    self.answer({"finalYaml": "# expanded\n" + text})
+
             def do_GET(self) -> None:  # noqa: N802
                 part = urlsplit(self.path)
                 path, query = part.path, {key: values[0] for key, values in parse_qs(part.query).items()}
                 if path.endswith("/release/definitions") and query.get("$expand") == "environments":
                     rows = [DEFINITION, OTHER_DEFINITION]
                     self.answer({"value": [dict(row, environments=[{"name": env["name"]} for env in row["environments"]]) for row in rows] if LIST_WITHOUT_STEPS else rows})
+                elif path.endswith("/build/definitions"):
+                    rows = [BUILD, YAML_BUILD]
+                    if query.get("name"):
+                        rows = [row for row in rows if row["name"] == query["name"]] + ([{"id": 51, "name": "twin", "path": "\\A"}, {"id": 52, "name": "twin", "path": "\\B"}] if query["name"] == "twin" else [])
+                    self.answer({"value": [{key: value for key, value in row.items() if key != "process" or query.get("includeAllProperties") and not LIST_WITHOUT_STEPS} for row in rows]})
+                elif path.endswith("/build/definitions/41"):
+                    self.answer(BUILD)
+                elif path.endswith("/build/definitions/42"):
+                    self.answer(YAML_BUILD)
                 elif path.endswith("/release/definitions"):
                     self.answer({"value": [{"id": 7, "name": "orders-release"}, {"id": 8, "name": "billing-release"}]})
                 elif path.endswith("/release/definitions/7"):
@@ -262,8 +295,128 @@ class AdoSteps(HarnessTestCase):
         self.ok("step-set", "--taskgroup", "deploy-dacpac-group", "--step", "Publish dacpac", "--disable")
         self.assertFalse(self.put()[2]["tasks"][0]["enabled"])
         del self.fake.sent[:]
+        self.assertIn("could not be read whole", self.refused("step-add", "--taskgroup", "smoke-group", "--last", "--task", "PowerShell"), "never written back from the row of the list")
         self.assertIn("a task group has no stages", self.refused("step-set", "--taskgroup", "tg-9", "--stage", "DEV", "--step", "#1", "--disable"))
         self.assertIn("no task group nope; the task groups: deploy-dacpac-group, smoke-group", self.refused("step-set", "--taskgroup", "nope", "--step", "#1", "--disable"))
+
+    def test_a_step_moves_inside_its_job_and_nothing_else_changes(self) -> None:
+        for words, order, said in ((["--step", "#1", "--after", "Deploy database"], [1, 2, 0, 3, 4], "moved from #1 to #3"), (["--step", "#4", "--first"], [3, 0, 1, 2, 4], "moved from #4 to #1"),
+                                   (["--step", "Run load sql", "--last"], [0, 2, 3, 4, 1], "moved from #2 to #5"), (["--step", "#5", "--before", "#2"], [0, 4, 1, 2, 3], "moved from #5 to #2")):
+            out = self.ok("step-move", "--def", "7", "--stage", "DEV", *words)
+            expected = copy.deepcopy(DEFINITION)
+            tasks = expected["environments"][0]["deployPhases"][0]["workflowTasks"]
+            expected["environments"][0]["deployPhases"][0]["workflowTasks"] = [tasks[index] for index in order]
+            self.assertEqual(self.put()[2], expected, words)
+            self.assertIn(said, out)
+            del self.fake.sent[:]
+        for words in (["--step", "#2", "--after", "#1"], ["--step", "#2", "--before", "#3"], ["--step", "#1", "--first"], ["--step", "#5", "--last"], ["--step", "#2", "--after", "#2"]):
+            self.assertIn("is at that place already", self.refused("step-move", "--def", "7", "--stage", "DEV", *words), words)
+        self.ok("step-move", "--def", "7", "--stage", "DEV", "--step", "#1", "--last", "--check")
+        self.assertEqual(self.fake.sent, [], "a check writes nothing")
+
+    def test_a_step_is_taken_out_and_shown_whole(self) -> None:
+        out = self.ok("step-remove", "--def", "7", "--stage", "DEV", "--step", "#5")
+        expected = copy.deepcopy(DEFINITION)
+        del expected["environments"][0]["deployPhases"][0]["workflowTasks"][4]
+        self.assertEqual(self.put()[2], expected, "only that step is gone, not the other one of its name")
+        for text in ("the step Check counts taken out", "the step taken out, whole (#5):", "  Check counts  (disabled)", "    script = echo old", "History tab"):
+            self.assertIn(text, out)
+        del self.fake.sent[:]
+        self.assertIn("the job has none now", self.ok("step-remove", "--release", "52", "--stage", "IST", "--step", "Run load sql"))
+        self.assertEqual(self.put()[2]["environments"][1]["deployPhasesSnapshot"][0]["workflowTasks"], [])
+        del self.fake.sent[:]
+        out = self.ok("step-remove", "--taskgroup", "tg-9", "--step", "Publish dacpac")
+        self.assertEqual(names(self.put()[2]["tasks"]), ["Run smoke SQL"])
+        for text in ("used by release definitions: orders-release (DEV)", "used by classic build pipelines: orders-build", "Nothing here puts it back"):
+            self.assertIn(text, out)
+        del self.fake.sent[:]
+        out = self.ok("step-remove", "--def", "7", "--stage", "DEV", "--step", "#1", "--check")
+        self.assertTrue(out.startswith("check only, nothing written: "), out)
+        self.assertIn("    path = $(System.DefaultWorkingDirectory)", out)
+        self.assertEqual(self.fake.sent, [])
+        self.assertIn("2 steps of", self.refused("step-remove", "--def", "7", "--stage", "DEV", "--step", "Check counts"))
+        self.assertIn("is inProgress", self.refused("step-remove", "--release", "52", "--stage", "QAT", "--step", "#1"))
+        self.assertIn("--taskgroup", self.refused("step-remove", "--def", "7", "--stage", "DEV", "--step", "Run smoke SQL"))
+
+    def test_a_classic_build_pipeline_takes_every_step_command(self) -> None:
+        def after(change) -> dict:
+            body = copy.deepcopy(BUILD)
+            change(body["process"]["phases"][0]["steps"])
+            return body
+
+        self.ok("step-set", "--build", "orders-build", "--job", "Build", "--step", "Restore", "--input", "script=nuget restore -x", "--disable")
+        path, query, body = self.put()
+        self.assertTrue(path.endswith("/demo/_apis/build/definitions/41"), path)
+        self.assertEqual((query["api-version"], body["revision"]), ("7.1", 9))
+        self.assertEqual(body, after(lambda steps: steps[0].update(enabled=False, inputs={"script": "nuget restore -x"})))
+        del self.fake.sent[:]
+        out = self.ok("step-move", "--build", "41", "--job", "build", "--step", "Set version", "--after", "Pack")
+        self.assertEqual(self.put()[2], after(lambda steps: steps.insert(2, steps.pop(1))))
+        self.assertIn("look: Pack reads an output of Set version and now runs before it", out)
+        self.assertIn("Every run of this pipeline queued from now on", out)
+        del self.fake.sent[:]
+        self.assertIn("look: Pack reads an output of Set version and now runs before it", self.ok("step-move", "--build", "41", "--job", "1", "--step", "Pack", "--first", "--check"))
+        out = self.ok("step-remove", "--build", "41", "--job", "Build", "--step", "#2")
+        self.assertEqual(self.put()[2], after(lambda steps: steps.pop(1)))
+        for text in ("      | Write-Host $v", "    env MODE = fast", "    refName = ver", "apiToken = (not shown", "look: Pack reads an output of Set version, which is gone with it"):
+            self.assertIn(text, out)
+        self.assertNotIn("typed-in", out)
+        del self.fake.sent[:]
+        self.ok("step-add", "--build", "41", "--job", "Publish", "--first", "--like", "Set version", "--name", "Set again")
+        new = self.put()[2]["process"]["phases"][1]["steps"]
+        self.assertEqual((names(new), new[0]["refName"], new[0]["task"]["id"]), (["Set again"], "", "ps-2"), "a job that had no steps, a step of the other job")
+        del self.fake.sent[:]
+        self.ok("step-add", "--build", "41", "--job", "Build", "--last", "--task", "PowerShell@2", "--name", "Say hi", "--input", "script=echo hi")
+        new = self.put()[2]["process"]["phases"][0]["steps"][4]
+        self.assertEqual((new["displayName"], new["task"]), ("Say hi", {"id": "ps-2", "versionSpec": "2.*", "definitionType": "task"}))
+        self.assertNotIn("taskId", new)
+        del self.fake.sent[:]
+        for words, said in ((["--build", "41", "--step", "#1"], "has 2 jobs: say which with --job; its jobs: Build, Publish"), (["--build", "41", "--stage", "DEV", "--step", "#1"], "has no stages"),
+                            (["--build", "orders-ci", "--step", "#1"], "is a YAML pipeline: its steps are in /pipelines/orders-ci.yml of the repository orders (default branch main)"),
+                            (["--build", "twin", "--step", "#1"], "2 pipelines are named twin: 51 in \\A; 52 in \\B. Give the id"), (["--build", "nope", "--step", "#1"], "no pipeline named nope")):
+            self.assertIn(said, self.refused("step-remove", *words), words)
+
+    def test_the_steps_of_a_classic_build_are_read(self) -> None:
+        out = self.ok("pipeline", "41", "--steps")
+        for text in ("build pipeline 41  orders-build  revision 9  (classic)", "  #1 Restore", "  #3 Pack  (off)", "  #4 Deploy group  (task group deploy-dacpac-group)", "      #4.1 Publish dacpac", "Publish\n  -"):
+            self.assertIn(text, out)
+        one = self.ok("pipeline", "orders-build", "--step", "#2", "--job", "Build")
+        self.assertIn("    | Write-Host $v", one)
+        self.assertNotIn("typed-in", one + self.ok("--json", "pipeline", "41", "--steps"))
+        self.assertIn("is a YAML pipeline", self.refused("pipeline", "42", "--steps"))
+
+    def test_a_yaml_file_is_checked_without_a_run(self) -> None:
+        file = self.root / "DEV" / "orders" / "pipelines" / "orders-ci.yml"
+        file.parent.mkdir(parents=True)
+        file.write_text("steps:\n- script: echo hi\n- template: steps/load.yml\n- template: x.yml@shared\n# - template: old.yml\n", encoding="utf-8")
+        out = self.ok("yaml-check", "orders-ci", "--file", str(file), "--param", "env=ist")
+        (path, first), (_path, second) = self.fake.posted
+        self.assertTrue(path.endswith("/demo/_apis/pipelines/42/preview"), path)
+        self.assertEqual(first, {"previewRun": True, "resources": {"repositories": {"self": {"refName": "refs/heads/main"}}}, "templateParameters": {"env": "ist"}, "yamlOverride": file.read_text(encoding="utf-8")})
+        self.assertEqual((second["previewRun"], "yamlOverride" in second), (True, False))
+        for text in ("valid: Azure DevOps expands pipelines/orders-ci.yml", "no run was made", "read from the server, not from this computer (main; one with @ from its own repository): steps/load.yml, x.yml@shared. A change", "+- template: steps/load.yml"):
+            self.assertIn(text, out)
+        file.write_text(SERVER_YAML, encoding="utf-8")
+        self.assertIn("nothing in what Azure DevOps expands has changed", self.ok("yaml-check", "42", "--file", str(file), "--branch", "feature/x"))
+        self.assertEqual(self.fake.posted[-1][1]["resources"]["repositories"]["self"]["refName"], "refs/heads/feature/x")
+        del self.fake.posted[:]
+        self.assertIn("as it is on feature/x of pipeline 42", self.ok("yaml-check", "42", "--branch", "feature/x"))
+        self.assertEqual([(body["resources"]["repositories"]["self"]["refName"], "yamlOverride" in body, body["previewRun"]) for _path, body in self.fake.posted], [("refs/heads/feature/x", False, True), ("refs/heads/main", False, True)])
+        self.assertIn("say what to check", self.refused("yaml-check", "42"))
+        file.write_text("steps:\nbroken\n", encoding="utf-8")
+        said = self.refused("yaml-check", "42", "--file", str(file))
+        self.assertIn("(Line: 3, Col: 1): Unexpected value 'broken'", said)
+        self.assertIn("END", said, "the fault is not cut")
+        file.write_bytes("steps:".encode("utf-16"))
+        self.assertIn("is not UTF-8 text", self.refused("yaml-check", "42", "--file", str(file)))
+        file.write_text("steps:\n- script: 'echo template: no'\n  - template: ${{ parameters.t }}.yml  # x\n", encoding="utf-8")
+        self.assertIn("own repository): ${{ parameters.t }}.yml. A change", self.ok("yaml-check", "42", "--file", str(file)))
+        count = len(self.fake.posted)
+        other = file.with_name("other.yml")
+        other.write_text("x", encoding="utf-8")
+        self.assertIn("is not the YAML file of pipeline orders-ci: that is pipelines/orders-ci.yml", self.refused("yaml-check", "42", "--file", str(other)))
+        self.assertIn("is not a YAML pipeline", self.refused("yaml-check", "41", "--file", str(file)))
+        self.assertEqual(len(self.fake.posted), count, "nothing of another file is sent")
 
     def test_who_uses_a_task_group_is_never_none_on_a_list_without_steps(self) -> None:
         self.assertIn("used by release definitions: orders-release (DEV); billing-release (PROD) (of 2 release definitions)", self.ok("step-set", "--taskgroup", "tg-9", "--step", "#1", "--disable", "--check"))
@@ -309,12 +462,15 @@ class AdoStepsGate(TaskCase):
     def test_a_change_is_held_and_a_check_runs(self) -> None:
         self.new()
         for line in ("ado step-add --def orders-release --stage IST --after 'Run load sql' --like 'Run load sql' --name 'Run x' --check",
-                     "ado step-set --taskgroup deploy-dacpac-group --step '#1' --disable --check", "ado help releases"):
+                     "ado step-set --taskgroup deploy-dacpac-group --step '#1' --disable --check", "ado help releases",
+                     "ado step-remove --build orders-build --step '#1' --check", "ado var-set --def 7 --stage IST --var A=1 --check", "ado step-move --def 7 --stage IST --step '#1' --last --check",
+                     "ado pipeline 41 --steps", "ado yaml-check orders-ci --file DEV/orders/pipelines/orders-ci.yml"):
             self.assertEqual(self.term(line), {}, line)
         self.assertEqual(approvals.pending(self.root, 50, file=approvals.ACTIONS), [])
         for line in ("ado step-add --def orders-release --stage IST --after 'Run load sql' --like 'Run load sql' --name 'Run x' --input 'arguments=--sql x.sql'",
                      "ado step-add --def 7 --stage IST --last --task PowerShell --input script=a\\ --check",
                      "ado step-set --release 52 --stage IST --step '#1' --disable",
+                     "ado var-set --def 7 --stage IST --var A=1", "ado step-remove --build orders-build --step '#1'", "ado step-move --def 7 --stage IST --step '#1' --last", "ado step-remove --def 7 --stage IST --step '#1' # --check",
                      "ado step-set --taskgroup deploy-dacpac-group --step '#1' --input arguments=x"):
             before = len(approvals.pending(self.root, 50, file=approvals.ACTIONS))
             self.assertEqual(self.term(line)["permissionDecision"], "deny", line)
@@ -337,13 +493,13 @@ class AdoStepsGate(TaskCase):
         kind = json.loads((REPO / ".harness/toolpacks/ado/types/azure-devops.json").read_text(encoding="utf-8"))
         args = lambda line: cmdview.args_of(line, ["ado"])  # noqa: E731
         line = "ado step-add --def 'orders release' --stage IST --after 'Run load sql' --like 'Run load sql' --name 'Run x' --input 'arguments=--sql x.sql' --input workingDirectory=sql"
-        self.assertEqual(cmdview.say_of(args(line), kind["say"]), "Add a step to IST of release definition orders release")
+        self.assertEqual(cmdview.say_of(args(line), kind["say"]), "Add the step Run x to IST of release definition orders release")
         self.assertEqual(cmdview.note_of(args(line), kind["say"]), "Every release created from now on has the changed steps; releases already created do not")
         facts = cmdview.facts(line, kind["show"])
         self.assertEqual((facts["def"], facts["stage"], facts["after"], facts["like"], facts["name"], facts["input"]),
                          ("orders release", "IST", "Run load sql", "Run load sql", "Run x", "arguments=--sql x.sql, workingDirectory=sql"))
         line = "ado step-set --release 52 --stage IST --step 'Run load sql' --disable"
-        self.assertEqual(cmdview.say_of(args(line), kind["say"]), "Change a step of IST of release 52")
+        self.assertEqual(cmdview.say_of(args(line), kind["say"]), "Switch off the step Run load sql of IST of release 52")
         self.assertEqual(cmdview.note_of(args(line), kind["say"]), "Only this release changes; its definition does not")
         facts = cmdview.facts(line, kind["show"])
         self.assertEqual((facts["release"], facts["step"], facts["switch"]), ("52", "Run load sql", "disable"))
@@ -351,6 +507,28 @@ class AdoStepsGate(TaskCase):
         self.assertEqual(cmdview.say_of(args(line), kind["say"]), "Add a step to task group deploy-dacpac-group")
         self.assertIn("Every pipeline that uses this task group changes", cmdview.note_of(args(line), kind["say"]))
         self.assertEqual((cmdview.facts(line, kind["show"])["task"], cmdview.facts(line, kind["show"])["switch"]), ("PowerShell@2", "first"))
+        for line, said in (("ado step-remove --def 7 --stage IST --step 'Run load sql'", "Delete the step Run load sql from IST of release definition 7"), ("ado step-remove --release 52 --stage IST --step '#1'", "Delete the step #1 from IST of release 52"),
+                           ("ado step-remove --build orders-build --step Pack", "Delete the step Pack from build pipeline orders-build"), ("ado step-move --taskgroup tg --step Pack --first", "Move the step Pack in task group tg"),
+                           ("ado step-set --build 41 --step Pack --disable", "Switch off the step Pack of build pipeline 41"),
+                           ("ado step-set --def orders-release --stage IST --step 'Run load' --enable", "Switch on the step Run load of IST of release definition orders-release"),
+                           ("ado --conn ado step-set --release 52 --stage IST --step Load --disable 2>&1", "Switch off the step Load of IST of release 52"),
+                           ("ado step-set --def 7 --stage IST --step Load --disable --input 'arguments=-x'", "Change the step Load of IST of release definition 7"),
+                           ("ado step-set --def 7 --stage IST --step Load --input 'arguments=--disable'", "Change the step Load of IST of release definition 7"),
+                           ("ado step-set --build 41 --step Restore --input 'script=cmake --def X --stage Y --taskgroup T'", "Change the step Restore of build pipeline 41"),
+                           ("ado step-remove --taskgroup tg-9 --step 'cmake --build .'", "Delete the step cmake --build . from task group tg-9"), ("ado step-remove --step Pack --build=41", "Delete the step Pack from build pipeline 41")):
+            self.assertEqual(cmdview.say_of(args(line), kind["say"]), said)
+        for name in ("Publish pipeline artifact", "Run release 9", "Run item 123", "why 5 --taskgroup x"):
+            facts = cmdview.facts(f"ado step-remove --build orders-build --step '{name}'", kind["show"])
+            self.assertEqual((facts["build"], facts["step"], set(facts) & {"pipeline", "release", "item", "run", "taskgroup"}), ("orders-build", name, set()))
+        self.assertEqual(cmdview.facts("ado queue orders-ci --branch main", kind["show"])["pipeline"], "orders-ci")
+        line = "ado var-set --def orders-release --stage IST --var SqlServer=sql-ist-01 --new Batch=5"
+        self.assertEqual(cmdview.say_of(args(line), kind["say"]), "Change variables of IST of release definition orders-release")
+        facts = cmdview.facts(line, kind["show"])
+        self.assertEqual((facts["def"], facts["stage"], facts["var"], facts["new"]), ("orders-release", "IST", "SqlServer=sql-ist-01", "Batch=5"))
+        facts = cmdview.facts("ado stage-add --def 7 --like DEV --name QAT --after IST --start manual --var SqlServer=sql-qat-01", kind["show"])
+        self.assertEqual((facts["def"], facts["like"], facts["name"], facts["after"], facts["start"], facts["var"]), ("7", "DEV", "QAT", "IST", "manual", "SqlServer=sql-qat-01"))
+        facts = cmdview.facts("ado step-move --build orders-build --job Build --step Pack --after 'Set version'", kind["show"])
+        self.assertEqual((facts["build"], facts["job"], facts["step"], facts["after"]), ("orders-build", "Build", "Pack", "Set version"))
         self.assertEqual(cmdview.facts("ado release-set 52 --env IST --var A=1", kind["show"])["release"], "52", "release-set keeps its fact")
         self.assertEqual(cmdview.facts("ado retry 1201 --stage IST", kind["show"])["stage"], "IST", "retry keeps its fact")
 

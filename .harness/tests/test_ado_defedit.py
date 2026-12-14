@@ -192,6 +192,39 @@ class AdoDefEdit(HarnessTestCase):
         self.assertIn("has no stage PROD", self.refused("stage-add", "--def", "7", "--like", "PROD", "--name", "UAT"))
         self.assertIn("has no stage PROD", self.refused("stage-add", "--def", "7", "--like", "IST", "--name", "UAT", "--after", "PROD"))
 
+    def test_a_new_stage_gets_its_own_values_and_says_what_stays_the_same(self) -> None:
+        name = next(key for key, value in stage(2, "IST", secret=True)["variables"].items() if not value.get("isSecret"))
+        out = self.ok("stage-add", "--def", "7", "--like", "IST", "--name", "UAT", "--var", f"{name.lower()}=sql-uat", "--var", "Region=us")
+        envs = self.put()[3]["environments"]
+        self.assertEqual((envs[2]["variables"][name]["value"], envs[2]["variables"]["Region"]["value"]), ("sql-uat", "us"))
+        self.assertEqual(envs[1]["variables"], stage(2, "IST", secret=True)["variables"], "the stage copied keeps its values")
+        self.assertIn(f"-> sql-uat", out)
+        self.assertIn("Region: us  (its own value here; the definition has eu)", out)
+        del self.fake.sent[:]
+        self.assertIn(f"variables with the same value as in IST: {name}", self.ok("stage-add", "--def", "7", "--like", "IST", "--name", "UAT", "--check"))
+        self.assertIn("has no variable Servr; its variables:", self.refused("stage-add", "--def", "7", "--like", "IST", "--name", "UAT", "--var", "Servr=x"))
+        self.assertIn("is a secret variable", self.refused("stage-add", "--def", "7", "--like", "IST", "--name", "UAT", "--var", "Password=x"))
+
+    def test_var_set_changes_only_the_variables_named(self) -> None:
+        out = self.ok("var-set", "--def", "orders-release", "--stage", "qat", "--var", "Region=us", "--new", "BatchSize=500")
+        method, _path, _query, body = self.put()
+        expected = definition()
+        expected["environments"][2]["variables"].update(Region={"value": "us"}, BatchSize={"value": "500"})
+        self.assertEqual((method, body), ("PUT", expected))
+        self.assertIn("  BatchSize: 500  (new)", out)
+        del self.fake.sent[:]
+        out = self.ok("var-set", "--def", "7", "--var", "region=us")
+        expected = definition()
+        expected["variables"]["Region"]["value"] = "us"
+        self.assertEqual(self.put()[3], expected)
+        self.assertIn("  Region: eu -> us", out)
+        del self.fake.sent[:]
+        self.ok("var-set", "--def", "7", "--var", "Region=us", "--check")
+        for words, said in ((["--var", "Nope=1"], "has no variable Nope; its variables: Region, Token. A variable that is not there yet: --new Nope=<value>"), (["--new", "Region=1"], "has a variable Region already"),
+                            (["--var", "Token=1"], "is a secret variable"), (["--stage", "QAT", "--var", "Token=1"], "is a secret variable"), (["--new", "DbPassword=1"], "says it is a secret"), ([], "say what to change"),
+                            (["--stage", "NOPE", "--var", "Region=1"], "has no stage NOPE")):
+            self.assertIn(said, self.refused("var-set", "--def", "7", *words), words)
+
     def test_check_writes_nothing_for_both_commands(self) -> None:
         out = self.ok("stage-add", "--def", "7", "--like", "IST", "--name", "UAT", "--check")
         self.assertIn("check only, nothing written:", out)

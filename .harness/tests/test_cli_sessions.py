@@ -162,6 +162,7 @@ class RestartTests(BoardCase):
         made = first.make("kept")
         first.say(made["chat"], "turn-a", "first question")
         first.pump(first.ended(made["chat"], 1))
+        before = first.turns(made["chat"])[0]
         first.close()
 
         second = self.board()
@@ -173,6 +174,9 @@ class RestartTests(BoardCase):
         second.pump(lambda: second.bridge.sessions[made["session"]].loaded)
         second.chats[again["chat"]] = ahp.trimmed(second.link.subscribe(again["chat"]))
         self.assertEqual([turn["id"] for turn in second.turns(again["chat"])], ["turn-a"])
+        loaded = second.turns(again["chat"])[0]
+        self.assertTrue(before["startedAt"])
+        self.assertEqual([loaded.get(key) for key in ("startedAt", "duration", "usage")], [before.get(key) for key in ("startedAt", "duration", "usage")], "the page showed the time of the load, no model and no cost")
         second.say(again["chat"], "turn-b", "second question")
         second.pump(second.ended(again["chat"], 2))
         self.assertEqual([turn["id"] for turn in second.turns(again["chat"])], ["turn-a", "turn-b"])
@@ -415,6 +419,40 @@ class LinkRestartTests(LinkCase):
         self.assertTrue(until(lambda: [turn["state"] for turn in chatstream.read(self.root, TASK, made["chat"])["turns"]] == ["complete", "complete"]), chatstream.read(self.root, TASK, made["chat"]))
         time.sleep(0.5)
         self.assertEqual(self.written(made["chat"]), {self.stream_turns(made["chat"])[0]: 1, sent["turn"]: 1})
+
+    def test_after_a_restart_the_steps_keep_their_times_their_question_and_the_rounds_numbers(self) -> None:
+        """2.0.11: the page showed every step at the time of the load, lost the question, and the round said 0 calls: an empty turn of the same id stood first in the memory."""
+        first = self.link()
+        made = self.made_and_bound(first)
+        chat = made["chat"]
+        self.assertTrue(until(lambda: [turn["state"] for turn in chatstream.read(self.root, TASK, chat)["turns"]] == ["complete"]))
+        first.stop()
+        first.stop_host()
+        self.log.unlink()
+        turn = self.stream_turns(chat)[0]
+        call = {"kind": "toolCall", "toolCall": {"toolCallId": "c1", "toolName": "bash", "status": "completed", "success": True}}
+        asked = {"kind": "inputRequest", "request": {"id": "form-0", "message": "QAT too?"}, "response": "accept"}
+        kept = [json.loads(line) for line in chatstream.stream_file(self.root, TASK).read_text().splitlines()]
+        rows = [row for row in kept if row["k"] == "turn"] + [
+            {"k": "part", "chat": chat, "turn": turn, "i": 0, "t": [1000, 2000], "part": call}, {"k": "part", "chat": chat, "turn": turn, "i": 1, "t": [3000, 4000], "part": asked},
+            {"k": "part", "chat": chat, "turn": turn, "i": 2, "t": [5000, 0], "part": {"kind": "markdown", "id": "m", "content": "Done."}}] + [row for row in kept if row["k"] == "end"]
+        chatstream.stream_file(self.root, TASK).write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+        second = self.link()
+        self.assertTrue(until(lambda: second.status()["bound"] == 1), second.status())
+        second.receipt(TASK, turn)  # the page asks for the round's numbers before the history is there
+        self.in_use(second)
+
+        def steps() -> List[Any]:
+            return [(item.get("id"), item.get("t0")) for item in second.turn_items(TASK, turn)["items"]]
+        self.assertTrue(until(lambda: "session/load" in self.sent()), self.sent())
+        self.assertTrue(until(lambda: steps() == [("c1", 1000), ("q:form-0", 3000), ("m", 5000)]), steps())
+        time.sleep(1.5)  # a later look at the chat does not undo it
+        self.assertEqual(steps(), [("c1", 1000), ("q:form-0", 3000), ("m", 5000)])
+        with second.lock:
+            self.assertEqual([one["id"] for one in second.chats[chat]["state"]["turns"]], [turn], "the turn is there once")
+        numbers = second.receipt(TASK, turn)
+        self.assertEqual((numbers["calls"], isinstance(numbers["ms"], (int, float))), (1, True), numbers)
 
     def test_a_replayed_turn_the_record_does_not_hold_is_written_once(self) -> None:
         first = self.link()

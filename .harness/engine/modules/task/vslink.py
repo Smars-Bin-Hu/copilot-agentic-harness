@@ -2488,6 +2488,7 @@ class VsLink:
     def _notice(self, note: Dict[str, Any]) -> None:
         method, params = str(note.get("method") or ""), note.get("params") or {}
         stream: Optional[Tuple[str, List[Dict[str, Any]]]] = None  # (task, records due): written after the lock, never under it
+        whole: Optional[Tuple[str, str, str]] = None  # (task, chat, turn): a turn of a loaded chat's history that just came whole
         with self.lock:
             if method == "root/sessionAdded":
                 item = params.get("summary") or {}
@@ -2527,13 +2528,19 @@ class VsLink:
                 if isinstance(action, dict) and action.get("type") in ("chat/turnComplete", "chat/turnCancelled", "chat/error"):
                     self.just_sent.pop(channel, None)
                 if cached is not None and isinstance(action, dict):
+                    again = bool((action.get("_meta") or {}).get(cliway.REPLAYED)) if isinstance(action.get("_meta"), dict) else False
+                    if again and action.get("type") == "chat/turnStarted":
+                        self._forget_turn(cached, str(action.get("turnId") or ""))
                     ahp.reduce_chat(cached["state"], action)
-                    chatlive.stamp(cached, action, int(time.time() * 1000))  # before the stream takes the action: it stores the part times
+                    if not again:  # a step of a loaded chat's history did not happen now: its time is in the task's stream (`_replay_whole`)
+                        chatlive.stamp(cached, action, int(time.time() * 1000))  # before the stream takes the action: it stores the part times
                     if self.persist and chatstream.wants(action):  # 1.8.x: what the board sees of the chat is kept in the task's stream; collected here, written below once the lock is let go
                         try:
                             owner = self._stream_task(channel)
                             if owner is not None:
-                                stream = (owner[0], chatstream.take(cached, channel, action, owner[1]), channel if (action.get("_meta") or {}).get(cliway.REPLAYED) else "")
+                                stream = (owner[0], chatstream.take(cached, channel, action, owner[1]), channel if again else "")
+                                if again and action.get("type") == "chat/turnComplete":
+                                    whole = (owner[0], channel, str(action.get("turnId") or ""))
                         except Exception:  # the stream is a record beside the chat: a fault in it must never stop the chat
                             self.stream_lost += 1
                     cached["rev"] = cached.get("rev", 0) + 1  # the Live tab asks only for what changed since this number
@@ -2549,6 +2556,40 @@ class VsLink:
         if stream is not None and stream[1]:
             records = self._replay_new(stream[0], stream[2], stream[1]) if stream[2] else stream[1]
             self.stream_lost += chatstream.append(self.root, stream[0], records)
+        if whole is not None:
+            self._replay_whole(*whole)
+
+    @staticmethod
+    def _forget_turn(cached: Dict[str, Any], turn: str) -> None:
+        """2.0.11 (CLI way, under the lock): turn `turn` of a loaded chat's history is about to come whole. The empty one of the same id that stood for it goes, with the receipt made of it."""
+        state = cached["state"]
+        state["turns"] = [one for one in state.get("turns") or [] if not (isinstance(one, dict) and str(one.get("id") or "") == turn)]
+        (cached.get("receipts") or {}).pop(turn, None)
+        cached["marks"] = {}
+
+    def _replay_whole(self, task: str, chat: str, turn: str) -> None:
+        """2.0.11 (CLI way): the history Copilot CLI sends back has no times and no questions; the task's stream has both. A turn the stream holds to its end gets its parts from there. A call
+        the stream holds reduced keeps the words of the history, with the stream's times. The file is read without the lock; any fault leaves the turn as it came."""
+        try:
+            found = next((one for one in chatstream.read(self.root, task, chat)["turns"] if one["id"] == turn and one.get("state")), None)
+            if found is None or not found["parts"]:
+                return
+            with self.lock:
+                cached = self.chats.get(chat)
+                held = next((one for one in (cached or {}).get("state", {}).get("turns") or [] if isinstance(one, dict) and str(one.get("id") or "") == turn), None)
+                if cached is None or held is None or held.get("dropped"):
+                    return
+                came = {chatlive.part_id(part): part for part in held.get("responseParts") or [] if isinstance(part, dict) and part.get("kind") == "toolCall"}
+                parts = []
+                for part in found["parts"]:
+                    full = came.get(chatlive.part_id(part)) if part.get("cut") is True or part.get("open") is True else None
+                    parts.append(dict(full, **{key: part[key] for key in ("i", "t0", "t1") if key in part}) if full else part)
+                held["responseParts"] = parts
+                (cached.get("receipts") or {}).pop(turn, None)
+                cached["rev"] = cached.get("rev", 0) + 1
+                self.dirty = True
+        except Exception:  # noqa: BLE001 - beside the chat: the turn stays as Copilot CLI sent it
+            return
 
     def _replay_new(self, task: str, chat: str, records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """1.10 (CLI way): a chat loaded again sends its history as actions (marked `ahp.REPLAYED`) so the board's memory has it. Of those, only the turns the task's stream does not hold

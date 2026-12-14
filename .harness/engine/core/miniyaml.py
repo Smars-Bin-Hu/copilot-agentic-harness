@@ -39,7 +39,12 @@ def scalar(text: str) -> Any:
     if text in ("true", "false"):
         return text == "true"
     if len(text) >= 2 and text[0] == text[-1] and text[0] in "'\"":
-        return text[1:-1].replace("''", "'") if text[0] == "'" else json.loads(text)
+        if text[0] == "'":
+            return text[1:-1].replace("''", "'")
+        try:
+            return json.loads(text)
+        except ValueError as error:  # a backslash of a query or a path: every reader catches YamlError only
+            raise YamlError(f"a value in double quotes cannot be read (use single quotes): {text[:80]}") from error
     if text == "{}":
         return {}
     if text.startswith("[") and text.endswith("]"):

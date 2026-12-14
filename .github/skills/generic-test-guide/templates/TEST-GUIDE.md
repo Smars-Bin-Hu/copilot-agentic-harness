@@ -8,7 +8,7 @@ Order: DEV, then IST, then UAT. Start the next only when the one before passed. 
 
 Runner: <agent | person>
 
-**Known about this environment**: <from environment.md; UNKNOWN where it says nothing>
+**Known about this environment**: <what the user, a connection or a domain skill says; UNKNOWN for the rest>
 
 ### Before you start
 

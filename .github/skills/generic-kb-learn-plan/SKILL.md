@@ -38,13 +38,13 @@ The aim is a **base**, not a perfect knowledge base: every card says which commi
 1. **Entry points.** Take them from the user, from the domain's row in the knowledge base's `README.md`, or as leads from a research note. Check each with `harness kb near <name> --down`:
    - One match: keep its id.
    - Several: ask the user which.
-   - None: it is in no repository. It becomes a `code` request (step 3), not an entry point.
+   - None: it is in no repository. It becomes an open question (step 3), not an entry point.
 2. **Order.** `harness kb order --entry <id> --entry <id> ... --json`. Add `--stop <id>` for what the user says is outside the domain (a framework, another team's code). When the knowledge base has the domain already (partly learned), add `--path <its folder in the knowledge base>` so what is learned is left out.
 3. **Read what the script flags**, and decide each with the user, not alone:
    - `shared`: used by other domains too. Learned once in `shared/`. Ask whether it is there already.
    - `stopped_at`, `outside`: boundaries. Each gets a line in `boundaries` of `domain.yaml`.
-   - `missing`: used but defined in no file. `harness kb gaps` tells whether git had it once. Each is a `code` request.
-   - `dynamic`: SQL or a call known only at run time. Each object gets one `runtime` request: what value, and a read-only query the user can run (from the toolkit's `inventory/` when it has one).
+   - `missing`: used but defined in no file. `harness kb gaps` tells whether git had it once. Each is an open question: where is its code.
+   - `dynamic`: SQL or a call known only at run time. Each object gets one open question: what value, and a read-only query the user can run (from the toolkit's `inventory/` when it has one).
    - `obsolete`: retired code still used. Ask whether to learn it.
    - `cycles`: objects that use each other. They are learned in one batch; say so.
    - `large`: objects of 400 lines or more. Each is a batch of its own and is read in parts; name them in the plan, they take the longest.
@@ -57,8 +57,8 @@ The aim is a **base**, not a perfect knowledge base: every card says which commi
 6. **Write `TODO.md`**, one step per line, in this order: "Make the empty domain"; one line per batch ("Batch 3: sp, 18 objects, 1420 lines: <the first ids>"); "Architecture (generic-kb-learn-synthesize)"; "Write back the domain".
 7. **Wait for the user to approve the plan.** Change it until they say yes. Write each decision the user makes (what is shared, a boundary, the size of batches) into `LOG.md` and into the plan's "Decided" section.
 8. **After the yes, the empty domain**, in `DEV/<kb repo>/domains/<domain>/`: fetch the domain folder when the knowledge base has it; otherwise make it from the templates in `.harness/contracts/kb/templates/`:
-   - `domain.yaml`: `sources` with the base commit of each repository (`harness target list`), `entry_points: []` (the entry points are learned last; synthesize fills it in), `boundaries`, `excluded`, `open_questions`.
-   - `objects/index.jsonl` empty, `architecture.md` with its empty sections, `environment.md` and `requests.md` from their templates, the requests of step 3 as rows with status `open`.
+   - `domain.yaml`: `sources` with the base commit of each repository (`harness target list`), `entry_points: []` (the entry points are learned last; synthesize fills it in), `boundaries`, `excluded`, `open_questions` (those of step 3: `id`, `object`, `level`, and `note` and `how` in single quotes, on one line).
+   - `objects/index.jsonl` empty, `architecture.md` with its empty sections.
    - `discovery/learn-plan.md` (a copy of the approved `PLAN.md`) and `discovery/research.md` (when there is one).
    - `harness kb check --path <that folder>` until no error. Tick the step, and go on with the first batch: `generic-kb-learn-batch`.
 
@@ -68,15 +68,15 @@ The aim is a **base**, not a perfect knowledge base: every card says which commi
 - **Nothing is learned before the plan is approved.** `DEV/` stays closed until then.
 - **A research note is model output or a runbook, not code.** Do not copy its sentences into a card or `architecture.md`. Only the code makes a fact `verified`.
 - **The entry points are the user's call.** `kb split` and a research note propose; the user confirms.
-- **Do not ask for every request now.** Requests go into `requests.md`; the batch that needs one asks for it at its stop.
+- **Do not ask every open question now.** They go into `open_questions`; the batch that needs one asks it at its stop.
 - **Batch numbers change** as batches are learned (`--path` leaves the learned out). `TODO.md` names the objects of each batch; the next batch is always the first batch of `kb order ... --path <the domain folder in DEV>`.
 
 ## Troubleshooting
 
 | Issue | Solution |
 |-------|----------|
-| "No object in the map is called ..." | A name from a note that is not in the code: a `code` request, or ask the user for the right name |
+| "No object in the map is called ..." | A name from a note that is not in the code: an open question, or ask the user for the right name |
 | One batch holds nearly everything | Something used everywhere is not cut as shared: lower `--shared-min`, or `--stop` at it |
-| `missing` is long | The toolkit may not know a kind of file. Check three of them before writing requests; fix the toolkit with `generic-kb-toolkit-build` |
+| `missing` is long | The toolkit may not know a kind of file. Check three of them before writing open questions; fix the toolkit with `generic-kb-toolkit-build` |
 | A job the user knows runs is not in the map | Its file is skipped (a retired folder, an unusual suffix) or it is started by name. `kb index` refuses an id the map does not have: fix the toolkit before that job's batch |
 | "No such domain" from `task new --domain` | The task is not of kind `kb`. Only a `kb` task may name a domain the knowledge base does not have yet |

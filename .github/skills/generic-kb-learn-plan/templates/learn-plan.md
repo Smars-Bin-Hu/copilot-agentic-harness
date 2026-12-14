@@ -35,10 +35,10 @@ Objects in all: <n>. In this one task: <number of batches> batches, then the arc
 | Name | Why it is not learned here |
 | --- | --- |
 
-## Requests (go into requests.md)
+## Open questions (go into open_questions of domain.yaml)
 
-| Object | Kind | Why | How to get it |
-| --- | --- | --- | --- |
+| Object | What is not known, and why it matters | What would settle it |
+| --- | --- | --- |
 
 ## Research note: claims against the map
 

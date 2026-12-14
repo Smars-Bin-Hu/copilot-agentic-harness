@@ -344,14 +344,14 @@ const DOCK = (function () {
     }
     const state = (item) => (item.task ? [t("dock.kb.state.task") + " ", h("a", {href: "/task/" + encodeURIComponent(item.task)}, item.task)] : t(item.done ? "dock.kb.state.done" : item.listed ? "dock.kb.state.listed" : "dock.kb.state.open"));
     function domainTable(list, full) {
-      const heads = ["domain", ...(full ? ["state"] : []), "cards", "learned", "stale", "requests", "read", ""];
+      const heads = ["domain", ...(full ? ["state"] : []), "cards", "learned", "stale", "questions", "read", ""];
       const row = (item) => {
         const stale = staleOf(item), todo = action(item);
         const bar = h("span", {class: "kb-bar-line", title: percent(item) + "%"}, h("i", {style: "width:" + percent(item) + "%"}));
         const button = todo ? h("button", {type: "button", class: "act kb-mini"}, chatGlyph(), todo[0]) : null;
         if (button) button.addEventListener("click", leave(() => todo[1](item)));
         return h("tr", null, h("td", {class: "kb-name"}, h("b", null, item.domain)), full ? h("td", null, state(item)) : null, h("td", {class: "kb-num"}, String(item.cards || 0)), h("td", null, bar, item.to_learn ? h("span", {class: "sub kb-left"}, t("dock.kb.left", {n: item.to_learn})) : null),
-          h("td", {class: "kb-num" + (stale ? " kb-hot" : "")}, stale === undefined ? "…" : stale === null ? "?" : stale ? String(stale) : "-"), h("td", {class: "kb-num"}, String(item.requests_open || 0)), h("td", {class: "kb-num"}, readText(item)), h("td", {class: "kb-do"}, button));
+          h("td", {class: "kb-num" + (stale ? " kb-hot" : "")}, stale === undefined ? "…" : stale === null ? "?" : stale ? String(stale) : "-"), h("td", {class: "kb-num"}, String(item.questions_open || 0)), h("td", {class: "kb-num"}, readText(item)), h("td", {class: "kb-do"}, button));
       };
       return h("div", {class: "scroll"}, h("table", {class: "md kb-table"}, h("thead", null, h("tr", null, heads.map((key) => h("th", null, key ? t("dock.kb.col." + key) : "")))), h("tbody", null, list.map(row))));
     }
@@ -378,7 +378,7 @@ const DOCK = (function () {
       const parts = [rest.planned ? t("dock.kb.later.planned", {n: rest.planned}) : "", rest.learning ? t("dock.kb.later.learning", {n: rest.learning}) : ""].filter(Boolean).join(" \u00b7 ");
       return h("div", {class: "kb-tiles"}, later(tile(String(found.totals.domains), t("dock.kb.tile.domains")), more ? [t("dock.kb.later.domains", {n: more}), parts] : null),
         later(tile(String(found.totals.cards), t("dock.kb.tile.cards")), rest.cards ? [t("dock.kb.later.cards", {n: rest.cards}), t("dock.kb.later.cards.where")] : null),  // the knowledge base's own (kbstatus.totals, as the Map and Settings); what is not written back is in the hover
-        tile(extra ? String(extra.stale) : waiting, t("dock.kb.tile.stale"), extra && extra.stale ? "hot" : ""), tile(String(found.requests_open), t("dock.kb.tile.requests")), tile(extra ? String(extra.form_errors) : waiting, t("dock.kb.tile.errors"), extra && extra.form_errors ? "bad" : ""));
+        tile(extra ? String(extra.stale) : waiting, t("dock.kb.tile.stale"), extra && extra.stale ? "hot" : ""), tile(String(found.questions_open), t("dock.kb.tile.questions")), tile(extra ? String(extra.form_errors) : waiting, t("dock.kb.tile.errors"), extra && extra.form_errors ? "bad" : ""));
     }
     const legend = () => h("p", {class: "sub kb-legend"}, chatGlyph(), t("dock.kb.legend"));
     const FIRST = 6;  // the rows of Overview; the rest are in Domains. What asks for something comes first

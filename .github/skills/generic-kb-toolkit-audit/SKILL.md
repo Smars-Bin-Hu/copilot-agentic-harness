@@ -52,7 +52,7 @@ board-step: toolkit
 - **A reading is not truth either.** Only a difference checked at its line counts against the map.
 - **Small types say little.** 5 objects with 3 uses each is 15 uses: one miss is 93%. Where a type is near the bar, take more of it (`--type <t> --per-type 15`).
 - **Look at the kinds of misses, not only the numbers.** One form the toolkit never sees (a call through a synonym, a package run by a variable) can be rare in the sample and common in the code.
-- **Dynamic code is out of reach of any map.** It is listed (`dynamic`) and asked for (`requests.md`), not counted as a miss.
+- **Dynamic code is out of reach of any map.** It is listed (`dynamic`) and asked for (`open_questions` of `domain.yaml`), not counted as a miss.
 
 ## Troubleshooting
 

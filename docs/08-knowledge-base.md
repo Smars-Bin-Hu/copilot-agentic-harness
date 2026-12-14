@@ -11,7 +11,7 @@ For a team that wants its agent to know its code base: how the harness helps you
 ## The idea
 
 - **The code is the source of truth.** The knowledge base is an index and a summary of it, read first because it is cheaper. Where the two disagree, the code wins.
-- **It is a base, not a finished book.** About 95% of it can come from the code. The rest (what runs in which environment, what failed and why) is added over time, by tasks, RCAs and what people export. So it does not try to be complete on day one. It tries to be **honest**: every card says which commit it was read at, and every gap is written down where the next reader sees it.
+- **It is a base, not a finished book.** About 95% of it can come from the code. The rest (traps, rules only people know, code that is in no repository) is added over time, by tasks and by what people answer. So it does not try to be complete on day one. It tries to be **honest**: every card says which commit it was read at, and every gap is written down where the next reader sees it.
 - **Scripts do the structure; the model does the meaning.** Which objects exist, who uses what, in what order to learn them, whether a card's relations are right: a script, the same every time, no tokens. What an object is for, its rules, its traps: the model, reading the code.
 - **Every step is checked before it lands.** Each step is a task with a plan you approve and a write-back you approve. Scripts check what can be checked: the form, the relations, the cited lines, the flows.
 - **The harness never connects to an environment.** What only an environment can tell, a person runs and gives; the agent asks for it in a fixed place.
@@ -28,8 +28,6 @@ knowledge-base/
     domain.yaml                        entry points, boundaries, open questions, the commits it was learned at
     objects/index.jsonl                one line per object: its source and the git sha it was read at
     objects/<type>.md               3. the cards, one file per type (sp.md, jobs.md, tables.md ...)
-    environment.md                     facts of one environment, from results a person gave
-    requests.md                        what a person must still give
     discovery/                         inputs, not facts: research notes, the learn plan
   toolkit/                             how the map reads your code (below)
 <the code>                          4. the source of truth
@@ -43,7 +41,7 @@ The form is fixed and checked by `harness kb check`: the [standard](../.harness/
 flowchart LR
     T[Toolkit<br/>once] --> M[Map<br/>each time] --> A[Audit] --> D[Domains<br/>once]
     D --> P[Learn plan] --> B[Batches<br/>one task each] --> S[Architecture]
-    S --> K[Keep it true<br/>refresh, capture, requests]
+    S --> K[Keep it true<br/>refresh, capture, questions]
 ```
 
 | Step | Say in Copilot | The script | The model | You approve | Result |
@@ -95,7 +93,7 @@ No map of code is complete, and the harness cannot promise yours is. It can meas
 
 The audit reads a sample **blind**: the agent writes down every use it finds in the code before it looks at the map. Every difference is then looked up again at its line. A misreading is corrected, and only what is left counts against the map. The bar is 0.95 for both, per type. Below it, the differences are the examples the toolkit is fixed with.
 
-**What no map sees**: SQL built at run time (`EXEC(@sql)`), a package chosen by a variable, configuration rows kept only in production, synonyms and linked servers it was not taught. These are marked `dynamic` or `outside`, and become requests, not guesses.
+**What no map sees**: SQL built at run time (`EXEC(@sql)`), a package chosen by a variable, configuration rows kept only in production, synonyms and linked servers it was not taught. These are marked `dynamic` or `outside`, and become open questions, not guesses.
 
 ### When the map finds too little: work started by name
 
@@ -117,7 +115,7 @@ Sort each hidden use by what the map can be taught:
 | A wrapper given a literal name | Teach the toolkit the wrapper (`by_name` in the sample toolkit). The map then has the use for every caller |
 | A loop over configuration rows that a script in a repository writes | Teach the toolkit the script, or declare each use in `toolkit/declared.jsonl` with the script line as evidence |
 | Files no extractor is given | Add a glob. Until then the objects are not in the map, and `kb index` refuses them |
-| A name built at run time, or rows only in production | It stays `dynamic`: a `runtime` request, not a guess |
+| A name built at run time, or rows only in production | It stays `dynamic`: an open question, not a guess |
 
 What the agent does when it meets this:
 
@@ -130,10 +128,15 @@ The rules are in [map.md](../.harness/contracts/kb/map.md#calls-by-name-configur
 
 ## What the code cannot tell
 
-Two files of each domain hold what only people or environments know:
+`open_questions` in the `domain.yaml` of each domain holds what only people can settle: code that is in no repository (`kb gaps` says where git had it last), a value known only at run time, sources that disagree, a decision. An entry names the object, says what is not known and why it matters, and gives a read-only command or query a person can run as it is. The agent asks at its next stop, never in the middle of work.
 
-- **`requests.md`**: one row per thing a person must give, with its kind: `code` (a source in no repository; `kb gaps` says where git had it last), `runtime` (a value of one environment), `history` (something to find in git), `decision`. Each row has a read-only command or query the person can run as it is, and a status: `open`, `answered` (when, by whom, where it went), or `declined` (and it is not asked again). The agent asks at its next stop, never in the middle of work.
-- **`environment.md`**: one fact a row (is a job enabled, its schedule, what a rule table holds), with the environment, the date, the object, **the sha of its code that day**, and who gave it. When the code moves on, you can see the fact was seen against older code.
+- **Answered**: the answer goes into the card and the entry is taken out.
+- **Refused**: the entry stays with `declined: <why>`, and is not asked again.
+- `harness kb show <object>` gives the open questions of an object with its card; `harness kb status` and the Knowledge page count them.
+
+**What does not go in**: what happened on one day (a run, a failure, one RCA after another), and the state of an environment (is a job enabled, its schedule there). What an RCA found that stays true goes to a card or to the traps of `architecture.md`.
+
+A domain written before may still hold `environment.md`, `requests.md`, `exam.md` or `tasks/`. Nothing reads them any more, and nothing deletes them. `harness kb check` warns while a `requests.md` has rows without an answer: move those to `open_questions`.
 
 ## Versions: as of when
 

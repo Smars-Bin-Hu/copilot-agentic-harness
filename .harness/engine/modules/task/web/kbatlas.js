@@ -63,7 +63,7 @@ const ATLAS = (function () {
     function stateOf(item) { return item.left ? "learning" : item.done ? "done" : "open"; }
     function node(item) {
       const share = item.cards + item.left ? Math.round(item.cards / (item.cards + item.left) * 100) : 0;
-      const flags = [item.outdated ? h("span", {class: "ka-flag"}, t("dock.atlas.outdated", {n: number(item.outdated)})) : null, item.requests ? h("span", {class: "ka-flag"}, t("dock.atlas.asks", {n: item.requests})) : null];
+      const flags = [item.outdated ? h("span", {class: "ka-flag"}, t("dock.atlas.outdated", {n: number(item.outdated)})) : null, item.questions ? h("span", {class: "ka-flag"}, t("dock.atlas.questions", {n: item.questions})) : null];
       const button = h("button", {type: "button", class: "ka-node " + stateOf(item), title: item.name}, h("span", {class: "ka-name"}, h("i"), h("b", null, item.name)),
         h("span", {class: "ka-sub"}, h("span", null, t("dock.atlas.cards", {n: number(item.cards)})), flags), h("span", {class: "ka-bar"}, h("span", {style: "width:" + share + "%"})));
       button.addEventListener("click", (event) => { event.stopPropagation(); st.pick = st.pick === item.name ? "" : item.name; paint(); });
@@ -180,7 +180,7 @@ const ATLAS = (function () {
         return;
       }
       const kinds = Object.entries(item.types).sort((one, two) => two[1] - one[1]).map(([kind, count]) => kind + " " + number(count)).join(" · ");
-      const notes = [item.left ? t("dock.atlas.left", {n: number(item.left)}) : null, item.outdated ? t("dock.atlas.outdated", {n: number(item.outdated)}) : null, item.requests ? t("dock.atlas.asks", {n: item.requests}) : null, item.questions ? t("dock.atlas.questions", {n: item.questions}) : null].filter(Boolean);
+      const notes = [item.left ? t("dock.atlas.left", {n: number(item.left)}) : null, item.outdated ? t("dock.atlas.outdated", {n: number(item.outdated)}) : null, item.questions ? t("dock.atlas.questions", {n: item.questions}) : null].filter(Boolean);
       fill(head, h("p", {class: "sub"}, kinds), notes.length ? h("p", {class: "ka-warn"}, notes.join(" · ")) : null,
         rows(t("dock.atlas.uses"), from(item.name), (link) => link.to), rows(t("dock.atlas.usedin"), into(item.name), (link) => link.from),
         item.entries.length ? h("section", null, h("h4", null, t("dock.atlas.entries")), h("div", {class: "ka-pairs"}, item.entries.slice(0, 12).map((name) => h("code", null, name)))) : null);

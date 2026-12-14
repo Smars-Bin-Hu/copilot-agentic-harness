@@ -9,6 +9,28 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.35 (2026-12-13)
+
+### Changed
+
+- What the knowledge base does not know yet has one place: `open_questions` in `domain.yaml` of the domain. `harness kb show` gives the open questions of an object with its card, and `harness kb status` and the Map tab count them. An answer goes into the card or `architecture.md`, and the question is taken out.
+- A task reads `architecture.md` of its domain first, and `domain.yaml` only when it needs it.
+- `harness kb check` warns about an open question without an id or a note. `harness kb migrate` names the keys of an old `domain.yaml` that have no place any more (servers, databases, sources, environment validation), so that you can keep what still matters.
+
+### Retired
+
+- `environment.md`, `requests.md`, `exam.md` and the folder `tasks/` (with `tasks/rca/`) are no longer part of a domain: the knowledge base holds what is true now, not a log. Your files are not changed or deleted, but nothing reads them any more. After upgrading: move the rows of `requests.md` that have no answer to `open_questions` (`harness kb check` warns while there are any), and move what is still true in `tasks/` to the card or to Traps in `architecture.md`. Then you can delete the old files. The state of an environment (is a job enabled, its schedule there) has no place in the knowledge base in this version: a task asks you for it.
+
+## 1.9.34 (2026-12-13)
+
+### Added
+
+- `harness kb show <id or name>`: what the knowledge base knows about one object, in one answer: its card, its source and whether that changed since the card was written, what was seen of it in an environment, and what is still asked. A name or a part of the id is enough, and several objects can be asked at once. The rules of the knowledge base tell the agent to use it in place of opening the index and the card files, so it reads less. Nothing in your knowledge base has to change.
+
+### Fixed
+
+- `harness doctor` stopped with `KeyError: 'warnings'` when the knowledge base had no error in its form (since 1.9.32). It reports the knowledge base again.
+
 ## 1.9.33 (2026-12-12)
 
 ### Added

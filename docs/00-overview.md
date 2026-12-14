@@ -49,6 +49,7 @@ The agent's rights are kept to the task folder. A target repository is changed o
 | Root cause analysis (`rca`) | There is a chain of evidence | medium |
 | Design (`design`) | There are options and trade-offs | medium |
 | Development (`dev`) | The changes match the approved plan, with a record of self-testing | full |
+| Fix (`fix`) | The defect the plan names is fixed and a record shows it; no requirement to confirm | full |
 | Testing (`test`) | Cases and results are on disk | full |
 | Knowledge base update (`kb`) | The source is clear; it goes through a write-back | full |
 | Other (`other`) | Proposed by the agent in "Done when"; you confirm it before the work starts | medium |

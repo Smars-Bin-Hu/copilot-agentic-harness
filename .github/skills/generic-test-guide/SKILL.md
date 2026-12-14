@@ -41,7 +41,7 @@ By default the agent runs nothing in the environments: the user does. This skill
 - **Hand over one environment at a time.** The next starts after the one before passes.
 - **The board says "waits for your test results" until `harness task test record` runs** (it clears the handoff of that environment). If you must ask the user something first, run `harness task handoff clear` yourself.
 - **A defect's status is not yours to set.** You write it `[open]`; `harness task defects sync` marks it `[fixed]` when the results of its environment say PASS (the handoff runs it too). A heading not in the form `## D<n> [open] <environment>: <title>` has no status the board can read.
-- **This task writes no repository.** A failed test is not fixed here: write `TEST/defects.md` (from [the template](./templates/defects.md)) and stop. Do not copy code into this task.
+- **This task writes no repository.** A failed test is not fixed here: write `TEST/defects.md` (from [the template](./templates/defects.md)), sync, put the fix task's card that the output of `task test record` gives, and stop. Ask nothing about the card. Do not copy code into this task.
 - **What you learn about an environment stays in this task** (`TEST-GUIDE.md`, the results). The knowledge base has no place for the state of an environment.
 - **The user's results are theirs.** `given.txt` holds them as given; the script copies them whole into the results file. Your judgement is the rows, beside them, not over them. Never write `results-*.md` or `summary.md` by hand.
 

@@ -64,7 +64,7 @@ Follow [Parallel workers](../harness-autorun/SKILL.md#parallel-workers) of the s
 
 ### D. Propose a new task
 
-1. Choose a short name and the kind (`dev`, `test`, `design`, `rca`, `kb`, `other`): a bug to fix is `dev`; a cause to find is `rca`.
+1. Choose a short name and the kind (`dev`, `fix`, `test`, `design`, `rca`, `kb`, `other`): a small defect of something that exists is `fix`; new behaviour is `dev`; a cause to find is `rca`.
 2. Write the first message as the person would give it: what to do, where, and what done means, with the facts the new task needs. It must make sense with no other context.
 3. Run:
 

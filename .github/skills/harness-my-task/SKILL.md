@@ -47,13 +47,14 @@ Do not ask again what the user has already made clear. If you have a question to
    | 2 | RCA | `rca` | There is a chain of evidence: what was seen, logs, root cause, verification | medium |
    | 3 | Design, development plan | `design` | There are options and trade-offs | medium |
    | 4 | Development | `dev` | The changes match the approved plan; what its line `Self-test on DEV:` names is recorded in `RUNS/DEV/`, or the line says why it is skipped | full |
-   | 5 | Testing | `test` | Cases and results are on disk | full |
-   | 6 | Knowledge base update | `kb` | The source is clear; it goes through promote | full |
-   | 7 | Other: a broad question or a look at a situation whose findings are kept, none of the above | `other` | No fixed standard: write the one you propose into "Done when" in `REQ.md`; the user confirms it on the board before you start the work | medium |
+   | 5 | Fix: a small defect of something that exists (from an RCA, a test or the user's words) | `fix` | The defect the plan names is fixed and a record shows it; the change stays inside that defect. No `REQ.md`: the finding or the user's sentence is the requirement | full |
+   | 6 | Testing | `test` | Cases and results are on disk | full |
+   | 7 | Knowledge base update | `kb` | The source is clear; it goes through promote | full |
+   | 8 | Other: a broad question or a look at a situation whose findings are kept, none of the above | `other` | No fixed standard: write the one you propose into "Done when" in `REQ.md`; the user confirms it on the board before you start the work | medium |
 
-   **Do not force a fit.** The first six are only the common ones. When what the user wants is broad ("have a look at this situation", "is this approach worth doing"), or spans several kinds, or is hard to tell, pick 7. With the wrong kind, the standard for done is wrong. When you notice a wrong kind later, tell the user: only a Q&A task changes its kind (`task upgrade --kind`); any other is forked.
+   **Do not force a fit.** The first seven are only the common ones. When what the user wants is broad ("have a look at this situation", "is this approach worth doing"), or spans several kinds, or is hard to tell, pick 8. With the wrong kind, the standard for done is wrong. When you notice a wrong kind later, tell the user: only a Q&A task changes its kind (`task upgrade --kind`); any other is forked.
 
-3. **Does a target repository have to change, or will a script from the task run on a server (in a database, DEV too)?** (Ask for kinds 1, 2, 3, 7.) If so, use the full tier: add `--tier full`.
+3. **Does a target repository have to change, or will a script from the task run on a server (in a database, DEV too)?** (Ask for kinds 1, 2, 3, 8.) If so, use the full tier: add `--tier full`.
 
 Do not ask for the task name: make up a short English one (lower case, hyphens) and tell the user what it is after opening. It is the folder name, and it is typed in every command, so the rule is strict (1.9.2): lowercase `a-z`, digits and single `-` only, starting with a letter, 3 to 48 characters, no `--` and no `-` at the end, and not a name Windows keeps for a device (`con`, `nul`, `com1`...). The command refuses anything else and says the name to use. The branch name defaults to it.
 
@@ -72,7 +73,7 @@ What each tier has (a tier only goes up: when unsure, pick the lower one and run
 
 - `light`: only `TASK.md`.
 - `medium`: adds `REQ.md`, `REQ/`, `REF/`, `LOG.md`.
-- `full`: adds `TODO.md`, `DEV/`, `TEST/`.
+- `full`: adds `TODO.md`, `DEV/`, `TEST/`. A `fix` has no `REQ.md`.
 
 `task new` makes these files from templates. They exist already: change them with an edit, never with a create.
 
@@ -80,7 +81,7 @@ What each tier has (a tier only goes up: when unsure, pick the lower one and run
 
 - First read the `TASK.md` that `read_first` in the output points to, then what it points to.
 - Do what `next` in the output says.
-- For a new task: fill in "Doing now" and "Next step" in `TASK.md`. When there is a `REQ.md`, write the requirement as you understand it: what the user meant, with nothing of your own added; what is not clear goes under "Not clear yet" and is asked. A task of the full tier (`dev`, `test` and `kb` by default) and a task of kind `other` then wait for the user to confirm it on the board. For `qa`, `rca` and `design` below the full tier, tell the user where it is and go on: do not ask for a confirmation and do not wait for one.
+- For a new task: fill in "Doing now" and "Next step" in `TASK.md`. When there is a `REQ.md`, write the requirement as you understand it: what the user meant, with nothing of your own added; what is not clear goes under "Not clear yet" and is asked. A task of the full tier (`dev`, `test` and `kb` by default) and a task of kind `other` then wait for the user to confirm it on the board. A `fix` has no `REQ.md`: name the defect at the top of `PLAN.md`; the plan approval is the user's look. For `qa`, `rca` and `design` below the full tier, tell the user where it is and go on: do not ask for a confirmation and do not wait for one.
 - When `REQ/` holds an `INTAKE.md` (business documents, converted by `harness task intake convert`), write `REQ.md` with the skill `generic-req-review`.
 - A ticket or work item the user names for the task (`ado:12345`, `jira:ABC-1`): `harness task link add <type>:<id> --task <name>`, only for an id the user gave. A write to it that the user asked for goes straight to the tool pack's command, with no question first: the held card shows the exact words, and that is their yes. Do not update it unasked: the output of `task deliver` or of the promote says when to ask. When the user says yes after the task is closed, `task open` it first: a held write shows as a card only while the task is open.
 - In `TODO.md`, a step that changes files ends with `(files: path, path)`, the paths from the task folder: workers are handed steps by these files. The order at the end of a line: [prepare.md](../harness-autorun/references/prepare.md).
@@ -98,7 +99,7 @@ Closing is the user's acceptance. You never run `task close` (the gate refuses i
 
 | Kind | How it ends |
 | --- | --- |
-| `dev`, `kb` | Write `COMMIT-MESSAGE.md` in the task folder before `task promote --dry-run` (it refuses without one): a subject line of at most 72 characters, a blank line, the body (what changed and why); with several repositories, each one's body under `## <repository>`. Do not write a contributor line: the harness adds it. The promote is the acceptance. After it, do what its output says (for a repository on a branch: put the test task's card, asking nothing) and stop. The board closes the task when nothing else waits. Do not run `task close`. |
+| `dev`, `fix`, `kb` | Write `COMMIT-MESSAGE.md` in the task folder before `task promote --dry-run` (it refuses without one): a subject line of at most 72 characters, a blank line, the body (what changed and why); with several repositories, each one's body under `## <repository>`. Do not write a contributor line: the harness adds it. The promote is the acceptance. After it, do what its output says (a `dev` task's repository on a branch: put the test task's card, asking nothing; a `fix` gets no test card: the retest is in the task that found the defect) and stop. The board closes the task when nothing else waits. Do not run `task close`. |
 | `qa`, `test`, `rca`, `design`, `other` | Write a short summary (what you delivered, where to look) and run `harness task deliver --task <name> --summary "<text>"` (`--summary-file <path in the task folder>` for a longer one). Then stop. The task shows **to accept** on the board: the user presses **Accept and close** (no chat, no tokens), or **Not yet** and writes what is missing. Go on from their words and deliver again. A look or a chore on a ticket ends the same way: the answer is under `## Answer` in `TASK.md`, the summary is a few lines of it. The user may go on talking in this task before they accept it; after they accept and close it, a new question is a new task. |
 
 A test where the user skipped an environment: the summary says it was skipped on their word, and why; give the same line to `--skipped "<env>: <why>"`. A development task with no target repository to promote to is delivered the same way.
@@ -111,7 +112,8 @@ When the person asks to close a task and says what happened to its open steps: t
 
 - **The task folder is ignored by git, so Glob and Grep do not find the files in it.** Not found does not mean not there. Read by path, or use `ls` in the terminal.
 - **With a task, the edit tools can write this task folder only.** Before writing elsewhere, check with the user whether to switch tasks.
-- **A plan is approved only on a confirmed requirement.** The user confirms `REQ.md` first (*Confirm requirement*), then approves the plan (*Approve plan*); there is no code for both. You may write `PLAN.md` in the same turn as `REQ.md` only when `REQ.md` is finished and "Not clear yet" holds no question: otherwise stop after `REQ.md` and ask (a hook refuses `PLAN.md` then). Do not start `DEV/`.
+- **A fix that is really new work is not a fix.** When the change would add behaviour or reach beyond the defect, say so in `PLAN.md` and put a card for a `dev` task ([harness-who-does-it](../harness-who-does-it/SKILL.md), section D) instead of building it here.
+- **A plan is approved only on a confirmed requirement** (a `fix` has none: its plan names the defect). The user confirms `REQ.md` first (*Confirm requirement*), then approves the plan (*Approve plan*); there is no code for both. You may write `PLAN.md` in the same turn as `REQ.md` only when `REQ.md` is finished and "Not clear yet" holds no question: otherwise stop after `REQ.md` and ask (a hook refuses `PLAN.md` then). Do not start `DEV/`.
 - **To only read code of a target repository, fetch it with `--read`:** `harness task fetch --read --task <name> <repository>/<path>` copies it to `READ/` and needs no plan. A fetch without `--read` is for a change and is refused until the plan is approved.
 - **A plan that changes a target repository has a line `Self-test on DEV:`**: what you will run on DEV, or `skipped, because <why>`. When the user says to drop it, change the line to `skipped, because the user said so` and stop: the changed plan needs their approval again.
 - **`DEV/` waits for the plan to be approved.** Work that stays in the task (`RCA.md`, `DESIGN.md`, a read-only query) goes straight to the root of the task folder, and a read-only check that shows the result goes in `TEST/`; neither needs a plan. Code that leaves the task goes in `DEV/`: `DEV/<repository>/<path>` to write back, `DEV/_server/<path>` for a script run on a server, never written back; what a run printed goes in `RUNS/<ENV>/`; no folder of your own (the task folder map: [workspace rules](../../instructions/workspace.instructions.md)). For either, write `PLAN.md` first (when the change renames or removes something other code may use, run `generic-impact-analysis` before it), stop, and wait for the user to approve it.

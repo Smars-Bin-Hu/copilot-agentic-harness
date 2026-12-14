@@ -49,7 +49,7 @@ The agent loads these from what you say. You rarely type them.
 | `generic-evidence-run` | Gets a fact from DEV, IST or another environment by running the command itself: a read runs, a write or a procedure waits for you. The output is saved whole in the task as numbered evidence (`E1`, `E2`) and cited where the fact is used | "Check the row count in DEV" |
 | `generic-test-guide` | In a test task (after a promote, the development task puts its card; you press Start): writes `TEST-GUIDE.md` for IST, with an optional section for UAT, then judges the results you bring back | "Make the test guide", "here are the IST results" |
 | `harness-who-does-it` | Before a larger piece of work, decides who does it: the agent itself, read-only readers (mapper) for a lot of reading, workers for plan steps, or a new task it proposes and you start with a button. Readers and workers need the Parallel subagents switch | "This needs a lot of reading" (the agent decides; you set the switch) |
-| `harness-task-fork` | Starts the next task from a finished one (RCA to development, development to test, defects to development). The old conclusions are copied, the old state is not | "The RCA is done, now develop it" |
+| `harness-task-fork` | Starts the next task from a finished one (RCA to development or fix, development to test, defects to fix). The old conclusions are copied, the old state is not | "The RCA is done, now develop it" |
 | `generic-capture-knowledge` | After a task: drafts what a future agent would get wrong as knowledge base entries or skill gotchas. It only drafts; you approve | "Write down what we learned" |
 
 ## 3. You type these (start only on your word)

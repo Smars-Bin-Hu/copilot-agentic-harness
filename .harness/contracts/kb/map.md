@@ -71,7 +71,7 @@ Some uses are not written as a use. Tell them apart before you give up on them:
 | A wrapper is given the name as a literal: `EXEC dbo.usp_run_job_by_name @job_name = N'Load_Sales'` | Yes: teach the extractor the wrapper. The sample reads `sp_start_job`, and the wrappers listed in `by_name` of its rule: `{"call": "dbo.usp_run_job_by_name", "param": "@job_name", "position": 1, "as": "job", "kind": "runs"}` |
 | A loop runs what the rows of a configuration table name, and the rows are in a script of a repository (an `INSERT` in an init script) | Yes, when the extractor reads that script; or declare each use with the script line as evidence |
 | Files the extractors are not given (a retired folder, an unusual suffix) that still run | Yes: add a glob. A use of an object that is not in the map cannot go on a card |
-| The name is built at run time (`EXEC(@sql)`, a variable), or the rows live only in production | No. Mark it `dynamic`; it becomes a `runtime` request. Declare it only when a line of code shows the name |
+| The name is built at run time (`EXEC(@sql)`, a variable), or the rows live only in production | No. Mark it `dynamic`; it becomes an open question. Declare it only when a line of code shows the name |
 
 ## declared.jsonl
 

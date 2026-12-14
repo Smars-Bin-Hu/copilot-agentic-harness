@@ -59,6 +59,10 @@ class MiniYamlTests(unittest.TestCase):
             miniyaml.loads("a:\n  b: 1\n    c: 2\n")
         self.assertIn("line 3", str(caught.exception))
 
+    def test_a_backslash_in_double_quotes_is_a_yaml_error_not_a_crash(self) -> None:
+        with self.assertRaises(miniyaml.YamlError):
+            miniyaml.loads(r'how: "SELECT \d"')
+
 
 class CheckCase(HarnessTestCase):
     def setUp(self) -> None:
@@ -86,6 +90,22 @@ class CheckCase(HarnessTestCase):
 
 
 class CheckTests(CheckCase):
+    def test_rows_without_an_answer_in_an_old_requests_file_are_said(self) -> None:
+        head = "| Id | Object | Status |\n| --- | --- | --- |\n"
+        for rows, count in (("| r1 | x | open |\n| r2 | x | **open** |\n| r3 | a \\| b | asked |\n| r4 | x | answered 2026-10-20 |\n| r5 | x | Declined: no |\n", 3), ("| r1 | x | answered |\n", 0), ("", 0)):
+            (self.folder / "requests.md").write_text("# Requests\n\n" + head + rows, encoding="utf-8")
+            self.assertEqual(kbstd.left_in_requests(self.folder), count)
+            warned = [item for item in kbstd.check_domain(self.root, self.folder)["warnings"] if "requests.md" in item]
+            self.assertEqual(len(warned), 1 if count else 0)
+
+    def test_an_open_question_needs_an_id_and_a_note(self) -> None:
+        spec = self.folder / "domain.yaml"
+        text = spec.read_text(encoding="utf-8")
+        for block, count, warned in (("\n  - id: q\n    note: a", 1, 0), ("\n  - id: q", 1, 1), ("\n  - id: q\n    note: [dbo].[rules]", 1, 1), ("\n  - id: q\n    note: a\n    how: [x]", 1, 1), (" none", 0, 1), (" []", 0, 0)):
+            spec.write_text(text.replace("open_questions: []", "open_questions:" + block), encoding="utf-8")
+            self.assertEqual(len(kbstd.open_questions(self.folder)), count)
+            self.assertEqual(len([item for item in kbstd.check_domain(self.root, self.folder)["warnings"] if "open_questions" in item]), warned, block)
+
     def test_a_domain_in_the_form_has_no_error(self) -> None:
         result = self.result()
         self.assertEqual(result["errors"], [])

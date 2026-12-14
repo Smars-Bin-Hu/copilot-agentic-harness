@@ -1,6 +1,6 @@
 """`harness kb show <id or name>`: what the knowledge base knows about one object, in one answer.
 
-The index line, the card's own section, whether its source changed since the card was written, what was seen of it in an environment, and what a person was asked and has not given.
+The index line, the card's own section, whether its source changed since the card was written, and what is still not known about it.
 Without it an agent read the index and then the card file, often both whole; an index is made to be read by line.
 
 A name is found as: the id; the id without its type; its last part (`usp_load` of `sp:Db.dbo.usp_load`); a part of the id. Several objects: their ids only. Case is ignored.
@@ -16,7 +16,7 @@ from . import domainskills, gitread, kbstd, messages, targets
 
 MATCHES = 20  # ids listed when several objects fit
 CARD_LINES = 400  # of one card; the standard asks for at most 120, or a line per 10 of code
-ROWS = 20  # facts or requests of one object
+QUESTIONS = 20  # of one object
 HEADING = re.compile(r"^(#{2,6})\s+(.+?)\s*#*\s*$")
 
 
@@ -48,18 +48,9 @@ def section(lines: List[str], anchor: str) -> List[str]:
     return out
 
 
-def rows_naming(path: Path, ident: str, keep: Any = None) -> List[Dict[str, str]]:
-    """The rows of the Markdown table in a file whose `Object` is this one, by column."""
-    table = [line for line in lines_of(path) if line.lstrip().startswith("|")]
-    cells = [[cell.strip() for cell in re.split(r"(?<!\\)\|", line.strip().strip("|"))] for line in table]
-    if len(cells) < 3:
-        return []
-    heads = cells[0]
-    if "object" not in [head.lower() for head in heads]:
-        return []
-    at = [head.lower() for head in heads].index("object")
-    found = [dict(zip(heads, row)) for row in cells[2:] if len(row) > at and row[at].strip("`").lower() == ident.lower()]
-    return [row for row in found if keep is None or keep(row)]
+def questions_of(folder: Path, ident: str) -> List[Dict[str, Any]]:
+    """The open questions of the domain whose `object` is this one."""
+    return [{key: value for key, value in item.items() if key != "object"} for item in kbstd.open_questions(folder) if str(item.get("object") or "").strip("`").lower() == ident.lower()]
 
 
 def fits(row: Dict[str, Any], asked: str) -> int:
@@ -110,13 +101,11 @@ def one(root: Path, domain: str, folder: Path, row: Dict[str, Any]) -> Dict[str,
             out["text_cut"] = say("kb.show.cut", shown=CARD_LINES, total=len(text))
     else:
         out["text"] = say("kb.show.no_card", card=row.get("card") or "-")
-    seen = rows_naming(folder / "environment.md", ident)
-    asked = rows_naming(folder / "requests.md", ident, lambda item: next((value for key, value in item.items() if key.lower() == "status"), "").strip("*` ").lower().startswith("open"))
-    for key, rows in (("seen_in_environments", seen), ("open_requests", asked)):
-        if rows:
-            out[key] = [{name: value for name, value in item.items() if name.lower() != "object"} for item in rows[:ROWS]]
-        if len(rows) > ROWS:
-            out[key + "_total"] = len(rows)
+    asked = questions_of(folder, ident)
+    if asked:
+        out["open_questions"] = asked[:QUESTIONS]
+    if len(asked) > QUESTIONS:
+        out["open_questions_total"] = len(asked)
     return out
 
 

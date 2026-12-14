@@ -7,7 +7,7 @@ v0 is the form many knowledge bases were first built in: `domain.yaml` with `met
 
 What it does: one `domain.yaml` without object lists; `objects/index.jsonl` with one line per object; the members of
 a dynamic family folded into one `family` line; the sha of each source at the commit the knowledge was learned from
-(git, when the repository is set up here); `environment.md` from what v0 said of servers and environments; each
+(git, when the repository is set up here); each
 card pointed at the heading that names the object, when there is one. The cards themselves are not changed.
 Everything it could not map is in the report. It writes only into a task's `DEV/`.
 """
@@ -27,9 +27,9 @@ from .registry import harness_version
 LEVEL_OF = {"confirmed": "verified", "verified": "verified", "partial": "supported", "supported": "supported", "inferred": "inferred", "unknown": "unknown", "conflict": "conflict"}
 OLD_INDEX = "objects/indexes.json"
 MAPPED = {
-    "metadata", "scope", "entry_points", "core_objects", "dynamic_object_families", "knowledge_files", "systems", "servers",
-    "databases", "sources", "environment_validation", "unresolved_items",
-}
+    "metadata", "scope", "entry_points", "core_objects", "dynamic_object_families", "knowledge_files", "systems",
+    "unresolved_items",
+}  # `servers`, `databases`, `sources` and `environment_validation` have no place in the standard: they are in `dropped_keys`
 
 
 class MigrateError(ValueError):
@@ -198,8 +198,6 @@ def migrate(root: Path, source: Path, target: Path) -> Dict[str, Any]:
         if isinstance(relative, str) and not relative.startswith("objects/") and (target / relative).exists():
             files[str(name)] = relative
     files.setdefault("architecture", "architecture.md")
-    if (target / "environment.md").exists() or old.get("environment_validation") or old.get("servers") or old.get("databases"):
-        files["environment"] = "environment.md"
     entry_points = [str(entry.get("object_id")) for entry in old.get("entry_points") or [] if isinstance(entry, dict) and entry.get("object_id")]
     report["notes"] += [f"entry point {entry} is not in the index" for entry in entry_points if entry not in known_ids]
     domain = {
@@ -214,7 +212,7 @@ def migrate(root: Path, source: Path, target: Path) -> Dict[str, Any]:
         "excluded": [{"name": str(name), "note": ""} for name in scope.get("excluded_objects") or []],
         "systems": [{"name": item.get("name"), "type": item.get("type", ""), "role": item.get("role", ""), "level": level(item.get("status"), "unknown")} for item in old.get("systems") or [] if isinstance(item, dict)],
         "files": files,
-        "open_questions": [{"id": str(item.get("id")), "level": "conflict" if level(item.get("status"), "unknown") == "conflict" else "unknown", "note": str(item.get("description") or "")} for item in old.get("unresolved_items") or [] if isinstance(item, dict)],
+        "open_questions": [{"id": str(item.get("id") or f"q-{number}"), "level": "conflict" if level(item.get("status"), "unknown") == "conflict" else "unknown", "note": str(item.get("description") or item.get("id"))} for number, item in enumerate(old.get("unresolved_items") or [], 1) if isinstance(item, dict) and (item.get("description") or item.get("id"))],
     }
     report["dropped_keys"] = sorted(key for key in old if key not in MAPPED)
     (target / kbstd.DOMAIN_FILE).write_text(miniyaml.dumps(domain), encoding="utf-8")
@@ -223,26 +221,8 @@ def migrate(root: Path, source: Path, target: Path) -> Dict[str, Any]:
     old_copy = target / OLD_INDEX
     if old_copy.exists():
         old_copy.unlink()
-    write_environment(target, old)
     checked = kbstd.check_domain(root, target)
     return {
         "domain": target.name, "objects": len(rows), "families": len(families), "report": {key: value for key, value in report.items() if value},
         "check": {"errors": checked["errors"], "warnings": checked["warnings"]},
     }
-
-
-def write_environment(target: Path, old: Dict[str, Any]) -> None:
-    """What v0 said of environments, servers and databases. Only results a person gives may raise a level here."""
-    path = target / "environment.md"
-    if path.exists():
-        return
-    lines = ["# Environment", "", "Facts about the environments. Code is evidence for DEV only; fill the others only from results a person gave, cleaned.", ""]
-    lines += ["| Environment | State |", "| --- | --- |"]
-    for name, state in (old.get("environment_validation") or {}).items() if isinstance(old.get("environment_validation"), dict) else []:
-        lines.append(f"| {name} | {state} |")
-    for title, key, fields in (("Servers", "servers", ("name", "environment", "status")), ("Databases", "databases", ("name", "server", "role", "status")), ("Sources", "sources", ("name", "type", "status"))):
-        items = [item for item in old.get(key) or [] if isinstance(item, dict)]
-        if items:
-            lines += ["", f"## {title}", "", "| " + " | ".join(fields) + " |", "|" + " --- |" * len(fields)]
-            lines += ["| " + " | ".join(str(item.get(field, "")) for field in fields) + " |" for item in items]
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")

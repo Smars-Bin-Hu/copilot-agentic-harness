@@ -11,6 +11,18 @@ The releases of the line `smars-beta` (2.x) are the last part of this page: [The
 
 To see which version you have: `harness --version`.
 
+## 1.9.35 (2026-12-13)
+
+### Changed
+
+- What the knowledge base does not know yet has one place: `open_questions` in `domain.yaml` of the domain. `harness kb show` gives the open questions of an object with its card, and `harness kb status` and the Map tab count them. An answer goes into the card or `architecture.md`, and the question is taken out.
+- A task reads `architecture.md` of its domain first, and `domain.yaml` only when it needs it.
+- `harness kb check` warns about an open question without an id or a note. `harness kb migrate` names the keys of an old `domain.yaml` that have no place any more (servers, databases, sources, environment validation), so that you can keep what still matters.
+
+### Retired
+
+- `environment.md`, `requests.md`, `exam.md` and the folder `tasks/` (with `tasks/rca/`) are no longer part of a domain: the knowledge base holds what is true now, not a log. Your files are not changed or deleted, but nothing reads them any more. After upgrading: move the rows of `requests.md` that have no answer to `open_questions` (`harness kb check` warns while there are any), and move what is still true in `tasks/` to the card or to Traps in `architecture.md`. Then you can delete the old files. The state of an environment (is a job enabled, its schedule there) has no place in the knowledge base in this version: a task asks you for it.
+
 ## 1.9.34 (2026-12-13)
 
 ### Added
@@ -1011,6 +1023,10 @@ To see which version you have: `harness --version`.
 ## The smars-beta line
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
+
+## 2.0.9 (2026-12-13)
+
+Holds [1.9.35](#1935-2026-12-13): `environment.md`, `requests.md`, `exam.md` and `tasks/` are no longer part of a domain of the knowledge base, and open questions are in `domain.yaml`. `cicd/` is not touched by it.
 
 ## 2.0.8 (2026-12-13)
 

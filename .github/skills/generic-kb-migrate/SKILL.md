@@ -15,7 +15,7 @@ board-step: keep
 
 # Migrate a domain to the knowledge base standard
 
-`harness kb migrate` does the mapping by code: one `domain.yaml` without object lists, `objects/index.jsonl` with one line per object and the git sha of each source, dynamic families folded, `environment.md`. Your part is what code cannot decide: anchors the script could not find, open points in its report, and getting `kb check` clean. The standard is [README.md](../../../.harness/contracts/kb/README.md).
+`harness kb migrate` does the mapping by code: one `domain.yaml` without object lists, `objects/index.jsonl` with one line per object and the git sha of each source, dynamic families folded. Your part is what code cannot decide: anchors the script could not find, open points in its report, and getting `kb check` clean. The standard is [README.md](../../../.harness/contracts/kb/README.md).
 
 ## When to Use This Skill
 
@@ -37,7 +37,7 @@ board-step: keep
    - `report.unanchored`: objects whose card has no heading naming them. Add a heading `## <id>` above the part of the card that is about the object (keep the text as it is), then set the object's `card` to `<file>#<id>` in `index.jsonl`. When no part of any card is about it, leave the file without an anchor.
    - `report.unstamped`: sources without a sha. Usually the repository is not set up here, or the commit was unknown. Tell the user; do not invent a sha.
    - `report.listed_not_indexed`: ids that `domain.yaml` listed but the index never had. Tell the user: each is either missing knowledge or an old name.
-   - `report.duplicates`, `report.folded`, `report.dropped_keys`, `report.notes`: read them to the user in one short list.
+   - `report.duplicates`, `report.folded`, `report.dropped_keys`, `report.notes`: read them to the user in one short list. `servers`, `databases`, `sources` and `environment_validation` are always dropped: the standard has no place for the state of an environment. The old `domain.yaml` in git still has them.
 4. **Check**: `harness kb check --path <task>/DEV/<kb repo>/domains/<domain>` until it reports no error. Warnings are advice; fix the ones that are cheap.
 5. **The domain's own GOVERNANCE or rules file**, if it has one: the general rules (loading order, levels, local memory) are now in the harness (`knowledgebase.instructions.md`). Offer the user to keep only the rules special to their team; do not cut it without a yes.
 6. **Hand over**: `harness task diff`, `harness task promote --dry-run`. The write-back waits for the user to approve the promote. Then `harness kb stale --domain <domain>` should report nothing changed. After the write-back, run `harness kb status` and offer the step it names next (`harness-rookie-new-knowledgebase` leads the whole road).

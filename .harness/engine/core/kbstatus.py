@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 import shlex
+from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -85,18 +86,12 @@ def flows_written(path: Path) -> bool:
     return bool(section and re.search(r"`[a-z][a-z0-9_-]*:[^`]+`\s*(?:→|->)", section.group(1)))
 
 
-def open_requests(path: Path) -> int:
-    try:
-        rows = [line for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if line.startswith("|")]
-    except OSError:
-        return 0
-    return sum(1 for row in rows[2:] if row.rstrip(" |").rsplit("|", 1)[-1].strip().lower().startswith("open"))
-
-
 def domain_state(root: Path, folder: Path, deep: bool) -> Dict[str, Any]:
     plan = plan_command(folder / "discovery" / "learn-plan.md")
     state: Dict[str, Any] = {"domain": folder.name, "plan": plan is not None, "architecture": flows_written(folder / "architecture.md"),
-                             "requests_open": open_requests(folder / "requests.md"), "cards": cards(folder)}
+                             "questions_open": len(kbstd.open_questions(folder)), "cards": cards(folder)}
+    if deep:
+        state["levels"] = dict(sorted(Counter(str(row.get("level") or "-") for row in card_rows(folder)).items()))  # architecture.md does not count them: a number written by hand is old after the next refresh
     if deep and plan:
         try:
             order = kblearn.order(root, plan["entries"], plan["stops"], shared_min=plan["shared_min"], folder=folder)
@@ -224,7 +219,7 @@ def status(root: Path, deep: bool = True) -> Dict[str, Any]:
         "stage": current, "step": STEPS.index(current) + 1, "of": len(STEPS),
         "steps": [{"step": name, **steps[name]} for name in STEPS], "domains": domains,
         "next": say(f"kbstatus.next.{current}", domain=(learning or {}).get("domain", "")) if current != "learn" else learn_next(learning),
-        "requests_open": sum(item["requests_open"] for item in domains), "totals": counted, "unwritten": unwritten(domains),
+        "questions_open": sum(item["questions_open"] for item in domains), "totals": counted, "unwritten": unwritten(domains),
     }
 
 
@@ -245,7 +240,7 @@ def in_task(root: Path, learning: Dict[str, Dict[str, Any]], name: str, folder: 
         state = domain_state(root, task["folder"], deep)
         state.pop("migrated", None)
     else:  # the plan is not approved yet: nothing in DEV/
-        state = {"plan": False, "architecture": False, "requests_open": 0}
+        state = {"plan": False, "architecture": False, "questions_open": 0}
     state.update(domain=name, task=task["task"], done=False, **({"listed": True} if listed else {}))
     return state
 

@@ -1,4 +1,4 @@
-"""How the Live tab finds the call that a held command or a row of the gate's record is about (`sameCommand` of web/live.js), run in Node. Skipped where Node is not there."""
+"""How the Live tab finds the call that a held command or a row of the gate's record is about (`isAbout` and `sameCommand` of web/live.js), run in Node. Skipped where Node is not there."""
 from __future__ import annotations
 
 import json
@@ -33,6 +33,14 @@ class SameCommandTests(unittest.TestCase):
             target = command if len(command) <= 500 else command[:500].rstrip()
             rest = target.split(" ", 1)[1]  # the page shows the name of the program apart
             self.assertEqual(self.same([[row, target, len(command) > 500], [row, rest, len(command) > 500], [row, "git push origin main --force-with-lease now", False]]), [True, True, False], size)
+
+    def test_with_an_id_the_text_does_not_count(self) -> None:
+        text = LIVE.read_text(encoding="utf-8")
+        part = text[text.index("const flat = (text)"):text.index("function isHeld")]
+        call = {"id": "c2", "target": "git push origin main", "cut": False}
+        entries = [{"command": "git push origin main", "ids": ["c1"]}, {"command": "another text", "ids": ["c1", "c2"]}, {"command": "git push origin main", "ids": []}, {"command": "git status -s", "ids": []}]
+        done = subprocess.run([str(NODE), "-e", part + f"\nconsole.log(JSON.stringify({json.dumps(entries)}.map((one) => isAbout(one, {json.dumps(call)}))));"], capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(json.loads(done.stdout or "null"), [False, True, True, False], done.stderr)
 
 
 if __name__ == "__main__":

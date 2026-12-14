@@ -144,9 +144,22 @@ def _owner(item: Dict[str, Any], session_id: str) -> str:
     return f"task:{task}" if isinstance(task, str) and task else f"session:{session_id}"
 
 
+CALLS_KEPT = 20  # the ids of the tool calls one entry was asked by (the agent may try the same command more than once)
+
+
+def calls_of(item: Dict[str, Any]) -> List[str]:
+    """The ids Copilot gave the tool calls that this entry holds, oldest first; empty for an entry written before they were kept."""
+    found = item.get("calls")
+    return [one for one in found if isinstance(one, str) and one] if isinstance(found, list) else []
+
+
+def with_call(item: Dict[str, Any], call_id: str) -> List[str]:
+    return [*calls_of(item), call_id][-CALLS_KEPT:]
+
+
 def request(
     root: Path, surface: str, session_id: str, command: str, limit_minutes: int, now: Optional[float] = None,
-    file: str = FILE, extra: Optional[Dict[str, Any]] = None,
+    file: str = FILE, extra: Optional[Dict[str, Any]] = None, call_id: str = "",
 ) -> str:
     """Record the command as waiting for a person and return its code. The same command in the same session keeps its code.
 
@@ -158,6 +171,8 @@ def request(
         for item in entries:
             if item["session_id"] == session_id and item["command"] == text and item["state"] == "pending":
                 missing = {key: value for key, value in (extra or {}).items() if value and not item.get(key)}
+                if call_id and call_id not in calls_of(item):
+                    missing["calls"] = with_call(item, call_id)
                 if missing:  # the same call asked again from a session that now holds a task: the entry learns the task, so its draft is the one that gets marked (1.7.4)
                     item.update(missing)
                     _write(root, entries, file)
@@ -172,12 +187,12 @@ def request(
         code = _code(session_id, text, now)
         while code in taken:
             code = _code(session_id, text + code, now)
-        entries.append({**(extra or {}), "code": code, "handle": _new_handle({str(item.get("handle")) for item in entries}), "surface": surface, "session_id": session_id, "command": text, "state": "pending", "at": now, "created_at": utc_now()})
+        entries.append({**(extra or {}), "code": code, "handle": _new_handle({str(item.get("handle")) for item in entries}), "surface": surface, "session_id": session_id, "command": text, "state": "pending", "at": now, "created_at": utc_now(), **({"calls": [call_id]} if call_id else {})})
         _write(root, entries, file)
     return code
 
 
-def rewrite(root: Path, code: str, session_id: str, command: str, limit_minutes: int, extra: Optional[Dict[str, Any]] = None, now: Optional[float] = None, file: str = FILE) -> bool:
+def rewrite(root: Path, code: str, session_id: str, command: str, limit_minutes: int, extra: Optional[Dict[str, Any]] = None, now: Optional[float] = None, file: str = FILE, call_id: str = "") -> bool:
     """A waiting entry takes a new command (and session, and `extra`) and keeps its code (1.7.27). Only a pending entry that is alive."""
     now = time.time() if now is None else now
     limit = limit_minutes * 60.0
@@ -185,7 +200,7 @@ def rewrite(root: Path, code: str, session_id: str, command: str, limit_minutes:
         entries = [item for item in _read(root, file) if _alive(item, limit, now)]
         for item in entries:
             if item.get("code") == code and item.get("state") == "pending":
-                item.update({**(extra or {}), "session_id": session_id, "command": exact(command), "created_at": utc_now()})  # "asked at" shows the new time, as the draft does; "at" (the time limit) stays
+                item.update({**(extra or {}), "session_id": session_id, "command": exact(command), "created_at": utc_now(), **({"calls": with_call(item, call_id)} if call_id and call_id not in calls_of(item) else {})})  # "asked at" shows the new time, as the draft does; "at" (the time limit) stays
                 _write(root, entries, file)
                 return True
     return False

@@ -8,6 +8,7 @@ command and types the code. Then the same command, in the same session, runs onc
 from __future__ import annotations
 
 import hashlib
+import re
 import secrets
 import time
 from pathlib import Path
@@ -190,8 +191,24 @@ def rewrite(root: Path, code: str, session_id: str, command: str, limit_minutes:
     return False
 
 
+LONGER = re.compile(r"\s*(?:[|;&\n]|\d?>)")  # what follows a whole command when more was put after it: a pipe, another command, a redirect
+
+
+def repeats(command: str, longer: str) -> bool:
+    """Is `longer` the command `command` with something put after it (`X | head -8`, `X; ado show 1`)?"""
+    return longer.startswith(command) and LONGER.match(longer[len(command):]) is not None
+
+
+def same_work(one: str, other: str) -> bool:
+    """Are the two one command, but for a pipe or a redirect after one of them (`X` and `X 2>&1 | head -5`)? Not when another command follows."""
+    short, long = sorted((one, other), key=len)
+    return repeats(short, long) and not re.search(r"[;\n]|&(?!\d)", long[len(short):])
+
+
 def consume(root: Path, session_id: str, command: str, limit_minutes: int, now: Optional[float] = None, file: str = FILE) -> Optional[Dict[str, Any]]:
-    """The approval for exactly this command in this session, used up; None when there is none. (An entry is truthy.)"""
+    """The approval for exactly this command in this session, used up; None when there is none. (An entry is truthy.)
+    The agent often adds to a command that was just approved (`| head`), or drops it, gets it held anew, and then runs one of the two. The other spelling is then over (a `used` stub with `over`): waiting, its card
+    asks the person for a write that is done; approved, it would let the same write run a second time. They come back as `over`, so that their drafts can be marked."""
     now = time.time() if now is None else now
     text, limit = exact(command), limit_minutes * 60.0
     if not path(root, file).exists():
@@ -203,6 +220,14 @@ def consume(root: Path, session_id: str, command: str, limit_minutes: int, now: 
                 used = dict(item)
                 item.pop("files", None)
                 item.update(state="used", at=now, used_at=utc_now())  # (1.7.38, C13 FR 21) a stub, as a dismissal leaves: a `harness wait` that comes back for this code later learns that the call has run
+                over = [one for one in entries if one["session_id"] == session_id and (one["state"] == "pending" and repeats(text, one["command"]) or one["state"] in ("pending", "approved") and same_work(text, one["command"]))]
+                if over:
+                    used["over"] = [dict(one) for one in over]
+                for one in over:
+                    one.pop("offers", None)
+                    one.pop("wait", None)
+                    one.pop("files", None)
+                    one.update(state="used", at=now, used_at=utc_now(), over=True)
                 _write(root, entries, file)
                 return used
         _write(root, entries, file)
@@ -405,5 +430,5 @@ def settle(root: Path, task: str, command: str, limit_minutes: int, now: Optiona
 def ran_lately(root: Path, seconds: float, limit_minutes: int, now: Optional[float] = None, file: str = FILE) -> List[Dict[str, Any]]:
     """The entries whose command ran in the last `seconds` (1.8.55): an approval used up, or a call whose connection was opened and that the agent ran again. The card of the page says it ran."""
     now = time.time() if now is None else now
-    return [item for item in _read(root, file) if item["state"] == "used" and _alive(item, limit_minutes * 60.0, now) and now - float(item.get("at", 0)) <= seconds]
+    return [item for item in _read(root, file) if item["state"] == "used" and not item.get("over") and _alive(item, limit_minutes * 60.0, now) and now - float(item.get("at", 0)) <= seconds]
 

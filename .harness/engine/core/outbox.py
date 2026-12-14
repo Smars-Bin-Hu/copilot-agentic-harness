@@ -582,6 +582,8 @@ def decided(entry: Dict[str, Any], minutes: int = approvals.DEFAULT_MINUTES) -> 
     state = entry.get("state")
     if state == "approved":
         return {"approved": True, "state": "approved", "next": say("wait.approval.approved", minutes=minutes)}
+    if state == "used" and entry.get("over"):  # a longer spelling of a call that was approved and has run (`X | head`)
+        return {"approved": False, "state": "used", "used": True, "next": say("wait.approval.over")}
     if state == "used":  # (1.7.38, C13 FR 21) this call was approved and has run: a late answer of a wait must not make the agent run it again
         return {"approved": False, "state": "used", "used": True, "next": say("wait.approval.used")}
     if state == "opened":

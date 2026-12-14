@@ -52,3 +52,4 @@
 .tk-call input.pulse{animation:callpulse 1.8s ease-in-out infinite;border-color:var(--hot-dot)}
 @keyframes callpulse{0%,100%{box-shadow:0 0 0 0 var(--hot-line)}50%{box-shadow:0 0 0 6px transparent}}
 html.lite .tk-call .pulse{animation:none}@media (prefers-reduced-motion:reduce){.tk-call .pulse{animation:none}}
+.tk-fact-all{max-width:100%;align-items:baseline}.tk-fact-all .k{flex:none}.tk-fact-all code{max-width:100%;white-space:normal;overflow-wrap:anywhere;overflow:visible}

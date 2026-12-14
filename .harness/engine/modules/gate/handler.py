@@ -653,6 +653,8 @@ def check_external(event: HookEvent, ctx: Context, judged: Optional[Dict[str, An
         if used and not changed:
             judged["approved"], judged["how"], judged["code"] = True, "approved", str(used.get("code", ""))
             outbox.mark(ctx.root, outbox.draft_of(used), "sent")
+            for one in used.get("over") or []:
+                outbox.mark(ctx.root, outbox.draft_of(one), "over")
             return None  # the person read this command and approved it: it runs once
         task = data["task"] if data else None
         offers = (judged.get("offers") or []) if task else []  # an opening is for a task: with no task open, the card offers none

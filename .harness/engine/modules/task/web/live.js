@@ -597,6 +597,10 @@ const LIVE = (function () {
   // The head finds the command, the tail tells two calls apart that begin alike (`ado ... stage-add --def x --name IST` and `... --name QAT`; a call and the same call with `| head` after it).
   const sameCommand = (command, target, cut) => {
     const head = target.slice(0, 60), tail = target.slice(-40);
+    if (command.endsWith("\u2026")) {  // a row of the gate's record keeps the first 200 characters: as much as it has is compared (the target may lack the name of the program, so it begins inside the row)
+      const at = command.indexOf(head), kept = command.slice(Math.max(at, 0), -1).trimEnd();
+      return at >= 0 && (target.startsWith(kept) || kept.startsWith(target));
+    }
     return (command.includes(head) || head.includes(command.slice(0, 60))) && (cut ? command.includes(tail) : command.endsWith(tail));
   };
   function isHeld(item) {  // "held" (waits for the person), "approved" (waits for the agent to run it again), "past" or "refused" (the gate's record), or "" (a call like any other)

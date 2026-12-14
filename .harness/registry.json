@@ -392,6 +392,7 @@
         ".harness/tests/test_v199_faces.py",
         ".harness/tests/test_task_propose.py",
         ".harness/tests/test_fixkind.py",
+        ".harness/tests/test_live_match.py",
         ".harness/tests/test_superfiles.py",
         ".harness/tests/test_supernew.py",
         ".harness/tests/test_rewind.py",

@@ -375,7 +375,7 @@ def page_url(root: Path, task: str) -> str:
 
 def next_step(root: Path, task: str, data: Dict[str, Any]) -> str:
     """What the agent does next. While REQ.md still holds the template's text, that comes first (1.7.20): finish it before anyone is asked to confirm."""
-    sections = req_unfilled(root, task)
+    sections = [] if data.get("kind") in tasks.NO_REQ_KINDS else req_unfilled(root, task)  # a fix confirms no requirement: a REQ.md that came with it is not to be finished
     note = say("req.unfilled.agent", req=f"{task}/{tasks.REQ_FILE}", sections=", ".join(sections)) if sections else ""
     return note + _next_step(root, task, data)
 

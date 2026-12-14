@@ -100,6 +100,8 @@ def written(root: Path, task: str, state: Dict[str, Any]) -> set:
 
 
 def req_template(root: Path, task: str) -> List[str]:
+    if (tasks.read(root, task) or {}).get("kind") in tasks.NO_REQ_KINDS:  # a fix confirms no requirement: nobody is told one is ready
+        return []
     sections = [heading for heading, _count in tasks.req_unfilled_sections(root, task)]
     if not sections:
         return []

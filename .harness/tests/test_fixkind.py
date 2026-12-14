@@ -142,6 +142,11 @@ class WriteBackTests(AcceptCase):
         self.new(kind="fix")
         template = (support.REPO / ".harness" / "contracts" / "templates" / "task" / "en" / "REQ.md").read_text(encoding="utf-8")
         (self.task / "REQ.md").write_text(template, encoding="utf-8")
+        self.assertTrue(tasks.req_unfilled_sections(self.root, TASK), "the template's text is still there")
+        self.assertNotIn(TASK + "/REQ.md", task_ops.next_step(self.root, TASK, self.data()), "and the agent is not told to finish it")
+        from modules.task import filesstop
+
+        self.assertEqual(filesstop.req_template(self.root, TASK), [])
         self.write_req()  # written, with the confirmation line not filled in: any other kind would wait here
         self.assertEqual(taskreview.req_confirmed(self.root, TASK), False, "the file has the confirmation line, not filled in")
         self.write_plan("# Plan\n\nDefect: a.sql lacks a column.\n\nSelf-test on DEV: skipped, because the test has no DEV.\n")

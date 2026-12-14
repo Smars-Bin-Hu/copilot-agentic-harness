@@ -11,6 +11,7 @@ board-label: 'Plan learning a domain'
 board-group: kb
 board-order: 7
 board-step: learn
+task-kind: kb
 ---
 
 # Plan the learning of a domain
@@ -25,7 +26,7 @@ The aim is a **base**, not a perfect knowledge base: every card says which commi
 - The user has a research note or runbook about the domain and wants the knowledge base built from the code.
 - A domain has objects left and no task learns it (`harness kb status` says so).
 
-**Who starts it: auto**, in the `kb` task that learns the domain. That task is opened as [harness-my-task](../harness-my-task/SKILL.md) says; from another task's chat it is a card ([harness-who-does-it](../harness-who-does-it/SKILL.md), section D), and the card's Start is the user's yes. Its first message says that a script orders the objects, you write a plan with every batch, and the user approves it once.
+**Who starts it: auto**, in the `kb` task that learns the domain. That task is opened as [harness-my-task](../../../.github/skills/harness-my-task/SKILL.md) says; from another task's chat it is a card ([harness-who-does-it](../../../.github/skills/harness-who-does-it/SKILL.md), section D), and the card's Start is the user's yes. Its first message says that a script orders the objects, you write a plan with every batch, and the user approves it once.
 
 ## Prerequisites
 

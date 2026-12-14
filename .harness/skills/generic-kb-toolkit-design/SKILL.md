@@ -11,6 +11,7 @@ board-label: 'Design the toolkit'
 board-group: kb
 board-order: 3
 board-step: toolkit
+task-kind: kb
 ---
 
 # Design a toolkit for the repository map

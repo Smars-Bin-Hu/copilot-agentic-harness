@@ -189,7 +189,8 @@ def with_skills(root: Path, *names: str) -> None:
     import shutil
 
     for name in names:
-        shutil.copytree(REPO / ".github" / "skills" / name, root / ".github" / "skills" / name, dirs_exist_ok=True)
+        place = next(place for place in (".github/skills", ".harness/skills") if (REPO / place / name).is_dir())  # 1.9.37: a skill for one kind of task is kept in .harness/skills/
+        shutil.copytree(REPO / place / name, root / place / name, dirs_exist_ok=True)
 
 
 class SkillTests(TaskCase):
@@ -220,7 +221,7 @@ class SkillTests(TaskCase):
     def test_a_skill_the_agent_may_load_is_named_in_the_first_message_and_nothing_follows(self) -> None:
         found = self.plan(skill="generic-kb-refresh", text="Domain: sales.")
         self.assertEqual(found["then"], "")
-        self.assertTrue(chatnew.first_message(found).endswith("What to do:\nUse the skill generic-kb-refresh. Domain: sales."))
+        self.assertTrue(chatnew.first_message(found).endswith("What to do:\nUse the skill generic-kb-refresh: read `.harness/skills/generic-kb-refresh/SKILL.md` and follow it. Domain: sales."))  # 1.9.37: Copilot does not list it, so the message says where it is
 
     def test_a_skill_needs_no_words_and_an_unknown_one_is_refused(self) -> None:
         self.assertEqual(self.plan(skill=self.APR, text="")["then"], f"/{self.APR}")
@@ -728,7 +729,7 @@ class SkillFollowUpTests(CreateCase):
     def test_a_task_made_for_any_other_skill_gets_no_second_message(self) -> None:
         result = self.make(kind="kb", skill="generic-kb-refresh", text="Domain: sales.")[1]["result"]
         self.assertEqual(result["then"], "")
-        self.assertIn("Use the skill generic-kb-refresh.", result["text"])
+        self.assertIn("Use the skill generic-kb-refresh: read `.harness/skills/generic-kb-refresh/SKILL.md` and follow it.", result["text"])
 
 
 class KnowledgeBaseServerTests(CreateCase):

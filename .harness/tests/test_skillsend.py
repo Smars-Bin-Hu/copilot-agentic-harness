@@ -40,7 +40,7 @@ class MenuTests(unittest.TestCase):
 
     def test_every_skill_is_listed_with_its_first_sentence_and_who_starts_it(self) -> None:
         found = {item["name"]: item for item in skillsend.menu(support.REPO)}
-        on_disk = sorted(path.parent.name for path in (support.REPO / ".github" / "skills").glob("*/SKILL.md") if "user-invocable: false" not in path.read_text(encoding="utf-8"))
+        on_disk = sorted(path.parent.name for place in (".github", ".harness") for path in (support.REPO / place / "skills").glob("*/SKILL.md") if "user-invocable: false" not in path.read_text(encoding="utf-8"))
         self.assertEqual(sorted(found), on_disk)
         for hidden in ("generic-workflow-build", "generic-kb-toolkit-build", "harness-who-does-it"):  # 1.9.10: the agent loads them by itself; nobody has to know their names
             self.assertNotIn(hidden, found)

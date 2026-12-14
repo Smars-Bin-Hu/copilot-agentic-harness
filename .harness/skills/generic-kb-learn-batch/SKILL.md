@@ -11,6 +11,7 @@ board-cost: high
 board-group: kb
 board-order: 8
 board-step: learn
+task-kind: kb
 ---
 
 # Learn the next batch

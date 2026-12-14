@@ -149,8 +149,8 @@ const REPLY = (function () {
     if (back) skillBtn.focus();
   }
   function pickSkill(item) {
-    const said = "/" + item.name + " ";
-    box.value = said + box.value.replace(/^\/[a-z0-9-]+\s*/, "");
+    const said = (item.said || "/" + item.name) + " ";  // 1.9.37: a skill kept in .harness/skills/ has no `/name` in Copilot: the server gives the words that name its file
+    box.value = said + box.value.replace(/^(\/[a-z0-9-]+|Use the skill [a-z0-9-]+: read `[^`]*` and follow it\.)\s*/, "");
     box.dispatchEvent(new Event("input", {bubbles: true}));
     closeSkills(false);
     box.focus();

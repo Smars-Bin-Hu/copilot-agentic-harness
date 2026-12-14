@@ -403,6 +403,13 @@ def domain_hint(root: Path, data: Dict[str, Any]) -> str:
     return say("domain.inject", domains=", ".join(wanted), names=", ".join(item["name"] for item in found))
 
 
+def kind_hint(root: Path, data: Dict[str, Any]) -> str:
+    """One line for every prompt of a task whose kind has skills kept in `.harness/skills/` (1.9.37): their names, so the agent knows they exist. Copilot does not list them."""
+    from core import kindskills
+
+    return kindskills.hint(root, str(data.get("kind") or ""))
+
+
 def last_event(data: Dict[str, Any], *names: str) -> str:
     return next((event.get("at", "") for event in reversed(data.get("events") or []) if event.get("what") in names), "")
 

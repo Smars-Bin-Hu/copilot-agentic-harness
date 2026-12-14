@@ -11,6 +11,7 @@ board-label: 'Migrate old cards'
 board-group: kb
 board-order: 12
 board-step: keep
+task-kind: kb
 ---
 
 # Migrate a domain to the knowledge base standard

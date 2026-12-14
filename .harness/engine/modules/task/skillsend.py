@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List
 
-from core import paths, skillcheck
+from core import kindskills, paths, skillcheck
 from core.paths import utc_now
 
 from . import chatnew
@@ -24,13 +24,13 @@ BREAKS = re.compile(r"[\t\r\n]+")  # what a paste brings: a space to a person
 
 
 def known(root: Path, name: str) -> bool:
-    return bool(NAME.fullmatch(name)) and (root / ".github" / "skills" / name / "SKILL.md").is_file()
+    return bool(NAME.fullmatch(name)) and kindskills.page_of(root, name) is not None  # 1.9.37: in .github/skills/ or kept in .harness/skills/
 
 
 def user_only(root: Path, name: str) -> bool:
     """The skill says `disable-model-invocation: true`: only a person starts it, with `/<name>`; an agent cannot load it (1.8.2). A skill that cannot be read counts as one."""
     try:
-        fields, _body = skillcheck.frontmatter((root / ".github" / "skills" / name / "SKILL.md").read_text(encoding="utf-8", errors="replace"))
+        fields, _body = skillcheck.frontmatter((kindskills.page_of(root, name) or root / "none").read_text(encoding="utf-8", errors="replace"))
     except OSError:
         return True
     return str(fields.get("disable-model-invocation", "")).strip().lower() == "true"
@@ -43,8 +43,7 @@ def menu(root: Path) -> List[Dict[str, Any]]:
     """Every skill of this copy for the `/ Skill` menu of a task page's Say something: name, its first sentence, and `person` when only a person starts it (`disable-model-invocation: true`).
     A skill meant only for agents (`user-invocable: false`, 1.9.10) is left out, as is a skill whose file cannot be read. Sorted by name: the page groups them by the word before the first dash."""
     out: List[Dict[str, Any]] = []
-    folder = root / skillcheck.SKILLS_DIR
-    for path in sorted(folder.glob("*/SKILL.md")) if folder.is_dir() else []:
+    for path in kindskills.all_pages(root):
         name = path.parent.name
         if not NAME.fullmatch(name):
             continue
@@ -57,7 +56,8 @@ def menu(root: Path) -> List[Dict[str, Any]]:
         about = BREAKS.sub(" ", str(fields.get("description", ""))).strip().split(". ")[0].strip().rstrip(".")
         if len(about) > MENU_ABOUT:
             about = about[:MENU_ABOUT].rsplit(" ", 1)[0].rstrip(" ,;:") + "..."
-        out.append({"name": name, "about": about, "person": str(fields.get("disable-model-invocation", "")).strip().lower() == "true", "hint": str(fields.get("argument-hint", ""))[:80]})
+        out.append({"name": name, "about": about, "person": str(fields.get("disable-model-invocation", "")).strip().lower() == "true", "hint": str(fields.get("argument-hint", ""))[:80],
+                    "said": kindskills.call(root, name)})  # what the box gets: `/<name>`, or for a skill kept in .harness/skills/ the words that say where its file is (1.9.37)
     return out
 
 
@@ -69,7 +69,7 @@ def message(root: Path, data: Dict[str, Any]) -> str:
         raise CommandError(say("skill.refused.words", limit=MAX_WORDS))
     if lang not in ("en", "zh"):
         raise CommandError(say("skill.refused.lang"))
-    return " ".join(part for part in (f"/{name}", words, "[ZH]" if lang == "zh" else "") if part)
+    return " ".join(part for part in (kindskills.call(root, name), words, "[ZH]" if lang == "zh" else "") if part)
 
 
 def plan(lang: str, name: str = "") -> Dict[str, Any]:

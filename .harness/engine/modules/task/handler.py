@@ -147,9 +147,9 @@ def task_text(ctx: Context, data: Dict[str, Any]) -> str:
         lines.append(say("task.inject.board", url=page))
     from . import tasklife  # imported late, as task_ops above
 
-    hint = tasklife.domain_hint(ctx.root, data)
-    if hint:
-        lines.append(hint)
+    for hint in (tasklife.kind_hint(ctx.root, data), tasklife.domain_hint(ctx.root, data)):
+        if hint:
+            lines.append(hint)
     run = data.get("autorun") if isinstance(data.get("autorun"), dict) else {}
     if run.get("state") == "on":
         lines.append(say("autorun.inject", step=run.get("steps", 0), task=name))

@@ -11,6 +11,7 @@ board-label: 'Find the domains'
 board-group: kb
 board-order: 6
 board-step: domains
+task-kind: kb
 ---
 
 # Propose the domains of a code base

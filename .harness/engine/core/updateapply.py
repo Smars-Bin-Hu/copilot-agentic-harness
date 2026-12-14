@@ -471,6 +471,14 @@ def install(root: Path, stage: Path) -> None:
     except Exception as error:
         whole = _roll_back(root, backup, [rel for rel in saved if rel in touched], created, made_dirs, folder, previous)
         raise UpdateError("write" if whole else "mixed", type(error).__name__) from None
+    for rel in gone:  # 1.9.37: a folder the removed files leave empty goes too (a skill that moved leaves `.github/skills/<name>/`, which `skill check` would call a skill with no file)
+        for parent in (root / rel).parents:
+            if parent == root or root not in parent.parents:
+                break
+            try:
+                parent.rmdir()  # only an empty folder goes
+            except OSError:
+                break
     for other in folder.glob("backup-*"):  # only the newest backup is kept
         if other != backup:
             try:

@@ -657,12 +657,12 @@ class RealHubTouchTests(ServeCase):
         self.assertMarks(before)
 
     def test_a_post_refused_because_the_browser_is_not_paired_marks_nothing(self) -> None:
-        before = self.marks()
+        before = alpha, beta = self.marks()
         for path in ("/api/create", "/api/reach"):  # these answer `unpaired` inside their own branch
             self.assertEqual(self.post(path, {"task": "alpha"}), 403, path)
         self.assertMarks(before)
         self.post("/api/act", {"action": "pause", "task": "alpha"})  # a path that does not need pairing at the front still touches
-        self.assertEqual(self.marks()[0], before[0] + 1)
+        self.assertMarks((alpha + 1, beta))
 
     def test_a_quiet_post_marks_nothing(self) -> None:
         before = self.marks()

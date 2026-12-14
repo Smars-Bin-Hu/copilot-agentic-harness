@@ -132,9 +132,10 @@ def build_event(
 
 def render(event: HookEvent, decision: Optional[Decision]) -> Dict[str, Any]:
     """Copilot SDK engine output format: plain top-level keys (recorded 2026-10-01; a nested `hookSpecificOutput` is ignored there)."""
+    swap = event.new_args if event.event == "PreToolUse" and (decision is None or decision.permission in (None, "allow")) else None  # a refused call gets no new arguments, and Copilot ignores them on a question
     if decision is None or decision.is_empty():
-        return {}
-    output: Dict[str, Any] = {}
+        return {"modifiedArgs": swap} if swap else {}
+    output: Dict[str, Any] = {"modifiedArgs": swap} if swap else {}
     if event.event == "PreToolUse" and decision.permission:
         output["permissionDecision"] = decision.permission
         if decision.reason:

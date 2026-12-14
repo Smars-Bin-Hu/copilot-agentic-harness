@@ -1002,6 +1002,40 @@ class AgentGoneTests(BatchCase):
         self.assertIn("do not run it again", messages.table("en")["wait.approval.approved"])
 
 
+class CallIdTests(BatchCase):
+    """A held call is known by the id Copilot gave it (1.9.38): the entry keeps the ids of the calls it was asked by, and the gate's record names the call."""
+
+    def test_the_entry_keeps_the_ids_of_the_calls_that_asked(self) -> None:
+        def ask(command: str, call_id: str) -> str:
+            return approvals.request(self.root, "vscode", SESSION, command, 10, file=approvals.ACTIONS, call_id=call_id)
+
+        code = ask("ado x 1", "t1")
+        self.assertEqual([ask("ado x 1", one) for one in ("t2", "t2", "")], [code] * 3)
+        other = ask("ado x 2", "")
+        found = {one["code"]: approvals.calls_of(one) for one in approvals.pending(self.root, 10, file=approvals.ACTIONS)}
+        self.assertEqual(found, {code: ["t1", "t2"], other: []})
+        self.assertTrue(approvals.rewrite(self.root, code, SESSION, "ado x 3", 10, file=approvals.ACTIONS, call_id="t3"))
+        approvals.approve(self.root, code, 10, file=approvals.ACTIONS)
+        self.assertEqual(approvals.calls_of(approvals.approved(self.root, SESSION, 10, file=approvals.ACTIONS)[0]), ["t1", "t2", "t3"], "an approval still names the lines it was asked by")
+        for n in range(approvals.CALLS_KEPT + 5):
+            ask("ado x 2", f"n{n}")
+        self.assertEqual(len(approvals.calls_of(approvals.find(self.root, other, 10, file=approvals.ACTIONS) or {})), approvals.CALLS_KEPT)
+
+    def test_the_gates_record_and_the_trace_name_the_call(self) -> None:
+        from adapters import copilot_vscode
+        from core import callrecord
+        from core.events import Decision
+        from modules.task import tasktrace
+
+        payload = {"hook_event_name": "PreToolUse", "session_id": SESSION, "tool_name": "bash", "tool_use_id": "toolu_1", "tool_input": {"command": "git push"}}
+        event = copilot_vscode.parse(payload)
+        self.assertEqual(event.call_id, "toolu_1")
+        self.assertEqual(copilot_vscode.parse({key: value for key, value in payload.items() if key != "tool_use_id"}).call_id, "")
+        row = callrecord.build(event, Decision(permission="deny", reason="no"), engine="cli", ran=[], sources=[], facts={"kind": "git-approval"}, parent_session_id=None, denial=None)
+        entry = tasktrace.build([dict(row, at="2026-12-14T10:00:00+00:00")])["entries"][0]
+        self.assertEqual((entry["kind"], entry["decision"], entry["call_id"]), ("gate", "held", "toolu_1"))
+
+
 class LongerSpellingTests(BatchCase):
     """The agent puts `| head` after a call that was just approved, gets it held anew, then runs the approved one: the longer call no longer asks the person (the board asked for a write that was done)."""
 

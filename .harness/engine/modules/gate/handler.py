@@ -330,7 +330,7 @@ def check_terminal_ask(event: HookEvent, ctx: Context, policy: dict, why: str, c
     cwd = event.cwd or ""
     extra = {"system": termcard.SYSTEM, "env": "", "verb": held_program(event.command, compiled, why) or "run", "target": "", "task": task or "", "cwd": cwd, "named": True, "holds": [], "why": why, "folder": termcard.folder_of(cwd)}
     try:
-        code = approvals.request(ctx.root, event.surface, event.session_id, event.command, minutes, file=approvals.ACTIONS, extra=extra)
+        code = approvals.request(ctx.root, event.surface, event.session_id, event.command, minutes, file=approvals.ACTIONS, extra=extra, call_id=event.call_id)
     except approvals.TooManyWaiting as full:
         return Decision(permission="deny", reason=rules.too_many_waiting(str(full)), facts={"kind": "terminal-too-many"})
     handle = approvals.ref_of(ctx.root, code, file=approvals.ACTIONS)
@@ -353,7 +353,7 @@ def check_git(event: HookEvent, ctx: Context, policy: dict, found: Optional[targ
     task = data["task"] if data else None
     extra = gitcard.entry_extra(event, git, found, task, targets.protected_for(found, event.cwd or None))
     try:
-        code = approvals.request(ctx.root, event.surface, event.session_id, event.command, minutes, file=approvals.ACTIONS, extra=extra)
+        code = approvals.request(ctx.root, event.surface, event.session_id, event.command, minutes, file=approvals.ACTIONS, extra=extra, call_id=event.call_id)
     except approvals.TooManyWaiting as full:
         return Decision(permission="deny", reason=rules.too_many_waiting(str(full)), facts={"kind": "git-too-many"})
     handle = approvals.ref_of(ctx.root, code, file=approvals.ACTIONS)  # the agent is told the handle; the code the person types stays in the entry
@@ -661,7 +661,7 @@ def check_external(event: HookEvent, ctx: Context, judged: Optional[Dict[str, An
         holds = judged.get("holds") or []
         cwd = event.cwd or ""
         try:
-            code = outbox.merge_into_waiting(ctx.root, task or "", event.session_id, event.command, action, minutes, offers, cwd, holds) or approvals.request(ctx.root, event.surface, event.session_id, event.command, minutes, file=approvals.ACTIONS, extra=outbox.entry_extra(action, task, offers, cwd, holds))
+            code = outbox.merge_into_waiting(ctx.root, task or "", event.session_id, event.command, action, minutes, offers, cwd, holds, event.call_id) or approvals.request(ctx.root, event.surface, event.session_id, event.command, minutes, file=approvals.ACTIONS, extra=outbox.entry_extra(action, task, offers, cwd, holds), call_id=event.call_id)
         except approvals.TooManyWaiting as full:  # 1.7.38, C13 M1: no older card is dropped to make room; this call is not held, and the agent is told why
             return Decision(permission="deny", reason=rules.too_many_waiting(str(full)), facts=dict(facts, kind="external-too-many"))
         handle = approvals.ref_of(ctx.root, code, file=approvals.ACTIONS)  # 1.9.2 (U12): the agent is told the handle; the code the person types stays in the entry

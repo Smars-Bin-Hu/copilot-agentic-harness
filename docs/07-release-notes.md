@@ -1058,6 +1058,17 @@ To see which version you have: `harness --version`.
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
 
+## 2.0.12 (2026-12-14)
+
+Holds 1.9.38, and these of its own. The ADO tool pack is 0.6.0-smars.9.
+
+### Changed
+
+- After you approve a held call, the agent no longer types the command again. It sends `harness run <handle>`, and the gate puts the command you approved in its place, checks it like any other, and lets it run once. The line works only alone in its call, and only in the chat that asked.
+- A held call, its card and its line on the Live tab are matched by the id Copilot gives the call, not by the text of the command. Two commands that look alike stay apart.
+
+Tried with Copilot CLI on macOS. Not tried yet in VS Code or on Windows.
+
 ## 2.0.11 (2026-12-14)
 
 Holds 1.9.36, and these of its own. The ADO tool pack is 0.6.0-smars.8.

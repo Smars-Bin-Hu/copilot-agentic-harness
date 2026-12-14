@@ -2106,7 +2106,7 @@ def pr(ado: Ado, args) -> str:
 
 # --- the command line ----------------------------------------------------------------------------------------------------------------------------------------
 
-PACK_VERSION = "0.6.0-smars.8"  # the same as toolpack.json
+PACK_VERSION = "0.6.0-smars.9"  # the same as toolpack.json
 
 
 def parser() -> argparse.ArgumentParser:

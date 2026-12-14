@@ -27,7 +27,7 @@ It runs in a task of kind `rca` of its own (the board opens one, named `apr-<tas
 
 ## Prerequisites
 
-- This task is open and of kind `rca`. If not, open it first with the skill `harness-my-task` (`harness task new apr-<task> --kind rca --session-id <session id>`).
+- This task is open and of kind `rca`. If not (typed in a chat with no task), open it first as the skill `harness-my-task` says: kind `rca`, named `apr-<task>`.
 
 ## Step-by-Step Workflows
 

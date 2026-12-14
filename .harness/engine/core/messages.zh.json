@@ -853,7 +853,7 @@
   "fetch.empty": "要写 `<仓库名>/<路径>`，例如 repo_b/src/a.sql。",
   "fetch.promoted": "这一轮已经 promote 过。要再改，开一个新任务（`task new`）。",
   "fetch.kb.cards": "知识库里有描述这些文件的卡片（kb_cards）。先读卡片再读代码；代码显示卡片错了或不全时，记进 LOG.md，在下一个停顿点问用户是否更新知识库。",
-  "fetch.kb.stale": "这些卡片是按你取的文件的旧版本写的：{ids}。只当历史看：对照代码核实，把过期的地方记进 LOG.md，在下一个停顿点问用户是否更新知识库（开 kb 任务）。",
+  "fetch.kb.stale": "这些卡片是按你取的文件的旧版本写的：{ids}。只当历史看：对照代码核实，把过期的地方记进 LOG.md，在下一个停顿点提议一个刷新这些卡片的 kb 任务（skill generic-kb-refresh），按 skill harness-who-does-it 的 D 节做；不要先在聊天里问。",
   "fetch.kept": "这些文件在 DEV/ 里已经改过，没有覆盖。要丢掉改动重新取，加 --overwrite。",
   "fetch.plan.read": "只想读这些文件（看一看、问答、RCA、笔记），运行 `{command} task fetch --read --task {task} <同样的路径>`：不需要计划，会复制到 READ/。不带 --read 的 fetch 是为了改，要等计划批准。",
   "fetch.read.alone": "--read 只为读而复制文件：不能和 --from、--overwrite、--rebase 一起用，也不能取 _server/ 路径。",

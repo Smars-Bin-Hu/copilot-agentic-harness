@@ -853,7 +853,7 @@
   "fetch.empty": "Give `<repository>/<path>`, for example repo_b/src/a.sql.",
   "fetch.promoted": "This round was promoted already. To change more, open a new task (`task new`).",
   "fetch.kb.cards": "The knowledge base has cards for these files (kb_cards). Read the card before the code; if the code shows the card is wrong or incomplete, note it in LOG.md and ask the user at the next stop whether to update the knowledge base.",
-  "fetch.kb.stale": "These cards were written from an older version of the files you fetched: {ids}. Treat them as history: check them against the code, note what is out of date in LOG.md, and at the next stop ask the user whether to update the knowledge base (a kb task).",
+  "fetch.kb.stale": "These cards were written from an older version of the files you fetched: {ids}. Treat them as history: check them against the code, note what is out of date in LOG.md, and at the next stop propose a kb task that refreshes them (skill generic-kb-refresh), as the skill harness-who-does-it says in section D; do not ask in the chat first.",
   "fetch.kept": "These files were already changed in DEV/ and were not overwritten. To drop the changes and fetch again, add --overwrite.",
   "fetch.plan.read": "To only read these files (a look, Q&A, RCA, notes), run `{command} task fetch --read --task {task} <the same paths>`: it needs no plan and copies them to READ/. Without --read a fetch is for a change and waits for the plan.",
   "fetch.read.alone": "--read copies files only to read them: it takes no --from, --overwrite or --rebase, and no _server/ path.",

@@ -82,7 +82,7 @@ Follow [Parallel workers](../harness-autorun/SKILL.md#parallel-workers) of the s
 - **Do not split work that needs one shared understanding**, such as the parts of one design. Each part goes its own way and they do not fit.
 - **A mapper's summary is not fact.** For a key conclusion, check the cited lines yourself.
 - **Do not get around the limit with several rounds.** When the Credits limit refuses calls, finish with the summaries you have.
-- **One test task covers every environment.** When proposing the test task after development, propose one task, not one per environment (the same rule as `harness-task-fork`).
+- **The test task after a development task's promote follows [harness-task-fork](../harness-task-fork/SKILL.md)**: one card, at once, with `--from`.
 - **Do not propose what is only the next step of this task.** A new task is for work with its own requirement; a step of the plan stays in `TODO.md`.
 - **Cost:** every subagent is its own session and reads the material from the start. By experience several agents cost several times what one costs. The more you send, the more it costs.
 

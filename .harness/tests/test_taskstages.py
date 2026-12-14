@@ -42,9 +42,9 @@ class ByKind(StageCase):
 
     def test_a_test_task_has_the_guide_the_environments_and_done(self) -> None:
         self.new("ttt", "test")
-        self.assertEqual(shown(self.stages("ttt")), [("guide", "now"), ("DEV", "todo"), ("IST", "todo"), ("UAT", "todo"), ("done", "todo")])
+        self.assertEqual(shown(self.stages("ttt")), [("guide", "now"), ("IST", "todo"), ("done", "todo")], "no guide: one environment, the first after DEV")
         folder = self.folder("ttt")
-        (folder / "TEST-GUIDE.md").write_text("# Guide\n\n## DEV\n\n## IST\n\n## UAT\n\n## <PROD>\n", encoding="utf-8")
+        (folder / "TEST-GUIDE.md").write_text("# Guide\n\n## DEV\n\n## IST\n\n## UAT\n\nrun\n\n## <PROD>\n", encoding="utf-8")  # an old guide with three parts
         self.assertEqual(shown(self.stages("ttt")), [("guide", "done"), ("DEV", "now"), ("IST", "todo"), ("UAT", "todo"), ("done", "todo")], "the names come from the guide")
         (folder / "TEST" / "results-DEV.md").write_text("**Verdict for DEV: PASS**\n", encoding="utf-8")
         self.assertEqual(shown(self.stages("ttt"))[1:3], [("DEV", "done"), ("IST", "now")])
@@ -57,6 +57,19 @@ class ByKind(StageCase):
         self.cli_json("task", "handoff", "tests", "--env", "UAT", "--task", "ttt")
         self.assertEqual(self.stages("ttt")["handoff"], "UAT")
 
+    def test_an_optional_section_is_no_step_and_holds_nothing(self) -> None:
+        from modules.task import taskstages
+
+        self.new("ttt", "test")
+        folder = self.folder("ttt")
+        guide = "# Guide\n\n## IST\n\nRunner: person\n\nrun it\n\n## Optional: UAT\n\nRunner: agent\n\nthe users' test\n"
+        (folder / "TEST-GUIDE.md").write_text(guide, encoding="utf-8")
+        self.assertEqual(shown(self.stages("ttt")), [("guide", "done"), ("IST", "now"), ("done", "todo")])
+        self.assertNotIn("users", taskstages.guide_parts(guide, ["IST"])["IST"], "the optional section ends the part of IST")
+        self.assertEqual(taskstages.proposed_runners(guide, ["IST"]), {"IST": "person"})
+        (folder / "TEST" / "results-IST.md").write_text("**Verdict for IST: PASS**\n", encoding="utf-8")
+        self.assertEqual(shown(self.stages("ttt"))[-1], ("done", "done"), "the optional section does not hold the task")
+
 
 class TestTab(StageCase):
     """The Test tab of a test task (taskdesk.testing): the guide, and each environment with its results and the verdict the agent judged."""
@@ -66,7 +79,7 @@ class TestTab(StageCase):
 
         self.new("job", "test")
         folder = self.root / BASE / "job"
-        self.assertEqual([item["name"] for item in taskdesk.testing(self.root, f"{BASE}/job", self.data("job"))["envs"]], ["DEV", "IST", "UAT"])  # no guide: the usual three
+        self.assertEqual([item["name"] for item in taskdesk.testing(self.root, f"{BASE}/job", self.data("job"))["envs"]], ["IST"])  # no guide: one environment, the first after DEV
         (folder / "TEST-GUIDE.md").write_text("# Guide\n\n## DEV\n\nrun\n\n## IST\n\nrun\n", encoding="utf-8")
         (folder / "TEST").mkdir(exist_ok=True)
         (folder / "TEST" / "results-DEV.md").write_text("# Results: DEV\n\n**Verdict for DEV: PASS**\n", encoding="utf-8")

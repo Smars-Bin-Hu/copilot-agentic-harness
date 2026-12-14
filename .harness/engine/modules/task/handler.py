@@ -108,6 +108,11 @@ def keep_review(ctx: Context, data: Dict[str, Any], number: Optional[int]) -> Di
     return taskreview.set_n(ctx.root, data["task"], number)
 
 
+# Once the plan is approved, the step text beside the fixed rule says where code, notes and checks go, word for word: the fixed rule leaves that part out then.
+# In every other step the fixed rule is whole: "DEV/ after the plan is approved" stays in the rule while the plan is not approved (a command prints the step text alone, so that text keeps it all).
+WHERE = {"approved": "task.inject.where.approved"}
+
+
 def task_text(ctx: Context, data: Dict[str, Any]) -> str:
     """Where the task stands, so the rules need not be read again."""
     from . import task as task_ops  # the CLI side of the task; imported late, a hook call rarely needs it
@@ -134,7 +139,8 @@ def task_text(ctx: Context, data: Dict[str, Any]) -> str:
     from . import taskqueue  # imported late, as task_ops above
 
     approved = taskqueue.stage(ctx.root, data) == taskqueue.READY  # W1-06: once the person approved the promote, the rule says to run it, not that promote is not the agent's command
-    lines.append(say("task.inject.scope", task=name, decide=say("task.inject.decide.promote" if approved else "task.inject.decide")))
+    lines.append(say(WHERE.get(task_ops.step_of(ctx.root, name, data), "task.inject.where"), task=name)
+                 + say("task.inject.scope", task=name, decide=say("task.inject.decide.promote" if approved else "task.inject.decide")))
     page = task_ops.page_url(ctx.root, name)
     if page:  # the person follows the task on its page: links to task files can point there
         lines.append(say("task.inject.board", url=page))
@@ -221,6 +227,22 @@ def prompt_text(ctx: Context, asked: Optional[int] = None) -> str:
     listed = open_tasks_text(ctx)
     if listed:
         lines.append(listed)
+    return "\n".join(lines)
+
+
+def ask_text(ctx: Context, words: str) -> str:
+    """A question turn (`/harness-ask`) only reads and leaves the task as it was: it is told what answering needs (that it only reads, the language, the task and the step it is at), not where files go or how a plan is approved.
+    The step stays: "how far is it, what waits for me" is the usual question, and without it the agent has to work the state out from the files."""
+    reply = reply_marker(words) or ctx.module_state(NAME).get("reply")
+    spoken = reply if reply in messages.LANGUAGES else messages.language()
+    lines = [say("rules.ask"), say(f"rules.ask.reply.{spoken}")]
+    data = open_task(ctx)
+    if data is None:
+        lines.append(say("rules.ask.none"))
+    else:
+        from . import task as task_ops  # imported late, as in `task_text`
+
+        lines.append(say("rules.ask.task", task=data["task"], step=task_ops.next_step(ctx.root, data["task"], data).strip()))
     return "\n".join(lines)
 
 
@@ -338,7 +360,7 @@ def on_user_prompt(event: HookEvent, ctx: Context) -> Optional[Decision]:
         data = open_task(ctx)
         if data is not None:
             keep_cancel(ctx, data)
-        return Decision(context=prompt_text(ctx), facts={"kind": "task", "task": data["task"]} if data is not None else {})
+        return Decision(context=ask_text(ctx, event.words), facts={"kind": "task", "task": data["task"]} if data is not None else {})
     asked = user_review(event)
     state = ctx.module_state(NAME)
     state["relay"] = {"wrote": False, "task_file": False, "reminded": False, "at": time.time()}  # a new prompt, a new count

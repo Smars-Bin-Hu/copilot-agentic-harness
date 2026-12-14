@@ -6,11 +6,12 @@ import json
 from typing import Any, Dict
 
 from support import payload, pre_tool, subagent_start
-from taskcase import SESSION, SessionCase
+from taskcase import SESSION, TASK, SessionCase, TaskCase
 
 from core import state as state_module
 from core import tasks
 from core.state import update_state
+from modules.task import task as task_ops
 
 REVIEWER = {"name": "reviewer", "agent_type": "reviewer", "prompt": "检查", "description": "check"}
 GENERIC = {"name": "search", "agent_type": "general-purpose", "prompt": "搜一下", "description": "search"}
@@ -175,3 +176,41 @@ class OldStateTests(RuleCase):
         now = self.session_state("old-2")
         self.assertEqual(now["active_task"], f"{tasks.TASKS_DIR}/job")
         self.assertEqual(now["admin"], {"on": True})
+
+
+
+class WhereRuleTests(TaskCase):
+    """Once the plan is approved, where code, notes and checks go is said once in a prompt: the step text says it, so the fixed rule leaves it out. Before that the fixed rule is whole ("DEV/ after the plan is approved"). A command prints the step text alone and keeps it all."""
+
+    def told(self) -> str:
+        return self.context(self.prompt("继续"))
+
+    def check(self, where: str, step_key: str, **values: str) -> None:
+        text = self.told()
+        whole = task_ops.say(step_key, task=TASK, dev=f"{TASK}/DEV", plan=f"{TASK}/PLAN.md", req=f"{TASK}/REQ.md", **values).strip()
+        self.assertIn(task_ops.say(where, task=TASK), text, where)
+        self.assertIn(whole, text, "the step is said whole in the prompt")
+        self.assertIn(whole, task_ops.status(self.root, TASK)["next"], "and in what `task status` prints")
+        for other in ("task.inject.where", "task.inject.where.approved"):
+            if other != where:
+                self.assertNotIn(task_ops.say(other, task=TASK), text, other)
+
+    def test_only_the_approved_step_shortens_the_rule_and_no_fact_is_lost(self) -> None:
+        self.new()
+        self.check("task.inject.where", "task.step.plan", finish=task_ops.finish_text(TASK, self.data()))
+        self.write_plan()
+        self.write_req()
+        self.check("task.inject.where", "task.step.approve_req")
+        self.confirm_req()
+        self.check("task.inject.where", "task.step.approve")
+        self.approve_plan()
+        self.check("task.inject.where.approved", "task.step.approved")
+        text = self.told()
+        for fact in ("/DEV/<", "DEV/_server/", "RUNS/<", "TEST/", "REQ.md", "REF/", "--dry-run"):
+            self.assertIn(fact, text, fact)
+
+    def test_a_task_handed_to_the_person_keeps_the_whole_rule(self) -> None:
+        self.new()
+        with task_ops.locked(self.root, TASK) as data:
+            data["handoff"] = {"what": "tests", "env": "DEV", "detail": "run the guide"}
+        self.assertIn(task_ops.say("task.inject.where", task=TASK), self.told())

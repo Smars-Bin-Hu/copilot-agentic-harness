@@ -393,33 +393,49 @@ def finish_text(task: str, data: Dict[str, Any]) -> str:
     return say("task.finish.deliver", name=name_of(task))
 
 
+def step_of(root: Path, task: str, data: Dict[str, Any]) -> str:
+    """Which step `next_step` gives: handoff, test_agent, plan, approve_req, approve, promote_done or approved. The prompt's rules leave out of the task's fixed rules what this step already says."""
+    handed = data.get("handoff") if isinstance(data.get("handoff"), dict) else {}
+    if handed.get("what"):  # handed to the person: their result comes before any next step
+        return "handoff"
+    if data.get("kind") == "test" and isinstance(data.get("test_runner"), dict) and any(value == "agent" for value in data["test_runner"].values()):
+        return "test_agent"
+    if not tasks.plan_digest(root, task):
+        return "plan"
+    if not tasks.plan_approved(root, task, data):
+        return "approve_req" if req_state(root, task) in ("open", "changed") else "approve"  # the requirement first, then the plan (1.8.49: no code for both)
+    from . import commitmsg  # it needs this module's neighbours
+
+    if (data.get("promote") or {}).get("state") == "done" and commitmsg.to_commit(data):
+        return "promote_done"
+    return "approved"
+
+
 def _next_step(root: Path, task: str, data: Dict[str, Any]) -> str:
     plan, dev = f"{task}/{tasks.PLAN_NAME}", f"{task}/{tasks.DEV_NAME}"
     finish = finish_text(task, data)
-    page = ""
-    handed = data.get("handoff") if isinstance(data.get("handoff"), dict) else {}
-    if handed.get("what"):  # handed to the person: their result comes before any next step
+    step = step_of(root, task, data)
+    if step == "handoff":
+        handed = data["handoff"]
         return say("task.step.handoff", env=handed.get("env", ""), what=handed.get("detail") or handed.get("what", ""), task=task)
     opened = sorted(data["allow_conn"]) if isinstance(data.get("allow_conn"), dict) else []
-    page = (say("task.step.allow_conn", names=", ".join(opened)) if opened else "") + page
-    if data.get("kind") == "test" and isinstance(data.get("test_runner"), dict) and any(value == "agent" for value in data["test_runner"].values()):
+    page = say("task.step.allow_conn", names=", ".join(opened)) if opened else ""
+    if step == "test_agent":
         mine = ", ".join(sorted(env for env, value in data["test_runner"].items() if value == "agent"))
         return say("task.step.test_agent", envs=mine, task=task)
-    if not tasks.plan_digest(root, task):
+    if step == "plan":
         return say("task.step.plan", plan=plan, dev=dev, task=task, finish=finish) + page
-    if not tasks.plan_approved(root, task, data):
-        if req_state(root, task) in ("open", "changed"):  # the requirement first, then the plan (1.8.49: no code for both)
-            return say("task.step.approve_req", plan=plan, req=f"{task}/{tasks.REQ_FILE}", dev=dev, task=task, name=name_of(task)) + page
+    if step == "approve_req":
+        return say("task.step.approve_req", plan=plan, req=f"{task}/{tasks.REQ_FILE}", dev=dev, task=task, name=name_of(task)) + page
+    if step == "approve":
         return say("task.step.approve", plan=plan, dev=dev, task=task) + page
+    if step == "promote_done":
+        return say("promote.done.person").strip()  # a promote from before 1.9.4 (written, not committed): the person commits; closing now would take the wait off the board
     text = say("task.step.approved", dev=dev, task=task)
     if data.get("target_mode"):
         text += say("task.step.fetch")
         if standards.plugged_in(root):
             text += say("task.step.standards", file=standards.shown(root))
-    from . import commitmsg  # it needs this module's neighbours
-
-    if (data.get("promote") or {}).get("state") == "done" and commitmsg.to_commit(data):
-        return say("promote.done.person").strip()  # a promote from before 1.9.4 (written, not committed): the person commits; closing now would take the wait off the board
     return text + say("task.step.close", finish=finish)
 
 

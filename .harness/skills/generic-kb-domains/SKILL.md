@@ -28,7 +28,7 @@ task-kind: kb
 ## Prerequisites
 
 - The target repositories are set up (`harness target list`).
-- The knowledge base has a toolkit whose `facts` all pass. No toolkit: offer `/generic-kb-toolkit-design` first; a toolkit that misses known facts gives a wrong cut.
+- The knowledge base has a toolkit whose `facts` all pass. No toolkit: offer `generic-kb-toolkit-design` first; a toolkit that misses known facts gives a wrong cut.
 - A task of kind `kb` (`harness-my-task`): the proposal is a task file.
 
 ## Step-by-Step Workflows
@@ -57,6 +57,6 @@ task-kind: kb
 | Issue | Solution |
 |-------|----------|
 | "There is no map yet" | Run `harness kb map` first |
-| "No toolkit" | The knowledge base has no `toolkit/`: `/generic-kb-toolkit-design` |
+| "No toolkit" | The knowledge base has no `toolkit/`: `generic-kb-toolkit-design` |
 | Many objects of a known kind are missing | The toolkit does not know that form of file. Note three examples (path, what is missing) and fix the toolkit with `generic-kb-toolkit-build`; do not work around it by hand |
 | The map is slow the first time | It reads every file once; later runs read only changed files |

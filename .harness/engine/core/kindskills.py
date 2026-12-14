@@ -73,10 +73,10 @@ def hint(root: Path, kind: str) -> str:
 
 
 def page_of(root: Path, name: str) -> Optional[Path]:
-    """The SKILL.md of a skill by its name, here or in `.github/skills/` (a plain name only: never a path)."""
+    """The SKILL.md of a skill by its name, in `.github/skills/` or here (a plain name only: never a path)."""
     if not skillcheck.NAME.match(name or ""):
         return None
-    for base in (root / SKILLS_DIR, root / skillcheck.SKILLS_DIR):
+    for base in (root / skillcheck.SKILLS_DIR, root / SKILLS_DIR):  # a name in both: the one Copilot loads, as `all_pages`
         page = base / name / "SKILL.md"
         if page.is_file():
             return page

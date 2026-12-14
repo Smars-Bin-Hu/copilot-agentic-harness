@@ -116,8 +116,8 @@ class KindSkillTests(TaskCase):
 
 class WhenTests(unittest.TestCase):
     def test_the_sentence_that_says_when_without_the_keywords(self) -> None:
-        self.assertEqual(kindskills.when("Learn a sample: a, b. Use when a task has a sample, or the user asks. Keywords: sample, learn."), "Use when a task has a sample, or the user asks")
-        self.assertEqual(kindskills.when("Learn a sample. More words."), "Learn a sample")
+        self.assertEqual(kindskills.when("Learn a sample: a, b. Use when a task has a sample, or the user asks. Keywords: sample, learn."), "Learn a sample: a, b. Use when a task has a sample, or the user asks")
+        self.assertEqual(kindskills.when("Learn a sample. More words."), "Learn a sample. More words")
         self.assertEqual(kindskills.when(""), "")
         long = kindskills.when("X. Use when " + "word " * 500 + ".")
         self.assertLessEqual(len(long), kindskills.WHEN_MAX + 4)
@@ -127,7 +127,7 @@ class WhenTests(unittest.TestCase):
 class ReasonsTests(KindSkillTests):
     def test_a_line_per_skill_with_when_it_is_used(self) -> None:
         text = kindskills.hint(self.root, "kb", reasons=True)
-        self.assertIn("- generic-kb-sample: Use when a knowledge base task has a sample to learn", text)
+        self.assertIn("- generic-kb-sample: Learn a sample. Use when a knowledge base task has a sample to learn", text)
         self.assertIn(kindskills.SKILLS_DIR, text)
         self.assertNotIn("generic-fix-sample", text)
         self.assertEqual(kindskills.hint(self.root, "qa", reasons=True), "")

@@ -1,4 +1,5 @@
-"""The shape of a classic release definition, changed (smars-beta): `ado stage-add` puts a new stage into a definition as a copy of one of its stages, `ado def-clone` makes a new definition as a copy of one.
+"""The shape of a classic release definition, changed (smars-beta): `ado stage-add` puts a new stage into a definition as a copy of one of its stages (with its own variable values: `--var`),
+`ado var-set` changes variables of a definition or of one of its stages, `ado def-clone` makes a new definition as a copy of one.
 
 Both read the definition whole, build the new thing in memory and write it. `stage-add` writes the whole definition back (the same function `step-add` uses, with the revision it was read with);
 `def-clone` creates a new definition (Definitions - Create). `--check` (written last) reads and says what would be written, and writes nothing: the gate lets it run as a read.
@@ -13,6 +14,7 @@ import copy
 import re
 import types
 
+import ado_defview
 import ado_steps
 
 m = None  # the ado program (bin/ado), set by bind()
@@ -39,6 +41,15 @@ def register(add) -> None:
     place.add_argument("--first", action="store_true", help="as the first stage")
     place.add_argument("--last", action="store_true", help="as the last stage")
     one.add_argument("--start", default=None, metavar="WHEN", help="how it starts: after:<stage>, manual or release (the default: after the stage it is placed behind; as the first stage, with the release)")
+    one.add_argument("--check", action="store_true", help="read and say what would change; write nothing")
+
+    one.add_argument("--var", action="append", default=[], metavar="K=V", help="a variable's value in the new stage, more than once (a variable the copied stage or the definition has)")
+
+    one = add("var-set", "change variables of a release definition (--def), or of one of its stages (--stage); a secret is never set here; held for the person's approval; --check (last) only says what would change")
+    one.add_argument("--def", dest="definition", required=True, metavar="DEFINITION", help="a release definition, by id or name")
+    one.add_argument("--stage", default="", help="the stage whose variables change (the definition's own when left out)")
+    one.add_argument("--var", action="append", default=[], metavar="K=V", help="a new value of a variable that is there, more than once; with --stage also one of the definition: the stage then has its own value")
+    one.add_argument("--new", action="append", default=[], metavar="K=V", help="a variable that is not there yet, more than once")
     one.add_argument("--check", action="store_true", help="read and say what would change; write nothing")
 
     one = add("def-clone", "create a new release definition as a copy of one (with no trigger and no schedule), or --count N copies; held for the person's approval; --check (last) only says what would change", "definition")
@@ -110,6 +121,35 @@ def start_conditions(start, behind, stages: list, where: str) -> tuple:
     raise m.Stop(f"--start {start}: say after:<stage>, manual or release")
 
 
+# --- variables --------------------------------------------------------------------------------------------------------------------------------------------
+
+def put_variables(holder: dict, given: dict, above: dict, where: str, new: bool = False) -> list:
+    """Sets `given` in `holder["variables"]` and says each change. A name that is neither there nor `above` (the definition's, for a stage) is a slip of the pen unless it comes with --new."""
+    lines = []
+    if holder.get("variables") is None:
+        holder["variables"] = {}
+    have = holder["variables"]
+    for name, value in given.items():
+        real = next((key for key in have if key.lower() == name.lower()), None)
+        over = next((key for key in above if key.lower() == name.lower()), None)
+        if any((group.get(key) or {}).get("isSecret") for group, key in ((have, real), (above, over)) if key):
+            raise m.Stop(f"{name} of {where} is a secret variable: its value is never put on a command line. The person sets it in Azure DevOps")
+        if ado_defview.SECRET.search(name) and ado_defview.shown(name, value) != value:
+            raise m.Stop(f"the name {name} says it is a secret: its value is never put on a command line. The person adds it in Azure DevOps as a secret variable")
+        if new and real:
+            raise m.Stop(f"{where} has a variable {real} already: change it with --var")
+        if not new and not real and not over:
+            raise m.Stop(f"{where} has no variable {name}; its variables: {', '.join(sorted({*have, *above}, key=str.lower)) or 'none'}. A variable that is not there yet: --new {name}=<value>")
+        key = real or over or name
+        if real:
+            lines.append(f"  {key}: {have[key].get('value')} -> {value}")
+            have[key]["value"] = value
+        else:
+            lines.append(f"  {key}: {value}  (" + (f"its own value here; the definition has {above[over].get('value')})" if over else "new)"))
+            have[key] = {"value": value}
+    return lines
+
+
 # --- the commands -----------------------------------------------------------------------------------------------------------------------------------------
 
 def stage_add(ado, args) -> str:
@@ -136,6 +176,9 @@ def stage_add(ado, args) -> str:
     new = clean_stage(stages[source])
     new["name"] = wanted
     new["conditions"] = conditions
+    given = m.pairs(args.var, "--var")
+    changed = put_variables(new, given, body.get("variables") or {}, f"the new stage {wanted}")
+    same = [name for name, value in (new.get("variables") or {}).items() if not (value or {}).get("isSecret") and name.lower() not in {one.lower() for one in given}]
     new["schedules"] = []  # a copy never starts by a clock: the stage copied keeps its schedule, the new one has none
     stages.insert(at, new)
     for rank, env in enumerate(stages, 1):
@@ -147,11 +190,38 @@ def stage_add(ado, args) -> str:
     lines = [("check only, nothing written: " if args.check else "") + f"{where}: put in the stage {wanted} (a copy of {stages[source if source < at else source + 1].get('name')}: its steps, variables, approvals and options), starts {reads}",
              "the stages of " + where + (" would be:" if args.check else " now:")]
     lines += [f"  {env.get('rank')} {env.get('name')}" + ("   <- this one" if index == at else "") for index, env in enumerate(stages)]
+    if changed:
+        lines += ["variables of the new stage:"] + changed
+    if same:
+        lines.append(f"variables with the same value as in {args.like}: " + ", ".join(same) + " (`--var NAME=VALUE` gives the new stage its own; a server or a database that stays the same means it deploys to the same place)")
     if secrets:
         lines.append("secret variables of the new stage, with no value (Azure DevOps does not return a secret's value; fill them in by hand): " + ", ".join(secrets))
     lines.append("The new stage has no schedule (the stage copied keeps its own).")
-    lines.append("The new stage's variables are copied as they are (their values are not printed here). The other stages keep their own start conditions, so a stage that started after "
+    lines.append("The other stages keep their own start conditions, so a stage that started after "
                  + (behind or "the release") + " still does; change that stage's start if the new one should come between. Every release created from now on has the new stage; releases already created do not.")
+    return "\n".join(lines)
+
+
+def var_set(ado, args) -> str:
+    ado_steps.no_hidden_check(args)
+    body = read_definition(ado, args.definition)
+    where = f"release definition {body.get('id')} ({body.get('name')})"
+    holder, above = body, {}
+    if args.stage:
+        stages = body.get("environments") or []
+        holder, above = stages[find_stage(stages, args.stage, "--stage", where)], body.get("variables") or {}
+        where = f"{holder.get('name')} of {where}"
+    changed, added = m.pairs(args.var, "--var"), m.pairs(args.new, "--new")
+    if not changed and not added:
+        raise m.Stop("say what to change: --var NAME=VALUE (a variable that is there) or --new NAME=VALUE, each more than once")
+    own = [] if args.stage else [f"{env.get('name')} ({key})" for env in body.get("environments") or [] for key in env.get("variables") or {} if key.lower() in {name.lower() for name in {**changed, **added}}]
+    lines = put_variables(holder, changed, above, where) + put_variables(holder, added, {}, where, new=True)
+    if not args.check:
+        ado_steps.put_definition(ado, body)
+    lines = [("check only, nothing written: " if args.check else "") + f"variables of {where}:"] + lines
+    if own:
+        lines.append("look: these stages have a value of their own, which does not change: " + ", ".join(own))
+    lines.append("Every release created from now on has these values; the releases already created keep theirs (`ado release-set <release> --env <stage> --var NAME=VALUE` changes one of them).")
     return "\n".join(lines)
 
 

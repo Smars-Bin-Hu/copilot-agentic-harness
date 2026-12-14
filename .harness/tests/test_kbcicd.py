@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import unittest
 from unittest import mock
 
@@ -88,6 +89,15 @@ class Asking(CicdCase):
         steps = kbcicd.ask(self.root, "shop-release", step="3", stage="prd")["steps"]
         self.assertEqual([(one["step"], one["n"], one["in_stage"], one["on"]) for one in steps], [("Make jobs", "3", "PRD", True)])
         self.assertEqual([row["n"] + row["line"]["step"] for row in kbcicd.load(self.folder)[0][0].rows("DR")], ["1Publish", "2Back up", "3Make jobs", "4Report"])
+
+    def test_a_number_asked_without_the_stage_names_the_stages_where_it_is_another_step(self) -> None:
+        """The agent asked for #8, which only PROD has (switched off), and was told there is no such step."""
+        self.facts["stages"][2]["differs"] = [{"n": "2", "step": "Back up", "is": "added"}, {"n": "4", "of": "3", "step": "Run load", "is": "off"}]
+        self.write()
+        self.assertEqual(kbcicd.ask(self.root, "shop-release", step="3")["same_number_elsewhere"], ["PRD: #3 Make jobs", "DR: #3 Make jobs"])
+        self.assertNotIn("same_number_elsewhere", kbcicd.ask(self.root, "shop-release", step="1"))
+        with self.assertRaisesRegex(kbstd.KbError, "PRD: #5 Report.*--stage PRD --step 5"):
+            kbcicd.ask(self.root, "shop-release", step="5")
 
     def test_the_pipeline_by_its_number_or_its_name_in_the_ci_system(self) -> None:
         self.facts["name"] = "Shop / Release"
@@ -180,6 +190,30 @@ class Form(CicdCase):
         found = kbstd.check(self.root)
         self.assertEqual((found["exit_code"], [item["domain"] for item in found["problems"]], found["domains"]), (1, ["cicd"], 2))
         self.assertEqual(kbstd.check(self.root, ["orders"])["errors"], 0)
+
+    def test_a_repository_the_definition_names_and_nobody_registered(self) -> None:
+        self.facts["artifacts"].append({"alias": "_far", "repo": "far-scripts"})
+        self.line["repos"] = ["far-scripts", "shop_db", "tools"]
+        self.steps[0]["runs"] = ["far-scripts/run.py"]
+        self.steps[1]["runs"] = ["_far/run.py"]
+        self.write()
+        found = kbstd.check_path(self.root, self.folder)
+        self.assertEqual(found["exit_code"], 0, found)
+        self.assertIn("far-scripts", json.dumps(found))
+        self.steps[0]["runs"] = ["fra-scripts/run.py"]  # a slip of the hand stays an error
+        self.write()
+        self.assertEqual(kbstd.check_path(self.root, self.folder)["exit_code"], 1)
+
+    def test_the_copy_of_a_task_needs_only_the_pipeline_it_learns(self) -> None:
+        copy = self.root / ".workspace/sandbox/tasks/t/DEV/kb/cicd"
+        shutil.copytree(self.folder, copy)
+        (self.folder / "other").mkdir()
+        (self.folder / "other" / "pipeline.json").write_text("{}", encoding="utf-8")
+        index = copy / "index.jsonl"
+        index.write_text(index.read_text(encoding="utf-8") + lines([{**self.line, "pipeline": "other"}]), encoding="utf-8")
+        self.assertEqual(kbstd.check_path(self.root, copy)["exit_code"], 0)
+        index.write_text(index.read_text(encoding="utf-8").replace('"other"', '"nowhere"'), encoding="utf-8")
+        self.assertIn("no such folder", " ".join(kbstd.check_path(self.root, copy)["errors"]))
 
     def test_the_errors(self) -> None:
         def step(**change: object) -> None:

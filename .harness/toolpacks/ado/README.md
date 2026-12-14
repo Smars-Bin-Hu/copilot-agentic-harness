@@ -92,7 +92,7 @@ ado pr complete 12 --target main [--merge-type squash|merge|rebase|rebase-merge]
 
 0.4.13: an option `ado` does not have before the command (an agent that read the connection's `url` wrote `--url`) is named in one line, with the options there are, instead of argparse's `invalid choice`.
 
-Skills: `ado-workitem`, `ado-pr`, `ado-pipeline-triage`, `ado-release`, `ado-release-edit`, `ado-release-triage`. To name them with your company's skill prefix, rename the folders and their `name:` to `<prefix>-ado-...`.
+Skills: `ado-workitem`, `ado-pr`, `ado-pipeline-triage`, `ado-release`, `ado-release-edit`, `ado-release-triage`, `ado-release-learn`, `ado-yaml-edit`. To name them with your company's skill prefix, rename the folders and their `name:` to `<prefix>-ado-...`.
 
 ## Notes
 

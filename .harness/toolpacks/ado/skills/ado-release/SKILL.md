@@ -1,6 +1,6 @@
 ---
 name: ado-release
-description: 'Read Azure DevOps classic releases with the ado program: the release definitions and their stages, the latest releases of a definition, the state of each environment, who a stage waits for, why a deployment failed with its task logs and tests; create a release, change one release's variables, or deploy a release to an environment when the user asks. Use when the user asks whether a release went out, which environment is stuck or failed, what is deployed where, or to create, change or deploy one. Keywords: release, deployment, stage, environment status, release failed, release log, approval, create release, release variables, deploy.'
+description: 'Read Azure DevOps classic releases with the ado program: definitions and their stages, the latest releases, the state of each environment, who a stage waits for, task logs and tests; create a release, change one release''s variables, or deploy it when the user asks. Use when the user asks whether a release went out, which environment is stuck or failed, what is deployed where, or to create, change or deploy one. Keywords: release, deployment, stage, environment status, release log, approval, create release, release variables, deploy.'
 type: unit
 specificTo: generic
 ---
@@ -18,7 +18,7 @@ Find the connection first: `harness connections find <words>` (system and enviro
 
 ## Step-by-Step Workflows
 
-0. `harness kb cicd <definition>` first: when the pipeline was learned, it says what each step does and deploys, how the stages differ, and whether a step may run again. Go on with `ado` for what it does not say and for the live state.
+0. `harness kb cicd <definition>` first: when the pipeline was learned, it says what each step does and deploys, how the stages differ, and whether a step may run again. The user wants a pipeline learned, or a learned one refreshed: skill `ado-release-learn`. Go on with `ado` for what it does not say and for the live state.
 1. Not sure of the definition's name: `ado release-defs --name <part>`. `ado release-def <definition>` shows its artifacts, its stages in order, what starts each, the approvers, the steps of each stage (task groups unfolded; `--inputs` adds each step's inputs), the variables (names; `--values` for the values) and the variable groups.
    - A large definition (many stages, long scripts): `ado release-steps <definition>` gives one overview where stages with the same steps are folded ("the same as DEV", or the few differences); then `--stage <stage>` for one stage's steps, and `--stage <stage> --step '#N'` for one step whole (its script, its inputs). `--stage <stage> --files` lists the files each step names, to find them in the repository. Step numbers `#N` are the same in every `ado` command.
    - How its releases went over time: `ado release-history <definition>` (per stage: attempts, failures, the median time, the step that fails most), and `ado release-history <definition> --stage <stage>` (per step: runs, failures with their error line, whether a rerun got through).

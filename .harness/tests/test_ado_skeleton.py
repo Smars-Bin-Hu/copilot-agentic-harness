@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import unittest
 
@@ -17,6 +18,15 @@ class Skeleton(view.AdoReleaseSteps):
         self.kept = copy.deepcopy(view.DEFINITION)
         self.addCleanup(lambda: (view.DEFINITION.clear(), view.DEFINITION.update(self.kept)))
         self.folder = self.root / OUT / "orders-release"
+        self.approve()
+
+    def approve(self) -> None:
+        """The task as it is once the person approved its plan."""
+        task = self.root / ".workspace/sandbox/tasks/t"
+        (task / ".task").mkdir(parents=True, exist_ok=True)
+        (task / "PLAN.md").write_text("learn it\n", encoding="utf-8")
+        digest = hashlib.sha256((task / "PLAN.md").read_bytes()).hexdigest()
+        (task / ".task" / "task.json").write_text(json.dumps({"status": "open", "plan": {"approved_sha256": digest}}), encoding="utf-8")
 
     def run_it(self, out: str = OUT) -> str:
         done = self.ado("release-skeleton", "orders-release", "--out", out)
@@ -262,6 +272,22 @@ class Skeleton(view.AdoReleaseSteps):
         done = self.ado("release-skeleton", "7", "--out", OUT)
         self.assertIn("nothing was written", done.stderr)
         self.assertEqual((outside.read_text(encoding="utf-8"), (self.folder / "pipeline.json").read_text(encoding="utf-8")), ("{}", before))
+
+    def test_nothing_is_written_before_the_plan_is_approved(self) -> None:
+        task = self.root / ".workspace/sandbox/tasks/t"
+        def refused() -> None:
+            done = self.ado("release-skeleton", "7", "--out", OUT)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn("not approved", done.stderr)
+            self.assertFalse((self.root / OUT).exists())
+        (task / "PLAN.md").write_text("another plan\n", encoding="utf-8")  # changed after the approval
+        refused()
+        (task / "PLAN.md").unlink()
+        refused()
+        (task / ".task" / "task.json").unlink()  # no task at all
+        refused()
+        self.approve()
+        self.run_it()
 
     def test_only_into_the_cicd_folder_of_a_task(self) -> None:
         for out in ("cicd", "knowledge-base/cicd", ".workspace/sandbox/tasks/t/DEV/kb", "../cicd", ".harness/cicd", ".workspace/sandbox/cicd", ".workspace/DEV/cicd", ".workspace/sandbox/tasks/t/IST/DEV/cicd"):

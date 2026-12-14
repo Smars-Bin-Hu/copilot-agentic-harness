@@ -35,6 +35,7 @@ A step names **paths**; a domain's `objects/index.jsonl` names the path of each 
 
 - `<repository>/<path>`: a registered target repository. `*` stays inside one folder, `**` goes through all; a path that ends in `/` is all below it.
 - At most three `**` and six `*` in a path.
+- A repository that the definition names and that is not registered is a warning: its files cannot be looked at. Any other first part is an error.
 - `<artifact>/<file>`: a file a build made. Which folders it is built from stands once, in `packs` of that artifact in `pipeline.json`.
 
 ## `index.jsonl`
@@ -99,6 +100,6 @@ One line per step of a stage whose steps are its `own`, and per step that anothe
 
 ## Writing it
 
-In a task of kind `kb`, like the domains. For an Azure DevOps release, `ado release-skeleton <definition> --out <task>/DEV/<knowledge base>/cicd` writes everything the definition says; run again after a change it keeps what was written, also when a step, a job or a stage got another name, and marks the steps that changed. What was written about a step that is gone it prints, so that it can be used elsewhere. What is left is reading: what each step does, which folders the build packs, what explains. `harness kb check --path <that folder>` names what is open.
+In a task of kind `kb`, like the domains; the skill `ado-release-learn` of the tool pack `ado` goes through it. For an Azure DevOps release, `ado release-skeleton <definition> --out <task>/DEV/<knowledge base>/cicd` writes everything the definition says; run again after a change it keeps what was written, also when a step, a job or a stage got another name, and marks the steps that changed. What was written about a step that is gone it prints, so that it can be used elsewhere. What is left is reading: what each step does, which folders the build packs, what explains. `harness kb check --path <that folder>` names what is open.
 
 Whether a definition changed since it was learned: `ado release-steps <definition> --since <cicd folder>/_snapshots/<pipeline>.json`. `harness kb stale` does not say it: the `harness` commands reach no CI system.

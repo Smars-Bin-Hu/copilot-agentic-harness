@@ -15,6 +15,7 @@ This file lives in `lib/`, not in `bin/`. `bin/ado` loads it and hands itself ov
 import difflib
 import json
 import re
+import sys
 import types
 from pathlib import Path
 
@@ -274,6 +275,17 @@ def names_of(text: str) -> list:
     return [name for name in re.split(r" \(\d+\)(?:, |$)", text) if name and name != "-"]
 
 
+def approved(name: str) -> None:
+    """DEV/ of a task is written only after its plan is approved. The gate holds the agent's own edits to that; this program writes there as a read, so it asks the same question itself."""
+    root = m.harness_root()
+    sys.path.insert(0, str(root / ".harness" / "engine"))
+    from core import tasks  # noqa: PLC0415 - the harness's own reading of the approval
+
+    task = f"{tasks.TASKS_DIR}/{name}"
+    if not tasks.plan_approved(root, task):
+        raise m.Stop(f"the plan of the task {name} is not approved (or it changed since), and DEV/ is written only after that: nothing was written. Write {task}/PLAN.md and let the user approve it. Until then `ado release-steps <definition>` shows what there is to learn")
+
+
 def release_skeleton(ado, args) -> str:
     found = ado.call("GET", ado.rm + f"release/definitions/{m.release_definition(ado, args.id)}", {"api-version": m.API})
     out = Path(args.out)
@@ -283,6 +295,7 @@ def release_skeleton(ado, args) -> str:
         inside = ()
     if out.resolve().name != "cicd" or inside[:3] != (".workspace", "sandbox", "tasks") or len(inside) < 6 or inside[4] != "DEV":
         raise m.Stop(f"--out {args.out}: the cicd folder in the DEV/ of a task (.workspace/sandbox/tasks/<task>/DEV/<knowledge base>/cicd)")
+    approved(inside[3])
     envs = sorted((one for one in found.get("environments") or [] if isinstance(one, dict)), key=lambda one: one.get("rank") or 0)
     if not envs:
         raise m.Stop(f"release definition {found.get('id')} has no stage: nothing to write")

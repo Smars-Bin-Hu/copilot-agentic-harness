@@ -14,8 +14,9 @@ Reads    me, item, items, comments, history, links, attachments, queries, query,
 Writes   comment, update, create, link, unlink, attach     (the gate holds them; a write to an item the task is not linked to is refused)
          pr create, pr update, pr comment, pr link, pr complete   (held the same way; `pr complete` has no option that skips the branch policies)
 Writes   release-set                                     (one release's variables and description; held like a write)
-         step-add, step-set                              (the steps of a release definition, of one release or of a task group: lib/ado_steps.py; held like a write, `--check` is a read)
-         stage-add, def-clone                            (a new stage as a copy of one; a new definition as a copy of one: lib/ado_defedit.py; held like a write, `--check` is a read)
+         step-add, step-set, step-move, step-remove      (the steps of a release definition, of one release, of a classic build or of a task group: lib/ado_steps.py; held like a write, `--check` is a read)
+         yaml-check                                      (a changed YAML file checked and expanded by Azure DevOps, no run: lib/ado_build.py, which also holds `pipeline --steps`; a read)
+         stage-add, var-set, def-clone                   (a new stage as a copy of one; variables of a definition or a stage; a new definition as a copy of one: lib/ado_defedit.py; held like a write, `--check` is a read)
          release-steps                                   (a release definition in parts: lib/ado_defview.py; a read)
          release-diff                                    (what changed since the last release in which a stage succeeded: lib/ado_why.py, which also holds why and release-why; a read)
          release-skeleton                                (a release definition as the files of a knowledge base's cicd/: lib/ado_skeleton.py; a read that writes into a task folder only)
@@ -47,7 +48,7 @@ try:
 except ImportError:  # this file copied alone (a test of another part): no step commands
     ado_steps = None
 except SyntaxError as broken:  # lib/ does not load on this Python: every other command still runs
-    print(f"ado: lib/ado_steps.py does not load on this Python ({broken.msg}, line {broken.lineno}): step-add and step-set are off", file=sys.stderr)
+    print(f"ado: lib/ado_steps.py does not load on this Python ({broken.msg}, line {broken.lineno}): step-add, step-set, step-move and step-remove are off", file=sys.stderr)
     ado_steps = None
 try:
     import ado_defview  # noqa: E402
@@ -78,6 +79,11 @@ try:
     import ado_skeleton  # noqa: E402 - it needs ado_defview: without it, no release-skeleton
 except (ImportError, SyntaxError):
     ado_skeleton = None
+
+try:
+    import ado_build  # noqa: E402 - it needs ado_steps and ado_defview: without it, no yaml-check and no `pipeline --steps`
+except (ImportError, SyntaxError):
+    ado_build = None
 
 PR_REVIEWERS_FILE = ("tools", "ado", "pr-reviewers.json")  # in `company/` of the knowledge base: the approvers of pull requests, as Azure DevOps names them
 RESOURCE = "499b84ac-1321-427f-aa17-267ca6975798"  # Azure DevOps itself
@@ -239,7 +245,7 @@ class Ado:
                 pass
             if error.code in (401, 403):
                 raise self.unauthorized(error.code, said) from None
-            raise Stop(f"Azure DevOps said {error.code}: {said[:400]}") from None
+            raise Stop(f"Azure DevOps said {error.code}: {said[:4000 if error.code == 400 else 400]}") from None  # a 400 of yaml-check lists the faults of the file
         except urllib.error.URLError as error:
             reason = str(error.reason)
             hint = " (the CA bundle: Change the setup, Local; the board then restarts its agent host with it)" if "CERTIFICATE" in reason.upper() else ""
@@ -817,13 +823,15 @@ def pipeline_parameters(ado: Ado, found: dict, branch: str = "") -> tuple:
 
 
 def pipeline(ado: Ado, args) -> str:
+    if ado_build and (args.steps or args.step):
+        return ado_build.build_steps(ado, args)
     found = ado.call("GET", ado.api + f"build/definitions/{definition(ado, args.id)}", {"api-version": API})
     if args.json:
         return json.dumps(found, indent=2)
     if args.yaml:
         text, why = pipeline_yaml(ado, found, args.branch)
         if why:
-            raise Stop(f"pipeline {found.get('name')}: {why}" + ("; a classic pipeline's steps are in `ado --json pipeline " + str(found.get("id")) + "` (process.phases)" if why == "not a YAML pipeline" else ""))
+            raise Stop(f"pipeline {found.get('name')}: {why}" + ("; a classic pipeline's steps: `ado pipeline " + str(found.get("id")) + " --steps`" if why == "not a YAML pipeline" else ""))
         return f"# {(found.get('process') or {}).get('yamlFilename')} on {(args.branch or (found.get('repository') or {}).get('defaultBranch') or 'main').replace('refs/heads/', '')}\n{text}"
     repo, process = found.get("repository") or {}, found.get("process") or {}
     params, why = pipeline_parameters(ado, found)
@@ -2098,7 +2106,7 @@ def pr(ado: Ado, args) -> str:
 
 # --- the command line ----------------------------------------------------------------------------------------------------------------------------------------
 
-PACK_VERSION = "0.6.0-smars.5"  # the same as toolpack.json
+PACK_VERSION = "0.6.0-smars.8"  # the same as toolpack.json
 
 
 def parser() -> argparse.ArgumentParser:
@@ -2121,7 +2129,7 @@ def parser() -> argparse.ArgumentParser:
         for option in ("conn", "org", "project"):
             one.add_argument("--" + option, default=argparse.SUPPRESS, help="as before the command")
         for arg in positional:
-            if arg in ("id", "run") and name not in ("pipeline", "release", "releases", "queue", "query", "release-def", "release-steps", "release-skeleton", "environment", "vargroup", "pool"):
+            if arg in ("id", "run") and name not in ("pipeline", "release", "releases", "queue", "query", "release-def", "release-steps", "release-skeleton", "environment", "vargroup", "pool", "yaml-check"):
                 one.add_argument(arg, type=number)
             else:
                 one.add_argument(arg)
@@ -2245,7 +2253,7 @@ def parser() -> argparse.ArgumentParser:
     period.add_argument("--current", action="store_true", help="only the one(s) of today")
     one = add("pipelines", "the pipelines (build definitions)")
     one.add_argument("--name", default="")
-    one = add("pipeline", "one pipeline: repository, branch, YAML file, parameters, variables, latest runs; --yaml prints its YAML file", "id")
+    one = the_pipeline = add("pipeline", "one pipeline: repository, branch, YAML file, parameters, variables, latest runs; --yaml prints its YAML file, --steps the steps of a classic one", "id")
     one.add_argument("--yaml", action="store_true", help="print the YAML file itself")
     one.add_argument("--branch", default="", help="with --yaml: the YAML of this branch (the default branch when left out)")
     one = add("runs", "the latest runs of a pipeline", "pipeline")
@@ -2290,13 +2298,15 @@ def parser() -> argparse.ArgumentParser:
     one.add_argument("--var", action="append", help="NAME=VALUE, more than once (not a secret)")
     one.add_argument("--description", default=None)
     if ado_steps:
-        ado_steps.register(add)  # step-add, step-set (lib/ado_steps.py)
+        ado_steps.register(add)  # step-add, step-set, step-move, step-remove (lib/ado_steps.py)
+    if ado_build:
+        ado_build.register(add, the_pipeline)  # yaml-check, pipeline --steps (lib/ado_build.py)
     if ado_defview:
         ado_defview.register(add)  # release-steps (lib/ado_defview.py)
     if ado_defhistory:
         ado_defhistory.register(add)  # release-history (lib/ado_defhistory.py)
     if ado_defedit:
-        ado_defedit.register(add)  # stage-add, def-clone (lib/ado_defedit.py)
+        ado_defedit.register(add)  # stage-add, var-set, def-clone (lib/ado_defedit.py)
     if ado_why:
         ado_why.register(add)  # release-diff (lib/ado_why.py; it also takes over why and release-why)
     if ado_skeleton:
@@ -2349,13 +2359,16 @@ COMMANDS = {name: globals()[name] for name in ("me", "item", "items", "comments"
                                                 "pools", "pool", "vargroups", "vargroup")}
 COMMANDS = {name.replace("_", "-"): command for name, command in COMMANDS.items()}
 if ado_steps:
-    COMMANDS.update({"step-add": lambda ado, args: ado_steps.step_add(ado, args), "step-set": lambda ado, args: ado_steps.step_set(ado, args)})
+    COMMANDS.update({"step-add": lambda ado, args: ado_steps.step_add(ado, args), "step-set": lambda ado, args: ado_steps.step_set(ado, args),
+                     "step-move": lambda ado, args: ado_steps.step_move(ado, args), "step-remove": lambda ado, args: ado_steps.step_remove(ado, args)})
+if ado_build:
+    COMMANDS["yaml-check"] = lambda ado, args: ado_build.yaml_check(ado, args)
 if ado_defview:
     COMMANDS["release-steps"] = lambda ado, args: ado_defview.release_steps(ado, args)
 if ado_defhistory:
     COMMANDS["release-history"] = lambda ado, args: ado_defhistory.release_history(ado, args)
 if ado_defedit:
-    COMMANDS.update({"stage-add": lambda ado, args: ado_defedit.stage_add(ado, args), "def-clone": lambda ado, args: ado_defedit.def_clone(ado, args)})
+    COMMANDS.update({"stage-add": lambda ado, args: ado_defedit.stage_add(ado, args), "var-set": lambda ado, args: ado_defedit.var_set(ado, args), "def-clone": lambda ado, args: ado_defedit.def_clone(ado, args)})
 if ado_why:
     COMMANDS.update({"why": lambda ado, args: ado_why.run_why(ado, args), "release-why": lambda ado, args: ado_why.release_why(ado, args), "release-diff": lambda ado, args: ado_why.release_diff(ado, args)})
 if ado_skeleton:
@@ -2364,9 +2377,9 @@ if ado_skeleton:
 KINDS = [  # `ado --help` and `ado help <kind>`: the commands by kind, so a reader takes only the kind it needs
     ("workitems", "work items: read, search, comment, change", ["me", "item", "items", "comments", "history", "links", "attachments", "queries", "query", "tags", "types", "states", "fields", "areas", "iterations",
                                                                "comment", "update", "create", "link", "unlink", "attach"]),
-    ("pipelines", "build and YAML pipelines: runs, why a run failed, logs, tests, changes, approvals; queue, cancel, retry", ["pipelines", "pipeline", "runs", "run", "why", "log", "artifacts", "tests", "changes", "approvals", "queue", "cancel", "retry"]),
+    ("pipelines", "build and YAML pipelines: runs, why a run failed, logs, tests, changes, approvals; check a changed YAML file; queue, cancel, retry; change the steps of a classic one", ["pipelines", "pipeline", "runs", "run", "why", "log", "artifacts", "tests", "changes", "approvals", *(["yaml-check"] if ado_build else []), "queue", "cancel", "retry", *(["step-add", "step-set", "step-move", "step-remove"] if ado_steps else [])]),
     ("releases", "classic releases: definitions and their steps, releases, why one failed, task logs, tests; create, change, deploy", ["release-defs", "release-def", *(["release-steps"] if ado_defview else []), *(["release-skeleton"] if ado_skeleton else []), "releases", "release", *(["release-history"] if ado_defhistory else []), "release-why", *(["release-diff"] if ado_why else []), "release-log", "release-tests",
-                                                                                                                            "release-create", "release-set", *(["step-add", "step-set"] if ado_steps else []), *(["stage-add", "def-clone"] if ado_defedit else []), "deploy"]),
+                                                                                                                            "release-create", "release-set", *(["step-add", "step-set", "step-move", "step-remove"] if ado_steps else []), *(["stage-add", "var-set", "def-clone"] if ado_defedit else []), "deploy"]),
     ("environments", "environments of YAML pipelines: deployments, approvals and checks", ["environments", "environment", "approvals"]),
     ("library", "variable groups", ["vargroups", "vargroup"]),
     ("pools", "agent pools: which agents are online, busy, offline", ["pools", "pool"]),
@@ -2482,6 +2495,8 @@ if ado_why:
     ado_why.bind(globals())
 if ado_skeleton:
     ado_skeleton.bind(globals())
+if ado_build:
+    ado_build.bind(globals())
 
 if __name__ == "__main__":
     sys.exit(main())

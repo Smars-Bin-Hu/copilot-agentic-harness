@@ -1537,6 +1537,7 @@
   "kbcicd.no_folder": "没有文件夹 {folder}。",
   "kbcicd.no_pipeline": "没有学过的 pipeline `{name}`。学过的：{known}。",
   "kbcicd.no_stage": "没有 stage `{stage}`。有这些：{known}。",
+  "kbcicd.step_of_stage": "{pipeline} 里没有直接写着编号 `{step}` 的步骤，但有自己编号的 stage 里有它：{stages}。请带上 stage 再问：`harness kb cicd {pipeline} --stage {stage} --step {step}`。",
   "kbcicd.no_step": "{pipeline} 里没有步骤 `{step}`。用 `harness kb cicd {pipeline}` 列出来。",
   "kbcicd.no_object": "没有叫 `{query}` 的东西：不是学过的 pipeline，不是 domain 或代码地图里的对象，也不是文件（`<仓库>/<路径>`）。",
   "kbcicd.many": "匹配到好几个对象。用其中一个的 id 再问一次。",

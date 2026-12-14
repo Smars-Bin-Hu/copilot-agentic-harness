@@ -260,12 +260,12 @@ Ask in your own words; the agent picks the skill (it asks first for the ones mar
 | Build a knowledge base from your code, led step by step | `/harness-rookie-new-knowledgebase` |
 | Know how far the map can be trusted | `generic-kb-toolkit-audit` (asks first) |
 | Cut a code base into knowledge base domains | `generic-kb-domains` (asks first) |
-| Learn a domain from zero | `generic-kb-learn-plan` (asks first) opens one task for the domain; then "continue learn-<domain>" for its batches (`generic-kb-learn-batch`) and its architecture (`generic-kb-learn-synthesize`) |
+| Learn a domain from zero | `generic-kb-learn-plan` runs in one task for the domain (from another task's chat it comes as a card you start); then "continue learn-<domain>" for its batches (`generic-kb-learn-batch`) and its architecture (`generic-kb-learn-synthesize`) |
 | Fix stale cards of the knowledge base | `generic-kb-refresh` (asks first) |
 | Move an old knowledge base into the standard form | `generic-kb-migrate` (asks first) |
 | Translate a Chinese knowledge base into English | `generic-kb-translate` (asks first) |
 | See the task board, or where a task's time went | the board, the task's report page and its **Agent Performance Review** |
-| Test in DEV, IST and UAT after the PR: a guide you read on the board, the results you bring back | `generic-test-guide` (asks first; the write-back message offers it) |
+| Test in IST after the promote (UAT is an optional section; DEV is the development task's own self-test): a guide you read on the board, the results you bring back | `generic-test-guide`, in the test task whose card the development task puts after its promote |
 | Carry your tasks, runtime and knowledge base to a new copy of the harness | `/harness-reinstall` (you run the copy in your terminal) |
 | Learn the harness | ask Help on the board (`/harness-help`); setup: the wizard on the board, then Settings (the account menu at the top right) |
 
@@ -401,7 +401,7 @@ A task page opens with its **stages**, by the kind of task:
 | Question | none |
 | Root cause analysis, design, other | *doing*, *done* |
 | Development, knowledge base update | *requirement*, *plan*, *developing*, *write-back*, *done* (developing is from the approved plan to the approved write-back) |
-| Test | *guide*, one step for each environment of its guide (DEV, IST and UAT when it names none), *done* |
+| Test | *guide*, one step for each environment of its guide (IST when it names none; a section `## Optional: UAT` is no step), *done* |
 
 The step that is now moves: yellow and blinking when it waits for you, blue and turning while the agent works, green with a tick when it is done, black when it has not started. It is worked out from the files each time, so a task that starts over (the requirement changed, a new round) falls back to its plan by itself, and a *round 2* mark says so. When you asked for independent checks, a row under the stages shows the reviewer and one mark for each check: not yet, running, passed or failed, and a stamp when all have passed.
 

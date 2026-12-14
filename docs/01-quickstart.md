@@ -171,7 +171,7 @@ Material such as requirement documents and logs goes into `REQ/` and `REF/` of t
 | Changing a target repository | "Add a field <name> to the orders table in <repository>. Acceptance: <standard>" |
 | Going on | "Go on with <the task name, or a sentence that identifies it>" |
 | A requirement that came as documents | Open the task, then drop the files on its **Intake** tab; tell the agent "the requirement is in REQ/INTAKE.md" |
-| Testing after the PR | "Fork this task to a test task" (or `/generic-test-guide`). You get a guide for each environment, run it, and bring the output and screenshots back on the task page |
+| Testing after the PR | After the promote the agent puts a test task's card on the task page: press Start. You get a guide for IST (UAT optional), run it, and bring the output and screenshots back on the task page |
 | One more round after a write-back | "Task <task name> needs more changes: <the new request>" |
 | Changing the requirement | "The requirement changed: <the new condition>". It changes `REQ.md` first, then the work |
 | An analysis turns into a repository change | "This task has to change <repository> now" |

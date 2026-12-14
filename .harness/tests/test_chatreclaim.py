@@ -743,6 +743,7 @@ class LetGoGuardTests(GuardLinkCase):
         self.link.guard_poke = True
         self.link.wake.set()
         self.assertTrue(until(lambda: self.link.guards.get(TASK, {}).get("state") == "lost"), self.link.guards)
+        self.assertTrue(until(self.cancelled), self.told())  # a dispatch has no answer: it is on the wire a moment later
         self.assertEqual(len(self.cancelled()), 1)
 
 

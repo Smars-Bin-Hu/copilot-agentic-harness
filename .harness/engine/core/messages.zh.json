@@ -809,7 +809,7 @@
   "task.session.admin.open": "这个会话在 admin 模式里，不能开任务。admin 只用来扩展和排查 harness；做任务请先自己运行 `admin off` 结束 admin 模式，或请用户换一个对话。",
   "task.promote.partial.first": "这个任务上次的 promote 中途出错。由用户还原仓库。还原之前不要再 promote；没有什么要问的。",
   "task.round.move_refused": "{task} 没能开始新一轮：Windows 不让把 `{what}` 改名成 `{to}`，所以什么都没改。还有程序开着那个文件夹里的东西：在里面的终端或资源管理器窗口、打开的文件、同步或杀毒扫描。关掉它，等几秒，再运行一次 `{command} task open`。",
-  "task.step.plan": "读 REQ/、REF/ 和知识库。要改目标仓库，或要写在服务器上跑的脚本（数据库里，DEV 也算）：把计划写到 {plan}（要改哪些文件、怎么改、怎么验收），写完就停，给用户 [PLAN.md]({plan}) 的链接；用户批准前不能写 {dev}/。留在任务里的成果（RCA、设计、笔记、只读查询、TEST/ 里的只读检查）不需要计划。{finish}如果改动会改名或删除别处可能在用的东西（表、列、过程、作业），写计划前先用 skill generic-impact-analysis。",
+  "task.step.plan": "读 REQ/、REF/ 和知识库。要改目标仓库，或要写在服务器上跑的脚本（数据库里，DEV 也算）：把计划写到 {plan}（要改哪些文件、怎么改、怎么验收；改目标仓库的，再写一行 `Self-test on DEV:`，写在 DEV 上跑什么，或 `skipped, because <原因>`），写完就停，给用户 [PLAN.md]({plan}) 的链接；用户批准前不能写 {dev}/。留在任务里的成果（RCA、设计、笔记、只读查询、TEST/ 里的只读检查）不需要计划。{finish}如果改动会改名或删除别处可能在用的东西（表、列、过程、作业），写计划前先用 skill generic-impact-analysis。",
   "task.step.approve": "计划还没有经用户批准（或计划、需求在批准之后改过）。给用户 [PLAN.md]({plan}) 的链接；由用户在看板上批准。批准前不能写 {dev}/；这期间只写笔记、RCA、设计和只读查询，放在 {task}/ 根下。",
   "task.step.handoff": "任务在等用户（{env}：{what}）。不要开始要用到它的检查或 promote。用户带回结果后（在 chat 里，或在 `INBOX/{env}/` 里）：用 `{command} task run record --env {env} ...` 记录（测试任务用 `task test record`），它会清掉交接标记，再继续。",
   "task.step.test_agent": "用户让 agent 自己跑这些环境：{envs}。在终端按指南跑那里的步骤（每条调用都过 gate），把返回的内容原样存到 TEST/given.txt、命令存到 TEST/ran.txt，逐条判断标准，然后 `{command} task test record --env <env> --run-by agent ...`。其他环境照旧交给用户跑。",

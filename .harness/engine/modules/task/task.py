@@ -1159,10 +1159,11 @@ def promoted_text(result: Dict[str, Any], record: Dict[str, Any], links: Optiona
                 parts.append(say("promote.done.pr.notpushed", repo=one["repo"]))
     elif record.get("pushed"):
         parts.append(say("promote.done.nopr"))
-    if any(not repo.get("direct") for repo in result["repos"]):  # the test task is a task of its own: the agent puts its card at once, with --from (2026-12-13)
+    offer = ""
+    if any(not repo.get("direct") for repo in result["repos"]):  # the test task is a task of its own: the agent puts its card at once, with --from (2026-12-13); last, so it is the step the agent does now
         name = name_of(task) if task else "<task>"
-        parts.append(say("promote.done.test_offer", name=name, test_name=proposed_test_name(name)))
-    return "".join(parts) + say("promote.done.patch", patch=record["patch"]) + say("promote.done.accept")
+        offer = say("promote.done.test_offer", name=name, test_name=proposed_test_name(name))
+    return "".join(parts) + say("promote.done.patch", patch=record["patch"]) + say("promote.done.accept") + offer
 
 
 def proposed_test_name(name: str) -> str:

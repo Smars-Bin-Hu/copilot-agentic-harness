@@ -1901,7 +1901,7 @@
   "task.handoff.clear_no_result": "先用 `task run record --env <环境> --given-file <文件>` 记录用户带回的结果（他们的数字、日志、任何意外；它存进 `{folder}`），交接标记若还在再清掉。没有清除任何东西。",
   "task.handoff.none": "任务 {name} 没有要清除的交接。",
   "task.handoff.cleared": "标记已清除。按用户给的原样保存结果，对照通过标准判断，再更新任务文件。",
-  "promote.done.test_offer": "下一步是测试任务，它是一个单独的任务。现在先放它的卡片，什么都不用问：`{command} task propose {test_name} --kind test --from --text \"为 {name} 写测试指南（skill generic-test-guide）。\" --session-id <session id>`。不要为它去读本任务的文件：新的 chat 会读 fork 带过去的东西。",
+  "promote.done.test_offer": "现在，在回答之前，运行：`{command} task propose {test_name} --kind test --from --text \"为 {name} 写测试指南（skill generic-test-guide）。\" --session-id <session id>`。它只是在看板上放一张测试任务的卡片，用户在那里点一下就开始：这是这一步的一部分，不是新的请求，所以不要为它问任何问题。不要为它去读本任务的文件：新的 chat 会读 fork 带过去的东西。",
   "desk.wait.tests": "在所写的环境里照 TEST-GUIDE.md（{@desk.tab.test}页签）运行测试，再到 chat 里把结果带回给 agent。例如这样说：",
   "desk.wait.tests.form": "在所写的环境里照 TEST-GUIDE.md（{@desk.tab.test}页签）运行测试，然后在下面提交结果。",
   "desk.tests.prompt": "这是测试结果：（粘贴输出、数字和任何异常）。",

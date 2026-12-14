@@ -479,7 +479,7 @@ class RulesForTheAgentTests(AcceptCase):
         return made["next"]
 
     def test_no_kind_is_told_to_ask_whether_to_close(self) -> None:
-        for kind in ("qa", "rca", "design", "dev", "test", "kb", "other"):
+        for kind in tasks.KINDS:
             text = self.next_of(kind)
             for phrase in ("ask the user whether to close", "whether to close the task, and run", "问用户是否关闭", "用户说可以才运行"):
                 self.assertNotIn(phrase, text, kind)

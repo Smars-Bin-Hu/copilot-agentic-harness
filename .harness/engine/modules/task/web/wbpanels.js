@@ -78,7 +78,7 @@ const WBPANELS = (function () {
   // only for a kind the board has. The last step of a lane holds no open task: it counts the closed tasks of that kind (an open task whose ribbon is at done
   // waits to be closed, so it stays in the step before).
   const LANES = {dev: ["requirement", "plan", "developing", "writeback", "done"], simple: ["doing", "done"], qa: ["open", "done"]};
-  const LANE_OF = {dev: "dev", kb: "dev", test: "test", rca: "simple", design: "simple", other: "simple", qa: "qa"};
+  const LANE_OF = {dev: "dev", fix: "dev", kb: "dev", test: "test", rca: "simple", design: "simple", other: "simple", qa: "qa"};
   function laneOf(kind) { return LANE_OF[kind] || "qa"; }
   // {lane, step}: where an open task is. `step` is the id of a step of its lane (for test: "guide" or the environment's name).
   function placeOf(kind, now) {

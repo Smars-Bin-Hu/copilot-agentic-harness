@@ -14,6 +14,8 @@ import json
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+from core import tasks
+
 from . import superfiles, superloops, supernew, superview, tasklife
 from .common import CommandError
 
@@ -22,7 +24,7 @@ MAX_ITEMS = 12
 MAX_TEXT = 2000
 MAX_SEND = 10000  # characters of a `send` proposal: it goes to `/api/super/send`, which takes this much
 MAX_BLOCK = 40000  # characters of one block: more is one bad item, not parsed
-TASK_KINDS = ("qa", "rca", "design", "dev", "test", "kb", "other")
+TASK_KINDS = tasks.KINDS
 BOARD_ACTIONS = {"confirm-req", "approve-plan", "approve-promote", "recover", "review extend", "review waive", "approve-action", "send", "answer", "accept", "review dismiss", "review set",
                  "autorun on", "pause", "resume", "close", "archive", "confirm", "question", "steer", "stop", "dismiss action", "task allow", "task link", "test runner",
                  "compact", "retry", "rename", "autorun off", "save report"}

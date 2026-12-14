@@ -166,17 +166,16 @@ class PerKind(StageCase):
         (self.folder("ttt") / "TEST" / "results-DEV.md").write_text("**Verdict for DEV: PASS**\n", encoding="utf-8")
         self.assertTrue(taskreview.has_something(self.root, f"{BASE}/ttt", self.data("ttt")))
 
-    def test_a_failed_environment_of_a_forked_test_task_says_where_to_go_back_to(self) -> None:
+    def test_a_failed_environment_of_a_forked_test_task_points_back_nowhere(self) -> None:
+        """2026-12-14: the page no longer offers to reopen the task the test was forked from; the agent puts a fix card (test_fixkind)."""
         self.new("dev1", "dev")
         self.new("ttt", "test")
         (self.folder("ttt") / "TEST-GUIDE.md").write_text("## DEV\n\n## IST\n", encoding="utf-8")
         (self.folder("ttt") / "TEST" / "results-DEV.md").write_text("**Verdict for DEV: FAIL**\n", encoding="utf-8")
-        self.assertEqual(taskdesk.desk(self.root, "ttt")["test"]["reopen"], "", "not forked from a task: the person decides alone")
         self.change("ttt", forked_from=f"{BASE}/dev1")
-        self.assertEqual(taskdesk.desk(self.root, "ttt")["test"]["reopen"], "dev1")
-        self.assertEqual(taskdesk.desk(self.root, "ttt")["test"]["failed"], ["DEV"], "the page names the environment")
-        (self.folder("ttt") / "TEST" / "results-DEV.md").write_text("**Verdict for DEV: PASS**\n", encoding="utf-8")
-        self.assertEqual(taskdesk.desk(self.root, "ttt")["test"]["reopen"], "")
+        found = taskdesk.desk(self.root, "ttt")["test"]
+        self.assertNotIn("reopen", found)
+        self.assertEqual(found["failed"], ["DEV"], "the page names the environment")
 
 
 class WriteBack(StageCase):

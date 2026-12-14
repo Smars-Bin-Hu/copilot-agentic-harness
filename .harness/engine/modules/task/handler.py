@@ -692,7 +692,7 @@ def redeliver_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
     Said once in a prompt. Not for a development task with a target (its promote is the acceptance), not in autorun, not while the agent waits for an answer or the person's run."""
     if isinstance(data.get("deliver"), dict) or autorun_running(data) or data.get("handoff"):
         return None
-    if data.get("kind") in ("dev", "kb") and data.get("target_mode"):
+    if data.get("kind") in tasks.WRITES_BACK and data.get("target_mode"):
         return None
     if (data.get("waiting") or {}).get("why") == "asking":
         return None

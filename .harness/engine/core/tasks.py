@@ -20,9 +20,11 @@ from . import filecache, meter
 
 TASKS_DIR = ".workspace/sandbox/tasks"
 # What kind of work a task is (it decides what "done" means) and how many files it gets.
-KINDS = ("qa", "rca", "design", "dev", "test", "kb", "other")  # other: fits none of the six; its standard of done is agreed with the person
+KINDS = ("qa", "rca", "design", "dev", "fix", "test", "kb", "other")  # other: fits none of the others; its standard of done is agreed with the person. fix (2026-12-14): a small defect of what exists
 TIERS = ("light", "medium", "full")
-DEFAULT_TIER = {"qa": "light", "rca": "medium", "design": "medium", "dev": "full", "test": "full", "kb": "full", "other": "medium"}
+DEFAULT_TIER = {"qa": "light", "rca": "medium", "design": "medium", "dev": "full", "fix": "full", "test": "full", "kb": "full", "other": "medium"}
+WRITES_BACK = ("dev", "fix", "kb")  # the kinds that have a plan, DEV/, a diff and a promote (web/desk.js has its twin)
+NO_REQ_KINDS = ("fix",)  # 2026-12-14: a full task with no REQ.md: the finding or the person's sentence is the requirement, and the standard of done is fixed (the defect the plan names is fixed and a record shows it)
 TASK_FILE = "TASK.md"
 TODO_FILE = "TODO.md"
 LOG_FILE = "LOG.md"
@@ -190,8 +192,9 @@ CONFIRM_KINDS = ("other",)  # 1.9.32: a kind with no fixed standard of done: the
 
 def needs_req(data: Dict[str, Any]) -> bool:
     """THE rule (1.9.32): does this task stand on a requirement the person confirmed? A full task (dev, test, kb by default) and a task of kind `other` on any tier: the board waits for the confirmation,
-    and `task deliver` is refused until it is given. qa, rca and design keep their fixed standards and need none. A light task has no REQ.md (`req_state` none): nothing waits, nothing is refused."""
-    return data.get("tier") == "full" or data.get("kind") in CONFIRM_KINDS
+    and `task deliver` is refused until it is given. qa, rca and design keep their fixed standards and need none. A light task has no REQ.md (`req_state` none): nothing waits, nothing is refused.
+    A fix (2026-12-14) is full for its DEV/ but has no REQ.md and needs none: its plan names the defect, and the plan approval is the person's look."""
+    return (data.get("tier") == "full" and data.get("kind") not in NO_REQ_KINDS) or data.get("kind") in CONFIRM_KINDS
 
 
 def req_unclear(root: Path, task: str, data: Dict[str, Any]) -> str:

@@ -132,7 +132,7 @@
   const groupOf = (tab) => GROUPS.find((group) => group.tabs.includes(tab));
   const JUMPS = {"approve-plan": "plan", "confirm-req": "req", "approve-promote": "changes"};  // the waits that have a strong card, and the tab where what they ask about is read
   const FILES = {overview: "TASK.md", req: "REQ.md", plan: "PLAN.md", todo: "TODO.md", log: "LOG.md", design: "DESIGN.md", rca: "RCA.md"};
-  const WRITES_BACK = ["dev", "kb"];  // the kinds that have a plan, a diff and a commit
+  const WRITES_BACK = ["dev", "fix", "kb"];  // the kinds that have a plan, a diff and a commit (core/tasks.py WRITES_BACK)
   const PAST_TABS = ["req", "plan", "changes", "review", "history", "files"];  // an earlier round keeps these; the others (overview, TODO, log, intake) are the task's, not one round's
   const route = /^r(\d+)(?:\/(.*))?$/.exec(location.hash.slice(1));  // #r1/plan: a link to an earlier round
   const hashWords = (raw) => { try { return decodeURIComponent(raw); } catch (error) { return raw; } };
@@ -495,7 +495,7 @@
   // --- the parts --------------------------------------------------------------------------------------------
 
   // After the requirement is confirmed, only a task that is written back needs a plan; a test task writes its guide; the others go on (B65).
-  const REQ_NEXT = (kind) => (kind === "dev" || kind === "kb" ? "" : kind === "test" ? ".test" : ".work");
+  const REQ_NEXT = (kind) => (WRITES_BACK.includes(kind) ? "" : kind === "test" ? ".test" : ".work");
   const taskLink = (name) => (saved ? h("b", null, name) : h("a", {href: "/task/" + encodeURIComponent(name)}, name));  // a saved page links to no board
 
   // "Round 1 · Round 2 (current)": only a task that was written back and opened again has more than one.
@@ -796,7 +796,7 @@
   function warnLines() {
     if (desk.past || saved || desk.status !== "open") return [];
     return [desk.req_changed ? t("desk.req.changed") : "", desk.req_unconfirmed && desk.req_sections.length ? t("desk.req.unfinished", {sections: desk.req_sections.join(", ")}) : "",
-      desk.test && desk.test.reopen ? t("desk.test.reopen", {dev: desk.test.reopen, envs: desk.test.failed.join(", ")}) : "", askedLine()].filter(Boolean);
+      askedLine()].filter(Boolean);
   }
   function warnHover() {
     const lines = warnLines();

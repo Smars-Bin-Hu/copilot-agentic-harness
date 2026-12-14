@@ -6,6 +6,7 @@ the plan is asked for again, a new round after a write-back) falls back to the r
   qa                    no ribbon
   rca, design, other    doing, done (done = the task is closed)
   dev, kb               requirement, plan, developing, write-back, done
+  fix                   the same without the requirement (2026-12-14): a fix has no REQ.md
                         developing: from the approved plan to the approved write-back; done: the write-back is made
                         DEV/ holds only DEV/_server/ (1.6.110): requirement, plan, developing, apply, done
                         developing ends when the run is handed over; apply, when its result is recorded; done, when the task is closed
@@ -25,7 +26,7 @@ from typing import Any, Dict, List, Optional
 from core import filecache, messages, tasks
 
 SIMPLE = ("rca", "design", "other")
-WRITES_BACK = ("dev", "kb")
+WRITES_BACK = tasks.WRITES_BACK
 DEFAULT_ENVS = ("IST",)  # 2026-12-13: one environment by default; DEV is the development task's own self-test, the users' test is an optional section
 GUIDE = "TEST-GUIDE.md"
 ENV_HEADING = re.compile(r"^##\s+([A-Za-z][A-Za-z0-9_-]{0,11})\s*$", re.MULTILINE)  # `## IST`; the template's `## <IST>` and `## Optional: UAT` are not one
@@ -65,7 +66,14 @@ def write_back(root: Path, task: str, data: Dict[str, Any]) -> Dict[str, Any]:
         return by_hand(root, task, data, planned)
     finished = [task_ops.req_state(root, task) == "confirmed" or planned or approved, planned, approved, done, done]
     flags = {3: "partial"} if promote.get("state") == "partial" else {}
-    return steps_of([{"id": name} for name in ("requirement", "plan", "developing", "writeback", "done")], finished, flags)
+    return ribbon(data, [{"id": name} for name in ("requirement", "plan", "developing", "writeback", "done")], finished, flags)
+
+
+def ribbon(data: Dict[str, Any], names: List[Dict[str, str]], finished: List[bool], flags: Dict[int, str]) -> Dict[str, Any]:
+    """`steps_of` for a task that writes back. A fix has no requirement step (2026-12-14): the first name goes, and the ribbon starts at the plan."""
+    if data.get("kind") in tasks.NO_REQ_KINDS:
+        return steps_of(names[1:], finished[1:], {index - 1: flag for index, flag in flags.items() if index > 0})
+    return steps_of(names, finished, flags)
 
 
 def ahead_of_plan(root: Path, task: str, data: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -111,7 +119,7 @@ def by_hand(root: Path, task: str, data: Dict[str, Any], planned: bool) -> Dict[
     if not envs and handoff.get("env"):
         envs.append(str(handoff["env"]).upper())
     apply = {"id": "byhand", "label": say("stage.byhand.to", envs=", ".join(envs))} if envs else {"id": "byhand"}
-    return steps_of([{"id": "requirement"}, {"id": "plan"}, {"id": "developing"}, apply, {"id": "done"}], finished, {})
+    return ribbon(data, [{"id": "requirement"}, {"id": "plan"}, {"id": "developing"}, apply, {"id": "done"}], finished, {})
 
 
 def verdicts_in(text: str) -> List[str]:

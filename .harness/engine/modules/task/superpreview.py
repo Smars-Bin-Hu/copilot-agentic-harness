@@ -151,7 +151,7 @@ def deliver(root: Any, task: str) -> Dict[str, Any]:
         return {"ok": False, "why": "missing"}
     files: List[Dict[str, Any]] = []
     more = False
-    if data.get("kind") in ("dev", "kb") and data.get("target_files"):
+    if data.get("kind") in tasks.WRITES_BACK and data.get("target_files"):
         try:
             seen = changes(root, task)
             if seen.get("ok"):

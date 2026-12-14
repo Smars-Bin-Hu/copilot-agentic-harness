@@ -386,8 +386,10 @@ def finish_text(task: str, data: Dict[str, Any]) -> str:
     kind = data.get("kind")
     if kind == "qa":
         return say("task.finish.qa", name=name_of(task))
-    if kind in ("dev", "kb") and data.get("target_mode"):
+    if kind in tasks.WRITES_BACK and data.get("target_mode"):
         return say("task.finish.dev")
+    if kind in tasks.NO_REQ_KINDS:  # a fix with no target to promote to: its standard is fixed, there is no REQ.md (2026-12-14)
+        return say("task.finish.fix", name=name_of(task))
     if kind in tasks.CONFIRM_KINDS and data.get("tier") == "medium":  # 1.9.32: no fixed standard: the person confirms "Done when" first (a full task's plan step says so already; a light one has no REQ.md)
         return say("task.finish.other") + say("task.finish.deliver", name=name_of(task))
     return say("task.finish.deliver", name=name_of(task))
@@ -1116,7 +1118,7 @@ def run_promote(root: Path, raw_task: str, dry_run: bool) -> Dict[str, Any]:
             from . import tasklife  # it imports this module
 
             hint = tasklife.links_hint(root, data, still_open=True)  # the task stays open for the person's Accept: a ticket it names is asked about now
-            result["next"] = promoted_text(result, new, data.get("links"), task=task, test_proposed=proposed_a_test(data)) + (" " + hint if hint else "")
+            result["next"] = promoted_text(result, new, data.get("links"), task=task, test_proposed=wants_no_test_card(data)) + (" " + hint if hint else "")
             data["deliver"] = {"at": utc_now(), "summary": promoted_summary(result, new), "skipped": [], "promoted": True}  # 1.9.4: not closed: the task waits for the person's Accept, as a delivered one does
             result["push"] = {name: {key: item[key] for key in ("remote", "pushed", "pushed_at", "push_error") if key in item} for name, item in new["repos"].items()}
             result["commit"] = new.get("commit", "")
@@ -1164,6 +1166,11 @@ def promoted_text(result: Dict[str, Any], record: Dict[str, Any], links: Optiona
         name = name_of(task) if task else "<task>"
         offer = say("promote.done.test_offer", name=name, test_name=proposed_test_name(name))
     return "".join(parts) + say("promote.done.patch", patch=record["patch"]) + say("promote.done.accept") + offer
+
+
+def wants_no_test_card(data: Dict[str, Any]) -> bool:
+    """The promote's output gives no test card: the task proposed one already (`proposed_a_test`), or it is a fix, whose retest is in the task that found the defect: the person goes back there (2026-12-14)."""
+    return data.get("kind") == "fix" or proposed_a_test(data)
 
 
 def proposed_a_test(data: Dict[str, Any]) -> bool:

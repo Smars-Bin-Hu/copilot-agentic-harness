@@ -22,7 +22,7 @@ from core.paths import cli_command, utc_now
 from . import task as task_ops, tasklife
 from .common import CommandError, StateRefused
 
-DELIVER_KINDS = ("qa", "rca", "design", "test", "other", "dev", "kb")  # every kind (C13: a look is delivered too)
+DELIVER_KINDS = tasks.KINDS  # every kind (C13: a look is delivered too)
 SUMMARY_CHARS = 1500
 SKIPPED_CHARS = 300
 SKIPPED_MAX = 6

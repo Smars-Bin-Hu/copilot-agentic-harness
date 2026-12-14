@@ -521,13 +521,14 @@ def on_subagent_start(event: HookEvent, ctx: Context) -> Optional[Decision]:
         return Decision(context=say("readers.start.context") + "\n" + say("rules.language"))
     data = open_task(ctx)
     if data is not None and event.agent_type.strip().lower() == WORKER:
-        from . import autorun
+        from . import autorun, tasklife
 
+        skills = tasklife.kind_hint(ctx.root, data)  # a subagent's prompt gets no task lines: the skills kept for this kind of task are named here
         if not autorun.in_work(data):
-            return None
+            return Decision(context=skills) if skills else None
         if event.agent_id:
             autorun.on_agent_start(ctx.root, data["task"], event.agent_id)  # the subagent has a name now: it is the call that has none
-        return Decision(context=say("autorun.start.worker", task=data["task"]) + "\n" + say("rules.language"))
+        return Decision(context="\n".join(line for line in (say("autorun.start.worker", task=data["task"]), skills, say("rules.language")) if line))
     if event.agent_type.strip().lower() != taskreview.AGENT:
         return None
     after = False

@@ -734,6 +734,22 @@ class SubagentStartTests(HookCase):
         self.prepare()
         self.assertEqual(self.hook(subagent_start(SESSION, "worker")), {})
 
+    def test_the_worker_is_told_the_skills_kept_for_its_kind_of_task(self) -> None:
+        from core import kindskills, tasks
+
+        folder = self.root / kindskills.SKILLS_DIR / "generic-kept-sample"
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_text("---\nname: generic-kept-sample\ndescription: 'A sample. Use when a step asks for it.'\ntask-kind: " + ", ".join(tasks.KINDS) + "\n---\n", encoding="utf-8")
+        self.prepare()
+        off = self.hook(subagent_start(SESSION, "worker")).get("additionalContext", "")  # workers switched on by the person, no autorun: the names only
+        self.assertIn("generic-kept-sample", off)
+        self.assertIn(kindskills.SKILLS_DIR, off)
+        self.assertNotIn("QUESTION:", off)
+        self.on()
+        text = self.hook(subagent_start(SESSION, "worker")).get("additionalContext", "")
+        self.assertIn("generic-kept-sample", text)
+        self.assertIn("QUESTION:", text)
+
 
 class StopHookTests(HookCase):
     def test_stop_hook_active_reaches_the_count_and_the_ninth_stop_does_not_block(self) -> None:

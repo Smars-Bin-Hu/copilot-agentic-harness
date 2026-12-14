@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -210,6 +211,28 @@ class AskTests(BridgeCase):
             self.link.dispatch(made["chat"], action)
         self.pump(self.ended(made["chat"]))
         self.assertEqual(self.answered()[-1]["result"], {"action": "accept", "content": {"color": "blue"}})
+        from modules.task import chatlive  # noqa: PLC0415
+        part = next(part for part in self.chats[made["chat"]]["turns"][-1]["responseParts"] if part.get("kind") == "inputRequest")
+        shown = chatlive.ask_item(part, "q")
+        self.assertEqual((shown["st"], [one["answer"] for one in shown["qs"]]), ("done", ["Blue"]), "the answered question is drawn as answered, with the answer")
+
+    def test_once_everything_is_answered_the_session_says_it_runs_again(self) -> None:
+        """It went on saying "input": the page stood at "Sent. Waiting for the agent to start" for two minutes and did not show the next card."""
+        from modules.task import chatask  # noqa: PLC0415
+
+        for text in ("question", "risky"):
+            made = self.new_chat()
+            one, said = self.bridge.sessions[made["session"]], []
+            real = self.bridge._status
+            with mock.patch.object(self.bridge, "_status", side_effect=lambda session, bits: (said.append(bits), real(session, bits))):
+                self.send(made["chat"], text)
+                self.pump(lambda: bool(self.waiting(made["session"])))
+                self.assertEqual(one.status, ahp.IN_PROGRESS | ahp.INPUT_NEEDED)
+                item = self.waiting(made["session"])[0]
+                for action in (chatask.answer_actions(item, {"color": "blue"})[0] if text == "question" else [chatask.confirm_action(item, True)]):
+                    self.link.dispatch(made["chat"], action)
+                self.pump(self.ended(made["chat"]))
+            self.assertEqual(said, [ahp.IN_PROGRESS, ahp.IN_PROGRESS | ahp.INPUT_NEEDED, ahp.IN_PROGRESS, ahp.IDLE], text)
 
     def test_the_harness_extension_that_asks_to_launch_is_allowed_once_and_never_shown(self) -> None:
         made = self.new_chat()

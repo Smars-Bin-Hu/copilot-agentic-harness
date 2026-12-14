@@ -84,6 +84,30 @@ def read_prompts(home: Path, sid: str) -> List[Tuple[str, str]]:
     return out
 
 
+def read_ends(home: Path, sid: str) -> Dict[str, Dict[str, Any]]:
+    """What the board noted of each turn it sent to a session: when it began (`at`), how long it took in milliseconds (`took`) and its `usage` (model, tokens, cost). `session/load` gives none of them, and a page
+    without them shows the time of the load, no model and no cost."""
+    out: Dict[str, Dict[str, Any]] = {}
+    if not SID_OK.match(sid):
+        return out
+    try:
+        with open(home / TURNS_DIR / (sid + ".jsonl"), "rb") as handle:
+            data = handle.read(4 * 1024 * 1024)
+    except OSError:
+        return out
+    for raw in data.split(b"\n"):
+        try:
+            row = json.loads(raw.decode("utf-8", "replace"))
+            turn = str(row["turn"] or "")
+            if turn and isinstance(row.get("at"), str):
+                out[turn] = {"at": row["at"]}
+            elif turn in out and "took" in row:
+                out[turn].update(took=max(0, int(row["took"])), usage=row["usage"] if isinstance(row.get("usage"), dict) else {})
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return out
+
+
 def history_ids(sid: str, replayed: List[Tuple[str, str]], prompts: List[Tuple[str, str]]) -> Dict[str, str]:
     """The turn id each replayed turn gets, so that loading a chat again never makes a second copy of a turn in the board's record (it keeps turns by id).
     `replayed`: (the id the replay gave, the text of the person's message) in order. A replayed message is the next prompt of the board with the same start: it takes that
@@ -748,7 +772,8 @@ class Bridge:
             self._confirm(one, action)
         elif kind == "chat/inputAnswerChanged":
             with self.lock:
-                self._emit(one, action)
+                item = next((item for item in one.waiting.values() if item["kind"] == "form" and item["request"] == action.get("requestId")), {})
+                self._emit(one, dict(action, turnId=action.get("turnId") or item.get("turn")), item.get("chat") or one.chat)
         elif kind == "chat/inputCompleted":
             self._answer_form(one, action)
         elif kind == "chat/configChanged" and isinstance(action.get("config"), dict):
@@ -828,13 +853,17 @@ class Bridge:
 
     def _note_prompt(self, one: Session, turn: str, text: Any) -> None:
         """Keep which turn of the board a prompt began (`TURNS_DIR`): when the chat is loaded again, its replayed history takes these ids (`history_ids`). A failed write costs a second copy of a turn, no more."""
+        active = self._active(one) or {}
+        self._note_turn(one, {"turn": turn, "lead": lead_of(text), "at": str((active.get("startedAt") if active.get("id") == turn else "") or ahp.utc_stamp())})
+
+    def _note_turn(self, one: Session, row: Dict[str, Any]) -> None:
         if not SID_OK.match(one.sid):
             return
         try:
             folder = self.home / TURNS_DIR
             folder.mkdir(parents=True, exist_ok=True)
             with open(folder / (one.sid + ".jsonl"), "a", encoding="utf-8") as handle:
-                handle.write(json.dumps({"turn": turn, "lead": lead_of(text)}) + "\n")
+                handle.write(json.dumps(row) + "\n")
         except OSError:
             pass
 
@@ -881,6 +910,8 @@ class Bridge:
         if str((active.get("message") or {}).get("text") or "").strip() == "/compact":  # how the board tells a compaction worked (`chatctx.compaction_ok`): no output, the size after
             self._emit(one, {"type": "chat/usage", "turnId": turn, "usage": self._usage({"inputTokens": one.used or 0, "outputTokens": 0}, one)})
         duration = one.cancel_duration if how == "cancelled" and one.cancel_duration is not None else self._elapsed(active)
+        if turn:
+            self._note_turn(one, {"turn": turn, "took": duration or 0, "usage": active.get("usage") or {}})
         if how == "error":
             self._emit(one, {"type": "chat/error", "turnId": turn, "duration": duration, "part": {"kind": "error", "message": problem[:500], "resumable": True}})
         else:
@@ -908,6 +939,12 @@ class Bridge:
         action = {"type": "chat/turnStarted", "turnId": str(uuid.uuid4()), "startedAt": ahp.utc_stamp(), "message": item["message"], "queuedMessageId": item["id"]}
         self._start_turn(one, action)
 
+    def _answered(self, one: Session) -> None:
+        """Under the lock: the person answered. With nothing else to answer the session says that it runs again: a session that went on saying "input" held the page at "Sent. Waiting for the agent to
+        start" for two minutes, and the next card (a call that waits for approval) was not shown."""
+        if not one.waiting and self._active(one) is not None:
+            self._status(one, ahp.IN_PROGRESS)
+
     def _confirm(self, one: Session, action: Dict[str, Any]) -> None:
         with self.lock:
             key = next((key for key, item in one.waiting.items() if item["kind"] == "confirm" and item["call"] == action.get("toolCallId")), None)
@@ -916,6 +953,7 @@ class Bridge:
             item = one.waiting.pop(key)
             self._emit(one, action, item.get("chat") or one.chat)
             self._emit(one, {"type": "session/inputNeededRemoved", "id": key}, one.resource)
+            self._answered(one)
         option = item["allow"] if action.get("approved") else item["deny"]
         try:
             self.agent.respond(item["rpc"], {"outcome": {"outcome": "selected", "optionId": option}})
@@ -928,8 +966,9 @@ class Bridge:
             if key is None:
                 return
             item = one.waiting.pop(key)
-            self._emit(one, action, item.get("chat") or one.chat)
+            self._emit(one, dict(action, turnId=action.get("turnId") or item.get("turn")), item.get("chat") or one.chat)  # the board names the question, not its turn: without the turn the answer was dropped, and the page said "waits for you" for good
             self._emit(one, {"type": "session/inputNeededRemoved", "id": key}, one.resource)
+            self._answered(one)
         content = form_content(action.get("answers") or {}, item["questions"])
         accepted = action.get("response", "accept") == "accept" and bool(content)
         try:
@@ -993,9 +1032,13 @@ class Bridge:
         order = [(str(temp), str(text)) for temp, text in (one.replay or {}).get("order") or []]
         ids = history_ids(one.sid, order, read_prompts(self.home, one.sid)) if order else {}
         real = [turn for turn in one.state.get("turns") or [] if turn.get("id") in ids]
+        ends = read_ends(self.home, one.sid) if real else {}
         if real:  # the history came: it stands in place of the one turn that stood for it
             for turn in real:
                 turn["id"] = ids[turn["id"]]
+                noted = ends.get(turn["id"]) or {}
+                turn["startedAt"], turn["duration"] = noted.get("at"), noted.get("took") or 0
+                turn["usage"] = noted.get("usage") or turn.get("usage")
             one.state["turns"] = real
         one.replay = None
         one.calls.clear()
@@ -1004,12 +1047,12 @@ class Bridge:
         if self.held.get(one.chat):  # the board's memory gets the history as actions, marked: the link writes only the turns the task's record does not hold yet
             mark = {"_meta": {REPLAYED: True}}
             for turn in one.state.get("turns") or []:
-                self._send({"jsonrpc": "2.0", "method": "action", "params": {"channel": one.chat, "action": {"type": "chat/turnStarted", "turnId": turn["id"], "startedAt": None, "message": turn.get("message") or {}, **mark}}})
+                self._send({"jsonrpc": "2.0", "method": "action", "params": {"channel": one.chat, "action": {"type": "chat/turnStarted", "turnId": turn["id"], "startedAt": turn.get("startedAt"), "message": turn.get("message") or {}, **mark}}})
                 for part in turn.get("responseParts") or []:
                     self._send({"jsonrpc": "2.0", "method": "action", "params": {"channel": one.chat, "action": {"type": "chat/responsePart", "turnId": turn["id"], "part": part, **mark}}})
                 if turn.get("usage"):
                     self._send({"jsonrpc": "2.0", "method": "action", "params": {"channel": one.chat, "action": {"type": "chat/usage", "turnId": turn["id"], "usage": turn["usage"], **mark}}})
-                self._send({"jsonrpc": "2.0", "method": "action", "params": {"channel": one.chat, "action": {"type": "chat/turnComplete", "turnId": turn["id"], "duration": 0, **mark}}})
+                self._send({"jsonrpc": "2.0", "method": "action", "params": {"channel": one.chat, "action": {"type": "chat/turnComplete", "turnId": turn["id"], "duration": turn.get("duration") or 0, **mark}}})
 
     def _update(self, one: Session, update: Dict[str, Any]) -> None:
         """Under the lock: one `session/update` of a session."""
@@ -1245,7 +1288,7 @@ class Bridge:
             request = {"id": "form-" + str(message["id"]), "message": str(params.get("message") or "")[:8000], "questions": questions}
             self._emit(one, {"type": "chat/inputRequested", "turnId": turn, "request": request}, channel)
             key = "ask-" + str(message["id"])
-            one.waiting[key] = {"kind": "form", "rpc": message["id"], "request": request["id"], "questions": questions, "chat": channel}
+            one.waiting[key] = {"kind": "form", "rpc": message["id"], "request": request["id"], "questions": questions, "chat": channel, "turn": turn}
             self._emit(one, {"type": "session/inputNeededSet", "request": {"id": key, "kind": "chatInput", "chat": channel, "turnId": turn, "request": request}}, one.resource)
             self._status(one, ahp.IN_PROGRESS | ahp.INPUT_NEEDED)
 

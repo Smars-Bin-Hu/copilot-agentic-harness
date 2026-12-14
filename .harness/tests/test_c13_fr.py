@@ -1002,6 +1002,54 @@ class AgentGoneTests(BatchCase):
         self.assertIn("do not run it again", messages.table("en")["wait.approval.approved"])
 
 
+class LongerSpellingTests(BatchCase):
+    """The agent puts `| head` after a call that was just approved, gets it held anew, then runs the approved one: the longer call no longer asks the person (the board asked for a write that was done)."""
+
+    def test_the_longer_call_is_over_once_the_approved_one_has_run(self) -> None:
+        from modules.gate import wait
+
+        self.new(kind="rca")
+        command = 'sqlcmd -S s -Q "DELETE FROM dbo.a WHERE id = 1"'
+        a = self.hold(command)
+        approvals.approve(self.root, a, 10, file=approvals.ACTIONS)
+        longer = [self.hold(command + more) for more in (" | head -8", '; sqlcmd -S s -Q "DELETE FROM dbo.b"', " 2>&1")]
+        other = self.hold('sqlcmd -S s -Q "DELETE FROM dbo.a WHERE id = 12"')
+        names = [approvals.ref_of(self.root, code, file=approvals.ACTIONS) for code in longer]
+        used = approvals.consume(self.root, SESSION, command, 10, file=approvals.ACTIONS)
+        self.assertEqual([one["code"] for one in used["over"]], longer)
+        self.assertEqual([one["code"] for one in approvals.pending(self.root, 10, file=approvals.ACTIONS)], [other], "only the call that is really another one still waits")
+        self.assertEqual([one["code"] for one in approvals.ran_lately(self.root, 60, 10, file=approvals.ACTIONS)], [a], "the card that says it ran is for the call that ran")
+        late = wait.run_approval_wait(self.root, names[1], timeout=5, sleep=lambda _s: None)
+        self.assertEqual((late["state"], late["next"]), ("used", messages.text("wait.approval.over")))
+        self.assertIsNone(approvals.approve(self.root, longer[0], 10, file=approvals.ACTIONS), "a call that is over cannot be approved")
+        for key in ("wait.approval.over", "outbox.state.over"):
+            both_languages(self, key)
+
+    def test_the_other_spelling_is_over_whichever_ran_and_an_approval_of_it_is_gone(self) -> None:
+        self.new(kind="rca")
+        plain = 'sqlcmd -S s -Q "DELETE FROM dbo.a WHERE id = 1"'
+        for ran, left in ((plain, plain + " 2>&1 | head -5"), (plain + " | head -5", plain)):
+            for approved in (False, True):
+                first, second = self.hold(ran), self.hold(left)
+                approvals.approve(self.root, first, 10, file=approvals.ACTIONS)
+                if approved:
+                    approvals.approve(self.root, second, 10, file=approvals.ACTIONS)
+                self.assertEqual([one["code"] for one in approvals.consume(self.root, SESSION, ran, 10, file=approvals.ACTIONS)["over"]], [second])
+                self.assertIsNone(approvals.consume(self.root, SESSION, left, 10, file=approvals.ACTIONS), "one approval, one run: the other spelling would write a second time")
+                self.assertEqual(approvals.pending(self.root, 10, file=approvals.ACTIONS) + approvals.approved_all(self.root, 10, file=approvals.ACTIONS), [])
+        both = plain + '; sqlcmd -S s -Q "DELETE FROM dbo.b"'
+        first, second = self.hold(plain), self.hold(both)
+        for code in (first, second):
+            approvals.approve(self.root, code, 10, file=approvals.ACTIONS)
+        approvals.consume(self.root, SESSION, plain, 10, file=approvals.ACTIONS)
+        self.assertEqual([one["code"] for one in approvals.approved_all(self.root, 10, file=approvals.ACTIONS)], [second], "an approval that covers another command too stays")
+
+    def test_a_call_that_only_begins_alike_is_not_the_same_call(self) -> None:
+        for command, longer, same in (("ado x 1", "ado x 1 | head", True), ("ado x 1", "ado x 1 && ls", True), ("ado x 1", "ado x 1\nls", True), ("ado x 1", "ado x 1 2>/dev/null", True),
+                                      ("ado x 1", "ado x 12", False), ("ado x 1", "ado x 1 --yes", False), ("ado x 1", "ado x 1", False), ("ado x 1", "ls; ado x 1", False)):
+            self.assertEqual(approvals.repeats(command, longer), same, longer)
+
+
 class OutputFileAndDirectiveTests(ListedCase):
     """Item 22: `-o <file>` inside the task folder is a local write, and the call is judged by its statements; anywhere else it is held, and the card has a title. Item 23: `:ON ERROR EXIT` and `:ON ERROR IGNORE` are free."""
 

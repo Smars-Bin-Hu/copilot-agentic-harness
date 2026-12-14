@@ -594,13 +594,17 @@ const LIVE = (function () {
   // held, and its card waits in the outbox ("held": amber); approved, and the agent has not run it again ("approved"); or stopped by the gate before: held and not approved (`past`), or refused (`refused`: a call the gate never lets through).
   // The last two are read from the gate's own record (`st.gates`, the task's hook log) and matched to the failed call by its command and, when the board saw the call begin, by the time. A call that really failed stays red.
   const flat = (text) => String(text || "").replace(/\s+/g, " ").trim();
-  const sameCommand = (command, target) => command.includes(target) || target.includes(command.slice(0, 60));
+  // The head finds the command, the tail tells two calls apart that begin alike (`ado ... stage-add --def x --name IST` and `... --name QAT`; a call and the same call with `| head` after it).
+  const sameCommand = (command, target, cut) => {
+    const head = target.slice(0, 60), tail = target.slice(-40);
+    return (command.includes(head) || head.includes(command.slice(0, 60))) && (cut ? command.includes(tail) : command.endsWith(tail));
+  };
   function isHeld(item) {  // "held" (waits for the person), "approved" (waits for the agent to run it again), "past" or "refused" (the gate's record), or "" (a call like any other)
     if (item.k !== "tool" || item.st !== "fail" || !item.target) return "";
-    const target = flat(item.target).slice(0, 60);
+    const target = flat(item.target);
     if (target.length <= 3) return "";
-    if (st.held.some((command) => sameCommand(command, target))) return "held";
-    if (st.approved.some((command) => sameCommand(command, target))) return "approved";  // an approved call that has not run is not a failure (1.7.24)
+    if (st.held.some((command) => sameCommand(command, target, item.cut))) return "held";
+    if (st.approved.some((command) => sameCommand(command, target, item.cut))) return "approved";  // an approved call that has not run is not a failure (1.7.24)
     const mark = st.marks.get(item.id);
     return mark ? (mark.how === "held" ? "past" : "refused") : "";
   }
@@ -608,9 +612,9 @@ const LIVE = (function () {
     const marks = new Map(), used = new Set();
     for (const item of items) {  // oldest first
       if (item.k !== "tool" || item.st !== "fail" || !item.target) continue;
-      const target = flat(item.target).slice(0, 60);
+      const target = flat(item.target);
       if (target.length <= 3) continue;
-      const index = st.gates.findIndex((row, at) => !used.has(at) && (!item.t0 || !row.ms || Math.abs(item.t0 - row.ms) <= 20000) && sameCommand(row.command, target));
+      const index = st.gates.findIndex((row, at) => !used.has(at) && (!item.t0 || !row.ms || Math.abs(item.t0 - row.ms) <= 20000) && sameCommand(row.command, target, item.cut));
       if (index >= 0) { used.add(index); marks.set(item.id, st.gates[index]); }
     }
     return marks;
@@ -1252,8 +1256,9 @@ const LIVE = (function () {
   // --- what waits, at the bottom (B10) -------------------------------------------------------------------------------------------
   // Counted: each line of the round that waits for the person (a call to allow, a question) and each other card of the task (a plan to approve, a requirement to confirm). The chat's own
   // waits share one card (it says "+N"), so a click goes to the cards, where the buttons are, and puts the focus on the first of them.
+  // A call the gate holds has a card of its own below, which is the one counted; an approved call waits for the agent, not for the person.
   function waitsNow() {
-    const lines = [...feed.querySelectorAll(":scope > li.fi-tool.is-wait, :scope > li.fi-ask.is-wait")];  // never folded, so never hidden
+    const lines = [...feed.querySelectorAll(":scope > li.fi-tool.is-wait, :scope > li.fi-ask.is-wait")].filter((node) => { const rec = st.nodes.get(node.dataset.id); return !(rec && rec.item && isHeld(rec.item)); });  // never folded, so never hidden
     const words = lines.map((node) => { const rec = st.nodes.get(node.dataset.id); const item = rec && rec.item ? rec.item : {}; return item.k === "ask" ? t("desk.live.ask.wait") + " · " + (item.text || "") : [item.word || item.name || "", item.target || ""].filter(Boolean).join(" "); });
     const chatCard = st.needs.some((node) => node.classList && node.classList.contains("wc"));
     const others = st.needs.filter((node) => !(node.classList && node.classList.contains("wc")));

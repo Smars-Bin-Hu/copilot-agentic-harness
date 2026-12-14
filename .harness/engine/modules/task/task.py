@@ -1116,7 +1116,7 @@ def run_promote(root: Path, raw_task: str, dry_run: bool) -> Dict[str, Any]:
             from . import tasklife  # it imports this module
 
             hint = tasklife.links_hint(root, data, still_open=True)  # the task stays open for the person's Accept: a ticket it names is asked about now
-            result["next"] = promoted_text(result, new, data.get("links")) + (" " + hint if hint else "")
+            result["next"] = promoted_text(result, new, data.get("links"), task=task) + (" " + hint if hint else "")
             data["deliver"] = {"at": utc_now(), "summary": promoted_summary(result, new), "skipped": [], "promoted": True}  # 1.9.4: not closed: the task waits for the person's Accept, as a delivered one does
             result["push"] = {name: {key: item[key] for key in ("remote", "pushed", "pushed_at", "push_error") if key in item} for name, item in new["repos"].items()}
             result["commit"] = new.get("commit", "")
@@ -1132,7 +1132,7 @@ def run_promote(root: Path, raw_task: str, dry_run: bool) -> Dict[str, Any]:
     return {"dry_run": False, **common.shown(result)}
 
 
-def promoted_text(result: Dict[str, Any], record: Dict[str, Any], links: Optional[List[Dict[str, Any]]] = None) -> str:
+def promoted_text(result: Dict[str, Any], record: Dict[str, Any], links: Optional[List[Dict[str, Any]]] = None, task: str = "") -> str:
     """What to tell the agent after a promote (1.9.4): where the work is (a branch, committed; pushed, or why not), and that the task stays open for the person's Accept."""
     parts: List[str] = []
     for repo in result["repos"]:
@@ -1159,9 +1159,15 @@ def promoted_text(result: Dict[str, Any], record: Dict[str, Any], links: Optiona
                 parts.append(say("promote.done.pr.notpushed", repo=one["repo"]))
     elif record.get("pushed"):
         parts.append(say("promote.done.nopr"))
-    if any(not repo.get("direct") for repo in result["repos"]):
-        parts.append(say("promote.done.test_offer"))
+    if any(not repo.get("direct") for repo in result["repos"]):  # the test task is a task of its own: the agent puts its card at once, with --from (2026-12-13)
+        name = name_of(task) if task else "<task>"
+        parts.append(say("promote.done.test_offer", name=name, test_name=proposed_test_name(name)))
     return "".join(parts) + say("promote.done.patch", patch=record["patch"]) + say("promote.done.accept")
+
+
+def proposed_test_name(name: str) -> str:
+    """The name the promote text proposes for the test task: `test-<name>`, cut to the 48 characters a task name may have."""
+    return f"test-{name}"[:48].rstrip("-")
 
 
 def promoted_summary(result: Dict[str, Any], record: Dict[str, Any]) -> str:

@@ -508,3 +508,22 @@ class RulesForTheAgentTests(AcceptCase):
         done = self.promoted()
         self.assertIn(messages.text("promote.done.accept"), done["next"])
         self.assertIn("task close", done["next"])  # the sentence says not to run it
+
+    def test_after_the_promote_the_test_card_command_runs_as_written(self) -> None:
+        """2026-12-13: the promote text gives the whole `task propose ... --from` command of the test task; with the session id put in, it makes the card."""
+        import re
+        import shlex
+
+        done = self.promoted()
+        found = re.search(r"`[^`]*?(task propose [^`]+)`", done["next"])
+        self.assertIsNotNone(found, done["next"])
+        words = shlex.split(found.group(1).replace("<session id>", SESSION))
+        made = self.run_cli(*words)
+        proposal = self.data()["proposals"][-1]
+        self.assertEqual((proposal["name"], proposal["kind"], proposal["from"], proposal["state"]), ("test-job1", "test", NAME, "open"), made)
+        self.assertIn("generic-test-guide", proposal["text"])
+        self.assertEqual(self.data()["status"], "open", "the development task stays open for the Accept")
+
+    def test_the_test_task_name_fits_the_name_rule(self) -> None:
+        self.assertEqual(task_ops.proposed_test_name("a" * 48), "test-" + "a" * 43)
+        self.assertEqual(task_ops.proposed_test_name("a" * 42 + "-b"), "test-" + "a" * 42, "no `-` at the end")

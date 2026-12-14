@@ -1116,7 +1116,7 @@ def run_promote(root: Path, raw_task: str, dry_run: bool) -> Dict[str, Any]:
             from . import tasklife  # it imports this module
 
             hint = tasklife.links_hint(root, data, still_open=True)  # the task stays open for the person's Accept: a ticket it names is asked about now
-            result["next"] = promoted_text(result, new, data.get("links"), task=task) + (" " + hint if hint else "")
+            result["next"] = promoted_text(result, new, data.get("links"), task=task, test_proposed=proposed_a_test(data)) + (" " + hint if hint else "")
             data["deliver"] = {"at": utc_now(), "summary": promoted_summary(result, new), "skipped": [], "promoted": True}  # 1.9.4: not closed: the task waits for the person's Accept, as a delivered one does
             result["push"] = {name: {key: item[key] for key in ("remote", "pushed", "pushed_at", "push_error") if key in item} for name, item in new["repos"].items()}
             result["commit"] = new.get("commit", "")
@@ -1132,7 +1132,7 @@ def run_promote(root: Path, raw_task: str, dry_run: bool) -> Dict[str, Any]:
     return {"dry_run": False, **common.shown(result)}
 
 
-def promoted_text(result: Dict[str, Any], record: Dict[str, Any], links: Optional[List[Dict[str, Any]]] = None, task: str = "") -> str:
+def promoted_text(result: Dict[str, Any], record: Dict[str, Any], links: Optional[List[Dict[str, Any]]] = None, task: str = "", test_proposed: bool = False) -> str:
     """What to tell the agent after a promote (1.9.4): where the work is (a branch, committed; pushed, or why not), and that the task stays open for the person's Accept."""
     parts: List[str] = []
     for repo in result["repos"]:
@@ -1160,10 +1160,18 @@ def promoted_text(result: Dict[str, Any], record: Dict[str, Any], links: Optiona
     elif record.get("pushed"):
         parts.append(say("promote.done.nopr"))
     offer = ""
-    if any(not repo.get("direct") for repo in result["repos"]):  # the test task is a task of its own: the agent puts its card at once, with --from (2026-12-13); last, so it is the step the agent does now
+    if not test_proposed and any(not repo.get("direct") for repo in result["repos"]):  # the test task is a task of its own: the agent puts its card at once, with --from (2026-12-13); last, so it is the step the agent does now. One card per task: never again once it proposed one
         name = name_of(task) if task else "<task>"
         offer = say("promote.done.test_offer", name=name, test_name=proposed_test_name(name))
     return "".join(parts) + say("promote.done.patch", patch=record["patch"]) + say("promote.done.accept") + offer
+
+
+def proposed_a_test(data: Dict[str, Any]) -> bool:
+    """This task proposed a test task once already, in any state (open, started, dismissed) and in any round: a later promote asks for no second card.
+    A dismissed card was the person's no; a started one made the test task; an open one still waits."""
+    from . import taskpropose  # it imports this module
+
+    return any(str(item.get("kind") or "") == "test" for item in taskpropose.entries(data))
 
 
 def proposed_test_name(name: str) -> str:

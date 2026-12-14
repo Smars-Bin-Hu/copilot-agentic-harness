@@ -35,7 +35,7 @@ specificTo: generic
 
 ## Gotchas
 
-- **After a development task's promote, its test task is a card, at once.** The promote's output gives the whole `task propose ... --from` command: run it, ask nothing, and read no files for it (the new chat reads `REF/from-<old>/`). The development task stays open for the user's Accept.
+- **After a development task's promote, its test task is a card, at once.** The promote's output gives the whole `task propose ... --from` command: run it, ask nothing, and read no files for it (the new chat reads `REF/from-<old>/`). The development task stays open for the user's Accept. One card per task: once it proposed a test task (open, started or dismissed), a later promote gives no command; a test task the user asks for in words is proposed as usual.
 - **One test task covers every environment.** For development to test, fork once: the test task goes through the environments of its `TEST-GUIDE.md` step by step. Do not fork once per environment.
 - **What is in `REF/from-<old>/` is reference, not this task's result.** Do not edit those files and do not copy them to the root of the task: the root is the new task's own work, and the checks look at it.
 - **The old task's state does not come along**: approvals, checks, TODO and `DEV/` stay with it. The new task needs its own requirement confirmed, its own plan approved, its own checks. The code the old task wrote is on the branch named in `FORK.md`, not in `DEV/`.

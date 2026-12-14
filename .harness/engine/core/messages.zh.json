@@ -1474,6 +1474,7 @@
   "skill.show.next": "在任务的边界内照它做。它里面的链接相对于它的文件夹。",
   "skill.budget.next": "every_chat：Copilot 每个 chat 都加载的 skill（名字和说明）。on_demand：`.harness/skills/` 里的 skill，只在对应 kind 的任务里告诉 agent。",
   "kind.inject": "{kind}任务的 skill（Copilot 不会列出它们）：{names}。某一步合适时，读 `{folder}/<name>/SKILL.md` 并照做。`{command} skill list` 说明每个何时用。",
+  "kind.inject.reasons": "{kind}任务的 skill。Copilot 不会列出它们：每个都是一个文件 `{folder}/<name>/SKILL.md`。做某一步之前，如果其中一个对得上，先读那个文件并照它做。\n{lines}",
   "domain.inject": "本任务的 domain：{domains}。它们的 skill：{names}。某一步合适时，运行 `{command} skill list --domain <domain>` 看每个何时用，读它的 SKILL.md 并照做。",
   "domain.list.next": "用一个 skill = 读它的 SKILL.md（path）并照做，不越过任务的限制。用 `task set-domain` 登记任务的 domain，每条指令都会提到这些 skill。",
   "domain.list.none": "没有 domain skill。它们放在 <知识库>/domains/<domain>/skills/<skill>/SKILL.md。",

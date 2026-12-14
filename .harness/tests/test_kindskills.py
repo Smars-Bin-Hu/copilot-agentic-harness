@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import unittest
 
 import support
 from taskcase import TaskCase
@@ -112,3 +113,22 @@ class KindSkillTests(TaskCase):
     def test_a_new_task_made_for_one_names_its_file_in_the_first_message(self) -> None:
         text = chatnew.preview(self.root, {"name": "learn-sales", "kind": "kb", "skill": "generic-kb-sample", "text": "Domain: sales.", "lang": "en"}, [])["text"]
         self.assertIn("Use the skill generic-kb-sample: read `.harness/skills/generic-kb-sample/SKILL.md` and follow it. Domain: sales.", text)
+
+class WhenTests(unittest.TestCase):
+    def test_the_sentence_that_says_when_without_the_keywords(self) -> None:
+        self.assertEqual(kindskills.when("Learn a sample: a, b. Use when a task has a sample, or the user asks. Keywords: sample, learn."), "Use when a task has a sample, or the user asks")
+        self.assertEqual(kindskills.when("Learn a sample. More words."), "Learn a sample")
+        self.assertEqual(kindskills.when(""), "")
+        long = kindskills.when("X. Use when " + "word " * 500 + ".")
+        self.assertLessEqual(len(long), kindskills.WHEN_MAX + 4)
+        self.assertTrue(long.endswith(" ..."))
+
+
+class ReasonsTests(KindSkillTests):
+    def test_a_line_per_skill_with_when_it_is_used(self) -> None:
+        text = kindskills.hint(self.root, "kb", reasons=True)
+        self.assertIn("- generic-kb-sample: Use when a knowledge base task has a sample to learn", text)
+        self.assertIn(kindskills.SKILLS_DIR, text)
+        self.assertNotIn("generic-fix-sample", text)
+        self.assertEqual(kindskills.hint(self.root, "qa", reasons=True), "")
+

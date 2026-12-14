@@ -61,14 +61,31 @@ def skills(root: Path, kind: Optional[str] = None) -> List[Dict[str, Any]]:
     return out
 
 
-def hint(root: Path, kind: str) -> str:
-    """One line for a task of `kind`: the names of its skills kept here and where to read one. Empty when the kind has none. Said on every prompt of the task and by `task new` / `task open`."""
+WHEN_MAX = 320  # characters of a description's "Use when" sentence in the list with reasons
+
+
+def when(description: str) -> str:
+    """The sentence of a description that says when the skill is used (`Use when ...`), without its keywords; its first sentence when it has none. One pass, cut at `WHEN_MAX`."""
+    text = " ".join(str(description or "")[:4000].split())
+    text = text.split(" Keywords:")[0]
+    start = text.find(". Use ")
+    text = text[start + 2:] if start >= 0 else text.split(". ")[0]
+    text = text.rstrip(". ")
+    return text if len(text) <= WHEN_MAX else text[:WHEN_MAX].rsplit(" ", 1)[0] + " ..."
+
+
+def hint(root: Path, kind: str, reasons: bool = False) -> str:
+    """For a task of `kind`: the names of its skills kept here and where to read one. Empty when the kind has none. One line on every prompt of the task;
+    with `reasons`, one line per skill with when it is used (`task new`, `task open`, a worker's start): what Copilot's own list would have told the agent."""
     from . import messages  # noqa: PLC0415
     from .paths import cli_command  # noqa: PLC0415
 
     found = skills(root, kind) if kind in tasks.KINDS else []
     if not found:
         return ""
+    if reasons:
+        lines = "\n".join(f"- {item['name']}: {when(item['description'])}" for item in found)
+        return messages.text("kind.inject.reasons", kind=messages.text(f"task.kind.{kind}"), lines=lines, folder=SKILLS_DIR)
     return messages.text("kind.inject", kind=messages.text(f"task.kind.{kind}"), names=", ".join(item["name"] for item in found), folder=SKILLS_DIR, command=cli_command())
 
 

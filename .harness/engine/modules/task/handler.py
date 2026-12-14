@@ -523,7 +523,7 @@ def on_subagent_start(event: HookEvent, ctx: Context) -> Optional[Decision]:
     if data is not None and event.agent_type.strip().lower() == WORKER:
         from . import autorun, tasklife
 
-        skills = tasklife.kind_hint(ctx.root, data)  # a subagent's prompt gets no task lines: the skills kept for this kind of task are named here
+        skills = tasklife.kind_hint(ctx.root, data, reasons=True)  # a subagent's prompt gets no task lines: the skills kept for this kind of task are named here
         if not autorun.in_work(data):
             return Decision(context=skills) if skills else None
         if event.agent_id:

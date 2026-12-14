@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": "2.0.9",
+  "version": "2.0.10",
   "released": "2026-12-09",
   "copyright": "Smars Hu",
   "contributors": [
@@ -391,6 +391,7 @@
         ".harness/tests/test_runtimeclean.py",
         ".harness/tests/test_v199_faces.py",
         ".harness/tests/test_task_propose.py",
+        ".harness/tests/test_fixkind.py",
         ".harness/tests/test_superfiles.py",
         ".harness/tests/test_supernew.py",
         ".harness/tests/test_rewind.py",

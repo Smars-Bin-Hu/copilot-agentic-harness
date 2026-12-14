@@ -375,7 +375,7 @@ def page_url(root: Path, task: str) -> str:
 
 def next_step(root: Path, task: str, data: Dict[str, Any]) -> str:
     """What the agent does next. While REQ.md still holds the template's text, that comes first (1.7.20): finish it before anyone is asked to confirm."""
-    sections = req_unfilled(root, task)
+    sections = [] if data.get("kind") in tasks.NO_REQ_KINDS else req_unfilled(root, task)  # a fix confirms no requirement: a REQ.md that came with it is not to be finished
     note = say("req.unfilled.agent", req=f"{task}/{tasks.REQ_FILE}", sections=", ".join(sections)) if sections else ""
     return note + _next_step(root, task, data)
 
@@ -386,40 +386,58 @@ def finish_text(task: str, data: Dict[str, Any]) -> str:
     kind = data.get("kind")
     if kind == "qa":
         return say("task.finish.qa", name=name_of(task))
-    if kind in ("dev", "kb") and data.get("target_mode"):
+    if kind in tasks.WRITES_BACK and data.get("target_mode"):
         return say("task.finish.dev")
+    if kind in tasks.NO_REQ_KINDS:  # a fix with no target to promote to: its standard is fixed, there is no REQ.md (2026-12-14)
+        return say("task.finish.fix", name=name_of(task))
     if kind in tasks.CONFIRM_KINDS and data.get("tier") == "medium":  # 1.9.32: no fixed standard: the person confirms "Done when" first (a full task's plan step says so already; a light one has no REQ.md)
         return say("task.finish.other") + say("task.finish.deliver", name=name_of(task))
     return say("task.finish.deliver", name=name_of(task))
 
 
+def step_of(root: Path, task: str, data: Dict[str, Any]) -> str:
+    """Which step `next_step` gives: handoff, test_agent, plan, approve_req, approve, promote_done or approved. The prompt's rules leave out of the task's fixed rules what this step already says."""
+    handed = data.get("handoff") if isinstance(data.get("handoff"), dict) else {}
+    if handed.get("what"):  # handed to the person: their result comes before any next step
+        return "handoff"
+    if data.get("kind") == "test" and isinstance(data.get("test_runner"), dict) and any(value == "agent" for value in data["test_runner"].values()):
+        return "test_agent"
+    if not tasks.plan_digest(root, task):
+        return "plan"
+    if not tasks.plan_approved(root, task, data):
+        return "approve_req" if req_state(root, task) in ("open", "changed") else "approve"  # the requirement first, then the plan (1.8.49: no code for both)
+    from . import commitmsg  # it needs this module's neighbours
+
+    if (data.get("promote") or {}).get("state") == "done" and commitmsg.to_commit(data):
+        return "promote_done"
+    return "approved"
+
+
 def _next_step(root: Path, task: str, data: Dict[str, Any]) -> str:
     plan, dev = f"{task}/{tasks.PLAN_NAME}", f"{task}/{tasks.DEV_NAME}"
     finish = finish_text(task, data)
-    page = ""
-    handed = data.get("handoff") if isinstance(data.get("handoff"), dict) else {}
-    if handed.get("what"):  # handed to the person: their result comes before any next step
+    step = step_of(root, task, data)
+    if step == "handoff":
+        handed = data["handoff"]
         return say("task.step.handoff", env=handed.get("env", ""), what=handed.get("detail") or handed.get("what", ""), task=task)
     opened = sorted(data["allow_conn"]) if isinstance(data.get("allow_conn"), dict) else []
-    page = (say("task.step.allow_conn", names=", ".join(opened)) if opened else "") + page
-    if data.get("kind") == "test" and isinstance(data.get("test_runner"), dict) and any(value == "agent" for value in data["test_runner"].values()):
+    page = say("task.step.allow_conn", names=", ".join(opened)) if opened else ""
+    if step == "test_agent":
         mine = ", ".join(sorted(env for env, value in data["test_runner"].items() if value == "agent"))
         return say("task.step.test_agent", envs=mine, task=task)
-    if not tasks.plan_digest(root, task):
+    if step == "plan":
         return say("task.step.plan", plan=plan, dev=dev, task=task, finish=finish) + page
-    if not tasks.plan_approved(root, task, data):
-        if req_state(root, task) in ("open", "changed"):  # the requirement first, then the plan (1.8.49: no code for both)
-            return say("task.step.approve_req", plan=plan, req=f"{task}/{tasks.REQ_FILE}", dev=dev, task=task, name=name_of(task)) + page
+    if step == "approve_req":
+        return say("task.step.approve_req", plan=plan, req=f"{task}/{tasks.REQ_FILE}", dev=dev, task=task, name=name_of(task)) + page
+    if step == "approve":
         return say("task.step.approve", plan=plan, dev=dev, task=task) + page
+    if step == "promote_done":
+        return say("promote.done.person").strip()  # a promote from before 1.9.4 (written, not committed): the person commits; closing now would take the wait off the board
     text = say("task.step.approved", dev=dev, task=task)
     if data.get("target_mode"):
         text += say("task.step.fetch")
         if standards.plugged_in(root):
             text += say("task.step.standards", file=standards.shown(root))
-    from . import commitmsg  # it needs this module's neighbours
-
-    if (data.get("promote") or {}).get("state") == "done" and commitmsg.to_commit(data):
-        return say("promote.done.person").strip()  # a promote from before 1.9.4 (written, not committed): the person commits; closing now would take the wait off the board
     return text + say("task.step.close", finish=finish)
 
 
@@ -639,10 +657,12 @@ def req_unfilled(root: Path, task: str) -> List[str]:
 
 
 def req_state(root: Path, task: str) -> str:
-    """`none`: no REQ.md or no confirmation line. `unwritten`: the template is still empty. `open`: written, not confirmed.
+    """`none`: no REQ.md, no confirmation line, or a kind that confirms none (`tasks.NO_REQ_KINDS`). `unwritten`: the template is still empty. `open`: written, not confirmed.
     `changed`: confirmed, and what it asks for is different now. `confirmed`."""
     from . import taskreview
 
+    if (tasks.read(root, task) or {}).get("kind") in tasks.NO_REQ_KINDS:  # a fix confirms no requirement, also when a REQ.md came with it (a Q&A task raised to a fix, a file somebody wrote): nothing waits, nothing is offered
+        return "none"
     confirmed = taskreview.req_confirmed(root, task)
     if confirmed is None:
         return "none"
@@ -1100,7 +1120,7 @@ def run_promote(root: Path, raw_task: str, dry_run: bool) -> Dict[str, Any]:
             from . import tasklife  # it imports this module
 
             hint = tasklife.links_hint(root, data, still_open=True)  # the task stays open for the person's Accept: a ticket it names is asked about now
-            result["next"] = promoted_text(result, new, data.get("links")) + (" " + hint if hint else "")
+            result["next"] = promoted_text(result, new, data.get("links"), task=task, test_proposed=wants_no_test_card(data)) + (" " + hint if hint else "")
             data["deliver"] = {"at": utc_now(), "summary": promoted_summary(result, new), "skipped": [], "promoted": True}  # 1.9.4: not closed: the task waits for the person's Accept, as a delivered one does
             result["push"] = {name: {key: item[key] for key in ("remote", "pushed", "pushed_at", "push_error") if key in item} for name, item in new["repos"].items()}
             result["commit"] = new.get("commit", "")
@@ -1116,7 +1136,7 @@ def run_promote(root: Path, raw_task: str, dry_run: bool) -> Dict[str, Any]:
     return {"dry_run": False, **common.shown(result)}
 
 
-def promoted_text(result: Dict[str, Any], record: Dict[str, Any], links: Optional[List[Dict[str, Any]]] = None) -> str:
+def promoted_text(result: Dict[str, Any], record: Dict[str, Any], links: Optional[List[Dict[str, Any]]] = None, task: str = "", test_proposed: bool = False) -> str:
     """What to tell the agent after a promote (1.9.4): where the work is (a branch, committed; pushed, or why not), and that the task stays open for the person's Accept."""
     parts: List[str] = []
     for repo in result["repos"]:
@@ -1143,9 +1163,29 @@ def promoted_text(result: Dict[str, Any], record: Dict[str, Any], links: Optiona
                 parts.append(say("promote.done.pr.notpushed", repo=one["repo"]))
     elif record.get("pushed"):
         parts.append(say("promote.done.nopr"))
-    if any(not repo.get("direct") for repo in result["repos"]):
-        parts.append(say("promote.done.test_offer"))
-    return "".join(parts) + say("promote.done.patch", patch=record["patch"]) + say("promote.done.accept")
+    offer = ""
+    if not test_proposed and any(not repo.get("direct") for repo in result["repos"]):  # the test task is a task of its own: the agent puts its card at once, with --from (2026-12-13); last, so it is the step the agent does now. One card per task: never again once it proposed one
+        name = name_of(task) if task else "<task>"
+        offer = say("promote.done.test_offer", name=name, test_name=proposed_test_name(name))
+    return "".join(parts) + say("promote.done.patch", patch=record["patch"]) + say("promote.done.accept") + offer
+
+
+def wants_no_test_card(data: Dict[str, Any]) -> bool:
+    """The promote's output gives no test card: the task proposed one already (`proposed_a_test`), or it is a fix, whose retest is in the task that found the defect: the person goes back there (2026-12-14)."""
+    return data.get("kind") == "fix" or proposed_a_test(data)
+
+
+def proposed_a_test(data: Dict[str, Any]) -> bool:
+    """This task proposed a test task once already, in any state (open, started, dismissed) and in any round: a later promote asks for no second card.
+    A dismissed card was the person's no; a started one made the test task; an open one still waits."""
+    from . import taskpropose  # it imports this module
+
+    return any(str(item.get("kind") or "") == "test" for item in taskpropose.entries(data))
+
+
+def proposed_test_name(name: str) -> str:
+    """The name the promote text proposes for the test task: `test-<name>`, cut to the 48 characters a task name may have."""
+    return f"test-{name}"[:48].rstrip("-")
 
 
 def promoted_summary(result: Dict[str, Any], record: Dict[str, Any]) -> str:

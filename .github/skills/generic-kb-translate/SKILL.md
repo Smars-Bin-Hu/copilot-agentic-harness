@@ -27,7 +27,7 @@ The hard part is not the language: it is that the same term comes out the same w
 ## Prerequisites
 
 - The knowledge base is a target repository (a `knowledge_base: true` entry, set up with `harness target init-kb`), so a task can fetch from it and promote back.
-- A `kb` task: open one with `harness-my-task` (`task new <name> --kind kb`). Everything below happens in that task folder.
+- A `kb` task, opened as [harness-my-task](../harness-my-task/SKILL.md) says; from another task's chat it is a card ([harness-who-does-it](../harness-who-does-it/SKILL.md), section D), whose Start is the user's yes. Everything below happens in that task folder.
 
 ## Step-by-Step Workflows
 

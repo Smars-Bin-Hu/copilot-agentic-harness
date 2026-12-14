@@ -240,6 +240,28 @@ def leave_lines(root: Path, task: str, ran: str, by_agent: bool) -> List[str]:
     return [say("task.leave.line", parts="; ".join(parts))]
 
 
+def fail_step(root: Path, task: str, env: str) -> str:
+    """What the agent does after a FAIL (2026-12-14): record the defects, sync, put the card for a fix task with `--from`, stop. While a fix card of this task still waits for the person, no second
+    one: when it is started, the fork copies TEST/defects.md as it is then, so the new defects go with it. A card started or dismissed before does not stop a new one: a test may fail again later."""
+    from . import taskpropose  # it imports this module's neighbours
+
+    waiting = [item for item in taskpropose.entries(tasks.read(root, task)) if item.get("kind") == "fix" and item.get("state") == taskpropose.OPEN]
+    if waiting:
+        return say("task.test.next.fail.carded", env=env, fix=str(waiting[-1].get("name") or ""))
+    return say("task.test.next.fail", env=env, name=task_ops.name_of(task), fix_name=fix_name(root, task_ops.name_of(task)))
+
+
+def fix_name(root: Path, name: str) -> str:
+    """The name the FAIL step proposes for the fix task: `fix-<name>` without a leading `test-`, cut to 48 characters; `-2`, `-3`, ... when a task has it already."""
+    from . import chatnew, tasklife, taskpropose  # they import this module's neighbours
+
+    base = tasklife.fixed_name(name)
+    base = base[len("test-"):] if base.startswith("test-") and len(base) > len("test-") else base
+    found = f"fix-{base}"[:tasklife.NAME_LIMIT].rstrip("-")
+    taken = taskpropose.taken_names(root)
+    return chatnew.free_name(found, taken) if found.lower() in taken else found
+
+
 def record(root: Path, raw_task: str, env: str, given_file: str, rows: List[str], run_by: str = "", follow_up: str = "", ran_file: str = "", evidence: Optional[List[str]] = None, steps_file: str = "") -> Dict[str, Any]:
     task = task_ops.resolve(root, raw_task)
     data = tasks.read(root, task)
@@ -311,7 +333,7 @@ def record(root: Path, raw_task: str, env: str, given_file: str, rows: List[str]
     if verdict == "PASS":
         step = say("task.test.next.pass_next", env=later) if later else say("task.test.next.pass_done")
     elif verdict == "FAIL":
-        step = say("task.test.next.fail", env=chosen)
+        step = fail_step(root, task, chosen)
     else:
         step = say("task.test.next.more", env=chosen)
     return {

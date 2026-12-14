@@ -36,7 +36,7 @@ Before adding one, answer: which failure does it prevent? Why can the default ag
 
 | agent | What it is for | Who can call it |
 | --- | --- | --- |
-| reviewer | The independent checker: looks only at the requirement, the work and the diff, gives PASS or FAIL, and changes no file. On only when the user switches checks on (Subagents window or task page) | The default agent (a hook requires `task review start` first) |
+| reviewer | The independent checker: looks only at the requirement, the work and the diff, gives PASS or FAIL, and changes no file. On only when the user switches checks on (Subagents window or task page, or by saying it to the super agent on the board, which sets it for them) | The default agent (a hook requires `task review start` first) |
 | mapper | The read-only chunk reader: reads the part it is given and hands in a summary with sources. No edit tools, no terminal | The default agent, by itself, when the task's Parallel subagents switch is on (mappers and workers together run at most as many at once as the switch says; the Credits limit still applies). How to cut the reading and merge the summaries: skill `harness-who-does-it` |
 | worker | The step doer of autorun: does one `TODO.md` step in a fresh context, runs the check the step names, hands back one line. No ask tool; never writes `TODO.md`, `TASK.md`, `LOG.md`, `QUESTIONS.md` | The default agent, in a task with autorun on (one call per step), or with workers on (see below) |
 
@@ -56,7 +56,7 @@ A message that starts with `/harness-ask` is a question from the person through 
 
 ## Models
 
-- The reviewer and the mapper use Sonnet and fall back to Haiku: they run whether the main model is Sonnet or Opus. The worker uses Sonnet 5.5 and runs in a chat on a Claude model.
+- The reviewer uses Opus and falls back to Sonnet; the mapper uses Sonnet and falls back to Haiku: both run whether the main model is Sonnet or Opus. The worker uses Sonnet 5.5 and runs in a chat on a Claude model.
 - A `model` fallback list stays within one series. reviewer and mapper are the exception (`any_series` in `agents.json`): they may fall back across series when a strong model is not available.
   The series are defined in `.harness/policies/agents.json`; the repository test `test_agent_series.py` checks the shipped agent files.
 - Use the display names in the Copilot drop-down list of this machine. Check them again in a new environment.

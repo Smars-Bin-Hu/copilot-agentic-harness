@@ -11,6 +11,26 @@ The releases of the line `smars-beta` (2.x) are the last part of this page: [The
 
 To see which version you have: `harness --version`.
 
+## 1.9.36 (2026-12-14)
+
+### Added
+
+- A new kind of task, **fix**: a small defect of something that exists, found by an RCA, by a test or by you. It has a plan, `DEV/`, a promote and your Accept like a development task, and no requirement to confirm: the plan names the defect, and approving the plan is your look at it. Choose *Fix* in the New task form, or tell the agent what to fix.
+- After the promote of a development task the agent puts a card for the test task on the task page, once per task, and no longer asks in the chat. *Start* opens the test task with the material of the development task; *Dismiss* says no.
+- When a test fails, the agent records the defects and puts a card for a fix task. The retest is in the same test task: come back to it with the new results.
+- A development plan has a line `Self-test on DEV:` with what the agent will run on DEV, or `skipped, because ...`. Tell the agent to drop the self-test before you approve the plan when you do not want it. With independent checks on, the reviewer compares the line with the recorded runs.
+
+### Changed
+
+- A test guide has one environment by default: the first one after DEV (IST). DEV is the development task's own self-test and is no longer a part of the guide. The users' environment is a section `## Optional: UAT`: it is no step and holds nothing, and the agent makes it a real section when you run it. A guide that already has several environments works as before.
+- A look that touches a server or a file (run a read, see what comes back) opens a Q&A task without asking first.
+- The rules the agent reads were cleaned: where two files said different things they now say one, and a repeated passage is a link to its one source. A question you ask through the board gets a short rule text of its own.
+- The skills that need a task of their own (the learning plan and the translation of the knowledge base, the performance review) no longer open that task themselves or ask for a "yes" in the chat first: from inside another task, the new task comes as a card.
+
+### Retired
+
+- On a failed test, the warning on the task page no longer points back to the development task the test was forked from: the card for a fix task takes its place. Nothing to do after upgrading.
+
 ## 1.9.35 (2026-12-13)
 
 ### Changed
@@ -1023,6 +1043,10 @@ To see which version you have: `harness --version`.
 ## The smars-beta line
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
+
+## 2.0.10 (2026-12-14)
+
+Holds [1.9.36](#1936-2026-12-14): the task kind fix, the card for the test task after a promote and for a fix task after a failed test, the `Self-test on DEV:` line of a development plan, a test guide with one environment by default, and the cleaned rules.
 
 ## 2.0.9 (2026-12-13)
 

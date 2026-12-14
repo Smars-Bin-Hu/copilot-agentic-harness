@@ -146,6 +146,41 @@ class PausedTests(AskTurnCase):
         self.assertFalse(self.data().get("paused"), "a normal message does")
 
 
+class AskTextTests(AskTurnCase):
+    """A question turn only reads: it is told how to answer and the step the task is at, not where files go or how a plan is approved."""
+
+    def test_with_a_task_it_names_the_task_and_says_the_turn_only_reads(self) -> None:
+        self.new()
+        normal = self.context(self.prompt("go on"))
+        text = self.context(self.prompt(ASK))
+        self.assertEqual(text, "\n".join([task_ops.say("rules.ask"), task_ops.say("rules.ask.reply.zh"), task_ops.say("rules.ask.task", task=TASK, step=task_ops.next_step(self.root, TASK, self.data()).strip())]))
+        self.assertIn(f"{TASK}/TASK.md", text)
+        for key in ("rules.session", "rules.language", "task.inject.decide"):
+            self.assertNotIn(task_ops.say(key, session_id=SESSION), text, key)
+        self.assertLess(len(text), len(normal) * 0.75, "the question turn is told less than a normal prompt: the step it is at, not the rules on files, plans and promote")
+
+    def test_a_normal_prompt_after_it_is_told_the_whole_rules_again(self) -> None:
+        self.new()
+        before = self.context(self.prompt("go on"))
+        self.prompt(ASK)
+        after = self.context(self.prompt("go on"))
+        self.assertEqual(after, before)
+        self.assertIn(task_ops.say("rules.session", session_id=SESSION), after)
+        self.assertIn(task_ops.say("task.inject.decide"), after)
+
+    def test_without_a_task_it_points_at_the_task_list_and_not_at_opening_one(self) -> None:
+        text = self.context(self.prompt(ASK, session="sess-other"))
+        self.assertEqual(text, "\n".join([task_ops.say("rules.ask"), task_ops.say("rules.ask.reply.zh"), task_ops.say("rules.ask.none")]))
+        self.assertNotIn(task_ops.say("rules.task.entry"), text)
+        self.assertIn(task_ops.say("rules.task.entry"), self.context(self.prompt("hello", session="sess-other")), "a normal prompt without a task is told as before")
+
+    def test_the_reply_language_follows_the_mark_of_the_question_and_of_the_session(self) -> None:
+        self.new()
+        self.assertIn(task_ops.say("rules.ask.reply.en"), self.context(self.prompt("/harness-ask\n[EN] where are we?")))
+        self.prompt("[EN] go on")
+        self.assertIn(task_ops.say("rules.ask.reply.en"), self.context(self.prompt(ASK)), "the session's [EN] holds in a question too")
+
+
 if __name__ == "__main__":
     import unittest
 

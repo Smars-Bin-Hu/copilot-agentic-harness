@@ -24,7 +24,7 @@ Admin mode is a switch on one session, not an agent: the person switches it on w
 2. **Say what you will change, why, and in which files.** For a large change (a new module, a new command, a changed refusal rule) give a short plan and act when the user agrees.
 3. **Change in small steps.** After each change to `.harness/engine/`, a policy or the hook configuration, run `harness doctor` and `python -m unittest discover -s .harness/tests` (`python3` on macOS/Linux). Fix a failure before the next step. A change of behaviour needs a new or changed test.
 4. **Register what you add.** A module's files go into `files` in `.harness/registry.json`; commands, policy fields and hook events go into `docs/04-reference.md` (a test checks this); a new folder or skill into `.harness/INDEX.md`.
-5. **Hand over**: the files changed, the results of the tests and of `doctor`, and how the user checks it in Copilot. Remind the user to run `harness admin off --session-id <id>`.
+5. **Hand over**: the files changed, the results of the tests and of `doctor`, and how the user checks it in Copilot. Then run `harness admin off --session-id <id>` yourself (the admin rules at the top of the prompt give the id).
 
 To find a root cause, follow [root-cause.md](./references/root-cause.md).
 

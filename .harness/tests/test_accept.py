@@ -8,7 +8,7 @@ from unittest import mock
 from typing import Any, Dict, List
 
 from support import confirm_requirement, counting_stats, payload
-from taskcase import NAME, SESSION, TASK, TaskCase
+from taskcase import NAME, PLAN, SESSION, TASK, TaskCase
 
 from core import messages, tasks
 from modules.task import accept, boardserve, commitmsg, taskboard, taskdesk, tasklife, task as task_ops
@@ -479,7 +479,7 @@ class RulesForTheAgentTests(AcceptCase):
         return made["next"]
 
     def test_no_kind_is_told_to_ask_whether_to_close(self) -> None:
-        for kind in ("qa", "rca", "design", "dev", "test", "kb", "other"):
+        for kind in tasks.KINDS:
             text = self.next_of(kind)
             for phrase in ("ask the user whether to close", "whether to close the task, and run", "问用户是否关闭", "用户说可以才运行"):
                 self.assertNotIn(phrase, text, kind)
@@ -508,3 +508,66 @@ class RulesForTheAgentTests(AcceptCase):
         done = self.promoted()
         self.assertIn(messages.text("promote.done.accept"), done["next"])
         self.assertIn("task close", done["next"])  # the sentence says not to run it
+
+    def test_after_the_promote_the_test_card_command_runs_as_written(self) -> None:
+        """2026-12-13: the promote text gives the whole `task propose ... --from` command of the test task; with the session id put in, it makes the card."""
+        import re
+        import shlex
+
+        done = self.promoted()
+        found = re.search(r"`[^`]*?(task propose [^`]+)`", done["next"])
+        self.assertIsNotNone(found, done["next"])
+        words = shlex.split(found.group(1).replace("<session id>", SESSION))
+        made = self.run_cli(*words)
+        proposal = self.data()["proposals"][-1]
+        self.assertEqual((proposal["name"], proposal["kind"], proposal["from"], proposal["state"]), ("test-job1", "test", NAME, "open"), made)
+        self.assertIn("generic-test-guide", proposal["text"])
+        self.assertEqual(self.data()["status"], "open", "the development task stays open for the Accept")
+
+    def promote_again(self) -> Dict[str, Any]:
+        """A promote of a later round (a round is promoted once; another change opens a new round): new plan approved, one change, dry run, the person's approval, promote."""
+        self.open()
+        self.write_plan(PLAN + "\nOne more column.\n")
+        self.approve_plan()
+        self.commit_message()
+        self.fetch("repo_b/src/a.sql")
+        self.dev("repo_b/src/a.sql", "select 1, 2, 3;\n")
+        self.run_cli("task", "promote", "--dry-run")
+        self.approve_promote()
+        return self.run_cli("task", "promote")
+
+    def first_card(self, state: str) -> None:
+        """The first promote, and the agent puts the test card it gives; `state` is where the person left it."""
+        import re
+        import shlex
+
+        done = self.promoted()
+        words = shlex.split(re.search(r"`[^`]*?(task propose [^`]+)`", done["next"]).group(1).replace("<session id>", SESSION))
+        self.run_cli(*words)
+        with task_ops.locked(self.root, TASK) as data:
+            data["proposals"][-1]["state"] = state
+
+    def test_a_first_promote_gives_the_test_card(self) -> None:
+        done = self.promoted()
+        self.assertIn("task propose test-job1 --kind test --from", done["next"])
+        self.assertFalse(task_ops.proposed_a_test(self.data()), "nothing proposed yet")
+
+    def test_a_later_promote_gives_no_second_card_while_the_first_is_open(self) -> None:
+        self.first_card("open")
+        self.assertNotIn("task propose", self.promote_again()["next"])
+
+    def test_a_later_promote_gives_no_second_card_after_the_first_was_started(self) -> None:
+        self.first_card("started")
+        self.assertNotIn("task propose", self.promote_again()["next"])
+
+    def test_a_later_promote_gives_no_second_card_after_the_person_dismissed_it(self) -> None:
+        self.first_card("dismissed")
+        self.assertNotIn("task propose", self.promote_again()["next"])
+
+    def test_a_proposal_of_another_kind_does_not_count(self) -> None:
+        self.assertFalse(task_ops.proposed_a_test({"proposals": [{"id": "p1", "kind": "rca", "state": "dismissed"}]}))
+        self.assertTrue(task_ops.proposed_a_test({"proposals": [{"id": "p1", "kind": "test", "state": "dismissed"}]}))
+
+    def test_the_test_task_name_fits_the_name_rule(self) -> None:
+        self.assertEqual(task_ops.proposed_test_name("a" * 48), "test-" + "a" * 43)
+        self.assertEqual(task_ops.proposed_test_name("a" * 42 + "-b"), "test-" + "a" * 42, "no `-` at the end")

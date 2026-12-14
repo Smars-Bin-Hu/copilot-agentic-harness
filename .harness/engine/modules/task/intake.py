@@ -372,7 +372,7 @@ def paste(root: Path, raw_task: str, name: str, text: str, kind: str = "csv") ->
 
 
 def type_name(kind: str) -> str:
-    return {"rca": say("intake.type.rca"), "dev": say("intake.type.dev"), "test": say("intake.type.test"), "design": say("intake.type.design"), "kb": say("intake.type.kb"),
+    return {"rca": say("intake.type.rca"), "dev": say("intake.type.dev"), "fix": say("intake.type.fix"), "test": say("intake.type.test"), "design": say("intake.type.design"), "kb": say("intake.type.kb"),
             "other": say("intake.type.other"), "qa": say("intake.type.other")}.get(kind, say("intake.type.other"))
 
 

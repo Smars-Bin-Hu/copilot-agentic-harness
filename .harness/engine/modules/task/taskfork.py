@@ -1,4 +1,4 @@
-"""`task fork` (1.5.37): a task is done, the next one starts from what it found. RCA to development, development to test, test (with defects) to development.
+"""`task fork` (1.5.37): a task is done, the next one starts from what it found. RCA to development or fix, development to test, test (with defects) to fix.
 
 The new task is made as `task new` makes it (this session picks it up), then the context of the old one is **copied** into
 `REF/from-<old>/`: its conclusions and materials, never its state. Copied, not moved: the old task's report, checks and history
@@ -6,7 +6,7 @@ point at those files, and a closed task may be moved out of the repository later
 result, it is not in the digest a check looks at, and it is never written back. The old task is not changed, but for a line in its history.
 
 `FORK.md` in that folder says where it came from, what was copied, what was left and why, and how the old task stood (its write-back:
-repository, branch, base commit; its checks). The new requirement is written by the agent and confirmed by the person, as for any task.
+repository, branch, base commit; its checks). The new requirement is written by the agent and confirmed by the person, as for any task (a fix has none: its plan names the defect).
 """
 
 from __future__ import annotations

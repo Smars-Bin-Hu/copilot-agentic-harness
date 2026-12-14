@@ -244,7 +244,7 @@ const PLAIN_WAITS = ["plan", "promote", "recover", "review", "req", "commit", "s
 const GO_SENT = {
   "go-req": "Requirement confirmed (REQ.md). Go on.",
   "go-plan": "Plan approved (PLAN.md). Go on with TODO.md.",
-  "go-promote": "Promote (write-back repo) approved. Go on with the promote, then stop and report.",
+  "go-promote": "Promote (write-back repo) approved. Go on with the promote and do what its output says, then stop and report.",
   "go-recover": "The repositories are put back. Try the promote (write-back repo) again.",
   "go-review": "The checks are decided. Go on.",
 };

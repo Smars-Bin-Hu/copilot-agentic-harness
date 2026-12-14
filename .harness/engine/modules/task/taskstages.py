@@ -6,11 +6,13 @@ the plan is asked for again, a new round after a write-back) falls back to the r
   qa                    no ribbon
   rca, design, other    doing, done (done = the task is closed)
   dev, kb               requirement, plan, developing, write-back, done
+  fix                   the same without the requirement (2026-12-14): a fix has no REQ.md
                         developing: from the approved plan to the approved write-back; done: the write-back is made
                         DEV/ holds only DEV/_server/ (1.6.110): requirement, plan, developing, apply, done
                         developing ends when the run is handed over; apply, when its result is recorded; done, when the task is closed
                         apply is named by where it was applied (`Apply to DEV`, 1.7.9): the person may run it, or the agent through the gate; nothing is promoted
-  test                  guide, one step per environment of TEST-GUIDE.md (DEV, IST, UAT when it names none), done
+  test                  guide, one step per environment of TEST-GUIDE.md (IST when it names none: the first after DEV, 2026-12-13), done
+                        a section `## Optional: UAT` is no step: the person runs it if they want, and it holds nothing
                         an environment is done when its results file holds `Verdict for <env>: PASS`
 """
 
@@ -24,10 +26,10 @@ from typing import Any, Dict, List, Optional
 from core import filecache, messages, tasks
 
 SIMPLE = ("rca", "design", "other")
-WRITES_BACK = ("dev", "kb")
-DEFAULT_ENVS = ("DEV", "IST", "UAT")
+WRITES_BACK = tasks.WRITES_BACK
+DEFAULT_ENVS = ("IST",)  # 2026-12-13: one environment by default; DEV is the development task's own self-test, the users' test is an optional section
 GUIDE = "TEST-GUIDE.md"
-ENV_HEADING = re.compile(r"^##\s+([A-Za-z][A-Za-z0-9_-]{0,11})\s*$", re.MULTILINE)  # `## DEV`; the template's `## <DEV>` is not one
+ENV_HEADING = re.compile(r"^##\s+([A-Za-z][A-Za-z0-9_-]{0,11})\s*$", re.MULTILINE)  # `## IST`; the template's `## <IST>` and `## Optional: UAT` are not one
 RUNNER_LINE = re.compile(r"^\s*\**Runner\**\s*:\s*\**\s*(agent|person)\b", re.IGNORECASE | re.MULTILINE)  # `Runner: agent` in an environment's part of the guide: the agent proposes to run it itself (1.7.2)
 VERDICT = re.compile(r"Verdict for[^:\n]*:\s*\**\s*(PASS|FAIL|NEEDS MORE)", re.IGNORECASE)
 
@@ -64,7 +66,14 @@ def write_back(root: Path, task: str, data: Dict[str, Any]) -> Dict[str, Any]:
         return by_hand(root, task, data, planned)
     finished = [task_ops.req_state(root, task) == "confirmed" or planned or approved, planned, approved, done, done]
     flags = {3: "partial"} if promote.get("state") == "partial" else {}
-    return steps_of([{"id": name} for name in ("requirement", "plan", "developing", "writeback", "done")], finished, flags)
+    return ribbon(data, [{"id": name} for name in ("requirement", "plan", "developing", "writeback", "done")], finished, flags)
+
+
+def ribbon(data: Dict[str, Any], names: List[Dict[str, str]], finished: List[bool], flags: Dict[int, str]) -> Dict[str, Any]:
+    """`steps_of` for a task that writes back. A fix has no requirement step (2026-12-14): the first name goes, and the ribbon starts at the plan."""
+    if data.get("kind") in tasks.NO_REQ_KINDS:
+        return steps_of(names[1:], finished[1:], {index - 1: flag for index, flag in flags.items() if index > 0})
+    return steps_of(names, finished, flags)
 
 
 def ahead_of_plan(root: Path, task: str, data: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -110,7 +119,7 @@ def by_hand(root: Path, task: str, data: Dict[str, Any], planned: bool) -> Dict[
     if not envs and handoff.get("env"):
         envs.append(str(handoff["env"]).upper())
     apply = {"id": "byhand", "label": say("stage.byhand.to", envs=", ".join(envs))} if envs else {"id": "byhand"}
-    return steps_of([{"id": "requirement"}, {"id": "plan"}, {"id": "developing"}, apply, {"id": "done"}], finished, {})
+    return ribbon(data, [{"id": "requirement"}, {"id": "plan"}, {"id": "developing"}, apply, {"id": "done"}], finished, {})
 
 
 def verdicts_in(text: str) -> List[str]:
@@ -142,7 +151,7 @@ def env_of(stem: str, envs: List[str]) -> str:
 
 
 def test_results(root: Path, task: str) -> tuple:
-    """What a test task holds: the text of TEST-GUIDE.md, its environments (the `## DEV` headings, else DEV, IST and UAT) and, for each environment
+    """What a test task holds: the text of TEST-GUIDE.md, its environments (the `## IST` headings, else `DEFAULT_ENVS`) and, for each environment
     that has a results file with a verdict, `{ENV: (verdict, path)}`. The verdict of a file is the last `Verdict for ...` line in it (a new run goes at
     the end); of several files of one environment, the one written last counts."""
     folder = tasks.task_dir(root, task)
@@ -162,7 +171,7 @@ def test_results(root: Path, task: str) -> tuple:
 
 
 def guide_parts(guide: str, envs: List[str]) -> Dict[str, str]:
-    """Each environment's part of the guide, `{ENV: text}`: from its `## ENV` heading to the next one. An environment with no heading has no part."""
+    """Each environment's part of the guide, `{ENV: text}`: from its `## ENV` heading to the next `## ` heading of any kind (`## Optional: UAT` ends it too). An environment with no heading has no part."""
     found: Dict[str, str] = {}
     names = {env.upper() for env in envs}
     at = None
@@ -171,6 +180,8 @@ def guide_parts(guide: str, envs: List[str]) -> Dict[str, str]:
         if heading and heading.group(1).upper() in names:
             at = heading.group(1).upper()
             found[at] = ""
+        elif line.startswith("## "):
+            at = None
         elif at:
             found[at] += line + "\n"
     return found

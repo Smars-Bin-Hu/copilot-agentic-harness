@@ -45,13 +45,10 @@ The company writes its standards once, in one file. This skill checks the code a
 - **The standards file is read only here.** If a rule looks wrong or two rules clash, say so and ask; never edit the file (it is outside the task, and it is the company's).
 - **A `Check` command comes from a file a person wrote; run it as written, on the files in scope only.** Never with elevated rights. If it would delete or overwrite something outside `DEV/`, do not run it, and tell the user.
 - **A fix that goes beyond the approved plan needs the plan to change first.** Say so, and stop at that finding.
-- **Changed work resets the independent checks.** Tell the user, so the passes are not trusted for code that changed after them.
 
 ## Troubleshooting
 
 | Issue | Solution |
 |-------|----------|
-| The file has no rule | Nothing is plugged in. Tell the user to write rules in `<knowledge base>/company/standards/code-standards.md`; `harness doctor` shows the state |
 | `harness doctor` says a rule lacks a field | The check needs `Applies to` and `Rule`. Tell the user which rules |
-| A check command is not found | The tool is not installed on this computer. Treat the rule as `read` and say so |
 | A rule applies to a file type the task has no files of | Skip it; list it as "not applicable" |

@@ -119,6 +119,7 @@ const Lobby = (function () {
     const group = svg("g", {class: "lb-acc"});
     const path = (d, cls) => group.append(svg("path", {d, class: cls || ""}));
     if (kind === "dev") { path("M-1 -4 L-1 -13 M-1 -13 a4 4 0 1 0 4 0 L3 -9"); path("M-1 -4 L3 -4"); }
+    else if (kind === "fix") { path("M-6 0 L2 -8"); path("M-1 -11 L5 -5 M-1 -11 L1 -14 M5 -5 L8 -7"); }  // an open-end wrench
     else if (kind === "rca") { group.append(svg("circle", {cx: 0, cy: -10, r: 4.5})); path("M3.4 -6.8 L7 -3"); }
     else if (kind === "design") { path("M-2 -2 L6 -10 L8 -8 L0 0 Z"); path("M-2 -2 L-3 1 L0 0"); }
     else if (kind === "test") { path("M-3 -14 L-3 -9 L-7 -2 L7 -2 L3 -9 L3 -14 Z"); path("M-5 -4 L5 -4 L7 -2 L-7 -2 Z", "lb-fill"); }

@@ -30,7 +30,7 @@ KEYS: Dict[str, Tuple[str, ...]] = {  # the desk keys of each part but `core` (w
 }
 NEW_KEYS = ("docs_core", "hints", "parts")  # keys of `core` that the desk has not
 CORE_DOCS = (tasks.TASK_FILE, tasks.REQ_FILE, tasks.PLAN_NAME, tasks.TODO_FILE)  # the documents that Overview, Requirement, Plan and TODO draw
-WRITES_BACK = ("dev", "kb")  # as in desk.js: the kinds that have a plan, a diff and a commit
+WRITES_BACK = tasks.WRITES_BACK  # as in desk.js: the kinds that have a plan, a diff and a commit
 KEPT_TASKS = 60  # the tasks whose versions are kept
 PART_KEEP_S = 120.0  # 1.9.x: how long a memo answers "same" for the `core` of a task a clock can change (at work, starting, asking: its `active`, its warnings and the "starting" late mark turn with the clock and no mark says so), and for the parts when the memo has no scan interval (`Memo.keep` is None)
 PART_KEEP_FAR_S = 600.0  # and for the parts nobody looks at: they are asked once in 30 s (the same case)

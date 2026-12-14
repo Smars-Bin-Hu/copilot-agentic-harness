@@ -527,7 +527,7 @@ const CHAT = (function () {
     waiting = null;
   }
 
-  const KINDS = ["qa", "rca", "design", "dev", "test", "kb", "other"];  // the kinds of a task, in the engine's order (core/tasks.py KINDS; a test pins both): the Kind chips are built from this at once, the options answer never rebuilds them (F4)
+  const KINDS = ["qa", "rca", "design", "dev", "fix", "test", "kb", "other"];  // the kinds of a task, in the engine's order (core/tasks.py KINDS; a test pins both): the Kind chips are built from this at once, the options answer never rebuilds them (F4)
   // The name a task gets from the first words of what to do (forms d2), until the person types one: four words of plain letters and digits, joined by dashes. Words in other scripts give none.
   // 1.9.2 (U3): a task name is lowercase a-z, 0-9 and single `-`, starts with a letter, 3 to 48 characters (tasklife.clean_name says the same): the auto name follows it, and gives none when the words do not.
   const NAME_MIN = 3, NAME_MAX = 48, TITLE_MAX = 80;

@@ -45,8 +45,6 @@ Only when there is no task (step 7). In a task, `REQ.md` holds the same items.
 ```markdown
 ## Requirement checklist
 
-Only when there is no task (step 7). In a task, `REQ.md` holds the same items.
-
 - **Goal**: ...
 - **Scope (to do)**: ...
 - **Limits (not to do)**: ...
@@ -68,12 +66,9 @@ For an item with nothing in it write "none". Do not leave the item out.
 - **Do not silently take a recommended option or a default.** The default you find "obvious" is exactly where a guess goes wrong most easily. Ask, and wait for the user to confirm.
 - **Do not treat an unanswered question as a yes.** When the user skips a question, ask it once more.
 - **"Whatever", "you decide" and "either is fine" are not a confirmation.** Ask back once: "I will do this as X. Is that all right?" After the user agrees, put it under "Things the user lets me decide".
-- **Do not ask for facts you can look up.** Asking "which test framework does the project use" wastes the user's time and shows you did not look at the repository first.
 - **Do not ask big open questions.** "What would you like?" is too empty. Make it "one of A, B, C; I recommend B, because ...".
-- **Do not work while you wait.** Do nothing while waiting for answers. What you did early may all have to be thrown away.
 - **Do not declare "there is enough information" before the user confirmed.** Whether it is enough is decided by the user: the *Confirm requirement* card in a task, the checklist with no task, the answers themselves in a `qa` task. Not by you.
 - **Do not bury the user in questions about minor details.** Ask the big questions that change the result first, then the details. Several details that one answer covers become one question.
-- **One confirmation, not two.** In a task the board's *Confirm requirement* card is the confirmation; a chat "confirmed" first makes the user confirm the same thing twice and costs one more turn. A `qa` task has nothing to confirm.
 - **This skill changes no permission.** It only decides "ask first, then act". It loosens no right to do anything.
 
 ## Troubleshooting

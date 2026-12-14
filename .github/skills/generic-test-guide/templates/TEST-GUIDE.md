@@ -2,9 +2,9 @@
 
 Written for: <user name>. Change under test: <one line>, branch `<branch>` of `<repository>`, written back by task `<development task>` ([REQ.md](.workspace/sandbox/tasks/<development task>/REQ.md), [CHANGES.diff](.workspace/sandbox/tasks/<development task>/CHANGES.diff)).
 
-Order: DEV, then IST, then UAT. Start the next only when the one before passed. Send the results back in VS Code; the list "Send back" of each section says what.
+Environment: IST, the first after DEV. DEV is not in this guide: what the development task ran there is in its plan's line `Self-test on DEV:` and [its runs](.workspace/sandbox/tasks/<development task>/RUNS/DEV/). Send the results back in VS Code; the list "Send back" says what.
 
-## <DEV>
+## <IST>
 
 Runner: <agent | person>
 
@@ -44,10 +44,8 @@ Runner: <agent | person>
 - <the numbers asked for above>
 - <anything unexpected, even if it looks harmless>
 
-## <IST>
+## Optional: <UAT>
 
-(same sections)
+The users' own test. Run it if you want: the task does not wait for it. To have its results judged, tell the agent; it makes this section a step of the task first.
 
-## <UAT>
-
-(same sections)
+(same sections as above, without `Runner:`)

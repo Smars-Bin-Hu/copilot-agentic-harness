@@ -36,7 +36,7 @@ The folder name of a skill and its `name` field must be the same, and use one of
 Every skill says in its first lines who starts it. Pick one of three, by what the skill costs and what it touches:
 
 - **auto**: the agent starts it when the situation fits. For a skill that is cheap and reads, or writes only a draft in the task folder, and that the user would want every time. Make the `description` match the situation (`Use when ...`, in the words a user says).
-- **offer**: the agent may start it, but first asks the user in one or two lines (what it will do, roughly what it costs) and goes on only after a yes. A skill that is asked for by name is not asked about again. For a skill that takes real time or tokens, or spreads work. Say so in the first step of the skill.
+- **offer**: the agent may start it, but first asks the user in one or two lines (what it will do, roughly what it costs) and goes on only after a yes. A skill that is asked for by name is not asked about again; a task started from a card whose first message names the skill counts as asked. For a skill that takes real time or tokens, or spreads work. Say so in the first step of the skill.
 - A skill the agent starts but a person has no reason to type (a build step after an approval, for example) is auto and has `user-invocable: false`: it stays out of the slash menu. Nothing may be reachable only through a typed `/skill`.
 - **user-only**: `disable-model-invocation: true`. The agent cannot start it, but when the situation fits it tells the user that the command exists (`you can type /name`). For a skill that spends money, hands over rights, or runs unattended.
 

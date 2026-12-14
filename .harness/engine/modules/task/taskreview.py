@@ -59,7 +59,7 @@ _CONFIRMED = re.compile(r"已确认|confirmed|\d{4}-\d{2}-\d{2}")
 _NOT_CONFIRMED = re.compile(r"还没确认|not yet|not confirmed|yyyy-mm-dd")
 _VERDICT = re.compile(r"^VERDICT\s*[:：]\s*(PASS|FAIL)\b", re.IGNORECASE)
 # These kinds give back files of a target repository: before DEV/ holds something there is nothing to check yet.
-DEV_KINDS = ("dev", "kb")
+DEV_KINDS = tasks.WRITES_BACK
 RESULTS_PREFIX = "test/results-"  # a test task writes nothing back: what it has to show are the results files of its environments (M40-5)
 
 

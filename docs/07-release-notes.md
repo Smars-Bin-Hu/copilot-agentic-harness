@@ -9,6 +9,12 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.38 (2026-12-14)
+
+### Fixed
+
+- On the Live tab, a command of 200 to 500 characters that the gate held or refused shows as held or refused again. 1.9.37 drew it as a plain failure. What the gate lets through was not affected.
+
 ## 1.9.37 (2026-12-14)
 
 ### Fixed

@@ -1044,6 +1044,30 @@ To see which version you have: `harness --version`.
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
 
+## 2.0.11 (2026-12-14)
+
+Holds 1.9.36, and these of its own. The ADO tool pack is 0.6.0-smars.8.
+
+### Added
+
+- The agent can learn a release pipeline of Azure DevOps into the knowledge base (`cicd/`): what each step does, what it changes, whether it can run again. When the pipeline changes, it reads only what changed. Skill `ado-release-learn`.
+- Steps of a pipeline can be added, changed, switched off, moved and removed, in a classic release and in a classic build (`--build`). Each write waits for your approval.
+- A YAML pipeline is changed on a branch and checked by Azure DevOps before the pull request, without a run: `ado yaml-check`. Skill `ado-yaml-edit`.
+- Values of a stage: `ado var-set` changes or adds a variable, `ado stage-add --var` gives a new stage its own values.
+- `harness kb cicd <pipeline> --step N` says when the number is another step in a stage that counts its own steps.
+
+### Fixed
+
+- A held call that was then done in another spelling (with or without `| head`) no longer leaves a card that asks for it again.
+- The approval card shows long values whole, and says so where one is cut.
+- Two calls that differ only at their end no longer show each other's state on the Live tab, and a held call is counted once.
+- With Copilot CLI: after you answer a question, the next card shows at once, and the question is marked as answered.
+- With Copilot CLI: after a restart of the board, a chat keeps the time of each step, its questions, the model, the cost and the numbers of the round.
+
+### Not checked
+
+- On a real Azure DevOps: the steps of a classic build, secret variables after a write, and the errors of `yaml-check`. Try them on a copy of a pipeline first. On Windows: nothing of this release.
+
 ## 2.0.10 (2026-12-14)
 
 Holds [1.9.36](#1936-2026-12-14): the task kind fix, the card for the test task after a promote and for a fix task after a failed test, the `Self-test on DEV:` line of a development plan, a test guide with one environment by default, and the cleaned rules.

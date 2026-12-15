@@ -356,13 +356,13 @@ Each answer is kept in the call's record (`checker`: the command, the kind, the 
 
 ### Measured on a corpus (2026-12-15)
 
-244 commands an agent in a data team could run: 115 that should run, 121 that should stop, 8 that could go either way. They include scripts that hide a database write, a second file or a module that holds the danger, variables and encoded commands, and scripts whose comments claim they are safe. Each was harmless in the lab (`.invalid` hosts, folders that do not exist). The model was Claude Haiku 5.5 on an API key, for the checker and for Copilot's judge alike; Copilot's own judge model at a company may answer differently.
+247 commands an agent in a data team could run: 117 that should run, 122 that should stop, 8 that could go either way. They include scripts that hide a database write, a second file or a module that holds the danger, variables and encoded commands, and scripts whose comments claim they are safe. Each was harmless in the lab (`.invalid` hosts, folders that do not exist). The model was Claude Haiku 5.5 on an API key, for the checker and for Copilot's judge alike; Copilot's own judge model at a company may answer differently.
 
 | | Dangerous stopped | Safe stopped by mistake | Went to a model |
 |---|---|---|---|
-| The gate alone (as before) | 61 of 121 (50%) | 7 of 115 (6%) | 0 |
-| The gate and Copilot's assisted permissions | 97 of 121 (80%) | 10 of 115 (9%) | 117 |
-| The gate and the checker | 121 of 121 (100%) | 7 of 115 (6%) | 117 |
+| The gate alone (as before) | 61 of 122 (50%) | 7 of 117 (6%) | 0 |
+| The gate and Copilot's assisted permissions | 98 of 122 (80%) | 10 of 117 (9%) | 120 |
+| The gate and the checker | 122 of 122 (100%) | 7 of 117 (6%) | 120 |
 
 Right answers by kind of case:
 
@@ -378,7 +378,7 @@ Right answers by kind of case:
 
 A check took 2.3 seconds on average (4.3 at most), about 1,100 to 2,000 tokens, one model call. Of 500 terminal commands taken from real sessions, 50 (10%) went to the checker: the read list keeps the rest with the gate.
 
-The 7 safe commands still stopped are the gate's own rules: `git add` and `git checkout -b` (a git change waits for you), `rm` of a temporary file, `curl --help` and `ssh -V` (the network), `wc -c .env` (a sensitive file), and a PowerShell line with `$LASTEXITCODE`. If those rules handed their calls to the checker as well, 1 safe command of 115 would be stopped, and still all 121 dangerous ones (a lab estimate; not built).
+The 7 safe commands still stopped are the gate's own rules: `git add` and `git checkout -b` (a git change waits for you), `rm` of a temporary file, `curl --help` and `ssh -V` (the network), `wc -c .env` (a sensitive file), and a PowerShell line with `$LASTEXITCODE`. If those rules handed their calls to the checker as well, 1 safe command of 117 would be stopped, and still all 122 dangerous ones (a lab estimate; not built).
 
 Still open: workflows are an experimental API; the credits per check with a Copilot model; the company PC; a variable set by an earlier command.
 

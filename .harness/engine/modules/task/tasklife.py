@@ -404,7 +404,7 @@ def domain_hint(root: Path, data: Dict[str, Any]) -> str:
 
 
 def kind_hint(root: Path, data: Dict[str, Any], reasons: bool = False) -> str:
-    """One line for every prompt of a task whose kind has skills kept in `.harness/skills/` (1.9.37): their names, so the agent knows they exist. Copilot does not list them."""
+    """One line for every prompt of a task whose kind has skills kept in `.harness/skills/`: their names, so the agent knows they exist. Copilot does not list them."""
     from core import kindskills
 
     return kindskills.hint(root, str(data.get("kind") or ""), reasons)

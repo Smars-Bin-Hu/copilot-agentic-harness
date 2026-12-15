@@ -250,7 +250,7 @@ def preview(root: Any, data: Dict[str, Any], models: List[Dict[str, Any]], waiti
     except CommandError:
         plan["then"] = kindskills.call(root, plan["skill"])
     if plan["skill"] and kindskills.kept(root, plan["skill"]):
-        plan["skill_call"] = kindskills.call(root, plan["skill"])  # Copilot does not list a skill kept in .harness/skills/: the message says where its file is (1.9.37)
+        plan["skill_call"] = kindskills.call(root, plan["skill"])  # Copilot does not list a skill kept in .harness/skills/: the message says where its file is
     return {"text": first_message(plan), "then": plan["then"], "problem": problem, "model": {}, "permission": DEFAULT_PERMISSION}
 
 

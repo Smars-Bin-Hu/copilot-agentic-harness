@@ -24,7 +24,7 @@ BREAKS = re.compile(r"[\t\r\n]+")  # what a paste brings: a space to a person
 
 
 def known(root: Path, name: str) -> bool:
-    return bool(NAME.fullmatch(name)) and kindskills.page_of(root, name) is not None  # 1.9.37: in .github/skills/ or kept in .harness/skills/
+    return bool(NAME.fullmatch(name)) and kindskills.page_of(root, name) is not None  # in .github/skills/ or kept in .harness/skills/
 
 
 def user_only(root: Path, name: str) -> bool:
@@ -57,7 +57,7 @@ def menu(root: Path) -> List[Dict[str, Any]]:
         if len(about) > MENU_ABOUT:
             about = about[:MENU_ABOUT].rsplit(" ", 1)[0].rstrip(" ,;:") + "..."
         out.append({"name": name, "about": about, "person": str(fields.get("disable-model-invocation", "")).strip().lower() == "true", "hint": str(fields.get("argument-hint", ""))[:80],
-                    "said": kindskills.call(root, name)})  # what the box gets: `/<name>`, or for a skill kept in .harness/skills/ the words that say where its file is (1.9.37)
+                    "said": kindskills.call(root, name)})  # what the box gets: `/<name>`, or for a skill kept in .harness/skills/ the words that say where its file is
     return out
 
 

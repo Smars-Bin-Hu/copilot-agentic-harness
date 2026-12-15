@@ -1,4 +1,4 @@
-"""Skills for one kind of task are kept in `.harness/skills/` (1.9.37): Copilot does not load them, the harness names them in a task of that kind, and every way to start one still works."""
+"""Skills for one kind of task are kept in `.harness/skills/`: Copilot does not load them, the harness names them in a task of that kind, and every way to start one still works."""
 
 from __future__ import annotations
 
@@ -113,6 +113,16 @@ class KindSkillTests(TaskCase):
     def test_a_new_task_made_for_one_names_its_file_in_the_first_message(self) -> None:
         text = chatnew.preview(self.root, {"name": "learn-sales", "kind": "kb", "skill": "generic-kb-sample", "text": "Domain: sales.", "lang": "en"}, [])["text"]
         self.assertIn("Use the skill generic-kb-sample: read `.harness/skills/generic-kb-sample/SKILL.md` and follow it. Domain: sales.", text)
+
+class ShownTests(unittest.TestCase):
+    def test_the_words_that_start_a_kept_skill_are_not_shown_as_the_persons(self) -> None:
+        from modules.task import common, promptsource
+
+        said = "Use the skill generic-kb-sample: read `.harness/skills/generic-kb-sample/SKILL.md` and follow it. the returns area"
+        self.assertEqual(promptsource._SKILL.sub("", said, count=1), "the returns area")
+        self.assertEqual(promptsource._SKILL.sub("", "/harness-help why", count=1), "why")
+        self.assertTrue(common.SKILL_TEXT.match("Use the skill harness-rookie-new-knowledgebase: read `.harness/skills/harness-rookie-new-knowledgebase/SKILL.md` and follow it."))
+
 
 class WhenTests(unittest.TestCase):
     def test_the_sentence_that_says_when_without_the_keywords(self) -> None:

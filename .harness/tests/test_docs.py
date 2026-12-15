@@ -129,7 +129,7 @@ class ReadmeStructureTests(unittest.TestCase):
         start = section(readme, "Get started")
         self.assertIn("`/harness-help`", start)
         self.assertTrue((REPO / ".github" / "skills" / "harness-help" / "SKILL.md").is_file())
-        self.assertIn("**Build a knowledge base**", start)  # 1.9.37: the wizard is kept in .harness/skills/, so it has no `/` command: the board's button or plain words start it
+        self.assertIn("**Build a knowledge base**", start)  # the wizard is kept in .harness/skills/, so it has no `/` command: the board's button or plain words start it
         self.assertTrue((REPO / ".harness" / "skills" / "harness-rookie-new-knowledgebase" / "SKILL.md").is_file())
         compare = section(readme, "Copilot alone vs. with the harness")  # 1.9.9 (the person): one table per side, more work and easier to use
         self.assertEqual(compare.count("| | Copilot in VS Code, out of the box | With the harness |"), 2)

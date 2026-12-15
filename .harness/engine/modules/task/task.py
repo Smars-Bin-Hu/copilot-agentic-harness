@@ -280,7 +280,7 @@ def attach(root: Path, raw_task: str, session_id: str, surface: str = "vscode", 
         result.update(branch=data["branch"], target_repos=found.names())
     from core import kindskills  # noqa: PLC0415
 
-    told = kindskills.hint(root, str(data.get("kind") or ""), reasons=True)  # 1.9.37: the turn that opens the task has had no prompt of the task yet, so the skills of its kind are named here too
+    told = kindskills.hint(root, str(data.get("kind") or ""), reasons=True)  # the turn that opens the task has had no prompt of the task yet, so the skills of its kind are named here too
     if told:
         result["kind_skills"] = told
     return result

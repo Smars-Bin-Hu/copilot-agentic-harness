@@ -177,7 +177,7 @@ def skills(root: Path, company: Optional[Path], prefix: str, packs: Dict[str, Di
         add(name, path, True)
     from core import kindskills  # noqa: PLC0415
 
-    for path in kindskills.pages(root):  # 1.9.37: the harness's skills for one kind of task, kept in .harness/skills/
+    for path in kindskills.pages(root):  # the harness's skills for one kind of task, kept in .harness/skills/
         if path.parent.name not in have:
             add(path.parent.name, path, True)
     wanted = sorted(item for item in (company / "skills").iterdir() if item.is_dir() and (item / "SKILL.md").is_file()) if company and (company / "skills").is_dir() else []

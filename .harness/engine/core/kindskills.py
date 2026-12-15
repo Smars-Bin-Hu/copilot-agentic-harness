@@ -1,4 +1,4 @@
-"""Skills for one kind of task live in `.harness/skills/`, not in `.github/skills/` (1.9.37).
+"""Skills for one kind of task live in `.harness/skills/`, not in `.github/skills/`.
 
   .harness/skills/<skill>/SKILL.md     the same form as a skill in .github/skills/, with `task-kind: <kind>[, <kind>]`
 

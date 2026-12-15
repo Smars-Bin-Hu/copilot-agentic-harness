@@ -66,7 +66,7 @@ def skills(root: Path) -> List[Dict[str, Any]]:
 
     company, prefix = targets.company_folder(root), skillcheck.company_prefix(root)
     packs = skillgroups.active_packs(root)
-    for path in kindskills.all_pages(root):  # 1.9.37: the skills for one kind of task are kept in .harness/skills/; their buttons stay
+    for path in kindskills.all_pages(root):  # the skills for one kind of task are kept in .harness/skills/; their buttons stay
         try:
             fields, _body = skillcheck.frontmatter(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):

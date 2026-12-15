@@ -1065,6 +1065,10 @@ To see which version you have: `harness --version`.
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
 
+## 2.0.13 (2026-12-14)
+
+Holds 1.9.39. Nothing else is new: the root fix of approvals in 1.9.39 came from 2.0.12. The ADO tool pack stays 0.6.0-smars.9.
+
 ## 2.0.12 (2026-12-14)
 
 Holds 1.9.38, and these of its own. The ADO tool pack is 0.6.0-smars.9.

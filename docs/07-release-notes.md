@@ -11,7 +11,14 @@ The releases of the line `smars-beta` (2.x) are the last part of this page: [The
 
 To see which version you have: `harness --version`.
 
-## 1.9.38 (2026-12-14)
+## 1.9.39 (2026-12-14)
+
+### Changed
+
+- After you approve a held call, the agent no longer types the command again. It sends `harness run <handle>`, and the gate puts the command you approved in its place, checks it like any other, and lets it run once. The line works only alone in its call, and only in the chat that asked. What runs is the text you read on the card.
+- A held call, its card and its line on the Live tab are matched by the id Copilot gives the call, not by the text of the command. Two commands that look alike stay apart, and no card is left behind for a call that already ran.
+- The ADO tool pack is 0.6.1: its skills tell the agent to run the approved call by its handle.
+
 
 ### Fixed
 

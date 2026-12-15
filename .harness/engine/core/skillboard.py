@@ -62,10 +62,11 @@ def skills(root: Path) -> List[Dict[str, Any]]:
     """The skills a person can start from the board, by name. A value `skill check` would refuse (a copy edited by hand) counts as not written: the skill stays on the board.
     `gone`: a company skill no longer in the knowledge base; `company sync` deletes nothing, so its copy stays."""
     out: List[Dict[str, Any]] = []
-    folder = root / skillcheck.SKILLS_DIR
+    from . import kindskills  # noqa: PLC0415 - it reads frontmatter through skillcheck, as this module
+
     company, prefix = targets.company_folder(root), skillcheck.company_prefix(root)
     packs = skillgroups.active_packs(root)
-    for path in sorted(folder.glob("*/SKILL.md")) if folder.is_dir() else []:
+    for path in kindskills.all_pages(root):  # the skills for one kind of task are kept in .harness/skills/; their buttons stay
         try:
             fields, _body = skillcheck.frontmatter(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):

@@ -183,6 +183,16 @@ def check(folder: Path, company: str = "") -> Dict[str, Any]:
             warnings.append(say("skill.specific.missing"))
         elif DOMAIN_NAME.match(name) and str(fields["specificTo"]).lower() != name.split("-")[1]:  # a domain name matches in any case
             warnings.append(say("skill.specific.domain", actual=fields["specificTo"], expected=name.split("-")[1]))
+    from . import kindskills  # noqa: PLC0415 - it reads frontmatter through this module
+
+    place = folder.resolve().parent.as_posix()
+    wrong = kindskills.bad_kinds(fields)
+    if wrong:
+        errors.append(say("skill.kind.unknown", kinds=", ".join(wrong), known=", ".join(kindskills.tasks.KINDS)))
+    if kindskills.kinds_of(fields) and place.endswith("/" + SKILLS_DIR):  # a skill for one kind of task costs every chat when it stays where Copilot loads it
+        errors.append(say("skill.kind.place", folder=kindskills.SKILLS_DIR))
+    if not kindskills.kinds_of(fields) and place.endswith("/" + kindskills.SKILLS_DIR):  # nothing would ever name it to the agent
+        errors.append(say("skill.kind.missing", key=kindskills.KIND_KEY))
     lines = len(body.splitlines())
     if lines > MAX_BODY:
         errors.append(say("skill.body.long", count=lines, maximum=MAX_BODY))
@@ -228,19 +238,33 @@ def orphans(folder: Path, skill_text: str) -> List[str]:
     return found
 
 
+def hollow(folder: Path) -> bool:
+    """No file anywhere in it: what an upgrade by an older engine leaves of a skill that moved out. Not a skill, so not checked."""
+    return not any(names for _here, _folders, names in os.walk(folder))
+
+
 def check_all(root: Path, only: List[str] | None = None) -> List[Dict[str, Any]]:
-    """Every skill folder under `.github/skills/`, or the named ones (a folder name or a path)."""
+    """Every skill folder under `.github/skills/` and `.harness/skills/`, or the named ones (a folder name or a path)."""
+    from . import kindskills  # it reads frontmatter with this module
+
     base = root / SKILLS_DIR
     if only:
         folders = []
         for item in only:
             path = Path(item)
-            folders.append(path if path.is_dir() or path.is_absolute() else base / item)
+            kept = root / kindskills.SKILLS_DIR / item
+            folders.append(path if path.is_dir() or path.is_absolute() else kept if kept.is_dir() and not (base / item).is_dir() else base / item)
     else:
         from . import domainskills  # it reads frontmatter with this module
 
-        folders = [item for item in sorted(base.iterdir()) if item.is_dir()] if base.is_dir() else []
+        folders = [item for item in sorted(base.iterdir()) if item.is_dir() and not hollow(item)] if base.is_dir() else []
+        folders += kindskills.folders(root)  # the skills for one kind of task, in .harness/skills/
         folders += domainskills.folders(root)  # the skills of the domains, in the knowledge base
     company = effective_prefix(root)
     owners = toolpack_names(root)
-    return [check(folder, next((name for name in owners if folder.name.startswith(name + "-")), company)) for folder in folders]
+    results = [check(folder, next((name for name in owners if folder.name.startswith(name + "-")), company)) for folder in folders]
+    twice = {item.name for item in kindskills.folders(root)} & ({item.name for item in base.iterdir() if (item / "SKILL.md").is_file()} if base.is_dir() else set())
+    for result, folder in zip(results, folders):  # the same skill in both places (a copy an upgrade left behind): Copilot loads the old one
+        if folder.name in twice:
+            result["errors"].append(say("skill.twice", name=folder.name, kept=kindskills.SKILLS_DIR, loaded=SKILLS_DIR))
+    return results

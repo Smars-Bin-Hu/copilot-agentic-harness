@@ -37,4 +37,5 @@ Stop reading as soon as you can answer.
 - **The docs speak to agents and terminals too.** `docs/04-reference.md` lists commands and codes; that is where to check, not what to hand the user. Turn it into the board's buttons and words before you answer.
 - **Old knowledge is wrong knowledge.** A button, a command or a limit you remember may have changed: check the docs or `messages.en.json` of this copy before you name it.
 - **A task's state is not a usage question.** Why one task stopped is on the board (its row, its page); do not read the task's own files for it. Working on the task is `harness-my-task`.
+- **The skills that build the knowledge base are not in the `/` menu.** They are in `.harness/skills/` and are started from the board's Knowledge base tab, or by the agent inside a knowledge base task. `harness skill list` names them.
 - **Search finds no task folders**: git ignores them. Nothing in this skill needs them.

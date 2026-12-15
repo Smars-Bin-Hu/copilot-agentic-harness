@@ -12,6 +12,7 @@ board-cost: high
 board-group: kb
 board-order: 5
 board-step: toolkit
+task-kind: kb
 ---
 
 # Audit the repository map

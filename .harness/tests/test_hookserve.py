@@ -2125,6 +2125,14 @@ class ExtensionTests(Rig):
         self.assertTrue(self.service.was_asked("call-ask"))
         self.assertFalse(self.service.was_asked("call-other"))
 
+    def test_a_call_left_to_copilot_is_noted_on_the_way_out(self) -> None:
+        """1.9.37: a call the harness left to Copilot's assisted permissions (`harnessLeave`) that Copilot then shows the person is the person's, as an ask is."""
+        payload = dict(REFUSED, tool_use_id="call-left")
+        with mock.patch.object(self.service.hook, "answer", return_value={"harnessLeave": True}):
+            output, why = hookclient.ask(json.dumps(payload), self.root)
+        self.assertEqual((output, why), ({"harnessLeave": True}, ""))
+        self.assertTrue(self.service.was_asked("call-left"))
+
     def test_a_gone_after_stop_does_not_write_the_file_again(self) -> None:
         """`stop` closes the extensions' connections after it removed the file: the "gone" their threads then report must not bring the file back."""
         self.connect("ext-1", "1" * 32)

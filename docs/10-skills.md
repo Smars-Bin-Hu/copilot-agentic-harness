@@ -123,7 +123,7 @@ task-repo: shop_dw           # a registered target repository
 
 Two keys mean "and". Two values of one key mean "or". The place gives one key by itself: a skill in `domains/orders/skills/` has `task-domain: orders` without writing it.
 
-**Give a company skill at least one key.** A skill with no key is general: its name goes into every task. In our test the agent opened a general company skill in 1 of 6 cases where it was due. `harness skill check` names a key whose value this copy does not know.
+**Give a company skill at least one key.** A skill with no key is general: its name goes into every task, and the line of names holds 12. With many general skills the rest are only a count. `harness skill check` names a key whose value this copy does not know.
 
 ### What the agent sees
 

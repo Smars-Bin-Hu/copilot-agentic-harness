@@ -1071,6 +1071,15 @@ To see which version you have: `harness --version`.
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
 
+## 2.0.14 (2026-12-14)
+
+Holds 1.9.40, and these of its own. The ADO tool pack is 0.6.2-smars.10.
+
+### Changed
+
+- A change made in Azure DevOps itself (the steps, stages or variables of a classic pipeline, a copied definition, one release) is a task of kind `other`, not `dev`: it has no plan or promote. The agent writes `REQ.md` and you confirm it before the first write; each write still waits for your approval. The super agent proposes that kind. A YAML pipeline is a file in a repository and stays `dev`.
+- `--out` of the new ado commands (`release-steps`, `release-history`, `release-skeleton`, `yaml-check`) follows the rules of 1.9.40.
+
 ## 2.0.13 (2026-12-14)
 
 Holds 1.9.39. Nothing else is new: the root fix of approvals in 1.9.39 came from 2.0.12. The ADO tool pack stays 0.6.0-smars.9.

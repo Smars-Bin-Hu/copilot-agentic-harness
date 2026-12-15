@@ -183,6 +183,10 @@ def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: d
         return Decision(permission="deny", reason=listed[2], facts={"kind": "list-refused"})
     if listed is not None and verdict is None:
         verdict = (listed[0], listed[1])
+    if verdict is None:  # 1.9.37: a script that reaches a database and holds a write waits for the person (a card in a task); the model never decides it
+        said = scriptcheck.db_write(event.command, ctx.root, event.cwd or "", (ctx.root / str(task)) if task else None)
+        if said:
+            verdict = ("ask", said)
     port = asks_board(ctx, event.command)
     if port:
         return Decision(permission="deny", reason=rules.board_request(port))
@@ -1060,9 +1064,23 @@ def handle(event: HookEvent, ctx: Context) -> Optional[Decision]:
         if refused is not None:
             return refused
         raise
+    if decided is not None and decided.permission == "ask" and event.event == "PreToolUse":
+        decided = no_ask(ctx, decided)
     if decided is not None and decided.permission in ("deny", "ask") and event.event == "PreToolUse" and ctx.state.get("parent_session_id"):
         park_worker_call(event, ctx, decided)
     return decided
+
+
+def no_ask(ctx: Context, decided: Decision) -> Decision:
+    """(1.9.37) With `assisted` on, Copilot's model may answer an ask in the person's place (a trial: 3 of 3), so what must be the person's is refused, with the way to them:
+    with no task open, open one (a call a rule holds is then a card on the task page); in a task, tell the person. A policy that cannot be read keeps the ask, as before."""
+    try:
+        if not config.assisted(ctx.policy(POLICY_NAME)):
+            return decided
+    except Exception:  # noqa: BLE001 - see above
+        return decided
+    way = rules.say("gate.assisted.ask.task" if _open_task(ctx) else "gate.assisted.ask.none")
+    return Decision(permission="deny", reason=f"{decided.reason} {way}".strip(), facts={**decided.facts, "kind": decided.facts.get("kind") or "assisted-ask"})
 
 
 # What the worker may not do and the agent that called it must not hand to a person: nothing to decide there.

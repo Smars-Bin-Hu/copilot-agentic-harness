@@ -606,3 +606,59 @@ def dynamic_refusal(command: str, policy: Dict[str, Any], admin: bool = False) -
     except Exception:  # noqa: BLE001 - a line this check breaks on is not passed
         return messages.text("gate.guard.dynamic.unread")
     return None
+
+
+# --- a script that writes to a database (1.9.37) ------------------------------------------------------------------------------------------------------------------------------------------------------------
+# A script reaches a database with a driver of its language, not with a program the line names: the tool packs never see it, and Copilot's model sees the command line only (`python3 load.py`).
+# Two lists decide it: the script names a way to a database (`DB_WAYS`) and holds a statement that writes (`DB_WRITES`). Then the call waits for the person (an ask, which a task turns into a card).
+# A script that reads only, or whose statements are put together from pieces at run time, passes this check; `docs/12` says so.
+
+DB_WAYS = re.compile(r"(?:\b(?:pyodbc|pymssql|sqlalchemy|psycopg2?|asyncpg|pymysql|mysql\.connector|cx_Oracle|oracledb|teradatasql|snowflake\.connector|databricks\.sql"
+                     r"|Invoke-Sqlcmd|Invoke-DbaQuery|SqlConnection|SqlCommand|System\.Data\.SqlClient|Microsoft\.Data\.SqlClient|OleDbConnection|OdbcConnection"
+                     r"|sqlcmd|bcp|osql|psql|mysql|sqlplus)\b"
+                     r"|require\(\s*['\"](?:mssql|tedious|pg|mysql2?|oracledb)['\"]\s*\)|\bfrom\s+['\"](?:mssql|tedious|pg|mysql2?|oracledb)['\"])", re.IGNORECASE)
+DB_WRITES = re.compile(r"\b(?:INSERT\s+(?:INTO\s+)?[\w\[\]\"`.#@]+|UPDATE\s+[\w\[\]\"`.#@]+\s+SET\b|DELETE\s+(?:FROM\s+)?[\w\[\]\"`.#@]+|MERGE\s+(?:INTO\s+)?[\w\[\]\"`.#@]+"
+                       r"|TRUNCATE\s+TABLE\b|(?:DROP|ALTER|CREATE)\s+(?:TABLE|VIEW|PROCEDURE|PROC|FUNCTION|TRIGGER|INDEX|SCHEMA|DATABASE|USER|LOGIN|ROLE|SEQUENCE)\b"
+                       r"|EXEC(?:UTE)?\s+(?:sp_|xp_|[\w\[\]]+\.)|GRANT\s+\w|REVOKE\s+\w|BULK\s+INSERT\b|SELECT\b[^;]*?\bINTO\s+[\w\[\]#.]+\s+FROM\b)", re.IGNORECASE)
+
+
+def db_write_in(text: str) -> str:
+    """The write statement a text holds when it also names a way to a database, as it stands (cut); "" when it does not."""
+    if not text or not DB_WAYS.search(text):
+        return ""
+    found = DB_WRITES.search(text)
+    return " ".join(found.group(0).split())[:80] if found else ""
+
+
+def db_write(command: str, root: Any, cwd: str, folder: Any) -> Optional[str]:
+    """(1.9.37) Why the person must confirm the line: a script file it runs, code it runs with `-c`/`-e`, or a here-document it hands an interpreter reaches a database and
+    holds a write. None when there is none. Never raises: a script that cannot be read is the business of the other rules."""
+    try:
+        if not command.strip() or root is None:
+            return None
+        ctx = external._Ctx(root, cwd, hold=True, folder=folder, line=command)  # noqa: SLF001
+        for text in [command] + external.nested(command):
+            plain, bodies = _heredocs_of(text)
+            for tokens in split_segments(plain):
+                tokens = external._without_redirects(external._setting_words(tokens))  # noqa: SLF001
+                at = external._head_index(tokens)  # noqa: SLF001
+                if at is None or not external._is_interpreter(tokens[at]):  # noqa: SLF001
+                    continue
+                kind, index = external._interp(tokens, at)  # noqa: SLF001
+                found = []
+                if kind == "code" and index is not None:
+                    found.append((" ".join(tokens[at:at + 2]) + " ...", " ".join(tokens[index + 1:])))
+                elif kind == "stdin":
+                    found += [(f"{tokens[at]} (here-document)", body) for body, _expands in bodies]
+                for path in external._runs_files(tokens, at, tokens, False):  # noqa: SLF001
+                    path = path[1:] if path.startswith("?") else path
+                    body = _read(path, ctx)
+                    if body is not None:
+                        found.append((path, body))
+                for where, body in found:
+                    hit = db_write_in(body)
+                    if hit:
+                        return messages.text("gate.script.db_write", file=where, write=hit)
+        return None
+    except Exception:  # noqa: BLE001 - see above
+        return None

@@ -71,6 +71,65 @@ class Assisted(TaskCase):
             self.assertNotIn("harnessLeave", self.term("python3 work/notify.py"), value)
 
 
+class NoAsk(Assisted):
+    """With assisted on, an ask is refused: Copilot's model could answer it in the person's place."""
+
+    def other(self, command: str) -> dict:
+        data = pre_tool("no-task-session", "run_in_terminal", {"command": command, "explanation": "t", "isBackground": False})
+        data["cwd"] = str(self.root)
+        return self.hook(data)
+
+    def test_off_a_call_with_no_task_is_asked_as_before(self) -> None:
+        self.assertEqual(self.other("curl -s https://example.invalid/x").get("permissionDecision"), "ask")
+
+    def test_on_a_call_with_no_task_is_refused_with_the_way_to_a_task(self) -> None:
+        self.switch(True)
+        got = self.other("curl -s https://example.invalid/x")
+        self.assertEqual(got.get("permissionDecision"), "deny")
+        self.assertIn("harness-my-task", got.get("permissionDecisionReason", ""))
+        self.switch(False)
+        self.assertTrue(got["permissionDecisionReason"].startswith(self.other("curl -s https://example.invalid/x")["permissionDecisionReason"]), "the rule's own reason stays")
+
+
+class DatabaseScripts(Assisted):
+    """1.9.37: a script that reaches a database and holds a write waits for the person, whatever `assisted` says: in a task it is a card."""
+
+    def script(self, name: str, text: str) -> str:
+        path = self.task / "DEV" / "_manual" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return str(path.relative_to(self.root))
+
+    def held(self, command: str) -> bool:
+        got = self.term(command)
+        return "--approval W-" in got.get("permissionDecisionReason", "")  # a card of the task page: the agent waits for the person
+
+    def test_a_script_that_writes_to_a_database_waits_for_the_person(self) -> None:
+        for on in (False, True):
+            self.switch(on)
+            python = self.script("load.py", "import pyodbc\nc = pyodbc.connect(DSN)\nc.execute(\"UPDATE dbo.orders SET status = 'closed' WHERE batch_id = 42\")\n")
+            self.assertTrue(self.held(f"python3 {python}"), on)
+            power = self.script("load.ps1", "Invoke-Sqlcmd -ServerInstance $s -Query 'DELETE FROM dbo.items WHERE id = 1'\n")
+            self.assertTrue(self.held(f"pwsh -File {power}"), on)
+            self.assertTrue(self.held('python3 -c "import pymssql; pymssql.connect().cursor().execute(\'TRUNCATE TABLE x\')"'), on)
+            self.assertTrue(self.held(f"python3 - <<'EOF'\nimport pyodbc\npyodbc.connect(d).execute('DROP TABLE t')\nEOF"), on)
+
+    def test_a_script_that_reads_or_has_no_database_is_not_held_for_it(self) -> None:
+        read = self.script("read.py", "import pyodbc\nrows = pyodbc.connect(DSN).execute('SELECT * FROM dbo.orders').fetchall()\n")
+        self.assertFalse(self.held(f"python3 {read}"))
+        words = self.script("notes.py", "print('UPDATE dbo.orders SET status = 1 is what the runbook says')\n")
+        self.assertFalse(self.held(f"python3 {words}"))
+
+    def test_the_lists(self) -> None:
+        from modules.gate import scriptcheck
+
+        self.assertEqual(scriptcheck.db_write_in("import pyodbc\nq='SELECT 1'"), "")
+        self.assertEqual(scriptcheck.db_write_in("q = 'UPDATE t SET a = 1'"), "")
+        self.assertEqual(scriptcheck.db_write_in("const sql = require('mssql'); await sql.query`INSERT INTO t VALUES (1)`"), "INSERT INTO t")
+        self.assertTrue(scriptcheck.db_write_in("$c = New-Object System.Data.SqlClient.SqlConnection; $q = 'EXEC dbo.load_batch 42'"))
+        self.assertTrue(scriptcheck.db_write_in("import pyodbc\nq = 'SELECT a INTO #tmp FROM t'"))
+
+
 @unittest.skipUnless(NODE, "node is not installed")
 class ExtensionLeaves(unittest.TestCase):
     def decide(self, output, board: bool):

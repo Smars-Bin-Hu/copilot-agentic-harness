@@ -248,6 +248,10 @@ A trial on 2026-12-14 (27 commands and 5 scripts, each 3 times, on Copilot CLI w
 
 Its limits: the model can be wrong, and a company can switch it off. A program that reaches PROD without the line showing it gets past both. An account that can only read on PROD is still the last guarantee.
 
+### Scripts that write to a database (1.9.37)
+
+Whether `assisted` is on or off: when a line runs a script, `-c` code or a here-document that names a way to a database (`pyodbc`, `sqlalchemy`, `Invoke-Sqlcmd`, `SqlConnection`, `require('mssql')`, `sqlcmd` ...) and holds a statement that writes (`INSERT`, `UPDATE ... SET`, `DELETE`, `MERGE`, `DROP`, `TRUNCATE`, `EXEC dbo.x` ...), the call waits for you: a card in a task. The gate cannot tell which server the script reaches, so the card is the answer for every environment. A script that only reads passes this rule, and so does one that puts its statement together from pieces at run time: the account's rights are still the last guarantee.
+
 ### Turning it on (1.9.37)
 
 `"assisted": true` in `.harness/policies/gate.json` (a guardrail file: an admin changes it). Then:
@@ -255,6 +259,7 @@ Its limits: the model can be wrong, and a company can switch it off. A program t
 - A terminal command that no rule of the harness decides, and that reaches no system of a tool pack, gets no answer from the harness. Copilot's model judges it: it runs it, or asks you. What the harness decides stays decided: a refusal, a card, a pass of a known read, and the harness's own commands.
 - A chat of the board runs on assisted only while the harness extension of that chat is connected. Without the extension no hook judges a call, and the model alone would run what it approves, so the chat goes back to the default at once.
 - When the model asks you, the card on the task page says so, with its reason.
+- What the gate would ask you is refused instead: the model could answer an ask in your place. With no task open, the agent is told to open one, and in a task such a call is a card. The writes of a tool pack's MCP tools are refused the same way; the agent tells you.
 
 Off (the default), everything is as before: what no rule decides passes.
 

@@ -434,16 +434,37 @@ def skill_name(item: Dict[str, Any]) -> str:
     return name if skillcheck.legal_name(name) and item.get("readable", True) else ""
 
 
-def skill_line(item: Dict[str, Any]) -> str:
-    """The line that describes a skill a chat has not been told of: its name, the path of its page and what it is for. A path is never cut (the agent would be given one that does not exist): a path
-    longer than PATH_CAP is not said, and the line says `skill show <name>` gives the page."""
+def _inside(root: Path, item: Dict[str, Any]) -> bool:
+    """True when the skill's folder is inside the harness root (both sides resolved). A folder that cannot be judged is not inside: the agent's own file read of a skill kept elsewhere is often refused by the host."""
+    try:
+        Path(item["folder"]).resolve().relative_to(Path(root).resolve())
+        return True
+    except Exception:  # noqa: BLE001 - cannot judge: the command, which works everywhere
+        return False
+
+
+def skill_line(item: Dict[str, Any], root: Optional[Path] = None) -> str:
+    """The line that describes a skill a chat has not been told of: its name, the path of its page and what it is for. The path is said only for a skill inside the harness root (`root`; none given: not inside) and
+    when it is clean and at most PATH_CAP long (never cut: the agent would be given one that does not exist). Any other skill: the line says `skill show <name>` gives the page, which works wherever the file is kept."""
     from core import kindskills  # noqa: PLC0415 - only a task that tells skills loads it (`task list` does not)
 
     when = clean(kindskills.when(item["description"]), WHEN_CAP)
     path = str(item["path"])
-    clear = clean(path, len(path) + 4) == path and len(path) <= PATH_CAP
+    clear = root is not None and clean(path, len(path) + 4) == path and len(path) <= PATH_CAP and _inside(root, item)
     line = say("skills.inject.line", name=item["name"], path=path, when=when) if clear else say("skills.inject.line.show", name=item["name"], when=when)
     return line + (say("skills.inject.user") if item["start"] == "user-only" else "")
+
+
+RANK = {"systems": 0, "repos": 0, "domains": 1, "kinds": 2}  # among skills with as many attributes: a system or a repository names the task closer than a domain, and that closer than a kind
+
+
+def ordered(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Before any cap: the skills that fit by an attribute first (more attributes first; among equals a system or repository before a domain before a kind), the skills with no attribute last. Stable otherwise."""
+    def key(item: Dict[str, Any]) -> Tuple[int, int]:
+        have = [name for name in RANK if (item.get("attrs") or {}).get(name)]
+        return (-len(have), min((RANK[name] for name in have), default=0))
+
+    return sorted(items, key=key)
 
 
 def _why(item: Dict[str, Any], found: Dict[str, List[str]]) -> List[str]:
@@ -485,7 +506,7 @@ def _skill_hint(root: Path, data: Dict[str, Any], ctx: Any, reasons: bool, remem
     told = [str(alias) for alias in gate.get("told") or []] if isinstance(gate.get("told"), list) else []
     from core import kindskills, skillcatalog  # noqa: PLC0415 - only a task that tells skills loads the catalog (`task list` does not)
     found = skillcatalog.facts(root, data, told)
-    fitting = skillcatalog.for_task(root, found)
+    fitting = ordered(skillcatalog.for_task(root, found))
     taken: List[Dict[str, Any]] = []
     seen: set = set()
     for item in fitting:
@@ -501,7 +522,7 @@ def _skill_hint(root: Path, data: Dict[str, Any], ctx: Any, reasons: bool, remem
     lines: List[str] = []
     shown: List[Dict[str, Any]] = []
     for item in fresh:
-        line = skill_line(item)
+        line = skill_line(item, root)
         if sum(len(one) + 1 for one in lines) + len(line) <= NEW_MAX:
             lines.append(line)
             shown.append(item)
@@ -560,11 +581,11 @@ def skill_news_of(root: Path, before: Dict[str, List[str]], data: Dict[str, Any]
             now = skillcatalog.facts(root, data)
             entries = skillcatalog.entries(root, with_unknown=False)
             was = {item["path"] for item in skillcatalog.for_task(root, before, entries)}
-            found = [item for item in skillcatalog.for_task(root, now, entries) if item["taken_in"] and item["path"] not in was and skill_name(item)]
+            found = [item for item in ordered(skillcatalog.for_task(root, now, entries)) if item["taken_in"] and item["path"] not in was and skill_name(item)]
             lines: List[str] = []
             shown: List[Dict[str, Any]] = []
             for item in found:
-                line = skill_line(item)
+                line = skill_line(item, root)
                 if sum(len(one) + 1 for one in lines) + len(line) <= NEW_MAX:
                     lines.append(line)
                     shown.append(item)

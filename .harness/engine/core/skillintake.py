@@ -190,7 +190,7 @@ def scan(root: Path, origin: Any) -> Dict[str, Any]:
             info = os.stat(file)
         except (OSError, RuntimeError):
             raise _error("skill.intake.file.unreadable", file=relative[:200], error="stat") from None
-        if not stat.S_ISREG(info.st_mode):
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink > 1:  # a file with a second hard link may be a key file under another name
             raise _error("skill.intake.file.special", file=relative[:200])
         total += info.st_size
         sizes.append(info.st_size)
@@ -629,6 +629,19 @@ def _drafts(root: Path, taskdir: Path, rows: List[Dict[str, Any]], problems: Lis
     return out
 
 
+def _draft_sha(taskdir: Path, item: Draft) -> Optional[str]:
+    """The hash of a draft's folder (as the origin hash is made); None when it cannot be read."""
+    return skillcatalog.origin_hash(taskdir / item.folder)
+
+
+def _leave_holds(taskdir: Path, item: Draft, seal: Dict[str, Any]) -> bool:
+    """The person's leave for a general draft counts only for the content they allowed: the draft is the same now. Cannot judge: no."""
+    held = seal.get("general_sha")
+    saw = held.get(item.relative) if isinstance(held, dict) else None
+    now = _draft_sha(taskdir, item)
+    return bool(saw) and now is not None and saw == now
+
+
 def _judge_draft(root: Path, taskdir: Path, item: Draft, row: Dict[str, Any], source: Dict[str, Any], seal: Dict[str, Any], taken: Dict[str, Dict[str, Any]], legal: Any, slug: str, task: str) -> Tuple[List[str], List[str]]:
     """`(errors, warnings)` of one draft: the name, the place, the skill check, the origin lines, the attribute."""
     errors: List[str] = []
@@ -665,7 +678,7 @@ def _judge_draft(root: Path, taskdir: Path, item: Draft, row: Dict[str, Any], so
     if str(fields.get(skillcatalog.ORIGIN_KEY, "")).strip() != source.get("origin") or str(fields.get(skillcatalog.ORIGIN_HASH_KEY, "")).strip().lower() != source.get("sha256"):
         errors.append(say("skill.intake.check.draft.origin", name=name, origin=_clean(source.get("origin"), 200), sha=str(source.get("sha256"))))
     if item.general:
-        if name in (seal.get("general") or []):
+        if name in (seal.get("general") or []) and _leave_holds(taskdir, item, seal):
             warnings.append(say("skill.intake.check.general.marked", name=name))
         else:
             errors.append(say("skill.intake.check.general", name=name, task=Path(task).name, slug=slug))
@@ -873,7 +886,7 @@ def _record(root: Path, task: str, taskdir: Path, slug: str) -> Optional[Dict[st
                 conflicts.append({"paragraph": pid, "theirs": {"text": _clean(got[0], TEXT_CAP), "where": _clean(got[1], TEXT_CAP)},
                                   "ours": {"text": _clean(got[2], TEXT_CAP), "where": _clean(got[3], TEXT_CAP), "skill": _clean(existing["name"] if existing else row["skill"], 80)}, "keep": keep})
     allowed = seal.get("general") if isinstance(seal.get("general"), list) else []
-    generals = [{"name": _clean(item.name, 80), "allowed": item.name in allowed} for item in sorted(_drafts(root, taskdir, rows, [], False).values(), key=lambda one: one.relative) if item.general]
+    generals = [{"name": _clean(item.name, 80), "allowed": item.name in allowed and _leave_holds(taskdir, item, seal)} for item in sorted(_drafts(root, taskdir, rows, [], False).values(), key=lambda one: one.relative) if item.general]
     data = tasks.read(root, task) or {}
     now = skillcatalog.origin_hash(origin) if origin.is_absolute() else None
     if now is not None and now != source.get("sha256"):
@@ -993,6 +1006,17 @@ def mark_general(root: Path, task: str, slug: str, name: str, on: bool = True) -
             raise _error("skill.intake.check.tampered", what=f"{INTAKE_DIR}/{slug}")
         general = [item for item in seal.get("general") or [] if item != name] + ([name] if on else [])
         seal["general"] = sorted(general)
+        held = dict(seal.get("general_sha")) if isinstance(seal.get("general_sha"), dict) else {}
+        for item in _drafts(root, taskdir, proposal["rows"], [], False).values():
+            if item.name == name:
+                now = _draft_sha(taskdir, item) if on else None
+                if on and now is None:
+                    raise _error("skill.intake.settle.general.none", name=_clean(name, 80), slug=slug)  # cannot judge the draft: no leave
+                if now:
+                    held[item.relative] = now
+                else:
+                    held.pop(item.relative, None)
+        seal["general_sha"] = held
         atomic_write(path, seal)
     return {"task": Path(str(task)).name, "slug": slug, "general": seal["general"], "next": say("skill.intake.settle.general.done" if on else "skill.intake.settle.general.off", name=name)}
 

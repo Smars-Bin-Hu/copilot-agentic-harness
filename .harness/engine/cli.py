@@ -133,9 +133,14 @@ def list_domain_skills(only, task=None, owner=None):
         found = [item for item in found if wanted & set(item["attrs"]["domains"])]
     domain_skills = domainskills.skills(root, only)
     kept = [] if only else kindskills.skills(root)  # the skills for one kind of task: not asked for with --domain
-    outside = {"description": "", "source": None}  # a skill the company has not taken in: its name, place and `taken_in: false` only; its text is outside text
-    shown = [{**skillcatalog.shown(item), **({} if item["taken_in"] else outside)} for item in found]
-    return {"domains": sorted(domainskills.domains(root), key=str.lower), "skills": domain_skills, "kind_skills": kept, "all": shown, "not_read": skillcatalog.not_read(root),
+    legal, shown, left_out = skillcatalog.Legal(root), [], 0  # a skill the company has not taken in: a legal name, its place and legal attribute values only; the rest of its text is outside text
+    for item in found:
+        row = skillcatalog.shown(item) if item["taken_in"] else skillcatalog.shown_outside(item, legal)
+        if row is None:
+            left_out += 1
+        else:
+            shown.append(row)
+    return {"domains": sorted(domainskills.domains(root), key=str.lower), "skills": domain_skills, "kind_skills": kept, "all": shown, "left_out": left_out, "not_read": skillcatalog.not_read(root),
             "next": messages.text("skill.list.next" if found else "domain.list.none")}
 
 

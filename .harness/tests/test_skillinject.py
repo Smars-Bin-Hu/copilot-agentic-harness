@@ -153,7 +153,7 @@ class NodeTests(InjectCase):
         self.assertNotIn("shop-style", before)
         self.fetch("repo_b/src/a.sql")
         said = self.said()
-        expected = messages.text("skills.inject.repo", command="x", repo="repo_b", names="shop-style")
+        expected = messages.text("skills.inject.repo", command=cli_command(), repo="repo_b", names="shop-style")
         self.assertIn(expected, said)
         self.assertNotIn("The style of this repository", said)  # never its words
         self.assertNotIn("repo_b/.github/skills", said)
@@ -264,7 +264,7 @@ class OutsideWordsTests(InjectCase):
         self.assertEqual([one for one in made.split("\n") if one.startswith("- generic-fake")], [])
         self.assertNotIn("Keywords", line[0])
         self.assertIn("shop-evil", "\n".join(turns[1:]))  # its name, from a repository: named apart
-        self.assertIn(messages.text("skills.inject.repo", command="x", repo="repo_b", names="shop-evil, shop-style").split("shop-evil")[0], turns[1])
+        self.assertIn(messages.text("skills.inject.repo", command=cli_command(), repo="repo_b", names="shop-evil, shop-style").split("shop-evil")[0], turns[1])
 
     def test_a_repository_names_at_most_eight_skills(self) -> None:
         for number in range(12):
@@ -393,6 +393,56 @@ class TesterFindingsTests(InjectCase):
         said = self.said()
         for name in ("ado-pr",):  # a linked item of a tool pack: told at the next prompt, with its line
             self.assertIn(name, said)
+
+
+class SayingTests(InjectCase):
+    """2.0 (B diagnosis): how a task's fitting skills are said: the way to open each, and which come before the cap."""
+
+    def test_a_skill_kept_outside_the_harness_root_is_given_by_the_command_not_a_path(self) -> None:
+        import tempfile
+        from pathlib import Path
+
+        elsewhere = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, str(elsewhere), True)
+        folder = self.skill(elsewhere, "acme-outside", "Kept elsewhere. Use when a dev task starts.", "task-kind: dev\n")
+        item = {"name": "acme-outside", "path": "elsewhere/acme-outside/SKILL.md", "folder": folder, "description": "Kept elsewhere. Use when a dev task starts.", "start": "agent"}
+        line = tasklife.skill_line(item, self.root)
+        self.assertNotIn("SKILL.md", line)
+        self.assertIn("skill show acme-outside", line)
+        inside = dict(item, folder=self.root / ".harness" / "skills" / "generic-dev-sample", path=".harness/skills/generic-dev-sample/SKILL.md", name="generic-dev-sample")
+        self.assertIn("`.harness/skills/generic-dev-sample/SKILL.md`", tasklife.skill_line(inside, self.root))
+        self.assertNotIn("SKILL.md", tasklife.skill_line(inside, None))  # cannot judge: not inside
+        self.assertNotIn("too long", messages.text("skills.inject.line.show", name="x", when="y"))
+
+    def test_the_header_says_how_to_read_a_line_with_and_without_a_path(self) -> None:
+        self.assertIn("A line with a path is a file", messages.table("en")["skills.inject.new"])
+        self.assertIn("`{command} skill show <name>`", messages.table("en")["skills.inject.new"])
+        self.assertIn("`{command} skill show <name>`", messages.table("zh")["skills.inject.new"])
+        self.assertIn("`harness skill show <name>`", messages.text("skills.inject.new", why="w", lines="L", command="harness"))
+
+    def test_the_repository_line_says_how_to_open_one(self) -> None:
+        self.ready()
+        self.fetch("repo_b/src/a.sql")
+        self.assertIn(messages.text("skills.inject.repo", command=cli_command(), repo="repo_b", names="shop-style"), self.said())
+        self.assertIn("`x skill show <name>`", messages.text("skills.inject.repo", command="x", repo="r", names="n"))
+
+    def test_skills_that_fit_by_an_attribute_come_before_general_ones_and_before_the_cap(self) -> None:
+        items = [
+            {"name": "g-a", "attrs": {}}, {"name": "kind-a", "attrs": {"kinds": ["dev"]}}, {"name": "dom-a", "attrs": {"domains": ["orders"]}},
+            {"name": "sys-a", "attrs": {"systems": ["sqlserver"]}}, {"name": "two-a", "attrs": {"kinds": ["dev"], "domains": ["orders"]}}, {"name": "g-b", "attrs": {}},
+            {"name": "repo-a", "attrs": {"repos": ["r"]}},
+        ]
+        self.assertEqual([item["name"] for item in tasklife.ordered(items)], ["two-a", "sys-a", "repo-a", "dom-a", "kind-a", "g-a", "g-b"])
+        # the cap cuts the general ones: many general skills do not push the one that fits by a domain out
+        self.new()
+        for number in range(40):
+            self.skill(self.kb / "company" / "skills", f"acme-all-{number:02d}", "General. Use when any task starts. " + "x" * 300)
+        self.skill(self.kb / "company" / "skills", "zz-orders-only", "Orders. Use when orders.", "task-domain: orders\n")
+        tasklife.set_domains(self.root, TASK, ["orders"])
+        text = tasklife.skill_hint(self.root, self.data(), {"modules": {}}, reasons=True, remember=False)
+        described = [line for line in text.split("\n") if line.startswith("- ")]
+        self.assertTrue(any(line.startswith("- zz-orders-only") for line in described), "the domain skill is described, not left to the names line")
+        self.assertLess(len(described), 42)
 
 
 class CostTests(InjectCase):

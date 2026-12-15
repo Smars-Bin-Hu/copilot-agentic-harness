@@ -246,6 +246,19 @@ class ScanTests(IntakeCase):
         os.symlink(folder / "SKILL.md", folder / "same.md")  # a link that stays inside is read as a file
         self.assertEqual(self.start(folder)[1], "linked")
 
+    def test_a_file_with_a_second_hard_link_is_refused(self) -> None:
+        folder = self.outside / "hard"
+        folder.mkdir()
+        (folder / "SKILL.md").write_text("one\n", encoding="utf-8")
+        (self.outside / "kept.txt").write_text("the outside secret\n", encoding="utf-8")
+        try:
+            os.link(self.outside / "kept.txt", folder / "n.md")
+        except (OSError, NotImplementedError):
+            self.skipTest("no hard links here")
+        said = self.refused(lambda: self.start(folder))
+        self.assertEqual(said, msg("skill.intake.file.special", file="n.md"))
+        self.assertNotIn("outside secret", json.dumps(skillintake.records(self.root)))
+
     def test_a_folder_link_is_not_entered_and_hidden_files_are_not_read(self) -> None:
         folder = self.outside / "plain"
         (folder / "sub").mkdir(parents=True)
@@ -403,6 +416,20 @@ class DraftTests(IntakeCase):
         found = self.check(task, slug)
         self.assertEqual((found["errors"], found["general"]), ([], ["acme-shop-naming"]))
         self.assertIn(msg("skill.intake.check.general.marked", name="acme-shop-naming"), found["warnings"])  # still listed, for the person who approves the promote
+
+    def test_the_leave_for_a_general_draft_ends_when_the_draft_changes(self) -> None:
+        task, slug = self.start()
+        path = self.draft(task, slug, "acme-shop-naming", extra="")
+        self.proposal(task, slug, self.sorted_rows(task, slug, path))
+        skillintake.mark_general(self.root, task, slug, "acme-shop-naming")
+        self.assertEqual(self.check(task, slug)["errors"], [])
+        page = self.folder(task) / path
+        page.write_text(page.read_text(encoding="utf-8") + "\nAn added line.\n", encoding="utf-8")
+        found = self.check(task, slug)
+        self.assertEqual(found["errors"], [msg("skill.intake.check.general", name="acme-shop-naming", task=Path(task).name, slug=slug)])
+        self.assertEqual(skillintake.records(self.root)[0]["generals"], [{"name": "acme-shop-naming", "allowed": False}])
+        skillintake.mark_general(self.root, task, slug, "acme-shop-naming")  # a new leave for the new content
+        self.assertEqual(self.check(task, slug)["errors"], [])
 
     def test_a_draft_outside_the_two_places_is_refused(self) -> None:
         for cell in (f"DEV/{KB}/.harness/policies/x.json", f"DEV/{KB}/company/standards/x.md", f"DEV/{KB}/company/skills/../../.harness/skills/acme-a/SKILL.md", "/etc/passwd", f"DEV/other-repo/company/skills/acme-a/SKILL.md",

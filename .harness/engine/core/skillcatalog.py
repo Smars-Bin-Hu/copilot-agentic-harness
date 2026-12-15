@@ -139,9 +139,9 @@ def _inside(real: str, base: str) -> bool:
 
 def _scan(folder: Path, bound: str = "") -> Tuple[List[Tuple[Path, Any, bool]], List[Path], int]:
     """`(pages, escaped, more)` of one `skills/` folder: `pages` is `[(SKILL.md, its stat, is a link)]` by folder name; `escaped` the SKILL.md files whose folder or whose own real path is outside the folder: a link
-    to something elsewhere is not read as a skill of this place. `bound`: the folder this one must really be in; when `folder` is a link out of it, nothing is read and `escaped` is `[folder/SKILL.md]`.
+    to something elsewhere is not read as a skill of this place. `bound`: the folder this one must really be in; when `folder` really is out of it (it or a folder on the way is a link), nothing is read and `escaped` is `[folder/SKILL.md]`.
     Only the first MAX_FOLDERS names are looked at; `more` is how many were left."""
-    if bound and os.path.islink(folder) and not _inside(os.path.realpath(str(folder)), os.path.realpath(bound)):
+    if bound and not _inside(os.path.realpath(str(folder)), os.path.realpath(bound)):  # a link anywhere on the way out counts; the bound itself may be reached through a link
         return [], [Path(folder) / SKILL_FILE], 0
     try:
         with os.scandir(folder) as found:
@@ -435,6 +435,16 @@ def twice(found: Sequence[Dict[str, Any]]) -> Dict[str, List[str]]:
 def shown(item: Dict[str, Any]) -> Dict[str, Any]:
     """An entry for JSON: the folder is left out (`path` is the SKILL.md)."""
     return {key: value for key, value in item.items() if key != "folder"}
+
+
+def shown_outside(item: Dict[str, Any], legal: Legal) -> Optional[Dict[str, Any]]:
+    """An entry of a skill that is not taken in, for JSON, with no free text of the outside: the name only when it is a legal skill name (else the folder's name when that is legal, else None: the caller counts it),
+    and the attribute values only when the register knows them (cannot judge: dropped). `unknown` is dropped, `description` and `source` are blanked."""
+    name = next((one for one in (item["name"], item["folder"].name) if skillcheck.legal_name(one)), None)
+    if name is None:
+        return None
+    attrs = {key: [word for word in item["attrs"].get(key, []) if legal[key] is not None and word in legal[key]] for key in KEYS}
+    return {**shown(item), "name": name, "attrs": attrs, "general": not any(attrs.values()), "unknown": {}, "description": "", "source": None}
 
 
 def page_of(root: Path, name: str, owners: Optional[Iterable[str]] = None) -> Optional[Path]:

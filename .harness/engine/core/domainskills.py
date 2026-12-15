@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from . import skillcheck, targets
+from . import targets
 
 DOMAINS_DIR = "domains"
 SKILLS_DIR = "skills"
@@ -89,26 +89,16 @@ def skill_pages(folder: Path) -> List[Path]:
 
 
 def skills(root: Path, only: List[str] | None = None) -> List[Dict[str, Any]]:
-    """The skills of the domains in `only` (all domains when None): domain, name, description, who starts it, path."""
-    out: List[Dict[str, Any]] = []
+    """The skills of the domains in `only` (all domains when None): domain, name, description, who starts it, path. Read through the catalog (`skillcatalog`)."""
+    from . import skillcatalog  # noqa: PLC0415 - the catalog reads the domains with this module
+
     wanted = None if only is None else {name.lower() for name in only}
-    for domain, folder in domains(root).items():
-        if wanted is not None and domain.lower() not in wanted:
-            continue
-        for page in skill_pages(folder):
-            item = page.parent
-            try:
-                fields, _body = skillcheck.frontmatter(page.read_text(encoding="utf-8", errors="replace"))
-            except OSError:
-                continue
-            user_only = str(fields.get("disable-model-invocation", "")).lower() == "true"
-            out.append({
-                "domain": domain, "name": fields.get("name") or item.name, "description": fields.get("description", ""),
-                "start": "user-only" if user_only else "agent", "path": shown_path(root, page),
-            })
-    return out
+    return [{"domain": item["owner_name"], "name": item["name"], "description": item["description"], "start": item["start"], "path": item["path"]}
+            for item in skillcatalog.entries(root, ("domain",)) if wanted is None or item["owner_name"].lower() in wanted]
 
 
 def folders(root: Path) -> List[Path]:
     """Every domain skill folder, for `skill check`."""
-    return [(Path(item["path"]) if Path(item["path"]).is_absolute() else root / item["path"]).parent for item in skills(root)]
+    from . import skillcatalog  # noqa: PLC0415
+
+    return [item["folder"] for item in skillcatalog.entries(root, ("domain",))]

@@ -1022,6 +1022,8 @@ def check_overrides(report: Report, root: Path) -> None:
     for path in found:
         suffix = next(item for item in config.LAYERS if path.name.endswith(item))
         name = path.name[: -len(suffix)]
+        if name == "skillpins" and suffix == ".override.json":
+            continue  # the person's pins of the `/ Skill` menu: a file of its own with no shipped base (core/skillpins.py); `check_skills` says when it cannot be read
         if any(layer[:-5] in name for layer in config.LAYERS) or not (directory / f"{name}.json").exists():
             report.error(say("doctor.override.orphan", file=path.name, name=name))
             continue
@@ -1162,6 +1164,11 @@ def check_skills(report: Report, root: Path) -> None:
     problem = skillcheck.prefix_problem(root) or skillcheck.prefix_conflict(root)
     if problem:
         report.warn(problem)
+    from core import skillpins  # noqa: PLC0415 - only this check reads it
+
+    pins = skillpins.problem(root)
+    if pins:
+        report.warn(say("skillpins.doctor", why=pins))
     results = skillcheck.check_all(root)
     owned = skillcheck.prefixes(root)
     bad = [item["skill"] for item in results if item["errors"] or (item["warnings"] and item["skill"].startswith(owned))]

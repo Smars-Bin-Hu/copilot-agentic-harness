@@ -325,6 +325,8 @@
         ".harness/tests/test_reopen_page.py",
         ".harness/tests/test_domainskills.py",
         ".harness/tests/test_kindskills.py",
+        ".harness/tests/test_skillcatalog.py",
+        ".harness/tests/test_skillpins.py",
         ".harness/tests/test_kbtranslate.py",
         ".harness/tests/test_taskreview.py",
         ".harness/tests/test_reviewcheck.py",

@@ -7,10 +7,11 @@
   target list|show|refs|init-kb  the target repositories; refs: where names are used; init-kb: make the knowledge base a git repository (task module)
   reinstall --from <old copy> [--apply]  carry the tasks, runtime, overrides and knowledge base of an older copy over to this one; --apply: a person only
   company sync|pack|update     the company's content in the knowledge base: copy it where Copilot finds it, make a package of it, put a package in place (--apply: a person only)
-  skill check [name|path ...]  is a skill well formed? (all skills when none is named, the domain skills too)
-  skill list [--domain D]      the skills that are not in .github/skills/: for one kind of task (.harness/skills/), of business domains (knowledge base)
+  skill check [name|path ...]  is a skill well formed? (every skill of every place that keeps skills when none is named)
+  skill list [--domain D] [--task T] [--owner O]  every skill, wherever it is kept, with what it fits and whether the company has taken it in
   skill show <name>            the SKILL.md of one skill, wherever it is kept
-  skill budget                 how many skills every chat carries, and the bytes of their names and descriptions
+  skill budget                 what skills cost: the ones every chat carries, the ones every task is told of, the rest
+  skill pin|unpin <name>       the skills the `/ Skill` menu of the board lists (a person only)
   approve-command              a person approves a git command the gate refused (gate module)
   admin on|off|status          a person switches admin mode on for one session: it may then change guardrail files (gate module)
   stats, logs prune            numbers from the session logs; delete old logs (observe module)
@@ -108,29 +109,63 @@ def check_skills(only):
     }
 
 
-def list_domain_skills(only):
-    from core import kindskills
+def list_domain_skills(only, task=None, owner=None):
+    """`skill list`: every skill of every place the catalog reads (`all`), and the two lists older callers read: `skills` (domain skills) and `kind_skills` (`.harness/skills/`)."""
+    from core import kindskills, skillcatalog
 
-    found = domainskills.skills(repo_root(), only)
-    kept = [] if only else kindskills.skills(repo_root())  # the skills for one kind of task: not asked for with --domain
-    return {"domains": sorted(domainskills.domains(repo_root()), key=str.lower), "skills": found, "kind_skills": kept,
-            "next": messages.text("domain.list.next" if found or kept else "domain.list.none")}
+    root = repo_root()
+    found = skillcatalog.entries(root)
+    if task:
+        facts = skillcatalog.facts_of_task(root, task)
+        if facts is None:
+            return {"error": messages.text("skill.list.no_task", name=task[:80]), "exit_code": 1}
+        found = skillcatalog.for_task(root, facts, found)
+    if owner:
+        found = [item for item in found if item["owner"] == owner]
+    if only:
+        wanted = {name.lower() for name in only}
+        found = [item for item in found if wanted & set(item["attrs"]["domains"])]
+    domain_skills = domainskills.skills(root, only)
+    kept = [] if only else kindskills.skills(root)  # the skills for one kind of task: not asked for with --domain
+    return {"domains": sorted(domainskills.domains(root), key=str.lower), "skills": domain_skills, "kind_skills": kept, "all": [skillcatalog.shown(item) for item in found],
+            "next": messages.text("skill.list.next" if found else "domain.list.none")}
 
 
 def show_skill(name):
-    from core import kindskills
+    from core import skillcatalog
 
-    page = kindskills.page_of(repo_root(), name)
+    root = repo_root()
+    page = skillcatalog.page_of(root, name)
     if page is None:
         return {"error": messages.text("skill.show.none", name=name[:80]), "exit_code": 1}
-    return {"name": name, "path": page.relative_to(repo_root()).as_posix(), "folder": page.parent.relative_to(repo_root()).as_posix(),
-            "text": page.read_text(encoding="utf-8", errors="replace"), "next": messages.text("skill.show.next")}
+    item = next((one for one in skillcatalog.entries(root) if one["folder"] == page.parent), {})
+    return {"name": name, "path": domainskills.shown_path(root, page), "folder": domainskills.shown_path(root, page.parent), "owner": item.get("owner", ""), "owner_name": item.get("owner_name", ""),
+            "taken_in": item.get("taken_in", True), "text": page.read_text(encoding="utf-8", errors="replace"), "next": messages.text("skill.show.next")}
 
 
 def skill_budget():
-    from core import kindskills
+    from core import skillcatalog
 
-    return {**kindskills.budget(repo_root()), "next": messages.text("skill.budget.next")}
+    return {**skillcatalog.budget(repo_root()), "next": messages.text("skill.budget.next")}
+
+
+def pin_skill(name, on):
+    """`skill pin` / `skill unpin`: the person's list of skills for the `/ Skill` menu of the board. Only a person writes it (a skill from outside must not pin itself)."""
+    from core import skillcatalog, skillpins
+
+    approval.require_person("skill pin" if on else "skill unpin", typed=False)
+    root = repo_root()
+    if not skillcheck.NAME.match(name or ""):
+        return {"error": messages.text("skill.pin.name", name=str(name)[:80]), "exit_code": 1}
+    if on and skillcatalog.page_of(root, name) is None:
+        return {"error": messages.text("skill.pin.none", name=name), "exit_code": 1}
+    names = skillpins.set_pin(root, name, on)
+    told = skillpins.tell_board(root)
+    if on:
+        said = messages.text("skill.pin.done", name=name)
+    else:
+        said = messages.text("skill.unpin.done", name=name, rest=messages.text("skill.unpin.rest", count=len(names)) if names else messages.text("skill.unpin.empty"))
+    return {"name": name, "pinned": names, "board_told": told, "next": said}
 
 
 def check_after_reinstall(names):
@@ -176,14 +211,22 @@ def build_parser() -> argparse.ArgumentParser:
     skill_check = skill_commands.add_parser("check", help="is a skill well formed? name, description, size, links, files nobody points at. Exit code 1 when there is an error")
     skill_check.add_argument("skills", nargs="*", help="a skill folder name under .github/skills/, or a path; none means every skill")
     skill_check.set_defaults(handler=lambda a: check_skills(a.skills))
-    skill_list = skill_commands.add_parser("list", help="the skills of business domains, kept in the knowledge base (<knowledge base>/domains/<domain>/skills/): name, when to use it, path")
-    skill_list.add_argument("--domain", action="append", default=None, help="only this domain (may be given more than once)")
-    skill_list.set_defaults(handler=lambda a: list_domain_skills(a.domain))
-    skill_show = skill_commands.add_parser("show", help="the SKILL.md of one skill by its name, wherever it is kept (.github/skills/ or .harness/skills/), and its folder")
+    skill_list = skill_commands.add_parser("list", help="every skill in every place that keeps skills (.github/skills/, .harness/skills/, the knowledge base, the tool packs, the repositories): where it is, who keeps it, what it fits, whether the company has taken it in, path, when to use it")
+    skill_list.add_argument("--domain", action="append", default=None, help="only skills of this domain (may be given more than once)")
+    skill_list.add_argument("--task", default=None, help="only the skills that fit this task (its folder name under .workspace/sandbox/tasks/), the closest first; those Copilot lists itself are left out")
+    skill_list.add_argument("--owner", choices=("harness", "company", "domain", "pack", "repo"), default=None, help="only skills kept by this owner")
+    skill_list.set_defaults(handler=lambda a: list_domain_skills(a.domain, a.task, a.owner))
+    skill_show = skill_commands.add_parser("show", help="the SKILL.md of one skill by its name, wherever it is kept, and its folder")
     skill_show.add_argument("name", help="the skill's name")
     skill_show.set_defaults(handler=lambda a: show_skill(a.name))
-    skill_budget_cmd = skill_commands.add_parser("budget", help="what every chat carries: the count of the skills in .github/skills/ and the bytes of their names and descriptions; and of the skills kept in .harness/skills/, which cost nothing until used")
+    skill_budget_cmd = skill_commands.add_parser("budget", help="what skills cost: the skills Copilot loads into every chat, those named in every task (no attribute), and the rest, named only where they fit: count and bytes of names and descriptions")
     skill_budget_cmd.set_defaults(handler=lambda a: skill_budget())
+    skill_pin = skill_commands.add_parser("pin", help="pin a skill: the `/ Skill` menu of the board lists only the pinned skills (none pinned: all). It does not change what an agent is told. A person at a terminal only")
+    skill_pin.add_argument("name", help="the skill's name")
+    skill_pin.set_defaults(handler=lambda a: pin_skill(a.name, True), person_only=True)
+    skill_unpin = skill_commands.add_parser("unpin", help="take a skill out of the pins of the `/ Skill` menu. A person at a terminal only")
+    skill_unpin.add_argument("name", help="the skill's name")
+    skill_unpin.set_defaults(handler=lambda a: pin_skill(a.name, False), person_only=True)
     again = commands.add_parser("reinstall", help="carry the tasks, reports, goals, runtime, *.override.json and knowledge base of an older copy of the harness over to this one. Without --apply it only says what would be copied")
     again.add_argument("--from", dest="source", required=True, help="the old copy: an absolute path")
     again.add_argument("--apply", action="store_true", help="copy. A person at a terminal only. Never overwrites: what is here already is skipped and listed")

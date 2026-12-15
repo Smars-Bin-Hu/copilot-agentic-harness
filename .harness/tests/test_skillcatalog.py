@@ -1,0 +1,404 @@
+"""The skill catalog: one reader for every place that keeps skills, the attributes a skill carries, and what `skill list`, `show`, `budget` and `check` say through it."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import unittest
+from pathlib import Path
+from typing import Any, Dict, List
+
+import support
+from taskcase import NAME, TASK, TaskCase
+
+from core import calls, domainskills, kindskills, skillcatalog, skillcheck
+from modules.task import tasklife
+
+SKILL = """---
+name: {name}
+description: '{description}'
+type: unit
+specificTo: generic
+{extra}---
+
+# {name}
+
+## When to Use This Skill
+
+- When a step asks for it.
+
+## Gotchas
+
+- None yet.
+"""
+
+
+class CatalogCase(TaskCase):
+    """One skill in each of the six kinds of place, written as the places are laid out on disk."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.kb = self.root / "knowledge-base"
+        self.pack_use(["demotracker"])
+        shutil.copytree(support.FIXTURE_PACKS / "demotracker", self.root / ".harness" / "toolpacks" / "demotracker")
+        self.skill(self.root / ".github" / "skills", "harness-listed", "Listed by Copilot. Use when a chat starts.")
+        self.skill(self.root / ".harness" / "skills", "generic-kinds", "For one kind. Use when a dev task has work.", "task-kind: dev\n")
+        self.skill(self.kb / "company" / "skills", "acme-general", "A company rule. Use when any task starts.")
+        self.skill(self.kb / "domains" / "sales" / "skills", "domain-sales-load", "Load check. Use when a sales load fails.")
+        self.skill(self.repo_b / ".github" / "skills", "shop-style", "A repository's style. Use when code of this repository is changed.")
+
+    def pack_use(self, names: List[str]) -> None:
+        folder = self.root / "knowledge-base" / "company" / "tools"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "packs.json").write_text(json.dumps({"use": names}), encoding="utf-8")
+
+    def skill(self, base: Path, name: str, description: str, extra: str = "") -> Path:
+        folder = base / name
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "SKILL.md").write_text(SKILL.format(name=name, description=description, extra=extra), encoding="utf-8")
+        return folder
+
+    def by_name(self) -> Dict[str, Dict[str, Any]]:
+        return {item["name"]: item for item in skillcatalog.entries(self.root)}
+
+
+class PlacesTests(CatalogCase):
+    def test_the_places_come_from_the_registers_in_one_order(self) -> None:
+        places = [(place.owner, place.owner_name) for place in skillcatalog.roots(self.root)]
+        self.assertEqual(places, [("harness", ""), ("harness", ""), ("company", "knowledge-base"), ("domain", "sales"), ("pack", "demotracker"), ("repo", "repo_a"), ("repo", "repo_b")])
+        self.assertEqual([skillcatalog.roots(self.root, [owner]) and len(skillcatalog.roots(self.root, [owner])) for owner in ("harness", "pack", "repo")], [2, 1, 2])
+
+    def test_each_place_says_who_keeps_it_whether_copilot_lists_it_and_whether_it_is_taken_in(self) -> None:
+        found = self.by_name()
+        rows = {name: (item["owner"], item["owner_name"], item["listed"], item["taken_in"]) for name, item in found.items()}
+        self.assertEqual(rows["harness-listed"], ("harness", "", True, True))
+        self.assertEqual(rows["generic-kinds"], ("harness", "", False, True))
+        self.assertEqual(rows["acme-general"], ("company", "knowledge-base", False, True))
+        self.assertEqual(rows["domain-sales-load"], ("domain", "sales", False, True))
+        self.assertEqual(rows["demotracker-ticket"], ("pack", "demotracker", False, True))  # its own name: no company prefix in front
+        self.assertEqual(rows["shop-style"], ("repo", "repo_b", False, False))
+        self.assertEqual(found["domain-sales-load"]["path"], "knowledge-base/domains/sales/skills/domain-sales-load/SKILL.md")
+        self.assertEqual(found["demotracker-ticket"]["path"], ".harness/toolpacks/demotracker/skills/demotracker-ticket/SKILL.md")
+
+    def test_a_place_gives_its_skills_an_attribute_and_what_a_skill_writes_is_added(self) -> None:
+        found = self.by_name()
+        self.assertEqual(found["domain-sales-load"]["attrs"], {"kinds": [], "domains": ["sales"], "systems": [], "repos": []})
+        self.assertEqual(found["demotracker-ticket"]["attrs"]["systems"], ["demotracker"])
+        self.assertEqual(found["shop-style"]["attrs"]["repos"], ["repo_b"])
+        self.assertEqual(found["generic-kinds"]["attrs"]["kinds"], ["dev"])
+        self.skill(self.kb / "domains" / "sales" / "skills", "domain-sales-two", "Two domains. Use when sales meets orders.", "task-domain: Sales, [Orders], orders\ntask-kind: [Dev, FIX]\n")
+        two = self.by_name()["domain-sales-two"]
+        self.assertEqual(two["attrs"]["domains"], ["sales", "orders"])  # the place's own value first, once; written in any case; no repeats
+        self.assertEqual(two["attrs"]["kinds"], ["dev", "fix"])
+
+    def test_a_skill_with_no_attribute_at_all_is_general_and_a_place_that_gives_one_is_not(self) -> None:
+        found = self.by_name()
+        self.assertTrue(found["acme-general"]["general"])
+        self.assertTrue(found["harness-listed"]["general"])
+        for name in ("generic-kinds", "domain-sales-load", "demotracker-ticket", "shop-style"):
+            self.assertFalse(found[name]["general"], name)
+
+    def test_values_the_copy_does_not_know_are_listed_and_a_place_value_is_never_unknown(self) -> None:
+        self.skill(self.root / ".harness" / "skills", "generic-odd", "Odd values. Use when the values are not known.", "task-kind: dev, zzz\ntask-domain: nodomain, sales\ntask-system: nosuch, demotracker\ntask-repo: norepo, repo_a\n")
+        found = self.by_name()
+        self.assertEqual(found["generic-odd"]["unknown"], {"kinds": ["zzz"], "domains": ["nodomain"], "systems": ["nosuch"], "repos": ["norepo"]})
+        self.assertEqual(found["domain-sales-load"]["unknown"], {})
+        self.assertEqual(found["shop-style"]["unknown"], {})
+
+    def test_the_repository_that_is_a_knowledge_base_is_a_place_of_its_own_kind_and_not_a_repository(self) -> None:
+        self.override({"repos_root": str(self.repos), "repos": {"repo_a": {"knowledge_base": True}}})
+        self.assertEqual([place.owner_name for place in skillcatalog.roots(self.root) if place.owner == "repo"], ["repo_b"])
+        self.assertIn(("company", "repo_a"), [(place.owner, place.owner_name) for place in skillcatalog.roots(self.root)])
+
+    def test_a_policy_that_cannot_be_read_leaves_its_places_out_and_raises_nothing(self) -> None:
+        (self.root / ".harness" / "policies" / "target.override.json").write_text("{ not json", encoding="utf-8")
+        owners = [place.owner for place in skillcatalog.roots(self.root)]
+        self.assertNotIn("repo", owners)
+        self.assertEqual(owners[:2], ["harness", "harness"])
+        self.assertIn("harness-listed", self.by_name())
+
+    def test_only_the_head_of_a_file_is_read_and_a_file_that_is_no_skill_is_left_out(self) -> None:
+        folder = self.skill(self.root / ".harness" / "skills", "generic-long", "A long file. Use when the body is large.", "task-kind: qa\n")
+        (folder / "SKILL.md").write_text((folder / "SKILL.md").read_text(encoding="utf-8") + "filler line\n" * 5000, encoding="utf-8")
+        (self.root / ".harness" / "skills" / "no-file").mkdir()
+        (self.root / ".harness" / "skills" / "a-file.md").write_text("x", encoding="utf-8")
+        found = self.by_name()
+        self.assertEqual(found["generic-long"]["attrs"]["kinds"], ["qa"])
+        self.assertNotIn("no-file", found)
+
+
+class FitTests(CatalogCase):
+    def facts(self, **values: List[str]) -> Dict[str, List[str]]:
+        return {"kinds": [], "domains": [], "repos": [], "systems": [], **values}
+
+    def test_keys_are_and_values_of_one_key_are_or_and_a_general_skill_is_one(self) -> None:
+        self.skill(self.kb / "company" / "skills", "acme-rca-orders", "Orders root cause. Use when an rca task touches orders.", "task-kind: rca\ntask-domain: orders\n")
+        self.skill(self.kb / "company" / "skills", "acme-either", "Either kind. Use when a dev or fix task runs.", "task-kind: dev, fix\n")
+        found = self.by_name()
+        rca = found["acme-rca-orders"]
+        self.assertEqual(skillcatalog.fits(rca, self.facts(kinds=["rca"], domains=["orders"])), 3)
+        self.assertEqual(skillcatalog.fits(rca, self.facts(kinds=["rca"])), 0)  # one key missing: it does not fit
+        self.assertEqual(skillcatalog.fits(rca, self.facts(kinds=["dev"], domains=["orders"])), 0)
+        self.assertEqual(skillcatalog.fits(rca, self.facts(kinds=["RCA"], domains=["Orders"])), 3)  # any case
+        self.assertEqual([skillcatalog.fits(found["acme-either"], self.facts(kinds=[kind])) for kind in ("dev", "fix", "qa")], [2, 2, 0])
+        self.assertEqual(skillcatalog.fits(found["acme-general"], self.facts()), 1)
+        self.assertEqual(skillcatalog.fits(found["acme-general"], self.facts(kinds=["qa"], domains=["x"])), 1)
+
+    def test_for_task_gives_the_ones_that_fit_closest_first_without_the_listed_and_the_covered(self) -> None:
+        self.skill(self.kb / "company" / "skills", "acme-dev-sales", "Sales dev. Use when a dev task touches sales.", "task-kind: dev\ntask-domain: sales\n")
+        self.skill(self.repo_b / ".github" / "skills", "acme-general", "A repository copy of a company name. Use when this repository is read.")  # same name as the company's
+        found = skillcatalog.for_task(self.root, self.facts(kinds=["dev"], domains=["sales"], repos=["repo_b"]))
+        names = [item["name"] for item in found]
+        self.assertEqual(names, ["acme-dev-sales", "domain-sales-load", "generic-kinds", "shop-style", "acme-general"])
+        self.assertNotIn("harness-listed", names)  # Copilot lists it itself
+        general = [item for item in found if item["name"] == "acme-general"]
+        self.assertEqual([item["owner"] for item in general], ["company"], "the taken-in one covers the repository's")
+        self.assertEqual(skillcatalog.for_task(self.root, self.facts(kinds=["qa"])), [item for item in found if item["name"] == "acme-general"])
+        # given the entries, it does not read the disk again
+        self.assertEqual(skillcatalog.for_task(self.root, self.facts(kinds=["dev"]), []), [])
+
+
+class CoverTests(CatalogCase):
+    def test_a_taken_in_skill_covers_one_that_is_not_and_page_of_gives_the_taken_in_one(self) -> None:
+        self.skill(self.repo_b / ".github" / "skills", "acme-general", "Repository's. Use when this repository is read.")
+        found = [item for item in skillcatalog.entries(self.root) if item["name"] == "acme-general"]
+        self.assertEqual([(item["owner"], item["covered_by"]) for item in found], [("company", None), ("repo", "knowledge-base/company/skills/acme-general/SKILL.md")])
+        self.assertEqual(skillcatalog.page_of(self.root, "acme-general"), self.kb / "company" / "skills" / "acme-general" / "SKILL.md")
+        self.assertEqual(skillcatalog.twice(skillcatalog.entries(self.root)), {})
+
+    def test_a_name_that_two_places_of_the_company_have_is_an_error_on_both_and_covers_nothing(self) -> None:
+        self.skill(self.kb / "domains" / "sales" / "skills", "acme-general", "Same name in a domain. Use when sales runs.")
+        found = skillcatalog.entries(self.root)
+        self.assertEqual({item["covered_by"] for item in found if item["name"] == "acme-general"}, {None})
+        self.assertEqual(list(skillcatalog.twice(found)), ["acme-general"])
+        errors = [(item["skill"], " ".join(item["errors"])) for item in skillcheck.check_all(self.root) if item["errors"]]
+        self.assertEqual([name for name, _text in errors], ["acme-general", "acme-general"])
+        for _name, text in errors:
+            self.assertIn("knowledge-base/domains/sales/skills/acme-general", text)
+            self.assertIn("knowledge-base/company/skills/acme-general", text)
+        self.assertEqual(skillcatalog.page_of(self.root, "acme-general"), self.kb / "company" / "skills" / "acme-general" / "SKILL.md")  # the first place, so the answer is the same each time
+
+
+class PageOfTests(CatalogCase):
+    def test_a_skill_in_any_place_is_found_by_its_plain_name_and_a_path_is_not_a_name(self) -> None:
+        for name in ("harness-listed", "generic-kinds", "acme-general", "domain-sales-load", "demotracker-ticket", "shop-style"):
+            page = skillcatalog.page_of(self.root, name)
+            self.assertIsNotNone(page, name)
+            self.assertEqual(page.name, "SKILL.md")
+        for bad in ("../policies", "nope", ".harness/skills/generic-kinds", "", "Harness-Listed"):
+            self.assertIsNone(skillcatalog.page_of(self.root, bad), bad)
+        self.assertIsNone(skillcatalog.page_of(self.root, "shop-style", ("harness",)))  # only the places of the owners asked
+
+    def test_the_old_readers_still_answer_for_the_two_places_of_the_harness_and_no_more(self) -> None:
+        self.assertIsNotNone(kindskills.page_of(self.root, "generic-kinds"))
+        self.assertIsNone(kindskills.page_of(self.root, "domain-sales-load"))
+        self.assertEqual([item["name"] for item in kindskills.skills(self.root)], ["generic-kinds"])
+        self.assertEqual([item["name"] for item in kindskills.skills(self.root, "dev")], ["generic-kinds"])
+        self.assertEqual(kindskills.skills(self.root, "qa"), [])
+        self.assertEqual([item["name"] for item in domainskills.skills(self.root)], ["domain-sales-load"])
+        self.assertEqual([item["domain"] for item in domainskills.skills(self.root, ["SALES"])], ["sales"])
+        self.assertEqual(domainskills.skills(self.root, ["other"]), [])
+        self.assertEqual([page.parent.name for page in kindskills.all_pages(self.root)], ["generic-kinds", "harness-listed"])
+        self.assertTrue(kindskills.kept(self.root, "generic-kinds"))
+        self.assertFalse(kindskills.kept(self.root, "harness-listed"))
+
+
+class BudgetTests(CatalogCase):
+    def test_three_groups_of_taken_in_skills_with_the_bytes_of_names_and_descriptions(self) -> None:
+        budget = skillcatalog.budget(self.root)
+        self.assertEqual({key: value["skills"] for key, value in budget.items()}, {"every_chat": 1, "every_task": 1, "on_demand": 3})  # the repository's skill is not taken in: not counted
+        listed = self.by_name()["harness-listed"]
+        self.assertEqual(budget["every_chat"]["bytes"], len(listed["name"].encode()) + len(listed["description"].encode()))
+        self.assertEqual(kindskills.budget(self.root)["on_demand"]["skills"], 1)  # the harness's own two places, as before
+        self.assertEqual(kindskills.budget(self.root)["every_chat"]["skills"], 1)
+
+
+class FactsTests(CatalogCase):
+    def setUp(self) -> None:
+        super().setUp()
+        (self.root / ".harness" / "policies" / "connections.company.json").write_text(json.dumps({"connections": {"demo": {"type": "demotracker", "env": "none", "project": "DEMO"}}}), encoding="utf-8")
+
+    def made(self, *extra: str) -> Dict[str, Any]:
+        self.new(*extra)
+        return self.data()
+
+    def test_kind_domains_and_repositories_come_from_the_task_file_and_a_knowledge_base_is_no_repository(self) -> None:
+        self.made("--domain", "sales")
+        self.ready()
+        self.fetch("repo_b/src/a.sql")
+        found = skillcatalog.facts(self.root, self.data())
+        self.assertEqual(found, {"kinds": ["dev"], "domains": ["sales"], "repos": ["repo_b"], "systems": []})
+        self.assertEqual(skillcatalog.facts_of_task(self.root, NAME), found)
+        self.assertIsNone(skillcatalog.facts_of_task(self.root, "nosuchtask"))
+
+    def test_a_system_is_the_pack_of_a_connection_told_opened_called_or_linked(self) -> None:
+        self.made()
+        self.assertEqual(skillcatalog.facts(self.root, self.data())["systems"], [])
+        self.assertEqual(skillcatalog.facts(self.root, self.data(), ["demo"])["systems"], ["demotracker"])  # told: a prompt named it
+        self.assertEqual(skillcatalog.facts(self.root, self.data(), ["nosuch"])["systems"], [])  # an alias that is none: nothing, no error
+        tasklife.set_allow(self.root, NAME, "demo", True, interactive=True)
+        self.assertEqual(skillcatalog.facts(self.root, self.data())["systems"], ["demotracker"])  # opened for the task
+        self.new(name="job2")
+        task2 = f"{TASK[:-len(NAME)]}job2"
+        calls.note(self.root, task2, "demotracker --project DEMO whoami", "demo", "none", "read", "allow")
+        self.assertEqual(skillcatalog.facts(self.root, self.data(task2))["systems"], ["demotracker"])  # a call the gate let through
+        self.new(name="job3")
+        self.run_cli("task", "link", "add", "--task", f"{TASK[:-len(NAME)]}job3", "demo:T-7")
+        linked = self.data(f"{TASK[:-len(NAME)]}job3")
+        self.assertEqual(skillcatalog.facts(self.root, linked)["systems"], ["demotracker"])  # a link of a type a pack brings
+
+    def test_what_cannot_be_worked_out_is_empty_and_nothing_is_raised(self) -> None:
+        self.assertEqual(skillcatalog.facts(self.root, {}), {"kinds": [], "domains": [], "repos": [], "systems": []})
+        self.assertEqual(skillcatalog.facts(self.root, {"kind": "qa", "domains": "x", "targets": [], "links": "x", "allow_conn": []}, ["demo"])["kinds"], ["qa"])
+
+
+class OriginTests(CatalogCase):
+    def test_a_skill_made_from_a_file_says_when_the_file_changed(self) -> None:
+        origin = self.root / "notes.md"
+        origin.write_text("how we rerun a load\n", encoding="utf-8")
+        recorded = skillcatalog.origin_hash(origin)
+        self.assertEqual(len(recorded or ""), 64)
+        self.skill(self.kb / "company" / "skills", "acme-rerun", "Rerun a load. Use when a load is rerun.", f"intake-origin: {origin}\nintake-sha256: {recorded}\n")
+        self.assertEqual(self.by_name()["acme-rerun"]["source"], {"origin": str(origin), "sha256": recorded, "changed": False})
+        origin.write_text("how we rerun a load, now differently\n", encoding="utf-8")
+        self.assertTrue(self.by_name()["acme-rerun"]["source"]["changed"])
+        origin.unlink()
+        self.assertIsNone(self.by_name()["acme-rerun"]["source"]["changed"])  # the original is gone: not known, and no error
+        self.assertIsNone(self.by_name()["acme-general"]["source"])
+
+    def test_a_folder_is_hashed_by_its_files_and_a_big_one_is_not_hashed(self) -> None:
+        folder = self.root / "origin"
+        (folder / "sub").mkdir(parents=True)
+        (folder / "a.md").write_text("a\n", encoding="utf-8")
+        (folder / "sub" / "b.md").write_text("b\n", encoding="utf-8")
+        (folder / ".hidden").write_text("not read\n", encoding="utf-8")
+        first = skillcatalog.origin_hash(folder)
+        (folder / ".hidden").write_text("still not read\n", encoding="utf-8")
+        self.assertEqual(skillcatalog.origin_hash(folder), first)
+        (folder / "sub" / "b.md").write_text("c\n", encoding="utf-8")
+        self.assertNotEqual(skillcatalog.origin_hash(folder), first)
+        self.assertIsNone(skillcatalog.origin_hash(self.root / "nowhere"))
+        for number in range(skillcatalog.ORIGIN_MAX_FILES + 1):
+            (folder / f"f{number}.md").write_text("x", encoding="utf-8")
+        self.assertIsNone(skillcatalog.origin_hash(folder))
+
+
+class CheckTests(CatalogCase):
+    def results(self) -> Dict[str, Dict[str, Any]]:
+        out: Dict[str, Dict[str, Any]] = {}
+        for item in skillcheck.check_all(self.root):
+            out.setdefault(item["skill"], item)
+        return out
+
+    def test_every_place_is_checked_and_what_is_wrong_in_a_repository_is_only_a_warning(self) -> None:
+        self.skill(self.repo_b / ".github" / "skills", "shop-bad", "Short", "task-kind: nonsense\n")  # a description too short, a kind that is none: errors anywhere else
+        self.skill(self.root / ".github" / "skills", "generic-bad", "Short", "task-kind: nonsense\n")
+        found = self.results()
+        self.assertEqual(sorted(found), sorted(["harness-listed", "generic-bad", "generic-kinds", "acme-general", "domain-sales-load", "demotracker-ticket", "shop-style", "shop-bad"]))
+        self.assertTrue(found["generic-bad"]["errors"])
+        self.assertEqual(found["shop-bad"]["errors"], [])
+        self.assertTrue(any("nonsense" in text for text in found["shop-bad"]["warnings"]))
+        self.assertTrue(any("10" in text for text in found["shop-bad"]["warnings"]))
+        self.assertEqual(found["shop-style"]["errors"], [])
+        self.assertEqual([item["errors"] for item in skillcheck.check_all(self.root, ["demotracker-ticket"])], [[]])  # a pack's skill, by its name, wherever it is
+
+    def test_a_task_key_in_github_skills_is_an_error_for_each_of_the_four_and_none_in_harness_skills_is_one(self) -> None:
+        for key in ("task-kind: dev", "task-domain: sales", "task-system: demotracker", "task-repo: repo_b"):
+            self.skill(self.root / ".github" / "skills", "generic-stayed", "Stayed behind. Use when a skill for some tasks is where Copilot loads it.", key + "\n")
+            errors = " ".join(skillcheck.check_all(self.root, ["generic-stayed"])[0]["errors"])
+            self.assertIn(".harness/skills/", errors, key)
+            self.assertIn(key.split(":")[0], errors, key)
+        self.skill(self.root / ".harness" / "skills", "generic-bare", "No key at all. Use when nothing would name it to an agent.")
+        errors = " ".join(skillcheck.check_all(self.root, ["generic-bare"])[0]["errors"])
+        for key in ("task-kind", "task-domain", "task-system", "task-repo"):
+            self.assertIn(key, errors)
+        for key in ("task-domain: sales", "task-system: demotracker", "task-repo: repo_b"):  # any one of the four is enough there
+            self.skill(self.root / ".harness" / "skills", "generic-bare", "One key only. Use when the one key names the tasks it fits.", key + "\n")
+            self.assertEqual(skillcheck.check_all(self.root, ["generic-bare"])[0]["errors"], [], key)
+
+    def test_a_domain_a_system_or_a_repository_that_is_not_known_is_a_warning_and_a_kind_that_is_none_is_an_error(self) -> None:
+        self.skill(self.kb / "company" / "skills", "acme-odd", "Odd values. Use when the values are not known.", "task-domain: nodomain\ntask-system: nosuch\ntask-repo: norepo\ntask-kind: zzz\n")
+        found = self.results()["acme-odd"]
+        self.assertEqual(len(found["errors"]), 1)
+        self.assertIn("zzz", found["errors"][0])
+        text = " ".join(found["warnings"])
+        for word in ("nodomain", "nosuch", "norepo", "task-domain", "task-system", "task-repo"):
+            self.assertIn(word, text)
+        self.assertEqual([item for item in self.results()["domain-sales-load"]["warnings"] if "task-" in item], [])
+
+    def test_the_old_two_places_error_is_the_same_name_in_two_places_of_the_company(self) -> None:
+        self.skill(self.root / ".github" / "skills", "generic-kinds", "A copy an upgrade left. Use when the same name is in both places at once.")
+        errors = [text for item in skillcheck.check_all(self.root) if item["skill"] == "generic-kinds" for text in item["errors"]]
+        self.assertEqual(len(errors), 2)
+        self.assertTrue(all(".github/skills/generic-kinds" in text and ".harness/skills/generic-kinds" in text for text in errors))
+
+
+class CliTests(CatalogCase):
+    def disk_count(self) -> Dict[str, int]:
+        counts: Dict[str, int] = {}
+        for place in skillcatalog.roots(self.root):
+            here = len(list(place.folder.glob("*/SKILL.md"))) if place.folder.is_dir() else 0
+            counts[place.owner] = counts.get(place.owner, 0) + here
+        return counts
+
+    def test_list_agrees_with_the_disk_place_by_place(self) -> None:
+        listed = self.run_cli("skill", "list")["all"]
+        counted: Dict[str, int] = {}
+        for item in listed:
+            counted[item["owner"]] = counted.get(item["owner"], 0) + 1
+        self.assertEqual(counted, self.disk_count())
+        self.assertEqual(len(listed), 6)
+        first = listed[0]
+        for key in ("name", "owner", "owner_name", "attrs", "taken_in", "listed", "general", "covered_by", "source", "unknown", "path", "description", "start"):
+            self.assertIn(key, first)
+        self.assertNotIn("folder", first)
+        by_name = {item["name"]: item for item in listed}
+        self.assertEqual((by_name["shop-style"]["taken_in"], by_name["shop-style"]["attrs"]["repos"]), (False, ["repo_b"]))
+
+    def test_the_three_old_keys_are_kept(self) -> None:
+        listed = self.run_cli("skill", "list")
+        self.assertEqual([item["name"] for item in listed["skills"]], ["domain-sales-load"])
+        self.assertEqual([item["name"] for item in listed["kind_skills"]], ["generic-kinds"])
+        self.assertEqual(listed["domains"], ["sales"])
+        only = self.run_cli("skill", "list", "--domain", "sales")
+        self.assertEqual(only["kind_skills"], [])
+        self.assertEqual([item["name"] for item in only["all"]], ["domain-sales-load"])
+
+    def test_list_can_be_cut_by_owner_and_by_task(self) -> None:
+        self.assertEqual([item["name"] for item in self.run_cli("skill", "list", "--owner", "pack")["all"]], ["demotracker-ticket"])
+        self.new("--domain", "sales")
+        names = [item["name"] for item in self.run_cli("skill", "list", "--task", NAME)["all"]]
+        self.assertEqual(names, ["domain-sales-load", "generic-kinds", "acme-general"])  # kind dev + domain sales; closest first; the listed one left out
+        self.assertIn("job", self.refused("skill", "list", "--task", "nosuchjob") + "job")
+
+    def test_show_finds_a_skill_in_any_place_and_says_who_keeps_it(self) -> None:
+        for name, owner, taken in (("domain-sales-load", "domain", True), ("demotracker-ticket", "pack", True), ("shop-style", "repo", False), ("harness-listed", "harness", True)):
+            shown = self.run_cli("skill", "show", name)
+            self.assertEqual((shown["owner"], shown["taken_in"]), (owner, taken), name)
+            self.assertIn(f"name: {name}", shown["text"], name)
+        self.assertTrue(self.run_cli("skill", "show", "demotracker-ticket")["path"].endswith("demotracker-ticket/SKILL.md"))
+        self.assertIn("nope", self.run_cli("skill", "show", "nope", ok=False)["stdout"])
+
+    def test_budget_has_the_three_numbers(self) -> None:
+        budget = self.run_cli("skill", "budget")
+        self.assertEqual({key: budget[key]["skills"] for key in ("every_chat", "every_task", "on_demand")}, {"every_chat": 1, "every_task": 1, "on_demand": 3})
+
+    def test_check_names_a_skill_of_a_repository_and_does_not_fail_for_it(self) -> None:
+        self.skill(self.repo_b / ".github" / "skills", "shop-bad", "Short")
+        done = self.run_cli("skill", "check")
+        self.assertEqual(done["errors"], 0)
+        self.assertGreater(done["warnings"], 0)
+        self.assertEqual(done["checked"], 7)
+
+
+class ShippedTests(unittest.TestCase):
+    def test_the_shipped_skills_all_have_a_place_a_name_and_no_unknown_values(self) -> None:
+        found = skillcatalog.entries(support.REPO, ("harness",))
+        self.assertGreaterEqual(len(found), 30)
+        self.assertEqual([item["name"] for item in found if item["unknown"]], [])
+        self.assertEqual([item["name"] for item in found if item["listed"] and not item["general"]], [])
+        self.assertEqual([item["name"] for item in found if not item["listed"] and item["general"]], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

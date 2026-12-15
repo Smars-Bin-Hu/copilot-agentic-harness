@@ -1114,7 +1114,7 @@ def _tool_call_step(call: Dict[str, Any], kind: str, action: Dict[str, Any]) -> 
     elif kind == "chat/toolCallReady":
         call["status"] = "running" if action.get("confirmed") else "pending-confirmation"
         call.pop("partialInput", None)  # the whole input is here now
-        for field in ("toolInput", "intention", "invocationMessage", "confirmationTitle", "options", "_meta", "confirmed"):
+        for field in ("toolInput", "intention", "invocationMessage", "confirmationTitle", "options", "_meta", "confirmed", "riskAssessment"):
             if action.get(field) is not None:
                 call[field] = action[field]
         if _contributor(action.get("contributor")) is not None:

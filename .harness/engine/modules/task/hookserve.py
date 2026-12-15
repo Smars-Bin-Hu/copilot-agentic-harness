@@ -574,7 +574,7 @@ class HookService:
             if not isinstance(output, dict):
                 return
             board = self.is_board(raw, env)
-            if output.get("permissionDecision") == "ask":
+            if output.get("permissionDecision") == "ask" or output.get("harnessLeave") is True:  # (1.9.37) a call left to Copilot: a confirmation Copilot shows for it is for the person too
                 self.note_asked(raw)
             self.say(sock, {"ok": True, "output": output, "mac": sign(self.key, nonce, canonical(output)), "board": board, "bmac": sign(self.key, nonce, "board:1" if board else "board:0")})
             if counting:

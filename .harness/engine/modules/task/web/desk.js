@@ -1532,7 +1532,7 @@
     const asked = (item) => h("div", {class: "tk-peek-q"}, item.title !== found.message ? h("b", null, item.title) : null, item.message && item.message !== item.title ? h("p", {class: "sub"}, item.message) : null,
       item.options.length ? h("ul", null, item.options.map((option) => h("li", null, option.label))) : null, item.free ? h("p", {class: "sub"}, t("desk.ask.peek.free")) : null);
     return {sig: JSON.stringify(found), build: () => h("div", {class: "tk-peek"}, found.kind === "confirm"
-      ? [found.agent ? h("p", {class: "sub"}, t("board.ask.agent", {agent: found.agent})) : null, found.title ? h("b", null, found.title) : null, found.intention ? h("p", {class: "sub"}, found.intention) : null, h("pre", {class: "send-preview"}, found.command || "-"), h("p", {class: "sub"}, t("board.ask.call", {tool: found.tool || "-", id: found.tool_call_id}))]
+      ? [found.agent ? h("p", {class: "sub"}, t("board.ask.agent", {agent: found.agent})) : null, found.title ? h("b", null, found.title) : null, found.intention ? h("p", {class: "sub"}, found.intention) : null, found.judge ? h("p", {class: "sub"}, t("board.ask.judge", {reason: found.judge})) : null, h("pre", {class: "send-preview"}, found.command || "-"), h("p", {class: "sub"}, t("board.ask.call", {tool: found.tool || "-", id: found.tool_call_id}))]
       : found.kind === "auth" ? [h("b", null, t("board.ask.card.auth")), h("p", {class: "sub"}, [found.server, found.tool].filter(Boolean).join(" \u00b7 "))]
       : [h("b", null, found.message), (found.questions || []).map(asked)],
     found.count > 1 ? h("p", {class: "sub"}, t("board.ask.more", {count: found.count - 1})) : null)};

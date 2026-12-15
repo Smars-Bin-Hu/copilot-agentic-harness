@@ -112,6 +112,16 @@ def call_words(command: str) -> Tuple[List[List[str]], str]:
     return found, ""
 
 
+def only_harness(command: str) -> bool:
+    """(1.9.37) Every command of the line is a call of the harness command line, each one read whole, and none runs another command (`harness wait --run`). The gate
+    judges these itself (the deny rules above): they are not left to Copilot's model."""
+    found, unreadable = call_words(command)
+    if unreadable or not found or runs_wait(command) or len(_texts(command)) != 1:
+        return False
+    segments = [tokens for tokens in split_segments(join_lines(command), plain=True) if external._setting_words(tokens)]
+    return len(segments) == len(found)
+
+
 _JOB_TASK = ("--ta", "--tas", "--task")  # `--t` alone is also `--then`: argparse refuses it
 
 

@@ -178,6 +178,9 @@ def shown(item: Any) -> Optional[Dict[str, Any]]:
         whole = command_of(call)
         view = {"kind": "confirm", **({"agent": one_line(item["agent"], 60)} if item.get("agent") else {}), "id": str(item["id"]), "tool_call_id": str(call["toolCallId"]), "tool": one_line(call.get("toolName") or "", 60), "title": one_line(call.get("confirmationTitle") or "", MAX_LINE),
                 "intention": one_line(call.get("intention") or "", MAX_LINE), "command": clip(whole, MAX_COMMAND), "digest": digest_of(item["id"], item["turnId"], call["toolCallId"], call.get("toolName"), whole, call["status"])}
+        judged = call.get("riskAssessment")
+        if isinstance(judged, dict) and judged.get("kind") == "judge" and judged.get("reason"):
+            view["judge"] = clip(str(judged["reason"]), MAX_LINE)  # (1.9.37) Copilot's model asks the person, and why (assisted permissions)
         if call["status"] == RESULT:
             text, cut = result_of(call)
             view.update({"stage": "result", "result": text, "result_cut": cut, "failed": call.get("success") is False})

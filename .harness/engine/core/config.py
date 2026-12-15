@@ -184,6 +184,12 @@ def _merged_now(root: Path, name: str) -> Dict[str, Any]:
     return found
 
 
+def assisted(policy: Any) -> bool:
+    """(1.9.37) `assisted` of gate.json is true: a terminal command no rule of the harness decides and that reaches no system of a tool pack is left to Copilot's assisted permissions
+    (its model approves it or asks the person), not passed; the board's chats then run on assisted while their extension is there. Only a plain true turns it on."""
+    return isinstance(policy, dict) and policy.get("assisted") is True
+
+
 def policy_or_empty(root: Path, name: str) -> Dict[str, Any]:
     """The policy, or {} when it is missing or broken. For a hook or a setting with defaults: `doctor` reports the break."""
     try:

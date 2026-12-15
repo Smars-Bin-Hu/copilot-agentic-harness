@@ -16,6 +16,7 @@ from typing import Any, Dict
 _JSON = r'''
 {
  "schema_version": 1,
+ "assisted": false,
  "guardrail_paths": [
   ".github/hooks/**",
   ".github/extensions/**",

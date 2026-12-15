@@ -2389,9 +2389,9 @@ def main(argv=None) -> int:
         if args.command == "check":  # a company file of this pack, checked on its own: no connection is needed
             print(check_file(args))
             return 0
-        conn = connection(args.conn, args.org, args.project)
         if is_write(args):
-            check_pass(given)
+            check_pass(given)  # before the connection: a write the harness did not let through touches no credential
+        conn = connection(args.conn, args.org, args.project)
         print(COMMANDS[args.command](Ado(conn), args))
         return 0
     except Stop as error:

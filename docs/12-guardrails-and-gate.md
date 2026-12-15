@@ -214,7 +214,7 @@ A chat that never touches an outside system should not pay for a list of all of 
 
 ## Where this is going: the gate and Copilot share the work
 
-Decided on 2026-12-14. Not built yet: today the gate works as the sections above say.
+Decided on 2026-12-14. The first part is built in 1.9.37 and is off by default (`assisted` in `gate.json`, see below); the rest of the gate works as the sections above say.
 
 **Copilot judges whether a command is dangerous. The gate judges whether it is allowed here.** A command can be quite normal and still must not run:
 
@@ -247,6 +247,18 @@ A trial on 2026-12-14 (27 commands and 5 scripts, each 3 times, on Copilot CLI w
 - When the gate answers "ask", assisted permissions may answer in your place: 3 times of 3 the model approved a delete that the gate wanted you to confirm. So what needs a person must be a refusal with a card, never an "ask".
 
 Its limits: the model can be wrong, and a company can switch it off. A program that reaches PROD without the line showing it gets past both. An account that can only read on PROD is still the last guarantee.
+
+### Turning it on (1.9.37)
+
+`"assisted": true` in `.harness/policies/gate.json` (a guardrail file: an admin changes it). Then:
+
+- A terminal command that no rule of the harness decides, and that reaches no system of a tool pack, gets no answer from the harness. Copilot's model judges it: it runs it, or asks you. What the harness decides stays decided: a refusal, a card, a pass of a known read, and the harness's own commands.
+- A chat of the board runs on assisted only while the harness extension of that chat is connected. Without the extension no hook judges a call, and the model alone would run what it approves, so the chat goes back to the default at once.
+- When the model asks you, the card on the task page says so, with its reason.
+
+Off (the default), everything is as before: what no rule decides passes.
+
+Tried on 2026-12-14 on the VS Code window's own agent host, with Claude Haiku 5.5 on an API key: a command the harness left to the model ran when the model approved it; a script that hides an `ado` write was approved by the model and then refused by `ado` itself (checkpoint 2); a guardrail write and a download piped into a shell were refused by the gate and never reached the model. In 8 runs the model never asked the person, so the card was checked by tests only.
 
 ## What comes next: record first, then check
 

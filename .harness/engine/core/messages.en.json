@@ -3579,6 +3579,7 @@
   "board.ask.free": "Or type your own answer",
   "board.ask.yes": "Yes",
   "board.ask.no": "No",
+  "board.ask.judge": "Copilot's model asks you: {reason}",
   "board.ask.confirm.hint": "Copilot waits to run this command. Allow or deny this one call; nothing else is allowed by it. Secrets are masked and a long command is cut.",
   "board.ask.agent": "Asked by subagent {agent}",
   "board.ask.call": "Tool {tool} · call {id}",

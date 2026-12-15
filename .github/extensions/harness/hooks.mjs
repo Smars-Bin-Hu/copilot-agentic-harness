@@ -3,7 +3,8 @@
 //   1. translates the SDK input into the payload the command hook gets today (so the engine runs the same code),
 //   2. asks the board's judging service (the protocol of .harness/engine/hookclient.py), and when the service gives no signed answer starts
 //      one `python -S .harness/engine/launch.py` process, so a call is never left unjudged,
-//   3. turns the answer into what the SDK expects: for a PreToolUse call of a board chat an empty answer is `allow` (the chat is not on Allow all),
+//   3. turns the answer into what the SDK expects: for a PreToolUse call of a board chat an empty answer is `allow` (the chat is not on Allow all), and one the harness
+//      leaves to Copilot (`harnessLeave`, gate.json `assisted`) gets no decision,
 //      `deny` stays `deny`, and a call nothing could judge is `deny`,
 //   4. keeps one signed, long connection to the service that says "this chat's extension is here" (a beat every 2 seconds).
 // A pass is strict: an answer that is not signed, not well formed or not understood is never an allow.
@@ -304,12 +305,19 @@ export async function judgeCall(raw, opts = {}) {
 const isEmpty = (output) => !output || typeof output !== "object" || Object.keys(output).length === 0;
 
 export function decide(event, result) {
-    const output = result && result.output;
+    let output = result && result.output;
     if (!output || typeof output !== "object" || Array.isArray(output)) {
         // nothing could judge the call: a tool call is refused, as the hook process refuses when it cannot decide; the other events get no answer
         return event === "PreToolUse" ? { permissionDecision: "deny", permissionDecisionReason: DENIED } : undefined;
     }
     if (event === "PreToolUse") {
+        if (output.harnessLeave === true && output.permissionDecision === undefined) {
+            // (1.9.37) the harness has no rule for the call (gate.json `assisted`): no decision, so Copilot's assisted permissions judge it, in a board chat too
+            const { harnessLeave, ...rest } = output;
+            return isEmpty(rest) ? undefined : rest;
+        }
+        const { harnessLeave, ...plain } = output;
+        output = plain;
         if (result.board === true && output.permissionDecision === undefined) return { ...output, permissionDecision: "allow" }; // a pass of the harness (the engine may add a context to it): only a board chat is not asked about
         if (isEmpty(output)) return undefined; // any other chat is left to Copilot
         return output; // deny stays deny; any other decision is given back as it is

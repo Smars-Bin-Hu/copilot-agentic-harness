@@ -3579,6 +3579,7 @@
   "board.ask.free": "或者输入你自己的回答",
   "board.ask.yes": "是",
   "board.ask.no": "否",
+  "board.ask.judge": "Copilot 的模型请你决定：{reason}",
   "board.ask.confirm.hint": "Copilot 正在等着执行这条命令。只允许或拒绝这一次调用，不会附带允许别的。密钥会被遮住，太长的命令会被截断。",
   "board.ask.agent": "来自 subagent {agent} 的请求",
   "board.ask.call": "工具 {tool} · 调用 {id}",

@@ -22,7 +22,7 @@ import json
 import os
 import re
 
-from core import autorunfiles, calls, govern, messages, pinfiles, procenv, reach, repo_paths, connections, targets, tasks, unseen, writepass
+from core import autorunfiles, calls, config, govern, messages, pinfiles, procenv, reach, repo_paths, connections, targets, tasks, unseen, writepass
 from core import gitcard as gitcard_core
 from core import termcard
 from core import systems as systems_mod
@@ -1173,6 +1173,8 @@ def _handle_call(event: HookEvent, ctx: Context, policy: dict, compiled: Compile
             if data:  # the call goes through now: the task keeps what let it through, so a run the agent records can say it (core.calls, 1.7.9)
                 calls.note(ctx.root, data["task"], event.command, judged["action"].system, judged["action"].env, judged["action"].verb, judged.get("how", ""), judged.get("code", ""), floor=not judged["action"].named)
             _leave_passes(ctx, judged, data)  # (1.9.37) with or without a task: the program checks the pass before it writes
+        if not judged and (decided is None or decided.is_empty()) and config.assisted(policy) and not harnesscmd.only_harness(event.command):
+            return Decision(permission="leave", facts={**(decided.facts if decided else {}), "kind": "leave"})  # (1.9.37) no system of a pack and no rule: Copilot's model judges it
         return decided
     if not event.paths:
         return Decision(permission="deny", reason=rules.write_no_path(event.tool_name), facts={"kind": "write-no-path"})

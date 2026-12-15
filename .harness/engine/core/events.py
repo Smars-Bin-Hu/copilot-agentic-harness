@@ -21,7 +21,7 @@ EVENT_NAMES = (
 # The hook config key of an event that has no VS Code (PascalCase) name: only the SDK engine has it.
 CONFIG_KEYS = {"UserPromptTransformed": "userPromptTransformed"}
 
-PERMISSION_RANK = {"allow": 1, "ask": 2, "deny": 3}
+PERMISSION_RANK = {"leave": 0, "allow": 1, "ask": 2, "deny": 3}  # leave (1.9.37): the harness has no rule for the call; Copilot's own permissions judge it (gate.json `assisted`)
 
 
 @dataclass

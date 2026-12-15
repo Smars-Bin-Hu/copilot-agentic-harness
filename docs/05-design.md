@@ -14,7 +14,7 @@ When GitHub Copilot does complex work in a company, **the key rules are enforced
 | --- | --- | --- | --- |
 | Rules and instructions | [AGENTS.md](../AGENTS.md), `.github/copilot-instructions.md`, `.github/instructions/` | The short rules every task must follow, and rules by topic | Adds instructions of its own |
 | Knowledge base | `knowledge-base/` plus `knowledgebase.instructions.md` | The company's domain material; the instructions teach the agent to read step by step from the index | **Must be plugged in**; empty when shipped |
-| Skills | `.github/skills/` | Flows and references loaded on demand | Adds business skills whose names start with `domain-` |
+| Skills | `.github/skills/` (every chat), `.harness/skills/` (one kind of task) | Flows and references loaded on demand | Adds its own in the knowledge base: for every domain, or for one |
 | Agents | `.github/agents/` | reviewer (the independent checker), reader (mapper, the read-only chunk reader). Day to day, and in admin mode, the default agent is used | Changes models, adds roles |
 | Tools | Copilot's built-in tools; the command line `harness` | Reading, writing, searching, running commands; task operations with a certain result | Adds scripts or MCP servers |
 | Hooks and engine | `.github/extensions/harness/`, `.harness/engine/` | Check before and after every tool call, and enforce the rules | Usually unchanged; tuned through policies |
@@ -148,6 +148,38 @@ The harness never names one system. When a general flow needs one (a pull reques
 ### Step-by-step disclosure
 
 Do not load everything at once. The README is an index, AGENTS.md holds only the core rules, and of a skill only the name and the description are read first, the whole text when needed. The same goes for the knowledge base: the index first, then further as needed. That keeps the context short, and the agent is less easily led astray by things that do not matter.
+
+### Skills: where it lies says who keeps it, the task says when it shows
+
+**The problem.** Copilot lists the name and the description of every skill in `.github/skills/` in every chat. The Copilot CLI we measured cuts that list at about 15,000 characters, in the order of the alphabet. With the 35 skills of the harness and its packs plus 20 of a company, 55 were listed and 24 still had a description. The rest were a name only. With 200 company skills, about 50 were not named at all. So the company's own skills were the ones the agent could not find. The trouble was finding, not cost.
+
+**Two questions, two answers.** Before, one folder answered both "whose is it" and "when is it used". Now:
+
+- **Where it lies** says who keeps it: the harness, the company, a domain, a tool pack, a repository. Nothing is copied, so there is no second copy to go stale, and an upgrade of the harness touches no company file.
+- **Attributes** say when it shows: the kind of the task, its domains, the systems it reached, the repositories it picked. These are facts the harness has in its own files. Code compares them; no model guesses which skill may fit.
+
+**How the agent is told.** The harness gives the names at the moments the facts change (a kind, a domain, a repository, the first reach of a system), not at each step. Opening the skill stays the agent's choice. The general rule is one line in `AGENTS.md`.
+
+**Outside skills come in through a person.** Text from outside is data. An agent sorts and drafts; a person settles contradictions and approves.
+
+**It was built in two moves.** First, the skills that only build the knowledge base moved out of the list Copilot loads (1.9.42). Then the attributes and the places (2.0). Measured with a small model (Haiku 5.5) on the Copilot CLI, a made-up knowledge base with 20 company skills, 40 requests, 3 runs each:
+
+| | 1.9.36, one folder | 1.9.42 code, first move | 2.0 |
+| --- | --- | --- | --- |
+| Right choice, all requests a version could answer (108 runs) | 52 | 49 | 91 |
+| The same without the requests that need no skill (93 runs) | 37 | 34 | 76 |
+
+How to read it:
+
+- The first move made the list shorter. It did not make the choice better.
+- 2.0 without any attribute written in the company's skills, with an earlier wording of the hint, had 82 of 108; with attributes and the same wording, 75. So at 20 skills the gain comes from the harness naming the skills in the task. Attributes matter when there are many skills: with none, all of them would fit every task, and only 12 names fit in the line. The choice with 200 skills was not measured.
+- The two older versions ran a day earlier than 2.0, with a slightly different tool list.
+- In whole tasks, run on the same day, the skills that were due were opened 28 times of 51 in 2.0, against 18 after the first move.
+- A skill the agent did not need was opened beside the right one in 29 of 108 runs. Only a wrong one: 3.
+
+**What is still weak.** In a long task of 8 steps, 6 of 21 due skills were opened (5 before). General company skills: 1 of 6.
+
+**What was tried and taken out.** A section in `TODO.md` that lists the skills for each step. With the section filled in by the test, the agent opened more of them. When the agent planned the work itself and went on in the same chat, it did not: 19 of 60 with the section, 32 of 60 without.
 
 ### One copy of the prose, two languages of output
 

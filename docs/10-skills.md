@@ -1,13 +1,12 @@
 # 10. The skills: which one is for what
 
-A skill is a short instruction file that the agent loads when it fits the job. This repository ships 30 of them: 19 in `.github/skills/`, which Copilot lists in every chat, and the 11 that only build the knowledge base in `.harness/skills/`, which the harness names to the agent in a knowledge base task (so they cost nothing in other chats, and are started from the board, not with `/`). This page sorts them by who uses them and what for.
+A skill is a short instruction file that the agent loads when it fits the job. This repository ships 30 of them: 19 in `.github/skills/`, which Copilot lists in every chat, and the 11 that only build the knowledge base in `.harness/skills/`, which the harness names to the agent in a knowledge base task. This page sorts them by who uses them and what for. Section 6 is about the skills of your company.
 
-Two things to know first:
+Three things to know first:
 
-- **You can type any skill by name**, as `/name` in the Chat window. Most of the time you do not need to: say what you want, and the agent loads the right skill itself.
-- **Eight skills start only when you type them.** They cost a lot, change the way a task runs, or are for the harness owner. The agent must not call them on its own. They are marked **you type it** below.
-
-Skills of your own business domains are not in this list. They sit in the knowledge base: see [the last section](#6-your-own-skills).
+- **Most of the time you type nothing.** Say what you want, and the agent opens the right skill itself.
+- **You can type `/name`** in the Chat window for the skills in `.github/skills/`. The others are not under `/`: the agent opens them with `harness skill show <name>`.
+- **Two skills start only when you type them** (section 3). They cost a lot or change the way a task runs.
 
 ## Showing a skill on the board
 
@@ -98,18 +97,61 @@ The agent uses these in `kb` tasks, one step at a time, and asks you first. A be
 
 ## 6. Your own skills
 
-There are two kinds, and where a skill lives says whose it is.
+**Where a skill lies says who keeps it. When the agent is told of it depends on the task.** Nothing is copied: each skill is read where it lies.
 
-**For every domain** (the ticket tracker, a server, any system your company works with): `.github/skills/<prefix>-<name>/`. `<prefix>` is one word you set once, `skill_prefix` in `user.override.json` (see [03 Configure](03-configure.md#skills)); the company's knowledge base sets it (`company.json`). The word tells these skills from the ones the harness ships, `doctor` accepts it, and `/harness-reinstall` carries them to a new copy.
+| Whose | Where | When the agent is told |
+|---|---|---|
+| The harness | `.github/skills/` | Every chat (Copilot lists them) |
+| The harness, for one kind of task | `.harness/skills/` | When the kind of the task fits |
+| Your company, for every domain | `<knowledge base>/company/skills/<prefix>-<name>/` | When the task fits its attributes |
+| One business domain | `<knowledge base>/domains/<domain>/skills/domain-<domain>-<name>/` | When the task has that domain |
+| A tool pack | `<pack>/skills/<pack>-<name>/` | When the task first reaches that system |
+| A target repository | its own `.github/skills/` | When the task picked that repository. Name only: your company has not taken it in |
 
-With a knowledge base that has a `company/` folder, write these skills in `company/skills/`: `harness company sync` copies them to `.github/skills/`, and your copy of the harness stays clean. See [Company content](03-configure.md#company-content).
+`<prefix>` is one word your company sets once: see [03 Configure](03-configure.md#skills).
 
-**For one business domain**: they do not go in `.github/skills/`. They go in the knowledge base, at `knowledge-base/domains/<domain>/skills/<skill>/SKILL.md`, named `domain-<domain>-<name>`, with no company word.
+### Attributes: say which task a skill is for
 
-- Make them with `generic-build-new-skill`.
-- `harness skill list --domain <domain>` lists them.
-- When a task names its domain (`harness task set-domain`), the agent is told these skills on every prompt.
-- Copilot does not list them under `/`. The agent reads them from the knowledge base.
+Four keys in the first lines of `SKILL.md`. Write only those that are true:
+
+```yaml
+task-kind: dev, fix          # a kind of task: qa, rca, design, dev, fix, test, kb ...
+task-domain: orders          # a domain of the knowledge base
+task-system: sqlserver       # the name of a tool pack
+task-repo: shop_dw           # a registered target repository
+```
+
+Two keys mean "and". Two values of one key mean "or". The place gives one key by itself: a skill in `domains/orders/skills/` has `task-domain: orders` without writing it.
+
+**Give a company skill at least one key.** A skill with no key is general: its name goes into every task. In our test the agent opened a general company skill in 1 of 6 cases where it was due. `harness skill check` names a key whose value this copy does not know.
+
+### What the agent sees
+
+- The first time a skill fits the task: its name, when to use it, and how to open it.
+- On every prompt after that: one line with the names, 12 at most, then a count.
+- A worker gets the list when it starts.
+- A chat with no task gets nothing.
+
+`harness skill list --task <task>` shows which skills fit a task. `harness skill show <name>` prints one.
+
+### The Skills tab
+
+The Knowledge base window has a **Skills** tab: every skill by the place it lies in. Hold the pointer on one to see who keeps it and which task it is for. **Pin** the ones you use: the `/ Skill` menu of a chat then lists only those. A pin changes the menu, not what the agent is told.
+
+### Take in a skill from outside
+
+You found a good skill in a repository or on the web. Do not drop it into a folder as it is: it may repeat or contradict what you have.
+
+1. On the Skills tab press **Take in a skill**, and pick a file, a folder, or a repository's skill. A `kb` task opens. The harness reads the original and cuts it into numbered paragraphs.
+2. The agent gives each paragraph one of five places: knowledge, already there, an addition to a skill you have, against a skill you have, or new. It writes the drafts in your form, inside the task.
+3. Where two sentences contradict, you see both and choose. A draft with no key needs your **Allow**.
+4. You approve the promote. Only then is the skill in the knowledge base.
+
+The original is never changed. When it changes later, the tab marks the skill `source changed`.
+
+### Make one
+
+Use `generic-build-new-skill`. The rules for the form: [skills.instructions.md](../.github/instructions/skills.instructions.md). Why it is built this way, and what it measured: [05 Design](05-design.md#skills-where-it-lies-says-who-keeps-it-the-task-says-when-it-shows).
 
 ## Which skill for which question
 
@@ -122,7 +164,8 @@ With a knowledge base that has a `company/` folder, write these skills in `compa
 | Work through a long checklist unattended | `/harness-autorun` |
 | Turn the harness into a knowledge-aware one | `harness-rookie-new-knowledgebase` |
 | Standardise a routine your team repeats | `generic-workflow-design` |
-| Add a skill for your own domain | `generic-build-new-skill` |
+| Add a skill for your company or a domain | `generic-build-new-skill` |
+| Use a skill you found elsewhere | **Take in a skill** on the Skills tab |
 | Upgrade the harness and keep your work | `/harness-reinstall` |
 
 The command side of the same things is in [04 Reference](04-reference.md). Why skills are small and loaded on demand: [05 Design](05-design.md).

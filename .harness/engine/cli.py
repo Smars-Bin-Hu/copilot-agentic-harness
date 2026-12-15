@@ -9,7 +9,7 @@
   company sync|pack|update     the company's content in the knowledge base: copy it where Copilot finds it, make a package of it, put a package in place (--apply: a person only)
   skill check [name|path ...]  is a skill well formed? (every skill of every place that keeps skills when none is named)
   skill list [--domain D] [--task T] [--owner O]  every skill, wherever it is kept, with what it fits and whether the company has taken it in
-  skill show <name>            the SKILL.md of one skill, wherever it is kept
+  skill show <name> [<name>]   the SKILL.md of one or more skills, wherever they are kept
   skill fit [--task T]         the skills of the whole catalog that fit the task's REQ.md, PLAN.md and TODO.md best, with the steps each fits
   skill budget                 what skills cost: the ones every chat carries, the ones every task is told of, the rest
   skill pin|unpin <name>       the skills the `/ Skill` menu of the board lists (a person only)
@@ -157,6 +157,18 @@ def show_skill(name):
             "taken_in": item.get("taken_in", True), "text": ("" if item.get("taken_in", True) else messages.text("skill.show.outside") + "\n\n") + page.read_text(encoding="utf-8", errors="replace"), "next": messages.text("skill.show.next")}
 
 
+def show_skills(names):
+    """`skill show <name> [<name> ...]`. One name: the answer of `show_skill`, as before. Several: each skill once, in the order asked, each with its own mark when it is from outside. A name that is none does not
+    hide the others; the call fails only when no name is a skill."""
+    names = list(dict.fromkeys(names))
+    if len(names) == 1:
+        return show_skill(names[0])
+    found = [show_skill(name) for name in names]
+    shown = [{key: value for key, value in item.items() if key != "next"} for item in found if "error" not in item]
+    answer = {"skills": shown, "errors": [item["error"] for item in found if "error" in item], "next": messages.text("skill.show.next")}
+    return answer if shown else {"error": " ".join(answer["errors"]), "exit_code": 1}
+
+
 def fit_skills(task):
     """`skill fit`: the skills the task may use, ranked by the words of its REQ.md, PLAN.md and TODO.md. Reads only."""
     from core import skillfit
@@ -280,9 +292,9 @@ def build_parser() -> argparse.ArgumentParser:
     skill_list.add_argument("--task", default=None, help="only the skills that fit this task (its folder name under .workspace/sandbox/tasks/), the closest first; those Copilot lists itself are left out")
     skill_list.add_argument("--owner", choices=("harness", "company", "domain", "pack", "repo"), default=None, help="only skills kept by this owner")
     skill_list.set_defaults(handler=lambda a: list_domain_skills(a.domain, a.task, a.owner))
-    skill_show = skill_commands.add_parser("show", help="the SKILL.md of one skill by its name, wherever it is kept, and its folder")
-    skill_show.add_argument("name", help="the skill's name")
-    skill_show.set_defaults(handler=lambda a: show_skill(a.name))
+    skill_show = skill_commands.add_parser("show", help="the SKILL.md of one or more skills by name, wherever they are kept, and their folders")
+    skill_show.add_argument("names", nargs="+", metavar="name", help="the skill's name; several names give several skills in one call")
+    skill_show.set_defaults(handler=lambda a: show_skills(a.names))
     skill_fit = skill_commands.add_parser("fit", help="the skills of the whole catalog that the task may use, ranked by the words of its REQ.md, PLAN.md and TODO.md: the 12 that fit best (name, description, score) and the 1 or 2 steps of TODO.md each fits best. Reads only")
     skill_fit.add_argument("--task", default="", help="the task (its folder or name); left out, the one open task")
     skill_fit.set_defaults(handler=lambda a: fit_skills(a.task))

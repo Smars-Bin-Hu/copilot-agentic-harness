@@ -70,6 +70,11 @@ class KindSkillTests(TaskCase):
         shown = self.run_cli("skill", "show", "generic-kb-sample")
         self.assertEqual(shown["path"], ".harness/skills/generic-kb-sample/SKILL.md")
         self.assertIn("# generic-kb-sample", shown["text"])
+        both = self.run_cli("skill", "show", "generic-fix-sample", "nope", "generic-kb-sample", "generic-fix-sample")  # several in one call: asked order, no repeat, an unknown name hides nothing
+        self.assertEqual([item["name"] for item in both["skills"]], ["generic-fix-sample", "generic-kb-sample"])
+        self.assertEqual(both["skills"][1]["text"], shown["text"])
+        self.assertEqual(len(both["errors"]), 1)
+        self.assertIn("nope", both["errors"][0])
         for bad in ("../policies", "nope", ".harness/skills/generic-kb-sample"):
             self.assertIsNone(kindskills.page_of(self.root, bad), bad)
         budget = self.run_cli("skill", "budget")

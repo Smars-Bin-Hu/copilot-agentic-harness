@@ -9,6 +9,17 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.42 (2026-12-15)
+
+### Changed
+
+- **The skills that only build the knowledge base are no longer in every chat.** Copilot puts the name and description of each skill in `.github/skills/` into every chat. The 11 skills that a knowledge base task alone uses (the `generic-kb-*` skills and the knowledge base wizard) now live in `.harness/skills/`. The harness names them where they are used: when a task of that kind opens, on each of its prompts, and at a worker's start. `.github/skills/` keeps 19 skills.
+- The knowledge base wizard starts from the **Build a knowledge base** button on the board's Knowledge base tab.
+
+### Fixed
+
+- The release notes of 1.9.38 and 1.9.39 had lost their headings.
+
 ## 1.9.41 (2026-12-14)
 
 ### Fixed
@@ -22,6 +33,7 @@ To see which version you have: `harness --version`.
 - **ADO tool pack 0.6.2: `--out` writes only where it may.** The reads that keep a file (`attachments`, `why`, `log`, `release-why`, `release-log`) pass the gate as reads, and their `--out` could write a file anywhere, a policy of the harness too. The program now refuses a place outside the folder it runs in, a folder of the harness or of a tool (`.harness`, `.github`, `.git`, `.claude`, `.vscode`), and outside the tasks' folder anything but a new note file. The refusal comes before Azure DevOps is asked.
 - **An ADO card no longer takes words in quotes for facts.** A comment whose text says "run 9" showed run 9 as a fact of the card. The work item, run, pipeline and release beside a command are read only outside quotes.
 
+## 1.9.39 (2026-12-14)
 
 ### Changed
 
@@ -29,6 +41,7 @@ To see which version you have: `harness --version`.
 - A held call, its card and its line on the Live tab are matched by the id Copilot gives the call, not by the text of the command. Two commands that look alike stay apart, and no card is left behind for a call that already ran.
 - The ADO tool pack is 0.6.1: its skills tell the agent to run the approved call by its handle.
 
+## 1.9.38 (2026-12-14)
 
 ### Fixed
 

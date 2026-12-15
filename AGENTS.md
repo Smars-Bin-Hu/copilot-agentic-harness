@@ -43,6 +43,7 @@ To find a file, read [.harness/INDEX.md](.harness/INDEX.md) (the path index). Do
 
 - Look at the real files before you act. Do not guess a path, a command, a setting or how to test.
 - Keep the changes the user already made. Do not touch unrelated files.
+- Before a piece of work, open the skill that fits it: a skill named for the task, in `TODO.md`, or told when you first reach a system or repository. Open it with `harness skill show <name>`.
 - Work is done in tasks: one task, one folder, under `.workspace/sandbox/tasks/<task>/`.
   When the user asks you to produce or change files, or mentions an existing task, first open or pick up the task with the skill `harness-my-task`. Plain questions need no task. A look that touches a server or a file (run a read, see what comes back) is a Q&A task: open it without asking, answer, deliver, wait for the person to accept.
 - With a task, write only inside the task folder. Files in a target repository cannot be changed directly: they are written only by a promote the user approves,

@@ -9,7 +9,13 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
-## 1.9.39 (2026-12-14)
+## 1.9.40 (2026-12-14)
+
+### Fixed
+
+- **ADO tool pack 0.6.2: `--out` writes only where it may.** The reads that keep a file (`attachments`, `why`, `log`, `release-why`, `release-log`) pass the gate as reads, and their `--out` could write a file anywhere, a policy of the harness too. The program now refuses a place outside the folder it runs in, a folder of the harness or of a tool (`.harness`, `.github`, `.git`, `.claude`, `.vscode`), and outside the tasks' folder anything but a new note file. The refusal comes before Azure DevOps is asked.
+- **An ADO card no longer takes words in quotes for facts.** A comment whose text says "run 9" showed run 9 as a fact of the card. The work item, run, pipeline and release beside a command are read only outside quotes.
+
 
 ### Changed
 

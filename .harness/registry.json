@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": "1.9.39",
+  "version": "1.9.40",
   "released": "2026-12-09",
   "copyright": "Smars Hu",
   "contributors": [
@@ -383,6 +383,7 @@
         ".harness/tests/test_fixkind.py",
         ".harness/tests/test_live_match.py",
         ".harness/tests/test_approvedrun.py",
+        ".harness/tests/test_ado_out.py",
         ".harness/tests/test_superfiles.py",
         ".harness/tests/test_supernew.py",
         ".harness/tests/test_rewind.py",

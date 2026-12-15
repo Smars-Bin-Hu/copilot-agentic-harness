@@ -9,6 +9,12 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.41 (2026-12-14)
+
+### Fixed
+
+- **ADO tool pack 0.6.3:** `--out` no longer writes a `package.json` or a `requirements.txt`. A tool reads these files by their name, and 1.9.40 let `--out` make a new one in a folder that had none.
+
 ## 1.9.40 (2026-12-14)
 
 ### Fixed

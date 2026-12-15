@@ -180,7 +180,7 @@ def shown(item: Any) -> Optional[Dict[str, Any]]:
                 "intention": one_line(call.get("intention") or "", MAX_LINE), "command": clip(whole, MAX_COMMAND), "digest": digest_of(item["id"], item["turnId"], call["toolCallId"], call.get("toolName"), whole, call["status"])}
         judged = call.get("riskAssessment")
         if isinstance(judged, dict) and judged.get("kind") == "judge" and judged.get("reason"):
-            view["judge"] = clip(str(judged["reason"]), MAX_LINE)  # (1.9.37) Copilot's model asks the person, and why (assisted permissions)
+            view["judge"] = clip(str(judged["reason"]), MAX_LINE)  # (1.9.43) Copilot's model asks the person, and why (assisted permissions)
         if call["status"] == RESULT:
             text, cut = result_of(call)
             view.update({"stage": "result", "result": text, "result_cut": cut, "failed": call.get("success") is False})

@@ -1956,7 +1956,7 @@ class AdoProgramConnection(HarnessTestCase):
         empty.mkdir(exist_ok=True)
         from core import writepass
 
-        writepass.leave(self.root, "ado", list(arguments), "approved")  # what the gate leaves when it lets a write through (1.9.37): these tests are about the program after that
+        writepass.leave(self.root, "ado", list(arguments), "approved")  # what the gate leaves when it lets a write through (1.9.43): these tests are about the program after that
         base = {key: value for key, value in os.environ.items() if not key.startswith(("HARNESS_CONNECTION_", "ADO_"))}
         return subprocess.run([sys.executable, str(self.program), *arguments], cwd=str(self.root), capture_output=True, text=True, check=False,
                               env={**base, "PATH": str(empty), "HARNESS_ROOT": str(self.root), **(env or {})})

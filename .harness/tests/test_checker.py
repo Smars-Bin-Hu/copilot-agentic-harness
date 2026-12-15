@@ -1,4 +1,4 @@
-"""2.0: gate.json `checker`. A terminal command no rule decides, that reaches no system of a tool pack and is no plain read, is read by the harness's checker (a Copilot
+"""1.9.43: gate.json `checker`. A terminal command no rule decides, that reaches no system of a tool pack and is no plain read, is read by the harness's checker (a Copilot
 model the extension asks through the SDK's workflows); the harness decides from its answer and the environments it finds itself. And the read list (`plainread`)."""
 
 from __future__ import annotations

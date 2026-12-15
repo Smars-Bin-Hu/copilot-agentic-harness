@@ -1,4 +1,4 @@
-"""1.9.37: gate.json `assisted`. A terminal command no rule of the harness decides, and that reaches no system of a tool pack, is left to Copilot's assisted permissions (`harnessLeave`):
+"""1.9.43: gate.json `assisted`. A terminal command no rule of the harness decides, and that reaches no system of a tool pack, is left to Copilot's assisted permissions (`harnessLeave`):
 the extension gives Copilot no decision, so Copilot's model runs it or asks the person. What the harness decides stays decided. The board's side (a chat on assisted only while its
 extension is there, a left call waits for the person) is in test_judgeguard."""
 
@@ -46,7 +46,7 @@ class Assisted(TaskCase):
         self.switch(True)
         for command in ("python3 work/notify.py", "npm test"):
             self.assertEqual(self.term(command), {"harnessLeave": True}, command)
-        self.assertEqual(self.term("ls -la"), {}, "(2.0) a plain read is no model's work: it passes")
+        self.assertEqual(self.term("ls -la"), {}, "(1.9.43) a plain read is no model's work: it passes")
 
     def test_on_what_the_harness_decides_stays_decided(self) -> None:
         self.switch(True)
@@ -93,7 +93,7 @@ class NoAsk(Assisted):
 
 
 class DatabaseScripts(Assisted):
-    """1.9.37: a script that reaches a database and holds a write waits for the person, whatever `assisted` says: in a task it is a card."""
+    """1.9.43: a script that reaches a database and holds a write waits for the person, whatever `assisted` says: in a task it is a card."""
 
     def script(self, name: str, text: str) -> str:
         path = self.task / "DEV" / "_manual" / name

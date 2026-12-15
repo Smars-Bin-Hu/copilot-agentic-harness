@@ -113,7 +113,7 @@ def call_words(command: str) -> Tuple[List[List[str]], str]:
 
 
 def only_harness(command: str) -> bool:
-    """(1.9.37) Every command of the line is a call of the harness command line, each one read whole, and none runs another command (`harness wait --run`). The gate
+    """(1.9.43) Every command of the line is a call of the harness command line, each one read whole, and none runs another command (`harness wait --run`). The gate
     judges these itself (the deny rules above): they are not left to Copilot's model."""
     found, unreadable = call_words(command)
     if unreadable or not found or runs_wait(command) or len(_texts(command)) != 1:

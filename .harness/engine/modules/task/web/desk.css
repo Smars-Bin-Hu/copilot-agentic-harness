@@ -241,7 +241,7 @@ li .tr-call>summary{list-style:none;cursor:pointer}li .tr-call>summary::-webkit-
 .tr-cmdline{display:block;margin-top:2px;font:12px/1.5 var(--mono);color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 li .tr-call>summary:hover .tr-cmdline{color:var(--ink)}li .tr-call[open] .tr-cmdline{display:none}
 .tr-full{margin:4px 0 2px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--hover);font:12px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto}
-.tr-chk{display:inline-flex;align-items:center;gap:5px;margin-left:6px;padding:0 8px;border:1px solid var(--line);border-radius:999px;font:11.5px/1.6 var(--mono);white-space:nowrap;cursor:help;color:var(--soft)}  /* (2.0) who let the call through: the checker's kind and time, or the gate's read list */
+.tr-chk{display:inline-flex;align-items:center;gap:5px;margin-left:6px;padding:0 8px;border:1px solid var(--line);border-radius:999px;font:11.5px/1.6 var(--mono);white-space:nowrap;cursor:help;color:var(--soft)}  /* (1.9.43) who let the call through: the checker's kind and time, or the gate's read list */
 .tr-chk svg{flex:none;width:12px;height:12px}.tr-chk.ok svg{color:var(--good)}.tr-chk.card{border-color:var(--hot);color:var(--hot)}.tr-chk.no{border-color:var(--bad);color:var(--bad)}
 .tr-chk+code{margin-left:6px}
 .tr-chkbox{margin:6px 0 2px;padding:8px 10px;border-radius:8px;background:var(--track);font-size:13px;line-height:1.5;overflow-wrap:anywhere}.tr-chkbox .k{color:var(--soft);font-size:12px}.tr-chkbox .files{font:12px/1.5 var(--mono);color:var(--soft)}

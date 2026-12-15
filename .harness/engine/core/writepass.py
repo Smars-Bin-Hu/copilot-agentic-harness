@@ -1,4 +1,4 @@
-"""Write passes: the last check before a tool pack's own program writes (checkpoint 2, 1.9.37).
+"""Write passes: the last check before a tool pack's own program writes (checkpoint 2, 1.9.43).
 
 The gate reads a command line before it runs. When it lets a write or a run of a pack's program through (a write the person approved, a connection opened for the task, a linked item),
 it leaves one pass here: the program, its words as the line wrote them, and a time limit. The program (`ado`) takes the pass right before it writes. With no pass it does not write:

@@ -211,7 +211,7 @@ class LookTests(unittest.TestCase):
         self.assertEqual(judgeguard.look({"turns": []}, NEVER, NOW, approve=None), [])
 
     def test_with_assisted_on_a_chat_is_on_assisted_only_while_its_extension_is_there(self) -> None:
-        """1.9.37: without the extension no hook judges a call, and Copilot's model alone would run what it approves: the chat goes back to the default at once."""
+        """1.9.43: without the extension no hook judges a call, and Copilot's model alone would run what it approves: the chat goes back to the default at once."""
         self.assertEqual(judgeguard.look({"turns": []}, CONNECTED, NOW, approve="default", assisted=True), [{"do": "reset", "value": "assisted", "was": "default"}])
         self.assertEqual(judgeguard.look({"turns": []}, CONNECTED, NOW, approve="assisted", assisted=True), [])
         for presence in (NEVER, {"state": "gone", "since": NOW - 5, "why": "end"}, {"state": "unknown"}):
@@ -220,7 +220,7 @@ class LookTests(unittest.TestCase):
         self.assertEqual(kinds(judgeguard.look({"turns": []}, CONNECTED, NOW, approve="assisted", assisted=False)), ["reset"], "switched off: back to the default")
 
     def test_a_call_the_harness_left_to_copilot_waits_for_the_person(self) -> None:
-        """1.9.37: the service notes a call it answered with harnessLeave as it notes an ask: Copilot's confirmation of it is for the person, not a call nobody judged."""
+        """1.9.43: the service notes a call it answered with harnessLeave as it notes an ask: Copilot's confirmation of it is for the person, not a call nobody judged."""
         acts = judgeguard.look(chat([call("c1")]), CONNECTED, NOW, turn_started=NOW - 5, approve="assisted", asked=lambda ident: ident == "c1", assisted=True)
         self.assertEqual(acts, [])
         acts = judgeguard.look(chat([call("c2")]), CONNECTED, NOW, turn_started=NOW - 5, approve="assisted", asked=lambda ident: ident == "c1", assisted=True)

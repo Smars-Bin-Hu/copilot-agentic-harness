@@ -1,6 +1,6 @@
 // The harness as a Copilot extension: the nine hooks, answered by the board's judging service in one long-lived process instead of one Python process per call.
 // Only the wiring is here; all logic is in hooks.mjs (the translation of each input, the judging request with its fallback, the answer, the "present" connection).
-// (2.0) The checker: when gate.json `checker` is on and no rule decides a terminal command, the harness asks a Copilot model through the SDK's workflows (an agent
+// (1.9.43) The checker: when gate.json `checker` is on and no rule decides a terminal command, the harness asks a Copilot model through the SDK's workflows (an agent
 // with no tools, no skills and no chat), and decides from its answer. Workflows are an experimental part of the SDK: where they are missing, the harness is told
 // the checker cannot run, and the gate does what it does with `checker` off.
 import * as sdk from "@github/copilot-sdk/extension";

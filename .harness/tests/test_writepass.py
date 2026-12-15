@@ -1,4 +1,4 @@
-"""1.9.37, checkpoint 2: the last check before `ado` writes. The gate leaves a pass for each write it lets through as written; `ado` takes it right before it writes,
+"""1.9.43, checkpoint 2: the last check before `ado` writes. The gate leaves a pass for each write it lets through as written; `ado` takes it right before it writes,
 and without one it does not write. Each test runs the real hook and the real program, against a small web server that records each request."""
 
 from __future__ import annotations

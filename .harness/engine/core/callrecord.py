@@ -56,7 +56,7 @@ def build(
     record: Dict[str, Any] = {
         "surface": event.surface,
         "engine": engine,
-        "event": "PreToolUseCheck" if event.event == "PreToolUse" and outcome == "check" else event.event,  # (2.0) the first half of a check is no call: every reader that counts PreToolUse rows passes it by
+        "event": "PreToolUseCheck" if event.event == "PreToolUse" and outcome == "check" else event.event,  # (1.9.43) the first half of a check is no call: every reader that counts PreToolUse rows passes it by
         "session_id": event.session_id,
         "tool_name": event.tool_name,
         "agent_type": event.agent_type,
@@ -94,7 +94,7 @@ def build(
             record["target"] = {"paths": list(event.paths[:MAX_PATHS]), "command": event.command}
     if denial:
         record["denial"] = denial
-    for key in ("kind", "judge", "verdict", "task", "kb", "external", "checker"):  # task: whose prompt it was; kb: the knowledge base files the call read; external: an outside call; checker (2.0): what the checker answered and what the harness made of it
+    for key in ("kind", "judge", "verdict", "task", "kb", "external", "checker"):  # task: whose prompt it was; kb: the knowledge base files the call read; external: an outside call; checker (1.9.43): what the checker answered and what the harness made of it
         if facts.get(key):
             record[key] = facts[key]
     if event.event in ("SessionStart", "SubagentStart", "SubagentStop"):

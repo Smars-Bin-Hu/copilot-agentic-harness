@@ -2126,7 +2126,7 @@ class ExtensionTests(Rig):
         self.assertFalse(self.service.was_asked("call-other"))
 
     def test_a_call_left_to_copilot_is_noted_on_the_way_out(self) -> None:
-        """1.9.37: a call the harness left to Copilot's assisted permissions (`harnessLeave`) that Copilot then shows the person is the person's, as an ask is."""
+        """1.9.43: a call the harness left to Copilot's assisted permissions (`harnessLeave`) that Copilot then shows the person is the person's, as an ask is."""
         payload = dict(REFUSED, tool_use_id="call-left")
         with mock.patch.object(self.service.hook, "answer", return_value={"harnessLeave": True}):
             output, why = hookclient.ask(json.dumps(payload), self.root)

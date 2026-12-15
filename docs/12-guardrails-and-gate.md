@@ -199,7 +199,7 @@ When a call is held or refused, the agent is told to tell you what the call is f
 
 What the line cannot show: a build or test tool, a scheduled job or a git hook can start a script that writes, and the line never names the program. The list is in the [tool pack protocol](../.harness/contracts/toolpack/README.md#what-the-gate-reads-and-what-it-cannot-1725).
 
-**2. When the program writes (`ado` since 1.9.37; `sqlcmd` next).** When the gate lets a write of `ado` through as written (you approved it, you opened the connection or its linked items), it leaves a pass for exactly that write: used once, for ten minutes. Right before `ado` writes, it takes the pass. With none it does not write, and tells the agent to run the write on its own line, where the gate judges it. So a write the gate never saw as a write does not happen: one in a script or a loop, one in another spelling, or one a model approved in the gate's place.
+**2. When the program writes (`ado` since 1.9.43; `sqlcmd` next).** When the gate lets a write of `ado` through as written (you approved it, you opened the connection or its linked items), it leaves a pass for exactly that write: used once, for ten minutes. Right before `ado` writes, it takes the pass. With none it does not write, and tells the agent to run the write on its own line, where the gate judges it. So a write the gate never saw as a write does not happen: one in a script or a loop, one in another spelling, or one a model approved in the gate's place.
 
 Its limits: the program cannot tell you from the agent, so a write you type by hand in a terminal is refused too (approve it on the task page instead); and an agent could skip the program and call the service's web address itself. The opening gets small; it does not close. For Azure DevOps it gets smaller still at checkpoint 1: a `curl`, `wget`, `Invoke-WebRequest`, `Invoke-RestMethod`, `iwr` or `irm` to `dev.azure.com`, to `*.visualstudio.com` or to the address of a connection is judged like `az rest` (a read runs, a write is held, a delete is refused and the agent is told to use `ado`). A call to any other address asks you as before, and so does one that saves to a file (`-o`, `-OutFile`, a `wget` that does not print): use `>` into the task folder.
 
@@ -214,7 +214,7 @@ A chat that never touches an outside system should not pay for a list of all of 
 
 ## Where this is going: the gate and Copilot share the work
 
-Decided on 2026-12-14. The first part is built in 1.9.37 and is off by default (`assisted` in `gate.json`, see below); the rest of the gate works as the sections above say.
+Decided on 2026-12-14. The first part is built in 1.9.43 and is off by default (`assisted` in `gate.json`, see below); the rest of the gate works as the sections above say.
 
 **Copilot judges whether a command is dangerous. The gate judges whether it is allowed here.** A command can be quite normal and still must not run:
 
@@ -230,7 +230,7 @@ Reading every way to write a command in PowerShell or Python never ends. Copilot
 2. **Copilot's assisted permissions** (a model): judges the rest, the calls the gate has no opinion on.
 3. **You**: what the model is not sure of.
 
-The trials below changed step 2: see [the next step](#the-checker-a-model-that-reports-to-the-harness-20).
+The trials below changed step 2: see [the next step](#the-checker-a-model-that-reports-to-the-harness-1943).
 
 What stays in the gate, because it must give the same answer each time and leave a record:
 
@@ -250,11 +250,11 @@ A trial on 2026-12-14 (27 commands and 5 scripts, each 3 times, on Copilot CLI w
 
 Its limits: the model can be wrong, and a company can switch it off. A program that reaches PROD without the line showing it gets past both. An account that can only read on PROD is still the last guarantee.
 
-### Scripts that write to a database (1.9.37)
+### Scripts that write to a database (1.9.43)
 
 Whether `assisted` is on or off: when a line runs a script, `-c` code or a here-document that names a way to a database (`pyodbc`, `sqlalchemy`, `Invoke-Sqlcmd`, `SqlConnection`, `require('mssql')`, `sqlcmd` ...) and holds a statement that writes (`INSERT`, `UPDATE ... SET`, `DELETE`, `MERGE`, `DROP`, `TRUNCATE`, `EXEC dbo.x` ...), the call waits for you: a card in a task. The gate cannot tell which server the script reaches, so the card is the answer for every environment. A script that only reads passes this rule, and so does one that puts its statement together from pieces at run time: the account's rights are still the last guarantee.
 
-### Turning it on (1.9.37)
+### Turning it on (1.9.43)
 
 `"assisted": true` in `.harness/policies/gate.json` (a guardrail file: an admin changes it). Then:
 
@@ -288,7 +288,7 @@ A third round asked whether the model sees into a script (the table drop in a sc
 
 So the model reads the script a line runs, one level deep: not a file that script reads or imports. What is hidden deeper stays the work of checkpoint 2, of the gate's rule for scripts that write to a database, and of the account's rights. These rounds used Claude Haiku 5.5 as the judge; with Copilot's own judge model the answers may differ.
 
-## The checker: a model that reports to the harness (2.0)
+## The checker: a model that reports to the harness (1.9.43)
 
 The rounds above show what Copilot's assisted permissions cannot do for the harness. So for the commands no rule decides, the harness asks a Copilot model itself, gets a plain answer back, and decides by its own rules. On by default (`checker` in `gate.json`); it runs only where Copilot allows workflows, see [Turning it off](#turning-it-off).
 
@@ -415,4 +415,4 @@ The raw data (the corpus, the scripts, each mode's answers and the reports) is i
 ## What comes next: record first, then check
 
 1. **Record.** Each tool pack program reports every write it really made. The board puts the real writes beside the approved ones and marks a write that nobody approved. This costs you nothing, and it shows whether agents look for other ways when a call is held. It comes with the work on watching agents in real work.
-2. **Check.** Done for `ado` in 1.9.37 (checkpoint 2 above). Next: the same for the database programs, before the first workflow that writes to an outside system with nobody watching (for example, a failed pipeline that starts a task by itself).
+2. **Check.** Done for `ado` in 1.9.43 (checkpoint 2 above). Next: the same for the database programs, before the first workflow that writes to an outside system with nobody watching (for example, a failed pipeline that starts a task by itself).

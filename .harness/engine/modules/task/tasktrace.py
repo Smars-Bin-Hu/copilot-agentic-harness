@@ -65,7 +65,7 @@ CHECKER_KEYS = ("kind", "outcome", "reason", "ms", "model")
 
 
 def _checked(row: Dict[str, Any]) -> Dict[str, Any]:
-    """(2.0) What the checker said of the call (`checker` of the hook log row), for the row: its kind, what the harness did, its reason, the time, the model, the files it read,
+    """(1.9.43) What the checker said of the call (`checker` of the hook log row), for the row: its kind, what the harness did, its reason, the time, the model, the files it read,
     the systems; and the command it judged, where the row has none. Empty when no checker judged it."""
     found = row.get("checker")
     if not isinstance(found, dict) or not found.get("kind"):
@@ -103,7 +103,7 @@ def build(rows: List[Dict[str, Any]], shown: int = SHOWN, source: str = "") -> D
         elif event == "PreToolUse" and name:
             item = {"at": at, "kind": "tool", "tool": name, "tool_kind": str(row.get("tool_kind") or ""), "paths": [], "seconds": None, "ok": None, **_checked(row)}
             if row.get("kind") == "plain-read":
-                item["by"] = "plain-read"  # (2.0) the gate's read list let it through, with no model
+                item["by"] = "plain-read"  # (1.9.43) the gate's read list let it through, with no model
             begun = copilot_events.seconds(at)
             alive = [call for call in pending.get(name, []) if begun is None or abs(begun - (copilot_events.seconds(call["at"]) or begun)) <= SAME_CALL_S]  # calls that run together start together
             pending[name] = alive + [item]
@@ -420,7 +420,7 @@ def tree(root: Path, task: str, data: Dict[str, Any]) -> Dict[str, Any]:
             if row["kind"] in ("gate", "tool") and problem(row):
                 node["blocked" if row["kind"] == "gate" else "failed"] += 1
                 problems.append(dict(row, prompt=node["n"]))
-    judged = [row["checker"] for node in nodes for row in node["rows"] if isinstance(row.get("checker"), dict)]  # (2.0) before the rows are cut: the number is the task's
+    judged = [row["checker"] for node in nodes for row in node["rows"] if isinstance(row.get("checker"), dict)]  # (1.9.43) before the rows are cut: the number is the task's
     checked = (len(judged), sum(float(item.get("ms") or 0) for item in judged))
     kept, per = (RUN_ROWS_KEPT, RUN_ROWS_PER_PROMPT) if has_run(data) else (ROWS_KEPT, ROWS_PER_PROMPT)
     left = kept

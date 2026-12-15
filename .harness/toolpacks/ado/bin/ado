@@ -2380,7 +2380,7 @@ def is_write(args) -> bool:
 
 
 def check_pass(given: list) -> None:
-    """The last check before a write (checkpoint 2, harness 1.9.37): the gate left a pass for this write when it let the line through as written. No pass, no write: the write came from a
+    """The last check before a write (checkpoint 2, harness 1.9.43): the gate left a pass for this write when it let the line through as written. No pass, no write: the write came from a
     script, a loop, another program or a spelling the gate did not judge as this write, or a model approved it in the gate's place. Raises Stop."""
     root = harness_root()
     sys.path.insert(0, str(root / ".harness" / "engine"))

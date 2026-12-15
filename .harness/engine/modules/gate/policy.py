@@ -186,7 +186,7 @@ class Compiled:
         ] if self.owned else []
         self.deny = [(re.compile(expand(rule["pattern"], ""), re.IGNORECASE), messages.pick(rule["why"])) for rule in policy["terminal"]["deny"]]
         self.ask = [(re.compile(expand(rule["pattern"], ""), re.IGNORECASE), messages.pick(rule["why"])) for rule in policy["terminal"]["ask"]]
-        # (2.0) The ask rules marked `"checker": true` (a delete, the network): with the checker on, their calls go to the checker in place of a card, as does a git change. A file of the sensitive-file list stays a card: to the checker, reading it is a read.
+        # (1.9.43) The ask rules marked `"checker": true` (a delete, the network): with the checker on, their calls go to the checker in place of a card, as does a git change. A file of the sensitive-file list stays a card: to the checker, reading it is a read.
         self.handover = frozenset(messages.pick(rule["why"]) for rule in policy["terminal"]["ask"] if rule.get("checker") is True)
         self.handing = False
         # A `.git` folder is never written by an agent (A4); a target repository's refused_paths are not written either.

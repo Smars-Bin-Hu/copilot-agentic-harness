@@ -1,4 +1,4 @@
-"""The checker (2.0): a Copilot model that reports to the harness. Standard library only.
+"""The checker (1.9.43): a Copilot model that reports to the harness. Standard library only.
 
 With `checker` on in `gate.json`, a terminal command that no rule decides and that is no plain read is not passed and not left to Copilot. The harness reads what the
 command runs (`files`), and the harness extension asks a Copilot model through the SDK's workflows (an agent with no tools, no skills and no chat; only this

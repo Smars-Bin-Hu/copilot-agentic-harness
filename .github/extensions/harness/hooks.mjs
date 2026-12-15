@@ -312,11 +312,11 @@ export function decide(event, result) {
     }
     if (event === "PreToolUse") {
         if (output.harnessCheck !== undefined) {
-            // (2.0) the harness wants its checker's answer first: that is the work of `handle`; an answer that still carries it was never judged, so it is no pass
+            // (1.9.43) the harness wants its checker's answer first: that is the work of `handle`; an answer that still carries it was never judged, so it is no pass
             return { permissionDecision: "deny", permissionDecisionReason: DENIED };
         }
         if (output.harnessLeave === true && output.permissionDecision === undefined) {
-            // (1.9.37) the harness has no rule for the call (gate.json `assisted`): no decision, so Copilot's assisted permissions judge it, in a board chat too
+            // (1.9.43) the harness has no rule for the call (gate.json `assisted`): no decision, so Copilot's assisted permissions judge it, in a board chat too
             const { harnessLeave, ...rest } = output;
             return isEmpty(rest) ? undefined : rest;
         }
@@ -329,7 +329,7 @@ export function decide(event, result) {
     return isEmpty(output) ? undefined : output;
 }
 
-// (2.0) one answer of the checker: `{id, kind, systems, reason, ms, model}`; a checker that throws or answers nothing usable is `error` (the harness then makes a card),
+// (1.9.43) one answer of the checker: `{id, kind, systems, reason, ms, model}`; a checker that throws or answers nothing usable is `error` (the harness then makes a card),
 // one that Copilot does not allow here (an error marked `unavailable`) is `unavailable` (the harness then does what it does with the checker off)
 export async function checkOnce(check, wanted) {
     const t0 = Date.now();
@@ -354,7 +354,7 @@ export async function handle(hook, input, invocation, opts = {}) {
         let result = await judgeCall(JSON.stringify(made.payload), opts);
         const wanted = asks && result && result.output && typeof result.output === "object" ? result.output.harnessCheck : undefined;
         if (wanted && typeof wanted === "object" && typeof wanted.id === "string") {
-            // (2.0) the harness has no rule for this command: its checker reads it (a Copilot model, through the SDK), then the harness decides from the answer
+            // (1.9.43) the harness has no rule for this command: its checker reads it (a Copilot model, through the SDK), then the harness decides from the answer
             made.payload.harness_checker = await checkOnce(opts.check, wanted);
             result = await judgeCall(JSON.stringify(made.payload), opts);
         }

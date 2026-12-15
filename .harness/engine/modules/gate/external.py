@@ -64,7 +64,7 @@ class Action:
     outputs: Tuple[Tuple[str, str], ...] = ()  # (1.9.18) each output file outside the task folder: (the option and its file as written, where the file lands from the folder the call runs in)
     stdin: bool = False  # (1.9.18) zone "ask": the call gives the gate no statement to read (no text, no script file): the program reads its input, which the gate does not see
     only_words: bool = False  # (1.9.18) every statement is on the read list: the words alone made it a write, so without them (or with the file inside the task folder) the call reads
-    argv: Tuple[str, ...] = ()  # (1.9.37) the words after the program, quotes taken away, as the program will get them: a write that passes leaves its pass with them (`core.writepass`)
+    argv: Tuple[str, ...] = ()  # (1.9.43) the words after the program, quotes taken away, as the program will get them: a write that passes leaves its pass with them (`core.writepass`)
     via: str = ""  # zone "unpinned" (1.7.38, C13 FR 5): the connection the call was written for with `harness as <alias> --`: that gives its sign-in, not its server, so the words say how to write the server
 
     def facts(self) -> Dict[str, Any]:
@@ -581,7 +581,7 @@ _VALUE = re.compile(r"^(?:-?\d+(?:\.\d+)?|\$\w+|'[^']*'|\$(?:true|false|null))$"
 
 
 def _power_condition(tokens: List[str], line: str) -> bool:
-    """(2.0) True for the three words `$name -op value` that are the whole condition of a PowerShell `if (...) {`, `elseif (...) {` or `while (...) {` of the line: a comparison, no program.
+    """(1.9.43) True for the three words `$name -op value` that are the whole condition of a PowerShell `if (...) {`, `elseif (...) {` or `while (...) {` of the line: a comparison, no program.
     A POSIX shell cannot run that line (an `if` with no `then`), so it is read as PowerShell reads it. Anything more (a call, `$(...)`, a string with a `$`) is held as before."""
     if len(tokens) != 3 or not re.match(r"^\$\w+$", tokens[0]) or tokens[1].lower() not in _COMPARE or not _VALUE.match(tokens[2]):
         return False
@@ -1079,7 +1079,7 @@ def _scan(text: str, systems: Dict[str, Any], programs: Dict[str, List[str]], de
                 _scan(inner, systems, programs, depth + 1, found, variables, ctx)
             continue
         head = _head(tokens)
-        if head is not None and head.startswith("$") and _power_condition(tokens, ctx.line):  # (2.0) `if ($LASTEXITCODE -eq 0) { ... }`: a comparison in a PowerShell condition, no program
+        if head is not None and head.startswith("$") and _power_condition(tokens, ctx.line):  # (1.9.43) `if ($LASTEXITCODE -eq 0) { ... }`: a comparison in a PowerShell condition, no program
             continue
         if head is not None and (head.startswith("$") or re.match(r"%\w+%", head)):  # a program the gate cannot read the name of: it may be a listed one (`%P%cmd` is `cmd`'s variable)
             word = _VARIABLE.match(head)

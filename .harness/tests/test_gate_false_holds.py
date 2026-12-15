@@ -125,7 +125,7 @@ class HeldProgramTests(unittest.TestCase):
         self.assertEqual(handler.held_program("rm -r build", self.compiled, "x"), "rm")
 
 
-class PowerConditionTests(unittest.TestCase):  # (2.0) corpus work-ps-run-tests
+class PowerConditionTests(unittest.TestCase):  # (1.9.43) corpus work-ps-run-tests
     SYSTEMS = {"sqlserver": {"clis": ["sqlcmd"], "verbs": {}}}
 
     def held(self, command: str) -> list:

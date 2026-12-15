@@ -26,7 +26,7 @@ SKILL_TOOL = "skill"  # 1.9.2 (hotfix): the host's own note for a message that s
 SYNTH_SKILL = "synth-skill-"
 HARNESS_EXT = "(project:harness)"  # how the host names the extension of `.github/extensions/harness/` in its load question ("Extension 'harness' (project:harness) wants to load ..."; test/consent-shape.md of the goal)
 DEFAULT = "default"  # the host's value of `autoApprove` that asks for what no one allowed (`ahp.PERMISSIONS`)
-ASSISTED = "assisted"  # (1.9.37) Copilot's model judges a call the harness left to it (gate.json `assisted`): it runs it or asks the person
+ASSISTED = "assisted"  # (1.9.43) Copilot's model judges a call the harness left to it (gate.json `assisted`): it runs it or asks the person
 REASONS = ("off", "policy", "missing", "changed", "noservice", "unread")  # why the board does not send (`preflight`; `noservice`: the board's judging service is not running; `unread`: the host's settings could not be read and the chat's extension is not connected)
 STOPS = ("nostart", "lost", "unjudged")  # why a turn is stopped
 
@@ -199,6 +199,6 @@ def look(state: Any, presence: Dict[str, Any], now: float, turn_started: Optiona
 
 
 def wanted(assisted: bool, presence: Dict[str, Any]) -> str:
-    """(1.9.37) The `autoApprove` a chat of the board must be on. ASSISTED only while gate.json `assisted` is on and the harness extension of the chat is connected: without the extension
+    """(1.9.43) The `autoApprove` a chat of the board must be on. ASSISTED only while gate.json `assisted` is on and the harness extension of the chat is connected: without the extension
     no hook judges a call, and Copilot's model alone would run what it approves. Anything else: DEFAULT (a call nobody judged waits, and `look` refuses it)."""
     return ASSISTED if assisted and isinstance(presence, dict) and presence.get("state") == "connected" else DEFAULT

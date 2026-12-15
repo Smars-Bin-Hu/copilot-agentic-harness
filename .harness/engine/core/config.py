@@ -185,13 +185,13 @@ def _merged_now(root: Path, name: str) -> Dict[str, Any]:
 
 
 def checker(policy: Any) -> bool:
-    """(2.0) `checker` of gate.json is true: a terminal command no rule of the harness decides, that reaches no system of a tool pack and only reads nothing plain, is judged by
+    """(1.9.43) `checker` of gate.json is true: a terminal command no rule of the harness decides, that reaches no system of a tool pack and only reads nothing plain, is judged by
     a Copilot model the harness extension asks (`modules.gate.checker`); the harness decides from its answer. Only a plain true turns it on."""
     return isinstance(policy, dict) and policy.get("checker") is True
 
 
 def assisted(policy: Any) -> bool:
-    """(1.9.37) `assisted` of gate.json is true: a terminal command no rule of the harness decides and that reaches no system of a tool pack is left to Copilot's assisted permissions
+    """(1.9.43) `assisted` of gate.json is true: a terminal command no rule of the harness decides and that reaches no system of a tool pack is left to Copilot's assisted permissions
     (its model approves it or asks the person), not passed; the board's chats then run on assisted while their extension is there. Only a plain true turns it on."""
     return isinstance(policy, dict) and policy.get("assisted") is True
 

@@ -608,7 +608,7 @@ def dynamic_refusal(command: str, policy: Dict[str, Any], admin: bool = False) -
     return None
 
 
-# --- a script that writes to a database (1.9.37) ------------------------------------------------------------------------------------------------------------------------------------------------------------
+# --- a script that writes to a database (1.9.43) ------------------------------------------------------------------------------------------------------------------------------------------------------------
 # A script reaches a database with a driver of its language, not with a program the line names: the tool packs never see it, and Copilot's model sees the command line only (`python3 load.py`).
 # Two lists decide it: the script names a way to a database (`DB_WAYS`) and holds a statement that writes (`DB_WRITES`). Then the call waits for the person (an ask, which a task turns into a card).
 # A script that reads only, or whose statements are put together from pieces at run time, passes this check; `docs/12` says so.
@@ -631,7 +631,7 @@ def db_write_in(text: str) -> str:
 
 
 def db_write(command: str, root: Any, cwd: str, folder: Any) -> Optional[str]:
-    """(1.9.37) Why the person must confirm the line: a script file it runs, code it runs with `-c`/`-e`, or a here-document it hands an interpreter reaches a database and
+    """(1.9.43) Why the person must confirm the line: a script file it runs, code it runs with `-c`/`-e`, or a here-document it hands an interpreter reaches a database and
     holds a write. None when there is none. Never raises: a script that cannot be read is the business of the other rules."""
     try:
         if not command.strip() or root is None:

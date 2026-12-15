@@ -3179,7 +3179,7 @@
         item.checker ? checkerBox(item.checker) : item.reason ? reasonNode(item.reason) : null,
         item.error ? h("div", {class: "sub"}, item.error) : null));
   }
-  // (2.0) What the checker said of a call: a mark with its kind and its time (the hover holds its reason), and, where the row opens or waits, a box with the reason, the files it read and the systems.
+  // (1.9.43) What the checker said of a call: a mark with its kind and its time (the hover holds its reason), and, where the row opens or waits, a box with the reason, the files it read and the systems.
   const CHECKER_EYE = ["M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z", "M10 8a2 2 0 1 1-4 0a2 2 0 1 1 4 0z"];
   const checkerSeconds = (said) => said.ms ? " \u00b7 " + (Number(said.ms) / 1000).toFixed(1) + " s" : "";
   function checkerMark(said) {

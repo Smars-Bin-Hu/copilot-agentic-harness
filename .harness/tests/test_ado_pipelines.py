@@ -170,7 +170,7 @@ class AdoPipelineReads(HarnessTestCase):
 
     def ado(self, *arguments: str) -> subprocess.CompletedProcess:
         base = {key: value for key, value in os.environ.items() if not key.startswith(("HARNESS_CONNECTION_", "ADO_"))}
-        writepass.leave(self.root, "ado", ["--conn", "t1", *arguments], "approved")  # what the gate leaves when it lets the write through (1.9.37): these tests are about the program after that
+        writepass.leave(self.root, "ado", ["--conn", "t1", *arguments], "approved")  # what the gate leaves when it lets the write through (1.9.43): these tests are about the program after that
         done = subprocess.run([sys.executable, str(self.program), "--conn", "t1", *arguments], cwd=str(self.root), capture_output=True, text=True, check=False, env={**base, "HARNESS_ROOT": str(self.root), **self.mine})
         return done
 
@@ -352,7 +352,7 @@ class AdoPipelineReads(HarnessTestCase):
     def test_help_by_kind_needs_no_connection(self) -> None:
         base = {key: value for key, value in os.environ.items() if not key.startswith(("HARNESS_CONNECTION_", "ADO_"))}
         for words in (["--help"], ["help"], ["help", "releases"]):
-            writepass.leave(self.root, "ado", list(words), "approved")  # what the gate leaves when it lets the write through (1.9.37): these tests are about the program after that
+            writepass.leave(self.root, "ado", list(words), "approved")  # what the gate leaves when it lets the write through (1.9.43): these tests are about the program after that
             done = subprocess.run([sys.executable, str(self.program), *words], cwd=str(self.root), capture_output=True, text=True, check=False, env={**base, "HARNESS_ROOT": str(self.root)})
             self.assertEqual(done.returncode, 0, done.stderr)
         self.assertLess(len(done.stdout.splitlines()), 30, "one kind is short")

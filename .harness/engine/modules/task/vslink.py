@@ -191,7 +191,7 @@ def clean_cid(value: Any) -> str:
     return value if isinstance(value, str) and _CID.match(value) else ""
 
 
-ASSISTED_EVERY = 10.0  # (1.9.37) seconds between two reads of gate.json `assisted`
+ASSISTED_EVERY = 10.0  # (1.9.43) seconds between two reads of gate.json `assisted`
 RESET_EVERY = 3  # (hook extension) seconds: a chat seen on Allow all again is put back again after at most this long
 GONE_WHY = {"end": "guard.gone.end", "error": "guard.gone.error", "timeout": "guard.gone.timeout", "bad": "guard.gone.bad", "never": "guard.gone.never"}  # why the judging service says an extension went (`hookserve.present`) -> its words
 
@@ -2054,7 +2054,7 @@ class VsLink:
                 pass
 
     def _assisted(self) -> bool:
-        """(1.9.37) gate.json `assisted`, read at most every ASSISTED_EVERY seconds. A policy that cannot be read is off."""
+        """(1.9.43) gate.json `assisted`, read at most every ASSISTED_EVERY seconds. A policy that cannot be read is off."""
         now = time.monotonic()
         held = getattr(self, "_assisted_cache", None)
         if held is not None and now - held[0] < ASSISTED_EVERY:
@@ -2088,7 +2088,7 @@ class VsLink:
                     if held:
                         ahp.reduce_chat(held["state"], action)
                     self.dirty = True
-                if judgeguard.ASSISTED not in (act["value"], act.get("was")):  # (1.9.37) a switch between the default and assisted follows the extension: not news for the person
+                if judgeguard.ASSISTED not in (act["value"], act.get("was")):  # (1.9.43) a switch between the default and assisted follows the extension: not news for the person
                     self._guard_note(key, "chat-config", messages.text("guard.reset.approve"))
             return
         if kind == "cancel" and self._guard_once("turn|" + act["turn"]):

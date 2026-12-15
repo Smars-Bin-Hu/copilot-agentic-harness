@@ -61,6 +61,25 @@ def _path(text: Any) -> str:
     return text if len(text) <= TEXT_CHARS else text[:TEXT_CHARS - 1].rstrip() + "…"
 
 
+CHECKER_KEYS = ("kind", "outcome", "reason", "ms", "model")
+
+
+def _checked(row: Dict[str, Any]) -> Dict[str, Any]:
+    """(2.0) What the checker said of the call (`checker` of the hook log row), for the row: its kind, what the harness did, its reason, the time, the model, the files it read,
+    the systems; and the command it judged, where the row has none. Empty when no checker judged it."""
+    found = row.get("checker")
+    if not isinstance(found, dict) or not found.get("kind"):
+        return {}
+    said = {key: found.get(key) for key in CHECKER_KEYS if found.get(key) not in (None, "")}
+    said["reason"] = _clip(said.get("reason"), REASON_CHARS)
+    said["files"] = [_path(item) for item in (found.get("files") or [])[:8]]
+    said["systems"] = [_clip(item, 80) for item in (found.get("systems") or [])[:8]]
+    out: Dict[str, Any] = {"checker": said}
+    if found.get("command"):
+        out["command"] = _clip(found.get("command"))
+    return out
+
+
 def build(rows: List[Dict[str, Any]], shown: int = SHOWN, source: str = "") -> Dict[str, Any]:
     """The entries, oldest first. `kind`: tool (a call that went through), gate (a refusal, or a call sent to a person), prompt (the user sent a message; no text).
     `source`: the name of the subagent whose rows these are (set on each entry); empty for the main session."""
@@ -71,15 +90,19 @@ def build(rows: List[Dict[str, Any]], shown: int = SHOWN, source: str = "") -> D
         if event == "UserPromptSubmit" and not row.get("from_subagent") and not row.get("continuation"):
             entries.append({"at": at, "kind": "prompt"})
             pending.clear()  # what a person stopped or denied never ends: it must not take the end of a later call
+
         elif event == "PreToolUse" and row.get("decision") in ("deny", "ask"):
             target = row.get("target") if isinstance(row.get("target"), dict) else {}
             entries.append({
                 "at": at, "kind": "gate", "tool": name, "tool_kind": str(row.get("tool_kind") or ""), "decision": "held" if common.is_held(row) else row["decision"],  # a call that waits for the person is held, not blocked (C12 RC-4)
                 "rule": str(row.get("kind") or "") or ".".join(str(item) for item in (row.get("by") or [])), "reason": _clip(row.get("reason"), REASON_CHARS),
                 "paths": [_path(item) for item in target.get("paths") or []], "command": _clip(target.get("command")),
+                **_checked(row),
             })
         elif event == "PreToolUse" and name:
-            item = {"at": at, "kind": "tool", "tool": name, "tool_kind": str(row.get("tool_kind") or ""), "paths": [], "seconds": None, "ok": None}
+            item = {"at": at, "kind": "tool", "tool": name, "tool_kind": str(row.get("tool_kind") or ""), "paths": [], "seconds": None, "ok": None, **_checked(row)}
+            if row.get("kind") == "plain-read":
+                item["by"] = "plain-read"  # (2.0) the gate's read list let it through, with no model
             begun = copilot_events.seconds(at)
             alive = [call for call in pending.get(name, []) if begun is None or abs(begun - (copilot_events.seconds(call["at"]) or begun)) <= SAME_CALL_S]  # calls that run together start together
             pending[name] = alive + [item]
@@ -396,6 +419,8 @@ def tree(root: Path, task: str, data: Dict[str, Any]) -> Dict[str, Any]:
             if row["kind"] in ("gate", "tool") and problem(row):
                 node["blocked" if row["kind"] == "gate" else "failed"] += 1
                 problems.append(dict(row, prompt=node["n"]))
+    judged = [row["checker"] for node in nodes for row in node["rows"] if isinstance(row.get("checker"), dict)]  # (2.0) before the rows are cut: the number is the task's
+    checked = (len(judged), sum(float(item.get("ms") or 0) for item in judged))
     kept, per = (RUN_ROWS_KEPT, RUN_ROWS_PER_PROMPT) if has_run(data) else (ROWS_KEPT, ROWS_PER_PROMPT)
     left = kept
     for node in reversed(nodes):
@@ -411,6 +436,7 @@ def tree(root: Path, task: str, data: Dict[str, Any]) -> Dict[str, Any]:
             "prompts": totals["prompts"], "active_s": totals["active_s"], "model_s": totals["model_s"], "tool_s": totals["tool_s"], "subagent_s": totals["subagent_s"], "tool_calls": totals["tool_calls"],
             "turns": sum(item.get("turns", 0) for item in info["prompts"]), "subagents": len(info.get("subagents") or []), "asked": totals["asked"],
             "blocked": sum(node["blocked"] for node in nodes), "failed": sum(node["failed"] for node in nodes),
+            "checked": checked[0], "checked_ms": round(checked[1] / checked[0]) if checked[0] else 0,
         },
     }
 

@@ -196,7 +196,7 @@ def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: d
     outside = check_external(event, ctx, judged, policy)
     if outside:
         return outside
-    if git.kind == gitcmd.APPROVE and not (verdict is not None and verdict[0] == "ask" and _open_task(ctx)):  # a git change with a delete or a network call in the same line is held as the command a rule holds: the person reads the whole line
+    if git.kind == gitcmd.APPROVE and not compiled.handing and not (verdict is not None and verdict[0] == "ask" and _open_task(ctx)):  # a git change with a delete or a network call in the same line is held as the command a rule holds: the person reads the whole line
         return check_git(event, ctx, policy, found, git, unreadable)
     if verdict is None:
         return None
@@ -233,7 +233,7 @@ def _judge_line(line: str, event: HookEvent, compiled: Compiled, protect: Any, e
         return "deny", said, said
     if deny_only:  # a reading to look for a refusal in (a script block): a hold of it is for the line as written to say
         return None
-    if git.kind == gitcmd.APPROVE:
+    if git.kind == gitcmd.APPROVE and not compiled.handing:
         return "ask", git.why, ""
     if verdict is not None:
         return verdict[0], verdict[1], ""
@@ -1082,6 +1082,24 @@ CHECKER_WHY = {  # (2.0) the reason the harness gives for what it made of the ch
 }
 
 
+def _terminal_decided(event: HookEvent, ctx: Context, compiled: Compiled, policy: dict, found: Optional[targets.Targets], judged: Optional[Dict[str, Any]], unreadable: Optional[BaseException]) -> Optional[Decision]:
+    decided = check_terminal(event, ctx, compiled, policy, found=found, judged=judged, unreadable=unreadable)
+    facts = external_facts(judged)  # after check_terminal: an approved outbox call is marked there
+    if facts:  # every call to a listed system leaves its line, whatever rule decided it and also when it went through
+        decided = decided or Decision()
+        decided.facts.update(facts)
+    return decided
+
+
+def checker_may(event: HookEvent) -> bool:
+    """True when the checker can judge this call: the extension can ask it (the first call), or this is its answer (the second); an answer that it cannot run is not."""
+    raw = event.raw.get("harness_checker") if isinstance(event.raw, dict) else None
+    if checker.can_ask(raw):
+        return True
+    answer = checker.answer_of(raw, event.command, event.cwd or "")
+    return answer is not None and answer["kind"] != "unavailable"
+
+
 def check_with_model(event: HookEvent, ctx: Context, policy: dict, decided: Optional[Decision]) -> Optional[Decision]:
     """(2.0) `checker` on: the first call asks the extension to ask the checker (`check`), the second decides from its answer. None: nothing can ask (no extension, or the
     extension says the checker cannot run), and the gate does what it does with `checker` off. An approval the person gave for this exact command is used first."""
@@ -1225,22 +1243,27 @@ def _handle_call(event: HookEvent, ctx: Context, policy: dict, compiled: Compile
         wrong = check_wrapped(event, ctx, judged)
         if wrong:
             return wrong
-        decided = check_terminal(event, ctx, compiled, policy, found=found, judged=judged, unreadable=unreadable)
-        facts = external_facts(judged)  # after check_terminal: an approved outbox call is marked there
-        if facts:  # every call to a listed system leaves its line, whatever rule decided it and also when it went through
-            decided = decided or Decision()
-            decided.facts.update(facts)
+        hand = config.checker(policy) and checker_may(event)  # (2.0) the checker takes a delete, the network and a git change in place of the gate's card (a sensitive file stays a card: reading one is a read to the checker)
+        decided = _terminal_decided(event, ctx, compiled.handed() if hand else compiled, policy, found, judged, unreadable)
         if judged and (judged["passes"] or judged["approved"]) and not (decided and decided.permission == "deny"):
             data = _open_task(ctx)
             if data:  # the call goes through now: the task keeps what let it through, so a run the agent records can say it (core.calls, 1.7.9)
                 calls.note(ctx.root, data["task"], event.command, judged["action"].system, judged["action"].env, judged["action"].verb, judged.get("how", ""), judged.get("code", ""), floor=not judged["action"].named)
             _leave_passes(ctx, judged, data)  # (1.9.37) with or without a task: the program checks the pass before it writes
-        if not judged and (decided is None or decided.is_empty()) and (config.checker(policy) or config.assisted(policy)) and not harnesscmd.only_harness(event.command) and not plainread.plain(event.command, ctx.root, event.cwd or ""):
+        plain = (config.checker(policy) or config.assisted(policy)) and plainread.plain(event.command, ctx.root, event.cwd or "")
+        if not judged and (decided is None or decided.is_empty()) and (config.checker(policy) or config.assisted(policy)) and not harnesscmd.only_harness(event.command) and not plain:
             checked = check_with_model(event, ctx, policy, decided)  # (2.0) no system of a pack, no rule and no plain read: the checker judges it
             if checked is not None:
                 return checked
+            if hand:  # the checker did not judge it: the gate's own rules hold it as before
+                return _terminal_decided(event, ctx, compiled, policy, found, judged, unreadable)
             if config.assisted(policy):
                 return Decision(permission="leave", facts={**(decided.facts if decided else {}), "kind": "leave"})  # (1.9.37) Copilot's model judges it
+        if hand and (decided is None or not decided.permission):  # the checker was not asked (a listed system, a harness command, a plain read) and no other rule held it: the gate's own rules hold it as before
+            decided = _terminal_decided(event, ctx, compiled, policy, found, judged, unreadable)
+        if plain and (decided is None or not decided.permission):  # (2.0) the read list let it through, with no model: the Agent actions tab says so
+            decided = decided or Decision()
+            decided.facts.setdefault("kind", "plain-read")
         return decided
     if not event.paths:
         return Decision(permission="deny", reason=rules.write_no_path(event.tool_name), facts={"kind": "write-no-path"})

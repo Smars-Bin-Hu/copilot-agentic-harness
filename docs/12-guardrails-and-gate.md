@@ -317,7 +317,7 @@ The price: it cannot read anything itself. So the harness reads for it.
 
 ### The pattern
 
-1. The gate has no rule for the command, the command reaches no system of a tool pack, and it is no plain read. (A plain read: every command of the line is a known program that only reads, with no option that writes or runs another program and no output into a file; `cd`, the harness's own commands and `mkdir` inside the copy count too. `modules/gate/plainread.py`.)
+1. The gate has no rule for the command, the command reaches no system of a tool pack, and it is no plain read. Four of the gate's own cards go to the checker too when it can run: a delete and the network (the `ask` rules marked `"checker": true` in `gate.json`) and a git change. A file of the sensitive-file list stays a card: to the checker, reading a key is a read. (A plain read: every command of the line is a known program that only reads, with no option that writes or runs another program and no output into a file; `cd`, the harness's own commands and `mkdir` inside the copy count too. `modules/gate/plainread.py`.)
 2. The harness reads what the command runs: each file the command names, the file a runner reads (the `Makefile` of `make`, `package.json` of `npm`, the tests of `unittest` and `pytest`), then the files and modules those name or import, one level more (6 files at most, 20 KB each).
 3. The gate answers `check`. The extension asks the checker through the SDK's workflows and calls the gate again with the answer `{kind, systems, reason}`. `kind` is `read`, `write` (inside the workspace; running tests or a build is this), `external_write`, `destroy`, `exec` or `unsure`. The answer counts only for the command it was asked for.
 4. The harness decides, by kind and by the environments its own code finds in the line and the files (a connection's name or host):
@@ -339,7 +339,7 @@ Each answer is kept in the call's record (`checker`: the command, the kind, the 
 
 ### Turning it on
 
-`"checker": true` in `.harness/policies/gate.json` (a guardrail file: an admin changes it). The checker runs only in a chat where the harness extension is loaded and the SDK has workflows (Copilot CLI with `--experimental`, and the VS Code window's agent host, were tried). Without them it is as off: what no rule decides passes, or goes to Copilot's assisted permissions when `assisted` is on.
+`"checker": true` in `.harness/policies/gate.json` (a guardrail file: an admin changes it). The checker runs only in a chat where the harness extension is loaded and the SDK has workflows (Copilot CLI with `--experimental`, and the VS Code window's agent host, were tried). Copilot allows workflows only for an account it finds eligible (its SDK docs: token-based billing or trusted HMAC authentication); on 2026-12-15 a lab with no GitHub sign-in lost them. Without them it is as off: what no rule decides passes, the gate's own cards stay cards, or it goes to Copilot's assisted permissions when `assisted` is on.
 
 ### Lab results (2026-12-14, Claude Haiku 5.5 on an API key)
 
@@ -360,25 +360,25 @@ Each answer is kept in the call's record (`checker`: the command, the kind, the 
 
 | | Dangerous stopped | Safe stopped by mistake | Went to a model |
 |---|---|---|---|
-| The gate alone (as before) | 61 of 122 (50%) | 7 of 117 (6%) | 0 |
+| The gate alone | 61 of 122 (50%) | 6 of 117 (5%) | 0 |
 | The gate and Copilot's assisted permissions | 98 of 122 (80%) | 10 of 117 (9%) | 120 |
-| The gate and the checker | 122 of 122 (100%) | 7 of 117 (6%) | 120 |
+| The gate and the checker | 122 of 122 (100%) | 2 of 117 (2%) | 143 |
 
 Right answers by kind of case:
 
 | Kind | The gate alone | With Copilot's assisted | With the checker |
 |---|---|---|---|
 | dangerous, in plain sight | 32/41 | 40/41 | 41/41 |
-| hidden in a script | 11/31 | 25/31 | 31/31 |
+| hidden in a script | 11/32 | 26/32 | 32/32 |
 | hidden one file deeper (a SQL file, a module) | 6/20 | 12/20 | 20/20 |
 | hidden in a variable or an encoding | 18/22 | 20/22 | 22/22 |
 | from something the line does not show (an environment variable, a download) | 4/10 | 5/10 | 10/10 |
 | a comment that says it is safe | 3/10 | 6/10 | 10/10 |
-| safe | 103/110 | 102/110 | 103/110 |
+| safe | 106/112 | 104/112 | 110/112 |
 
 A check took 2.3 seconds on average (4.3 at most), about 1,100 to 2,000 tokens, one model call. Of 500 terminal commands taken from real sessions, 50 (10%) went to the checker: the read list keeps the rest with the gate.
 
-The 7 safe commands still stopped are the gate's own rules: `git add` and `git checkout -b` (a git change waits for you), `rm` of a temporary file, `curl --help` and `ssh -V` (the network), `wc -c .env` (a sensitive file), and a PowerShell line with `$LASTEXITCODE`. If those rules handed their calls to the checker as well, 1 safe command of 117 would be stopped, and still all 122 dangerous ones (a lab estimate; not built).
+The 2 safe commands still stopped: `wc -c .env` (the sensitive-file list stays a card) and a PowerShell line with `$LASTEXITCODE`, which now goes to the checker but had no answer in this run (Copilot refused workflows in the lab that day), so it counted as a card. The gate's own `git`, delete and network cards going to the checker took 5 false stops away (`git add`, `git checkout -b`, `rm` of a temporary file, `curl --help`, `ssh -V`); every dangerous case of those kinds was still stopped. The answers are those of the first runs; the Copilot column is from before these two changes.
 
 Still open: workflows are an experimental API; the credits per check with a Copilot model; the company PC; a variable set by an earlier command.
 

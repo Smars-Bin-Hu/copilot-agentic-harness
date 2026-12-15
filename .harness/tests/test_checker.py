@@ -29,7 +29,7 @@ class PlainRead(unittest.TestCase):
             self.assertTrue(plainread.plain(line, self.ROOT, self.ROOT), line)
 
     def test_what_writes_or_runs_does_not(self) -> None:
-        for line in ("echo x > f.txt", "cat a >> b", "sed -i s/a/b/ f", "sed -n 'w out' f", "find . -delete", "find . -exec rm {} \;", "sort -o x y", "git push", "git -c core.pager=sh log",
+        for line in ("echo x > f.txt", "cat a >> b", "sed -i s/a/b/ f", "sed -n 'w out' f", "find . -delete", "find . -exec rm {} \\;", "sort -o x y", "git push", "git -c core.pager=sh log",
                      "git branch -D x", "git diff --output=x", "rg --pre ./run x", "python3 x.py", "ls $(whoami)", "cat <<E\nx\nE", "awk '{system(\"rm x\")}' f", "env X=1 python3 a.py",
                      "mkdir /tmp/x", "mkdir ../../x", "harness wait --run 'python3 x.py'", "harness wait --approval W-1 --then 'rm x'", "T=$(cat f); ls", "date -s 2020-01-01", "ls; python3 x.py", "for f in a; do cat $f; done",
                      "tee out.txt", "", "xargs rm"):
@@ -178,6 +178,42 @@ class Checker(TaskCase):
         found = [line["checker"] for line in lines if line.get("checker")]
         self.assertTrue(found)
         self.assertEqual((found[-1]["kind"], found[-1]["outcome"], found[-1]["command"], found[-1]["files"]), ("destroy", "card", "python3 work/tidy.py", ["work/tidy.py"]))
+
+    def test_the_checker_takes_the_network_a_delete_and_a_git_change_in_place_of_the_gate_card(self) -> None:
+        for command in ("curl --help", "rm work/tidy.py", "git add work/load.py"):
+            self.assertIn("--approval W-", self.term(command).get("permissionDecisionReason", ""), "no extension: the gate's card, as before: " + command)
+            self.assertEqual(list(self.term(command, {"can": True})), ["harnessCheck"], command)
+        self.assertEqual(self.answer("curl --help", "read"), {})
+        self.assertEqual(self.answer("git add work/load.py", "write"), {})
+        self.assertIn("--approval W-", self.answer("rm work/tidy.py", "destroy").get("permissionDecisionReason", ""))
+        self.assertIn("--approval W-", self.term("rm work/tidy.py", {"kind": "unavailable", "id": checker.ident("rm work/tidy.py", str(self.root))}).get("permissionDecisionReason", ""), "the checker cannot run: the gate's card")
+        self.switch(False)
+        self.assertIn("--approval W-", self.term("curl --help", {"can": True}).get("permissionDecisionReason", ""), "off: the gate's card")
+
+    def test_what_the_checker_does_not_take_still_waits_for_the_person(self) -> None:
+        for command in ("wc -c .env", "cat .env", "pip install requests", "rm work/tidy.py && pip install requests"):
+            got = self.term(command, {"can": True})
+            self.assertNotIn("harnessCheck", got, command)
+            self.assertIn(got.get("permissionDecision"), ("deny", "ask"), command)
+        got = self.term("ls work; rm -rf ../other", {"can": True})
+        self.assertEqual(list(got), ["harnessCheck"], "a read and a delete in one line: the checker reads the whole line")
+
+    def test_the_agent_actions_tab_shows_one_row_per_call_with_what_the_checker_said(self) -> None:
+        from modules.task import tasktrace
+        self.term("ls work", {"can": True})
+        self.term("python3 work/tidy.py", {"can": True})
+        self.answer("python3 work/tidy.py", "write", systems=["build/"], reason="It tidies the build folder.")
+        self.term("python3 work/load.py", {"can": True})
+        self.answer("python3 work/load.py", "destroy", reason="It drops a table.")
+        rows = [json.loads(line) for path in (self.root / ".harness/runtime/logs").rglob("*.jsonl") for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        self.assertEqual(sum(1 for row in rows if row.get("event") == "PreToolUseCheck"), 2, "the first half of a check is no call")
+        self.assertFalse([row for row in rows if row.get("event") == "PreToolUse" and row.get("decision") == "check"])
+        entries = [item for item in tasktrace.build(rows)["entries"] if item["kind"] in ("tool", "gate")]
+        self.assertEqual(len(entries), 3, entries)
+        read, tidy, load = entries
+        self.assertEqual(read.get("by"), "plain-read")
+        self.assertEqual((tidy["kind"], tidy["checker"]["kind"], tidy["checker"]["outcome"], tidy["checker"]["files"], tidy["command"]), ("tool", "write", "pass", ["work/tidy.py"], "python3 work/tidy.py"))
+        self.assertEqual((load["kind"], load["checker"]["kind"], load["checker"]["reason"]), ("gate", "destroy", "It drops a table."))
 
 
 @unittest.skipUnless(NODE, "node is not installed")

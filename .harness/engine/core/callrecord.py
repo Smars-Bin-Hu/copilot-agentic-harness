@@ -56,7 +56,7 @@ def build(
     record: Dict[str, Any] = {
         "surface": event.surface,
         "engine": engine,
-        "event": event.event,
+        "event": "PreToolUseCheck" if event.event == "PreToolUse" and outcome == "check" else event.event,  # (2.0) the first half of a check is no call: every reader that counts PreToolUse rows passes it by
         "session_id": event.session_id,
         "tool_name": event.tool_name,
         "agent_type": event.agent_type,

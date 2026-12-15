@@ -576,6 +576,19 @@ def _expand(tokens: List[str], variables: Dict[str, str]) -> List[str]:
     return out
 
 
+_COMPARE = frozenset("-eq -ne -gt -ge -lt -le -ceq -cne -ieq -ine -like -notlike -match -notmatch".split())
+_VALUE = re.compile(r"^(?:-?\d+(?:\.\d+)?|\$\w+|'[^']*'|\$(?:true|false|null))$", re.IGNORECASE)
+
+
+def _power_condition(tokens: List[str], line: str) -> bool:
+    """(2.0) True for the three words `$name -op value` that are the whole condition of a PowerShell `if (...) {`, `elseif (...) {` or `while (...) {` of the line: a comparison, no program.
+    A POSIX shell cannot run that line (an `if` with no `then`), so it is read as PowerShell reads it. Anything more (a call, `$(...)`, a string with a `$`) is held as before."""
+    if len(tokens) != 3 or not re.match(r"^\$\w+$", tokens[0]) or tokens[1].lower() not in _COMPARE or not _VALUE.match(tokens[2]):
+        return False
+    shape = r"(?:^|[;{}]|\s)(?:if|elseif|while)\s*\(\s*" + r"\s+".join(re.escape(word) for word in tokens) + r"\s*\)\s*\{"
+    return re.search(shape, line or "", re.IGNORECASE) is not None
+
+
 def _head(tokens: List[str]) -> Optional[str]:
     """The word that names the program of a segment: the first one that is not a wrapper, an environment setting, an option or a number."""
     for token in tokens:
@@ -1066,6 +1079,8 @@ def _scan(text: str, systems: Dict[str, Any], programs: Dict[str, List[str]], de
                 _scan(inner, systems, programs, depth + 1, found, variables, ctx)
             continue
         head = _head(tokens)
+        if head is not None and head.startswith("$") and _power_condition(tokens, ctx.line):  # (2.0) `if ($LASTEXITCODE -eq 0) { ... }`: a comparison in a PowerShell condition, no program
+            continue
         if head is not None and (head.startswith("$") or re.match(r"%\w+%", head)):  # a program the gate cannot read the name of: it may be a listed one (`%P%cmd` is `cmd`'s variable)
             word = _VARIABLE.match(head)
             name = (word.group(1) or word.group(2)) if word else ""

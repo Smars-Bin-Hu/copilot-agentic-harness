@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Pattern, Tuple
@@ -185,6 +186,9 @@ class Compiled:
         ] if self.owned else []
         self.deny = [(re.compile(expand(rule["pattern"], ""), re.IGNORECASE), messages.pick(rule["why"])) for rule in policy["terminal"]["deny"]]
         self.ask = [(re.compile(expand(rule["pattern"], ""), re.IGNORECASE), messages.pick(rule["why"])) for rule in policy["terminal"]["ask"]]
+        # (2.0) The ask rules marked `"checker": true` (a delete, the network): with the checker on, their calls go to the checker in place of a card, as does a git change. A file of the sensitive-file list stays a card: to the checker, reading it is a read.
+        self.handover = frozenset(messages.pick(rule["why"]) for rule in policy["terminal"]["ask"] if rule.get("checker") is True)
+        self.handing = False
         # A `.git` folder is never written by an agent (A4); a target repository's refused_paths are not written either.
         self.repos: List[Tuple[str, Path, List[Tuple[str, Pattern[str]]]]] = [
             (name, path, [(item, repo_paths.glob_regex(item)) for item in refused if item.strip() != ".git/**"])
@@ -249,3 +253,10 @@ class Compiled:
                     if regex.match(relative):
                         return name, relative, pattern
         return None
+
+    def handed(self) -> "Compiled":
+        """A copy that holds none of the calls the checker takes (`handover`, a git change): what still waits there is a rule the checker does not judge."""
+        other = copy.copy(self)
+        other.ask = [(regex, why) for regex, why in self.ask if why not in self.handover]
+        other.handing = True
+        return other

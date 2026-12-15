@@ -10,7 +10,6 @@
   skill check [name|path ...]  is a skill well formed? (every skill of every place that keeps skills when none is named)
   skill list [--domain D] [--task T] [--owner O]  every skill, wherever it is kept, with what it fits and whether the company has taken it in
   skill show <name> [<name>]   the SKILL.md of one or more skills, wherever they are kept
-  skill fit [--task T]         the skills of the whole catalog that fit the task's REQ.md, PLAN.md and TODO.md best, with the steps each fits
   skill budget                 what skills cost: the ones every chat carries, the ones every task is told of, the rest
   skill pin|unpin <name>       the skills the `/ Skill` menu of the board lists (a person only)
   skill intake [path]          take in a skill from outside: scan it into numbered paragraphs (in a kb task), or --check / --candidates a scan made before
@@ -169,16 +168,6 @@ def show_skills(names):
     return answer if shown else {"error": " ".join(answer["errors"]), "exit_code": 1}
 
 
-def fit_skills(task):
-    """`skill fit`: the skills the task may use, ranked by the words of its REQ.md, PLAN.md and TODO.md. Reads only."""
-    from core import skillfit
-    from modules.task import task as task_ops
-
-    root = repo_root()
-    folder = task_ops.resolve(root, task or "")
-    return skillfit.report(root, folder, task_ops.read(root, folder))
-
-
 def skill_budget():
     from core import skillcatalog
 
@@ -295,9 +284,6 @@ def build_parser() -> argparse.ArgumentParser:
     skill_show = skill_commands.add_parser("show", help="the SKILL.md of one or more skills by name, wherever they are kept, and their folders")
     skill_show.add_argument("names", nargs="+", metavar="name", help="the skill's name; several names give several skills in one call")
     skill_show.set_defaults(handler=lambda a: show_skills(a.names))
-    skill_fit = skill_commands.add_parser("fit", help="the skills of the whole catalog that the task may use, ranked by the words of its REQ.md, PLAN.md and TODO.md: the 12 that fit best (name, description, score) and the 1 or 2 steps of TODO.md each fits best. Reads only")
-    skill_fit.add_argument("--task", default="", help="the task (its folder or name); left out, the one open task")
-    skill_fit.set_defaults(handler=lambda a: fit_skills(a.task))
     skill_budget_cmd = skill_commands.add_parser("budget", help="what skills cost: the skills Copilot loads into every chat, those named in every task (no attribute), and the rest, named only where they fit: count and bytes of names and descriptions")
     skill_budget_cmd.set_defaults(handler=lambda a: skill_budget())
     skill_pin = skill_commands.add_parser("pin", help="pin a skill: the `/ Skill` menu of the board lists only the pinned skills (none pinned: all). It does not change what an agent is told. A person at a terminal only")

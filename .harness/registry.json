@@ -330,7 +330,6 @@
         ".harness/tests/test_skillpins.py",
         ".harness/tests/test_skillstab.py",
         ".harness/tests/test_skillinject.py",
-        ".harness/tests/test_skillfit.py",
         ".harness/tests/test_kbtranslate.py",
         ".harness/tests/test_taskreview.py",
         ".harness/tests/test_reviewcheck.py",

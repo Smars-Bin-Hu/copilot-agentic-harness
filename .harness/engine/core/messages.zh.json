@@ -1508,7 +1508,6 @@
   "skills.why.repos": "仓库 {value}",
   "skills.why.systems": "系统 {value}",
   "skills.why.general": "每个任务",
-  "skill.fit.next": "只有当 skill 的描述对得上这个任务真正要做的事时才采用。写进 TODO.md 的“这个任务用的 skill”一节：一行一个，`- <skill 名>：<在这个任务的什么时候用>`。留空也可以。",
   "domain.list.none": "没有 domain skill。它们放在 <知识库>/domains/<domain>/skills/<skill>/SKILL.md。",
   "event.domain": "登记了 domain",
   "kb.index.bad_line": "objects/index.jsonl 第 {line} 行不是一个 JSON 对象：{error}",

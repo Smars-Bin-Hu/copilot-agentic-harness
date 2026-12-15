@@ -15,6 +15,7 @@ from support import HarnessTestCase, use_packs
 
 from core import approvals, config
 from taskcase import NAME, TaskCase
+from core import writepass
 
 
 class AdoPrGate(TaskCase):
@@ -234,6 +235,7 @@ class AdoPrProgram(HarnessTestCase):
 
     def ado(self, *arguments: str) -> subprocess.CompletedProcess:
         base = {key: value for key, value in os.environ.items() if not key.startswith(("HARNESS_CONNECTION_", "ADO_"))}
+        writepass.leave(self.root, "ado", ["--conn", "t1", *arguments], "approved")  # what the gate leaves when it lets the write through (1.9.37): these tests are about the program after that
         return subprocess.run([sys.executable, str(self.program), "--conn", "t1", *arguments], cwd=str(self.root), capture_output=True, text=True, check=False, env={**base, "HARNESS_ROOT": str(self.root), **self.mine})
 
     def sent(self, method: str) -> list:

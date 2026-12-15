@@ -22,7 +22,7 @@ import json
 import os
 import re
 
-from core import autorunfiles, calls, govern, messages, pinfiles, procenv, reach, repo_paths, connections, targets, tasks, unseen
+from core import autorunfiles, calls, govern, messages, pinfiles, procenv, reach, repo_paths, connections, targets, tasks, unseen, writepass
 from core import gitcard as gitcard_core
 from core import termcard
 from core import systems as systems_mod
@@ -476,8 +476,23 @@ def judge_external(event: HookEvent, ctx: Context) -> Optional[Dict[str, Any]]:
     best["offers"] = _offers(offers)
     if len(stopped) > 1:  # why each part of the line is held (the card names each system and says why)
         best["holds"] = [{"system": item["action"].system, "env": item["action"].env, "zone": getattr(item["action"], "zone", ""), "note": getattr(item["action"], "note", ""), "opens": bool(item.get("offer"))} for item in stopped]
+    best["all"] = results  # (1.9.37) every part of the line: each write that goes through leaves its own pass (`_leave_passes`)
     best["hint"] = (({**systems, **bare}).get(best["action"].system) or {}).get("hint")  # what to do instead: the system may be one made for a pack that is off, which the tools policy does not list
     return best
+
+
+def _leave_passes(ctx: Context, judged: Dict[str, Any], data: Optional[Dict[str, Any]]) -> None:
+    """(1.9.37, checkpoint 2) The line goes through: each write or run of a pack's program in it leaves one pass (`core.writepass`), which the program takes right before it writes.
+    A write the gate did not let through as written (from a script, another program, a model's approval in the gate's place) finds no pass, and the program does not write. Never raises."""
+    try:
+        minutes = approvals.minutes(ctx.policy(POLICY_NAME))
+    except Exception:  # noqa: BLE001 - the default time
+        minutes = writepass.DEFAULT_MINUTES
+    for item in judged.get("all") or [judged]:
+        action = item.get("action")
+        if action is None or action.verb not in (external.WRITE, external.EXEC) or not action.argv or not action.call:
+            continue
+        writepass.leave(ctx.root, action.call.split(" ", 1)[0], action.argv, str(item.get("how") or judged.get("how") or ""), str((data or {}).get("task") or ""), minutes)
 
 
 def _worst_zone(action: Any) -> int:
@@ -1157,6 +1172,7 @@ def _handle_call(event: HookEvent, ctx: Context, policy: dict, compiled: Compile
             data = _open_task(ctx)
             if data:  # the call goes through now: the task keeps what let it through, so a run the agent records can say it (core.calls, 1.7.9)
                 calls.note(ctx.root, data["task"], event.command, judged["action"].system, judged["action"].env, judged["action"].verb, judged.get("how", ""), judged.get("code", ""), floor=not judged["action"].named)
+            _leave_passes(ctx, judged, data)  # (1.9.37) with or without a task: the program checks the pass before it writes
         return decided
     if not event.paths:
         return Decision(permission="deny", reason=rules.write_no_path(event.tool_name), facts={"kind": "write-no-path"})

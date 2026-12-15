@@ -457,6 +457,7 @@
         ".harness/tests/fixtures/",
         ".harness/tests/test_ado_pipelines.py",
         ".harness/tests/test_ado_pr.py",
+        ".harness/tests/test_writepass.py",
         ".harness/tests/test_git_card.py",
         ".harness/tests/test_terminal_card.py",
         ".harness/tests/test_connection_find.py",

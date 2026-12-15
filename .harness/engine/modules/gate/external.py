@@ -64,6 +64,7 @@ class Action:
     outputs: Tuple[Tuple[str, str], ...] = ()  # (1.9.18) each output file outside the task folder: (the option and its file as written, where the file lands from the folder the call runs in)
     stdin: bool = False  # (1.9.18) zone "ask": the call gives the gate no statement to read (no text, no script file): the program reads its input, which the gate does not see
     only_words: bool = False  # (1.9.18) every statement is on the read list: the words alone made it a write, so without them (or with the file inside the task folder) the call reads
+    argv: Tuple[str, ...] = ()  # (1.9.37) the words after the program, quotes taken away, as the program will get them: a write that passes leaves its pass with them (`core.writepass`)
     via: str = ""  # zone "unpinned" (1.7.38, C13 FR 5): the connection the call was written for with `harness as <alias> --`: that gives its sign-in, not its server, so the words say how to write the server
 
     def facts(self) -> Dict[str, Any]:
@@ -1055,7 +1056,7 @@ def _scan(text: str, systems: Dict[str, Any], programs: Dict[str, List[str]], de
                     elif read.state:  # a file the gate cannot judge: the call is at least a write
                         verb = inputfiles.strictest([verb, WRITE])
                         file, file_why = (read.file, read.state) if verb == WRITE else ("", "")
-            found.append(Action(name, environment(system, line), verb or WRITE, target, " ".join(tokens), named=verb is not None and file_why not in ("unread", "twice"), call=call, file=file, file_why=file_why))
+            found.append(Action(name, environment(system, line), verb or WRITE, target, " ".join(tokens), named=verb is not None and file_why not in ("unread", "twice"), call=call, file=file, file_why=file_why, argv=tuple(tokens[start + 1:])))
             continue
         if start is not None:
             continue  # the program of a listed system, none of whose systems owns this call: judged, and nothing to hold

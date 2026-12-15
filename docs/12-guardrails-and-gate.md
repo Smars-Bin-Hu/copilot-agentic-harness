@@ -199,9 +199,9 @@ When a call is held or refused, the agent is told to tell you what the call is f
 
 What the line cannot show: a build or test tool, a scheduled job or a git hook can start a script that writes, and the line never names the program. The list is in the [tool pack protocol](../.harness/contracts/toolpack/README.md#what-the-gate-reads-and-what-it-cannot-1725).
 
-**2. When the program writes (next).** A tool pack's own program (for example `ado`) can ask the harness right before it writes: is this exact write approved, or inside the linked items you opened? If not, it does not write, and the request lands on the task page. However the agent started the program, the write goes through this check, so the gaps of checkpoint 1 close for that program.
+**2. When the program writes (`ado` since 1.9.37; `sqlcmd` next).** When the gate lets a write of `ado` through as written (you approved it, you opened the connection or its linked items), it leaves a pass for exactly that write: used once, for ten minutes. Right before `ado` writes, it takes the pass. With none it does not write, and tells the agent to run the write on its own line, where the gate judges it. So a write the gate never saw as a write does not happen: one in a script or a loop, one in another spelling, or one a model approved in the gate's place.
 
-Its limits: the program cannot tell you from the agent, so a write you type by hand would ask you too; and an agent could skip the program and call the service's web address itself. The opening gets small; it does not close. For Azure DevOps it gets smaller still at checkpoint 1: a `curl`, `wget`, `Invoke-WebRequest`, `Invoke-RestMethod`, `iwr` or `irm` to `dev.azure.com`, to `*.visualstudio.com` or to the address of a connection is judged like `az rest` (a read runs, a write is held, a delete is refused and the agent is told to use `ado`). A call to any other address asks you as before, and so does one that saves to a file (`-o`, `-OutFile`, a `wget` that does not print): use `>` into the task folder.
+Its limits: the program cannot tell you from the agent, so a write you type by hand in a terminal is refused too (approve it on the task page instead); and an agent could skip the program and call the service's web address itself. The opening gets small; it does not close. For Azure DevOps it gets smaller still at checkpoint 1: a `curl`, `wget`, `Invoke-WebRequest`, `Invoke-RestMethod`, `iwr` or `irm` to `dev.azure.com`, to `*.visualstudio.com` or to the address of a connection is judged like `az rest` (a read runs, a write is held, a delete is refused and the agent is told to use `ado`). A call to any other address asks you as before, and so does one that saves to a file (`-o`, `-OutFile`, a `wget` that does not print): use `>` into the task folder.
 
 ## The agent is told a little at a time
 
@@ -251,6 +251,4 @@ Its limits: the model can be wrong, and a company can switch it off. A program t
 ## What comes next: record first, then check
 
 1. **Record.** Each tool pack program reports every write it really made. The board puts the real writes beside the approved ones and marks a write that nobody approved. This costs you nothing, and it shows whether agents look for other ways when a call is held. It comes with the work on watching agents in real work.
-2. **Check.** Before the first workflow that writes to an outside system with nobody watching (for example, a failed pipeline that starts a task by itself), the program also refuses a write that has no approval, and asks you on the task page.
-
-Until then, the work is started by you and you see each held call, so checkpoint 1 is enough.
+2. **Check.** Done for `ado` in 1.9.37 (checkpoint 2 above). Next: the same for the database programs, before the first workflow that writes to an outside system with nobody watching (for example, a failed pipeline that starts a task by itself).

@@ -259,6 +259,9 @@ def attach(root: Path, raw_task: str, session_id: str, surface: str = "vscode", 
             atomic_write(path, data)
         state["active_task"] = task
         state.pop("after_review", None)  # a task picked up ends the checks after the close this session was doing (1.8.18)
+        from . import tasklife  # noqa: PLC0415 - it needs this module
+
+        told = tasklife.skill_hint(root, data, state, reasons=True)  # the turn that opens the task has had no prompt of the task yet, so the skills that fit it are named here, with what each is for; the chat remembers it was told
         head = (state["modules"].get("task") or {}).get("prompt")
         if isinstance(head, dict):  # 1.9.15: the turn that picks the task up: the lines of its QUESTIONS.md ticked before now are not this turn's (`autorun.adopt_ticks`); the prompt came before the task was this session's
             try:
@@ -278,11 +281,9 @@ def attach(root: Path, raw_task: str, session_id: str, surface: str = "vscode", 
     }
     if found.configured:
         result.update(branch=data["branch"], target_repos=found.names())
-    from core import kindskills  # noqa: PLC0415
-
-    told = kindskills.hint(root, str(data.get("kind") or ""), reasons=True)  # the turn that opens the task has had no prompt of the task yet, so the skills of its kind are named here too
     if told:
-        result["kind_skills"] = told
+        result["skills"] = told
+        result["kind_skills"] = told  # the key of 1.9, the same text
     return result
 
 

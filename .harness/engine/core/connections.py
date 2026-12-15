@@ -742,6 +742,20 @@ def calls(root: Path, every: bool = False) -> List[Dict[str, Any]]:
     return out
 
 
+def pack_skills(root: Path, pack: str) -> List[str]:
+    """The names of a tool pack's skills, from the skill catalog (2.0): the skills of the pack, where they are, under their own names. Never raises: a catalog that cannot be read gives no names."""
+    if not pack:
+        return []
+    try:
+        from . import skillcatalog  # noqa: PLC0415 - late: it reads the registers
+
+        from . import skillcheck  # noqa: PLC0415
+
+        return sorted({str(item["name"]) for item in skillcatalog.entries(root, ("pack",)) if item["owner_name"] == pack and len(str(item["name"])) <= 80 and skillcheck.NAME.match(str(item["name"]))})  # a name from outside: a plain skill name only
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def brief(root: Path, alias: str, call: str = "") -> Dict[str, Any]:
     """What an agent needs to use a connection that a prompt names (1.7.20): `{alias, env, type, label, fields, toolpack, skills, program, call}`. `fields` are the connection's own (org, project, ...), never the
     identity; `skills` and `program` come from the tool pack of the type; `call` is the test command, a way to see the program and its options only when no tool pack gives skills."""
@@ -752,9 +766,7 @@ def brief(root: Path, alias: str, call: str = "") -> Dict[str, Any]:
     fields = {field: str(server.get(field) if server.get(field) not in (None, "") else spec.get("default", "")) for field, spec in (kind.get("fields") or {}).items() if field not in SECRET_FIELDS and isinstance(spec, dict)}
     pack = str(kind.get("toolpack") or "")
     lost = toolpacks.missing_for(root, alias)
-    folder = (toolpacks.installed(root).get(pack) or {}).get("folder") if pack else None
-    put = (toolpacks.ledger(root)["packs"].get(pack) or {}).get("skills") or []  # the names in .github/skills/: the company's word leads them (1.7.30)
-    skills = sorted(str(one) for one in put) or (sorted(item.name for item in (folder / "skills").iterdir() if item.is_dir()) if isinstance(folder, Path) and (folder / "skills").is_dir() else [])
+    skills = pack_skills(root, pack)
     return {"alias": alias, "env": str(server.get("env") or ""), "type": str(server.get("type") or ""), "label": str(kind.get("label") or ""), "about": " ".join(str(server.get("about") or "").split()),
             "fields": {key: value for key, value in fields.items() if value}, "toolpack": pack, "skills": skills, "program": str((kind.get("cli") or [""])[0]), "call": call, "how": call_line(kind, server, alias) if kind and not type_problems(kind) else "", "missing": lost,
             "signin": bool(_way(kind, server).get("identity") == "tool" and not identity_of(read_env(root), alias, kind, server))}

@@ -2,17 +2,17 @@
 
   company/company.json      { "skill_prefix": "<word>" }
   company/standards/        code-standards.md, read where it is (`standards.py`)
-  company/skills/           `<prefix>-<name>/`, copied to `.github/skills/`: Copilot finds a skill there only
+  company/skills/           `<prefix>-<name>/`, read where they lie (2.0: `core.skillcatalog`; before 2.0 they were copied to `.github/skills/`, so Copilot listed them in every chat)
   company/instructions/     `<name>.instructions.md`, any number, copied to `.github/instructions/` as `<skill_prefix>-<name>.instructions.md` (1.7.38), for the same reason;
                             `knowledgebase.instructions.md` keeps its name: it replaces the one the harness ships. A file that left the content is taken back by a sync a person asked for
   company/tools/            packs.json (`{"use": ["ado", ...]}`: the factory packs of `.harness/toolpacks/` this company turns on), packs/<name>/: a tool pack
-                            the company wrote (core.toolpacks); both are read where they lie, and `sync` copies only their skills to `.github/skills/` (1.7.30);
+                            the company wrote (core.toolpacks); both are read where they lie, skills included;
                             connections.json (`{"connections": {...}}`), copied to `.harness/policies/connections.company.json` (1.7.17). These paths are fixed:
                             pack, update and sync count on them
                             computer.json (`{"ca_bundle": {host, proxy}, "tool_folders": [{label, hint}]}`), copied to `.harness/policies/computer.company.json` (1.7.31)
   company/manifest.json     what a package holds; made by `pack`, written last by `update`
 
-`sync` makes the copies, and never touches any other file. `pack` makes a zip of what git has in the knowledge base;
+`sync` makes the copies (instructions and the two policy files; 2.0: no skill), moves the skill copies an older version made to a backup folder when each is provably the same as its source (`take_back_old`), and never touches any other file. `pack` makes a zip of what git has in the knowledge base;
 `update` puts one in place, for a team with no git server to pull from. It keeps a copy of the files changed here first.
 `update --apply` is for a person at a terminal. `folder_update` (1.7.38) is the same for a folder of git: a pull, listed first, never replacing a commit of this copy.
 """
@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -50,7 +51,7 @@ COMPUTER_COPY = ".harness/policies/computer.company.json"
 NOT_CONTENT = {".git", ".DS_Store", "Thumbs.db"}
 PLACEHOLDER = {"README.md", ".gitkeep"}  # what an empty knowledge base ships with
 BACKUP_DIR = "company-backup"
-COPIES_LEDGER = "company-copies.json"  # in `.harness/runtime/`: the skills the last sync put in `.github/skills/`; with it a sync takes back a copy whose name the company has left (a new `skill_prefix`)
+COPIES_LEDGER = "company-copies.json"  # in `.harness/runtime/`: the skills (before 2.0) and instruction files the last sync put in `.github/`; with it a sync takes back a copy whose name the company has left (a new `skill_prefix`)
 SHOWN = 20
 DIFF_SHOWN = 200  # lines of `diff`; `total` has them all
 GIT_SECONDS = 60
@@ -163,7 +164,7 @@ def git(folder: Path, *arguments: str) -> subprocess.CompletedProcess:
 
 
 def copies(root: Path, folder: Path) -> Dict[str, Any]:
-    """What the company content asks of `.github/`: `pairs` (name, source, target), `refused` (a skill not to copy, and why), `only_here` (ours, no longer in the content)."""
+    """What the company content asks of `.github/`: `pairs` (name, source, target; no skill since 2.0), `refused` (a skill that breaks the rules, and why), `only_here` (always empty since 2.0: the skill copies an older version made are `old_copies`), `files_gone`."""
     wanted = str(read_json(folder / CONFIG_FILE).get("skill_prefix") or "")
     have = skillcheck.company_prefix(root)
     source = folder / "skills"
@@ -181,8 +182,6 @@ def copies(root: Path, folder: Path) -> Dict[str, Any]:
             refused.append({"skill": item.name, "why": say("company.why.prefix", word=have)})
         elif errors:
             refused.append({"skill": item.name, "why": "; ".join(errors)})
-        else:
-            pairs.append((f"{SKILLS_DIR}/{item.name}", item, root / SKILLS_DIR / item.name))
     copied: Dict[str, str] = {}  # the name of a copy -> the file it came from: two files with one copy name would write one over the other
     for item in instruction_sources(folder):
         name = instruction_copy(item.name, have)
@@ -195,17 +194,155 @@ def copies(root: Path, folder: Path) -> Dict[str, Any]:
         pairs.append((CONNECTIONS_COPY, folder / TOOLS_DIR / CONNECTIONS_FILE, root / CONNECTIONS_COPY))
     if (folder / TOOLS_DIR / COMPUTER_FILE).is_file():
         pairs.append((COMPUTER_COPY, folder / TOOLS_DIR / COMPUTER_FILE, root / COMPUTER_COPY))
-    named = {item.name for item in skills}
-    here = root / SKILLS_DIR
-    from . import toolpacks  # the skills a tool pack put are not the company's content
-
-    put = {skill for entry in toolpacks.ledger(root)["packs"].values() for skill in entry.get("skills") or []}
-    only_here = sorted(item.name for item in here.glob(f"{have}-*") if item.is_dir() and item.name not in named and item.name not in put) if have else []
-    # 1.7.38: a copy the last sync put under another word (the company changed `skill_prefix`) is taken back, with the same backup; a skill that is not in the ledger is none of our business
-    left = sorted(name for name in ledger_names(root) if have and not name.startswith(have + "-") and name not in put and (here / name).is_dir())
     here_files = root / INSTRUCTIONS_DIR  # 1.7.38: an instruction copy of the last sync whose file left the content, or whose name the company's word changed
     files_gone = sorted(name for name in ledger_files(root) if name not in copied and name != MAIN_INSTRUCTION and (here_files / name).is_file())
-    return {"pairs": pairs, "refused": refused, "only_here": sorted(set(only_here) | set(left)), "files_gone": files_gone}
+    return {"pairs": pairs, "refused": refused, "only_here": [], "files_gone": files_gone}
+
+
+# --- the skill copies an older version made ----------------------------------------------------------------------------------------------------------------------
+
+LOOSE_WORDS = ("harness", "generic", "domain")  # the first word of the names that are the harness's: never taken back by the rule below, whatever a ledger says
+TREE_MAX = 8 * 1024 * 1024  # the most bytes of one folder read to prove a copy
+KEEP_PARTS = {".git", "__pycache__"}
+
+
+def tree(place: Path) -> Optional[Dict[str, bytes]]:
+    """`{path from the folder: bytes}` of a skill folder without git's folder and the files an OS leaves behind; None when it holds a link (never followed), cannot be read, or is too big."""
+    found: Dict[str, bytes] = {}
+    total = 0
+    try:
+        for here, folders, files in os.walk(str(place), followlinks=False):
+            if any(os.path.islink(os.path.join(here, name)) for name in folders + files):
+                return None
+            folders[:] = sorted(name for name in folders if name not in KEEP_PARTS)
+            for name in sorted(files):
+                if name in NOT_CONTENT:
+                    continue
+                path = Path(here) / name
+                total += path.stat().st_size
+                if total > TREE_MAX:
+                    return None
+                found[path.relative_to(place).as_posix()] = path.read_bytes()
+    except OSError:
+        return None
+    return found
+
+
+def copy_place(root: Path, name: str) -> Tuple[Optional[Path], str]:
+    """`(folder, "")` of `.github/skills/<name>` when it is a plain folder right in that folder (no link; the real path is inside it), else `(None, why)`: why is `missing`, `link` or `unproven`."""
+    if not name or name.startswith(".") or any(mark in name for mark in "/\\:") or name.split("-")[0] in LOOSE_WORDS:
+        return None, "unproven"
+    base = root / SKILLS_DIR
+    place = base / name
+    try:
+        if place.is_symlink():
+            return None, "link"
+        if not place.exists():
+            return None, "missing"
+        if not place.is_dir() or place.resolve().parent != base.resolve():
+            return None, "unproven"
+    except OSError:
+        return None, "unproven"
+    return place, ""
+
+
+def prove_copy(root: Path, name: str) -> Tuple[str, str]:
+    """`(state, why)` of a recorded copy in `.github/skills/`: `same` (it is exactly what a company skill, or a pack's skill as the older version renamed it, is now: the harness made it and nobody changed it),
+    `changed` (it differs: a person changed it, or its source did), `unproven` (no source here to compare with), `link` (it is or holds a link), `missing` (not there any more)."""
+    from . import skillcatalog, toolpacks  # noqa: PLC0415 - they read this module
+
+    place, why = copy_place(root, name)
+    if place is None:
+        return why, ""
+    have = tree(place)
+    if have is None:
+        return "link", ""
+    sources: List[Dict[str, bytes]] = []
+    for item in skillcatalog.roots(root, owners=["company"]):
+        found = item.folder / name
+        if found.is_dir() and not found.is_symlink():
+            one = tree(found)
+            if one is not None:
+                sources.append(one)
+    try:
+        sources += toolpacks.old_renderings(root, name)
+    except (OSError, ValueError):  # a pack that cannot be read is no source
+        pass
+    if not sources:
+        return "unproven", ""
+    return ("same", "") if any(one == have for one in sources) else ("changed", "")
+
+
+
+COPY_WHY = {"changed": "company.copy.why.changed", "unproven": "company.copy.why.unproven", "link": "company.copy.why.link"}  # why an old copy stays: the keys are written out, so the check for unused texts finds them
+
+def old_copies(root: Path) -> List[Dict[str, str]]:
+    """The skill copies an older version made, as its two ledgers record them and as they lie in `.github/skills/` now: `[{name, state, why}]`; `state` as `prove_copy` (a name no longer there is left out).
+    Reads files only."""
+    from . import toolpacks  # noqa: PLC0415
+
+    names = list(ledger_names(root))
+    for entry in toolpacks.ledger(root)["packs"].values():
+        names += [str(one) for one in entry.get("skills") or [] if isinstance(one, str)]
+    out: List[Dict[str, str]] = []
+    for name in dict.fromkeys(names):
+        state, _why = prove_copy(root, name)
+        if state != "missing":
+            out.append({"name": name, "state": state, "why": say(COPY_WHY[state]) if state != "same" else ""})
+    return out
+
+
+def take_back_old(root: Path) -> Dict[str, Any]:
+    """2.0: move the skill copies an older version made out of `.github/skills/`, so Copilot does not list them: a copy a ledger names AND that is the same as its source (`prove_copy`). It goes to
+    `company-backup/<time>/<name>` (the company's) or `toolpack-backup/<time>/skills/<name>` (a pack's), and the name leaves the ledger. A copy that differs, has no source here or is a link stays,
+    with the reason; so does a name no ledger has (a person's own skill). Nothing outside `.github/skills/` of this root is touched, and a second run changes nothing.
+    Returns `{moved: [names], kept: [{name, why}], backup: str, lines: [...]}`."""
+    from . import toolpacks  # noqa: PLC0415
+
+    company_names = ledger_names(root)
+    pack_names = [str(one) for entry in toolpacks.ledger(root)["packs"].values() for one in entry.get("skills") or [] if isinstance(one, str)]
+    moved: List[str] = []
+    gone: List[str] = []
+    kept: List[Dict[str, str]] = []
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    backups: Dict[str, Path] = {}
+    for name in dict.fromkeys(company_names + pack_names):
+        state, _why = prove_copy(root, name)
+        if state == "missing":
+            gone.append(name)
+        elif state != "same":
+            kept.append({"name": name, "why": say(COPY_WHY[state])})
+        else:
+            mine = name in company_names and name not in pack_names
+            base = runtime_dir(root) / (BACKUP_DIR if mine else toolpacks.BACKUP_DIR) / stamp
+            target = base / name if mine else base / "skills" / name
+            place, _ = copy_place(root, name)  # looked at again: the move is of the folder proved just now
+            if place is None:
+                continue
+            try:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                spot, number = target, 1
+                while spot.exists():
+                    number += 1
+                    spot = target.parent / f"{name}-{number}"
+                shutil.move(str(place), str(spot))
+            except OSError as error:
+                kept.append({"name": name, "why": str(error)[:120]})
+                continue
+            moved.append(name)
+            backups.setdefault("company" if mine else "pack", base)
+    if moved or gone:
+        if company_names:
+            write_ledger(root, [name for name in company_names if name not in moved and name not in gone])
+        toolpacks.forget_copies(root, moved + gone)
+        treewatch.poke(root)
+    lines: List[str] = []
+    backup = str(backups.get("company") or backups.get("pack") or "")
+    if moved:
+        lines.append(say("company.copy.moved", n=len(moved), backup=" + ".join(dict.fromkeys(str(one) for one in backups.values()))))
+    if kept:
+        lines.append(say("company.copy.kept", items="; ".join(f"{item['name']} ({item['why']})" for item in kept)))
+    return {"moved": moved, "kept": kept, "backup": backup, "lines": lines}
 
 
 def ledger_names(root: Path) -> List[str]:
@@ -301,7 +438,7 @@ def sync(root: Path, remove: bool = False) -> Dict[str, Any]:
     kept_files = [name for name in ledger_files(root) if (root / INSTRUCTIONS_DIR / name).is_file()]
     write_ledger(root, [Path(name).name for name, _source, _target in plan["pairs"] if name.startswith(SKILLS_DIR + "/")] + kept,
                  [Path(name).name for name, _source, _target in plan["pairs"] if name.startswith(INSTRUCTIONS_DIR + "/") and Path(name).name != MAIN_INSTRUCTION] + kept_files)
-    packs = toolpacks.sync_skills(root)  # the skills of the active tool packs: put, renamed with the company's word, taken back, put again when the version changed
+    packs = toolpacks.sync_skills(root)  # 2.0: puts no skill; moves the skill copies of an older version (the company's and the packs') that are provably the same as their source to the backup folder
     done += [f"{SKILLS_DIR}/{name}" for name in packs["put"] + packs["removed"]]
     if done:
         treewatch.poke(root)  # 1.9.2 (P3): the board rests what it knows of the company's files; a sync that put or took back something tells it
@@ -344,16 +481,11 @@ def difference(name: str, source: Path, target: Path) -> List[Dict[str, str]]:
 
 
 def pack_changes(root: Path) -> List[Dict[str, str]]:
-    """What `sync` would do to the skills of the tool packs: a skill to put, to change, or to take back."""
-    from . import toolpacks
-
+    """What `sync` would do to the skills in `.github/skills/` (2.0): take back each copy an older version made that is provably the same as its source. Never put one."""
     try:
-        plan = toolpacks.skill_plan(root)
+        return [{"path": f"{SKILLS_DIR}/{row['name']}", "change": "remove"} for row in old_copies(root) if row["state"] == "same"]
     except Exception:  # noqa: BLE001 - a broken pack must not stop the comparison
         return []
-    out = [{"path": f"{SKILLS_DIR}/{final}", "change": "change" if (root / SKILLS_DIR / final).is_dir() else "add"} for final, _files, _origin, _name in plan["put"]]
-    kept = {skill for entry in plan["entries"].values() for skill in entry["skills"]}
-    return out + [{"path": f"{SKILLS_DIR}/{skill}", "change": "remove"} for _pack, skill in plan["drop"] if skill not in kept and (root / SKILLS_DIR / skill).is_dir()]
 
 
 def wanted_prefix(folder: Path) -> str:

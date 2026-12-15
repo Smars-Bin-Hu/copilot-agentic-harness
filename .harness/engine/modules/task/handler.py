@@ -147,9 +147,9 @@ def task_text(ctx: Context, data: Dict[str, Any]) -> str:
         lines.append(say("task.inject.board", url=page))
     from . import tasklife  # imported late, as task_ops above
 
-    for hint in (tasklife.kind_hint(ctx.root, data), tasklife.domain_hint(ctx.root, data)):
-        if hint:
-            lines.append(hint)
+    hint = tasklife.skill_hint(ctx.root, data, ctx)  # the skills that fit the task now (a kind, a domain, a repository, a system it has reached): names every prompt, a description the first time
+    if hint:
+        lines.append(hint)
     run = data.get("autorun") if isinstance(data.get("autorun"), dict) else {}
     if run.get("state") == "on":
         lines.append(say("autorun.inject", step=run.get("steps", 0), task=name))
@@ -523,8 +523,8 @@ def on_subagent_start(event: HookEvent, ctx: Context) -> Optional[Decision]:
     if data is not None and event.agent_type.strip().lower() == WORKER:
         from . import autorun, tasklife
 
-        # a subagent's prompt gets no task lines: the skills kept for this kind of task, each with its description, and the names of the task's domain skills (it asks `skill list --domain` for the rest) go here: Copilot lists neither
-        skills = "\n".join(line for line in (tasklife.kind_hint(ctx.root, data, reasons=True), tasklife.domain_hint(ctx.root, data)) if line)
+        # a subagent's prompt gets no task lines: the skills that fit the task, each with its description (the same limits as a prompt), go here: Copilot lists none of them. A worker is a chat of its own: nothing is remembered
+        skills = tasklife.skill_hint(ctx.root, data, ctx, reasons=True, remember=False)
         if not autorun.in_work(data):
             return Decision(context=skills) if skills else None
         if event.agent_id:

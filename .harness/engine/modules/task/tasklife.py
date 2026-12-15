@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from core import config, copilot_events, domainskills, filecache, messages, meter, outbox, tasks
+from core import config, copilot_events, domainskills, filecache, kindskills, messages, meter, outbox, skillcatalog, skillcheck, tasks
 from core.logs import reading_path, session_log_path
 from core.paths import cli_command, repo_root, utc_now
 from core.state import SUBAGENT_ACTIVE_TTL_SECONDS, admin_on, atomic_write, session, state_lock, state_path
@@ -350,6 +350,7 @@ def upgrade(root: Path, raw_task: str, tier: str = "", kind: str = "") -> Dict[s
         elif current and tasks.TIERS.index(tier) < tasks.TIERS.index(current):
             raise CommandError(say("task.upgrade.down", current=label("tier", current), wanted=label("tier", tier)))
         made = add_files(root, task, tier, kind or was)
+        facts_before = skillcatalog.facts(root, data)
         data["tier"], data["kind"] = tier, kind or was
         if kind:
             task_ops.note(data, "kind", f"{was or '-'} -> {kind}")
@@ -358,7 +359,11 @@ def upgrade(root: Path, raw_task: str, tier: str = "", kind: str = "") -> Dict[s
     done = say("task.upgrade.kind.done", task=task, kind=label("kind", kind), tier=label("tier", tier)) if kind else say("task.upgrade.done", task=task, tier=label("tier", tier))
     if not kind and was == "qa":  # more files do not make it another kind of work: the page goes on saying Q&A
         done += say("task.upgrade.kind.hint")
-    return {"task": task, "kind": data["kind"], "tier": tier, "from": current, "made": made, "next": done + next_text(root, task, data, "")}
+    result = {"task": task, "kind": data["kind"], "tier": tier, "from": current, "made": made, "next": done + next_text(root, task, data, "")}
+    news = skill_news(root, facts_before, data) if kind else ""  # the skills of the new kind, in the answer of the command that set it
+    if news:
+        result["skills"] = news
+    return result
 
 
 def set_domains(root: Path, raw_task: str, names: List[str]) -> Dict[str, Any]:
@@ -368,10 +373,15 @@ def set_domains(root: Path, raw_task: str, names: List[str]) -> Dict[str, Any]:
     with task_ops.locked(root, task) as data:
         if data["status"] != "open":
             raise CommandError(say("task.closed", task=task, name=task_ops.name_of(task)))
+        facts_before = skillcatalog.facts(root, data)
         data["domains"] = wanted
         task_ops.note(data, "domain", ", ".join(wanted) or "-")
     found = domainskills.skills(root, wanted)
-    return {"task": task, "domains": wanted, "skills": found, "next": say("domain.next" if found else "domain.next.none")}
+    result = {"task": task, "domains": wanted, "skills": found, "next": say("domain.next" if found else "domain.next.none")}
+    news = skill_news(root, facts_before, data)  # what fits now and did not before: in the answer of the command that set the domain
+    if news:
+        result["skills_new"] = news
+    return result
 
 
 def known_domains(root: Path, names: List[str], new_ok: bool = False) -> List[str]:
@@ -392,22 +402,150 @@ def known_domains(root: Path, names: List[str], new_ok: bool = False) -> List[st
     return wanted
 
 
-def domain_hint(root: Path, data: Dict[str, Any]) -> str:
-    """One line for every prompt of a task with domains: the names of their skills, so the agent knows they exist."""
-    wanted = [name for name in data.get("domains") or [] if isinstance(name, str)]
-    if not wanted:
+# --- the skills that fit a task (2.0): which are named to the agent, and when ---------------------------------------------------------------------------------
+
+NAMES_MAX = 12  # names in the line every prompt carries; the rest are counted (`skills.inject.more`)
+NEW_MAX = 4000  # characters of the lines that describe skills a chat has not been told of, in one turn; the rest wait for the next turn
+WHEN_CAP = 500  # characters of one description in those lines
+PATH_CAP = 200
+NAME_CAP = 80
+REPO_NAMES_MAX = 8  # names of one repository's skills (not taken in), and the repositories that are named
+REPOS_MAX = 5
+TOLD_MAX = 400  # names a chat remembers it has described
+WHY = {"kinds": "skills.why.kinds", "domains": "skills.why.domains", "repos": "skills.why.repos", "systems": "skills.why.systems"}  # written out: the checks that look for unused texts read the names
+CONTROL = "".join(chr(code) for code in list(range(0, 32)) + [127])
+
+
+def clean(text: Any, cap: int) -> str:
+    """Words a skill from outside wrote, made safe to put in a prompt: no control, line-break or invisible format characters (a bidi switch, a zero-width mark), one space between words, cut at `cap`."""
+    import unicodedata
+
+    kept = "".join(" " if char in CONTROL or char in "\u2028\u2029\x85" else char for char in str(text or "")[:4000] if unicodedata.category(char) not in ("Cf", "Cs", "Co"))
+    words = " ".join(kept.split())
+    return words if len(words) <= cap else words[:max(cap - 4, 0)].rstrip() + " ..."
+
+
+def skill_name(item: Dict[str, Any]) -> str:
+    """The name of a skill as it may be said to the agent: a plain skill name of a sane length, else empty (the skill is then not named)."""
+    name = str(item.get("name") or "")
+    return name if len(name) <= NAME_CAP and skillcheck.NAME.match(name) else ""
+
+
+def _why(item: Dict[str, Any], found: Dict[str, List[str]]) -> List[str]:
+    """The facts of the task that made a skill fit, as words (`kind dev`, `domain orders`); a skill with no attribute fits every task."""
+    out: List[str] = []
+    for key in skillcatalog.KEYS:
+        have = [str(word).lower() for word in found.get(key) or []]
+        for word in item["attrs"].get(key) or []:
+            if word in have:
+                out.append(say(WHY[key], value=clean(word, NAME_CAP)))
+    return out or [say("skills.why.general")]
+
+
+def skill_hint(root: Path, data: Dict[str, Any], ctx: Any = None, reasons: bool = False, remember: bool = True) -> str:
+    """What a prompt of a task is told of the skills that fit it (INTERFACE §5 of the 2.0 goal). `ctx`: the hook's context, or a session state; the chat's gate state tells which systems it has reached,
+    and the task's own part of it, which skills this chat has been told of. Never raises: a prompt does not stop for help.
+    Every prompt: one line with the names (at most NAMES_MAX, then a count), one line per repository that has skills the company has not taken in (names only). The turn a skill first fits in this chat:
+    also one line for it with its description, cleaned; at most NEW_MAX characters, the skills that do not fit in are told the next turn.
+    `reasons` (`task new`, `task open`, a worker's start): every skill fitting with its description, up to the same limit; the names line only for those left out. `remember`: not for a worker, which is a chat of its own."""
+    try:
+        return _skill_hint(root, data, ctx, reasons, remember)
+    except Exception:  # noqa: BLE001 - help for the agent: a prompt is never refused for it
         return ""
-    found = domainskills.skills(root, wanted)
-    if not found:
+
+
+def chat_state(ctx: Any) -> Dict[str, Any]:
+    state = getattr(ctx, "state", ctx)
+    return state if isinstance(state, dict) else {}
+
+
+def _skill_hint(root: Path, data: Dict[str, Any], ctx: Any, reasons: bool, remember: bool) -> str:
+    state = chat_state(ctx)
+    modules = state.get("modules") if isinstance(state.get("modules"), dict) else {}
+    gate = modules.get("gate") if isinstance(modules.get("gate"), dict) else {}
+    told = [str(alias) for alias in gate.get("told") or []] if isinstance(gate.get("told"), list) else []
+    found = skillcatalog.facts(root, data, told)
+    fitting = skillcatalog.for_task(root, found)
+    taken: List[Dict[str, Any]] = []
+    seen: set = set()
+    for item in fitting:
+        name = skill_name(item)
+        if item["taken_in"] and name and name not in seen:
+            seen.add(name)
+            taken.append(item)
+    mine = modules.get("task") if isinstance(modules.get("task"), dict) else {}
+    memory = mine.get("skills_told") if isinstance(mine.get("skills_told"), dict) else {}
+    task = str(data.get("task") or "")
+    said = set(str(name) for name in memory.get("names") or []) if memory.get("task") == task and isinstance(memory.get("names"), list) else set()
+    fresh = taken if reasons else [item for item in taken if item["name"] not in said]
+    lines: List[str] = []
+    shown: List[Dict[str, Any]] = []
+    for item in fresh:
+        line = say("skills.inject.line", name=item["name"], path=clean(item["path"], PATH_CAP), when=clean(kindskills.when(item["description"]), WHEN_CAP)) + (say("skills.inject.user") if item["start"] == "user-only" else "")
+        if sum(len(one) + 1 for one in lines) + len(line) <= NEW_MAX:
+            lines.append(line)
+            shown.append(item)
+    out: List[str] = []
+    if shown:
+        why = list(dict.fromkeys(word for item in shown for word in _why(item, found)))
+        out.append(say("skills.inject.new", why=", ".join(why), lines="\n".join(lines)))
+    named = [item for item in taken if not reasons or item not in shown]
+    if named:
+        rest = len(named) - NAMES_MAX
+        more = (" " + say("skills.inject.more", n=rest, task=clean(data.get("name") or task.rsplit("/", 1)[-1], NAME_CAP))) if rest > 0 else ""
+        out.insert(0, say("skills.inject", names=", ".join(item["name"] for item in named[:NAMES_MAX]), more=more))
+    by_repo: Dict[str, List[str]] = {}
+    for item in fitting:
+        name = skill_name(item)
+        if not item["taken_in"] and name and name not in by_repo.setdefault(item["owner_name"], []):
+            by_repo[item["owner_name"]].append(name)
+    for repo in sorted(by_repo)[:REPOS_MAX]:
+        if by_repo[repo]:
+            out.append(say("skills.inject.repo", repo=clean(repo, NAME_CAP), names=", ".join(by_repo[repo][:REPO_NAMES_MAX])))
+    if remember and shown and isinstance(state.get("modules"), dict):
+        names = (list(said) if memory.get("task") == task else []) + [item["name"] for item in shown if item["name"] not in said]
+        state["modules"].setdefault("task", {})["skills_told"] = {"task": task, "names": names[-TOLD_MAX:]}
+    return "\n".join(out)
+
+
+def _told_in_holder(root: Path, data: Dict[str, Any], names: List[str]) -> None:
+    """The chat that holds the task has been told these skills by a command's answer: its next prompt need not describe them again. Never raises."""
+    try:
+        surface, session_id = str(data.get("surface") or "vscode"), str(data.get("session_id") or "")
+        if not session_id or not state_path(root, surface, session_id).exists():
+            return
+        with session(root, surface, session_id) as state:
+            if tasks.open_of(root, state) is None or str(state.get("active_task")) != str(data.get("task")):
+                return
+            mine = state.setdefault("modules", {}).setdefault("task", {})
+            memory = mine.get("skills_told") if isinstance(mine.get("skills_told"), dict) and mine["skills_told"].get("task") == data.get("task") else {}
+            kept = [str(name) for name in memory.get("names") or []] if isinstance(memory.get("names"), list) else []
+            mine["skills_told"] = {"task": data.get("task"), "names": (kept + [name for name in names if name not in kept])[-TOLD_MAX:]}
+    except Exception:  # noqa: BLE001 - the worst is a description said twice
+        pass
+
+
+def skill_news(root: Path, before: Dict[str, List[str]], data: Dict[str, Any]) -> str:
+    """The skills that fit the task now and did not before (`before`: its facts then): a command that changes what the task touches (a kind, a domain) tells the agent in its own answer, as `task new` does.
+    Described as in a first turn (`skills.inject.new`), up to the same limit. Empty when nothing new fits. Never raises."""
+    try:
+        now = skillcatalog.facts(root, data)
+        entries = skillcatalog.entries(root)
+        was = {item["path"] for item in skillcatalog.for_task(root, before, entries)}
+        found = [item for item in skillcatalog.for_task(root, now, entries) if item["taken_in"] and item["path"] not in was and skill_name(item)]
+        lines: List[str] = []
+        shown: List[Dict[str, Any]] = []
+        for item in found:
+            line = say("skills.inject.line", name=item["name"], path=clean(item["path"], PATH_CAP), when=clean(kindskills.when(item["description"]), WHEN_CAP)) + (say("skills.inject.user") if item["start"] == "user-only" else "")
+            if sum(len(one) + 1 for one in lines) + len(line) <= NEW_MAX:
+                lines.append(line)
+                shown.append(item)
+        if not shown:
+            return ""
+        _told_in_holder(root, data, [item["name"] for item in shown])
+        return say("skills.inject.new", why=", ".join(dict.fromkeys(word for item in shown for word in _why(item, now))), lines="\n".join(lines))
+    except Exception:  # noqa: BLE001
         return ""
-    return say("domain.inject", domains=", ".join(wanted), names=", ".join(item["name"] for item in found))
-
-
-def kind_hint(root: Path, data: Dict[str, Any], reasons: bool = False) -> str:
-    """One line for every prompt of a task whose kind has skills kept in `.harness/skills/`: their names, so the agent knows they exist. Copilot does not list them."""
-    from core import kindskills
-
-    return kindskills.hint(root, str(data.get("kind") or ""), reasons)
 
 
 def last_event(data: Dict[str, Any], *names: str) -> str:

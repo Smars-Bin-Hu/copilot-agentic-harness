@@ -66,17 +66,17 @@ class KnowledgeBaseTests(TaskCase):
         self.assertEqual(readyitems.names_text(["a", "b", "c", "d", "e", "f"]), "a, b, c, d +2")
 
     def test_the_company_skills_count_the_prefix_and_the_ones_not_by_the_rules(self) -> None:
-        skills = self.root / ".github" / "skills"
+        skills = self.kb() / "company" / "skills"  # 2.0: read where the knowledge base keeps them
         (self.kb() / "company").mkdir(parents=True)
         (self.kb() / "company" / "company.json").write_text('{"skill_prefix": "acme"}', encoding="utf-8")
         setup.write(self.root, "user", {"skill_prefix": "acme"})  # the word a sync copies by is the person's own
-        for name in ("acme-release", "acme-triage", "release-notes", "harness-keep", "acme-ado-flow"):
+        for name in ("acme-release", "acme-triage", "release-notes", "acme-ado-flow"):
             (skills / name).mkdir(parents=True, exist_ok=True)
             (skills / name / "SKILL.md").write_text(SKILL.format(name=name), encoding="utf-8")
         (self.kb() / "domains" / "d").mkdir(parents=True)
         with mock.patch.object(readyitems.skillgroups, "active_packs", return_value={"ado": {}}):
             skills_item = by_key(readyitems.items(self.root))["skills"]
-        self.assertEqual(skills_item["detail"], " · ".join(["3", say("ready.skills.prefix", prefix="acme"), say("ready.skills.bad", n=1)]))  # three of the company's (the harness's and the pack's are not); one is not by the rules
+        self.assertEqual(skills_item["detail"], " · ".join(["4", say("ready.skills.prefix", prefix="acme"), say("ready.skills.bad", n=1)]))  # all four kept in the knowledge base are the company's (a tool pack's skills are kept in the pack); one is not by the rules
         self.assertEqual(skills_item["state"], "yellow")
         problem = skills_item["problems"][0]
         self.assertEqual((problem["key"], problem["text"], problem["why"], problem["fix"]["to"], problem["fix"]["tab"]), ("skills", say("ready.p.skills.one", names="release-notes"), say("ready.why.prefix", prefix="acme"), "kb", "company"))
@@ -110,11 +110,13 @@ class SyncAndPrefixTests(TaskCase):
 
     def test_copies_that_differ_are_one_line_of_the_knowledge_base_row_with_a_sync_button(self) -> None:
         self.company_files()
+        (self.kb() / "company" / "instructions").mkdir(parents=True)
+        (self.kb() / "company" / "instructions" / "sql.instructions.md").write_text("sql\n", encoding="utf-8")
         setup.write(self.root, "user", {"skill_prefix": "acme"})
         found = by_key(readyitems.items(self.root))["kb"]
         problem = found["problems"][0]
         self.assertEqual((found["state"], problem["key"], problem["text"], problem["fix"]["to"], problem["fix"]["op"], problem["fix"]["label"]), ("yellow", "sync", say("ready.p.sync.one"), "sync", "sync", say("ready.fix.sync")))
-        self.assertEqual(problem["why"], "acme-release")  # the skill, not each of its files
+        self.assertEqual(problem["why"], "acme-sql.instructions.md")  # 2.0: a skill is never copied; the instruction file is the copy that can differ
         self.assertEqual(problem["short"], say("ready.p.sync.short.one"))
         company.sync(self.root)
         self.assertEqual((by_key(readyitems.items(self.root))["kb"]["state"], by_key(readyitems.items(self.root))["kb"]["problems"]), ("ok", []))

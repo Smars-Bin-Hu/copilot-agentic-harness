@@ -18,7 +18,7 @@ from unittest import mock
 
 from support import HarnessTestCase, pre_tool, use_packs
 
-from core import approvals, company, config, filecache, toolpacks, launchenv, connections, skillcheck
+from core import approvals, company, config, filecache, toolpacks, launchenv, connections, skillcatalog, skillcheck
 from core.toolpacks import ToolpackError
 
 SKILL = "---\nname: {name}\ndescription: 'Read a ticket of the tracker and draft a comment for the person to approve. Use when a task names a ticket.'\ntype: workflow\nspecificTo: generic\n---\n\n# Ticket\n\nRead it.\n"
@@ -63,7 +63,8 @@ class Install(ToolpackCase):
     def test_a_toolpack_brings_its_kind_its_systems_its_skills_and_its_trust_variable(self) -> None:
         done = toolpacks.add(self.root, str(self.source))
         self.assertEqual((done["installed"], done["skills"]), ("tracker", ["tracker-ticket"]))
-        self.assertTrue((self.root / ".github/skills/tracker-ticket/SKILL.md").is_file())
+        self.assertFalse((self.root / ".github/skills/tracker-ticket").exists(), "2.0: read in the pack, not copied")
+        self.assertEqual(sorted(item["name"] for item in skillcatalog.entries(self.root, owners=["pack"])), ["tracker-ticket"])
         self.assertIn("tracker", connections.types(self.root))
         system = config.load_policy(self.root, "tools")["systems"]["tracker-board"]
         self.assertEqual(system["toolpack"], "tracker")
@@ -124,16 +125,16 @@ class Install(ToolpackCase):
         done = toolpacks.add(self.root, str(other), replace=True)
         self.assertEqual(done["version"], "1.1.0")
         self.assertEqual(toolpacks.ledger(self.root)["paths"], [str(other.resolve())])
-        self.assertFalse((self.root / ".github/skills/tracker-old").exists())
-        self.assertTrue((self.root / ".github/skills/tracker-ticket/SKILL.md").is_file())
+        self.assertEqual(sorted(item["name"] for item in skillcatalog.entries(self.root, owners=["pack"])), ["tracker-ticket"], "the new folder's skills, read in the pack")
 
-    def test_a_skill_that_is_not_its_own_is_never_written_over(self) -> None:
+    def test_a_skill_of_a_person_with_the_name_of_a_pack_skill_is_never_written_over_or_moved_and_is_told_by_the_check(self) -> None:
         mine = self.root / ".github/skills/tracker-ticket"
         mine.mkdir(parents=True)
         (mine / "SKILL.md").write_text("mine\n", encoding="utf-8")
-        with self.assertRaises(ToolpackError):
-            toolpacks.add(self.root, str(self.source))
+        toolpacks.add(self.root, str(self.source))  # nothing is copied: there is nothing to clash with
         self.assertEqual((mine / "SKILL.md").read_text(encoding="utf-8"), "mine\n")
+        self.assertEqual(toolpacks.ledger(self.root)["packs"]["tracker"]["skills"], [], "no record: it is not ours")
+        self.assertIn("tracker-ticket", skillcatalog.twice(skillcatalog.entries(self.root)), "two places keep that name: the check says so, and the person renames one")
 
     def test_a_zip_is_refused_in_one_sentence_nothing_is_unpacked(self) -> None:
         archive = self.outside / "tracker.zip"
@@ -144,13 +145,14 @@ class Install(ToolpackCase):
         self.assertIn("tracker.zip", str(caught.exception))
         self.assertEqual(toolpacks.ledger(self.root)["paths"], [])
 
-    def test_remove_takes_back_its_folder_and_skills_into_the_backup(self) -> None:
+    def test_remove_forgets_the_folder_and_its_skills_leave_the_catalog(self) -> None:
         toolpacks.add(self.root, str(self.source))
+        self.assertEqual([item["name"] for item in skillcatalog.entries(self.root, owners=["pack"])], ["tracker-ticket"])
         done = toolpacks.remove(self.root, "tracker")
-        self.assertFalse((self.root / ".github/skills/tracker-ticket").exists())
+        self.assertEqual(skillcatalog.entries(self.root, owners=["pack"]), [])
         self.assertTrue(self.source.is_dir(), "the folder itself is the person's: it stays")
         self.assertEqual(toolpacks.ledger(self.root), {"packs": {}, "paths": []})
-        self.assertTrue((Path(done["backup"]) / "skills" / "tracker-ticket" / "SKILL.md").is_file())
+        self.assertEqual((done["skills"], done["backup"]), ([], ""), "nothing was copied, so nothing is taken back")
         self.assertNotIn("tracker-board", config.load_policy(self.root, "tools").get("systems") or {})
         with self.assertRaises(ToolpackError):
             toolpacks.remove(self.root, "tracker")
@@ -215,13 +217,14 @@ class FromCompany(ToolpackCase):
         (self.kb / "company.json").write_text('{"skill_prefix": "acme"}\n', encoding="utf-8")
         make(self.kb / "tools" / "packs" / "tracker")
 
-    def test_the_companys_own_pack_is_on_its_skills_are_put_once_and_again_when_the_version_changes_and_taken_back(self) -> None:
+    def test_the_companys_own_pack_is_on_its_skills_are_read_in_it_and_a_new_version_is_told_and_they_leave_with_the_pack(self) -> None:
         first = company.sync(self.root)
-        self.assertIn(".github/skills/acme-tracker-ticket", first["copied"])
+        self.assertNotIn(".github/skills/acme-tracker-ticket", first["copied"])
+        self.assertNotIn(".github/skills/tracker-ticket", first["copied"])
         row = toolpacks.listed(self.root)["tracker"]
         self.assertEqual((row["source"], row["active"]), ("company", True))
         self.assertEqual(toolpacks.ledger(self.root)["packs"]["tracker"]["source"], "company")
-        self.assertNotIn(".github/skills/acme-tracker-ticket", company.sync(self.root)["copied"], "again: nothing to do")
+        self.assertEqual([item["name"] for item in skillcatalog.entries(self.root, owners=["pack"])], ["tracker-ticket"])
         make(self.kb / "tools" / "packs" / "tracker", version="2.0.0")
         again = company.sync(self.root)
         self.assertEqual(toolpacks.ledger(self.root)["packs"]["tracker"]["version"], "2.0.0")
@@ -231,9 +234,9 @@ class FromCompany(ToolpackCase):
         shutil.rmtree(self.kb / "tools" / "packs" / "tracker")
         gone = company.sync(self.root)
         self.assertNotIn("tracker", toolpacks.listed(self.root))
-        self.assertFalse((self.root / ".github/skills/acme-tracker-ticket").exists(), "its skills are taken back")
+        self.assertEqual(skillcatalog.entries(self.root, owners=["pack"]), [])
         self.assertEqual(toolpacks.ledger(self.root)["packs"], {})
-        self.assertIn(".github/skills/acme-tracker-ticket", gone["copied"])
+        self.assertEqual(gone["copied"], [])
 
     def test_a_folder_added_here_cannot_take_the_name_of_the_companys_pack(self) -> None:
         with self.assertRaises(ToolpackError):
@@ -1038,12 +1041,13 @@ class FactoryPacks(ToolpackCase):
         done = toolpacks.set_use(self.root, "tracker", True)
         self.assertEqual(done["use"], ["other", "tracker"])
         self.assertEqual(json.loads((self.kb / "tools" / "packs.json").read_text(encoding="utf-8")), {"use": ["other", "tracker"], "note": "kept"})
-        self.assertTrue((self.root / ".github/skills/acme-tracker-ticket").is_dir())
+        self.assertFalse((self.root / ".github/skills/acme-tracker-ticket").exists(), "2.0: nothing is copied, and no company word is put before a pack's skill")
+        self.assertEqual(sorted(item["name"] for item in skillcatalog.entries(self.root, owners=["pack"])), ["tracker-note", "tracker-ticket"])
         self.assertNotIn("tracker", json.dumps(toolpacks.ledger(self.root)["paths"]), "the ledger holds no choice")
         done = toolpacks.set_use(self.root, "tracker", False)
         self.assertEqual(done["use"], ["other"])
-        self.assertFalse((self.root / ".github/skills/acme-tracker-ticket").exists())
-        self.assertIn("acme-tracker-ticket", done["removed"])
+        self.assertEqual(skillcatalog.entries(self.root, owners=["pack"]), [], "off: its skills are not read")
+        self.assertEqual(done["removed"], [])
         with self.assertRaises(toolpacks.ToolpackError):
             toolpacks.set_use(self.root, "nosuch", True)
 
@@ -1072,11 +1076,11 @@ class FactoryPacks(ToolpackCase):
         row = found["toolpacks"][0]
         self.assertEqual((found["company"], row["used"], row["active"]), (True, False, False))
         self.assertEqual([(item["program"], item["why"]) for item in row["needs_all"]], [("trk-login", "signin")], "off: still named; the program of its own bin is not one")
-        self.assertEqual((row["skill_names"], row["skill_label"]), ([], ""), "off: its skills are not put")
+        self.assertEqual((row["skill_names"], row["skill_label"]), ([], ""), "off: its skills are not read")
         self.use("tracker")
         row = toolpacks.check(self.root)["toolpacks"][0]
-        self.assertEqual((row["used"], row["active"], row["skill_label"]), (True, True, "acme-tracker-*"))
-        self.assertEqual(sorted(row["skill_names"]), ["acme-tracker-note", "acme-tracker-ticket"])
+        self.assertEqual((row["used"], row["active"], row["skill_label"]), (True, True, "tracker-*"))
+        self.assertEqual(sorted(row["skill_names"]), ["tracker-note", "tracker-ticket"], "their own names: no company word in front (2.0)")
         self.assertEqual(toolpacks.skill_label(["acme-tracker-ticket"]), "acme-tracker-ticket")
         shutil.rmtree(self.root / "knowledge-base")
         found = toolpacks.check(self.root)
@@ -1098,15 +1102,16 @@ class FactoryPacks(ToolpackCase):
         self.assertFalse((self.root / ".github/skills/tracker-ticket").exists())
         self.use("tracker")
         done = toolpacks.sync_skills(self.root)
-        self.assertEqual(sorted(done["put"]), ["tracker-note", "tracker-ticket"])
+        self.assertEqual(done["put"], [], "2.0: nothing is put in .github/skills/")
+        self.assertEqual(sorted(item["name"] for item in skillcatalog.entries(self.root, owners=["pack"])), ["tracker-note", "tracker-ticket"])
         self.assertTrue(toolpacks.listed(self.root)["tracker"]["active"])
         self.assertIn("tracker-board", config.load_policy(self.root, "tools")["systems"])
         self.assertEqual(connections.types(self.root)["tracker"]["toolpack"], "tracker")
-        self.assertEqual(toolpacks.ledger(self.root)["packs"]["tracker"], {"source": "harness", "version": "1.0.0", "skills": ["tracker-note", "tracker-ticket"], "mcp": []})
+        self.assertEqual(toolpacks.ledger(self.root)["packs"]["tracker"], {"source": "harness", "version": "1.0.0", "skills": [], "mcp": []})
         self.use()
         gone = toolpacks.sync_skills(self.root)
-        self.assertEqual(sorted(gone["removed"]), ["tracker-note", "tracker-ticket"])
-        self.assertFalse((self.root / ".github/skills/tracker-ticket").exists())
+        self.assertEqual(gone["removed"], [])
+        self.assertEqual(skillcatalog.entries(self.root, owners=["pack"]), [])
         self.assertEqual(toolpacks.ledger(self.root)["packs"], {})
         self.assertNotIn("tracker-board", config.load_policy(self.root, "tools").get("systems") or {})
 
@@ -1195,11 +1200,11 @@ class FactoryPacks(ToolpackCase):
         self.assertEqual(done["unknown_use"], ["nosuch"])
         self.assertTrue(any("nosuch" in line for line in done["lines"]))
 
-    def test_the_company_prefix_of_the_knowledge_base_renames_the_pack_skills_and_the_policy_wins(self) -> None:
+    def test_the_company_prefix_of_the_knowledge_base_is_not_put_before_a_pack_skill_and_the_policy_wins(self) -> None:
         (self.kb / "company.json").write_text('{"skill_prefix": "acme"}\n', encoding="utf-8")
         self.use("tracker")
         toolpacks.sync_skills(self.root)
-        self.assertTrue((self.root / ".github/skills/acme-tracker-ticket").is_dir())
+        self.assertFalse((self.root / ".github/skills/acme-tracker-ticket").exists(), "2.0: a pack's skill is not renamed with the company's word, and not copied")
         self.assertEqual(skillcheck.company_prefix(self.root), "", "company sync still wants the person's own word")
         self.prefix("other")
         self.assertEqual(skillcheck.effective_prefix(self.root), "other")
@@ -1246,7 +1251,7 @@ class FactoryPacks(ToolpackCase):
         """1.7.38: the factory pack stayed and the company's was skipped with a line; the rest of the sync went on. Now the sync stops before it changes anything."""
         self.seed_company()
         before = self.tree()
-        self.assertIn(".github/skills/acme-tracker-ticket/SKILL.md", before)
+        self.assertNotIn(".github/skills/acme-tracker-ticket/SKILL.md", before)
         # everything a sync would do now: a changed company skill, a new one, a pack turned off, a new version of a pack, a skill that left the company content
         (self.kb / "skills" / "acme-hello" / "SKILL.md").write_text(SKILL.format(name="acme-hello") + "\nChanged.\n", encoding="utf-8")
         (self.kb / "skills" / "acme-new").mkdir()
@@ -1278,8 +1283,9 @@ class FactoryPacks(ToolpackCase):
         shutil.rmtree(self.kb / "tools" / "packs" / "tracker")
         again = company.sync(self.root, remove=True)
         self.assertEqual((again.get("failed"), again["exit_code"]), (None, 0), again)
-        self.assertTrue((self.root / ".github/skills/acme-new/SKILL.md").is_file())
-        self.assertFalse((self.root / ".github/skills/acme-tracker-ticket").exists(), "the pack was turned off")
+        self.assertFalse((self.root / ".github/skills/acme-new").exists(), "2.0: a company skill is read in the knowledge base")
+        self.assertIn("acme-new", [item["name"] for item in skillcatalog.entries(self.root, owners=["company"])])
+        self.assertEqual(skillcatalog.entries(self.root, owners=["pack"]), [], "the pack was turned off")
 
     def test_the_stop_line_names_every_pack_and_says_to_rename_the_companys_pack_in_both_languages(self) -> None:
         make(self.factory.parent / "second", name="second", skills=())
@@ -1316,58 +1322,39 @@ class FactoryPacks(ToolpackCase):
         rows = board.machine({"step": "toolpacks"})["toolpacks"]  # the window still lists what there is
         self.assertTrue(rows)
 
-    def test_with_a_prefix_the_folder_the_name_and_the_references_between_a_packs_skills_are_renamed(self) -> None:
+    def test_a_packs_skills_keep_their_own_names_and_words_whatever_the_company_prefix(self) -> None:
         self.prefix("acme")
         self.use("tracker")
         toolpacks.sync_skills(self.root)
-        text = (self.root / ".github/skills/acme-tracker-ticket/SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("name: acme-tracker-ticket\n", text)
-        self.assertIn("See `acme-tracker-note` and acme-tracker-ticket, not tracker-ticketing or tracker-notes.", text, "whole words only")
-        self.assertEqual(skillcheck.check_all(self.root, ["acme-tracker-ticket"])[0]["errors"], [])
-        self.assertFalse((self.root / ".github/skills/tracker-ticket").exists())
-        self.assertEqual(toolpacks.ledger(self.root)["packs"]["tracker"]["skills"], ["acme-tracker-note", "acme-tracker-ticket"])
-        self.assertEqual(connections.brief(self.root, "none").get("skills"), [])
-        self.assertEqual(skillcheck.check_all(self.root, ["acme-tracker-note"])[0]["errors"], [])
+        self.assertEqual(sorted(item["name"] for item in skillcatalog.entries(self.root, owners=["pack"])), ["tracker-note", "tracker-ticket"])
+        self.assertEqual(list((self.root / ".github/skills").glob("*tracker*")), [])
+        text = (self.factory / "skills/tracker-ticket/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("See `tracker-note` and tracker-ticket, not tracker-ticketing or tracker-notes.", text, "the pack's file is as the pack wrote it")
+        self.assertEqual(toolpacks.ledger(self.root)["packs"]["tracker"]["skills"], [], "nothing was put, so the ledger names no copy")
 
-    def test_the_company_prefix_set_later_moves_the_skills(self) -> None:
+    def test_the_company_prefix_set_later_moves_nothing(self) -> None:
         self.use("tracker")
         toolpacks.sync_skills(self.root)
-        self.assertTrue((self.root / ".github/skills/tracker-ticket").is_dir())
         self.prefix("acme")
-        toolpacks.sync_skills(self.root)
-        self.assertFalse((self.root / ".github/skills/tracker-ticket").exists())
-        self.assertTrue((self.root / ".github/skills/acme-tracker-ticket").is_dir())
-
-    def test_a_changed_company_prefix_says_the_skills_were_renamed(self) -> None:
-        self.prefix("acme")
-        self.use("tracker")
-        toolpacks.sync_skills(self.root)
-        self.prefix("zeta")
         done = toolpacks.sync_skills(self.root)
-        self.assertIn({"toolpack": "tracker", "from": "acme-tracker-ticket", "to": "zeta-tracker-ticket"}, done["renamed"])
-        self.assertIn("acme-tracker-ticket", done["removed"])
-        self.assertIn("zeta-tracker-ticket", done["put"])
-        self.assertEqual(len(done["lines"]), 1)
-        self.assertIn("acme-tracker-* → zeta-tracker-*", done["lines"][0])
-        self.assertNotIn("renamed", toolpacks.sync_skills(self.root), "again: nothing")
+        self.assertEqual((done["put"], done["removed"], done.get("renamed")), ([], [], None))
+        self.assertEqual(sorted(item["name"] for item in skillcatalog.entries(self.root, owners=["pack"])), ["tracker-note", "tracker-ticket"])
 
-    def test_a_new_version_puts_the_skills_again_and_says_so(self) -> None:
+    def test_a_new_version_is_told_and_the_new_files_are_read_where_they_are(self) -> None:
         self.use("tracker")
         toolpacks.sync_skills(self.root)
         self.assertEqual(toolpacks.sync_skills(self.root), {"put": [], "removed": [], "updated": [], "refused": [], "unknown_use": [], "lines": []}, "again: nothing")
         make(self.factory, version="1.1.0", skills=("tracker-ticket",))
-        (self.factory / "skills" / "tracker-ticket" / "SKILL.md").write_text(SKILL.format(name="tracker-ticket") + "New.\n", encoding="utf-8")
         shutil.rmtree(self.factory / "skills" / "tracker-note")
         done = toolpacks.sync_skills(self.root)
         self.assertEqual(done["updated"], [{"toolpack": "tracker", "from": "1.0.0", "to": "1.1.0"}])
         self.assertTrue(done["lines"][0].startswith("tracker 1.0.0 → 1.1.0"))
-        self.assertIn("New.", (self.root / ".github/skills/tracker-ticket/SKILL.md").read_text(encoding="utf-8"))
-        self.assertFalse((self.root / ".github/skills/tracker-note").exists(), "a skill the new version dropped goes")
+        self.assertEqual([item["name"] for item in skillcatalog.entries(self.root, owners=["pack"])], ["tracker-ticket"], "a skill the new version dropped is gone from the catalog")
         self.assertEqual(toolpacks.recent_updates(self.root), done["lines"])
         row = toolpacks.check(self.root)["toolpacks"][0]
         self.assertEqual((row["active"], row["updated"]), (True, {"from": "1.0.0", "to": "1.1.0"}), "the Tools window marks the row")
 
-    def test_company_sync_does_not_call_a_pack_skill_the_companys_own_and_a_clash_is_refused(self) -> None:
+    def test_company_sync_leaves_a_skill_of_a_person_with_a_pack_like_name_alone_and_does_not_refuse_it(self) -> None:
         self.prefix("acme")
         (self.kb / "company.json").write_text('{"skill_prefix": "acme"}\n', encoding="utf-8")
         self.use("tracker")
@@ -1375,18 +1362,31 @@ class FactoryPacks(ToolpackCase):
         mine.mkdir(parents=True)
         (mine / "SKILL.md").write_text("somebody's own\n", encoding="utf-8")
         found = company.sync(self.root)
-        self.assertEqual([item["skill"] for item in found["refused"]], ["acme-tracker-note"])
+        self.assertEqual(found["refused"], [])
         self.assertEqual((mine / "SKILL.md").read_text(encoding="utf-8"), "somebody's own\n")
-        self.assertTrue((self.root / ".github/skills/acme-tracker-ticket").is_dir())
         again = company.sync(self.root, remove=True)
-        self.assertNotIn("acme-tracker-ticket", again["only_here"], "a pack's skill is not 'only here'")
-        self.assertTrue((self.root / ".github/skills/acme-tracker-ticket").is_dir(), "remove=True leaves it")
+        self.assertEqual(again["only_here"], [])
+        self.assertEqual((mine / "SKILL.md").read_text(encoding="utf-8"), "somebody's own\n", "remove=True leaves it: no ledger names it")
 
-    def test_the_diff_offers_a_sync_when_the_packs_skills_differ(self) -> None:
+    def test_the_diff_offers_a_sync_only_for_an_old_copy_of_a_pack_skill_that_is_still_in_github_skills(self) -> None:
         self.use("tracker")
-        self.assertFalse(company.diff(self.root)["in_sync"])
+        self.assertTrue(company.diff(self.root)["in_sync"], "nothing to put any more")
+        folder = toolpacks.listed(self.root)["tracker"]["folder"]
+        skills = toolpacks._skills(folder)
+        names = {skill.name: skill.name for skill in skills}
+        for skill in skills:  # what the older version wrote
+            for relative, data in toolpacks._render(skill, names).items():
+                (self.root / ".github/skills" / skill.name / relative).parent.mkdir(parents=True, exist_ok=True)
+                (self.root / ".github/skills" / skill.name / relative).write_bytes(data)
+        book = toolpacks.ledger(self.root)
+        book["packs"]["tracker"] = {"source": "harness", "version": "1.0.0", "skills": sorted(names), "mcp": []}
+        toolpacks._write_ledger(self.root, book)
+        found = company.diff(self.root)
+        self.assertFalse(found["in_sync"])
+        self.assertEqual(sorted(row["path"] for row in found["changes"]), [".github/skills/tracker-note", ".github/skills/tracker-ticket"])
         company.sync(self.root)
         self.assertTrue(company.diff(self.root)["in_sync"])
+        self.assertFalse((self.root / ".github/skills/tracker-ticket").exists())
 
     def test_the_gate_guards_the_factory_folder_and_the_ledger(self) -> None:
         for relative in (".harness/toolpacks/tracker/rules.json", ".harness/runtime/toolpacks.json"):
@@ -1445,7 +1445,9 @@ class DoctorToolpacks(ToolpackCase):
         (self.root / ".harness/policies/user.override.json").write_text(json.dumps({"skill_prefix": "acme"}), encoding="utf-8")
         make(self.source, commands=["get", "comment"])
         toolpacks.add(self.root, str(self.source))
-        skill = self.root / ".github/skills/acme-tracker-howto"
+        (self.root / "knowledge-base").mkdir(exist_ok=True)
+        (self.root / "knowledge-base" / "README.md").write_text("# kb\n", encoding="utf-8")
+        skill = self.root / "knowledge-base" / "company" / "skills" / "acme-tracker-howto"  # 2.0: read where the knowledge base keeps it
         skill.mkdir(parents=True)
         (skill / "SKILL.md").write_text(SKILL.format(name="acme-tracker-howto") + "\nRun `tracker get 5` then:\n\n```\ntracker fetchall 5\n```\n\nThe tracker is slow today.\n", encoding="utf-8")
         found = toolpacks.command_problems(self.root)

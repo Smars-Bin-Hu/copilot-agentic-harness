@@ -120,14 +120,16 @@ def kb_item(root: Path, name: Optional[str], path: Optional[Path]) -> Dict[str, 
 # --- skills, instructions, standards -----------------------------------------------------------------------------------------------------------------------------
 
 def company_skills(root: Path, folder: Optional[Path], prefix: str, packs: Dict[str, Any]) -> List[Tuple[str, Path]]:
-    """`(name, folder)` of the company's own skills: those in `.github/skills/` that are neither the harness's nor a tool pack's, and those in the knowledge base not copied yet."""
-    here = root / skillcheck.SKILLS_DIR
-    have = {path.parent.name: path.parent for path in sorted(here.glob("*/SKILL.md"))} if here.is_dir() else {}
-    found = [(name, path) for name, path in have.items() if skillgroups.group(name, prefix, packs)[0] == "company"]
+    """`(name, folder)` of the company's own skills, read where the knowledge base keeps them (2.0: nothing is copied to `.github/skills/`): the skills the catalog finds in each `company/skills/`,
+    and the folders there with no SKILL.md (a skill not by the rules). A skill an older version copied to `.github/skills/` is not counted: it is the same one."""
+    from . import skillcatalog  # noqa: PLC0415
+
+    found = [(item["name"], item["folder"]) for item in skillcatalog.entries(root, owners=["company"]) if skillgroups.of_entry(item)[0] == "company"]
+    seen = {path.resolve() for _name, path in found}
     source = folder / "skills" if folder is not None else None
     if source is not None and source.is_dir():
-        found += [(path.name, path) for path in sorted(source.iterdir()) if path.is_dir() and not path.name.startswith(".") and path.name not in have]  # a folder with no SKILL.md is a skill not by the rules
-    return found
+        found += [(path.name, path) for path in sorted(source.iterdir()) if path.is_dir() and not path.name.startswith(".") and path.resolve() not in seen]
+    return sorted(found, key=lambda one: one[1].name)
 
 
 def skill_trouble(path: Path, prefix: str) -> str:
@@ -152,7 +154,7 @@ def _stop(problem: str) -> str:
 
 def skills_item(root: Path, folder: Optional[Path]) -> Dict[str, Any]:
     prefix = skillcheck.effective_prefix(root)  # the word the names are judged by: the person's, else the company's
-    used = skillcheck.company_prefix(root)  # the word a sync copies by: only the person's file counts (1.7.38: the row tells when the two words differ)
+    used = skillcheck.company_prefix(root)  # the word a sync copies the instructions by: only the person's file counts (1.7.38: the row tells when the two words differ)
     wanted = skillcheck.usable(company.wanted_prefix(folder)) if folder is not None else ""  # what the company content says its word is
     found = company_skills(root, folder, prefix, skillgroups.active_packs(root))
     clash = "other" if wanted and used and wanted != used.casefold() else "none" if wanted and not used and found else ""

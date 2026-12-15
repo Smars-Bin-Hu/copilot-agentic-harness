@@ -44,9 +44,12 @@ class KindSkillTests(TaskCase):
     def test_a_task_of_the_kind_is_told_the_names_on_every_prompt_and_no_other_task_is(self) -> None:
         made = self.new(kind="kb")
         self.assertIn("generic-kb-sample", made["kind_skills"])  # the turn that opens the task is told at once
+        self.assertIn(".harness/skills/generic-kb-sample/SKILL.md", made["kind_skills"])  # with its file and what it is for
+        self.assertEqual(made["skills"], made["kind_skills"])
         said = self.context(self.prompt("go on"))
         self.assertIn("generic-kb-sample", said)
-        self.assertIn(".harness/skills/<name>/SKILL.md", said)
+        self.assertIn("skill show <name>", said)
+        self.assertNotIn("Learn a sample", said)  # the chat was told what it is for when the task opened: the names only now
         self.assertNotIn("generic-fix-sample", said)
         self.assertIn("generic-kb-sample", self.context(self.prompt("and again")))  # every prompt, not the first only
 

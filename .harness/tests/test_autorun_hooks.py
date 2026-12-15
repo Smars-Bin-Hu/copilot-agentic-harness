@@ -760,8 +760,8 @@ class SubagentStartTests(HookCase):
         tasklife.set_domains(self.root, TASK, ["sales"])
         text = self.hook(subagent_start(SESSION, "worker")).get("additionalContext", "")
         self.assertIn("domain-sales-load-check", text)
-        self.assertIn("skill list --domain", text)
-        self.assertNotIn("Check a sales load job", text)  # the names and where to ask, not the descriptions
+        self.assertIn("knowledge-base/domains/sales/skills/domain-sales-load-check/SKILL.md", text)
+        self.assertIn("Check a sales load job", text)  # a worker is a chat of its own: what each skill is for, as a first turn tells it
 
 
 class StopHookTests(HookCase):

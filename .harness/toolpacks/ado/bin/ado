@@ -932,9 +932,9 @@ def run(ado: Ado, args) -> str:
 
 def out_file(name: str) -> Path:
     """The file --out names: inside the folder the program runs in, not in one of the harness (the gate lets these commands run as reads)."""
-    if ado_defview:
-        return ado_defview.place(name)
-    raise Stop("--out needs lib/ado_defview.py, which is not here: reinstall the pack")
+    target = out_place(name)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    return target
 
 
 def log_span(text: str, span: str) -> str:

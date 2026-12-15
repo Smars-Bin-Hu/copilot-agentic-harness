@@ -750,6 +750,19 @@ class SubagentStartTests(HookCase):
         self.assertIn("generic-kept-sample", text)
         self.assertIn("QUESTION:", text)
 
+    def test_the_worker_is_told_the_names_of_the_domain_skills_of_its_task(self) -> None:
+        from modules.task import tasklife
+
+        folder = self.root / "knowledge-base" / "domains" / "sales" / "skills" / "domain-sales-load-check"
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_text("---\nname: domain-sales-load-check\ndescription: 'Check a sales load job. Use when a sales load fails.'\ntype: unit\nspecificTo: sales\n---\n", encoding="utf-8")
+        self.prepare()
+        tasklife.set_domains(self.root, TASK, ["sales"])
+        text = self.hook(subagent_start(SESSION, "worker")).get("additionalContext", "")
+        self.assertIn("domain-sales-load-check", text)
+        self.assertIn("skill list --domain", text)
+        self.assertNotIn("Check a sales load job", text)  # the names and where to ask, not the descriptions
+
 
 class StopHookTests(HookCase):
     def test_stop_hook_active_reaches_the_count_and_the_ninth_stop_does_not_block(self) -> None:

@@ -1473,7 +1473,7 @@
   "skill.show.none": "No skill named `{name}` in `.github/skills/` or `.harness/skills/`. `skill list` shows the names. A domain skill is read at the path `skill list --domain <domain>` gives.",
   "skill.show.next": "Follow it, within the limits of the task. Its links are relative to its folder.",
   "skill.budget.next": "every_chat: the skills Copilot loads into every chat (name and description). on_demand: the skills in `.harness/skills/`, named to the agent only in a task of their kind.",
-  "kind.inject": "Skills for a {kind} task (Copilot does not list them): {names}. When one fits a step, read `{folder}/<name>/SKILL.md` and follow it. `{command} skill list` says when each is used.",
+  "kind.inject": "Skills for a {kind} task (Copilot does not list them): {names}. When one fits a step, read `{folder}/<name>/SKILL.md` and follow it.",
   "kind.inject.reasons": "Skills for a {kind} task. Copilot does not list them: each is a file, `{folder}/<name>/SKILL.md`. Before a step one of them fits, read that file and follow it.\n{lines}",
   "domain.inject": "Domains of this task: {domains}. Their skills: {names}. When one fits a step, run `{command} skill list --domain <domain>` for when to use each, read its SKILL.md and follow it.",
   "domain.list.next": "A skill is used by reading its SKILL.md (path) and following it, within the limits of the task. Name the domains of a task with `task set-domain` to have them shown on every prompt.",

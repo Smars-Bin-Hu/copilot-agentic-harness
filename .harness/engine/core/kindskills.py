@@ -75,7 +75,6 @@ def hint(root: Path, kind: str, reasons: bool = False) -> str:
     """For a task of `kind`: the names of its skills kept here and where to read one. Empty when the kind has none. One line on every prompt of the task;
     with `reasons`, one line per skill with its description (`task new`, `task open`, a worker's start): what Copilot's own list would have told the agent."""
     from . import messages  # noqa: PLC0415
-    from .paths import cli_command  # noqa: PLC0415
 
     found = skills(root, kind) if kind in tasks.KINDS else []
     if not found:
@@ -83,7 +82,7 @@ def hint(root: Path, kind: str, reasons: bool = False) -> str:
     if reasons:
         lines = "\n".join(f"- {item['name']}: {when(item['description'])}" for item in found)
         return messages.text("kind.inject.reasons", kind=messages.text(f"task.kind.{kind}"), lines=lines, folder=SKILLS_DIR)
-    return messages.text("kind.inject", kind=messages.text(f"task.kind.{kind}"), names=", ".join(item["name"] for item in found), folder=SKILLS_DIR, command=cli_command())
+    return messages.text("kind.inject", kind=messages.text(f"task.kind.{kind}"), names=", ".join(item["name"] for item in found), folder=SKILLS_DIR)
 
 
 def page_of(root: Path, name: str) -> Optional[Path]:

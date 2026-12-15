@@ -523,7 +523,8 @@ def on_subagent_start(event: HookEvent, ctx: Context) -> Optional[Decision]:
     if data is not None and event.agent_type.strip().lower() == WORKER:
         from . import autorun, tasklife
 
-        skills = tasklife.kind_hint(ctx.root, data, reasons=True)  # a subagent's prompt gets no task lines: the skills kept for this kind of task are named here
+        # a subagent's prompt gets no task lines: the skills kept for this kind of task, each with its description, and the names of the task's domain skills (it asks `skill list --domain` for the rest) go here: Copilot lists neither
+        skills = "\n".join(line for line in (tasklife.kind_hint(ctx.root, data, reasons=True), tasklife.domain_hint(ctx.root, data)) if line)
         if not autorun.in_work(data):
             return Decision(context=skills) if skills else None
         if event.agent_id:

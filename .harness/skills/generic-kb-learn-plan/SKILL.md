@@ -11,6 +11,7 @@ board-label: 'Plan learning a domain'
 board-group: kb
 board-order: 7
 board-step: learn
+task-kind: kb
 ---
 
 # Plan the learning of a domain
@@ -25,11 +26,11 @@ The aim is a **base**, not a perfect knowledge base: every card says which commi
 - The user has a research note or runbook about the domain and wants the knowledge base built from the code.
 - A domain has objects left and no task learns it (`harness kb status` says so).
 
-**Who starts it: auto**, in the `kb` task that learns the domain. That task is opened as [harness-my-task](../harness-my-task/SKILL.md) says; from another task's chat it is a card ([harness-who-does-it](../harness-who-does-it/SKILL.md), section D), and the card's Start is the user's yes. Its first message says that a script orders the objects, you write a plan with every batch, and the user approves it once.
+**Who starts it: auto**, in the `kb` task that learns the domain. That task is opened as [harness-my-task](../../../.github/skills/harness-my-task/SKILL.md) says; from another task's chat it is a card ([harness-who-does-it](../../../.github/skills/harness-who-does-it/SKILL.md), section D), and the card's Start is the user's yes. Its first message says that a script orders the objects, you write a plan with every batch, and the user approves it once.
 
 ## Prerequisites
 
-- A map whose toolkit finds all its `facts` (`harness kb map --json`: `facts.missing` empty, few `empty_files`). A wrong map gives a wrong plan and wrong cards. No toolkit: `/generic-kb-toolkit-design` first.
+- A map whose toolkit finds all its `facts` (`harness kb map --json`: `facts.missing` empty, few `empty_files`). A wrong map gives a wrong plan and wrong cards. No toolkit: `generic-kb-toolkit-design` first.
 - The map passed its audit: the knowledge base has `toolkit/audit.md` with **pass**, newer than the last change of the toolkit. None, or older: offer `generic-kb-toolkit-audit` first; the user may go on without it, and the plan then says so in its first line.
 - No open task learns this domain (`harness kb status` names it when one does: go on in that one). The new task is named `learn-<domain>`, kind `kb`, with the domain set (`--domain <domain>`). A `kb` task may name a domain that is not in the knowledge base yet.
 

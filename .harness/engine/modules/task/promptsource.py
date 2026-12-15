@@ -91,7 +91,7 @@ FIXED: Dict[str, Dict[str, Any]] = {
 
 _PLACEHOLDER = re.compile(r"\{[^{}]*\}")
 _MARK = re.compile(r"^\s*\[(?:ZH|EN)\]\s*")
-_SKILL = re.compile(r"^/[A-Za-z0-9][A-Za-z0-9_-]{0,80} ")
+_SKILL = re.compile(r"^(?:/[A-Za-z0-9][A-Za-z0-9_-]{0,80} |Use the skill [A-Za-z0-9][A-Za-z0-9_-]{0,80}: read `[^`\n]{1,200}` and follow it\.(?: |$))")  # `/name`, or the words for a skill kept in .harness/skills/ (`kindskills.call`)
 _QUOTED = re.compile(r"[\"“「]([^\"”」]*\{package\}[^\"”」]*)[\"”」]")
 _WILD = "\x00"
 

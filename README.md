@@ -1,7 +1,7 @@
 # GitHub Copilot Agentic Harness on VS Code
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-1.9.36-blue">
+  <img alt="version" src="https://img.shields.io/badge/version-1.9.42-blue">
   <img alt="GitHub Copilot" src="https://img.shields.io/badge/GitHub%20Copilot-VS%20Code-24292f?logo=githubcopilot">
   <img alt="license" src="https://img.shields.io/badge/license-Apache%202.0-blue">
   <img alt="python" src="https://img.shields.io/badge/python-3.9%2B-3776ab?logo=python&logoColor=white">
@@ -120,7 +120,7 @@ Then press **New task** and say what you want done in one sentence. Two skills l
 | Skill | What it walks you through |
 | --- | --- |
 | `/harness-help` | **Ask anything about using the harness**: what a button does, why a task stopped, how to change a setting. It reads the docs and the source of your copy |
-| `/harness-rookie-new-knowledgebase` | **Build your knowledge base from your code**, step by step. Come back any time with "continue the knowledge base" |
+| **Build a knowledge base** on the board's Knowledge base tab | **Build your knowledge base from your code**, step by step. Come back any time with "continue the knowledge base" |
 
 By hand, step by step: [quick start](docs/01-quickstart.md). Moving to a newer copy later: **Settings › Advanced › Coming from an older copy?**, or `/harness-reinstall` in the new copy.
 
@@ -266,4 +266,4 @@ Copyright 2026 Smars Hu. Licensed under the [Apache License, Version 2.0](LICENS
 
 ---
 
-Version 1.9.36 · [Release notes](docs/07-release-notes.md) · Check your installed version with `harness --version`
+Version 1.9.42 · [Release notes](docs/07-release-notes.md) · Check your installed version with `harness --version`

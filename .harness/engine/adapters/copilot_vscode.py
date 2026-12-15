@@ -100,6 +100,7 @@ def parse(payload: Dict[str, Any]) -> HookEvent:
     event.tool_response = _result_text(payload)
     event.error = common.text(payload.get("error"))
     event.agent_id = common.text(payload.get("agent_id"))
+    event.call_id = common.text(payload.get("tool_use_id") or payload.get("toolCallId"))[:200]
     event.agent_type = common.text(payload.get("agent_type") or payload.get("agentName"))
     event.stop_hook_active = bool(payload.get("stop_hook_active"))
     event.transformed_prompt = common.text(payload.get("transformedPrompt") or payload.get("transformed_prompt"))

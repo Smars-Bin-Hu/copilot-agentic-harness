@@ -9,6 +9,52 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.42 (2026-12-15)
+
+### Changed
+
+- **The skills that only build the knowledge base are no longer in every chat.** Copilot puts the name and description of each skill in `.github/skills/` into every chat. The 11 skills that a knowledge base task alone uses (the `generic-kb-*` skills and the knowledge base wizard) now live in `.harness/skills/`. The harness names them where they are used: when a task of that kind opens, on each of its prompts, and at a worker's start. `.github/skills/` keeps 19 skills.
+- The knowledge base wizard starts from the **Build a knowledge base** button on the board's Knowledge base tab.
+
+### Fixed
+
+- The release notes of 1.9.38 and 1.9.39 had lost their headings.
+
+## 1.9.41 (2026-12-14)
+
+### Fixed
+
+- **ADO tool pack 0.6.3:** `--out` no longer writes a `package.json` or a `requirements.txt`. A tool reads these files by their name, and 1.9.40 let `--out` make a new one in a folder that had none.
+
+## 1.9.40 (2026-12-14)
+
+### Fixed
+
+- **ADO tool pack 0.6.2: `--out` writes only where it may.** The reads that keep a file (`attachments`, `why`, `log`, `release-why`, `release-log`) pass the gate as reads, and their `--out` could write a file anywhere, a policy of the harness too. The program now refuses a place outside the folder it runs in, a folder of the harness or of a tool (`.harness`, `.github`, `.git`, `.claude`, `.vscode`), and outside the tasks' folder anything but a new note file. The refusal comes before Azure DevOps is asked.
+- **An ADO card no longer takes words in quotes for facts.** A comment whose text says "run 9" showed run 9 as a fact of the card. The work item, run, pipeline and release beside a command are read only outside quotes.
+
+## 1.9.39 (2026-12-14)
+
+### Changed
+
+- After you approve a held call, the agent no longer types the command again. It sends `harness run <handle>`, and the gate puts the command you approved in its place, checks it like any other, and lets it run once. The line works only alone in its call, and only in the chat that asked. What runs is the text you read on the card.
+- A held call, its card and its line on the Live tab are matched by the id Copilot gives the call, not by the text of the command. Two commands that look alike stay apart, and no card is left behind for a call that already ran.
+- The ADO tool pack is 0.6.1: its skills tell the agent to run the approved call by its handle.
+
+## 1.9.38 (2026-12-14)
+
+### Fixed
+
+- On the Live tab, a command of 200 to 500 characters that the gate held or refused shows as held or refused again. 1.9.37 drew it as a plain failure. What the gate lets through was not affected.
+
+## 1.9.37 (2026-12-14)
+
+### Fixed
+
+- A card no longer stays on the page after its write is done. When the agent ran an approved command once more with something after it (`| head`), a second card came up, and it stayed after the approved command had run. It is now closed when the approved command runs.
+- The approval card shows long values whole, up to 300 characters, and marks a longer one with `…`. Before, they were cut at 120 characters with no mark.
+- Two calls that differ only at their end no longer show each other's state on the Live tab, and a held call is counted once in what waits for you.
+
 ## 1.9.36 (2026-12-14)
 
 ### Added

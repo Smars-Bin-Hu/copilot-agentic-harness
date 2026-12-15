@@ -174,7 +174,7 @@ class ApprovalWaitTests(HarnessTestCase):
         found = self.wait()
         self.assertEqual((found["approved"], found["state"], found["code"]), (True, "approved", self.handle))
         self.assertEqual(len(self.slept), 3, "it looked once a second and stopped when the person had decided")
-        self.assertIn("same command once more", found["next"])
+        self.assertIn(f"harness run {self.handle}", found["next"])
         self.assertNotIn("exit_code", found)
         self.assertTrue(approvals.consume(self.root, "s1", self.COMMAND, self.minutes, file=approvals.ACTIONS), "it did not use the approval up: the command does")
 

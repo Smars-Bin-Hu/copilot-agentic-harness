@@ -43,6 +43,8 @@ class HookEvent:
     subagent_target: str = ""
     subagent_prompt: str = ""
     agent_id: str = ""
+    # The id Copilot gave this tool call ("" when the payload has none): the same id is in the chat the board reads, so a held call, the gate's record and the line on the page are one call by it, not by their text.
+    call_id: str = ""
     agent_type: str = ""
     tool_response: str = ""
     # PostToolUseFailure (SDK engine): why the tool call failed, in the words of the engine.
@@ -57,6 +59,8 @@ class HookEvent:
     # Set by core: this UserPromptSubmit is the engine feeding back the reason of a Stop block, not the user (SDK engine).
     continuation: bool = False
     raw: Dict[str, Any] = field(default_factory=dict)
+    # Set by core: the arguments the tool gets instead of the ones the agent sent (`approvedrun`); None: they stay.
+    new_args: Optional[Dict[str, Any]] = None
 
 
 @dataclass

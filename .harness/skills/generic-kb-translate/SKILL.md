@@ -12,6 +12,7 @@ board-cost: high
 board-group: kb
 board-order: 13
 board-step: keep
+task-kind: kb
 ---
 
 # Translate the knowledge base into English
@@ -27,15 +28,15 @@ The hard part is not the language: it is that the same term comes out the same w
 ## Prerequisites
 
 - The knowledge base is a target repository (a `knowledge_base: true` entry, set up with `harness target init-kb`), so a task can fetch from it and promote back.
-- A `kb` task, opened as [harness-my-task](../harness-my-task/SKILL.md) says; from another task's chat it is a card ([harness-who-does-it](../harness-who-does-it/SKILL.md), section D), whose Start is the user's yes. Everything below happens in that task folder.
+- A `kb` task, opened as [harness-my-task](../../../.github/skills/harness-my-task/SKILL.md) says; from another task's chat it is a card ([harness-who-does-it](../../../.github/skills/harness-who-does-it/SKILL.md), section D), whose Start is the user's yes. Everything below happens in that task folder.
 
 ## Step-by-Step Workflows
 
 1. **Settle the scope with the user**: which domains or folders. Fetch those files: `harness task fetch --task <task> <kb repo>/<path>...` (Markdown, YAML, JSON). Fetch `glossary.md` at the root of the knowledge base too if it exists.
-2. **Glossary first.** Run `python3 .github/skills/generic-kb-translate/scripts/kbtranslate.py terms --task <task folder>` (Windows: `python`). It lists Chinese phrases of the originals, the ones in headings, tables and bold first. Start from the existing glossary if there is one; add the business terms, system names, recurring phrases. Write `GLOSSARY-DRAFT.md` in the task folder, in the form of [glossary.md](./templates/glossary.md). Show it to the user and stop until they agree. Their answer is the glossary.
+2. **Glossary first.** Run `python3 .harness/skills/generic-kb-translate/scripts/kbtranslate.py terms --task <task folder>` (Windows: `python`). It lists Chinese phrases of the originals, the ones in headings, tables and bold first. Start from the existing glossary if there is one; add the business terms, system names, recurring phrases. Write `GLOSSARY-DRAFT.md` in the task folder, in the form of [glossary.md](./templates/glossary.md). Show it to the user and stop until they agree. Their answer is the glossary.
 3. **Plan.** Write `PLAN.md`: the files, that each original is overwritten by its English (the Chinese stays in git history), and that `glossary.md` is added or updated. The user approves it.
 4. **Translate**, file by file, into `DEV/<kb repo>/<path>` (the same path as the original), by the glossary and [style.md](./references/style.md). Put the agreed glossary at `DEV/<kb repo>/glossary.md`. Do a few files, then run step 5, then go on: a mistake found early is fixed once.
-5. **Check**: `python3 .github/skills/generic-kb-translate/scripts/kbtranslate.py check --task <task folder> --glossary <task folder>/DEV/<kb repo>/glossary.md`. Fix every problem it lists, and run it again until it says 0 files with problems. Exit code 1 means something is left.
+5. **Check**: `python3 .harness/skills/generic-kb-translate/scripts/kbtranslate.py check --task <task folder> --glossary <task folder>/DEV/<kb repo>/glossary.md`. Fix every problem it lists, and run it again until it says 0 files with problems. Exit code 1 means something is left.
 6. **Hand over**: `harness task diff`, then `harness task promote --dry-run`. Tell the user what was translated, what you were unsure of (the lines you listed in `LOG.md`), and that the write-back waits for the user to approve the promote.
 
 ## Gotchas

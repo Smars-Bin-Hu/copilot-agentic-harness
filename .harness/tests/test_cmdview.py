@@ -100,6 +100,15 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(found, {"server": "sql-dev.example.local", "port": "1433"})
         self.assertEqual(cmdview.facts("sqlcmd -S h -Q x", None), {})
 
+    def test_every_value_is_shown_and_a_cut_is_marked(self) -> None:
+        """Four variables of one call were cut at 120 characters without a mark: the person approved values the card did not show."""
+        show = {"var": r"--var\s+(\S+)"}
+        values = [f"Variable{number}=a-rather-long-value-{number}" for number in range(6)]
+        found = cmdview.facts("ado x " + " ".join("--var " + value for value in values), show)["var"]
+        self.assertEqual(found, ", ".join(values))
+        long = cmdview.facts("ado x --var " + "y" * 900, show)["var"]
+        self.assertEqual((len(long), long[-1]), (cmdview.FACT_CHARS, "…"))
+
     def test_an_option_given_twice_shows_every_value_once(self) -> None:
         """1.7.25 (K11): `--tag a --tag b` is two tags on the card, not the first."""
         show = {"tag": r"--tag\s+(\S+)", "state": r"--state\s+(\S+)"}

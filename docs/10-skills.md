@@ -1,6 +1,6 @@
 # 10. The skills: which one is for what
 
-A skill is a short instruction file that the agent loads when it fits the job. This repository ships 34 of them, in `.github/skills/`. This page sorts them by who uses them and what for.
+A skill is a short instruction file that the agent loads when it fits the job. This repository ships 30 of them: 19 in `.github/skills/`, which Copilot lists in every chat, and the 11 that only build the knowledge base in `.harness/skills/`, which the harness names to the agent in a knowledge base task (so they cost nothing in other chats, and are started from the board, not with `/`). This page sorts them by who uses them and what for.
 
 Two things to know first:
 

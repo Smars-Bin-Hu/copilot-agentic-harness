@@ -1,6 +1,6 @@
 ---
 description: 'Guidelines for creating high-quality Agent Skills for GitHub Copilot'
-applyTo: '.github/skills/**/SKILL.md'
+applyTo: '.github/skills/**/SKILL.md,.harness/skills/**/SKILL.md'
 ---
 
 # Progressive Loading Architecture
@@ -23,6 +23,8 @@ The folder name of a skill and its `name` field must be the same, and use one of
 - `domain-<domain name>-<skill-name>`: a skill for one business domain. Maintained by the team; upstream makes none.
   It lives in the knowledge base, not here: `<knowledge base>/domains/<domain>/skills/<skill>/SKILL.md`, same form. Copilot does not see it, so it is not in the `/` menu and costs no context in other domains. The harness shows it instead: once a task names its domains (`harness task set-domain`), every prompt lists their skills; `harness skill list --domain <d>` says when each is used. To use one, read its `SKILL.md` and follow it, within the task's limits.
 
+
+- A `harness-` or `generic-` skill that only one kind of task uses (building the knowledge base) lives in `.harness/skills/<skill>/SKILL.md`, same form, with `task-kind: <kind>` in its first lines (a kind of `harness task new`; several with commas). Copilot does not see it, so it costs no context in other chats and is not in the `/` menu. The harness shows it instead: a task of that kind gets the names on every prompt and from `task new`; `harness skill list` says when each is used; a board button that starts one sends where its file is. To use one, read its `SKILL.md` and follow it. `skill check` refuses a skill with `task-kind` in `.github/skills/`, one without it in `.harness/skills/`, and a name in both. A skill a person must be able to type (`/name`), or that any task may need, stays in `.github/skills/`.
 
 - `<skill_prefix>-<skill-name>`: a skill the company writes for every domain (a system it works with, such as the ticket tracker or a server). Maintained by the team. The word is `skill_prefix` in `user.override.json` (lowercase letters and digits); when it is empty, there are no such skills. It lives here, in `.github/skills/`, so that the prefix tells it from the ones upstream ships. `skill check` and `doctor` accept it, `reinstall` carries these skills over, and `generic-build-new-skill` uses it for a new company skill.
   A company skill has one of two forms (1.7.30). The agent reads the name to know what the skill is for:

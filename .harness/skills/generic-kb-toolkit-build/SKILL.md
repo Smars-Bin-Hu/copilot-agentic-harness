@@ -5,6 +5,7 @@ argument-hint: 'The task that holds the approved TOOLKIT-DESIGN.md (the open tas
 user-invocable: false
 type: workflow
 specificTo: generic
+task-kind: kb
 ---
 
 # Build the toolkit

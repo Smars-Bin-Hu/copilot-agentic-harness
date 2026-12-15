@@ -35,6 +35,7 @@ try:  # nothing of the engine may stop this file from answering: a failure here 
     import importlib
 
     import adapters
+    from core import approvedrun
     from core import breaker
     from core import callrecord
     from core import kbreads
@@ -126,6 +127,11 @@ def process(raw: str, root: Path) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         raise ValueError("Hook payload is not a JSON object")
     adapter = adapters.detect(payload)
     event = adapter.parse(payload)
+    given = call_safely(root, "approvedrun", approvedrun.swapped, root, payload, event) if "harness" in event.command else None  # `harness run <handle>`: from here on the call is the approved command, for every rule and for the log
+    if given:
+        payload = dict(payload, tool_input=given)
+        event = adapter.parse(payload)
+        event.new_args = given
     registry = registry_module.load_registry(root)
     names = registry_module.modules_for(registry, event.event)
     guards = {name for name in names if "H" in ((registry.get("modules") or {}).get(name) or {}).get("enforcement", [])}

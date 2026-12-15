@@ -67,6 +67,8 @@ def build(
     }
     if event.tool_kind:
         record["tool_kind"] = event.tool_kind
+    if event.call_id:
+        record["call_id"] = event.call_id
     if event.skill:
         record["skill"] = event.skill  # which skill was loaded, to find the ones nobody uses
     if event.event == "PostToolUseFailure":

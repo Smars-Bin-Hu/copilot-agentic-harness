@@ -87,10 +87,10 @@
     }
   ],
   "show": {
-    "item": "(?<![\\w-])(?<!pr )(?:item|comment|update|comments|history|links|attachments|link|unlink|attach)\\s+(\\d+)",
-    "run": "\\b(?:run|why|log|artifacts|tests|changes|cancel|retry)\\s+(\\d+)",
-    "pipeline": "\\b(?:pipeline|queue)\\s+(\\S+)",
-    "release": "\\b(?:release|deploy|release-set)\\s+(\\d+)",
+    "item": "(?<![\\w-])(?<!pr )(?:item|comment|update|comments|history|links|attachments|link|unlink|attach)\\s+(?=(?:\"[^\"]*\"|'[^']*'|[^\"'])*$)(\\d+)",
+    "run": "\\b(?:run|why|log|artifacts|tests|changes|cancel|retry)\\s+(?=(?:\"[^\"]*\"|'[^']*'|[^\"'])*$)(\\d+)",
+    "pipeline": "\\b(?:pipeline|queue)\\s+(?=(?:\"[^\"]*\"|'[^']*'|[^\"'])*$)(\\S+)",
+    "release": "\\b(?:release|deploy|release-set)\\s+(?=(?:\"[^\"]*\"|'[^']*'|[^\"'])*$)(\\d+)",
     "state": "\\bupdate\\b.*?(?<![\\w-])--state[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
     "title": "\\b(?:update|create)\\b.*?(?<![\\w-])--title[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
     "assign": "\\bupdate\\b.*?(?<![\\w-])--assign[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",

@@ -21,16 +21,29 @@ The folder name of a skill and its `name` field must be the same, and use one of
   - A flow for using the harness itself: it matches no module, and the name says what it does (`harness-help`).
 - `generic-<skill-name>`: a general skill for any domain. Maintained upstream.
 - `domain-<domain name>-<skill-name>`: a skill for one business domain. Maintained by the team; upstream makes none.
-  It lives in the knowledge base, not here: `<knowledge base>/domains/<domain>/skills/<skill>/SKILL.md`, same form. Copilot does not see it, so it is not in the `/` menu and costs no context in other domains. The harness shows it instead: once a task names its domains (`harness task set-domain`), every prompt lists their skills; `harness skill list --domain <d>` says when each is used. To use one, read its `SKILL.md` and follow it, within the task's limits.
+- `<skill_prefix>-<skill-name>`: a skill the company writes for every domain (a way of working, or a system it works with). Maintained by the team. The word is `skill_prefix` in `user.override.json` (lowercase letters and digits); when it is empty, there are no such skills.
+- `<pack>-<skill-name>`: the SOP of one tool pack. It keeps the pack's own name, with no company prefix. Maintained with the pack.
 
+# Where a skill lives
 
-- A `harness-` or `generic-` skill that only one kind of task uses (building the knowledge base) lives in `.harness/skills/<skill>/SKILL.md`, same form, with `task-kind: <kind>` in its first lines (a kind of `harness task new`; several with commas). Copilot does not see it, so it costs no context in other chats and is not in the `/` menu. The harness shows it instead: a task of that kind gets the names on every prompt and from `task new`; `harness skill list` says when each is used; a board button that starts one sends where its file is. To use one, read its `SKILL.md` and follow it. `skill check` refuses a skill with `task-kind` in `.github/skills/`, one without it in `.harness/skills/`, and a name in both. A skill a person must be able to type (`/name`), or that any task may need, stays in `.github/skills/`.
+A skill is read where it is kept. Nothing of the company or of a pack is copied into `.github/skills/` (`harness company sync` and `reinstall` copy no skill; a copy an older version made is moved to a backup folder when it is provably the same as its source). One reader, `core/skillcatalog.py`, reads every place. `harness skill list` shows each skill with its place.
 
-- `<skill_prefix>-<skill-name>`: a skill the company writes for every domain (a system it works with, such as the ticket tracker or a server). Maintained by the team. The word is `skill_prefix` in `user.override.json` (lowercase letters and digits); when it is empty, there are no such skills. It lives here, in `.github/skills/`, so that the prefix tells it from the ones upstream ships. `skill check` and `doctor` accept it, `reinstall` carries these skills over, and `generic-build-new-skill` uses it for a new company skill.
-  A company skill has one of two forms (1.7.30). The agent reads the name to know what the skill is for:
-  - `<skill_prefix>-<name>`: a company SOP that needs no tool.
-  - `<skill_prefix>-<pack>-<name>`: the SOP of one tool pack. `<pack>` is the name of the pack's program (`acme-ado-workitem` for the program `ado`), so the agent finds the skills of a tool by the program it needs. `harness company sync` makes this name from the pack's `<pack>-<name>`; do not write it by hand in `.github/skills/`.
-  A business domain skill stays `domain-<domain name>-<skill-name>` in the knowledge base, with no company prefix: where it lives already says whose it is.
+| Place | Kept by | Copilot lists it | Key the place gives |
+| --- | --- | --- | --- |
+| `.github/skills/` | the harness | yes, in every chat | none |
+| `.harness/skills/` | the harness | no | none: the skill writes its own |
+| `<knowledge base>/company/skills/` | the company | no | none |
+| `<knowledge base>/domains/<domain>/skills/` | the domain's team | no | `task-domain: <domain>` |
+| `<pack folder>/skills/` of an active tool pack | the pack | no | `task-system: <pack>` |
+| `.github/skills/` of a registered target repository | that repository | no | `task-repo: <repo>` |
+
+A skill in a target repository is not taken in: the company has not accepted it. A task is told its name only, never its text; `harness skill show <name>` marks it as outside text. To take one in, use `harness skill intake` in a `kb` task.
+
+A skill says when it is used with four keys in its first lines: `task-kind` (a kind of `harness task new`), `task-domain` (a domain of the knowledge base), `task-system` (the name of a tool pack), `task-repo` (a registered target repository, not the knowledge base). Each takes one value or several with commas. Different keys are "and", the values of one key are "or". The skill is told to a task that fits. A skill with no key at all, place included, is general: every task is told its name. Only the harness's own skills and a skill the company approved as general are general.
+
+Copilot does not see a skill outside `.github/skills/`, so it costs no context in other chats. The harness tells the task instead: the names on every prompt, and the first time a skill fits, its path and when it is used. To use one, run `harness skill show <name>` (or read its `SKILL.md`) and follow it, within the task's limits. A board button that starts one sends where its file is. A skill a person must be able to type (`/name`), or that any task may need, stays in `.github/skills/`.
+
+`skill check` refuses (errors): a skill with a `task-*` key in `.github/skills/`; a skill in `.harness/skills/` with none; a `task-kind` that is no kind; the same name in two taken-in places; a skill or a `skills/` folder that is a link leaving its place. A `task-domain`, `task-system` or `task-repo` this copy does not know is a warning (the skill fits no task until it exists). What it finds in a target repository is only a warning. A place with more than 1000 skill folders is read up to 1000; `skill check` and `skill list` say how many were not read.
 
 
 # Who starts a skill

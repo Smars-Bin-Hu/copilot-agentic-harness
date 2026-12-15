@@ -163,7 +163,7 @@ _JSON = r'''
      "en": "a person decides this on the board, an agent does not run it",
      "zh": "\u8fd9\u7c7b\u4e8b\u7531\u7528\u6237\u5728\u770b\u677f\u4e0a\u51b3\u5b9a\uff0cagent \u4e0d\u8fd0\u884c"
     },
-    "pattern": "\\b(?:cli\\.py|harness(?:\\.cmd)?)\\s+(?:task\\s+(?:approve-plan|confirm-req|approve-promote|recover|pause|resume|offwork|onwork|autorun\\s+on|review\\s+(?:set|extend|waive|dismiss)|test\\s+runner|allow\\b|board\\b(?![^;&|\\n]*\\s--once\\b))|approve-command|approve-action|admin\\s+on|doctor\\s+(?:[^;&|\\n]*\\s)?--accept)\\b"
+    "pattern": "\\b(?:cli\\.py|harness(?:\\.cmd)?)\\s+(?:task\\s+(?:approve-plan|confirm-req|approve-promote|recover|pause|resume|offwork|onwork|autorun\\s+on|review\\s+(?:set|extend|waive|dismiss)|test\\s+runner|allow\\b|board\\b(?![^;&|\\n]*\\s--once\\b))|approve-command|approve-action|skill\\s+(?:pin|unpin|settle)|admin\\s+on|doctor\\s+(?:[^;&|\\n]*\\s)?--accept)\\b"
    },
    {
     "why": {

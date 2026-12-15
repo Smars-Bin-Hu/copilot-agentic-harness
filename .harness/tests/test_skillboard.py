@@ -99,6 +99,13 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(skillboard.clean("x" * 50, 10), "x" * 10 + "...")  # no word to cut at
         self.assertEqual((skillboard.clean(None), skillboard.clean(5)), ("", "5"))
 
+    def test_a_bidi_switch_and_a_zero_width_mark_are_taken_out_as_the_prompt_text_does(self) -> None:
+        text = "safe\u202e gnp.exe \u200b\u2066x\ufeff"
+        self.assertEqual(skillboard.clean(text), "safe gnp.exe x")
+        from modules.task import tasklife
+
+        self.assertEqual(skillboard.clean(text), tasklife.clean(text, 500))
+
     def test_the_take_in_module_is_looked_for_when_needed(self) -> None:
         try:
             module = skillboard.intake()

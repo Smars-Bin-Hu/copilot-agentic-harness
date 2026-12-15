@@ -56,7 +56,10 @@ CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
 
 def clean(text: Any, limit: int = ABOUT) -> str:
     """A text from a skill or a taken-in file, made safe to show: no control character or line break, one space between words, cut at `limit` at a word with `...`. The page writes it as text, never as HTML."""
-    plain = " ".join(CONTROL.sub(" ", str(text if text is not None else "")).split())
+    import unicodedata  # noqa: PLC0415
+
+    raw = "".join(char for char in str(text if text is not None else "")[:4000] if unicodedata.category(char) not in ("Cf", "Cs", "Co"))  # a bidi switch or a zero-width mark is no text (as `tasklife.clean`)
+    plain = " ".join(CONTROL.sub(" ", raw).split())
     if len(plain) <= limit:
         return plain
     head = plain[:limit]

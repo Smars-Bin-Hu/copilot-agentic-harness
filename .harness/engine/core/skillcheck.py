@@ -16,10 +16,10 @@ from . import config, messages
 
 SKILLS_DIR = ".github/skills"
 PREFIXES = ("harness-", "generic-", "domain-")
-COMPANY_FORM = re.compile(r"^[a-z0-9]+$")
+COMPANY_FORM = re.compile(r"^[a-z0-9]+\Z")
 RESERVED = ("harness", "generic", "domain")
-NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-DOMAIN_NAME = re.compile(r"^domain-[a-z0-9]+-[a-z0-9]+(?:-[a-z0-9]+)*$")
+NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*\Z")  # \Z, not $: `$` also matches before a trailing line break
+DOMAIN_NAME = re.compile(r"^domain-[a-z0-9]+-[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 NAME_MAX = 64  # the longest name `check` allows: also the longest name a task is told (one rule)
 MIN_DESCRIPTION, MAX_DESCRIPTION, WIDE_DESCRIPTION = 10, 1024, 600
 MAX_BODY, BIG_BODY = 500, 200

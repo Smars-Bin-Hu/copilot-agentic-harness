@@ -40,8 +40,11 @@ ORIGIN_MAX_FILES, ORIGIN_MAX_BYTES = 50, 400 * 1024  # as the scan of `skill int
 SKILL_FILE = "SKILL.md"
 COMPANY_DIR = "company"
 CACHE_FILE = "skillcache.json"  # in `.harness/runtime/`
-CACHE_VERSION = 1  # change it when what is kept of a file changes
+CACHE_VERSION = 2  # change it when what is kept of a file changes
 FRESH_NS = 2_000_000_000  # a file changed less than this ago is read every time and not kept (as `filecache`)
+MAX_FOLDERS = 1000  # folders read in one place: the rest are counted and said (`not_read`), never read
+VALUE_MAX = 1024  # characters kept of a frontmatter value (a description is cut here)
+CACHE_MAX_ENTRIES, CACHE_MAX_BYTES = 5000, 2 * 1024 * 1024  # a cache over either is not written (and an over-sized file is not read)
 KEPT = ("name", "description", "disable-model-invocation", "intake-origin", "intake-sha256") + tuple(FIELD.values())  # the frontmatter keys this module uses
 
 
@@ -53,6 +56,7 @@ class Root(NamedTuple):
     taken_in: bool  # the company has taken them in
     own_key: str  # the key of `attrs` the place gives its skills ("" for none)
     own_value: str
+    bound: str = ""  # a folder the real path of this place must stay in ("" for none): a repository's `.github/skills` that is a link out of the repository is not read
 
 
 def words(fields: Dict[str, str], key: str) -> List[str]:
@@ -109,7 +113,7 @@ def roots(root: Path, owners: Optional[Iterable[str]] = None) -> List[Root]:
             pass
     if want("repo"):
         for name, base in repo_folders(root):
-            out.append(Root(base / GITHUB_DIR, "repo", name, False, False, "repos", name))
+            out.append(Root(base / GITHUB_DIR, "repo", name, False, False, "repos", name, str(base)))
     return [place for place in out if want(place.owner)]
 
 
@@ -133,15 +137,20 @@ def _inside(real: str, base: str) -> bool:
         return False
 
 
-def _scan(folder: Path) -> Tuple[List[Tuple[Path, Any, bool]], List[Path]]:
-    """`(pages, escaped)` of one `skills/` folder: `pages` is `[(SKILL.md, its stat, is a link)]` by folder name; `escaped` the SKILL.md files whose folder or whose own real path is outside the folder: a link
-    to something elsewhere is not read as a skill of this place."""
+def _scan(folder: Path, bound: str = "") -> Tuple[List[Tuple[Path, Any, bool]], List[Path], int]:
+    """`(pages, escaped, more)` of one `skills/` folder: `pages` is `[(SKILL.md, its stat, is a link)]` by folder name; `escaped` the SKILL.md files whose folder or whose own real path is outside the folder: a link
+    to something elsewhere is not read as a skill of this place. `bound`: the folder this one must really be in; when `folder` is a link out of it, nothing is read and `escaped` is `[folder/SKILL.md]`.
+    Only the first MAX_FOLDERS names are looked at; `more` is how many were left."""
+    if bound and os.path.islink(folder) and not _inside(os.path.realpath(str(folder)), os.path.realpath(bound)):
+        return [], [Path(folder) / SKILL_FILE], 0
     try:
         with os.scandir(folder) as found:
             items = [(one.name, Path(one.path), one.is_symlink()) for one in found]
     except OSError:
-        return [], []
+        return [], [], 0
     items.sort(key=lambda row: os.path.normcase(row[0]))  # by name, as the paths sort; normcase: as a path sorts on Windows
+    more = max(len(items) - MAX_FOLDERS, 0)
+    del items[MAX_FOLDERS:]
     pages: List[Tuple[Path, Any, bool]] = []
     escaped: List[Path] = []
     base = ""
@@ -163,13 +172,28 @@ def _scan(folder: Path) -> Tuple[List[Tuple[Path, Any, bool]], List[Path]]:
                 continue
         if filemode.S_ISREG(info.st_mode):
             pages.append((page, info, link))
-    return pages, escaped
+    return pages, escaped, more
+
+
+def not_read(root: Path, owners: Optional[Iterable[str]] = None) -> List[Dict[str, Any]]:
+    """The places that have more than MAX_FOLDERS folders: `[{place, owner, owner_name, count, said}]` (`count` = folders not read). `skill check` and `skill list` say it; a skill past the limit is never read."""
+    from . import messages  # noqa: PLC0415
+
+    out: List[Dict[str, Any]] = []
+    with once.judgment():
+        shower = _Shown(root)
+        for place in roots(root, owners):
+            more = _scan(place.folder, place.bound)[2]
+            if more:
+                where = shower.place(place.folder)[0]
+                out.append({"place": where, "owner": place.owner, "owner_name": place.owner_name, "count": more, "said": messages.text("skill.unread.many", place=where, count=more, limit=MAX_FOLDERS)})
+    return out
 
 
 def escaping(root: Path, owners: Optional[Iterable[str]] = None) -> List[Path]:
     """The SKILL.md files of every place that are not read for a link that leaves their place: `skill check` names each as an error."""
     with once.judgment():
-        return [page for place in roots(root, owners) for page in _scan(place.folder)[1]]
+        return [page for place in roots(root, owners) for page in _scan(place.folder, place.bound)[1]]
 
 
 # --- what is legal ---------------------------------------------------------------------------------------------------------------------------------------------
@@ -221,7 +245,8 @@ class Legal:
 
 def origin_hash(path: Path) -> Optional[str]:
     """The hash of what a skill was made from: a file, or a folder of files, as `skill intake` records it. SHA-256 over lines `<path from the origin, `/`>\\0<file's SHA-256>\\n`, sorted by path
-    (a single file: its name). Folders and files that start with `.` are not read. None when it cannot be read, or has more than ORIGIN_MAX_FILES files or ORIGIN_MAX_BYTES bytes."""
+    (a single file: its name). Folders and files that start with `.` are not read. None when it cannot be read, or has more than ORIGIN_MAX_FILES files or ORIGIN_MAX_BYTES bytes.
+    Every file is `stat`ed first and only a regular file is opened; at most the limit (plus one byte) is read from it, so a huge or special file costs nothing."""
     try:
         if path.is_file():
             files = [(path.name, path)]
@@ -234,11 +259,21 @@ def origin_hash(path: Path) -> Optional[str]:
                     return None
         else:
             return None
-        total, lines = 0, []
+        sized = []
+        total = 0
         for relative, file in sorted(files):
-            data = file.read_bytes()
-            total += len(data)
+            info = os.stat(file)
+            if not filemode.S_ISREG(info.st_mode):
+                return None  # a pipe, a device, a socket: never opened
+            total += info.st_size
             if total > ORIGIN_MAX_BYTES:
+                return None
+            sized.append((relative, file, info.st_size))
+        lines = []
+        for relative, file, size in sized:
+            with open(file, "rb") as handle:
+                data = handle.read(size + 1)  # a file that grew since the `stat` is not read whole
+            if len(data) > size:
                 return None
             lines.append(f"{relative}\0{hashlib.sha256(data).hexdigest()}\n")
         return hashlib.sha256("".join(lines).encode("utf-8")).hexdigest()
@@ -283,6 +318,8 @@ class _Cache:
         self.dirty = False
         self.now = time.time_ns()
         try:
+            if os.path.getsize(self.path) > CACHE_MAX_BYTES:
+                return  # too big to trust: read nothing, and `save` writes a bounded one
             data = json.loads(self.path.read_text(encoding="utf-8"))
             if isinstance(data, dict) and data.get("version") == CACHE_VERSION and isinstance(data.get("files"), dict):
                 self.files = data["files"]
@@ -310,9 +347,13 @@ class _Cache:
             self.dirty = self.dirty or bool(gone)
         if not self.dirty:
             return
+        if len(self.files) > CACHE_MAX_ENTRIES:
+            return  # over the bound: not written
         try:
             from .state import atomic_write  # noqa: PLC0415 - only when something changed
 
+            if len(json.dumps(self.files, separators=(",", ":"))) > CACHE_MAX_BYTES:
+                return
             atomic_write(self.path, {"version": CACHE_VERSION, "files": self.files}, compact=True)
         except Exception:  # noqa: BLE001 - no cache is the worst
             pass
@@ -331,7 +372,7 @@ def _parse(page: Path) -> Optional[Dict[str, Any]]:
     except UnicodeDecodeError:
         text, ok = raw.decode("utf-8", errors="replace"), False
     fields, _body = skillcheck.frontmatter(text)
-    return {"readable": ok and bool(fields), "fields": {key: fields[key] for key in KEPT if key in fields}}
+    return {"readable": ok and bool(fields), "fields": {key: str(fields[key])[:VALUE_MAX] for key in KEPT if key in fields}}
 
 
 def _entry(shown_path: str, place: Root, place_shown: str, page: Path, parsed: Dict[str, Any], legal: Optional[Legal]) -> Dict[str, Any]:
@@ -362,7 +403,7 @@ def entries(root: Path, owners: Optional[Iterable[str]] = None, with_unknown: bo
         seen: Set[str] = set()
         found: List[Dict[str, Any]] = []
         for place in roots(root, owners):
-            pages, _escaped = _scan(place.folder)
+            pages = _scan(place.folder, place.bound)[0]
             place_shown, inside = shower.place(place.folder) if pages else ("", True)
             for page, info, link in pages:
                 seen.add(str(page))
@@ -512,6 +553,20 @@ def facts_of_task(root: Path, task: str, told: Iterable[str] = ()) -> Optional[D
     """`facts` for a task by its folder name (`<name>` under `.workspace/sandbox/tasks/`). None when there is no such task."""
     data = tasks.read(root, f"{tasks.TASKS_DIR}/{task}")
     return None if data is None else facts(root, data, told)
+
+
+def covers_all(attrs: Dict[str, List[str]], legal: Any) -> bool:
+    """True when the attributes name every legal value of some key (all task kinds, every domain): such a skill fits every task, as wide as one with no attribute. `legal[key]` is a set or None (not
+    judged); a key with fewer than two legal values is not judged, so a company with one domain is not told its domain skills are general."""
+    for key in KEYS:
+        wanted = {str(word).lower() for word in attrs.get(key) or []}
+        try:
+            every = legal[key]
+        except Exception:  # noqa: BLE001 - a register that cannot be read judges nothing here
+            every = None
+        if wanted and every is not None and len(every) >= 2 and every <= wanted:
+            return True
+    return False
 
 
 def fits(entry: Dict[str, Any], found: Dict[str, List[str]]) -> int:

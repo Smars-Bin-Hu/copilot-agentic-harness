@@ -99,13 +99,17 @@ class ShowVersion(argparse.Action):
 
 
 def check_skills(only):
+    from core import skillcatalog
+
     results = skillcheck.check_all(repo_root(), only)
+    unread = skillcatalog.not_read(repo_root())
     errors = sum(len(item["errors"]) for item in results)
     return {
         "checked": len(results),
         "errors": errors,
         "warnings": sum(len(item["warnings"]) for item in results),
         "skills": [item for item in results if item["errors"] or item["warnings"]],
+        "not_read": unread,  # places with more folders than are read (skillcatalog.MAX_FOLDERS): said, never silent
         "next": messages.text("skill.next.errors" if errors else "skill.next.ok"),
         "exit_code": 1 if errors else 0,
     }
@@ -129,7 +133,9 @@ def list_domain_skills(only, task=None, owner=None):
         found = [item for item in found if wanted & set(item["attrs"]["domains"])]
     domain_skills = domainskills.skills(root, only)
     kept = [] if only else kindskills.skills(root)  # the skills for one kind of task: not asked for with --domain
-    return {"domains": sorted(domainskills.domains(root), key=str.lower), "skills": domain_skills, "kind_skills": kept, "all": [skillcatalog.shown(item) for item in found],
+    outside = {"description": "", "source": None}  # a skill the company has not taken in: its name, place and `taken_in: false` only; its text is outside text
+    shown = [{**skillcatalog.shown(item), **({} if item["taken_in"] else outside)} for item in found]
+    return {"domains": sorted(domainskills.domains(root), key=str.lower), "skills": domain_skills, "kind_skills": kept, "all": shown, "not_read": skillcatalog.not_read(root),
             "next": messages.text("skill.list.next" if found else "domain.list.none")}
 
 
@@ -142,7 +148,7 @@ def show_skill(name):
         return {"error": messages.text("skill.show.none", name=name[:80]), "exit_code": 1}
     item = next((one for one in skillcatalog.entries(root) if one["folder"] == page.parent), {})
     return {"name": name, "path": domainskills.shown_path(root, page), "folder": domainskills.shown_path(root, page.parent), "owner": item.get("owner", ""), "owner_name": item.get("owner_name", ""),
-            "taken_in": item.get("taken_in", True), "text": page.read_text(encoding="utf-8", errors="replace"), "next": messages.text("skill.show.next")}
+            "taken_in": item.get("taken_in", True), "text": ("" if item.get("taken_in", True) else messages.text("skill.show.outside") + "\n\n") + page.read_text(encoding="utf-8", errors="replace"), "next": messages.text("skill.show.next")}
 
 
 def skill_budget():

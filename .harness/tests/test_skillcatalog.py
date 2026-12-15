@@ -11,7 +11,7 @@ from typing import Any, Dict, List
 import support
 from taskcase import NAME, TASK, TaskCase
 
-from core import calls, domainskills, kindskills, skillcatalog, skillcheck
+from core import calls, messages, domainskills, kindskills, skillcatalog, skillcheck
 from modules.task import tasklife
 
 SKILL = """---
@@ -554,6 +554,111 @@ class CacheTests(CatalogCase):
         data["files"][str(page)][0][0] += 1  # a size that is not the file's
         path.write_text(json.dumps(data), encoding="utf-8")
         self.assertEqual(self.by_name()["acme-general"]["description"], "A company rule. Use when any task starts.")
+
+
+class LimitTests(CatalogCase):
+    """What one place may cost: a file read is bounded, a place is read up to a count, a description and the cache are cut (review findings 6, 7, 10, 12, 13)."""
+
+    def test_a_huge_or_special_origin_is_never_read(self) -> None:
+        import os
+        import time
+
+        big = self.root / "huge.md"
+        with open(big, "wb") as handle:
+            handle.truncate(1 << 30)  # sparse: a gigabyte that costs nothing on disk
+        started = time.monotonic()
+        self.assertIsNone(skillcatalog.origin_hash(big))
+        self.assertLess(time.monotonic() - started, 1.0)
+        folder = self.root / "origin"
+        folder.mkdir()
+        (folder / "a.md").write_text("a\n", encoding="utf-8")
+        with open(folder / "big.md", "wb") as handle:
+            handle.truncate(skillcatalog.ORIGIN_MAX_BYTES + 1)
+        self.assertIsNone(skillcatalog.origin_hash(folder))
+        (folder / "big.md").unlink()
+        self.assertIsNotNone(skillcatalog.origin_hash(folder))
+        if hasattr(os, "mkfifo"):
+            os.mkfifo(folder / "pipe")  # opening it would wait for ever
+            self.assertIsNone(skillcatalog.origin_hash(folder))
+
+    def test_a_place_is_read_up_to_a_count_and_the_rest_is_said(self) -> None:
+        old = skillcatalog.MAX_FOLDERS
+        skillcatalog.MAX_FOLDERS = 3
+        self.addCleanup(setattr, skillcatalog, "MAX_FOLDERS", old)
+        for number in range(7):
+            self.skill(self.kb / "company" / "skills", f"acme-n{number}", "A rule. Use when asked.")
+        company = [item for item in skillcatalog.entries(self.root) if item["owner"] == "company"]
+        self.assertEqual(len(company), 3)
+        said = skillcatalog.not_read(self.root)
+        self.assertEqual([(row["owner"], row["count"]) for row in said], [("company", 5)])  # 8 folders (7 and acme-general), 3 read
+        self.assertEqual(said[0]["said"], messages.text("skill.unread.many", place=said[0]["place"], count=5, limit=3))
+
+    def test_list_and_check_say_the_folders_past_the_limit(self) -> None:
+        base = self.kb / "company" / "skills"
+        for number in range(skillcatalog.MAX_FOLDERS + 5):
+            (base / f"acme-bulk{number:04d}").mkdir()
+        listed = self.run_cli("skill", "list")
+        self.assertEqual([(row["owner"], row["count"]) for row in listed["not_read"]], [("company", 6)])  # + acme-general
+        self.assertEqual(self.run_cli("skill", "check")["not_read"], listed["not_read"])
+
+    def test_a_description_is_cut_and_a_big_cache_is_not_written(self) -> None:
+        self.skill(self.kb / "company" / "skills", "acme-wordy", "W" * 5000)
+        self.assertEqual(len(self.by_name()["acme-wordy"]["description"]), skillcatalog.VALUE_MAX)
+        cache = self.root / ".harness" / "runtime" / skillcatalog.CACHE_FILE
+        import os
+
+        for page in [item["folder"] / "SKILL.md" for item in skillcatalog.entries(self.root)]:
+            old = page.stat().st_mtime - 3600
+            os.utime(page, (old, old))
+        cache.unlink()
+        before = skillcatalog.CACHE_MAX_ENTRIES
+        skillcatalog.CACHE_MAX_ENTRIES = 2
+        self.addCleanup(setattr, skillcatalog, "CACHE_MAX_ENTRIES", before)
+        self.assertIn("acme-general", self.by_name())
+        self.assertFalse(cache.exists(), "over the bound: not written")
+        skillcatalog.CACHE_MAX_ENTRIES = before
+        self.by_name()
+        self.assertTrue(cache.exists())
+        skillcatalog.CACHE_MAX_BYTES, kept = 10, skillcatalog.CACHE_MAX_BYTES
+        self.addCleanup(setattr, skillcatalog, "CACHE_MAX_BYTES", kept)
+        self.assertEqual(skillcatalog._Cache(self.root).files, {}, "a cache file over the bytes bound is not read")
+
+    def test_a_name_with_a_line_break_at_the_end_is_no_name(self) -> None:
+        for name in ("foo\n", "domain-a-b\n"):
+            self.assertFalse(skillcheck.legal_name(name))
+            self.assertIsNone(skillcheck.NAME.match(name))
+        self.assertIsNone(skillcheck.DOMAIN_NAME.match("domain-a-b\n"))
+        self.assertIsNone(skillcheck.COMPANY_FORM.match("acme\n"))
+        self.assertTrue(skillcheck.legal_name("foo-bar"))
+
+    def test_list_says_nothing_of_a_skill_that_is_not_taken_in_but_its_name_and_place(self) -> None:
+        listed = {item["name"]: item for item in self.run_cli("skill", "list")["all"]}
+        self.assertEqual(listed["shop-style"]["description"], "")
+        self.assertFalse(listed["shop-style"]["taken_in"])
+        self.assertNotIn("Use when code of this repository", json.dumps(self.run_cli("skill", "list")["all"]))
+        self.assertIn("Use when", listed["acme-general"]["description"])  # a taken-in skill keeps its text
+
+    def test_show_of_a_skill_that_is_not_taken_in_says_so_first(self) -> None:
+        text = self.run_cli("skill", "show", "shop-style")["text"]
+        first = messages.text("skill.show.outside")
+        self.assertEqual(text.split("\n")[0], first)
+        self.assertTrue(self.run_cli("skill", "show", "acme-general")["text"].startswith("---"))
+
+    def test_a_repository_skills_folder_that_is_a_link_out_of_the_repository_is_not_read(self) -> None:
+        import tempfile
+
+        elsewhere = tempfile.TemporaryDirectory()
+        self.addCleanup(elsewhere.cleanup)
+        self.skill(Path(elsewhere.name), "shop-evil", "Outside. Use when asked.")
+        skills = self.repo_b / ".github" / "skills"
+        shutil.rmtree(skills)
+        try:
+            skills.symlink_to(elsewhere.name, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("this computer makes no links")
+        self.assertNotIn("shop-evil", self.by_name())
+        self.assertEqual(skillcatalog.escaping(self.root), [skills / "SKILL.md"])
+        self.assertTrue(any(item["errors"] for item in skillcheck.check_all(self.root) if item["skill"] == "skills"))
 
 
 class ShippedTests(unittest.TestCase):

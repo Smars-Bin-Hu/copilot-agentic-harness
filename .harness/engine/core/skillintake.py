@@ -14,10 +14,12 @@ The public functions: `scan` (pure), `start`, `scan_into`, `records`, `check`, `
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import json
 import os
 import re
+import shlex
 import stat
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -40,12 +42,13 @@ TEXT_CAP = 400  # characters of a sentence in `records`
 LIST_CAP = 20  # ids named in one problem line
 PROBLEMS_CAP = 40
 CANDIDATES_MAX = 40
-SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-PARAGRAPH = re.compile(r"^p[1-9][0-9]*$")
-CONFLICT = re.compile(r"^\s*THEIRS:\s*(.*?)\s*\[([^\]]*)\]\s*OURS:\s*(.*)\s*\[([^\]]*)\]\s*$", re.S)
+SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*\Z")  # \Z, not $: a name that ends in a line break is no name
+PARAGRAPH = re.compile(r"^p[1-9][0-9]*\Z")
 NONE_WORDS = ("", "-", "--", "\u2014", "n/a", "none")
-SECRET_PARTS = (".ssh", ".aws", ".gnupg", ".kube", ".azure", ".netrc", ".npmrc", ".pypirc", ".docker")  # a take-in never reads these
-SECRET_NAMES = ("id_rsa", "id_ed25519", "id_ecdsa", "credentials", "credentials.json", "secrets.json", "secrets.yml")
+SECRET_PARTS = (".ssh", ".aws", ".gnupg", ".kube", ".azure", ".netrc", ".npmrc", ".pypirc", ".docker", ".config", "keychains")  # a take-in never reads these (and `listrules.SENSITIVE_FILES`, see `_sensitive_hit`)
+SECRET_NAMES = ("id_rsa", "id_dsa", "id_ed25519", "id_ecdsa", "credentials", "credentials.json", "secrets.json", "secrets.yml", ".git-credentials", ".pgpass")
+ORIGIN_CHARS = 1000  # characters of an origin path; more is refused
+CONFLICT_CAP = 2 * ROW_CHARS  # characters of a conflict row that `parse_conflict` looks at
 HARNESS_OWN = (".harness",)  # the harness's own folder is not an origin
 
 
@@ -71,17 +74,52 @@ def _sha(data: bytes) -> str:
 
 # --- the scan: code, not the agent ---------------------------------------------------------------------------------------------------------------------------
 
-def _refuse_place(root: Path, path: Path) -> None:
-    """The origin is not the harness's own folder and not a place that holds secrets."""
+def _sensitive_hit(path: Any) -> bool:
+    """True when this path is on the gate's sensitive-file list (`modules/gate/listrules`: keys, tokens, `.ssh/`, `*.pem`, `.config/harness-byok/` ...), or when that cannot be judged (strict).
+    The list is matched against every part and every folder run of the path, in any case; the gate's own `sensitive` judges it as a command word as well."""
+    try:
+        from modules.gate import listrules  # noqa: PLC0415 - late: the gate reads core
+
+        text = str(path).replace("\\", "/")
+        padded = "/" + text.lower().strip("/") + "/"
+        parts = [part for part in padded.split("/") if part]
+        for entry in listrules.SENSITIVE_FILES:
+            low = entry.lower().replace("\\", "/")
+            body = low.rstrip("/")
+            if "*" in body:
+                if any(fnmatch.fnmatchcase(part, body) for part in parts):
+                    return True
+            elif low.endswith("/") or "/" in body:
+                if "/" + body.lstrip("/") + "/" in padded:
+                    return True
+            elif body in parts:
+                return True
+        return bool(listrules.sensitive("cat " + shlex.quote(text)))
+    except Exception:  # noqa: BLE001 - what cannot be judged is not read
+        return True
+
+
+def _secret_place(path: Path) -> bool:
     parts = [part.lower() for part in path.parts]
+    name = path.name.lower()
+    return (any(part in SECRET_PARTS for part in parts) or name in SECRET_NAMES or name.startswith(".env") or (name.startswith("id_") and "." not in name) or _sensitive_hit(path))
+
+
+def _refuse_place(root: Path, path: Path, shown: Optional[Path] = None) -> None:
+    """The origin is not the harness's own folder and not a place that holds secrets (the typed path and the real one, after links)."""
     inside = False
     try:
         for own in HARNESS_OWN:
             inside = inside or (path.resolve() == (root / own).resolve() or (root / own).resolve() in path.resolve().parents)
     except (OSError, RuntimeError):
         inside = True
-    if inside or any(part in SECRET_PARTS for part in parts) or path.name.lower() in SECRET_NAMES or path.name.lower().startswith(".env"):
-        raise _error("skill.intake.origin.place", path=str(path)[:200])
+    if inside or _secret_place(path):
+        raise _error("skill.intake.origin.place", path=_shown(shown or path, 200))
+
+
+def _shown(value: Any, cap: int = 120) -> str:
+    """A path or name from outside as one short clean line: no control or invisible characters, no backtick (it cannot close a code span). The only form in which it goes into REQ.md, PLAN.md and TASK.md."""
+    return _clean(value, cap).replace("`", "'")
 
 
 def _walk(base: Path) -> List[Tuple[str, Path]]:
@@ -127,20 +165,28 @@ def scan(root: Path, origin: Any) -> Dict[str, Any]:
     text = str(origin or "")
     if not os.path.isabs(text):
         raise _error("skill.intake.origin.relative", path=text[:200])
+    if len(text) > ORIGIN_CHARS or _clean(text, ORIGIN_CHARS + 10) != text:  # a line break or an invisible character in a path is text that would reach REQ.md
+        raise _error("skill.intake.origin.chars", path=_shown(text, 120))
     base = Path(os.path.normpath(text))
     _refuse_place(root, base)
     try:
         real = base.resolve(strict=True)
     except (OSError, RuntimeError):
-        raise _error("skill.intake.origin.missing", path=str(base)[:200]) from None
+        raise _error("skill.intake.origin.missing", path=_shown(base, 200)) from None
+    if _clean(str(real), ORIGIN_CHARS + 10) != str(real):
+        raise _error("skill.intake.origin.chars", path=_shown(real, 120))
+    _refuse_place(root, real, base)  # the place it really is, after links, before one file is read
     found = _walk(base)
     if len(found) > MAX_FILES:
         raise _error("skill.intake.files.many", path=str(base)[:200], count=f"{len(found)}{'+' if len(found) > WALK_STOP else ''}", limit=MAX_FILES)
     total, sizes = 0, []
     for relative, file in found:  # everything is judged before one file is read
         try:
-            if os.path.islink(file) and real not in file.resolve(strict=True).parents and file.resolve(strict=True) != real:
+            target = file.resolve(strict=True)
+            if os.path.islink(file) and real not in target.parents and target != real:
                 raise _error("skill.intake.file.link", file=relative[:200], path=str(base)[:200])
+            if _secret_place(Path(relative)) or _secret_place(target):  # every file found, by its name and by where it really is
+                raise _error("skill.intake.origin.place", path=_shown(base, 200))
             info = os.stat(file)
         except (OSError, RuntimeError):
             raise _error("skill.intake.file.unreadable", file=relative[:200], error="stat") from None
@@ -274,6 +320,25 @@ def slugs(taskdir: Path) -> List[str]:
         return []
 
 
+def seal_slugs(taskdir: Path) -> List[str]:
+    """The take-ins the harness sealed (`.task/intake/<slug>.json`): the list that does not depend on what the agent leaves in `INTAKE/`."""
+    try:
+        return sorted(item.stem for item in (taskdir / SEAL_DIR).iterdir() if item.is_file() and item.suffix == ".json" and SLUG.match(item.stem))
+    except OSError:
+        return []
+
+
+def _lost(taskdir: Path) -> List[str]:
+    """The take-ins that are not whole: a seal without its `INTAKE/<slug>` folder (it was removed or renamed), or a folder of `INTAKE/` that has no seal under a legal name. The names: the sealed ones first."""
+    folders: List[str] = []
+    try:
+        folders = [item.name for item in (taskdir / INTAKE_DIR).iterdir() if item.is_dir()]
+    except OSError:
+        pass
+    sealed = set(seal_slugs(taskdir))
+    return sorted(name for name in sealed if name not in folders) + sorted(name for name in folders if name not in sealed)  # a seal with no folder first
+
+
 def slug_of(origin: Path) -> str:
     """The name of a take-in from the name of its origin (a file's name without its ending; the folder of a `SKILL.md`)."""
     name = origin.parent.name if origin.name.lower() == "skill.md" else origin.stem if origin.is_file() else origin.name
@@ -303,7 +368,7 @@ def write_scan(root: Path, taskdir: Path, found: Dict[str, Any], slug: str = "")
         (folder / SETTLED_FILE).unlink()
     except OSError:
         pass
-    _write_seal(taskdir, slug, {"source_sha256": _sha(source_bytes), "paragraphs_sha256": _sha(paragraph_bytes), "origin_sha256": found["sha256"], "settled": {}, "general": []})
+    _write_seal(taskdir, slug, {"source_sha256": _sha(source_bytes), "paragraphs_sha256": _sha(paragraph_bytes), "origin_sha256": found["sha256"], "origin": found["origin"], "settled": {}, "general": []})
     return slug
 
 
@@ -366,12 +431,13 @@ def start(root: Path, origin: Any, session: str = "") -> Dict[str, str]:
     task_ops.note(data, "start", "take in")
     task_ops.atomic_write(tasks.state_file(root, task), data)
     slug = write_scan(root, taskdir, found, slug)
-    values = {"name": name, "slug": slug, "origin": found["origin"], "sha": found["sha256"]}
+    shown = _shown(found["origin"], 200)  # a path is outside text: only its clean one-line form goes into the three files below
+    values = {"name": name, "slug": slug, "origin": shown, "sha": found["sha256"]}
     (taskdir / tasks.REQ_FILE).write_text(say("skill.intake.req", **values), encoding="utf-8")
     (taskdir / tasks.PLAN_NAME).write_text(say("skill.intake.plan", **values), encoding="utf-8")
     try:
         page = taskdir / tasks.TASK_FILE
-        page.write_text(page.read_text(encoding="utf-8") + "\n" + say("skill.intake.task_note", slug=slug, task=name, origin=found["origin"], folder=f"{INTAKE_DIR}/{slug}", proposal=PROPOSAL_FILE), encoding="utf-8")
+        page.write_text(page.read_text(encoding="utf-8") + "\n" + say("skill.intake.task_note", slug=slug, task=name, origin=shown, folder=f"{INTAKE_DIR}/{slug}", proposal=PROPOSAL_FILE), encoding="utf-8")
     except OSError:
         pass
     from . import notify  # noqa: PLC0415
@@ -436,13 +502,42 @@ def parse_proposal(path: Path) -> Optional[Dict[str, Any]]:
     return {"rows": rows, "cut": cut}
 
 
-def parse_conflict(why: str) -> Optional[Tuple[str, str, str, str]]:
-    """`THEIRS: <sentence> [<where>] OURS: <sentence> [<where>]` -> (their sentence, where, our sentence, where), or None when a part is missing or empty."""
-    match = CONFLICT.match(why or "")
-    if not match:
+def _bracket(part: str) -> Optional[Tuple[str, str]]:
+    """`<sentence> [<where>]` -> (sentence, where) by the last `[`; None when it does not end in `]` or has no `[`."""
+    part = part.strip()
+    if not part.endswith("]"):
         return None
-    parts = tuple(" ".join(part.split()) for part in match.groups())
+    at = part.rfind("[")
+    place = part[at + 1:-1] if at >= 0 else ""
+    return None if at < 0 or "]" in place else (part[:at], place)
+
+
+def parse_conflict(why: str) -> Optional[Tuple[str, str, str, str]]:
+    """`THEIRS: <sentence> [<where>] OURS: <sentence> [<where>]` -> (their sentence, where, our sentence, where), or None when a part is missing or empty. One pass with `find` and `rfind` (no
+    pattern, so no row can make it slow); only the first CONFLICT_CAP characters are looked at."""
+    text = str(why or "")[:CONFLICT_CAP].strip()
+    if not text.startswith("THEIRS:"):
+        return None
+    left, mark, right = text[len("THEIRS:"):].partition("OURS:")
+    first, second = (_bracket(left), _bracket(right)) if mark else (None, None)
+    if first is None or second is None:
+        return None
+    parts = tuple(" ".join(part.split()) for part in (first[0], first[1], second[0], second[1]))
     return parts if all(parts) else None  # type: ignore[return-value]
+
+
+def _row_hash(row: Dict[str, Any]) -> str:
+    """What a person's choice stands on: the two sentences and their places and the existing skill, as the row says them now. A row that does not parse has none."""
+    got = parse_conflict(row.get("why") or "")
+    return "" if got is None else _sha("\0".join(got + (str(row.get("skill") or "").lower(),)).encode("utf-8"))
+
+
+def _keep(settled: Dict[str, Any], row: Dict[str, Any]) -> str:
+    """The person's choice for a conflict row, or "" when there is none or the row is not the one that was settled (its sentences or places changed, or the choice has no hash: an old form)."""
+    one = settled.get(row["paragraph"])
+    if isinstance(one, dict) and one.get("keep") in ("theirs", "ours") and _row_hash(row) and one.get("row") == _row_hash(row):
+        return str(one["keep"])
+    return ""
 
 
 def _norm(text: str) -> str:
@@ -501,6 +596,7 @@ def _drafts(root: Path, taskdir: Path, rows: List[Dict[str, Any]], problems: Lis
     """The drafts the rows name, by relative path. `judge`: add what is wrong to `problems` (the place, that the file is there and is a plain file inside DEV/)."""
     out: Dict[str, Draft] = {}
     kbs = _kb_names(root)
+    legal_values = skillcatalog.Legal(root)
     dev = (taskdir / "DEV")
     for row in rows:
         if not row["draft"]:
@@ -527,7 +623,8 @@ def _drafts(root: Path, taskdir: Path, rows: List[Dict[str, Any]], problems: Lis
                 item.fields, _body = skillcheck.frontmatter(handle.read(skillcatalog.HEAD_BYTES).decode("utf-8", errors="replace"))
         except OSError:
             continue
-        item.general = not skillcatalog.attr_keys(item.fields) and not item.domain
+        attrs = {key: skillcatalog.words(item.fields, skillcatalog.FIELD[key]) for key in skillcatalog.KEYS}
+        item.general = not item.domain and (not skillcatalog.attr_keys(item.fields) or skillcatalog.covers_all(attrs, legal_values))  # every legal value of a key is as wide as none
         out[item.relative] = item
     return out
 
@@ -636,7 +733,10 @@ def check(root: Path, task: str, slug: str) -> Dict[str, Any]:
         errors.append(say("skill.intake.task.missing", task=str(task)[:80]))
         return finish()
     if not SLUG.match(slug or "") or not (taskdir / INTAKE_DIR / slug).is_dir():
-        errors.append(say("skill.intake.none", task=Path(str(task)).name, slug=str(slug)[:80]))
+        if SLUG.match(slug or "") and slug in seal_slugs(taskdir):  # sealed, but its folder is gone or renamed
+            errors.append(say("skill.intake.promote.tampered", slug=slug, task=Path(str(task)).name))
+        else:
+            errors.append(say("skill.intake.none", task=Path(str(task)).name, slug=str(slug)[:80]))
         return finish()
     seal, source = _seal(taskdir, slug), _source(taskdir, slug)
     paragraph_text = _texts(taskdir, slug, source, seal) if source else None
@@ -709,7 +809,7 @@ def check(root: Path, task: str, slug: str) -> Dict[str, Any]:
                     errors.append(say("skill.intake.check.conflict.theirs", id=pid))
                 if existing is not None and _quoted(got[2]) not in _norm(_skill_text(existing)):
                     errors.append(say("skill.intake.check.conflict.ours", id=pid, name=existing["name"]))
-            if settled.get(pid) not in ("theirs", "ours"):
+            if not _keep(settled, row):
                 out["open_conflicts"].append(pid)
     if out["open_conflicts"]:
         warnings.append(say("skill.intake.check.open", ids=_ids(out["open_conflicts"])))
@@ -769,7 +869,7 @@ def _record(root: Path, task: str, taskdir: Path, slug: str) -> Optional[Dict[st
             got = parse_conflict(row["why"])
             existing = taken.get(row["skill"].lower()) if row["skill"] else None
             if got is not None:
-                keep = settled.get(pid) if settled.get(pid) in ("theirs", "ours") else ""
+                keep = _keep(settled, row)
                 conflicts.append({"paragraph": pid, "theirs": {"text": _clean(got[0], TEXT_CAP), "where": _clean(got[1], TEXT_CAP)},
                                   "ours": {"text": _clean(got[2], TEXT_CAP), "where": _clean(got[3], TEXT_CAP), "skill": _clean(existing["name"] if existing else row["skill"], 80)}, "keep": keep})
     allowed = seal.get("general") if isinstance(seal.get("general"), list) else []
@@ -791,6 +891,13 @@ def _record(root: Path, task: str, taskdir: Path, slug: str) -> Optional[Dict[st
             "to": to, "state": state, "counts": counts, "conflicts": conflicts, "generals": generals, "skills": names, "_at": str(source.get("scanned_at") or "")}
 
 
+def _lost_record(task: str, taskdir: Path, slug: str) -> Dict[str, Any]:
+    seal = _seal(taskdir, slug)
+    origin = Path(str(seal.get("origin") or slug))
+    return {"task": Path(task).name, "slug": slug, "origin": _clean(origin.parent.name if origin.name.lower() == "skill.md" else origin.name, 80), "origin_place": "file", "origin_name": "", "to": "company",
+            "state": "changed", "tampered": True, "counts": {key: 0 for key in GOES}, "conflicts": [], "generals": [], "skills": [], "_at": "9"}
+
+
 def records(root: Path) -> List[Dict[str, Any]]:
     """One record per take-in of every task that is not archived, the newest first, for the board:
     `{task, slug, origin, origin_place: repo|file, origin_name, to: company|domain:<name>, state: sorting|waits|ready|taken_in|changed, counts: {knowledge, have, add, conflict, new},
@@ -804,6 +911,9 @@ def records(root: Path) -> List[Dict[str, Any]]:
     for task in folders:
         try:
             taskdir = root / task
+            for slug in seal_slugs(taskdir):
+                if not (taskdir / INTAKE_DIR / slug).is_dir():  # sealed, folder gone or renamed: shown as changed, never as ready
+                    found.append(_lost_record(task, taskdir, slug))
             if not (taskdir / INTAKE_DIR).is_dir():
                 continue
             for slug in slugs(taskdir):
@@ -840,24 +950,28 @@ def settle(root: Path, task: str, slug: str, paragraph: str, keep: str) -> Dict[
     if not SLUG.match(slug or "") or not (taskdir / INTAKE_DIR / slug).is_dir():
         raise _error("skill.intake.none", task=Path(str(task)).name, slug=str(slug)[:80])
     proposal = parse_proposal(taskdir / INTAKE_DIR / slug / PROPOSAL_FILE)
-    conflicts = {row["paragraph"] for row in (proposal or {"rows": []})["rows"] if row["goes"] == "conflict" and not row["long"]}
+    conflicts = {row["paragraph"]: row for row in (proposal or {"rows": []})["rows"] if row["goes"] == "conflict" and not row["long"]}
     pid = str(paragraph or "").strip().lower()
     if pid not in conflicts:
         raise _error("skill.intake.settle.paragraph", paragraph=_clean(paragraph, 20), slug=slug)
+    stamp = _row_hash(conflicts[pid])
+    if not stamp:
+        raise _error("skill.intake.check.conflict.form", id=pid)
     path = _seal_file(taskdir, slug)
     with state_lock(path):
         seal = _seal(taskdir, slug)
         if not seal:
             raise _error("skill.intake.check.tampered", what=f"{INTAKE_DIR}/{slug}")
         settled = seal.get("settled") if isinstance(seal.get("settled"), dict) else {}
-        settled[pid] = keep
+        settled[pid] = {"keep": keep, "row": stamp}  # bound to the row as the person saw it: a changed row is not settled any more (`_keep`)
         seal["settled"] = settled
         atomic_write(path, seal)
+    shown = {key: one["keep"] for key, one in settled.items() if isinstance(one, dict) and one.get("keep") in ("theirs", "ours")}
     try:
-        (taskdir / INTAKE_DIR / slug / SETTLED_FILE).write_text(json.dumps(settled, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        (taskdir / INTAKE_DIR / slug / SETTLED_FILE).write_text(json.dumps(shown, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     except OSError:
         pass
-    return {"task": Path(str(task)).name, "slug": slug, "paragraph": pid, "keep": keep, "settled": dict(sorted(settled.items())), "state": _state_for(root, task, slug),
+    return {"task": Path(str(task)).name, "slug": slug, "paragraph": pid, "keep": keep, "settled": dict(sorted(shown.items())), "state": _state_for(root, task, slug),
             "next": say("skill.intake.settle.done", paragraph=pid, keep=keep)}
 
 
@@ -894,7 +1008,12 @@ def require_promotable(root: Path, task: str) -> None:
     """Called where a `kb` task's promote is planned (`task.make_plan`): a task with a take-in is promoted only when its proposal is sorted, no conflict is open, the original is as it was scanned, and
     `check` finds no error. Raises a CommandError that says which. A task with no take-in: nothing happens."""
     taskdir = _task_dir(root, task)
-    if taskdir is None or not (taskdir / INTAKE_DIR).is_dir():
+    if taskdir is None:
+        return
+    lost = _lost(taskdir)  # the seals in `.task/intake/` count too: a folder removed or renamed does not skip the guards
+    if lost:
+        raise _error("skill.intake.promote.tampered", slug=_clean(lost[0], 60), task=taskdir.name)
+    if not (taskdir / INTAKE_DIR).is_dir():
         return
     for slug in slugs(taskdir):
         one = _record(root, f"{tasks.TASKS_DIR}/{taskdir.name}", taskdir, slug)

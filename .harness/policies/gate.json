@@ -148,7 +148,7 @@
           "en": "a person decides this on the board, an agent does not run it",
           "zh": "这类事由用户在看板上决定，agent 不运行"
         },
-        "pattern": "\\b(?:cli\\.py|harness(?:\\.cmd)?)\\s+(?:task\\s+(?:approve-plan|confirm-req|approve-promote|recover|pause|resume|offwork|onwork|autorun\\s+on|review\\s+(?:set|extend|waive|dismiss)|test\\s+runner|allow\\b|board\\b(?![^;&|\\n]*\\s--once\\b))|approve-command|approve-action|admin\\s+on|doctor\\s+(?:[^;&|\\n]*\\s)?--accept)\\b"
+        "pattern": "\\b(?:cli\\.py|harness(?:\\.cmd)?)\\s+(?:task\\s+(?:approve-plan|confirm-req|approve-promote|recover|pause|resume|offwork|onwork|autorun\\s+on|review\\s+(?:set|extend|waive|dismiss)|test\\s+runner|allow\\b|board\\b(?![^;&|\\n]*\\s--once\\b))|approve-command|approve-action|skill\\s+(?:pin|unpin|settle)|admin\\s+on|doctor\\s+(?:[^;&|\\n]*\\s)?--accept)\\b"
       },
       {
         "why": {

@@ -27,7 +27,7 @@ class OutTests(pipelines.AdoPipelineReads):
         (self.root / "README.md").write_text("mine\n", encoding="utf-8")
         (self.root / "kept.txt").write_text("mine\n", encoding="utf-8")
         for out in (".harness/policies/gate.json", ".github/copilot-instructions.md", ".git/config", ".claude/x.txt", ".vscode/settings.json", "README.md", "kept.txt",
-                    "notes.sh", ".hidden/a.txt", "../outside.txt", "/tmp/ado-out-test.txt", "a/../.harness/x.txt"):
+                    "notes.sh", "web/package.json", "tools/requirements.txt", ".hidden/a.txt", "../outside.txt", "/tmp/ado-out-test.txt", "a/../.harness/x.txt"):
             for command in (("release-log", "52", "--env", "IST", "--task", "Deploy dacpac"), ("log", "44", "3")):
                 with self.subTest(out=out, command=command[0]):
                     self.refused(*command, "--out", out)

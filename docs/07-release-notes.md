@@ -11,6 +11,12 @@ The releases of the line `smars-beta` (2.x) are the last part of this page: [The
 
 To see which version you have: `harness --version`.
 
+## 1.9.41 (2026-12-14)
+
+### Fixed
+
+- **ADO tool pack 0.6.3:** `--out` no longer writes a `package.json` or a `requirements.txt`. A tool reads these files by their name, and 1.9.40 let `--out` make a new one in a folder that had none.
+
 ## 1.9.40 (2026-12-14)
 
 ### Fixed
@@ -1073,7 +1079,7 @@ A second release line, on the branch `smars-beta`. Each of its releases holds th
 
 ## 2.0.14 (2026-12-14)
 
-Holds 1.9.40, and these of its own. The ADO tool pack is 0.6.2-smars.10.
+Holds 1.9.41, and these of its own. The ADO tool pack is 0.6.3-smars.10.
 
 ### Changed
 

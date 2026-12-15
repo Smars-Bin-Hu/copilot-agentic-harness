@@ -137,6 +137,8 @@ def render(event: HookEvent, decision: Optional[Decision]) -> Dict[str, Any]:
     output: Dict[str, Any] = {}
     if event.event == "PreToolUse" and decision.permission == "leave":
         output["harnessLeave"] = True  # (1.9.37) not a decision: the extension gives Copilot none, so Copilot's assisted permissions judge the call
+    elif event.event == "PreToolUse" and decision.permission == "check":
+        output["harnessCheck"] = decision.check  # (2.0) not a decision: the extension asks the checker and calls again with its answer; never a pass by itself
     elif event.event == "PreToolUse" and decision.permission:
         output["permissionDecision"] = decision.permission
         if decision.reason:

@@ -2,6 +2,7 @@
   "schema_version": 1,
   "description": "The gate guards writes and some reads. Guardrail files cannot be changed, except in a session a person switched to admin mode (admin_locked_paths stay closed there too); a session that holds a task writes inside the task folder only; dangerous terminal commands are denied or need a person to confirm; a read of a file on the sensitive-file list (keys, credentials, .env files, password files) needs a person to confirm, and every other read passes. See docs/15-gate-list.md.",
   "assisted": false,
+  "checker": false,
   "guardrail_paths": [
     ".github/hooks/**",
     ".github/extensions/**",

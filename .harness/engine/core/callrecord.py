@@ -92,7 +92,7 @@ def build(
             record["target"] = {"paths": list(event.paths[:MAX_PATHS]), "command": event.command}
     if denial:
         record["denial"] = denial
-    for key in ("kind", "judge", "verdict", "task", "kb", "external"):  # task: whose prompt it was; kb: the knowledge base files the call read; external: an outside call
+    for key in ("kind", "judge", "verdict", "task", "kb", "external", "checker"):  # task: whose prompt it was; kb: the knowledge base files the call read; external: an outside call; checker (2.0): what the checker answered and what the harness made of it
         if facts.get(key):
             record[key] = facts[key]
     if event.event in ("SessionStart", "SubagentStart", "SubagentStop"):

@@ -30,7 +30,7 @@ from core.paths import board_serve_port, hook_serve_file, hook_serve_port
 from core.context import Context
 from core.events import Decision, HookEvent, merge
 
-from . import approvals, askturn, builtin, external, failclosed, fallback, gitcard, gitcmd, harnesscmd, keyguard, listrules, outbox, readings, rules, scriptcheck, shellwords, superagent, targetfault, terminal
+from . import approvals, askturn, builtin, checker, external, failclosed, fallback, gitcard, gitcmd, harnesscmd, keyguard, listrules, outbox, plainread, readings, rules, scriptcheck, shellwords, superagent, targetfault, terminal
 from . import policy as gate_policy
 from .policy import POLICY_NAME, Compiled, validate_policy
 
@@ -1071,6 +1071,50 @@ def handle(event: HookEvent, ctx: Context) -> Optional[Decision]:
     return decided
 
 
+CHECKER_WHY = {  # (2.0) the reason the harness gives for what it made of the checker's answer (`checker.verdict`)
+    "error": "gate.checker.why.error",
+    "prod_named": "gate.checker.why.prod_named",
+    "prod": "gate.checker.why.prod",
+    "unknown_system": "gate.checker.why.unknown_system",
+    "destroy": "gate.checker.why.destroy",
+    "exec": "gate.checker.why.exec",
+    "unsure": "gate.checker.why.unsure",
+}
+
+
+def check_with_model(event: HookEvent, ctx: Context, policy: dict, decided: Optional[Decision]) -> Optional[Decision]:
+    """(2.0) `checker` on: the first call asks the extension to ask the checker (`check`), the second decides from its answer. None: nothing can ask (no extension, or the
+    extension says the checker cannot run), and the gate does what it does with `checker` off. An approval the person gave for this exact command is used first."""
+    if not config.checker(policy):
+        return None
+    raw = event.raw.get("harness_checker") if isinstance(event.raw, dict) else None
+    cwd = event.cwd or ""
+    answer = checker.answer_of(raw, event.command, cwd)
+    known = dict(decided.facts) if decided else {}
+    if answer is None:
+        if not checker.can_ask(raw):
+            return None
+        used = approvals.consume(ctx.root, event.session_id, event.command, approvals.minutes(policy), file=approvals.ACTIONS)
+        if used:
+            return Decision(facts={**known, "kind": "terminal-approved", "git_handle": approvals.ref(used), "git_verb": str(used.get("verb") or "")})
+        return Decision(permission="check", check=checker.request(event.command, ctx.root, cwd), facts={**known, "kind": "check"})
+    if answer["kind"] == "unavailable":
+        return None
+    read = checker.files(event.command, ctx.root, cwd)
+    envs = checker.environments(ctx.root, checker.blob(event.command, read) + "\n" + "\n".join(answer["systems"]))
+    line_envs = checker.environments(ctx.root, event.command + "\n" + "\n".join(answer["systems"]))
+    outcome, why = checker.verdict(answer, envs, line_envs)
+    noted = {**known, **checker.facts(answer, envs, outcome, [item["name"] for item in read], event.command), "kind": "checker-" + outcome}
+    if outcome == "pass":
+        return Decision(facts=noted)
+    said = rules.say("gate.checker.why", kind=answer["kind"], why=rules.say(CHECKER_WHY[why]), reason=answer["reason"] or "-")
+    if outcome == "deny":
+        return Decision(permission="deny", reason=said, facts=noted)
+    carded = check_terminal_ask(event, ctx, policy, said)
+    carded.facts = {**noted, **carded.facts, "kind": carded.facts.get("kind") or "checker-card"}
+    return carded
+
+
 def no_ask(ctx: Context, decided: Decision) -> Decision:
     """(1.9.37) With `assisted` on, Copilot's model may answer an ask in the person's place (a trial: 3 of 3), so what must be the person's is refused, with the way to them:
     with no task open, open one (a call a rule holds is then a card on the task page); in a task, tell the person. A policy that cannot be read keeps the ask, as before."""
@@ -1191,8 +1235,12 @@ def _handle_call(event: HookEvent, ctx: Context, policy: dict, compiled: Compile
             if data:  # the call goes through now: the task keeps what let it through, so a run the agent records can say it (core.calls, 1.7.9)
                 calls.note(ctx.root, data["task"], event.command, judged["action"].system, judged["action"].env, judged["action"].verb, judged.get("how", ""), judged.get("code", ""), floor=not judged["action"].named)
             _leave_passes(ctx, judged, data)  # (1.9.37) with or without a task: the program checks the pass before it writes
-        if not judged and (decided is None or decided.is_empty()) and config.assisted(policy) and not harnesscmd.only_harness(event.command):
-            return Decision(permission="leave", facts={**(decided.facts if decided else {}), "kind": "leave"})  # (1.9.37) no system of a pack and no rule: Copilot's model judges it
+        if not judged and (decided is None or decided.is_empty()) and (config.checker(policy) or config.assisted(policy)) and not harnesscmd.only_harness(event.command) and not plainread.plain(event.command, ctx.root, event.cwd or ""):
+            checked = check_with_model(event, ctx, policy, decided)  # (2.0) no system of a pack, no rule and no plain read: the checker judges it
+            if checked is not None:
+                return checked
+            if config.assisted(policy):
+                return Decision(permission="leave", facts={**(decided.facts if decided else {}), "kind": "leave"})  # (1.9.37) Copilot's model judges it
         return decided
     if not event.paths:
         return Decision(permission="deny", reason=rules.write_no_path(event.tool_name), facts={"kind": "write-no-path"})

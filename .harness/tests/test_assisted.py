@@ -44,8 +44,9 @@ class Assisted(TaskCase):
 
     def test_on_a_command_no_rule_decides_is_left_to_copilot(self) -> None:
         self.switch(True)
-        for command in ("python3 work/notify.py", "ls -la", "npm test"):
+        for command in ("python3 work/notify.py", "npm test"):
             self.assertEqual(self.term(command), {"harnessLeave": True}, command)
+        self.assertEqual(self.term("ls -la"), {}, "(2.0) a plain read is no model's work: it passes")
 
     def test_on_what_the_harness_decides_stays_decided(self) -> None:
         self.switch(True)
@@ -59,7 +60,7 @@ class Assisted(TaskCase):
         self.switch(True)
         for command in ("harness task list", "harness task list --json 2>&1", "harness task list; harness task show job1"):
             self.assertNotIn("harnessLeave", self.term(command), command)
-        for command in ("harness task list; ls -la", "harness task list | grep x", "harness wait --run 'python3 work/notify.py'"):
+        for command in ("harness task list; python3 work/notify.py", "harness task list | python3 work/notify.py", "harness wait --run 'python3 work/notify.py'"):
             self.assertNotEqual(self.term(command), {}, command + ": another command on the line is not let through as a harness call")
 
     def test_only_a_plain_true_turns_it_on(self) -> None:

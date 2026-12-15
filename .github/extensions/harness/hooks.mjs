@@ -311,6 +311,10 @@ export function decide(event, result) {
         return event === "PreToolUse" ? { permissionDecision: "deny", permissionDecisionReason: DENIED } : undefined;
     }
     if (event === "PreToolUse") {
+        if (output.harnessCheck !== undefined) {
+            // (2.0) the harness wants its checker's answer first: that is the work of `handle`; an answer that still carries it was never judged, so it is no pass
+            return { permissionDecision: "deny", permissionDecisionReason: DENIED };
+        }
         if (output.harnessLeave === true && output.permissionDecision === undefined) {
             // (1.9.37) the harness has no rule for the call (gate.json `assisted`): no decision, so Copilot's assisted permissions judge it, in a board chat too
             const { harnessLeave, ...rest } = output;
@@ -325,6 +329,18 @@ export function decide(event, result) {
     return isEmpty(output) ? undefined : output;
 }
 
+// (2.0) one answer of the checker: `{id, kind, systems, reason, ms, model}`; a checker that throws or answers nothing usable is `error` (the harness then makes a card)
+export async function checkOnce(check, wanted) {
+    const t0 = Date.now();
+    try {
+        const got = await check(wanted);
+        const kind = got && typeof got === "object" && typeof got.kind === "string" ? got.kind : "error";
+        return { id: wanted.id, kind, systems: Array.isArray(got && got.systems) ? got.systems : [], reason: String((got && got.reason) || ""), ms: Date.now() - t0, model: String((got && got.model) || "") };
+    } catch (error) {
+        return { id: wanted.id, kind: "error", systems: [], reason: String((error && error.message) || error).slice(0, 300), ms: Date.now() - t0, model: "" };
+    }
+}
+
 // one SDK hook call, whole: translate, judge, decide. Never throws: a PreToolUse that fails here is refused.
 export async function handle(hook, input, invocation, opts = {}) {
     let event = HOOKS[hook];
@@ -332,7 +348,16 @@ export async function handle(hook, input, invocation, opts = {}) {
         const made = translate(hook, input, invocation, opts.root || ROOT);
         if (!made) return undefined;
         event = made.event;
-        return decide(event, await judgeCall(JSON.stringify(made.payload), opts));
+        const asks = event === "PreToolUse" && typeof opts.check === "function";
+        if (asks) made.payload.harness_checker = { can: true };
+        let result = await judgeCall(JSON.stringify(made.payload), opts);
+        const wanted = asks && result && result.output && typeof result.output === "object" ? result.output.harnessCheck : undefined;
+        if (wanted && typeof wanted === "object" && typeof wanted.id === "string") {
+            // (2.0) the harness has no rule for this command: its checker reads it (a Copilot model, through the SDK), then the harness decides from the answer
+            made.payload.harness_checker = await checkOnce(opts.check, wanted);
+            result = await judgeCall(JSON.stringify(made.payload), opts);
+        }
+        return decide(event, result);
     } catch {
         return event === "PreToolUse" ? { permissionDecision: "deny", permissionDecisionReason: DENIED } : undefined;
     }

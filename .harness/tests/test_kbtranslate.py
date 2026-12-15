@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPT = Path(__file__).resolve().parents[2] / ".github" / "skills" / "generic-kb-translate" / "scripts" / "kbtranslate.py"
+SCRIPT = Path(__file__).resolve().parents[2] / ".harness" / "skills" / "generic-kb-translate" / "scripts" / "kbtranslate.py"
 spec = importlib.util.spec_from_file_location("kbtranslate", SCRIPT)
 kbtranslate = importlib.util.module_from_spec(spec)
 sys.dont_write_bytecode, before = True, sys.dont_write_bytecode  # no __pycache__ left in the skill folder

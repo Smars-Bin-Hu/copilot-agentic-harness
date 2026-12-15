@@ -457,7 +457,7 @@ def log_section(root: Path, data: Dict[str, Any]) -> List[str]:
 PAIRED_EVENTS = re.compile(r"^(.+): (on|off|agent|person)$")  # the notes `allow-env`, `link` and `test-runner` write: a name, a colon and a state
 
 
-SKILL_TEXT = re.compile(r"^(?P<title>.{0,80}?: )?(?:/harness-[a-z-]+\b|This task is made from the board\. Use the skill harness-)", re.S)
+SKILL_TEXT = re.compile(r"^(?P<title>.{0,80}?: )?(?:/harness-[a-z-]+\b|Use the skill harness-[a-z-]+: read `|This task is made from the board\. Use the skill harness-)", re.S)
 BOARD_PLACE = re.compile(r"^([a-z_]+): history \d+, reread \d+, lines \d+/\d+$")
 
 

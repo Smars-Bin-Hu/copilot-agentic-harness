@@ -11,6 +11,7 @@ board-label: 'Refresh stale cards'
 board-group: kb
 board-order: 10
 board-step: keep
+task-kind: kb
 ---
 
 # Refresh the stale cards of a domain

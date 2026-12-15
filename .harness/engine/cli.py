@@ -8,7 +8,9 @@
   reinstall --from <old copy> [--apply]  carry the tasks, runtime, overrides and knowledge base of an older copy over to this one; --apply: a person only
   company sync|pack|update     the company's content in the knowledge base: copy it where Copilot finds it, make a package of it, put a package in place (--apply: a person only)
   skill check [name|path ...]  is a skill well formed? (all skills when none is named, the domain skills too)
-  skill list [--domain D]      the skills of business domains, kept in the knowledge base
+  skill list [--domain D]      the skills that are not in .github/skills/: for one kind of task (.harness/skills/), of business domains (knowledge base)
+  skill show <name>            the SKILL.md of one skill, wherever it is kept
+  skill budget                 how many skills every chat carries, and the bytes of their names and descriptions
   approve-command              a person approves a git command the gate refused (gate module)
   admin on|off|status          a person switches admin mode on for one session: it may then change guardrail files (gate module)
   stats, logs prune            numbers from the session logs; delete old logs (observe module)
@@ -107,8 +109,28 @@ def check_skills(only):
 
 
 def list_domain_skills(only):
+    from core import kindskills
+
     found = domainskills.skills(repo_root(), only)
-    return {"domains": sorted(domainskills.domains(repo_root()), key=str.lower), "skills": found, "next": messages.text("domain.list.next" if found else "domain.list.none")}
+    kept = [] if only else kindskills.skills(repo_root())  # the skills for one kind of task: not asked for with --domain
+    return {"domains": sorted(domainskills.domains(repo_root()), key=str.lower), "skills": found, "kind_skills": kept,
+            "next": messages.text("domain.list.next" if found or kept else "domain.list.none")}
+
+
+def show_skill(name):
+    from core import kindskills
+
+    page = kindskills.page_of(repo_root(), name)
+    if page is None:
+        return {"error": messages.text("skill.show.none", name=name[:80]), "exit_code": 1}
+    return {"name": name, "path": page.relative_to(repo_root()).as_posix(), "folder": page.parent.relative_to(repo_root()).as_posix(),
+            "text": page.read_text(encoding="utf-8", errors="replace"), "next": messages.text("skill.show.next")}
+
+
+def skill_budget():
+    from core import kindskills
+
+    return {**kindskills.budget(repo_root()), "next": messages.text("skill.budget.next")}
 
 
 def check_after_reinstall(names):
@@ -157,6 +179,11 @@ def build_parser() -> argparse.ArgumentParser:
     skill_list = skill_commands.add_parser("list", help="the skills of business domains, kept in the knowledge base (<knowledge base>/domains/<domain>/skills/): name, when to use it, path")
     skill_list.add_argument("--domain", action="append", default=None, help="only this domain (may be given more than once)")
     skill_list.set_defaults(handler=lambda a: list_domain_skills(a.domain))
+    skill_show = skill_commands.add_parser("show", help="the SKILL.md of one skill by its name, wherever it is kept (.github/skills/ or .harness/skills/), and its folder")
+    skill_show.add_argument("name", help="the skill's name")
+    skill_show.set_defaults(handler=lambda a: show_skill(a.name))
+    skill_budget_cmd = skill_commands.add_parser("budget", help="what every chat carries: the count of the skills in .github/skills/ and the bytes of their names and descriptions; and of the skills kept in .harness/skills/, which cost nothing until used")
+    skill_budget_cmd.set_defaults(handler=lambda a: skill_budget())
     again = commands.add_parser("reinstall", help="carry the tasks, reports, goals, runtime, *.override.json and knowledge base of an older copy of the harness over to this one. Without --apply it only says what would be copied")
     again.add_argument("--from", dest="source", required=True, help="the old copy: an absolute path")
     again.add_argument("--apply", action="store_true", help="copy. A person at a terminal only. Never overwrites: what is here already is skipped and listed")

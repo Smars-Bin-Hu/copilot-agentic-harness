@@ -11,6 +11,7 @@ board-cost: high
 board-group: kb
 board-order: 9
 board-step: learn
+task-kind: kb
 ---
 
 # Write the architecture of a learned domain

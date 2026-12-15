@@ -563,6 +563,16 @@ class StepFormatTests(AutorunCase):
         ])
         self.assertEqual([s["n"] for s in autorun.open_steps_of(found)], [1, 5])
 
+    def test_the_skills_section_of_the_template_is_no_step(self) -> None:
+        self.prepare()
+        for language in ("en", "zh"):
+            template = (Path(__file__).resolve().parents[1] / "contracts" / "templates" / "task" / language / "TODO.md").read_text(encoding="utf-8")
+            self.assertIn("\n## ", template)
+            self.todo(template.split("\n", 2)[2])
+            self.assertEqual(autorun.steps_of(self.root, TASK), [], language)  # the section line and the template's own step are no steps
+            self.todo(template.split("\n", 2)[2] + "- [ ] 改 a.sql\n- skill-x: when the step needs it\n- [x] 写测试说明\n")
+            self.assertEqual([(s["n"], s["text"], s["done"]) for s in autorun.steps_of(self.root, TASK)], [(1, "改 a.sql", False), (2, "写测试说明", True)], language)
+
     def test_a_parked_step_is_progress_and_not_a_tick(self) -> None:
         self.prepare()
         self.on()

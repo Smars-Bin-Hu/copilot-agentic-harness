@@ -1508,6 +1508,7 @@
   "skills.why.repos": "repository {value}",
   "skills.why.systems": "system {value}",
   "skills.why.general": "every task",
+  "skill.fit.next": "Take a skill only when its description fits work this task really has. Write it in the section \"Skills for this task\" of TODO.md: one line, `- <skill name>: <when in this task to use it>`. An empty section is fine.",
   "domain.list.none": "No domain skills. They go in <knowledge base>/domains/<domain>/skills/<skill>/SKILL.md.",
   "event.domain": "domains named",
   "kb.index.bad_line": "objects/index.jsonl line {line} is not one JSON object: {error}",

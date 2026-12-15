@@ -4,6 +4,8 @@
 
 ## Skills for this task
 
+> After you write the steps, run `harness skill fit`: it lists the candidates. One skill per line. Update it when the steps change.
+
 - <skill name>: <when in this task to use it>
 
 ## Steps

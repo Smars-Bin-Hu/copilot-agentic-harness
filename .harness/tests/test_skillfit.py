@@ -7,6 +7,7 @@ import time
 from typing import Any, Dict
 
 import support  # noqa: F401  (puts the engine on sys.path)
+from support import use_packs
 from taskcase import TASK, TaskCase
 
 from core import skillcatalog, skillfit, skillrank
@@ -145,3 +146,59 @@ class RankTests(StepsCase):
     def test_words(self) -> None:
         self.assertEqual(skillrank.words("The orders loads, 订单加载", 50), ["order", "loads", "订单", "单加", "加载"])
         self.assertEqual(len(skillrank.words("word " * 100, 10)), 10)
+
+
+NIGHTLY = "# TODO\n\n- [ ] Run the nightly batch job and check its result\n- [ ] Write the test notes for the new column\n"
+LISTED = {"orders-dev": {"type": "sqlserver", "env": "dev", "host": "localhost", "port": "14332", "auth": "sql", "label": "Orders, DEV", "about": "Sales orders, development"}}
+
+
+class SystemTests(StepsCase):
+    """At planning time the task has reached no system: the skills of the registered connections still count for `skill fit`, and for it alone."""
+
+    def connect(self) -> None:
+        use_packs(self.root, "sqlserver")
+        (self.root / ".harness" / "policies" / "connections.company.json").write_text(json.dumps({"connections": LISTED}), encoding="utf-8")
+
+    def test_a_skill_of_a_registered_connection_is_listed_with_its_system_and_ranked_by_words(self) -> None:
+        self.connect()
+        self.todo(NIGHTLY)
+        rows = self.rows()
+        self.assertIn("sqlserver-jobs", rows)
+        self.assertEqual(rows["sqlserver-jobs"]["system"], "sqlserver")
+        self.assertEqual(rows["sqlserver-jobs"]["steps"][0]["n"], 1)
+        self.assertNotIn("system", rows["acme-test-notes"], "a skill with no system has no mark")
+
+    def test_without_a_connection_the_skill_is_not_listed(self) -> None:
+        use_packs(self.root, "sqlserver")
+        self.todo(NIGHTLY)
+        self.assertNotIn("sqlserver-jobs", self.rows())
+
+    def test_a_connection_list_that_cannot_be_read_still_answers(self) -> None:
+        self.connect()
+        (self.root / ".harness" / "policies" / "connections.company.json").write_text("{ not json", encoding="utf-8")
+        self.todo(NIGHTLY)
+        self.assertIn("acme-test-notes", self.rows())
+
+    def test_the_facts_every_other_caller_reads_stay_as_they_were(self) -> None:
+        self.connect()
+        self.todo(NIGHTLY)
+        self.assertEqual(skillcatalog.facts(self.root, self.data())["systems"], [])
+        self.assertEqual(skillfit.reachable_systems(self.root, self.data()), ["sqlserver"])
+
+
+class TemplateTests(StepsCase):
+    def test_the_pointer_line_of_the_template_is_dropped_from_the_ranking_and_is_no_step(self) -> None:
+        from core import autorunfiles
+
+        lines = skillfit.template_lines(self.root)
+        pointer = [line for line in lines if "harness skill fit" in line]
+        self.assertEqual(len(pointer), 2, "one for each language")
+        self.skill(self.kb / "company" / "skills", "acme-pointer", "Run candidates lists. Update changes steps. Use when never.")
+        self.write_plan("\n".join(pointer))
+        self.todo("# TODO\n\n")
+        self.assertNotIn("acme-pointer", self.rows())
+        self.write_plan("Run candidates lists. Update changes steps.")
+        self.assertIn("acme-pointer", self.rows())
+        template = (self.root / ".harness" / "contracts" / "templates" / "task" / "en" / "TODO.md").read_text(encoding="utf-8")
+        self.todo(template)
+        self.assertEqual(autorunfiles.steps_of(self.root, TASK), [])

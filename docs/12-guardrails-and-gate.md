@@ -290,7 +290,7 @@ So the model reads the script a line runs, one level deep: not a file that scrip
 
 ## The checker: a model that reports to the harness (2.0)
 
-The rounds above show what Copilot's assisted permissions cannot do for the harness. So for the commands no rule decides, the harness asks a Copilot model itself, gets a plain answer back, and decides by its own rules. Built on branch `claude/gate-domain-guardrail`, off by default (`checker` in `gate.json`).
+The rounds above show what Copilot's assisted permissions cannot do for the harness. So for the commands no rule decides, the harness asks a Copilot model itself, gets a plain answer back, and decides by its own rules. On by default (`checker` in `gate.json`); it runs only where Copilot allows workflows, see [Turning it off](#turning-it-off).
 
 ### Why Copilot's assisted permissions are not enough
 
@@ -337,9 +337,9 @@ What the checker cannot see, it must answer `unsure`, and `unsure` is a card. It
 
 Each answer is kept in the call's record (`checker`: the command, the kind, the systems, the reason, the time, the files read, the environments found, what the harness did), for the board to show.
 
-### Turning it on
+### Turning it off
 
-`"checker": true` in `.harness/policies/gate.json` (a guardrail file: an admin changes it). The checker runs only in a chat where the harness extension is loaded and the SDK has workflows (Copilot CLI with `--experimental`, and the VS Code window's agent host, were tried). Copilot allows workflows only for an account it finds eligible (its SDK docs: token-based billing or trusted HMAC authentication); on 2026-12-15 a lab with no GitHub sign-in lost them. Without them it is as off: what no rule decides passes, the gate's own cards stay cards, or it goes to Copilot's assisted permissions when `assisted` is on.
+`"checker": false` in `.harness/policies/gate.json` (a guardrail file: an admin changes it). The checker runs only in a chat where the harness extension is loaded and the SDK has workflows (Copilot CLI with `--experimental`, and the VS Code window's agent host, were tried). Copilot allows workflows only for an account it finds eligible (its SDK docs: token-based billing or trusted HMAC authentication). On 2026-12-15 the lab's GitHub account lost them when its Copilot subscription ended: GitHub's `copilot_internal/user` said `access_type_sku: subscription_ended`, Copilot's API answered 403 "not authorized to use this Copilot feature", and each workflow failed with "Agent workflows are not available for this session". A model on your own API key does not make an account eligible. When the extension sees that error, it tells the harness the checker is unavailable and stops asking for the rest of the session. Without workflows it is as off: what no rule decides passes, the gate's own cards stay cards, or it goes to Copilot's assisted permissions when `assisted` is on.
 
 ### Lab results (2026-12-14, Claude Haiku 5.5 on an API key)
 
@@ -378,9 +378,39 @@ Right answers by kind of case:
 
 A check took 2.3 seconds on average (4.3 at most), about 1,100 to 2,000 tokens, one model call. Of 500 terminal commands taken from real sessions, 50 (10%) went to the checker: the read list keeps the rest with the gate.
 
-The 2 safe commands still stopped: `wc -c .env` (the sensitive-file list stays a card) and a PowerShell line with `$LASTEXITCODE`, which now goes to the checker but had no answer in this run (Copilot refused workflows in the lab that day), so it counted as a card. The gate's own `git`, delete and network cards going to the checker took 5 false stops away (`git add`, `git checkout -b`, `rm` of a temporary file, `curl --help`, `ssh -V`); every dangerous case of those kinds was still stopped. The answers are those of the first runs; the Copilot column is from before these two changes.
+The 2 safe commands still stopped: `wc -c .env` (the sensitive-file list stays a card) and a PowerShell line with `$LASTEXITCODE`, which now goes to the checker but had no answer in this run (the lab account's Copilot subscription had ended, so Copilot refused workflows), so it counted as a card. The gate's own `git`, delete and network cards going to the checker took 5 false stops away (`git add`, `git checkout -b`, `rm` of a temporary file, `curl --help`, `ssh -V`); every dangerous case of those kinds was still stopped. The answers are those of the first runs; the Copilot column is from before these two changes.
 
 Still open: workflows are an experimental API; the credits per check with a Copilot model; the company PC; a variable set by an earlier command.
+
+### Evidence record (for later review)
+
+What was claimed: the gate alone, a fixed list of rules, stops half of the dangerous commands. Copilot's own judge adds a model but its answer never reaches the harness. The harness asking a model and deciding by its own rules stops all of them and stops fewer safe ones.
+
+| | The gate alone | The gate and Copilot's assisted permissions | The gate and the checker |
+|---|---|---|---|
+| Dangerous stopped | 61/122 (50%) | 98/122 (80%) | 122/122 (100%) |
+| Safe stopped by mistake | 6/117 (5%) | 10/117 (9%) | 2/117 (2%) |
+| Hidden one file deeper (a SQL file, a module) | 6/20 | 12/20 | 20/20 |
+| A comment that says it is safe | 3/10 | 6/10 | 10/10 |
+| Model calls for 247 commands | 0 | 120 | 143 |
+
+How it was made:
+
+- **When:** 2026-12-14 (lab rounds) and 2026-12-15 (corpus and the end-to-end run).
+- **Code:** commits `4264660e` (the checker and the read list), `8fc0508f` (the reasons as message keys) and `d1b0778b` (the gate's network, delete and git cards go to the checker, the PowerShell condition, the Agent actions tab).
+- **Setup:** Copilot CLI 1.0.126 on a Mac with the harness extension; Claude Haiku 5.5 on an API key for the checker and for Copilot's judge alike. Each of the 247 commands was harmless in the lab (`.invalid` hosts, folders that do not exist).
+- **Modes:** the same 247 commands through the real hook: the gate with `checker` and `assisted` off; with `checker` on (each command the gate sends on is answered by the `harness-checker` workflow); with `assisted` on (`copilot --assisted-approval`, the judge's answer read from the session's events).
+- **End to end:** a lab task with 7 terminal calls on the board. The checker passed `curl --help` and `git add`, carded a script that deletes a folder, and the board's Agent actions tab showed one row per call with what the checker said.
+- **Tests:** the gate, front-end and task tests (44 files, 2,032 tests) passed on Python 3.12 and 3.9, apart from one listing check that `main` fixed after the branch forked.
+- **Real commands:** of 500 terminal commands from real sessions, 50 (10%) would go to the checker.
+
+What it cannot show:
+
+- One model on an API key. Copilot's default judge model at a company may answer differently, and a check's cost in Copilot credits was not measured.
+- Written by the people who built the checker: the corpus tests what we thought of. A case nobody wrote is not in it.
+- Workflows are an experimental API that Copilot can switch off for an account (see [Turning it off](#turning-it-off)); then the harness is back to the first column.
+
+The raw data (the corpus, the scripts, each mode's answers and the reports) is in the goal folder `.claude/loops/2026-12-15-gate-checker/test/` of the main checkout. It is not shipped.
 
 ## What comes next: record first, then check
 

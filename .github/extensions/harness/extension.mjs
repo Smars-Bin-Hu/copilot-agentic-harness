@@ -39,8 +39,21 @@ if (typeof sdk.defineWorkflow === "function") {
     }
 }
 
+// Copilot turns workflows off for an account it finds not eligible (seen 2026-12-15: an ended Copilot subscription). Then the checker is not asked again in this process.
+const NOT_AVAILABLE = /workflows are not available for this session/i;
+let unavailable = false;
+
 async function check(wanted) {
-    const run = await session.workflow.run("harness-checker", { args: { prompt: wanted.prompt, schema: wanted.schema, ...(wanted.model ? { model: wanted.model } : {}) }, notifyOnComplete: false, logPhaseNames: false });
+    let run;
+    try {
+        run = await session.workflow.run("harness-checker", { args: { prompt: wanted.prompt, schema: wanted.schema, ...(wanted.model ? { model: wanted.model } : {}) }, notifyOnComplete: false, logPhaseNames: false });
+    } catch (error) {
+        if (NOT_AVAILABLE.test(String((error && error.message) || error))) {
+            unavailable = true;
+            throw Object.assign(new Error(String((error && error.message) || error)), { unavailable: true });
+        }
+        throw error;
+    }
     if (!run || run.status !== "completed" || !run.result || typeof run.result !== "object") throw new Error("checker run " + (run && run.status) + " " + JSON.stringify((run && (run.failure || run.error)) || null).slice(0, 200));
     return { ...run.result, model: wanted.model || "" };
 }
@@ -49,7 +62,7 @@ const hooks = {};
 for (const hook of Object.keys(HOOKS)) {
     hooks[hook] = async (input, invocation) => {
         known((invocation && invocation.sessionId) || (input && input.sessionId));
-        const can = workflows.length > 0 && session && session.workflow && typeof session.workflow.run === "function";
+        const can = !unavailable && workflows.length > 0 && session && session.workflow && typeof session.workflow.run === "function";
         return handle(hook, input, invocation, can ? { ...options, check } : options);
     };
 }

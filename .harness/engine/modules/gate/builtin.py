@@ -17,7 +17,7 @@ _JSON = r'''
 {
  "schema_version": 1,
  "assisted": false,
- "checker": false,
+ "checker": true,
  "guardrail_paths": [
   ".github/hooks/**",
   ".github/extensions/**",

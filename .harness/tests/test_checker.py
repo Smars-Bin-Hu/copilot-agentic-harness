@@ -230,3 +230,21 @@ class Extension(unittest.TestCase):
     def test_an_answer_that_still_wants_the_checker_is_never_a_pass(self) -> None:
         for board in (True, False):
             self.assertEqual(self.call("decide", ["PreToolUse", {"output": {"harnessCheck": {"id": "x"}}, "board": board}])["permissionDecision"], "deny")
+
+    def test_a_checker_copilot_does_not_allow_is_unavailable_and_any_other_failure_an_error(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            script = Path(folder) / "once.mjs"
+            script.write_text(
+                "const { checkOnce } = await import(%s);\n"
+                "const gone = async () => { throw Object.assign(new Error('Agent workflows are not available for this session'), { unavailable: true }); };\n"
+                "const broke = async () => { throw new Error('timeout'); };\n"
+                "console.log(JSON.stringify([(await checkOnce(gone, { id: 'a' })).kind, (await checkOnce(broke, { id: 'b' })).kind]));\n" % json.dumps((EXTENSION / "hooks.mjs").as_uri()),
+                encoding="utf-8")
+            run = subprocess.run([NODE, str(script)], capture_output=True, text=True, timeout=60, check=False)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(json.loads(run.stdout.strip().splitlines()[-1]), ["unavailable", "error"])
+
+    def test_the_extension_stops_asking_once_copilot_says_workflows_are_not_available(self) -> None:
+        text = (EXTENSION / "extension.mjs").read_text(encoding="utf-8")
+        self.assertIn("workflows are not available for this session", text)
+        self.assertIn("const can = !unavailable &&", text)

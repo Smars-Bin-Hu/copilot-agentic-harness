@@ -329,7 +329,8 @@ export function decide(event, result) {
     return isEmpty(output) ? undefined : output;
 }
 
-// (2.0) one answer of the checker: `{id, kind, systems, reason, ms, model}`; a checker that throws or answers nothing usable is `error` (the harness then makes a card)
+// (2.0) one answer of the checker: `{id, kind, systems, reason, ms, model}`; a checker that throws or answers nothing usable is `error` (the harness then makes a card),
+// one that Copilot does not allow here (an error marked `unavailable`) is `unavailable` (the harness then does what it does with the checker off)
 export async function checkOnce(check, wanted) {
     const t0 = Date.now();
     try {
@@ -337,7 +338,7 @@ export async function checkOnce(check, wanted) {
         const kind = got && typeof got === "object" && typeof got.kind === "string" ? got.kind : "error";
         return { id: wanted.id, kind, systems: Array.isArray(got && got.systems) ? got.systems : [], reason: String((got && got.reason) || ""), ms: Date.now() - t0, model: String((got && got.model) || "") };
     } catch (error) {
-        return { id: wanted.id, kind: "error", systems: [], reason: String((error && error.message) || error).slice(0, 300), ms: Date.now() - t0, model: "" };
+        return { id: wanted.id, kind: error && error.unavailable === true ? "unavailable" : "error", systems: [], reason: String((error && error.message) || error).slice(0, 300), ms: Date.now() - t0, model: "" };
     }
 }
 

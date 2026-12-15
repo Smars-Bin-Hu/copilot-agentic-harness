@@ -11,6 +11,13 @@ Find the connection first: `harness connections find <words>` (system and enviro
 
 **Do not use `az rest`, `az pipelines` or `az devops`, and do not write the definition's JSON yourself**: `ado step-add`, `step-set`, `step-move` and `step-remove` read the whole definition, change one step, and write it back with the revision they read, so nothing else changes.
 
+## The task: kind `other`
+
+This work changes Azure DevOps itself, not a file of a repository. It is a task of kind `other`: the plan, the `DEV/` folder and the promote of a `dev` task have nothing to carry here.
+
+- Before the first write (the `--check` runs may come first), write `REQ.md`: what changes, where, and "Done when". The person confirms it on the board. Then the writes, each held for its own approval.
+- In a task of another kind, say once to the user that `other` fits this work, then go on.
+
 ## When to Use This Skill
 
 - "Add a step after *Run load sql* in IST that runs *load_customers.sql*".

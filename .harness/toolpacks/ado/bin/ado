@@ -104,6 +104,49 @@ QUIET = {"System.Rev", "System.ChangedDate", "System.Watermark", "System.Authori
 class Stop(Exception):
     pass
 
+KEPT_OUT = {".harness", ".github", ".copilot-harness", ".git", ".claude", ".vscode"}  # folders --out never writes into
+KEPT_FILES = {"agents.md", "claude.md", "readme.md", "package.json", "requirements.txt"}  # a tool reads these by their name
+NOTES = {"", ".txt", ".log", ".md", ".json", ".csv"}  # what an answer or a log is saved as; nothing that a tool runs or reads by its name
+FOLDER_OUT = ("attachments", "why", "release-why", "release-skeleton")  # their --out is a folder; for `log` and `release-log` it is a file
+
+
+def out_place(name: str, folder: bool = False) -> Path:
+    """Where --out may write (1.9.40). The gate lets these commands run as reads, so what they write must not be a way to write over the harness, the repository's settings,
+    or a file outside the folder the program runs in. Inside `.workspace` (the tasks' folder) any name; elsewhere a new note file, in no hidden folder."""
+    target = Path(name).resolve()
+    try:
+        inside = target.relative_to(Path.cwd().resolve())
+    except ValueError:
+        raise Stop(f"--out {name}: only into this folder or below it (the task folder is the place)") from None
+    if {part.lower() for part in inside.parts} & KEPT_OUT or (not folder and target.name.lower() in KEPT_FILES):
+        raise Stop(f"--out {name}: not into a folder of the harness or of a tool (.harness, .github, .git, .claude, .vscode), and not over {target.name}. Write it into the task folder")
+    if inside.parts[:1] != (".workspace",):
+        if any(part.startswith(".") for part in inside.parts):
+            raise Stop(f"--out {name}: not into a hidden folder. Write it into the task folder")
+        if not folder and target.suffix.lower() not in NOTES:
+            raise Stop(f"--out {name}: outside .workspace only a .txt, .log, .md, .json or .csv file. Write it into the task folder")
+        if not folder and target.exists():
+            raise Stop(f"--out {name}: that file is there already and is not written over. Give another name, or write into the task folder")
+    return target
+
+
+def out_into(folder: str, name: str) -> Path:
+    """A file that a folder --out gets: checked as the folder is; outside `.workspace` a hidden name or a file that is there already is refused."""
+    target = out_place(folder, folder=True) / name
+    if target.name.startswith(".") or target.name.lower() in KEPT_FILES:
+        raise Stop(f"--out {folder}: the file {name} is not written there. Write it into the task folder")
+    if target.exists() and out_place(folder, folder=True).relative_to(Path.cwd().resolve()).parts[:1] != (".workspace",):
+        raise Stop(f"--out {folder}: {name} is there already and is not written over. Give another folder, or the task folder")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def write_out(name: str, text: str) -> None:
+    target = out_place(name)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8")
+
+
 
 # --- where: the connection --------------------------------------------------------------------------------------------------------------------------------
 
@@ -501,8 +544,8 @@ def attachments(ado: Ado, args) -> str:
         name = row["attrs"].get("name", "file")
         line = [last_id(row["url"])[:8], name, str(row["attrs"].get("resourceSize", "")), when(row["attrs"].get("resourceCreatedDate")), row["attrs"].get("comment", "")]
         if args.out:
-            target = Path(args.out) / re.sub(r"[^\w.\- ]", "_", name)
-            out_file(str(target)).write_bytes(ado.call("GET", row["url"], {"fileName": name, "download": "true", "api-version": API}, binary=True))
+            target = out_into(args.out, re.sub(r"[^\w.\- ]", "_", name))
+            target.write_bytes(ado.call("GET", row["url"], {"fileName": name, "download": "true", "api-version": API}, binary=True))
             line.append("saved " + str(target))
         lines.append(line)
     return table(lines, ["id", "name", "bytes", "added", "comment"] + (["saved"] if args.out else []))
@@ -889,9 +932,9 @@ def run(ado: Ado, args) -> str:
 
 def out_file(name: str) -> Path:
     """The file --out names: inside the folder the program runs in, not in one of the harness (the gate lets these commands run as reads)."""
-    if ado_defview:
-        return ado_defview.place(name)
-    raise Stop("--out needs lib/ado_defview.py, which is not here: reinstall the pack")
+    target = out_place(name)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    return target
 
 
 def log_span(text: str, span: str) -> str:
@@ -947,8 +990,7 @@ def why(ado: Ado, args) -> str:
         if record.get("log"):
             text = ado.call("GET", ado.api + f"build/builds/{args.id}/logs/{record['log']['id']}", {"api-version": API}, text=True)
             if args.out:
-                target = Path(args.out) / f"run-{args.id}-log-{record['log']['id']}.txt"
-                target.parent.mkdir(parents=True, exist_ok=True)
+                target = out_into(args.out, f"run-{args.id}-log-{record['log']['id']}.txt")
                 target.write_text(text, encoding="utf-8")
                 one["whole_log"] = str(target)
                 lines.append(f"  whole log: {target}")
@@ -1385,8 +1427,7 @@ def release_why(ado: Ado, args) -> str:
                 lines.append(f"  (no log: {str(error)[:200]})")
             if text:
                 if args.out:
-                    target = Path(args.out) / f"release-{found.get('id')}-{re.sub(r'[^A-Za-z0-9_.-]+', '_', str(env.get('name')))}-task-{task.get('id')}.txt"
-                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target = out_into(args.out, f"release-{found.get('id')}-{re.sub(r'[^A-Za-z0-9_.-]+', '_', str(env.get('name')))}-task-{task.get('id')}.txt")
                     target.write_text(text, encoding="utf-8")
                     one["whole_log"] = str(target)
                     lines.append(f"  whole log: {target}")
@@ -2106,7 +2147,7 @@ def pr(ado: Ado, args) -> str:
 
 # --- the command line ----------------------------------------------------------------------------------------------------------------------------------------
 
-PACK_VERSION = "0.6.0-smars.9"  # the same as toolpack.json
+PACK_VERSION = "0.6.3-smars.10"  # the same as toolpack.json
 
 
 def parser() -> argparse.ArgumentParser:
@@ -2473,6 +2514,8 @@ def main(argv=None) -> int:
         if args.command == "check":  # a company file of this pack, checked on its own: no connection is needed
             print(check_file(args))
             return 0
+        if getattr(args, "out", ""):  # refused before Azure DevOps is asked anything
+            out_place(args.out, folder=args.command in FOLDER_OUT)
         print(COMMANDS[args.command](Ado(connection(args.conn, args.org, args.project)), args))
         return 0
     except Stop as error:

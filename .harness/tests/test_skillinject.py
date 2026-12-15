@@ -305,6 +305,96 @@ class BriefTests(InjectCase):
         self.assertEqual(connections.brief(self.root, "orders-dev")["skills"], ["sqlserver-jobs"])  # a name from outside that is no skill name is left out
 
 
+class TesterFindingsTests(InjectCase):
+    """What a scripted tester found at 96895c80 (EVIDENCE-DEH): each of these failed before."""
+
+    def test_task_new_with_a_domain_gives_the_text_of_the_skills_the_domain_brings(self) -> None:
+        """`set_domains` marks them as told to the chat; `task new --domain` dropped the text, so no later prompt described them."""
+        made = self.new("--domain", "orders")
+        self.assertIn("domain-orders-rerun", made["skills_new"])
+        self.assertIn("Rerun an orders load", made["skills_new"])
+        self.assertIn("acme-two-keys", made["skills_new"])  # dev and orders together
+        self.assertNotIn("generic-dev-sample", made["skills_new"])  # that came with the kind, in `skills`
+        said = self.said()
+        self.assertIn("domain-orders-rerun", said)
+        self.assertNotIn("Rerun an orders load", said)  # told once: by the answer
+
+    def test_task_new_without_a_domain_has_no_skills_new(self) -> None:
+        self.assertNotIn("skills_new", self.new())
+
+    def test_a_skill_that_is_not_a_skill_is_told_to_no_task(self) -> None:
+        """An empty SKILL.md, one with no frontmatter and one that is not UTF-8 counted as skills with no attribute: named in every task."""
+        base = self.kb / "company" / "skills"
+        for name, data in (("acme-empty", b""), ("acme-bare", b"# Just a page\n\nno frontmatter\n"), ("acme-latin", "---\nname: acme-latin\ndescription: 'caf\xe9 Use when any task starts.'\n---\n".encode("latin-1"))):
+            (base / name).mkdir(parents=True)
+            (base / name / "SKILL.md").write_bytes(data)
+        made = self.new()
+        for text in (made["skills"], self.said(), self.said("again")):
+            for name in ("acme-empty", "acme-bare", "acme-latin"):
+                self.assertNotIn(name, text, name)
+            self.assertIn("generic-dev-sample", text)
+        listed = {item["name"]: item for item in skillcatalog.entries(self.root)}
+        self.assertFalse(listed["acme-empty"]["readable"])
+        self.assertTrue(listed["generic-dev-sample"]["readable"])
+        self.assertIn("acme-bare", {item["skill"] for item in __import__("core.skillcheck", fromlist=["x"]).check_all(self.root) if item["errors"]})
+
+    def test_a_name_over_the_legal_sixty_four_characters_is_told_to_no_one(self) -> None:
+        for length in (64, 65, 80, 81):
+            name = "acme-" + "x" * (length - 5)
+            self.skill(self.kb / "company" / "skills", name, "A long name. Use when a dev task starts.", "task-kind: dev\n")
+        made = self.new()
+        for text in (made["skills"], self.said()):
+            self.assertIn("acme-" + "x" * 59, text)  # 64: the legal length
+            self.assertNotIn("acme-" + "x" * 60, text)  # 65 and more are not named
+        self.assertEqual(connections.brief(self.root, "ado")["skills"], sorted(item["name"] for item in skillcatalog.entries(self.root, ("pack",)) if item["owner_name"] == "ado"))
+
+    def test_a_path_is_never_cut_a_line_that_cannot_hold_it_gives_the_name_and_show(self) -> None:
+        far_domain = "d" * 160
+        self.skill(self.kb / "domains" / far_domain / "skills", "acme-far", "Far away. Use when a dev task starts.")
+        self.skill(self.kb / "company" / "skills", "acme-near", "Near by. Use when a dev task starts.", "task-kind: dev\n")
+        answer = self.new("--domain", far_domain)
+        made = answer["skills_new"]
+        far = next(line for line in made.split("\n") if line.startswith("- acme-far"))
+        self.assertNotIn("...", far)
+        self.assertNotIn("SKILL.md", far)  # no path at all: a cut one is a path that does not exist
+        self.assertIn("skill show acme-far", far)
+        self.assertIn("Far away", far)
+        self.assertGreater(len(next(item["path"] for item in skillcatalog.entries(self.root) if item["name"] == "acme-far")), tasklife.PATH_CAP)
+        near = next(line for line in answer["skills"].split("\n") if line.startswith("- acme-near"))
+        self.assertIn("`knowledge-base/company/skills/acme-near/SKILL.md`", near)  # a path that fits is said whole
+        self.assertLessEqual(sum(len(line) + 1 for line in made.split("\n") if line.startswith("- ")), tasklife.NEW_MAX)
+
+    def test_set_domain_tells_each_skill_once_in_its_answer(self) -> None:
+        self.new()
+        named = self.run_cli("task", "set-domain", "--task", NAME, "orders")
+        self.assertIn("domain-orders-rerun", named["skills_new"])
+        self.assertIn("Rerun an orders load", named["skills_new"])
+        self.assertEqual(named["skills"], [])  # it is in `skills_new`, with what it is for: not in the list too
+        self.assertEqual(json.dumps(named).count("domain-orders-rerun"), json.dumps(named["skills_new"]).count("domain-orders-rerun"))
+        self.assertEqual(self.run_cli("task", "set-domain", "--task", NAME, "orders", "returns").get("skills_new", "").count("domain-orders-rerun"), 0)
+
+    def test_a_domain_skill_that_is_not_told_in_the_text_stays_in_the_list(self) -> None:
+        """A domain skill for another kind of task is not told to this task: the list of the domain's skills still names it, with what it is for."""
+        self.skill(self.kb / "domains" / "orders" / "skills", "domain-orders-qa-only", "Check orders. Use when a qa task asks.", "task-kind: qa\n")
+        self.new()
+        named = self.run_cli("task", "set-domain", "--task", NAME, "orders")
+        self.assertEqual([item["name"] for item in named["skills"]], ["domain-orders-qa-only"])
+        self.assertIn("Check orders", named["skills"][0]["description"])
+        self.assertNotIn("domain-orders-qa-only", named["skills_new"])
+
+    def test_every_caller_that_changes_the_facts_of_a_task_tells_the_skills_that_now_fit(self) -> None:
+        """Kind change, domain, repository, link and the first reach: a skill is told by the answer of the command that marked it told, or else at the next prompt."""
+        self.new(kind="qa")
+        upgraded = self.run_cli("task", "upgrade", "--task", NAME, "--kind", "dev")
+        self.assertIn("generic-dev-sample", upgraded["skills"])
+        named = self.run_cli("task", "set-domain", "--task", NAME, "orders")
+        self.assertIn("domain-orders-rerun", named["skills_new"])
+        self.run_cli("task", "link", "add", "--task", NAME, "ado:1")
+        said = self.said()
+        for name in ("ado-pr",):  # a linked item of a tool pack: told at the next prompt, with its line
+            self.assertIn(name, said)
+
+
 class CostTests(InjectCase):
     def test_a_turn_with_two_hundred_skills_costs_little(self) -> None:
         for number in range(200):

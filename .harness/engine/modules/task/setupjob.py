@@ -226,8 +226,8 @@ def drives() -> List[str]:
     return [f"{letter}:\\" for index, letter in enumerate(string.ascii_uppercase) if bits & (1 << index)]
 
 
-def browse(raw: Any, zips: bool = False) -> Dict[str, Any]:
-    """One folder for the picker on the page: its folders and, with `zips`, its zip files. No new process starts: on a work computer that is what takes the time.
+def browse(raw: Any, zips: bool = False, texts: bool = False) -> Dict[str, Any]:
+    """One folder for the picker on the page: its folders and, with `zips`, its zip files; with `texts`, its `.md` and `.txt` files (in the same list `zips`, after the folders: the Skills tab takes one in). No new process starts: on a work computer that is what takes the time.
     An empty path is the person's home. A folder that cannot be read says so, and the page can still go up."""
     value = setup.clean_path(raw)
     path = Path(value) if value else Path.home()
@@ -246,7 +246,7 @@ def browse(raw: Any, zips: bool = False) -> Dict[str, Any]:
                     continue
                 if item.is_dir():
                     found["folders"].append(item.name)
-                elif zips and item.name.lower().endswith(".zip"):
+                elif (zips and item.name.lower().endswith(".zip")) or (texts and item.name.lower().endswith((".md", ".txt"))):
                     found["zips"].append(item.name)
     except OSError as error:
         return {**found, "folders": [], "zips": [], "error": type(error).__name__}

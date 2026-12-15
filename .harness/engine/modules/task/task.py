@@ -1036,6 +1036,9 @@ def header(task: str, data: Dict[str, Any]) -> str:
 
 def make_plan(root: Path, task: str, data: Dict[str, Any], sync: bool = False) -> Dict[str, Any]:
     """`sync` (a dry run): the base branches are first brought up to their remotes (basesync)."""
+    from core import skillintake  # noqa: PLC0415 - a task that takes a skill in is promoted only when its conflicts are settled and its original is as it was scanned
+
+    skillintake.require_promotable(root, task)
     found = dev_files(root, task)
     if not data.get("target_mode"):
         manual = [key for key, _path in found if tasks.is_manual(key)]  # a script run on a server needs no target repository

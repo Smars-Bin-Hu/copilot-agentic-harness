@@ -14,7 +14,7 @@ import re
 import unicodedata
 from typing import Any, Dict, Iterable, List, Optional
 
-from core import ahp, domainskills, kindskills, messages, tasks, toolpacks
+from core import ahp, domainskills, messages, tasks, toolpacks
 from core.paths import utc_now
 
 from . import chatsend, intake, superfiles, task as task_ops, tasklife
@@ -149,7 +149,7 @@ def validate(root: Any, data: Dict[str, Any], models: List[Dict[str, Any]], wait
     if len(attached) > chatsend.MAX_FILES:
         raise refusal("files.count", n=chatsend.MAX_FILES)
     start = dict(settings_of(root, data.get("settings")), **({"title": title} if title else {}), **({"files": attached} if attached else {}))  # what `task new` puts on the task (tasklife.stash_start)
-    return {"name": name, "start": start, "title": title, "kind": kind, "source": source, "text": text, "skill": skill, "skill_call": kindskills.call(root, skill) if skill and kindskills.kept(root, skill) else "", "then": then, "lang": lang, "permission": permission, "approve": PERMISSIONS[permission], "model": model,
+    return {"name": name, "start": start, "title": title, "kind": kind, "source": source, "text": text, "skill": skill, "skill_call": skillsend().call(root, skill) if skill and skillsend().call(root, skill) != "/" + skill else "", "then": then, "lang": lang, "permission": permission, "approve": PERMISSIONS[permission], "model": model,
             "links": links_of(data, root), "domains": domains_of(root, data), "domain_choice": bool(intake.kb_domains(root)), "attached": attached,
             "new_domains": [item for item in domains_of(root, data) if not domainskills.find(domainskills.domains(root), item)]}
 
@@ -248,9 +248,9 @@ def preview(root: Any, data: Dict[str, Any], models: List[Dict[str, Any]], waiti
     try:
         plan["then"] = follow_up(root, plan["skill"], plan["text"], plan["lang"])
     except CommandError:
-        plan["then"] = kindskills.call(root, plan["skill"])
-    if plan["skill"] and kindskills.kept(root, plan["skill"]):
-        plan["skill_call"] = kindskills.call(root, plan["skill"])  # Copilot does not list a skill kept in .harness/skills/: the message says where its file is
+        plan["then"] = skillsend().call(root, plan["skill"])
+    if plan["skill"] and skillsend().call(root, plan["skill"]) != "/" + plan["skill"]:
+        plan["skill_call"] = skillsend().call(root, plan["skill"])  # Copilot does not list a skill kept in .harness/skills/, the company or a tool pack: the message says where its file is
     return {"text": first_message(plan), "then": plan["then"], "problem": problem, "model": {}, "permission": DEFAULT_PERMISSION}
 
 

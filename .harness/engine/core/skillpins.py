@@ -18,6 +18,7 @@ NAME = "skillpins"  # the policy name: it has no shipped file, only this person'
 FILE = Path(".harness") / "policies" / "skillpins.override.json"
 MAX_BYTES = 64 * 1024
 MAX_PINS = 500
+TELL_S = 0.5  # the longest `tell_board` waits for a board to accept and to answer
 
 
 def path(root: Path) -> Path:
@@ -91,6 +92,19 @@ def set_pin(root: Path, name: str, on: bool) -> List[str]:
 
 
 def tell_board(root: Path) -> bool:
-    """Tell a running board that the pins changed (`POST /api/notice {"part": "skills"}`, INTERFACE 6b). NOT BUILT: the endpoint, the topic and the new shape of the notice belong to the board's step
-    (8), which fills this function. Until then the board reads the file at its next start. Returns True when a board was told. Never raises."""
-    return False
+    """Tell a running board that the pins changed: `POST /api/notice {"part": "skills"}` (INTERFACE 6b). The board then reads the file once and tells its pages. The port is the one the board wrote in
+    `board-serve.json` (only a board that keeps the hub is told, as `core/notify.py`). Returns True when a board answered; False when none is there or it did not answer. Never raises, never waits long."""
+    try:
+        import socket  # noqa: PLC0415 - only a command that pins pays for it
+
+        from . import notify  # noqa: PLC0415
+
+        port = notify._port(root)
+        body = json.dumps({"part": "skills"}).encode("ascii")
+        head = ("POST /api/notice HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nX-Harness-Board: 1\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % (port, len(body))).encode("ascii")
+        with socket.create_connection(("127.0.0.1", port), timeout=TELL_S) as sock:
+            sock.settimeout(TELL_S)
+            sock.sendall(head + body)
+            return sock.recv(16).startswith(b"HTTP/1.")
+    except Exception:  # noqa: BLE001 - the board reads the file at its next start anyway
+        return False

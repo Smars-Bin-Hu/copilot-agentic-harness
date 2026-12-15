@@ -751,7 +751,7 @@ def pack_skills(root: Path, pack: str) -> List[str]:
 
         from . import skillcheck  # noqa: PLC0415
 
-        return sorted({str(item["name"]) for item in skillcatalog.entries(root, ("pack",)) if item["owner_name"] == pack and len(str(item["name"])) <= 80 and skillcheck.NAME.match(str(item["name"]))})  # a name from outside: a plain skill name only
+        return sorted({str(item["name"]) for item in skillcatalog.entries(root, ("pack",), with_unknown=False) if item["owner_name"] == pack and item["readable"] and skillcheck.legal_name(item["name"])})  # a name from outside: a legal skill name only, of a skill that can be read
     except Exception:  # noqa: BLE001
         return []
 

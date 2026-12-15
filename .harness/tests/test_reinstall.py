@@ -84,6 +84,11 @@ class WhatGoesOver(ReinstallCase):
         self.assertFalse(self.exists(".harness/runtime/capture"))
         self.assertFalse(self.exists(".harness/runtime/board-serve.json"))
 
+    def test_the_cache_of_the_skill_files_is_keyed_by_the_old_paths_and_stays_behind(self) -> None:
+        put(self.old, ".harness/runtime/skillcache.json", '{"version": 1, "files": {}}')
+        self.apply()
+        self.assertFalse(self.exists(".harness/runtime/skillcache.json"))
+
     def test_a_dry_run_writes_nothing(self) -> None:
         result = self.dry()
         self.assertIn("job1", result["would_copy"]["tasks"])
@@ -300,21 +305,71 @@ class CompanyFiles(ReinstallCase):
         self.assertNotIn(".github/skills/domain-sales-report/SKILL.md", result["changed_in_old_not_copied"])
 
 
-    def test_the_skills_that_start_with_the_prefix_of_the_company_do_not_come_over_since_2_0(self) -> None:
-        """2.0: a company skill is kept in the knowledge base and read there: an old copy of it in `.github/skills/` is not carried to the new copy."""
+    def kept_copy(self, name: str, text: str = "skill\n", source: bool = True) -> None:
+        """A company skill as an older version of the harness copied it: in `.github/skills/` of the old copy, and (`source`) the same file in the old knowledge base."""
+        put(self.old, f".github/skills/{name}/SKILL.md", text)
+        if source:
+            put(self.old, f"knowledge-base/company/skills/{name}/SKILL.md", text)
+
+    def skipped(self, result) -> str:
+        return " | ".join(f"{item['what']} {item['why']}" for item in result["skipped"])
+
+    def test_an_unchanged_copy_of_a_company_skill_stays_behind_and_is_named(self) -> None:
+        """2.0: a company skill is kept in the knowledge base and read there: the harness's own copy of it in `.github/skills/` is not carried, and the dry run says so."""
+        self.kept_copy("acme-jira-update")
+        dry = self.dry()
+        self.assertNotIn(".github/skills/acme-jira-update", dry["would_copy"].get("company", []))
+        self.assertIn("acme-jira-update", self.skipped(dry))
+        self.apply()
+        self.assertFalse(self.exists(".github/skills/acme-jira-update/SKILL.md"))
+
+    def test_a_copy_a_person_changed_comes_over_with_the_hand_edit(self) -> None:
+        """1.9.36 carried it; so does this: the person's edit is theirs. Seen by a tester: it was left behind and the dry run said nothing."""
+        self.kept_copy("acme-glossary-words", "edited by hand\n", source=False)
+        put(self.old, "knowledge-base/company/skills/acme-glossary-words/SKILL.md", "the company's text\n")
+        dry = self.dry()
+        self.assertIn(".github/skills/acme-glossary-words", dry["would_copy"]["company"])
+        self.apply()
+        self.assertEqual((self.root / ".github/skills/acme-glossary-words/SKILL.md").read_text(encoding="utf-8"), "edited by hand\n")
+
+    def test_a_skill_of_the_person_comes_over_whatever_its_name_and_the_prefix(self) -> None:
         put(self.old, ".harness/policies/user.override.json", '{"language": "zh", "skill_prefix": "acme"}')
-        put(self.old, ".github/skills/acme-jira-update/SKILL.md", "skill\n")
-        put(self.old, ".github/skills/vendor-tool/SKILL.md", "skill\n")
+        put(self.old, ".github/skills/acme-private-trick/SKILL.md", "mine\n")  # the company's word, but no company source: not a copy
+        put(self.old, ".github/skills/vendor-tool/SKILL.md", "mine\n")
         put(self.old, ".github/skills/domain-sales-report/SKILL.md", "skill\n")
         self.apply()
-        self.assertFalse(self.exists(".github/skills/acme-jira-update/SKILL.md"))
-        self.assertFalse(self.exists(".github/skills/vendor-tool/SKILL.md"), "a name with no prefix of ours is not carried")
-        self.assertTrue(self.exists(".github/skills/domain-sales-report/SKILL.md"), "a domain skill still comes over")
+        for name in ("acme-private-trick", "vendor-tool", "domain-sales-report"):
+            self.assertTrue(self.exists(f".github/skills/{name}/SKILL.md"), name)
 
-    def test_without_a_prefix_only_the_domain_skills_come_over(self) -> None:
+    def test_the_harness_own_skills_are_not_carried_and_one_this_version_lacks_is_named(self) -> None:
+        put(self.root, ".github/skills/generic-here/SKILL.md", "new shipped\n")
+        put(self.old, ".github/skills/generic-here/SKILL.md", "old shipped\n")
+        put(self.old, ".github/skills/generic-gone/SKILL.md", "old shipped\n")
+        dry = self.dry()
+        self.assertNotIn("generic-here", self.skipped(dry))
+        self.assertIn("generic-gone", self.skipped(dry))
+        self.apply()
+        self.assertEqual((self.root / ".github/skills/generic-here/SKILL.md").read_text(encoding="utf-8"), "new shipped\n")
+        self.assertFalse(self.exists(".github/skills/generic-gone/SKILL.md"))
+
+    def test_nothing_a_person_owns_is_left_behind_without_a_word(self) -> None:
+        """Every skill folder of the old copy is carried, named as skipped, or the harness's own."""
+        self.kept_copy("acme-same")
+        self.kept_copy("acme-edited", "edited\n", source=False)
+        put(self.old, "knowledge-base/company/skills/acme-edited/SKILL.md", "company\n")
+        put(self.old, ".github/skills/mine-alone/SKILL.md", "mine\n")
+        put(self.old, ".github/skills/generic-a/SKILL.md", "x\n")
+        put(self.root, ".github/skills/generic-a/SKILL.md", "x\n")
+        dry = self.dry()
+        carried = {name.rsplit("/", 1)[-1] for name in dry["would_copy"].get("company", [])}
+        said = self.skipped(dry)
+        for name in ("acme-same", "acme-edited", "mine-alone"):
+            self.assertTrue(name in carried or name in said, name)
+
+    def test_without_a_prefix_and_without_a_source_a_company_looking_skill_comes_over(self) -> None:
         put(self.old, ".github/skills/acme-jira-update/SKILL.md", "skill\n")
         self.apply()
-        self.assertFalse(self.exists(".github/skills/acme-jira-update/SKILL.md"))
+        self.assertTrue(self.exists(".github/skills/acme-jira-update/SKILL.md"))
 
 
 class Refusals(ReinstallCase):

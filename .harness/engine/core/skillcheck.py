@@ -20,6 +20,7 @@ COMPANY_FORM = re.compile(r"^[a-z0-9]+$")
 RESERVED = ("harness", "generic", "domain")
 NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 DOMAIN_NAME = re.compile(r"^domain-[a-z0-9]+-[a-z0-9]+(?:-[a-z0-9]+)*$")
+NAME_MAX = 64  # the longest name `check` allows: also the longest name a task is told (one rule)
 MIN_DESCRIPTION, MAX_DESCRIPTION, WIDE_DESCRIPTION = 10, 1024, 600
 MAX_BODY, BIG_BODY = 500, 200
 LINK = re.compile(r"\]\(([^)\s]+)\)")
@@ -87,6 +88,21 @@ def toolpack_names(root: Path) -> List[str]:
     return sorted(toolpacks.installed(root))
 
 
+def legal_name(name: Any) -> bool:
+    """The one rule for a skill's name: lowercase words with dashes, at most NAME_MAX characters. A name from outside that does not pass is not said to the agent."""
+    return isinstance(name, str) and len(name) <= NAME_MAX and bool(NAME.match(name))
+
+
+def escapes(file: Path) -> bool:
+    """A skill file whose real path leaves the folder its skill is kept in (`skills/`): a link to a file elsewhere. Its text is not read as the skill's."""
+    try:
+        base = os.path.realpath(str(file.parent.parent))
+        real = os.path.realpath(str(file))
+        return os.path.commonpath([base, real]) != base
+    except (OSError, ValueError):
+        return True
+
+
 def frontmatter(text: str) -> Tuple[Dict[str, str], str]:
     """(the keys of the frontmatter, the body). A small reading of YAML: `key: value`, quoted values, and `>` or `|` blocks."""
     lines = text.lstrip("﻿").splitlines()
@@ -142,6 +158,9 @@ def check(folder: Path, company: str = "", known: Any = None, rules: bool = True
     if not file.is_file():
         errors.append(say("skill.no_file"))
         return result
+    if escapes(file):
+        errors.append(say("skill.escapes"))
+        return result
     try:
         text = file.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as error:
@@ -160,7 +179,7 @@ def check(folder: Path, company: str = "", known: Any = None, rules: bool = True
     else:
         if name != folder.name:
             errors.append(say("skill.name.folder", name=name, folder=folder.name))
-        if not NAME.match(name) or len(name) > 64:
+        if not legal_name(name):
             errors.append(say("skill.name.form"))
         if name.startswith("domain-") and not DOMAIN_NAME.match(name):
             errors.append(say("skill.name.domain"))
@@ -271,6 +290,8 @@ def check_all(root: Path, only: List[str] | None = None) -> List[Dict[str, Any]]
         folders = [item for item in sorted(base.iterdir()) if item.is_dir() and not hollow(item)] if base.is_dir() else []
         have = {item.resolve() for item in folders}
         folders += [item["folder"] for item in found if item["folder"].resolve() not in have]
+        have |= {item.resolve() for item in folders}
+        folders += [item.parent for item in skillcatalog.escaping(root) if item.parent.resolve() not in have]  # a skill the catalog does not read, for a link that leaves its place: named as an error
     company = effective_prefix(root)
     owners = toolpack_names(root)
     known = skillcatalog.Legal(root)

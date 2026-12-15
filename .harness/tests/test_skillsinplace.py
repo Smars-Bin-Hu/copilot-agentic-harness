@@ -104,6 +104,40 @@ class NothingIsCopied(InPlaceCase):
         self.assertEqual([name for name, _path in found], ["acme-ticket"])
 
 
+class LinksOutside(InPlaceCase):
+    """A SKILL.md that is a link to a file outside its place is read by no reader of the skills (tester finding H3)."""
+
+    def link(self, folder: Path) -> Path:
+        target = self.outside / "elsewhere.md"
+        target.write_text(SKILL.format(name=folder.name).replace("Open a ticket", "SECRETMARK Open a ticket"), encoding="utf-8")
+        try:
+            (folder / "SKILL.md").symlink_to(target)
+        except (OSError, NotImplementedError):
+            self.skipTest("this computer makes no links")
+        return target
+
+    def test_a_linked_pack_skill_is_not_named_by_the_gate_and_not_listed(self) -> None:
+        from core import connections
+
+        for name in ("tracker-note",):
+            page = self.pack / "skills" / name / "SKILL.md"
+            page.unlink()
+            self.link(page.parent)
+        self.assertEqual(connections.pack_skills(self.root, "tracker"), ["tracker-ticket"])
+        self.assertNotIn("tracker-note", {item["name"] for item in skillcatalog.entries(self.root)})
+        self.assertNotIn("SECRETMARK", json.dumps([skillcatalog.shown(item) for item in skillcatalog.entries(self.root)]))
+        bad = {row["skill"]: row["errors"] for row in skillcheck.check_all(self.root)}
+        self.assertTrue(bad["tracker-note"])
+
+    def test_a_linked_company_skill_is_refused_by_the_check_a_sync_makes_and_not_read(self) -> None:
+        page = self.kb / "company" / "skills" / "acme-ticket" / "SKILL.md"
+        page.unlink()
+        self.link(page.parent)
+        self.assertNotIn("acme-ticket", {item["name"] for item in skillcatalog.entries(self.root)})
+        self.assertTrue(skillcheck.check(page.parent, "acme")["errors"])
+        self.assertEqual([item["skill"] for item in company.copies(self.root, self.kb / "company")["refused"]], ["acme-ticket"])
+
+
 class OldCopies(InPlaceCase):
     def test_a_recorded_copy_that_is_the_same_as_its_source_is_moved_to_the_backup_and_leaves_the_ledger(self) -> None:
         self.old_company_copy()

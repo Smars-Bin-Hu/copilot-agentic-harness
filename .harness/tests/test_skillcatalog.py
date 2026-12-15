@@ -391,6 +391,171 @@ class CliTests(CatalogCase):
         self.assertEqual(done["checked"], 7)
 
 
+class LinkTests(CatalogCase):
+    """A link that leaves its place is not read: the text of a file elsewhere must not reach the agent as a skill's (tester finding H3)."""
+
+    def outside(self, text: str = "SECRETMARK") -> Path:
+        folder = Path(self._outside.name)
+        (folder / "other.md").write_text(SKILL.format(name="acme-leak", description=text + " Use when any task starts.", extra=""), encoding="utf-8")
+        return folder / "other.md"
+
+    def setUp(self) -> None:
+        super().setUp()
+        import tempfile
+
+        self._outside = tempfile.TemporaryDirectory()
+        self.addCleanup(self._outside.cleanup)
+        try:
+            (Path(self._outside.name) / "probe").symlink_to(Path(self._outside.name))
+        except (OSError, NotImplementedError):
+            self.skipTest("this computer makes no links")
+
+    def test_a_skill_file_that_is_a_link_to_a_file_outside_its_place_is_not_read(self) -> None:
+        target = self.outside()
+        folder = self.kb / "company" / "skills" / "acme-leak"
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").symlink_to(target)
+        found = self.by_name()
+        self.assertNotIn("acme-leak", found)
+        self.assertNotIn("SECRETMARK", json.dumps([skillcatalog.shown(item) for item in skillcatalog.entries(self.root)]))
+        self.assertEqual([page.parent.name for page in skillcatalog.escaping(self.root)], ["acme-leak"])
+        errors = {item["skill"]: item["errors"] for item in skillcheck.check_all(self.root)}
+        self.assertTrue(errors["acme-leak"], "skill check names it as an error")
+
+    def test_a_skill_folder_that_is_a_link_to_a_folder_outside_is_not_read_and_one_inside_is(self) -> None:
+        target = Path(self._outside.name) / "acme-folder"
+        target.mkdir()
+        (target / "SKILL.md").write_text(SKILL.format(name="acme-folder", description="Outside. Use when any task starts.", extra=""), encoding="utf-8")
+        base = self.kb / "company" / "skills"
+        (base / "acme-folder").symlink_to(target, target_is_directory=True)
+        real = self.skill(self.kb / "company" / "more", "acme-inside", "Inside. Use when any task starts.")
+        (base / "acme-inside").symlink_to(real, target_is_directory=True)  # outside `skills/` too: it leaves its place
+        self.assertNotIn("acme-folder", self.by_name())
+        self.assertNotIn("acme-inside", self.by_name())
+        self.assertEqual(sorted(page.parent.name for page in skillcatalog.escaping(self.root)), ["acme-folder", "acme-inside"])
+
+    def test_a_link_that_stays_inside_its_place_is_read(self) -> None:
+        base = self.kb / "company" / "skills"
+        real = self.skill(base, "acme-real", "Real. Use when any task starts.")
+        (base / "acme-alias").symlink_to(real, target_is_directory=True)
+        self.assertIn("acme-real", self.by_name())
+        self.assertEqual(skillcatalog.escaping(self.root), [])
+
+    def test_check_names_a_link_in_github_skills_too(self) -> None:
+        target = self.outside()
+        folder = self.root / ".github" / "skills" / "harness-leak"
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").symlink_to(target)
+        result = next(item for item in skillcheck.check_all(self.root) if item["skill"] == "harness-leak")
+        self.assertTrue(result["errors"])
+        self.assertEqual(skillcheck.check(folder)["errors"], result["errors"])
+        self.assertNotIn("acme-leak", self.by_name())
+
+
+class UnreadableTests(CatalogCase):
+    def put(self, name: str, data: bytes) -> None:
+        folder = self.kb / "company" / "skills" / name
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_bytes(data)
+
+    def test_an_empty_bare_or_not_utf8_skill_is_listed_as_unreadable_and_fits_no_task(self) -> None:
+        self.put("acme-empty", b"")
+        self.put("acme-bare", b"# a page\n")
+        self.put("acme-latin", "---\nname: acme-latin\ndescription: 'caf\xe9 Use when asked.'\n---\n".encode("latin-1"))
+        found = self.by_name()
+        for name in ("acme-empty", "acme-bare", "acme-latin"):
+            self.assertFalse(found[name]["readable"], name)
+        self.assertTrue(found["acme-general"]["readable"])
+        names = [item["name"] for item in skillcatalog.for_task(self.root, {"kinds": ["dev"], "domains": [], "repos": [], "systems": []})]
+        self.assertIn("acme-general", names)
+        for name in ("acme-empty", "acme-bare", "acme-latin"):
+            self.assertNotIn(name, names)
+        self.assertNotIn("acme-empty", {item["name"] for item in skillcatalog.entries(self.root) if item["readable"]})
+        errors = {item["skill"]: item["errors"] for item in skillcheck.check_all(self.root)}
+        for name in ("acme-empty", "acme-bare", "acme-latin"):
+            self.assertTrue(errors[name], name)
+
+    def test_a_character_cut_by_the_eight_kilobyte_limit_is_no_fault(self) -> None:
+        text = "---\nname: acme-long\ndescription: 'Use when asked.'\n---\n" + "é" * 6000  # the cut falls inside a two-byte character
+        self.put("acme-long", text.encode("utf-8"))
+        self.assertTrue(self.by_name()["acme-long"]["readable"])
+
+    def test_the_budget_does_not_count_an_unreadable_skill(self) -> None:
+        before = skillcatalog.budget(self.root)
+        self.put("acme-empty", b"")
+        self.assertEqual(skillcatalog.budget(self.root), before)
+
+    def test_one_rule_for_a_legal_name(self) -> None:
+        for length, legal in ((64, True), (65, False), (80, False), (81, False)):
+            self.assertEqual(skillcheck.legal_name("a" * length), legal, length)
+        self.assertFalse(skillcheck.legal_name("Bad Name"))
+        self.assertFalse(skillcheck.legal_name(None))
+
+
+class CacheTests(CatalogCase):
+    """The frontmatter of each file is kept by (path, size, time, inode): a changed, added or removed file shows at the next ask."""
+
+    def settle(self, path: Path) -> None:
+        """Make a file older than the fresh window, as a file written a while ago (the cache never trusts a file changed just now)."""
+        import os
+
+        old = path.stat().st_mtime - 3600
+        os.utime(path, (old, old))
+
+    def test_a_file_is_read_again_when_it_changes_is_added_or_goes(self) -> None:
+        pages = [item["folder"] / "SKILL.md" for item in skillcatalog.entries(self.root)]
+        for page in pages:
+            self.settle(page)
+        first = self.by_name()
+        self.assertTrue((self.root / ".harness" / "runtime" / skillcatalog.CACHE_FILE).is_file())
+        reads: List[str] = []
+        real = skillcatalog._parse
+
+        def counting(page: Path) -> Any:
+            reads.append(page.parent.name)
+            return real(page)
+
+        skillcatalog._parse = counting  # type: ignore[assignment]
+        self.addCleanup(setattr, skillcatalog, "_parse", real)
+        self.assertEqual(self.by_name().keys(), first.keys())
+        self.assertEqual(reads, [], "nothing changed: no file was opened")
+        page = self.kb / "company" / "skills" / "acme-general" / "SKILL.md"
+        page.write_text(page.read_text(encoding="utf-8").replace("A company rule.", "A changed rule."), encoding="utf-8")  # the same size is not needed: the time moves
+        self.assertIn("A changed rule.", self.by_name()["acme-general"]["description"])
+        self.skill(self.kb / "company" / "skills", "acme-new", "Brand new. Use when asked.")
+        self.assertIn("acme-new", self.by_name())
+        shutil.rmtree(self.kb / "company" / "skills" / "acme-new")
+        self.assertNotIn("acme-new", self.by_name())
+        cached = json.loads((self.root / ".harness" / "runtime" / skillcatalog.CACHE_FILE).read_text(encoding="utf-8"))["files"]
+        self.assertFalse([key for key in cached if "acme-new" in key], "a removed file leaves the cache")
+
+    def test_a_change_of_the_same_size_in_the_same_second_is_still_seen(self) -> None:
+        """The racy case: two writes of one size that a coarse clock stamps alike. A file changed in the last two seconds is never kept."""
+        page = self.kb / "company" / "skills" / "acme-general" / "SKILL.md"
+        self.by_name()
+        text = page.read_text(encoding="utf-8")
+        for word in ("Aaaa", "Bbbb", "Cccc"):
+            page.write_text(text.replace("A company rule.", word + " rule."), encoding="utf-8")
+            self.assertTrue(self.by_name()["acme-general"]["description"].startswith(word))
+
+    def test_a_cache_that_cannot_be_read_is_no_cache(self) -> None:
+        self.by_name()
+        (self.root / ".harness" / "runtime" / skillcatalog.CACHE_FILE).write_text("{ nope", encoding="utf-8")
+        self.assertIn("acme-general", self.by_name())
+        (self.root / ".harness" / "runtime" / skillcatalog.CACHE_FILE).write_text(json.dumps({"version": 1, "files": {"x": 1}}), encoding="utf-8")
+        self.assertIn("acme-general", self.by_name())
+
+    def test_a_cache_entry_that_says_something_else_is_not_trusted_when_the_stamp_differs(self) -> None:
+        page = self.kb / "company" / "skills" / "acme-general" / "SKILL.md"
+        self.settle(page)
+        self.by_name()
+        path = self.root / ".harness" / "runtime" / skillcatalog.CACHE_FILE
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["files"][str(page)][0][0] += 1  # a size that is not the file's
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(self.by_name()["acme-general"]["description"], "A company rule. Use when any task starts.")
+
+
 class ShippedTests(unittest.TestCase):
     def test_the_shipped_skills_all_have_a_place_a_name_and_no_unknown_values(self) -> None:
         found = skillcatalog.entries(support.REPO, ("harness",))

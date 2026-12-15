@@ -12,6 +12,8 @@
   skill show <name>            the SKILL.md of one skill, wherever it is kept
   skill budget                 what skills cost: the ones every chat carries, the ones every task is told of, the rest
   skill pin|unpin <name>       the skills the `/ Skill` menu of the board lists (a person only)
+  skill intake [path]          take in a skill from outside: scan it into numbered paragraphs (in a kb task), or --check / --candidates a scan made before
+  skill settle <task> <slug> ...  a person settles a conflict of a take-in (theirs or ours), or allows a draft with no attribute (a person only)
   approve-command              a person approves a git command the gate refused (gate module)
   admin on|off|status          a person switches admin mode on for one session: it may then change guardrail files (gate module)
   stats, logs prune            numbers from the session logs; delete old logs (observe module)
@@ -168,6 +170,43 @@ def pin_skill(name, on):
     return {"name": name, "pinned": names, "board_told": told, "next": said}
 
 
+def intake_skill(path, task, check, candidates, attrs):
+    """`skill intake`: scan an original (a path), judge a proposal (--check), or list the skills to compare with (--candidates). Nothing is merged: the promote of the task is the person's."""
+    from core import skillcatalog, skillintake
+
+    root = repo_root()
+    if check or candidates:
+        from modules.task import task as task_ops
+
+        slug = check or candidates
+        folder = task_ops.resolve(root, task)
+        if check:
+            return skillintake.check(root, folder, slug)
+        wanted = {}
+        for item in attrs or []:
+            key, _sep, value = item.partition("=")
+            field = next((name for name, label in skillcatalog.FIELD.items() if label == key.strip().lower()), "")
+            if field:
+                wanted[field] = [word.strip().lower() for word in value.split(",") if word.strip()]
+        found = skillintake.candidates(root, wanted or None, slug)
+        return {"slug": slug, "candidates": found, "next": messages.text("skill.intake.candidates.next")}
+    if not path:
+        return {"error": messages.text("skill.intake.path.need"), "exit_code": 1}
+    return skillintake.scan_into(root, task, path)
+
+
+def settle_skill(task, slug, paragraph, keep, general):
+    """`skill settle`: the person's choice for a conflict of a take-in, or a draft with no attribute they allow. A skill from outside must not settle for itself."""
+    from core import skillintake
+
+    approval.require_person("skill settle", typed=False)
+    if general:
+        return skillintake.mark_general(repo_root(), task, slug, general)
+    if not paragraph or not keep:
+        return {"error": messages.text("skill.intake.settle.args"), "exit_code": 1}
+    return skillintake.settle(repo_root(), task, slug, paragraph, keep)
+
+
 def check_after_reinstall(names):
     """After the copy: doctor (short command, user, targets, knowledge base) and the state of every task that came over."""
     buffer = io.StringIO()
@@ -227,6 +266,20 @@ def build_parser() -> argparse.ArgumentParser:
     skill_unpin = skill_commands.add_parser("unpin", help="take a skill out of the pins of the `/ Skill` menu. A person at a terminal only")
     skill_unpin.add_argument("name", help="the skill's name")
     skill_unpin.set_defaults(handler=lambda a: pin_skill(a.name, False), person_only=True)
+    skill_intake = skill_commands.add_parser("intake", help="take in a skill from outside (a file, a folder, a repository's skill) in a kb task: the harness cuts it into numbered paragraphs (INTAKE/<slug>/paragraphs.md); an agent sorts them in PROPOSAL.md; --check judges the proposal. Nothing is merged: the promote of the task is the person's")
+    skill_intake.add_argument("path", nargs="?", default="", help="the original: an absolute path of a file or a folder")
+    skill_intake.add_argument("--task", default="", help="the kb task (its folder or name); left out, the one open task")
+    skill_intake.add_argument("--check", default="", metavar="SLUG", help="judge the proposal of this take-in: one row for each paragraph, legal drafts, conflicts with both sentences")
+    skill_intake.add_argument("--candidates", default="", metavar="SLUG", help="the skills of the catalog to compare this take-in with (with --attr: those that share an attribute)")
+    skill_intake.add_argument("--attr", action="append", default=None, help="with --candidates: an attribute of the new skill, task-kind=dev (may be given more than once)")
+    skill_intake.set_defaults(handler=lambda a: intake_skill(a.path, a.task, a.check, a.candidates, a.attr))
+    skill_settle = skill_commands.add_parser("settle", help="a person settles a conflict of a take-in: keep their sentence (theirs) or the company's (ours); or --general allows a draft with no attribute. A person at a terminal only")
+    skill_settle.add_argument("task", help="the take-in's task (its folder or name)")
+    skill_settle.add_argument("slug", help="the take-in's name (INTAKE/<slug>)")
+    skill_settle.add_argument("paragraph", nargs="?", default="", help="the paragraph of the conflict, p7")
+    skill_settle.add_argument("keep", nargs="?", default="", choices=["", "theirs", "ours"], help="theirs: the outside sentence stays; ours: the company's")
+    skill_settle.add_argument("--general", default="", metavar="NAME", help="allow this draft to have no task-* attribute: every task is told its name")
+    skill_settle.set_defaults(handler=lambda a: settle_skill(a.task, a.slug, a.paragraph, a.keep, a.general), person_only=True)
     again = commands.add_parser("reinstall", help="carry the tasks, reports, goals, runtime, *.override.json and knowledge base of an older copy of the harness over to this one. Without --apply it only says what would be copied")
     again.add_argument("--from", dest="source", required=True, help="the old copy: an absolute path")
     again.add_argument("--apply", action="store_true", help="copy. A person at a terminal only. Never overwrites: what is here already is skipped and listed")

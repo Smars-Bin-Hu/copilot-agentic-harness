@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from core import config, copilot_events, domainskills, filecache, kindskills, messages, meter, outbox, skillcatalog, skillcheck, tasks
+from core import config, copilot_events, domainskills, filecache, messages, meter, outbox, skillcheck, tasks
 from core.logs import reading_path, session_log_path
 from core.paths import cli_command, repo_root, utc_now
 from core.state import SUBAGENT_ACTIVE_TTL_SECONDS, admin_on, atomic_write, session, state_lock, state_path
@@ -350,6 +350,7 @@ def upgrade(root: Path, raw_task: str, tier: str = "", kind: str = "") -> Dict[s
         elif current and tasks.TIERS.index(tier) < tasks.TIERS.index(current):
             raise CommandError(say("task.upgrade.down", current=label("tier", current), wanted=label("tier", tier)))
         made = add_files(root, task, tier, kind or was)
+        from core import kindskills, skillcatalog  # noqa: PLC0415 - only a task that tells skills loads the catalog (`task list` does not)
         facts_before = skillcatalog.facts(root, data)
         data["tier"], data["kind"] = tier, kind or was
         if kind:
@@ -373,14 +374,16 @@ def set_domains(root: Path, raw_task: str, names: List[str]) -> Dict[str, Any]:
     with task_ops.locked(root, task) as data:
         if data["status"] != "open":
             raise CommandError(say("task.closed", task=task, name=task_ops.name_of(task)))
+        from core import kindskills, skillcatalog  # noqa: PLC0415 - only a task that tells skills loads the catalog (`task list` does not)
         facts_before = skillcatalog.facts(root, data)
         data["domains"] = wanted
         task_ops.note(data, "domain", ", ".join(wanted) or "-")
     found = domainskills.skills(root, wanted)
     result = {"task": task, "domains": wanted, "skills": found, "next": say("domain.next" if found else "domain.next.none")}
-    news = skill_news(root, facts_before, data)  # what fits now and did not before: in the answer of the command that set the domain
+    news, described = skill_news_of(root, facts_before, data)  # what fits now and did not before: in the answer of the command that set the domain
     if news:
         result["skills_new"] = news
+        result["skills"] = [item for item in found if item["name"] not in described]  # a skill is told once in the answer: in `skills_new`, or here
     return result
 
 
@@ -426,14 +429,27 @@ def clean(text: Any, cap: int) -> str:
 
 
 def skill_name(item: Dict[str, Any]) -> str:
-    """The name of a skill as it may be said to the agent: a plain skill name of a sane length, else empty (the skill is then not named)."""
+    """The name of a skill as it may be said to the agent: a legal skill name (`skillcheck.legal_name`, at most 64 characters) of a skill that can be read, else empty (the skill is then not named)."""
     name = str(item.get("name") or "")
-    return name if len(name) <= NAME_CAP and skillcheck.NAME.match(name) else ""
+    return name if skillcheck.legal_name(name) and item.get("readable", True) else ""
+
+
+def skill_line(item: Dict[str, Any]) -> str:
+    """The line that describes a skill a chat has not been told of: its name, the path of its page and what it is for. A path is never cut (the agent would be given one that does not exist): a path
+    longer than PATH_CAP is not said, and the line says `skill show <name>` gives the page."""
+    from core import kindskills  # noqa: PLC0415 - only a task that tells skills loads it (`task list` does not)
+
+    when = clean(kindskills.when(item["description"]), WHEN_CAP)
+    path = str(item["path"])
+    clear = clean(path, len(path) + 4) == path and len(path) <= PATH_CAP
+    line = say("skills.inject.line", name=item["name"], path=path, when=when) if clear else say("skills.inject.line.show", name=item["name"], when=when)
+    return line + (say("skills.inject.user") if item["start"] == "user-only" else "")
 
 
 def _why(item: Dict[str, Any], found: Dict[str, List[str]]) -> List[str]:
     """The facts of the task that made a skill fit, as words (`kind dev`, `domain orders`); a skill with no attribute fits every task."""
     out: List[str] = []
+    from core import kindskills, skillcatalog  # noqa: PLC0415 - only a task that tells skills loads the catalog (`task list` does not)
     for key in skillcatalog.KEYS:
         have = [str(word).lower() for word in found.get(key) or []]
         for word in item["attrs"].get(key) or []:
@@ -449,7 +465,10 @@ def skill_hint(root: Path, data: Dict[str, Any], ctx: Any = None, reasons: bool 
     also one line for it with its description, cleaned; at most NEW_MAX characters, the skills that do not fit in are told the next turn.
     `reasons` (`task new`, `task open`, a worker's start): every skill fitting with its description, up to the same limit; the names line only for those left out. `remember`: not for a worker, which is a chat of its own."""
     try:
-        return _skill_hint(root, data, ctx, reasons, remember)
+        from core import once  # noqa: PLC0415 - a prompt that tells skills only
+
+        with once.judgment():  # the policies and the knowledge bases are read once for this prompt's skills
+            return _skill_hint(root, data, ctx, reasons, remember)
     except Exception:  # noqa: BLE001 - help for the agent: a prompt is never refused for it
         return ""
 
@@ -464,6 +483,7 @@ def _skill_hint(root: Path, data: Dict[str, Any], ctx: Any, reasons: bool, remem
     modules = state.get("modules") if isinstance(state.get("modules"), dict) else {}
     gate = modules.get("gate") if isinstance(modules.get("gate"), dict) else {}
     told = [str(alias) for alias in gate.get("told") or []] if isinstance(gate.get("told"), list) else []
+    from core import kindskills, skillcatalog  # noqa: PLC0415 - only a task that tells skills loads the catalog (`task list` does not)
     found = skillcatalog.facts(root, data, told)
     fitting = skillcatalog.for_task(root, found)
     taken: List[Dict[str, Any]] = []
@@ -481,7 +501,7 @@ def _skill_hint(root: Path, data: Dict[str, Any], ctx: Any, reasons: bool, remem
     lines: List[str] = []
     shown: List[Dict[str, Any]] = []
     for item in fresh:
-        line = say("skills.inject.line", name=item["name"], path=clean(item["path"], PATH_CAP), when=clean(kindskills.when(item["description"]), WHEN_CAP)) + (say("skills.inject.user") if item["start"] == "user-only" else "")
+        line = skill_line(item)
         if sum(len(one) + 1 for one in lines) + len(line) <= NEW_MAX:
             lines.append(line)
             shown.append(item)
@@ -528,24 +548,32 @@ def _told_in_holder(root: Path, data: Dict[str, Any], names: List[str]) -> None:
 def skill_news(root: Path, before: Dict[str, List[str]], data: Dict[str, Any]) -> str:
     """The skills that fit the task now and did not before (`before`: its facts then): a command that changes what the task touches (a kind, a domain) tells the agent in its own answer, as `task new` does.
     Described as in a first turn (`skills.inject.new`), up to the same limit. Empty when nothing new fits. Never raises."""
+    return skill_news_of(root, before, data)[0]
+
+
+def skill_news_of(root: Path, before: Dict[str, List[str]], data: Dict[str, Any]) -> Tuple[str, List[str]]:
+    """`skill_news` and the names of the skills it describes (a caller that has a list of its own leaves their words out of it)."""
     try:
-        now = skillcatalog.facts(root, data)
-        entries = skillcatalog.entries(root)
-        was = {item["path"] for item in skillcatalog.for_task(root, before, entries)}
-        found = [item for item in skillcatalog.for_task(root, now, entries) if item["taken_in"] and item["path"] not in was and skill_name(item)]
-        lines: List[str] = []
-        shown: List[Dict[str, Any]] = []
-        for item in found:
-            line = say("skills.inject.line", name=item["name"], path=clean(item["path"], PATH_CAP), when=clean(kindskills.when(item["description"]), WHEN_CAP)) + (say("skills.inject.user") if item["start"] == "user-only" else "")
-            if sum(len(one) + 1 for one in lines) + len(line) <= NEW_MAX:
-                lines.append(line)
-                shown.append(item)
-        if not shown:
-            return ""
-        _told_in_holder(root, data, [item["name"] for item in shown])
-        return say("skills.inject.new", why=", ".join(dict.fromkeys(word for item in shown for word in _why(item, now))), lines="\n".join(lines))
+        from core import once, skillcatalog  # noqa: PLC0415 - only a task that tells skills loads the catalog (`task list` does not)
+
+        with once.judgment():
+            now = skillcatalog.facts(root, data)
+            entries = skillcatalog.entries(root, with_unknown=False)
+            was = {item["path"] for item in skillcatalog.for_task(root, before, entries)}
+            found = [item for item in skillcatalog.for_task(root, now, entries) if item["taken_in"] and item["path"] not in was and skill_name(item)]
+            lines: List[str] = []
+            shown: List[Dict[str, Any]] = []
+            for item in found:
+                line = skill_line(item)
+                if sum(len(one) + 1 for one in lines) + len(line) <= NEW_MAX:
+                    lines.append(line)
+                    shown.append(item)
+            if not shown:
+                return "", []
+            _told_in_holder(root, data, [item["name"] for item in shown])
+            return say("skills.inject.new", why=", ".join(dict.fromkeys(word for item in shown for word in _why(item, now))), lines="\n".join(lines)), [item["name"] for item in shown]
     except Exception:  # noqa: BLE001
-        return ""
+        return "", []
 
 
 def last_event(data: Dict[str, Any], *names: str) -> str:

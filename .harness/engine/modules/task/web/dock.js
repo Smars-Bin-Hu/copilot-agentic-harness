@@ -137,7 +137,7 @@ const DOCK = (function () {
   }
   // The picker on the page: the server reads one folder at a time, and no program starts. The window of the system stays as the second way.
   function chooseOnPage(kind, start, done) {
-    const file = kind === "file";
+    const file = kind === "file";  // kind "text" (2.0, the Skills tab): a folder to use, or one .md or .txt file in it; the files come in the list `zips` gives
     const here = h("code", {class: "su-pick-path"});
     const list = h("div", {class: "su-pick-list"});
     const note = h("p", {class: "su-note"});
@@ -226,7 +226,7 @@ const DOCK = (function () {
     const no = h("button", {type: "button", class: "act"}, t("board.new.close"));
     const age = h("span", {class: "sub kb-age"});
     const again = h("button", {type: "button", class: "act"}, t("dock.kb.refresh"));
-    const tabs = ["overview", "atlas", "company", "domains", "lookup", "health"].map((key) => { const tab = h("button", {type: "button", class: "chip", "data-key": key}, t(key === "domains" ? "dock.kb.domains.tab" : "dock.kb." + key)); tab.addEventListener("click", () => show(key)); return tab; });
+    const tabs = ["overview", "atlas", "company", "domains", "skills", "lookup", "health"].map((key) => { const tab = h("button", {type: "button", class: "chip", "data-key": key}, t(key === "domains" ? "dock.kb.domains.tab" : "dock.kb." + key)); tab.addEventListener("click", () => show(key)); return tab; });
     const rebuild = h("span", {class: "kb-rebuild", hidden: ""});
     const alarm = h("p", {class: "bad kb-alarm", hidden: ""});  // outside the stage: a drawn view stays as it is
     const synced = h("section", {class: "kb-sync", hidden: ""});
@@ -459,6 +459,7 @@ const DOCK = (function () {
       again.hidden = key === "lookup";
       rebuild.hidden = true;
       stage.replaceChildren(h("p", {class: "sub"}, t("dock.kb.working")));
+      if (key === "skills") { again.onclick = skillsTab; skillsTab(); return; }  // 2.0: its own answer (`/api/skills`), not a view of the knowledge base: it works with none
       if (key === "lookup") { post({op: "has"}).then((found) => { if (current === "lookup") { if (found.has_kb === false) emptyState(); else lookup(); } }, () => { if (current === "lookup") lookup(); }); return; }  // with no knowledge base there is nothing to look up: the same words as the other tabs
       const op = ["health", "atlas", "company"].includes(key) ? key : "status";
       const paint = key === "health" ? health : key === "atlas" ? (found) => ATLAS.draw(stage, found) : key === "company" ? (found) => COMPANYTAB.draw(stage, found, {goMap: () => show("atlas"), goDomains: () => show("domains"), goTools: typeof TOOLS !== "undefined" ? () => TOOLS.open("packs", () => show("company")) : null}) : key === "overview" ? overview : domains;
@@ -470,6 +471,21 @@ const DOCK = (function () {
       load(op, paint, !asked.has(op));
       asked.add(op);
       if (op === "status" && !asked.has("detail")) { asked.add("detail"); loadDetail(true); }
+    }
+    // The Skills tab (2.0): the places, the take-in, the pins. The pins of another page or of `harness skill pin` arrive as the topic `skillpins`; the view is asked again only when they differ from what it shows.
+    let skillsCtl = null, skillsWatched = false;
+    function skillsTab() {
+      skillsCtl = COMPANYTAB.skills(stage, {call: (body) => SERVE.post("/api/skills", body).then((data) => data.result), alive: () => view.box.isConnected && current === "skills", folder: (done) => chooseOnPage("text", "", done),
+        chat: (task) => leave(() => { COMPANYTAB.clear(); start("harness-my-task", t("dock.sk.chat.words", {task}).slice(0, CHAT_WORDS), () => kbWindow("skills"), task); })()});
+      if (!skillsWatched && typeof STORE !== "undefined" && STORE.on()) {
+        skillsWatched = true;
+        STORE.want("skillpins", true);
+        STORE.onSide((topic, data, line) => {
+          if (topic !== "skillpins") return;
+          if (!view.box.isConnected) { STORE.want("skillpins", false); return; }
+          if (current === "skills" && skillsCtl) skillsCtl.reload(line && line.pins);
+        });
+      }
     }
     // The stale cards, the form errors and the reads ask git and the logs: they come after the page is drawn, and the rows fill in.
     function loadDetail(fresh) {

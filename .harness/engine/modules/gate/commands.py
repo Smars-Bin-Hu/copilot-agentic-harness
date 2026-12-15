@@ -391,6 +391,11 @@ def register(subparsers: Any) -> None:
     waiting.add_argument("--out", default="", help="a file inside the task folder where the last output is written whole, to record as evidence: RUNS/DEV/wait-job.txt means the task's own RUNS/")
     waiting.add_argument("--task", default="", help="the task the file belongs to (or just its name); left out, the one open task")
     waiting.set_defaults(handler=lambda a: _wait(repo_root(), a))
+    from core import approvedrun
+
+    running = subparsers.add_parser("run", help="the agent runs a held call the person approved, by its handle: `harness run W-...`, alone in the call. The gate puts the approved command in its place; this command itself runs nothing and says why it was reached")
+    running.add_argument("handle", metavar="HANDLE", help="the handle of the held call (W-...)")
+    running.set_defaults(handler=lambda a: approvedrun.why_not(repo_root(), a.handle))
     from . import jobwatch  # it imports this module's CommandError
 
     jobwatch.register(subparsers, repo_root)  # 1.9: `harness job watch | wait | stop`, the long job watch

@@ -70,7 +70,7 @@ def write_draft(root: Path, task: str, ref: str, action: Any, command: str, sess
 _SEPARATORS = re.compile(r"\n|;|&&|\|\||\|")
 
 
-def merge_into_waiting(root: Path, task: str, session_id: str, command: str, action: Any, minutes: int, offers: Optional[List[Dict[str, Any]]] = None, cwd: str = "", holds: Optional[List[Dict[str, Any]]] = None) -> str:
+def merge_into_waiting(root: Path, task: str, session_id: str, command: str, action: Any, minutes: int, offers: Optional[List[Dict[str, Any]]] = None, cwd: str = "", holds: Optional[List[Dict[str, Any]]] = None, call_id: str = "") -> str:
     """The code of a waiting card this command takes over, or "" (1.7.27). The agent sent a line of several commands (a read, then a write); it was held whole. It then sends the write alone:
     the same write, the same task, not yet approved. That is the same card, not a second one: the waiting entry gets the short command, keeps its code, and its draft is written again."""
     text = approvals.collapse(command)
@@ -85,7 +85,7 @@ def merge_into_waiting(root: Path, task: str, session_id: str, command: str, act
         if old == text or len(parts) < 2 or text not in parts or item.get("system", "") != action.system:
             continue
         stored = approvals.exact(command)  # 1.9.2 (F1b): the entry keeps the text as it will run; `text` is only for finding the part
-        if approvals.rewrite(root, str(item["code"]), session_id, stored, minutes, extra=entry_extra(action, task, offers, cwd, holds), file=approvals.ACTIONS):
+        if approvals.rewrite(root, str(item["code"]), session_id, stored, minutes, extra=entry_extra(action, task, offers, cwd, holds), file=approvals.ACTIONS, call_id=call_id):
             try:
                 (root / draft_path(task, approvals.ref(item), action.system)).unlink()
             except OSError:
@@ -581,7 +581,7 @@ def decided(entry: Dict[str, Any], minutes: int = approvals.DEFAULT_MINUTES) -> 
     """What `harness wait --approval` answers once the person decided: the facts of the entry and the text for the agent (1.7.38). `state`: approved, opened or dismissed."""
     state = entry.get("state")
     if state == "approved":
-        return {"approved": True, "state": "approved", "next": say("wait.approval.approved", minutes=minutes)}
+        return {"approved": True, "state": "approved", "next": say("wait.approval.approved", command=cli_command(), minutes=minutes, handle=approvals.ref(entry))}
     if state == "used" and entry.get("over"):  # a longer spelling of a call that was approved and has run (`X | head`)
         return {"approved": False, "state": "used", "used": True, "next": say("wait.approval.over")}
     if state == "used":  # (1.7.38, C13 FR 21) this call was approved and has run: a late answer of a wait must not make the agent run it again

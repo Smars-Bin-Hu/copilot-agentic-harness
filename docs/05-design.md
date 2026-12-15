@@ -205,7 +205,7 @@ So `doctor` tries to run Python once and reads Copilot's own record for hooks it
 
 Approving a plan, writing back to a repository (promote), recovering a repository, waiving independent checks and approving a held call (an outside call, a git change, a terminal command a rule holds) all need you to type a code on the task page:
 
-- A held call is a card on the task page and in the super agent: **View** shows the command and its code, then **Approve** or **Do not approve**. The agent gets only a handle (`W-...`). It runs `harness wait --approval <handle>` in the foreground (a wait in the background is refused), and after your yes it runs the same command once more. The call is recorded in `.task/calls.jsonl` with how it was approved. The super agent shows no code and no command before you press **View**.
+- A held call is a card on the task page and in the super agent: **View** shows the command and its code, then **Approve** or **Do not approve**. The agent gets only a handle (`W-...`). It runs `harness wait --approval <handle>` in the foreground (a wait in the background is refused), and after your yes it runs `harness run <handle>`: the gate puts the approved command in its place, and that runs once. The agent does not type the command again, so what runs is the text you read. The call is recorded in `.task/calls.jsonl` with how it was approved. The super agent shows no code and no command before you press **View**.
 - A command only a person may run is refused when an agent runs it, and the refusal says the person decides it on the board.
 - A pop-up confirmation is not enough: "Allow in this Session" of VS Code switches it off, so the key approvals do not use pop-ups.
 - The code comes from the plan or the command itself; when the plan changes after the approval, it no longer holds.
@@ -357,7 +357,7 @@ The router was designed around one question: keep the chat or open a new one. Tw
 - **A warm chat is compacted, a cold one replaced.** Compacting a cold chat reads the whole history at the high price first. Replacing a warm chat in the middle of a stage loses what the agent has not written down yet.
 - **While the agent waits for a person**, one round of `harness wait` is 240 seconds, not 540, so it returns before the cache runs out, and there are at most 4 rounds (built). Each round that returns is one warm model call. After them the agent writes its state and ends the turn.
 - **An approved command will be run by the harness**, not sent again by the model: by the wait itself while the agent still waits, by the board when the agent has stopped (only for calls that carry their own environment, only the stored command, after checking that the files the person saw are unchanged; a command the gate refused is never run). An approval will follow the task and its code, not the chat, so a new chat can go on after it. Results are kept and the agent is woken once, when everything is decided.
-- **The message after an approval can only keep the chat today**, because an approval is matched by the chat's session and the exact command text.
+- **The message after an approval can only keep the chat today**, because an approval belongs to the chat's session.
 
 **3. Model, thinking effort and window.** Two sentences hold this layer (since 1.9.6 every new chat names a model, a worker takes the routing's pick on every call, never capped by the main chat, and the reviewer is always the strong model; a worker's tool list is the short one):
 

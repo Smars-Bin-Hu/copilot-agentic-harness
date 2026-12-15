@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from core import systems as outside
-from core import approval, calls, config, gitcard, messages, outbox, pinfiles, tasks, termcard
+from core import approval, approvals, calls, config, gitcard, messages, outbox, pinfiles, tasks, termcard
 from core.paths import cli_command, utc_now
 
 from . import accept, autorun, callrecord, cmdview, common, evidence, health, mdtree, stmtview, task as task_ops, taskboard, taskinsight, taskreopen, commitmsg, tasklife, taskfiles, taskpropose, taskreview, tasksnap, taskstages, testdefects, testrecord, tasktrace
@@ -253,7 +253,7 @@ def outbox_view(root: Path, task: str, systems: Optional[Dict[str, Any]] = None)
             out.append({"batch": outbox.batch_class(item), "moved_on": str(item["code"]) in gone, "agent": "" if place == "ended" and (item.get("wait") or {}).get("state") != "timeout" else place,  # "" for a call held a moment ago: it has not started its wait yet, and says nothing
                 "code": item["code"], "system": item.get("system", ""), "env": item.get("env", ""), "verb": "unknown" if item.get("zone") == "broken" else item.get("verb", ""), "target": item.get("target", ""), "named": item.get("named", True), "zone": item.get("zone", ""), "zone_note": item.get("zone_note", ""), "zone_words": item.get("zone_words", ""), "zone_outside": item.get("zone_outside", ""), "holds": [{"system": str(one.get("system", "")), "env": str(one.get("env", "")), "zone": str(one.get("zone", "")), "note": str(one.get("note", "")), "opens": bool(one.get("opens"))} for one in item.get("holds") or [] if isinstance(one, dict)],
                 "offers": [{"system": str(one.get("system", "")), "env": str(one.get("env", "")), "scope": str(one.get("scope", "")), "refs": [str(ref) for ref in one.get("refs") or []]} for one in item.get("offers") or [] if isinstance(one, dict) and one.get("system")],  # 1.7.38: the connections this card may open for the task
-                "command": item["command"], "created_at": item.get("created_at", ""), "session_id": item.get("session_id", ""), "draft": outbox.draft_of(item).split("/", 4)[-1] if outbox.draft_of(item) else "",
+                "command": item["command"], "calls": approvals.calls_of(item), "created_at": item.get("created_at", ""), "session_id": item.get("session_id", ""), "draft": outbox.draft_of(item).split("/", 4)[-1] if outbox.draft_of(item) else "",
                 "layout": cmdview.layout(item["command"], folder, root, str(item.get("cwd") or "")),
                 "reaches": there if len(there) > 1 else [],  # 1.7.38: a line on more than one system names each (the head of the card shows them all)
                 "seen": pinned, "stmts": listing if listing and listing["total"] > 1 else None,  # the files the line names, as they are as this card is drawn: what View shows and Approve is held to (RB-N5)
@@ -288,7 +288,7 @@ def approved_view(root: Path, task: str, systems: Optional[Dict[str, Any]] = Non
                 said = gitcard.title(item) if gitcard.is_git(item) else termcard.title(item) if termcard.is_terminal(item) else " \u00b7 ".join(call_words(item["command"], systems.get(item.get("system", "")) or {}, tasks.task_dir(root, task), root)["says"])
             except Exception:  # noqa: BLE001 - a title is a help; the card has the command anyway
                 said = ""
-            out.append({"code": item["code"], "system": item.get("system", ""), "env": item.get("env", ""), "verb": item.get("verb", ""), "target": item.get("target", ""), "command": item["command"],
+            out.append({"code": item["code"], "system": item.get("system", ""), "env": item.get("env", ""), "verb": item.get("verb", ""), "target": item.get("target", ""), "command": item["command"], "calls": approvals.calls_of(item),
                         "approved_at": item.get("approved_at", ""), "title": said or cut_command(item["command"]), **told_of(item)})
         return out
     except Exception:  # noqa: BLE001 - a page must not fail over the outbox of one task

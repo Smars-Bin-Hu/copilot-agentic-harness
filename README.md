@@ -120,7 +120,7 @@ Then press **New task** and say what you want done in one sentence. Two skills l
 | Skill | What it walks you through |
 | --- | --- |
 | `/harness-help` | **Ask anything about using the harness**: what a button does, why a task stopped, how to change a setting. It reads the docs and the source of your copy |
-| **Build a knowledge base** on the board's Knowledge base tab, or say "build our knowledge base" in a chat | **Build your knowledge base from your code**, step by step. Come back any time with "continue the knowledge base" |
+| **Build a knowledge base** on the board's Knowledge base tab | **Build your knowledge base from your code**, step by step. Come back any time with "continue the knowledge base" |
 
 By hand, step by step: [quick start](docs/01-quickstart.md). Moving to a newer copy later: **Settings › Advanced › Coming from an older copy?**, or `/harness-reinstall` in the new copy.
 

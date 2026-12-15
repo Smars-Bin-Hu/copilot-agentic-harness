@@ -177,7 +177,7 @@ Material such as requirement documents and logs goes into `REQ/` and `REF/` of t
 | An analysis turns into a repository change | "This task has to change <repository> now" |
 | Only checking existing work | "Check the work of <task name>; do not change files" |
 | Something big over many days | One task with a plan, run by autorun; in a new session "go on with <task name>" |
-| Building the knowledge base from your code | **Build a knowledge base** on the board's Knowledge base tab, or say "build our knowledge base" in a chat; later "continue the knowledge base" |
+| Building the knowledge base from your code | **Build a knowledge base** on the board's Knowledge base tab; later "continue the knowledge base" |
 
 Independent checks are set in the **Subagents** window of the board or on the task page: 1 means the work has to pass 1 independent check before it can be written back; 2 means it has to pass 2 in a row, each with a new reviewer (more certain, and more expensive); 0 switches the checks off.
 

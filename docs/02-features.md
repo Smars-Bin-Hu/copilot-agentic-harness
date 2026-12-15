@@ -258,7 +258,7 @@ Ask in your own words; the agent picks the skill (it asks first for the ones mar
 | Turn a routine you repeat into skills | `generic-workflow-design` (asks first), then `generic-workflow-build` (the agent runs it after you approve the design) |
 | Make, check or repair a skill | `generic-build-new-skill` |
 | Make the toolkit for the repository map | `generic-kb-toolkit-design` (asks first), then `generic-kb-toolkit-build` (the agent runs it after you approve the design) |
-| Build a knowledge base from your code, led step by step | **Build a knowledge base** on the board's Knowledge base tab, or say "build our knowledge base" in a chat |
+| Build a knowledge base from your code, led step by step | **Build a knowledge base** on the board's Knowledge base tab |
 | Know how far the map can be trusted | `generic-kb-toolkit-audit` (asks first) |
 | Cut a code base into knowledge base domains | `generic-kb-domains` (asks first) |
 | Learn a domain from zero | `generic-kb-learn-plan` runs in one task for the domain (from another task's chat it comes as a card you start); then "continue learn-<domain>" for its batches (`generic-kb-learn-batch`) and its architecture (`generic-kb-learn-synthesize`) |

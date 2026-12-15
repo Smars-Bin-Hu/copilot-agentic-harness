@@ -696,7 +696,8 @@ class CommandLineTests(IntakeCase):
         self.assertNotIn("acme-orders", names(skillintake.candidates(self.root, {"kinds": ["dev"], "domains": [], "systems": [], "repos": []})))
         self.assertIn("acme-orders", names(skillintake.candidates(self.root, {"kinds": [], "domains": ["orders"], "systems": [], "repos": []})))
         self.assertTrue({"acme-style", "acme-load-rerun"} <= names(skillintake.candidates(self.root, None, "shop-load")))
-        self.assertNotIn("acme-orders", names(skillintake.candidates(self.root, None, "shop-load")))
+        ranked = [item["name"] for item in skillintake.candidates(self.root, None, "shop-load")]
+        self.assertLess(ranked.index("acme-load-rerun"), ranked.index("acme-orders"))  # the name shares a word as well
 
 
 class SecurityFixTests(IntakeCase):
@@ -815,6 +816,40 @@ class SecurityFixTests(IntakeCase):
         self.assertEqual(skillintake.parse_conflict("  THEIRS:   a   b  [x]   OURS:  c  d [y]  "), ("a b", "x", "c d", "y"))
         for bad in ("", "OURS: a [b] THEIRS: c [d]", "THEIRS: a [b]", "THEIRS: a [b] OURS: c", "THEIRS: [b] OURS: c [d]", "THEIRS: a [] OURS: c [d]", "THEIRS: a [b] OURS: c [d] tail", "THEIRS: a [b]c] OURS: c [d]"):
             self.assertIsNone(skillintake.parse_conflict(bad), bad)
+
+    def test_candidates_are_ranked_by_what_the_original_says(self) -> None:
+        folder = self.company_skill("acme-zeta", "task-system: sqlserver\n")  # a name with no word of the original; one attribute the agent would not ask for
+        (folder / "SKILL.md").write_text((folder / "SKILL.md").read_text(encoding="utf-8").replace("Rerun a failed load. Use when a load fails.", "Restart a stalled nightly warehouse job and read msdb history. Use when the job watch times out."), encoding="utf-8")
+        text = "Restart the stalled nightly warehouse job.\n\nRead the msdb history of the job; the job watch times out.\n\nRestart again only after the history is read."
+        names = [item["name"] for item in skillintake.candidates(self.root, {"kinds": ["dev"], "domains": [], "systems": [], "repos": []}, "outside-copy", text)]
+        self.assertLess(names.index("acme-zeta"), 3)
+        self.assertLess(names.index("acme-zeta"), names.index("acme-style"))  # a general skill with no shared word is not above it
+        found, more = skillintake.rank(self.root, None, "outside-copy", text)
+        top = found[0]
+        self.assertEqual(top["name"], "acme-zeta")
+        self.assertIn("msdb", top["why"])
+        self.assertEqual(more, 0)
+        self.assertTrue(found[-1]["why"].startswith("general"))  # the general skill with no shared word is last
+
+    def test_the_list_is_capped_and_says_how_many_more(self) -> None:
+        for number in range(skillintake.CANDIDATES_MAX + 3):
+            self.company_skill(f"acme-extra-{number}", "")
+        found, more = skillintake.rank(self.root, None, "x", "")
+        self.assertEqual((len(found), more > 0), (skillintake.CANDIDATES_MAX, True))
+        name = self.new(name="kbjob", kind="kb")["task"].rsplit("/", 1)[-1]
+        self.run_cli("skill", "intake", str(self.origin), "--task", name)
+        listed = self.run_cli("skill", "intake", "--candidates", "shop-load", "--task", name)
+        self.assertEqual(len(listed["candidates"]), skillintake.CANDIDATES_MAX)
+        self.assertRegex(listed["more"], r"[1-9][0-9]*")
+        self.assertIn("skill list", listed["more"])
+
+    def test_candidates_on_a_hostile_text_return_in_time(self) -> None:
+        import time
+
+        started = time.monotonic()
+        for text in ("word " * 200000, " ".join(f"w{'abcdefghij'[n % 10]}{n}x".replace("0", "o") for n in range(10000)), " ".join("".join(chr(97 + (n // 26 ** k) % 26) for k in range(5)) for n in range(10000)), "\u4e2d\u6587" * 100000):
+            self.assertLess(len(skillintake.rank(self.root, None, "x", text)[0]), skillintake.CANDIDATES_MAX + 1)
+        self.assertLess(time.monotonic() - started, 5.0)
 
     def test_no_pattern_of_the_module_can_run_long_on_a_hostile_text(self) -> None:
         import time

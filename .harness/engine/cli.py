@@ -199,8 +199,11 @@ def intake_skill(path, task, check, candidates, attrs):
             field = next((name for name, label in skillcatalog.FIELD.items() if label == key.strip().lower()), "")
             if field:
                 wanted[field] = [word.strip().lower() for word in value.split(",") if word.strip()]
-        found = skillintake.candidates(root, wanted or None, slug)
-        return {"slug": slug, "candidates": found, "next": messages.text("skill.intake.candidates.next")}
+        found, more = skillintake.rank(root, wanted or None, slug, skillintake.original_text(skillintake._task_dir(root, folder), slug))
+        out = {"slug": slug, "candidates": found, "next": messages.text("skill.intake.candidates.next")}
+        if more:
+            out["more"] = messages.text("skill.intake.candidates.more", count=more)
+        return out
     if not path:
         return {"error": messages.text("skill.intake.path.need"), "exit_code": 1}
     return skillintake.scan_into(root, task, path)
@@ -281,8 +284,8 @@ def build_parser() -> argparse.ArgumentParser:
     skill_intake.add_argument("path", nargs="?", default="", help="the original: an absolute path of a file or a folder")
     skill_intake.add_argument("--task", default="", help="the kb task (its folder or name); left out, the one open task")
     skill_intake.add_argument("--check", default="", metavar="SLUG", help="judge the proposal of this take-in: one row for each paragraph, legal drafts, conflicts with both sentences")
-    skill_intake.add_argument("--candidates", default="", metavar="SLUG", help="the skills of the catalog to compare this take-in with (with --attr: those that share an attribute)")
-    skill_intake.add_argument("--attr", action="append", default=None, help="with --candidates: an attribute of the new skill, task-kind=dev (may be given more than once)")
+    skill_intake.add_argument("--candidates", default="", metavar="SLUG", help="the skills of the catalog to compare this take-in with, nearest first by the words the original shares with them (at most 15, and how many more)")
+    skill_intake.add_argument("--attr", action="append", default=None, help="with --candidates: an attribute of the new skill, task-kind=dev (may be given more than once); only when the original names it")
     skill_intake.set_defaults(handler=lambda a: intake_skill(a.path, a.task, a.check, a.candidates, a.attr))
     skill_settle = skill_commands.add_parser("settle", help="a person settles a conflict of a take-in: keep their sentence (theirs) or the company's (ours); or --general allows a draft with no attribute. A person at a terminal only")
     skill_settle.add_argument("task", help="the take-in's task (its folder or name)")

@@ -21,6 +21,8 @@ import os
 import re
 import shlex
 import stat
+from collections import Counter
+from math import log
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -41,7 +43,7 @@ NEEDS_EXISTING, NEEDS_DRAFT = ("have", "add", "conflict"), ("new", "add")
 TEXT_CAP = 400  # characters of a sentence in `records`
 LIST_CAP = 20  # ids named in one problem line
 PROBLEMS_CAP = 40
-CANDIDATES_MAX = 40
+CANDIDATES_MAX = 15
 SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*\Z")  # \Z, not $: a name that ends in a line break is no name
 PARAGRAPH = re.compile(r"^p[1-9][0-9]*\Z")
 NONE_WORDS = ("", "-", "--", "\u2014", "n/a", "none")
@@ -359,7 +361,7 @@ def write_scan(root: Path, taskdir: Path, found: Dict[str, Any], slug: str = "")
     folder = taskdir / INTAKE_DIR / slug
     folder.mkdir(parents=True, exist_ok=True)
     source = {"origin": found["origin"], "files": found["files"], "sha256": found["sha256"], "paragraphs": found["paragraphs"], "slug": slug, "scanned_at": utc_now(),
-              "candidates": candidates(root, None, slug)}
+              "candidates": candidates(root, None, slug, "\n".join(found["texts"])[:TEXT_READ])}
     source_bytes = (json.dumps(source, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
     paragraph_bytes = render(found["paragraphs"], found["texts"]).encode("utf-8")
     (folder / PARAGRAPHS_FILE).write_bytes(paragraph_bytes)
@@ -372,21 +374,79 @@ def write_scan(root: Path, taskdir: Path, found: Dict[str, Any], slug: str = "")
     return slug
 
 
-def candidates(root: Path, attrs: Optional[Dict[str, List[str]]] = None, hint: str = "") -> List[Dict[str, Any]]:
-    """The skills of the catalog a take-in is compared with: the taken-in ones that share an attribute with `attrs` (`{kinds, domains, systems, repos}`). Without attributes (the first scan, when
-    the agent has not decided them): every general skill, and the skills whose name shares a word with `hint`. At most CANDIDATES_MAX."""
-    words = {word for word in re.split(r"[^a-z0-9]+", hint.lower()) if len(word) >= 3}
-    chosen: List[Dict[str, Any]] = []
-    for item in skillcatalog.entries(root):
-        if not item["taken_in"]:
+STOP_WORDS = frozenset("""the and for with that this from into when then than your you are not but can will use used using also each every only any all its has have had was were been being they them their there what which who how why where does did done must should would could may might other more most some such via per out off yet one two""".split())
+TEXT_READ = 64 * 1024  # characters of the original's text that rank the candidates (the head; one pass)
+TEXT_WORDS = 20000  # words counted from it
+WORDS_SHOWN = 6  # shared words named for one candidate
+WORD_MIN = 4  # words of 3 letters or fewer say nothing
+
+
+def _words(text: str, cap: int) -> List[str]:
+    """The lowercase words of a text, Latin letters or Chinese characters: no short word, no stop word, a plural `s` cut. One pass over at most `cap` words; the pattern has no nested repeat."""
+    out: List[str] = []
+    for match in re.finditer(r"[a-z]+|[\u4e00-\u9fff]+", text.lower()):
+        word = match.group()
+        if word >= "\u4e00":  # a run of Chinese characters: its pairs of neighbours are the words
+            for at in range(len(word) - 1):
+                out.append(word[at:at + 2])
+            del out[cap:]
+            if len(out) >= cap:
+                break
             continue
-        if attrs and any(attrs.get(key) for key in skillcatalog.KEYS):
-            fit = any(set(attrs.get(key) or []) & set(item["attrs"].get(key) or []) for key in skillcatalog.KEYS) or item["general"]
-        else:
-            fit = item["general"] or bool(words & set(re.split(r"[^a-z0-9]+", str(item["name"]).lower())))
-        if fit:
-            chosen.append({"name": item["name"], "path": item["path"], "owner": item["owner"], "attrs": item["attrs"]})
-    return chosen[:CANDIDATES_MAX]
+        if len(word) < WORD_MIN or word in STOP_WORDS:
+            continue
+        if len(word) > 5 and word.endswith("s") and not word.endswith("ss"):
+            word = word[:-1]
+        out.append(word[:40])
+        if len(out) >= cap:
+            break
+    return out
+
+
+def original_text(taskdir: Optional[Path], slug: str) -> str:
+    """The head of what the original says: `INTAKE/<slug>/paragraphs.md`, bounded. Empty when it cannot be read."""
+    if taskdir is None:
+        return ""
+    try:
+        with open(taskdir / INTAKE_DIR / slug / PARAGRAPHS_FILE, "rb") as handle:
+            return handle.read(TEXT_READ).decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def rank(root: Path, attrs: Optional[Dict[str, List[str]]] = None, hint: str = "", text: str = "") -> Tuple[List[Dict[str, Any]], int]:
+    """The skills of the catalog a take-in is compared with, nearest first, and how many more there are. A taken-in skill is listed when its name or description shares a word with what the original says
+    (`text`, and `hint`: the slug), when it shares an attribute with `attrs` (`{kinds, domains, systems, repos}`), or when it is general. The order: the sum of the weights of the shared words (a word that few skills
+    carry weighs more), then an attribute match; a general skill with no shared word is last. At most CANDIDATES_MAX are returned."""
+    seen = Counter(_words(str(hint) + "\n" + str(text)[:TEXT_READ], TEXT_WORDS))
+    have_attrs = bool(attrs and any(attrs.get(key) for key in skillcatalog.KEYS))
+    pool = [(item, set(_words(str(item["name"]) + " " + str(item.get("description") or ""), 400))) for item in skillcatalog.entries(root) if item["taken_in"]]
+    frequency: Dict[str, int] = {}
+    for _item, bag in pool:
+        for word in bag:
+            frequency[word] = frequency.get(word, 0) + 1
+
+    def weight(word: str) -> float:
+        return log(1 + len(pool) / frequency[word]) * (1 + log(seen[word]))
+
+    scored: List[Tuple[float, int, int, str, Dict[str, Any]]] = []
+    for item, bag in pool:
+        shared = sorted((word for word in bag if word in seen), key=lambda word: (-weight(word), word))
+        score = sum(weight(word) for word in shared)
+        fit = have_attrs and any(set((attrs or {}).get(key) or []) & set(item["attrs"].get(key) or []) for key in skillcatalog.KEYS)
+        if not (shared or fit or item["general"]):
+            continue
+        why = ", ".join(shared[:WORDS_SHOWN]) if shared else "an attribute of the new skill" if fit else "general: told to every task"
+        description = " ".join(str(item.get("description") or "").split())[:140]
+        row = {"name": item["name"], "path": item["path"], "description": description, "why": why, "attrs": item["attrs"]}
+        scored.append((-score, 0 if fit else 1, 1 if item["general"] else 0, str(item["name"]).lower(), row))
+    scored.sort(key=lambda entry: entry[:4])
+    return [entry[4] for entry in scored[:CANDIDATES_MAX]], max(0, len(scored) - CANDIDATES_MAX)
+
+
+def candidates(root: Path, attrs: Optional[Dict[str, List[str]]] = None, hint: str = "", text: str = "") -> List[Dict[str, Any]]:
+    """`rank` without the count: the list that `source.json` keeps at the scan."""
+    return rank(root, attrs, hint, text)[0]
 
 
 # --- starting one -------------------------------------------------------------------------------------------------------------------------------------------

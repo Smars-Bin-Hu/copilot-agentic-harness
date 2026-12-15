@@ -11,6 +11,20 @@ The releases of the line `smars-beta` (2.x) are the last part of this page: [The
 
 To see which version you have: `harness --version`.
 
+## 1.9.43 (2026-12-15)
+
+### Added
+
+- **The checker.** A terminal command that no rule of the harness decides, that reaches no tool pack's system and that is no plain read, is read by a Copilot model the harness asks through the harness extension. The harness decides from its answer and the environments it finds: a read or a write inside the workspace runs; a delete, or a write to a system it does not know, waits for you; what reaches PROD is refused. On by default (`checker` in `gate.json`). It runs only where Copilot allows workflows for your account; elsewhere the gate works as before. Measured on 247 commands: dangerous stopped 100% (the gate alone 50%), safe stopped by mistake 2% (5%). See [docs/12](12-guardrails-and-gate.md#the-checker-a-model-that-reports-to-the-harness-1943).
+- **Fewer cards with the checker.** A delete, the network and a git change go to the checker in place of the gate's card. A file on the sensitive-file list still waits for you.
+- **The Agent actions tab shows what the checker said** of each call: its kind, its time, its reason and what the harness did. The stats count the checks.
+- **The last check before an `ado` write.** `ado` writes only on a pass the gate left for that exact write: a write hidden in a script the gate never saw is refused.
+- **Copilot's assisted permissions** for what no rule decides, off by default (`assisted` in `gate.json`). With it on, a call that must be yours is refused with the way to you, and a script that reaches a database and writes waits for you.
+
+### Fixed
+
+- A PowerShell line such as `if ($LASTEXITCODE -ne 0) {` was held as if `$LASTEXITCODE` were a program.
+
 ## 1.9.42 (2026-12-15)
 
 ### Changed
@@ -1089,6 +1103,14 @@ To see which version you have: `harness --version`.
 ## The smars-beta line
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
+
+## 2.0.16 (2026-12-15)
+
+Holds 1.9.43 (the checker, on by default), and this of its own. The ADO tool pack stays 0.6.3-smars.10.
+
+### Fixed
+
+- Opening or closing Super no longer makes the board read every task again.
 
 ## 2.0.15 (2026-12-15)
 

@@ -21,7 +21,7 @@ EVENT_NAMES = (
 # The hook config key of an event that has no VS Code (PascalCase) name: only the SDK engine has it.
 CONFIG_KEYS = {"UserPromptTransformed": "userPromptTransformed"}
 
-PERMISSION_RANK = {"allow": 1, "ask": 2, "deny": 3}
+PERMISSION_RANK = {"leave": 0, "check": 0, "allow": 1, "ask": 2, "deny": 3}  # leave (1.9.43): the harness has no rule for the call; Copilot's own permissions judge it (gate.json `assisted`). check (1.9.43): the extension asks the checker first (gate.json `checker`)
 
 
 @dataclass
@@ -73,6 +73,7 @@ class Decision:
     # Facts for the call log (observe). Not a decision: `merge` ignores them, and a Decision with only facts is empty.
     # Known keys: `kind` (what kind of refusal, e.g. "task-scope"), `judge` ("reviewer"), `verdict` ("PASS", "FAIL", "unknown").
     facts: Dict[str, Any] = field(default_factory=dict)
+    check: Dict[str, Any] = field(default_factory=dict)  # (1.9.43) with permission `check`: what the extension asks the checker (`modules.gate.checker.request`)
 
     def is_empty(self) -> bool:
         return not (self.permission or self.block or self.context or self.prompt)
@@ -94,4 +95,5 @@ def merge(decisions: Iterable[Optional[Decision]]) -> Decision:
     merged.reason = "\n".join(reasons)
     merged.context = "\n\n".join(item.context for item in items if item.context)
     merged.prompt = next((item.prompt for item in items if item.prompt), "")
+    merged.check = next((item.check for item in items if item.check and item.permission == merged.permission), {})
     return merged

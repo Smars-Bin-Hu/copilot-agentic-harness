@@ -16,6 +16,8 @@ from typing import Any, Dict
 _JSON = r'''
 {
  "schema_version": 1,
+ "assisted": false,
+ "checker": true,
  "guardrail_paths": [
   ".github/hooks/**",
   ".github/extensions/**",
@@ -214,14 +216,16 @@ _JSON = r'''
      "en": "it deletes files",
      "zh": "\u5220\u9664\u6587\u4ef6"
     },
-    "pattern": "{cmd}(?:rm|rmdir|unlink|del|erase|rd|remove-item)\\b|\\bxargs\\s+rm\\b|\\bfind\\b[^;&|\\n]*(?:-delete\\b|-exec\\s+rm\\b)"
+    "pattern": "{cmd}(?:rm|rmdir|unlink|del|erase|rd|remove-item)\\b|\\bxargs\\s+rm\\b|\\bfind\\b[^;&|\\n]*(?:-delete\\b|-exec\\s+rm\\b)",
+    "checker": true
    },
    {
     "why": {
      "en": "it goes on the network",
      "zh": "\u4f1a\u8054\u7f51"
     },
-    "pattern": "{cmd}(?:curl|wget|nc|ncat|ssh|scp|sftp|rsync|ftp|telnet|invoke-webrequest|iwr|invoke-restmethod|irm)\\b"
+    "pattern": "{cmd}(?:curl|wget|nc|ncat|ssh|scp|sftp|rsync|ftp|telnet|invoke-webrequest|iwr|invoke-restmethod|irm)\\b",
+    "checker": true
    },
    {
     "why": {

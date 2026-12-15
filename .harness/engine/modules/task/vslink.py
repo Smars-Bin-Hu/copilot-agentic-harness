@@ -210,6 +210,7 @@ def clean_cid(value: Any) -> str:
     return value if isinstance(value, str) and _CID.match(value) else ""
 
 
+ASSISTED_EVERY = 10.0  # (1.9.43) seconds between two reads of gate.json `assisted`
 RESET_EVERY = 3  # (hook extension) seconds: a chat seen on Allow all again is put back again after at most this long
 GONE_WHY = {"end": "guard.gone.end", "error": "guard.gone.error", "timeout": "guard.gone.timeout", "bad": "guard.gone.bad", "never": "guard.gone.never"}  # why the judging service says an extension went (`hookserve.present`) -> its words
 
@@ -2132,7 +2133,7 @@ class VsLink:
                     creating, ready = False, since + pace.scaled(CREATING_MAX)  # never ready, as far as the board saw: ready from the limit on
                 if ready and (began is None or ready > began):
                     began = ready  # 1.9.3: the host's session is prepared (`session/ready`): a new chat on a slow PC is prepared 35 to 45 s after its turn began, and no extension can start before; ARM_S counts from there
-                todo = [(chat, act) for act in judgeguard.look(state, presence, wall, turn_started=began, approve=approve, asked=self.asked_of, preparing=creating)]
+                todo = [(chat, act) for act in judgeguard.look(state, presence, wall, turn_started=began, approve=approve, asked=self.asked_of, preparing=creating, assisted=self._assisted())]
                 for sub_chat, sub_state in subs:
                     todo = [(sub_chat, act) for act in judgeguard.look(sub_state, presence, wall, main=False, asked=self.asked_of)] + todo
                 if not any(act["do"] == "cancel" for _chat, act in todo):
@@ -2147,6 +2148,21 @@ class VsLink:
             except Exception:  # noqa: BLE001 - a helper: looked at again at the next turn of the loop
                 pass
 
+    def _assisted(self) -> bool:
+        """(1.9.43) gate.json `assisted`, read at most every ASSISTED_EVERY seconds. A policy that cannot be read is off."""
+        now = time.monotonic()
+        held = getattr(self, "_assisted_cache", None)
+        if held is not None and now - held[0] < ASSISTED_EVERY:
+            return held[1]
+        try:
+            from core import config
+
+            value = config.assisted(config.policy_or_empty(self.root, "gate"))
+        except Exception:  # noqa: BLE001 - unknown is off
+            value = False
+        self._assisted_cache = (now, value)
+        return value
+
     def _guard_act(self, link: ahp.Connection, key: str, chat: str, act: Dict[str, Any]) -> None:
         kind = act["do"]
         if kind in ("consent", "deny"):
@@ -2159,7 +2175,7 @@ class VsLink:
                             self.consented.pop(next(iter(self.consented)))
             return
         if kind == "reset":
-            if self._guard_once("reset|" + chat + "|" + str(int(time.time() // RESET_EVERY))):  # at most once in RESET_EVERY seconds, whatever the host does with it: a second switch to Allow all is put back as soon
+            if self._guard_once("reset|" + chat + "|" + str(act["value"]) + "|" + str(int(time.time() // RESET_EVERY))):  # at most once in RESET_EVERY seconds, whatever the host does with it: a second switch to Allow all is put back as soon
                 action = {"type": "chat/configChanged", "config": {"autoApprove": act["value"]}}
                 link.dispatch(chat, action)
                 with self.lock:
@@ -2167,7 +2183,8 @@ class VsLink:
                     if held:
                         ahp.reduce_chat(held["state"], action)
                     self.dirty = True
-                self._guard_note(key, "chat-config", messages.text("guard.reset.approve"))
+                if judgeguard.ASSISTED not in (act["value"], act.get("was")):  # (1.9.43) a switch between the default and assisted follows the extension: not news for the person
+                    self._guard_note(key, "chat-config", messages.text("guard.reset.approve"))
             return
         if kind == "cancel" and self._guard_once("turn|" + act["turn"]):
             link.dispatch(chat, {"type": "chat/turnCancelled", "turnId": act["turn"], "duration": elapsed_ms(act.get("started"))})

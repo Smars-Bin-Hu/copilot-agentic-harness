@@ -1044,6 +1044,7 @@ const CHAT = (function () {
     const top = head(t(result ? "board.ask.result.title" : "board.action.confirm"), {tip: t(result ? "board.ask.result.hint" : "board.ask.confirm.hint"), sub: shownName(row), subTip: row.name, x: false});
     const view = SERVE.dialog([top.node,
       found.title || found.intention ? h("p", {class: "fm-note", title: found.title && found.intention ? found.title : null}, found.intention || found.title) : null,
+      found.judge ? h("p", {class: "fm-note"}, t("board.ask.judge", {reason: found.judge})) : null,
       result ? h("pre", {class: "send-preview wc-out fm-pre" + (found.failed ? " is-fail" : "")}, (found.result_cut ? t("board.ask.result.cut") + "\n" : "") + (found.result || t("board.ask.result.none"))) : null,
       h("pre", {class: "send-preview fm-pre", title: facts}, found.command || "-"),
       h("p", {class: "fm-quiet", title: facts}, found.count > 1 ? t("board.ask.more", {count: found.count - 1}) : t("board.ask.call", {tool: found.tool || "-", id: found.tool_call_id})),

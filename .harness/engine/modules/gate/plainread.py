@@ -1,0 +1,139 @@
+"""Lines that only read (2.0, the read list). Standard library only.
+
+When the harness would hand a line to a model (`checker` or `assisted` in `gate.json`), a line that only reads is not worth a model call: each command of it is a
+known program that reads, with no option that writes or runs another program, and no output into a file. `cd`, plain `NAME=value` words, the harness's own
+commands and `mkdir` inside the copy count too. The list is short on purpose: a line it does not know goes on to the model, never to a pass it did not earn.
+
+    `plain(command, root)`  True when every command of the line is on the list.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+from typing import Any, List
+
+from . import harnesscmd, shellwords
+from .gitcmd import join_lines, split_segments
+
+# programs that only read or print, whatever their words are (the options that write or run are refused below, per program)
+READS = frozenset(
+    """ls cat head tail grep egrep fgrep rg wc echo printf pwd cd pushd popd jq sort uniq cut tr diff cmp od hexdump file stat du df which type basename
+    dirname realpath readlink tree column nl true false test [ sleep whoami id uname printenv md5 md5sum shasum sha1sum sha256sum date find sed awk gawk
+    get-content gc get-childitem gci dir select-string sls get-item gi test-path get-location gl write-output write-host measure-object measure
+    select-object select sort-object format-table ft format-list fl out-string convertfrom-json convertto-json get-date where-object where foreach-object""".split()
+)
+GIT_READS = frozenset("status log diff show rev-parse ls-files blame grep shortlog describe cat-file ls-tree reflog".split())
+_UNSAFE_TEXT = ("$(", "<(", ">(", "<<", "`")
+_REDIRECT = re.compile(r"(\d*|&)(>>?|>\|)\s*(\S*)")
+_SED_WRITES = re.compile(r"(?:^|[;{}\s/])[wWe](?:\s|$)|(?:^|[;{}\s])[wW]\s*\S")
+
+
+def _unquoted(text: str) -> str:
+    """The text with what is inside quotes taken out (the quotes stay, empty)."""
+    out: List[str] = []
+    quote = ""
+    for char in text:
+        if quote:
+            if char == quote:
+                quote = ""
+                out.append(char)
+            continue
+        if char in "\"'":
+            quote = char
+        out.append(char)
+    return "".join(out)
+
+
+def _redirects_ok(text: str) -> bool:
+    for found in _REDIRECT.finditer(_unquoted(text)):
+        target = found.group(3)
+        if target not in ("/dev/null", "&1", "&2", "$null", "nul", "NUL") and not (found.group(1) == "&" and target.startswith("/dev/null")):
+            return False
+    return True
+
+
+def _inside(word: str, root: Path, cwd: str) -> bool:
+    if not word or word.startswith("~") or "$" in word:
+        return False
+    base = cwd or str(root)
+    full = os.path.normcase(os.path.normpath(word if os.path.isabs(word) else os.path.join(base, word)))
+    top = os.path.normcase(os.path.normpath(str(root)))
+    return full == top or full.startswith(top.rstrip(os.sep) + os.sep)
+
+
+def _git(words: List[str]) -> bool:
+    rest = words[1:]
+    while rest and rest[0] in ("-C", "--no-pager", "-P", "--no-optional-locks"):
+        rest = rest[2:] if rest[0] == "-C" else rest[1:]
+    if not rest:
+        return False
+    sub, args = rest[0], rest[1:]
+    if any(arg.startswith("--output") or arg.startswith("--ext-diff") for arg in args):
+        return False
+    if sub in GIT_READS:
+        return not (sub == "reflog" and args[:1] and args[0] in ("expire", "delete"))
+    if sub == "branch":
+        return all(arg in ("-a", "-r", "-v", "-vv", "--list", "--show-current", "--all", "--remotes", "--no-color") for arg in args)
+    if sub == "remote":
+        return all(arg in ("-v", "--verbose", "get-url", "show") or not arg.startswith("-") for arg in args) and (not args or args[0] in ("-v", "--verbose", "get-url", "show"))
+    if sub in ("tag", "stash", "worktree", "config"):
+        allowed = {"tag": ("-l", "--list"), "stash": ("list", "show"), "worktree": ("list",), "config": ("--get", "--list", "-l", "--get-all", "--show-origin")}[sub]
+        return (not args and sub in ("tag", "stash", "worktree")) or (bool(args) and args[0] in allowed)
+    return False
+
+
+def _command(words: List[str], root: Path, cwd: str) -> bool:
+    while words and re.match(r"^[A-Za-z_]\w*=", words[0]):
+        if "$" in words[0]:
+            return False
+        words = words[1:]
+    if not words:
+        return True
+    program = shellwords.name(words[0])
+    if program.endswith(".exe"):
+        program = program[:-4]
+    args = words[1:]
+    passed = harnesscmd._harness_args(words, 0)
+    if passed is not None:
+        if passed[:1] == ["wait"] and not any(word.startswith(("--run", "--then", "--ru", "--th")) for word in passed):
+            return all(not word.startswith("-") or word in ("--approval", "--job", "--json", "--timeout") for word in passed[1:]) and "$" not in " ".join(passed)  # waiting for a person or a job runs nothing
+        return harnesscmd.only_harness(" ".join(shellwords.quote(word) for word in words))
+    if program == "git":
+        return _git(words)
+    if program == "mkdir":
+        paths = [arg for arg in args if not arg.startswith("-")]
+        return bool(paths) and all(arg in ("-p", "--parents", "-v") for arg in args if arg.startswith("-")) and all(_inside(path, root, cwd) for path in paths)
+    if program == "command":
+        return args[:1] == ["-v"]
+    if program not in READS:
+        return False
+    if program == "find":
+        return not any(arg in ("-delete", "-exec", "-execdir", "-ok", "-okdir") or arg.startswith("-fprint") or arg == "-fls" for arg in args)
+    if program == "sed":
+        return not any(arg.startswith("-i") or arg.startswith("--in-place") for arg in args) and not any(_SED_WRITES.search(arg) for arg in args if not arg.startswith("-"))
+    if program in ("awk", "gawk"):
+        return not any(mark in " ".join(args) for mark in ("system", "|", ">", "getline"))
+    if program == "sort":
+        return not any(arg == "-o" or arg.startswith("--output") for arg in args)
+    if program == "rg":
+        return not any(arg.startswith("--pre") for arg in args)
+    if program == "date":
+        return not any(arg in ("-s", "--set") or arg.startswith("--set") for arg in args)
+    if program in ("printenv", "env"):
+        return not args or program == "printenv"
+    return True
+
+
+def plain(command: Any, root: Any, cwd: str = "") -> bool:
+    if not isinstance(command, str) or not command.strip() or len(command) > 4000:
+        return False
+    text = join_lines(command)
+    if any(mark in text for mark in _UNSAFE_TEXT) or not _redirects_ok(text):
+        return False
+    try:
+        segments = split_segments(text, plain=True)
+    except Exception:  # noqa: BLE001 - a line it cannot read is no plain read
+        return False
+    return bool(segments) and all(_command(words, Path(str(root)), cwd) for words in segments)

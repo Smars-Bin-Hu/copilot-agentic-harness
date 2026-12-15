@@ -55,7 +55,7 @@ class Stop(Exception):
     pass
 
 KEPT_OUT = {".harness", ".github", ".copilot-harness", ".git", ".claude", ".vscode"}  # folders --out never writes into
-KEPT_FILES = {"agents.md", "claude.md", "readme.md"}
+KEPT_FILES = {"agents.md", "claude.md", "readme.md", "package.json", "requirements.txt"}  # a tool reads these by their name
 NOTES = {".txt", ".log", ".md", ".json", ".csv"}
 FOLDER_OUT = ("attachments", "why", "release-why")  # their --out is a folder; for `log` and `release-log` it is a file
 

@@ -16,7 +16,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from core import ahp, redact
+from core import ahp, approvedrun, redact
 
 from . import chatctx, mdtree, promptsource
 
@@ -503,6 +503,7 @@ def detail(call: Dict[str, Any], root: Optional[Path] = None) -> Dict[str, Any]:
 
 
 def _detail(call: Dict[str, Any], root: Optional[Path]) -> Dict[str, Any]:
+    call = approvedrun.shown(root, call)
     given = _given(call)
     st = state_of(call, False)
     items = _items(call)
@@ -608,6 +609,7 @@ def _detail(call: Dict[str, Any], root: Optional[Path]) -> Dict[str, Any]:
 
 
 def tool_item(call: Dict[str, Any], ident: str, active: bool, root: Optional[Path]) -> Dict[str, Any]:
+    call = approvedrun.shown(root, call)
     st = state_of(call, active)
     if not active and st in ("run", "wait"):
         st = "stop"  # its turn is over and the host never said how the call ended (stopped, skipped): not running, and not known to have worked

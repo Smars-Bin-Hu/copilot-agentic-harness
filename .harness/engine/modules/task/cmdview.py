@@ -207,6 +207,9 @@ def script_of(folder: Path, value: str, root: Optional[Path] = None, cwd: str = 
     return {"path": value, "lines": text.count("\n") + (1 if text and not text.endswith("\n") else 0), "text": text[:SCRIPT_CHARS], "cut": len(text) > SCRIPT_CHARS}
 
 
+FACT_CHARS = 300
+
+
 def facts(command: str, show: Optional[Dict[str, Any]]) -> Dict[str, str]:
     """The facts the pack says to show beside a command: `{name: first group of the pattern}` for each pattern that matches. A pattern that does not compile is skipped. A pattern that
     matches several times (an option given twice: `--tag a --tag b`) gives all of them, in order, joined with a comma (1.7.25)."""
@@ -218,7 +221,8 @@ def facts(command: str, show: Optional[Dict[str, Any]]) -> Dict[str, str]:
             continue
         values = list(dict.fromkeys((item.group(1) if item.groups() else item.group(0)) for item in found if (item.group(1) if item.groups() else item.group(0))))
         if values:
-            out[str(name)] = ", ".join(values)[:120]
+            text = ", ".join(values)
+            out[str(name)] = text if len(text) <= FACT_CHARS else text[:FACT_CHARS - 1].rstrip() + "…"  # cut with a mark: four variables of one call were cut at 120 without one
     return out
 
 

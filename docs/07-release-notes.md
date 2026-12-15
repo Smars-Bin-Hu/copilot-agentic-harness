@@ -9,6 +9,27 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.39 (2026-12-14)
+
+### Changed
+
+- After you approve a held call, the agent no longer types the command again. It sends `harness run <handle>`, and the gate puts the command you approved in its place, checks it like any other, and lets it run once. The line works only alone in its call, and only in the chat that asked. What runs is the text you read on the card.
+- A held call, its card and its line on the Live tab are matched by the id Copilot gives the call, not by the text of the command. Two commands that look alike stay apart, and no card is left behind for a call that already ran.
+- The ADO tool pack is 0.6.1: its skills tell the agent to run the approved call by its handle.
+
+
+### Fixed
+
+- On the Live tab, a command of 200 to 500 characters that the gate held or refused shows as held or refused again. 1.9.37 drew it as a plain failure. What the gate lets through was not affected.
+
+## 1.9.37 (2026-12-14)
+
+### Fixed
+
+- A card no longer stays on the page after its write is done. When the agent ran an approved command once more with something after it (`| head`), a second card came up, and it stayed after the approved command had run. It is now closed when the approved command runs.
+- The approval card shows long values whole, up to 300 characters, and marks a longer one with `…`. Before, they were cut at 120 characters with no mark.
+- Two calls that differ only at their end no longer show each other's state on the Live tab, and a held call is counted once in what waits for you.
+
 ## 1.9.36 (2026-12-14)
 
 ### Added

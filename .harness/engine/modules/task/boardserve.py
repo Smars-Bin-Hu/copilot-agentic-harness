@@ -2266,7 +2266,7 @@ class Board:
                     task_ops.note(held, "approve-call", str(call["code"]), code=call["code"], batch=result["count"], files={key: str(value)[:12] for key, value in (call.get("files") or {}).items()}, system=call.get("system", ""), env=call.get("env", ""))
             noted(self.root, task, "approve-action")
             stood = [(code, self.place_of(before[code])) for code in (call["code"] for call in calls) if code in before]
-            result["agent"] = self.after_decision(task, stood, messages.text("desk.outbox.tell.body", calls=self.calls_words([code for code, _place in stood])))
+            result["agent"] = self.after_decision(task, stood, messages.text("desk.outbox.tell.body", calls=self.runs_words([code for code, _place in stood])))
         return result
 
     def check_typed(self, code: str, task: str = "") -> None:
@@ -2440,7 +2440,7 @@ class Board:
             result["agent"] = "sending"  # work computer). A message that does not go leaves the "go on" card, as before
         if stood and stood.get("task"):
             place = self.place_of(stood)
-            how = self.after_decision(str(stood["task"]), [(str(stood["code"]), place)], messages.text("desk.outbox.tell.body", calls=self.calls_words([str(stood["code"])])))
+            how = self.after_decision(str(stood["task"]), [(str(stood["code"]), place)], messages.text("desk.outbox.tell.body", calls=self.runs_words([str(stood["code"])])))
             result["agent"] = how.get(str(stood["code"]), "")  # wait, telling or left: the page says so on the green card at once, before its next poll (1.7.38, C12 TB-02; 1.8.55)
         return result
 
@@ -2668,6 +2668,15 @@ class Board:
         words = [outbox.call_words(self.entry(str(code)) or {}) or say("desk.outbox.tell.call") for code in codes]
         return ", ".join(dict.fromkeys(words))
 
+    def runs_words(self, codes: List[str]) -> str:
+        """The approved calls a message of the board names, each with the line that runs it (1.9.38): `harness run <handle>`. The handle is the agent's own name for the call, not the code the person types."""
+        out = []
+        for code in codes:
+            entry = self.entry(str(code)) or {}
+            words = outbox.call_words(entry) or say("desk.outbox.tell.call")
+            out.append(f"{words} (`{cli_command()} run {entry['handle']}`)" if entry.get("handle") else words)
+        return ", ".join(dict.fromkeys(out))
+
     def tell_chat(self, task: str, text: str) -> Tuple[str, str]:
         """Send `text` to the chat of `task` the way it can take it now (1.8.55): `message` (idle: `wake`, which starts a turn) or `steer` (at work: into the running turn). ("failed", why) when neither."""
         if self.link.check(task, "steer"):  # not at work
@@ -2709,7 +2718,7 @@ class Board:
             approvals.told(self.root, code, "telling", minutes, file=approvals.ACTIONS)
         key = "desk.outbox.opened.body" if state == "opened" else "desk.outbox.tell.body"
         names = list(dict.fromkeys(outbox.opened_words(str(name), entry.get("opened_offers")) for entry in entries if str(entry.get("code")) in codes for name in entry.get("opened_for") or []))
-        text = messages.text(key, names=", ".join(names)) if state == "opened" else messages.text(key, calls=self.calls_words(codes))
+        text = messages.text(key, names=", ".join(names)) if state == "opened" else messages.text(key, calls=self.runs_words(codes))
         self.tell_soon(task, codes, text)
         return {"codes": codes, "told": "telling"}
 

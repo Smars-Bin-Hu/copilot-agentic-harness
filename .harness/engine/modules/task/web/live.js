@@ -592,15 +592,23 @@ const LIVE = (function () {
 
   // A call the gate stopped fails in the chat ("Run Shell Command failed"), and none of the three things it can be is a failure of the call itself (1.7.22, 1.7.24; F3 U7):
   // held, and its card waits in the outbox ("held": amber); approved, and the agent has not run it again ("approved"); or stopped by the gate before: held and not approved (`past`), or refused (`refused`: a call the gate never lets through).
-  // The last two are read from the gate's own record (`st.gates`, the task's hook log) and matched to the failed call by its command and, when the board saw the call begin, by the time. A call that really failed stays red.
+  // The last two are read from the gate's own record (`st.gates`, the task's hook log) and matched to the failed call by the id Copilot gave it. A call that really failed stays red.
   const flat = (text) => String(text || "").replace(/\s+/g, " ").trim();
-  const sameCommand = (command, target) => command.includes(target) || target.includes(command.slice(0, 60));
+  // Is this entry (a held or approved call, a row of the gate's record) about this line of the chat? By the id of the call; by the text only for an entry written before the ids were kept (1.9.38).
+  const isAbout = (entry, item) => ((entry.ids || []).length ? entry.ids.includes(item.id) : flat(item.target).length > 3 && sameCommand(entry.command, flat(item.target), item.cut));
+  // The head finds the command, the tail tells two calls apart that begin alike (`ado ... stage-add --def x --name IST` and `... --name QAT`; a call and the same call with `| head` after it).
+  const sameCommand = (command, target, cut) => {
+    const head = target.slice(0, 60), tail = target.slice(-40);
+    if (command.endsWith("\u2026")) {  // a row of the gate's record keeps the first 200 characters: as much as it has is compared (the target may lack the name of the program, so it begins inside the row)
+      const at = command.indexOf(head), kept = command.slice(Math.max(at, 0), -1).trimEnd();
+      return at >= 0 && (target.startsWith(kept) || kept.startsWith(target));
+    }
+    return (command.includes(head) || head.includes(command.slice(0, 60))) && (cut ? command.includes(tail) : command.endsWith(tail));
+  };
   function isHeld(item) {  // "held" (waits for the person), "approved" (waits for the agent to run it again), "past" or "refused" (the gate's record), or "" (a call like any other)
     if (item.k !== "tool" || item.st !== "fail" || !item.target) return "";
-    const target = flat(item.target).slice(0, 60);
-    if (target.length <= 3) return "";
-    if (st.held.some((command) => sameCommand(command, target))) return "held";
-    if (st.approved.some((command) => sameCommand(command, target))) return "approved";  // an approved call that has not run is not a failure (1.7.24)
+    if (st.held.some((entry) => isAbout(entry, item))) return "held";
+    if (st.approved.some((entry) => isAbout(entry, item))) return "approved";  // an approved call that has not run is not a failure (1.7.24)
     const mark = st.marks.get(item.id);
     return mark ? (mark.how === "held" ? "past" : "refused") : "";
   }
@@ -608,9 +616,7 @@ const LIVE = (function () {
     const marks = new Map(), used = new Set();
     for (const item of items) {  // oldest first
       if (item.k !== "tool" || item.st !== "fail" || !item.target) continue;
-      const target = flat(item.target).slice(0, 60);
-      if (target.length <= 3) continue;
-      const index = st.gates.findIndex((row, at) => !used.has(at) && (!item.t0 || !row.ms || Math.abs(item.t0 - row.ms) <= 20000) && sameCommand(row.command, target));
+      const index = st.gates.findIndex((row, at) => !used.has(at) && ((row.ids || []).length || !item.t0 || !row.ms || Math.abs(item.t0 - row.ms) <= 20000) && isAbout(row, item));
       if (index >= 0) { used.add(index); marks.set(item.id, st.gates[index]); }
     }
     return marks;
@@ -1252,8 +1258,9 @@ const LIVE = (function () {
   // --- what waits, at the bottom (B10) -------------------------------------------------------------------------------------------
   // Counted: each line of the round that waits for the person (a call to allow, a question) and each other card of the task (a plan to approve, a requirement to confirm). The chat's own
   // waits share one card (it says "+N"), so a click goes to the cards, where the buttons are, and puts the focus on the first of them.
+  // A call the gate holds has a card of its own below, which is the one counted; an approved call waits for the agent, not for the person.
   function waitsNow() {
-    const lines = [...feed.querySelectorAll(":scope > li.fi-tool.is-wait, :scope > li.fi-ask.is-wait")];  // never folded, so never hidden
+    const lines = [...feed.querySelectorAll(":scope > li.fi-tool.is-wait, :scope > li.fi-ask.is-wait")].filter((node) => { const rec = st.nodes.get(node.dataset.id); return !(rec && rec.item && isHeld(rec.item)); });  // never folded, so never hidden
     const words = lines.map((node) => { const rec = st.nodes.get(node.dataset.id); const item = rec && rec.item ? rec.item : {}; return item.k === "ask" ? t("desk.live.ask.wait") + " · " + (item.text || "") : [item.word || item.name || "", item.target || ""].filter(Boolean).join(" "); });
     const chatCard = st.needs.some((node) => node.classList && node.classList.contains("wc"));
     const others = st.needs.filter((node) => !(node.classList && node.classList.contains("wc")));
@@ -2129,11 +2136,13 @@ const LIVE = (function () {
       }
       if (typeof ROUNDS !== "undefined") { if (!info.off) roundsHere(ROUNDS.node); ROUNDS.follow(info.task); }
       st.chat = info.chat || null;
-      const heldNow = (info.held || []).map(flat);
-      const approvedNow = (info.approved || []).map(flat);
-      const gatesNow = (info.gates || []).map((row) => ({command: flat(row.command), how: row.how === "held" ? "held" : "refused", reason: flat(row.reason).slice(0, 240), ms: Date.parse(row.at || "") || 0})).filter((row) => row.command);
+      const idsOf = (list) => (Array.isArray(list) ? list.filter(Boolean) : []);
+      const callOf = (entry) => ({command: flat(entry.command), ids: idsOf(entry.calls)});
+      const heldNow = (info.held || []).map(callOf);
+      const approvedNow = (info.approved || []).map(callOf);
+      const gatesNow = (info.gates || []).map((row) => ({ids: idsOf([row.call_id]), command: flat(row.command), how: row.how === "held" ? "held" : "refused", reason: flat(row.reason).slice(0, 240), ms: Date.parse(row.at || "") || 0})).filter((row) => row.command);
       const gatesKey = JSON.stringify(gatesNow);
-      if (heldNow.join("\n") !== st.held.join("\n") || approvedNow.join("\n") !== st.approved.join("\n") || gatesKey !== st.gatesKey) {
+      if (JSON.stringify(heldNow) !== JSON.stringify(st.held) || JSON.stringify(approvedNow) !== JSON.stringify(st.approved) || gatesKey !== st.gatesKey) {
         st.held = heldNow; st.approved = approvedNow; st.gates = gatesNow; st.gatesKey = gatesKey;
         st.marks = markGates([...st.nodes.values()].map((rec) => rec.item).filter(Boolean));
         for (const rec of st.nodes.values()) if (rec.item) paint(rec, rec.item);  // a card that arrives later changes how its call reads

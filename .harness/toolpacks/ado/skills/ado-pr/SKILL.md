@@ -40,7 +40,7 @@ Then go on with step 1. The create is still held for the person's approval.
 1. `ado pr list --repo <repo> --target <target>`: if one from the same branch is open, tell the user and stop; the server refuses a second one. Then `ado pr reviewers --repo <repo>` and `ado pr defaults --repo <repo> --target <target>`.
 2. Write the description in a file of the task folder, `OUT/ado/pr/<yyyymmdd-hhmmss>-description.md` (the time from `date +%Y%m%d-%H%M%S`; one new file per pull request): what changed, why, how it was tested (the evidence ids), the work item. The path is from the repository root: `.workspace/sandbox/tasks/<task>/OUT/ado/pr/<name>`.
 3. `ado pr create --repo orders --source feature/late-files --target main --title "<what it does>" --description-file <that file> --work-item <id> --required-reviewer "Lee, Morgan" --reviewer "Ortiz, Sam"`. **Always link the task's work item** (`--work-item`): many repositories refuse a pull request without one. **Never invent an approver, and none is added for you**: the approval card shows exactly the reviewers on the command. When `ado pr reviewers --repo <repo>` lists approvers (the knowledge base file `company/tools/ado/pr-reviewers.json`), pass every one with `--reviewer "<displayName>"`, or `--required-reviewer "<displayName>"` for one it marks required; a create without them is refused before anything is sent. When no approver is listed and the repository needs one (`ado pr defaults`), ask the person who should approve with the ask_user tool, and pass their answer with `--reviewer <name or email>`; do not edit the file. When nothing lists or needs a reviewer, leave `--reviewer` out. Add `--draft` when the user wants a look first. The target is the branch the user named, never one you pick.
-4. The gate holds it: do as the hold says (tell the user which branches and title wait, wait for the answer, and run the same command again once it is approved).
+4. The gate holds it: do as the hold says (tell the user which branches and title wait, wait for the answer, and once it is approved run the line the wait gives you, `harness run <handle>`, alone).
 
 **Other writes** (each is held the same way):
 
@@ -50,7 +50,7 @@ ado pr comment 12 --text "line one\nline two"                         or --file 
 ado pr link 12 --work-item 300105                                     the pull request shows on the work item
 ```
 
-**Merge.** `ado pr complete 12 --target main [--merge-type squash] [--delete-source]`. Only when the user asked for the merge in this task. The person approves it on the board: the card names the target branch and says that merging into it runs its pipeline. `--target` must be the branch the pull request merges into (`ado pr show 12` says); `ado` refuses a different one. After the approval, run the same command again, then `ado runs <pipeline> --branch <target>` to watch the pipeline the merge started.
+**Merge.** `ado pr complete 12 --target main [--merge-type squash] [--delete-source]`. Only when the user asked for the merge in this task. The person approves it on the board: the card names the target branch and says that merging into it runs its pipeline. `--target` must be the branch the pull request merges into (`ado pr show 12` says); `ado` refuses a different one. After the approval, run the line the wait gives you, `harness run <handle>`, alone; then `ado runs <pipeline> --branch <target>` to watch the pipeline the merge started.
 
 ## Gotchas
 

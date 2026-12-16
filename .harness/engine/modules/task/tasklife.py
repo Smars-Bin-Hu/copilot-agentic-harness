@@ -186,7 +186,7 @@ def attach(root: Path, task: str, session_id: str, surface: str, kind: str = "",
 
 def new(root: Path, raw_name: str, kind: str, tier: str, session_id: str, surface: str = "vscode") -> Dict[str, Any]:
     name = clean_name(raw_name)
-    tier = tier or tasks.DEFAULT_TIER[kind]
+    tier = board_tier(root, name, kind) or tier or tasks.DEFAULT_TIER[kind]  # the person's Quick switch in New task wins over the agent's --tier
     task = f"{tasks.TASKS_DIR}/{name}"
     if tasks.task_dir(root, task).exists() or any(task_ops.name_of(folder).lower() == name for folder in tasks.folders(root)):  # 1.9.2 (U3): unique without case, whatever the file system says
         raise CommandError(say("task.exists", task=task, name=name))
@@ -255,6 +255,21 @@ def take_start(root: Path, name: str) -> Optional[Dict[str, Any]]:
         return None
     chosen = found.get("settings") if isinstance(found, dict) else None
     return chosen if isinstance(chosen, dict) and chosen else None
+
+
+def board_tier(root: Path, name: str, kind: str) -> str:
+    """The tier the person chose in New task for `name` ("light"), read without taking the file (`take_start` takes it once the task is made), or "": none chosen, too old, not readable,
+    or a kind that changes a repository (a light task has no DEV/; `chatnew` refuses that pair, and a kind the agent gave differently is not made light by a guess)."""
+    path = start_file(root, name)
+    try:
+        if time.time() - path.stat().st_mtime > START_KEEP:
+            return ""
+        found = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    chosen = found.get("settings") if isinstance(found, dict) else None
+    wanted = chosen.get("tier") if isinstance(chosen, dict) else None
+    return "light" if wanted == "light" and kind not in tasks.WRITES_BACK else ""
 
 
 def apply_start(root: Path, task: str, chosen: Dict[str, Any]) -> Dict[str, Any]:

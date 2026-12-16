@@ -123,6 +123,11 @@ def validate(root: Any, data: Dict[str, Any], models: List[Dict[str, Any]], wait
     kind = text_field(data, "kind")
     if kind not in tasks.KINDS:
         raise refusal("kind", kinds=", ".join(tasks.KINDS))
+    tier = text_field(data, "tier")  # the Quick switch of New task: "light" (TASK.md only: no requirement to confirm, no plan) or "" (the kind's own tier)
+    if tier not in ("", "light"):
+        raise refusal("tier")
+    if tier and kind in tasks.WRITES_BACK:  # a light task has no DEV/: a kind that changes a repository cannot be light
+        raise refusal("tier.writes", kind=kind)
     source = text_field(data, "source")
     if source and source not in known_names(root):
         raise refusal("source", source=source)
@@ -148,8 +153,8 @@ def validate(root: Any, data: Dict[str, Any], models: List[Dict[str, Any]], wait
     attached = attached_names(data)
     if len(attached) > chatsend.MAX_FILES:
         raise refusal("files.count", n=chatsend.MAX_FILES)
-    start = dict(settings_of(root, data.get("settings")), **({"title": title} if title else {}), **({"files": attached} if attached else {}))  # what `task new` puts on the task (tasklife.stash_start)
-    return {"name": name, "start": start, "title": title, "kind": kind, "source": source, "text": text, "skill": skill, "skill_call": skillsend().call(root, skill) if skill and skillsend().call(root, skill) != "/" + skill else "", "then": then, "lang": lang, "permission": permission, "approve": PERMISSIONS[permission], "model": model,
+    start = dict(settings_of(root, data.get("settings")), **({"title": title} if title else {}), **({"files": attached} if attached else {}), **({"tier": tier} if tier else {}))  # what `task new` puts on the task (tasklife.stash_start)
+    return {"name": name, "start": start, "title": title, "kind": kind, "tier": tier, "source": source, "text": text, "skill": skill, "skill_call": skillsend().call(root, skill) if skill and skillsend().call(root, skill) != "/" + skill else "", "then": then, "lang": lang, "permission": permission, "approve": PERMISSIONS[permission], "model": model,
             "links": links_of(data, root), "domains": domains_of(root, data), "domain_choice": bool(intake.kb_domains(root)), "attached": attached,
             "new_domains": [item for item in domains_of(root, data) if not domainskills.find(domainskills.domains(root), item)]}
 
@@ -236,7 +241,7 @@ def preview(root: Any, data: Dict[str, Any], models: List[Dict[str, Any]], waiti
         return "".join(char for char in value if char >= " " or char in "\n\r\t").strip() if isinstance(value, str) else ""
     known = domainskills.domains(root)
     wanted = data.get("domains") if isinstance(data.get("domains"), list) else []
-    plan = {"name": word("name")[:80] or "<task name>", "kind": word("kind") if word("kind") in tasks.KINDS else "<kind>", "source": word("source") if word("source") in known_names(root) else "",
+    plan = {"name": word("name")[:80] or "<task name>", "kind": word("kind") if word("kind") in tasks.KINDS else "<kind>", "tier": "light" if word("tier") == "light" else "", "source": word("source") if word("source") in known_names(root) else "",
             "text": word("text")[:MAX_TEXT] or "<what to do>", "links": [item for item in (links_text(data.get("links"))) if toolpacks.LINK.match(item)][:MAX_LINKS], "lang": word("lang") if word("lang") in chatsend.LANGS else "en",
             "domains": list(dict.fromkeys(found for found in (domainskills.find(known, item.strip()) or (item.strip() if word("kind") == "kb" and domainskills.NAME.match(item.strip()) else None) for item in wanted if isinstance(item, str)) if found))[:MAX_DOMAINS],
             "domain_choice": bool(known), "new_domains": [item for item in wanted if isinstance(item, str) and not domainskills.find(known, item.strip())],
@@ -294,6 +299,8 @@ def first_message(plan: Dict[str, Any]) -> str:
         head = ("This task is made from the board. Use the skill harness-my-task to open it now (harness task new). "
                 f"{FIRST}The name and the kind are given: do not ask for them.\n"
                 f"- Task name: {plan['name']}\n- Kind: {plan['kind']}")
+    if plan.get("tier"):  # `task new` takes the tier from what the board kept (tasklife.board_tier); the line tells the agent what kind of task it opens
+        head += f"\n- Tier: {plan['tier']} (TASK.md only: no requirement to confirm and no plan; it changes no repository)"
     head += domain_line(plan)
     what = plan["text"]
     if plan.get("then"):

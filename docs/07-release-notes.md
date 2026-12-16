@@ -9,6 +9,20 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.45 (2026-12-15)
+
+Super is now there only for those who use it.
+
+### Changed
+
+- **Super is closed until you open it.** The board starts with Super closed: it holds no chat and spends nothing. Click the **Super** button to open it; the board binds its two chats and shows each step while it opens. Click again to close it: its answer stops and both chats are let go. While Super is closed, nothing goes to it, and advice and summaries wait.
+- **One live card per task in Super.** When a task has news, its card moves down to the end; a mark on the old place leads to it. **Clean up** takes exactly the lines marked handled.
+- **The send templates no longer paste your own words** into the message, and the summary and the report of Super say which language they are in.
+
+### Fixed
+
+- While Super opens or closes, the page reads its switch every 0.4 s. Each read made the board look at every task again; now it does not.
+
 ## 1.9.44 (2026-12-15)
 
 Your company's repositories hold skills, and you have your own on your computer. This release brings them into the harness, as one system: one list, one way to tell the agent, one way in for a new one.

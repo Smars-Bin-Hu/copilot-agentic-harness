@@ -15,6 +15,7 @@ from typing import Any, Dict
 from support import HarnessTestCase, pre_tool, put_type
 
 from core import config, connections, messages
+from core.paths import cli_command
 from modules.gate import external
 
 SESSION = "sess-servers"
@@ -253,9 +254,11 @@ class GateTests(ConnectionsCase):
         self.assertNotIn("host=db2", named)
         self.assertIn("`fakedb --host db2:5000", named)
         self.assertIn("`harness as db-dev -- fakedb --host db1:5000", named)
-        (self.root / ".harness" / "toolpacks" / "testpack" / "skills" / "testpack-db").mkdir(parents=True)  # now the pack has a skill: the line points at it and at the program
+        skill = self.root / ".harness" / "toolpacks" / "testpack" / "skills" / "testpack-db"  # now the pack has a skill: the line points at it and at the program
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("---\nname: testpack-db\ndescription: 'Query the fake database. Use when a fake database is asked.'\n---\n", encoding="utf-8")  # 2.0: the catalog reads a skill by its file
         told_again = self.hook(asked).get("additionalContext", "")
-        self.assertIn(connections.say("connections.named.pack", toolpack="testpack", skills="testpack-db", program="fakedb"), told_again)
+        self.assertIn(messages.text("connections.named.pack", command=cli_command(), toolpack="testpack", skills="testpack-db", program="fakedb"), told_again)
         self.assertIn(connections.say("connections.named.wrap", alias="db-dev"), told_again)
         self.assertNotIn(connections.say("connections.named.test", call="@@").split("@@")[0], told_again, "with a skill the test command is not offered as the way; the call line (1.7.38, C13 FR 9) always is")
         other = payload("UserPromptSubmit", SESSION, prompt="look at db-devx and my-db-ist2")  # only a whole alias counts

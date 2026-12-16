@@ -10,6 +10,8 @@ VIEW_EVERY / TALK_EVERY seconds whatever happened (a task folder changes with no
 The talk goes as changes: the scalars that differ, and for the three lists (`messages`, `asks`, `says`) `{ids, put}`: all the ids in order and the entries that are new or changed. A list whose entries have no
 unique id goes whole (an array).
 
+`skillpins` (2.0): the names pinned for the `/ Skill` menu, sent as a line `{"t": "ev", "topic": "skillpins", "pins": [...]}` when they change (`skillsend.Pins.rev` moved) and once when a reader joins. From memory only: the pins file is not read here.
+
 `ready` and `ready:live`: the answer of `/api/ready` (`Ready.latest`), sent when it changed, at most every READY_GAP seconds; `ready:live` asks as the Enter screen does (`live`), so the checks are kept fresh while it is held.
 
 Nothing is worked out for a reader while no page is in front (`boardlook.Looks.watching()`): a page that is hidden is sent nothing and the board does no work for it; when a page comes in front the next look finds each topic due.
@@ -304,6 +306,7 @@ class Conn:
         self.looks = getattr(board, "looks", None)
         self.super = "super" in topics and self.side is not None
         self.ready: Dict[str, Dict[str, Any]] = {name: {"sig": "", "at": -1e9} for name in READY_TOPICS if name in topics and getattr(board, "ready", None) is not None}
+        self.pins: Optional[Dict[str, Any]] = {"rev": None} if "skillpins" in topics and getattr(board, "pins", None) is not None else None
         self.live: Dict[str, Dict[str, Any]] = {}
         for topic in topics:
             if topic.startswith("live:") and len(self.live) < MAX_LIVE and getattr(board, "link", None) is not None:
@@ -316,7 +319,7 @@ class Conn:
         self.prev_talk: Optional[Dict[str, Any]] = None
 
     def wants(self) -> bool:
-        return self.super or bool(self.live) or bool(self.tasks) or bool(self.ready)
+        return self.super or bool(self.live) or bool(self.tasks) or bool(self.ready) or self.pins is not None
 
     def watching(self) -> bool:
         """1.9.x: a page looks (is connected and in front). With no looks (a board without the hub, a test) it counts as looking."""
@@ -355,6 +358,11 @@ class Conn:
                 continue
             if found is not None:
                 out.append(found)
+        if self.pins is not None:
+            rev, names = self.board.pins.snapshot()
+            if rev != self.pins["rev"]:
+                self.pins["rev"] = rev
+                out.append({"t": "ev", "topic": "skillpins", "pins": names})
         for name, held in self.ready.items():
             try:
                 found = self._ready(name, held)

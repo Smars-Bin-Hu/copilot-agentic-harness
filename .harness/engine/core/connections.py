@@ -82,7 +82,7 @@ def types(root: Path, guard: bool = False) -> Dict[str, Dict[str, Any]]:
 
 
 def riders(root: Path, guard: bool = False) -> Dict[str, Dict[str, Any]]:
-    """(smars-beta 2.0.17) The types that ride on another type's connections (`"uses": "sqlserver"`), `{name: kind}`, of the packs the gate reads. A pack that is off brings none: its program
+    """(smars-beta 2.0.18) The types that ride on another type's connections (`"uses": "sqlserver"`), `{name: kind}`, of the packs the gate reads. A pack that is off brings none: its program
     is then refused as the program of a pack that is off (`unconnected`). A rider brings a program and its gate rules; the connection, its sign-in and its test stay the other type's. `derived` makes one system for each
     connection of that type, named `<alias>__<rider>`, with `base` the connection's alias: opening the connection for a task opens the rider's calls on it too."""
     from . import toolpacks
@@ -126,7 +126,7 @@ def type_problems(kind: Dict[str, Any]) -> List[str]:
         out.append(f"types.{name}: `via` is one of {', '.join(VIAS)}")
     if kind.get("env") not in (None, "none"):  # 1.7.38: `"env": "none"` says the type has no environments (a ticket board)
         out.append(f"types.{name}: `env` is `none` (a type with no environments), or left out")
-    if kind.get("uses") is not None:  # (smars-beta 2.0.17) a type that rides on the connections of another type (`ssis` on `sqlserver`): it has no connections, sign-in or test of its own
+    if kind.get("uses") is not None:  # (smars-beta 2.0.18) a type that rides on the connections of another type (`ssis` on `sqlserver`): it has no connections, sign-in or test of its own
         if not isinstance(kind["uses"], str) or not kind["uses"].strip() or kind["uses"] == name:
             out.append(f"types.{name}: `uses` is the name of another connection type")
         if not kind.get("cli") or not kind.get("match"):
@@ -698,7 +698,7 @@ def derived(root: Path, tools_policy: Dict[str, Any]) -> Dict[str, Dict[str, Any
         if server.get("open") is not None and outside.scope_rule(server["open"], str(server.get("env") or "")) == outside.NO:
             system["locked"] = True  # the company closed this connection: it is never opened
         out[alias] = system
-        for name, rider in riding.items():  # (smars-beta 2.0.17) a type that rides on this connection's type: its program reaches this connection too
+        for name, rider in riding.items():  # (smars-beta 2.0.18) a type that rides on this connection's type: its program reaches this connection too
             if str(rider.get("uses")) == str(server.get("type")) and not type_problems(rider):
                 out[f"{alias}__{name}"] = _rider_system(rider, kind, server, alias)
     return {alias: system for alias, system in out.items() if alias not in (tools_policy.get("systems") or {})}
@@ -797,6 +797,20 @@ def calls(root: Path, every: bool = False) -> List[Dict[str, Any]]:
     return out
 
 
+def pack_skills(root: Path, pack: str) -> List[str]:
+    """The names of a tool pack's skills, from the skill catalog (2.0): the skills of the pack, where they are, under their own names. Never raises: a catalog that cannot be read gives no names."""
+    if not pack:
+        return []
+    try:
+        from . import skillcatalog  # noqa: PLC0415 - late: it reads the registers
+
+        from . import skillcheck  # noqa: PLC0415
+
+        return sorted({str(item["name"]) for item in skillcatalog.entries(root, ("pack",), with_unknown=False) if item["owner_name"] == pack and item["readable"] and skillcheck.legal_name(item["name"])})  # a name from outside: a legal skill name only, of a skill that can be read
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def brief(root: Path, alias: str, call: str = "") -> Dict[str, Any]:
     """What an agent needs to use a connection that a prompt names (1.7.20): `{alias, env, type, label, fields, toolpack, skills, program, call}`. `fields` are the connection's own (org, project, ...), never the
     identity; `skills` and `program` come from the tool pack of the type; `call` is the test command, a way to see the program and its options only when no tool pack gives skills."""
@@ -807,9 +821,7 @@ def brief(root: Path, alias: str, call: str = "") -> Dict[str, Any]:
     fields = {field: str(server.get(field) if server.get(field) not in (None, "") else spec.get("default", "")) for field, spec in (kind.get("fields") or {}).items() if field not in SECRET_FIELDS and isinstance(spec, dict)}
     pack = str(kind.get("toolpack") or "")
     lost = toolpacks.missing_for(root, alias)
-    folder = (toolpacks.installed(root).get(pack) or {}).get("folder") if pack else None
-    put = (toolpacks.ledger(root)["packs"].get(pack) or {}).get("skills") or []  # the names in .github/skills/: the company's word leads them (1.7.30)
-    skills = sorted(str(one) for one in put) or (sorted(item.name for item in (folder / "skills").iterdir() if item.is_dir()) if isinstance(folder, Path) and (folder / "skills").is_dir() else [])
+    skills = pack_skills(root, pack)
     return {"alias": alias, "env": str(server.get("env") or ""), "type": str(server.get("type") or ""), "label": str(kind.get("label") or ""), "about": " ".join(str(server.get("about") or "").split()),
             "fields": {key: value for key, value in fields.items() if value}, "toolpack": pack, "skills": skills, "program": str((kind.get("cli") or [""])[0]), "call": call, "how": call_line(kind, server, alias) if kind and not type_problems(kind) else "", "missing": lost,
             "signin": bool(_way(kind, server).get("identity") == "tool" and not identity_of(read_env(root), alias, kind, server))}

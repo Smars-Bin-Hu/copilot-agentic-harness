@@ -57,7 +57,7 @@ Where the files go (the task folder map in `.github/instructions/workspace.instr
 
 ## 8. Install plan
 
-The skills are built in the task folder (`SKILLS/`). The user, or the agent in a session in admin mode, copies them into `.github/skills/` and runs `harness skill check`.
+The skills are built in the task folder (`SKILLS/`). The user copies each to where it is kept (a domain skill: `<knowledge base>/domains/<domain>/skills/`, a company skill: `<knowledge base>/company/skills/`; see skills.instructions.md) and runs `harness skill check`.
 
 ## Confirmation
 

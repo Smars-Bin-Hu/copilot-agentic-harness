@@ -5,6 +5,8 @@
   <pack>-<name>             the same, with no company prefix
   <prefix>-<name>           the company's own SOP
 
+Since 2.0 a skill is read where it is kept, so the owner says the group (`of_entry`, for an entry of `core.skillcatalog`); the name rule below stays for a name with no entry.
+
 `active_packs` is the one place that reads which tool packs are active. Everything of the board that shows packs goes through it.
 """
 
@@ -33,4 +35,13 @@ def group(name: str, prefix: str, packs: Any) -> Tuple[str, str]:
     for pack in sorted(packs, key=len, reverse=True):
         if rest.startswith(pack + "-"):
             return "pack", pack
+    return "company", ""
+
+
+def of_entry(entry: Dict[str, Any]) -> Tuple[str, str]:
+    """`(group, pack)` of an entry of `core.skillcatalog`, by the place the skill is kept: the harness's two folders are `harness`, a tool pack's folder is `pack`, the rest (a company folder, a domain) is `company`."""
+    if entry.get("owner") == "harness":
+        return "harness", ""
+    if entry.get("owner") == "pack":
+        return "pack", str(entry.get("owner_name") or "")
     return "company", ""

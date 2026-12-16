@@ -1,4 +1,4 @@
-"""smars-beta 2.0.17: the `ssis` tool pack through the real hook. `ssis` rides on the connections of the `sqlserver` pack (`"uses": "sqlserver"` in its type): a deploy names one connection's
+"""smars-beta 2.0.18: the `ssis` tool pack through the real hook. `ssis` rides on the connections of the `sqlserver` pack (`"uses": "sqlserver"` in its type): a deploy names one connection's
 server with `--server`, waits for the person on DEV and IST (or runs when they opened that connection for the task), and is refused on QAT and PROD, on a server that is no connection, and
 when the agent calls the deploy programs around it (`ISDeploymentWizard`, `dtutil`)."""
 

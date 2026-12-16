@@ -1,7 +1,7 @@
 # GitHub Copilot Agentic Harness on VS Code
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-2.0.17-blue">
+  <img alt="version" src="https://img.shields.io/badge/version-2.0.18-blue">
   <img alt="GitHub Copilot" src="https://img.shields.io/badge/GitHub%20Copilot-VS%20Code-24292f?logo=githubcopilot">
   <img alt="license" src="https://img.shields.io/badge/license-Apache%202.0-blue">
   <img alt="python" src="https://img.shields.io/badge/python-3.9%2B-3776ab?logo=python&logoColor=white">
@@ -234,7 +234,7 @@ This repository (the harness)
 │   ├── copilot-instructions.md    repository-level rules
 │   ├── instructions/              rules by category; knowledgebase.instructions.md belongs to the company
 │   │                              knowledge base and must be plugged in (ships empty)
-│   ├── skills/                    skills: harness-*, generic-* (companies add their own domain-*)
+│   ├── skills/                    skills: harness-*, generic-* (a company keeps its own in the knowledge base)
 │   ├── agents/                    reviewer, worker, mapper, the super agent
 │   └── extensions/harness/        the Copilot extension that answers the hooks
 ├── .harness/
@@ -266,4 +266,4 @@ Copyright 2026 Smars Hu. Licensed under the [Apache License, Version 2.0](LICENS
 
 ---
 
-Version 2.0.17 · [Release notes](docs/07-release-notes.md) · Check your installed version with `harness --version`
+Version 2.0.18 · [Release notes](docs/07-release-notes.md) · Check your installed version with `harness --version`

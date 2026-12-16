@@ -11,6 +11,27 @@ The releases of the line `smars-beta` (2.x) are the last part of this page: [The
 
 To see which version you have: `harness --version`.
 
+## 1.9.44 (2026-12-15)
+
+Your company's repositories hold skills, and you have your own on your computer. This release brings them into the harness, as one system: one list, one way to tell the agent, one way in for a new one.
+
+### Added
+
+- **A skill shows up when the task needs it.** Four optional keys in `SKILL.md` (`task-kind`, `task-domain`, `task-system`, `task-repo`) say which task a skill is for. The harness names it to the agent when a task fits. A skill with no key is named in every task. See [10 Skills, section 6](10-skills.md#6-your-own-skills).
+- **The skills of your company's repositories.** When a task picks a registered repository, the agent is told the names of the skills in that repository's own `.github/skills/`.
+- **Take in a skill from outside**: one from your own computer, from a repository or from the web. Press **Take in a skill** on the Skills tab of the Knowledge base window and pick it; the harness does not search your computer for skills by itself. A task compares it with the skills you have: what is already there, what is new, what contradicts. You choose between two sentences that contradict, and approve before it goes into the knowledge base. The original is not changed.
+- **The Skills tab**: every skill by the place it lies in. **Pin** the ones you use, and the `/ Skill` menu of a chat lists only those.
+
+### Changed
+
+- The skills of your company and of the tool packs are read where they lie. They are no longer copied to `.github/skills/`, so Copilot does not load them into every chat. The instruction files are still copied.
+- A company skill works without the `skill_prefix` in its name. The word is needed only for the copies of the instruction files.
+- `harness skill list --task <task>` shows the skills that fit a task; `harness skill show` takes several names.
+
+### Retired
+
+- **The copies in `.github/skills/`.** The next `harness company sync` (or **Sync now**) moves each old copy that is the same as its source to `.harness/runtime/company-backup/`. A copy you changed stays, and the sync says why: move your change into the knowledge base, then delete the copy.
+
 ## 1.9.43 (2026-12-15)
 
 ### Added
@@ -1104,14 +1125,18 @@ To see which version you have: `harness --version`.
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
 
-## 2.0.17 (2026-12-15)
+## 2.0.18 (2026-12-15)
 
-Holds 1.9.43, as 2.0.16, and this of its own.
+Holds 1.9.44, as 2.0.17, and this of its own. The ADO tool pack stays 0.6.3-smars.10.
 
 ### Added
 
 - **The SSIS tool pack** (`ssis`, 0.1.0): `ssis deploy --server <host,port> --project <.dtproj> --to /SSISDB/<folder>/<project>` builds the whole SSIS project with Visual Studio's `devenv.com`, deploys the `.ispac` with `ISDeploymentWizard`, and shows the project's versions in SSISDB with the `sqlcmd` call that rolls back. It rides on the `sqlserver` connections (no connection or sign-in of its own): on DEV and IST a deploy waits for you, or runs when you opened that connection for the task; on QAT and PROD it is refused. `ISDeploymentWizard`, `SSISDeploy`, `dtutil` and `devenv` called directly are refused. Turn it on with `sqlserver`: `{"use": ["sqlserver", "ssis"]}`.
 - A connection type may ride on another (`uses` in a type file, [the tool pack protocol](../.harness/contracts/toolpack/README.md)).
+
+## 2.0.17 (2026-12-15)
+
+Holds 1.9.44: the skills of the company, its repositories and your own computer become one system. Nothing else is new. The ADO tool pack stays 0.6.3-smars.10.
 
 ## 2.0.16 (2026-12-15)
 

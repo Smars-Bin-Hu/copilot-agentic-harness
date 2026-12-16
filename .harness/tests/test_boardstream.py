@@ -19,7 +19,7 @@ from unittest import mock
 from taskcase import NAME, TASK
 from test_boardserve import ServeCase
 
-from core import approvals, config, meter, notify, tasks
+from core import approvals, config, meter, notify, skillpins, tasks
 from core.logs import session_log_path
 from core.state import state_path as session_state_path
 from modules.task import boardserve, boardstream, statehub, task as task_ops
@@ -384,6 +384,107 @@ class RateTests(HubCase):
         touches = len([item for item in self.hub.touched if item == (NAME, "state")])
         self.assertLessEqual(touches, 6)  # 3 a second; the run may cross one second
         self.assertGreater(touches, 0)
+
+
+class PinBase(HubCase):
+    """2.0 (INTERFACE 6b): two skills on disk, a counter on the reads of the pins file, and the calls the tests make."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        for name in ("demo-one", "demo-two"):
+            folder = self.root / ".github" / "skills" / name
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "SKILL.md").write_text(f"---\nname: {name}\ndescription: 'A demo. Use when asked.'\n---\n", encoding="utf-8")
+        self.board = self.served_boards[0]
+        self.reads = mock.patch.object(skillpins, "read", wraps=skillpins.read)
+        self.counter = self.reads.start()
+        self.addCleanup(self.reads.stop)
+
+    def skills(self, body: Dict[str, Any], paired: bool = True) -> Any:
+        return self.request("POST", "/api/skills", body, cookie=self.pair() if paired else "")
+
+    def topic_lines(self, response: Any, count: int) -> List[Dict[str, Any]]:
+        found: List[Dict[str, Any]] = []
+        deadline = time.monotonic() + 5
+        while len(found) < count and time.monotonic() < deadline:
+            line = self.line(response)
+            if line.get("topic") == "skillpins":
+                found.append(line)
+        return found
+
+
+class SkillPinTests(PinBase):
+    """The pins of the `/ Skill` menu are read when the board starts, by a notice and by a click, never otherwise; the topic `skillpins` tells the pages that follow it."""
+
+    def test_the_topic_sends_the_pins_once_when_a_reader_joins_and_again_when_they_change(self) -> None:
+        _connection, response = self.open_stream({"topics": ["skillpins"], "since": 0})
+        self.assertEqual(self.line(response)["t"], "hello")
+        self.assertEqual(self.topic_lines(response, 1), [{"t": "ev", "topic": "skillpins", "pins": []}])
+        status, data, _headers = self.skills({"op": "pin", "name": "demo-two", "on": True})
+        self.assertEqual((status, data["result"]["view"]["pins"]), (200, ["demo-two"]))
+        self.assertEqual(self.topic_lines(response, 1)[0]["pins"], ["demo-two"])
+        skillpins.write(self.root, ["demo-two", "demo-one"])  # a hand edit that nobody told the board of: not seen
+        beats = 0
+        while beats < 2:
+            line = self.line(response)
+            self.assertNotEqual(line.get("topic"), "skillpins")
+            beats += line.get("t") == "beat"
+        self.notice({"part": "skills"})
+        self.assertEqual(self.topic_lines(response, 1)[0]["pins"], ["demo-two", "demo-one"])
+
+    def test_the_file_is_read_by_nothing_while_pages_are_open_and_idle(self) -> None:
+        _connection, response = self.open_stream({"topics": ["rows", "skillpins"], "since": 0})
+        self.line(response)
+        beats = 0
+        while beats < 4:  # a few seconds of an open page: the stream beats and looks
+            beats += self.line(response).get("t") == "beat"
+        for _ in range(3):
+            self.assertEqual(self.skills({"op": "view"})[0], 200)
+            self.assertEqual(self.request("POST", "/api/skill", {"step": "menu"}, cookie=self.pair())[0], 200)
+        self.assertEqual(self.counter.call_count, 0, "the pins file was read while nothing changed it")
+        self.skills({"op": "pin", "name": "demo-one", "on": True})
+        self.assertEqual(self.counter.call_count, 1, "a click reads the file it writes over, once")
+        self.notice({"part": "skills"})
+        self.assertEqual(self.counter.call_count, 2, "a notice reads it once")
+
+    def test_a_click_needs_the_pairing_and_a_notice_does_not_and_tells_nobody_anything(self) -> None:
+        status, data, _headers = self.skills({"op": "pin", "name": "demo-one", "on": True}, paired=False)
+        self.assertEqual((status, data.get("unpaired")), (403, True))
+        self.assertFalse(skillpins.path(self.root).exists())
+        skillpins.write(self.root, ["demo-one"])
+        answer = self.notice({"part": "skills"})
+        self.assertEqual(sorted(set(answer) - {"language"}), ["ok"])
+        self.assertEqual(self.board.pins.names, ["demo-one"])
+        self.assertIn(("", "state"), self.hub.touched, "the stream is woken to carry the topic")
+
+    def test_a_notice_that_is_no_pins_notice_reads_nothing(self) -> None:
+        for body in ({"part": "skills", "task": NAME}, {"part": "skills", "task": "nothing-here"}, {"part": "pins"}, {"part": 5}, {}):
+            self.notice(body)
+        self.assertEqual(self.counter.call_count, 0)
+
+    def test_the_menu_answers_with_the_pins_and_the_whole_list_when_none(self) -> None:
+        full = self.request("POST", "/api/skill", {"step": "menu"}, cookie=self.pair())[1]["result"]
+        self.assertEqual((full["pinned"], full["pins"], sorted(item["name"] for item in full["skills"])), (False, [], ["demo-one", "demo-two"]))
+        self.skills({"op": "pin", "name": "demo-two", "on": True})
+        only = self.request("POST", "/api/skill", {"step": "menu"}, cookie=self.pair())[1]["result"]
+        self.assertEqual((only["pinned"], only["all"], [item["name"] for item in only["skills"]]), (True, 2, ["demo-two"]))
+
+    def test_the_view_is_one_answer_with_the_pins_in_it(self) -> None:
+        self.skills({"op": "pin", "name": "demo-one", "on": True})
+        view = self.skills({"op": "view"})[1]["result"]["view"]
+        self.assertEqual((view["pins"], view["total"]), (["demo-one"], 2))
+        self.assertEqual([place["key"] for place in view["places"]][:2], ["harness", "shelf"])
+
+
+class SkillPinRateTests(PinBase):
+    rate = 3
+
+    def test_the_notice_keeps_its_rate_limit(self) -> None:
+        for number in range(20):
+            skillpins.write(self.root, [f"name-{number}"])
+            self.assertEqual(sorted(set(self.notice({"part": "skills"})) - {"language"}), ["ok"])
+        self.assertLessEqual(self.counter.call_count, 6)  # 3 a second; the run may cross one second
+        self.assertGreater(self.counter.call_count, 0)
 
 
 class WiringTests(HubCase):

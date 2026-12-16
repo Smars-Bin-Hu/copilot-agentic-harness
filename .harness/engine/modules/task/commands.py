@@ -91,6 +91,8 @@ def cmd_new(args: argparse.Namespace) -> Dict[str, Any]:
     if args.domain:
         named = tasklife.set_domains(repo_root(), result["task"], args.domain)
         result.update(domains=named["domains"], domain_skills=named["skills"])
+        if named.get("skills_new"):  # `set_domains` marked these skills as told to the chat: their text must reach the agent here, as in the answer of `task set-domain`
+            result["skills_new"] = named["skills_new"]
         result["next"] = f"{result.get('next', '')} {named['next']}".strip()
     return result
 

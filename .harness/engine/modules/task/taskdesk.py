@@ -362,7 +362,7 @@ def _every_connection(root: Path, systems: Dict[str, Any], held: Dict[str, Any])
     order = {env: index for index, env in enumerate(outside.ENVS)}
     out = []
     for name, system in systems.items():
-        if not isinstance(system, dict) or name.startswith("broken-") or system.get("blocked") or system.get("broken") or system.get("base"):  # nothing to open: refused whatever is ticked; a rider (smars-beta 2.0.17) opens with its connection
+        if not isinstance(system, dict) or name.startswith("broken-") or system.get("blocked") or system.get("broken") or system.get("base"):  # nothing to open: refused whatever is ticked; a rider (smars-beta 2.0.18) opens with its connection
             continue
         kind = str((listed.get(name) or {}).get("type") or "")
         label = (kinds.get(kind) or {}).get("label") if kind else ""

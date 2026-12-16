@@ -7,10 +7,13 @@
   target list|show|refs|init-kb  the target repositories; refs: where names are used; init-kb: make the knowledge base a git repository (task module)
   reinstall --from <old copy> [--apply]  carry the tasks, runtime, overrides and knowledge base of an older copy over to this one; --apply: a person only
   company sync|pack|update     the company's content in the knowledge base: copy it where Copilot finds it, make a package of it, put a package in place (--apply: a person only)
-  skill check [name|path ...]  is a skill well formed? (all skills when none is named, the domain skills too)
-  skill list [--domain D]      the skills that are not in .github/skills/: for one kind of task (.harness/skills/), of business domains (knowledge base)
-  skill show <name>            the SKILL.md of one skill, wherever it is kept
-  skill budget                 how many skills every chat carries, and the bytes of their names and descriptions
+  skill check [name|path ...]  is a skill well formed? (every skill of every place that keeps skills when none is named)
+  skill list [--domain D] [--task T] [--owner O]  every skill, wherever it is kept, with what it fits and whether the company has taken it in
+  skill show <name> [<name>]   the SKILL.md of one or more skills, wherever they are kept
+  skill budget                 what skills cost: the ones every chat carries, the ones every task is told of, the rest
+  skill pin|unpin <name>       the skills the `/ Skill` menu of the board lists (a person only)
+  skill intake [path]          take in a skill from outside: scan it into numbered paragraphs (in a kb task), or --check / --candidates a scan made before
+  skill settle <task> <slug> ...  a person settles a conflict of a take-in (theirs or ours), or allows a draft with no attribute (a person only)
   approve-command              a person approves a git command the gate refused (gate module)
   admin on|off|status          a person switches admin mode on for one session: it may then change guardrail files (gate module)
   stats, logs prune            numbers from the session logs; delete old logs (observe module)
@@ -96,41 +99,138 @@ class ShowVersion(argparse.Action):
 
 
 def check_skills(only):
+    from core import skillcatalog
+
     results = skillcheck.check_all(repo_root(), only)
+    unread = skillcatalog.not_read(repo_root())
     errors = sum(len(item["errors"]) for item in results)
     return {
         "checked": len(results),
         "errors": errors,
         "warnings": sum(len(item["warnings"]) for item in results),
         "skills": [item for item in results if item["errors"] or item["warnings"]],
+        "not_read": unread,  # places with more folders than are read (skillcatalog.MAX_FOLDERS): said, never silent
         "next": messages.text("skill.next.errors" if errors else "skill.next.ok"),
         "exit_code": 1 if errors else 0,
     }
 
 
-def list_domain_skills(only):
-    from core import kindskills
+def list_domain_skills(only, task=None, owner=None):
+    """`skill list`: every skill of every place the catalog reads (`all`), and the two lists older callers read: `skills` (domain skills) and `kind_skills` (`.harness/skills/`)."""
+    from core import kindskills, skillcatalog
 
-    found = domainskills.skills(repo_root(), only)
-    kept = [] if only else kindskills.skills(repo_root())  # the skills for one kind of task: not asked for with --domain
-    return {"domains": sorted(domainskills.domains(repo_root()), key=str.lower), "skills": found, "kind_skills": kept,
-            "next": messages.text("domain.list.next" if found or kept else "domain.list.none")}
+    root = repo_root()
+    found = skillcatalog.entries(root)
+    if task:
+        facts = skillcatalog.facts_of_task(root, task)
+        if facts is None:
+            return {"error": messages.text("skill.list.no_task", name=task[:80]), "exit_code": 1}
+        found = skillcatalog.for_task(root, facts, found)
+    if owner:
+        found = [item for item in found if item["owner"] == owner]
+    if only:
+        wanted = {name.lower() for name in only}
+        found = [item for item in found if wanted & set(item["attrs"]["domains"])]
+    domain_skills = domainskills.skills(root, only)
+    kept = [] if only else kindskills.skills(root)  # the skills for one kind of task: not asked for with --domain
+    legal, shown, left_out = skillcatalog.Legal(root), [], 0  # a skill the company has not taken in: a legal name, its place and legal attribute values only; the rest of its text is outside text
+    for item in found:
+        row = skillcatalog.shown(item) if item["taken_in"] else skillcatalog.shown_outside(item, legal)
+        if row is None:
+            left_out += 1
+        else:
+            shown.append(row)
+    return {"domains": sorted(domainskills.domains(root), key=str.lower), "skills": domain_skills, "kind_skills": kept, "all": shown, "left_out": left_out, "not_read": skillcatalog.not_read(root),
+            "next": messages.text("skill.list.next" if found else "domain.list.none")}
 
 
 def show_skill(name):
-    from core import kindskills
+    from core import skillcatalog
 
-    page = kindskills.page_of(repo_root(), name)
+    root = repo_root()
+    page = skillcatalog.page_of(root, name)
     if page is None:
         return {"error": messages.text("skill.show.none", name=name[:80]), "exit_code": 1}
-    return {"name": name, "path": page.relative_to(repo_root()).as_posix(), "folder": page.parent.relative_to(repo_root()).as_posix(),
-            "text": page.read_text(encoding="utf-8", errors="replace"), "next": messages.text("skill.show.next")}
+    item = next((one for one in skillcatalog.entries(root) if one["folder"] == page.parent), {})
+    return {"name": name, "path": domainskills.shown_path(root, page), "folder": domainskills.shown_path(root, page.parent), "owner": item.get("owner", ""), "owner_name": item.get("owner_name", ""),
+            "taken_in": item.get("taken_in", True), "text": ("" if item.get("taken_in", True) else messages.text("skill.show.outside") + "\n\n") + page.read_text(encoding="utf-8", errors="replace"), "next": messages.text("skill.show.next")}
+
+
+def show_skills(names):
+    """`skill show <name> [<name> ...]`. One name: the answer of `show_skill`, as before. Several: each skill once, in the order asked, each with its own mark when it is from outside. A name that is none does not
+    hide the others; the call fails only when no name is a skill."""
+    names = list(dict.fromkeys(names))
+    if len(names) == 1:
+        return show_skill(names[0])
+    found = [show_skill(name) for name in names]
+    shown = [{key: value for key, value in item.items() if key != "next"} for item in found if "error" not in item]
+    answer = {"skills": shown, "errors": [item["error"] for item in found if "error" in item], "next": messages.text("skill.show.next")}
+    return answer if shown else {"error": " ".join(answer["errors"]), "exit_code": 1}
 
 
 def skill_budget():
-    from core import kindskills
+    from core import skillcatalog
 
-    return {**kindskills.budget(repo_root()), "next": messages.text("skill.budget.next")}
+    return {**skillcatalog.budget(repo_root()), "next": messages.text("skill.budget.next")}
+
+
+def pin_skill(name, on):
+    """`skill pin` / `skill unpin`: the person's list of skills for the `/ Skill` menu of the board. Only a person writes it (a skill from outside must not pin itself)."""
+    from core import skillcatalog, skillpins
+
+    approval.require_person("skill pin" if on else "skill unpin", typed=False)
+    root = repo_root()
+    if not skillcheck.NAME.match(name or ""):
+        return {"error": messages.text("skill.pin.name", name=str(name)[:80]), "exit_code": 1}
+    if on and skillcatalog.page_of(root, name) is None:
+        return {"error": messages.text("skill.pin.none", name=name), "exit_code": 1}
+    names = skillpins.set_pin(root, name, on)
+    told = skillpins.tell_board(root)
+    if on:
+        said = messages.text("skill.pin.done", name=name)
+    else:
+        said = messages.text("skill.unpin.done", name=name, rest=messages.text("skill.unpin.rest", count=len(names)) if names else messages.text("skill.unpin.empty"))
+    return {"name": name, "pinned": names, "board_told": told, "next": said}
+
+
+def intake_skill(path, task, check, candidates, attrs):
+    """`skill intake`: scan an original (a path), judge a proposal (--check), or list the skills to compare with (--candidates). Nothing is merged: the promote of the task is the person's."""
+    from core import skillcatalog, skillintake
+
+    root = repo_root()
+    if check or candidates:
+        from modules.task import task as task_ops
+
+        slug = check or candidates
+        folder = task_ops.resolve(root, task)
+        if check:
+            return skillintake.check(root, folder, slug)
+        wanted = {}
+        for item in attrs or []:
+            key, _sep, value = item.partition("=")
+            field = next((name for name, label in skillcatalog.FIELD.items() if label == key.strip().lower()), "")
+            if field:
+                wanted[field] = [word.strip().lower() for word in value.split(",") if word.strip()]
+        found, more = skillintake.rank(root, wanted or None, slug, skillintake.original_text(skillintake._task_dir(root, folder), slug))
+        out = {"slug": slug, "candidates": found, "next": messages.text("skill.intake.candidates.next")}
+        if more:
+            out["more"] = messages.text("skill.intake.candidates.more", count=more)
+        return out
+    if not path:
+        return {"error": messages.text("skill.intake.path.need"), "exit_code": 1}
+    return skillintake.scan_into(root, task, path)
+
+
+def settle_skill(task, slug, paragraph, keep, general):
+    """`skill settle`: the person's choice for a conflict of a take-in, or a draft with no attribute they allow. A skill from outside must not settle for itself."""
+    from core import skillintake
+
+    approval.require_person("skill settle", typed=False)
+    if general:
+        return skillintake.mark_general(repo_root(), task, slug, general)
+    if not paragraph or not keep:
+        return {"error": messages.text("skill.intake.settle.args"), "exit_code": 1}
+    return skillintake.settle(repo_root(), task, slug, paragraph, keep)
 
 
 def check_after_reinstall(names):
@@ -176,14 +276,36 @@ def build_parser() -> argparse.ArgumentParser:
     skill_check = skill_commands.add_parser("check", help="is a skill well formed? name, description, size, links, files nobody points at. Exit code 1 when there is an error")
     skill_check.add_argument("skills", nargs="*", help="a skill folder name under .github/skills/, or a path; none means every skill")
     skill_check.set_defaults(handler=lambda a: check_skills(a.skills))
-    skill_list = skill_commands.add_parser("list", help="the skills of business domains, kept in the knowledge base (<knowledge base>/domains/<domain>/skills/): name, when to use it, path")
-    skill_list.add_argument("--domain", action="append", default=None, help="only this domain (may be given more than once)")
-    skill_list.set_defaults(handler=lambda a: list_domain_skills(a.domain))
-    skill_show = skill_commands.add_parser("show", help="the SKILL.md of one skill by its name, wherever it is kept (.github/skills/ or .harness/skills/), and its folder")
-    skill_show.add_argument("name", help="the skill's name")
-    skill_show.set_defaults(handler=lambda a: show_skill(a.name))
-    skill_budget_cmd = skill_commands.add_parser("budget", help="what every chat carries: the count of the skills in .github/skills/ and the bytes of their names and descriptions; and of the skills kept in .harness/skills/, which cost nothing until used")
+    skill_list = skill_commands.add_parser("list", help="every skill in every place that keeps skills (.github/skills/, .harness/skills/, the knowledge base, the tool packs, the repositories): where it is, who keeps it, what it fits, whether the company has taken it in, path, when to use it")
+    skill_list.add_argument("--domain", action="append", default=None, help="only skills of this domain (may be given more than once)")
+    skill_list.add_argument("--task", default=None, help="only the skills that fit this task (its folder name under .workspace/sandbox/tasks/), the closest first; those Copilot lists itself are left out")
+    skill_list.add_argument("--owner", choices=("harness", "company", "domain", "pack", "repo"), default=None, help="only skills kept by this owner")
+    skill_list.set_defaults(handler=lambda a: list_domain_skills(a.domain, a.task, a.owner))
+    skill_show = skill_commands.add_parser("show", help="the SKILL.md of one or more skills by name, wherever they are kept, and their folders")
+    skill_show.add_argument("names", nargs="+", metavar="name", help="the skill's name; several names give several skills in one call")
+    skill_show.set_defaults(handler=lambda a: show_skills(a.names))
+    skill_budget_cmd = skill_commands.add_parser("budget", help="what skills cost: the skills Copilot loads into every chat, those named in every task (no attribute), and the rest, named only where they fit: count and bytes of names and descriptions")
     skill_budget_cmd.set_defaults(handler=lambda a: skill_budget())
+    skill_pin = skill_commands.add_parser("pin", help="pin a skill: the `/ Skill` menu of the board lists only the pinned skills (none pinned: all). It does not change what an agent is told. A person at a terminal only")
+    skill_pin.add_argument("name", help="the skill's name")
+    skill_pin.set_defaults(handler=lambda a: pin_skill(a.name, True), person_only=True)
+    skill_unpin = skill_commands.add_parser("unpin", help="take a skill out of the pins of the `/ Skill` menu. A person at a terminal only")
+    skill_unpin.add_argument("name", help="the skill's name")
+    skill_unpin.set_defaults(handler=lambda a: pin_skill(a.name, False), person_only=True)
+    skill_intake = skill_commands.add_parser("intake", help="take in a skill from outside (a file, a folder, a repository's skill) in a kb task: the harness cuts it into numbered paragraphs (INTAKE/<slug>/paragraphs.md); an agent sorts them in PROPOSAL.md; --check judges the proposal. Nothing is merged: the promote of the task is the person's")
+    skill_intake.add_argument("path", nargs="?", default="", help="the original: an absolute path of a file or a folder")
+    skill_intake.add_argument("--task", default="", help="the kb task (its folder or name); left out, the one open task")
+    skill_intake.add_argument("--check", default="", metavar="SLUG", help="judge the proposal of this take-in: one row for each paragraph, legal drafts, conflicts with both sentences")
+    skill_intake.add_argument("--candidates", default="", metavar="SLUG", help="the skills of the catalog to compare this take-in with, nearest first by the words the original shares with them (at most 15, and how many more)")
+    skill_intake.add_argument("--attr", action="append", default=None, help="with --candidates: an attribute of the new skill, task-kind=dev (may be given more than once); only when the original names it")
+    skill_intake.set_defaults(handler=lambda a: intake_skill(a.path, a.task, a.check, a.candidates, a.attr))
+    skill_settle = skill_commands.add_parser("settle", help="a person settles a conflict of a take-in: keep their sentence (theirs) or the company's (ours); or --general allows a draft with no attribute. A person at a terminal only")
+    skill_settle.add_argument("task", help="the take-in's task (its folder or name)")
+    skill_settle.add_argument("slug", help="the take-in's name (INTAKE/<slug>)")
+    skill_settle.add_argument("paragraph", nargs="?", default="", help="the paragraph of the conflict, p7")
+    skill_settle.add_argument("keep", nargs="?", default="", choices=["", "theirs", "ours"], help="theirs: the outside sentence stays; ours: the company's")
+    skill_settle.add_argument("--general", default="", metavar="NAME", help="allow this draft to have no task-* attribute: every task is told its name")
+    skill_settle.set_defaults(handler=lambda a: settle_skill(a.task, a.slug, a.paragraph, a.keep, a.general), person_only=True)
     again = commands.add_parser("reinstall", help="carry the tasks, reports, goals, runtime, *.override.json and knowledge base of an older copy of the harness over to this one. Without --apply it only says what would be copied")
     again.add_argument("--from", dest="source", required=True, help="the old copy: an absolute path")
     again.add_argument("--apply", action="store_true", help="copy. A person at a terminal only. Never overwrites: what is here already is skipped and listed")

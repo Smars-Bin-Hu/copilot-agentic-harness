@@ -527,7 +527,7 @@ def _judge_one(event: HookEvent, ctx: Context, systems: Dict[str, Any], action: 
         return {"action": action, "decision": decision, "passes": passes, "approved": False, "opened": False, "how": how, "code": "", "subagent": not passes}
     opened = False
     system = systems.get(action.system) or {}
-    conn = str(system.get("base") or action.system)  # (smars-beta 2.0.17) a rider's system (`ssis` on a `sqlserver` connection) is opened with its connection
+    conn = str(system.get("base") or action.system)  # (smars-beta 2.0.18) a rider's system (`ssis` on a `sqlserver` connection) is opened with its connection
     scope = systems_mod.open_scope(system, action.env)  # 1.7.38: how far the person may open this connection: all, items or no (prod is always no)
     whole = not systems_mod.may_open(system, action.env)  # 1.8.51: the person may open this connection whole (QAT and PROD only when declared read-only)
     seen = not getattr(action, "blind", False) and getattr(action, "file_why", "") in ("", "destroy")  # 1.8.51: the gate saw all the call does (no unread file, no unseen input, no stray output file)

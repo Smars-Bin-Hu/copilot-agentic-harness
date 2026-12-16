@@ -104,7 +104,7 @@ KNOWN_POST = frozenset((
     "/api/desk", "/api/doctor-again", "/api/draft", "/api/export", "/api/extend", "/api/file", "/api/fileop", "/api/gh", "/api/guardon", "/api/held", "/api/hook-ack", "/api/host", "/api/inbox",
     "/api/intake", "/api/integrity", "/api/jobwatch", "/api/kb", "/api/language", "/api/live", "/api/machine", "/api/making", "/api/meter", "/api/pair", "/api/propose/dismiss", "/api/propose/start", "/api/queue",
     "/api/reach", "/api/ready", "/api/reboard", "/api/reopen", "/api/report/save", "/api/resume", "/api/retake", "/api/rewind", "/api/rounds", "/api/run", "/api/send", "/api/setting",
-    "/api/setup", "/api/shutdown", "/api/skill", "/api/status", "/api/storage", "/api/steer", "/api/stop", "/api/subagents", "/api/super", "/api/super/ask", "/api/super/clean", "/api/super/history",
+    "/api/setup", "/api/shutdown", "/api/skill", "/api/skills", "/api/status", "/api/storage", "/api/steer", "/api/stop", "/api/subagents", "/api/super", "/api/super/ask", "/api/super/clean", "/api/super/history",
     "/api/super/history/act", "/api/think", "/api/super/learned", "/api/super/loops", "/api/super/power", "/api/super/preview", "/api/super/pulse", "/api/super/recharge", "/api/super/route", "/api/super/seen", "/api/super/send",
     "/api/super/settings", "/api/super/day", "/api/super/stop", "/api/super/talk", "/api/super/undo", "/api/super/unqueue", "/api/tell", "/api/term", "/api/title", "/api/undo", "/api/unqueue", "/api/update", "/api/verdict", "/api/void",
     "/api/stream", "/api/state", "/api/notice", "/api/numbers", "/api/part", "/api/look",
@@ -468,6 +468,7 @@ class Board:
         self.short_kept: Optional[Dict[str, Any]] = None
         self.short_at = 0.0
         self.kb_view = kbview.View(root)
+        self.pins = skillsend.Pins(root)  # 2.0: the pins of the `/ Skill` menu, read once here; a click or a notice changes them (INTERFACE 6b)
         self.refresh = refresh
         self.link = link or vslink.VsLink(root, enabled=False)  # a board made without a link (the tests) has none
         self.link.open_view = self.open_view  # 1.9.x: with the hub, the connection's look takes the open tasks from the hub's rows and reads a task.json only when the hub's mark of that task moved
@@ -3055,7 +3056,7 @@ class Board:
                 self.sync_language()
             return dict(found, stamp=core_setup.stamp(self.root))
         if step == "folders":
-            return setupjob.browse(data.get("path"), str(data.get("kind")) == "file")
+            return setupjob.browse(data.get("path"), str(data.get("kind")) == "file", str(data.get("kind")) == "text")
         if step == "pick":
             return {"path": pickwindow.pick(say("setup.pick.prompt"), file=str(data.get("kind")) == "file").rstrip("/\\") or ""}
         if step == "refuse":
@@ -3156,7 +3157,9 @@ class Board:
                 return self.help.reset()
             raise CommandError(say("serve.refused.request"))
         if step == "menu":  # the `/ Skill` menu of Say something on a task page: every skill, and which only a person starts
-            return {"skills": skillsend.menu(self.root)}
+            names = self.pins.snapshot()[1]
+            listed, every = skillsend.menu_all(self.root, names)
+            return {"skills": listed, "all": every, "pinned": bool(names), "pins": names}
         if step == "options":  # the model picker of a dialog that sends to an agent (1.6.101): the models, the task's own model, and the default of a short one-off chat
             task = task_ops.resolve(self.root, str(data["task"])) if data.get("task") else ""
             own = chatsend.model_of(tasks.read(self.root, task) or {}) if task else None
@@ -4393,7 +4396,7 @@ def handler_for(board: Board) -> type:
 
         def route(self, path: str, data: Dict[str, Any]) -> None:
             """What the POST of `path` does, once its body is read and the front checks passed (split from `do_POST` in 1.9.x so that a call with a `cid` can be worked out on another thread by `Echo`)."""
-            self.quiet = path in READ_ONLY or (path in PREVIEWS and data.get("step") in ("preview", "steps", "check")) or (path == "/api/skill" and data.get("step") == "help") or (path == "/api/super/power" and data.get("on") is None)  # 1.9.x: no touch of the hub after this request (see `touching`). The Super switch without `on` is a read the page repeats every 0.4 s while Super opens or closes
+            self.quiet = path in READ_ONLY or (path in PREVIEWS and data.get("step") in ("preview", "steps", "check")) or (path == "/api/skill" and data.get("step") == "help") or (path == "/api/skills" and data.get("op") == "view") or (path == "/api/super/power" and data.get("on") is None)  # 1.9.x: no touch of the hub after this request (see `touching`). The Super switch without `on` is a read the page repeats every 0.4 s while Super opens or closes
             if path in ("/api/stream", "/api/state", "/api/part", "/api/look") and not board.paired(self.token()):  # 1.9.x: like /api/board
                 return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
             self.handled = True  # 1.9.x: past the front checks, a handler has it; what it may have changed is what the body names
@@ -4611,6 +4614,16 @@ def handler_for(board: Board) -> type:
                         print(say("serve.did", action="skill " + helpchat.SKILL, task="-"), flush=True)
                     return self.answer(200, {"result": result})
                 except Exception as error:  # noqa: BLE001 - a refusal is shown in the dialog
+                    return self.answer(409, {"error": str(error)})
+            if path == "/api/skills":  # 2.0: the Skills tab of the knowledge base window: view, pin, take in, keep one sentence (`skillsend.board_op`); the paired browser only. The pins reach other pages by the topic `skillpins`
+                if not board.paired(self.token()):
+                    return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
+                try:
+                    result = skillsend.board_op(board.root, board.pins, data)
+                    if data.get("op") in ("pin", "start", "keep"):
+                        print(say("serve.did", action="skills " + str(data.get("op")), task="-"), flush=True)
+                    return self.answer(200, {"result": result})
+                except (CommandError, ValueError) as error:
                     return self.answer(409, {"error": str(error)})
             if path == "/api/kb":  # the knowledge base window: reads only, but what a team knows is not for any page on this computer, so the paired browser only
                 if not board.paired(self.token()):

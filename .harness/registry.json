@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": "2.0.17",
+  "version": "2.0.18",
   "released": "2026-12-09",
   "copyright": "Smars Hu",
   "contributors": [
@@ -325,6 +325,11 @@
         ".harness/tests/test_reopen_page.py",
         ".harness/tests/test_domainskills.py",
         ".harness/tests/test_kindskills.py",
+        ".harness/tests/test_skillcatalog.py",
+        ".harness/tests/test_skillintake.py",
+        ".harness/tests/test_skillpins.py",
+        ".harness/tests/test_skillstab.py",
+        ".harness/tests/test_skillinject.py",
         ".harness/tests/test_kbtranslate.py",
         ".harness/tests/test_taskreview.py",
         ".harness/tests/test_reviewcheck.py",
@@ -336,6 +341,7 @@
         ".harness/tests/test_refs.py",
         ".harness/tests/test_standards.py",
         ".harness/tests/test_company.py",
+        ".harness/tests/test_skillsinplace.py",
         ".harness/tests/test_kbupdate.py",
         ".harness/tests/test_promote_delete.py",
         ".harness/tests/test_promote_push.py",

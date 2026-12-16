@@ -23,10 +23,60 @@
 .co-pop{position:fixed;z-index:2000;display:flex;flex-direction:column;gap:3px;max-width:min(420px,calc(100vw - 16px));max-height:min(46vh,360px);overflow:auto;padding:8px 11px;border:1px solid var(--line2);border-radius:10px;background:var(--card);color:var(--ink);box-shadow:var(--shadow);font:12px/1.45 var(--sans);overflow-wrap:anywhere}.co-pop[hidden]{display:none}
 .co-fact{display:flex;gap:10px}.co-fact span{flex:none;min-width:64px;color:var(--soft)}.co-fact b{font-weight:500}
 @media (max-width:560px){.co-skill,.co-file{flex-wrap:wrap}.co-sname,.co-file code{max-width:100%}.co-about{flex:1 1 100%}.co-pack{padding:9px 10px}}
-/* 1.7.38: Change beside Selected tools; the link to the domain skills */
+/* 1.7.38: Change beside Selected tools */
 .co-h .co-change{margin-left:auto;font-weight:400}
-.co-link{background:none;border:0;padding:0;color:inherit;font:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
-.co-domains{margin:8px 0 0}
 /* 1.7.38: a rule in no words is "N rules"; its patterns are in the small window */
 .co-lines .co-bare{color:var(--soft);cursor:default}
 .co-pat{display:block;font:11.5px var(--mono);color:var(--soft);overflow-wrap:anywhere}
+/* 2.0: the Skills tab (companytab.js `skills`): places, pins, the take-in card. The window's body is the container, so the rows follow its width and not the screen's. */
+.kb-body.co-stage{container:win/inline-size}
+.sk-find{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:0 0 10px}
+.sk-find input[type=search]{flex:1 1 200px;min-width:0;max-width:340px;height:28px;font-size:13px;padding:0 10px;border:1px solid var(--line2);border-radius:8px}
+.sk-who{flex:none;display:inline-flex;align-items:center;gap:5px}
+.sk-note{margin:4px 0 8px}
+.co-skill.sk-covered{opacity:.62}.co-skill.sk-covered .co-sname{text-decoration:line-through;text-decoration-thickness:1px}
+.co-skill .co-sname{flex:none}
+.pl-list{border-top:1px solid var(--line)}
+.co-group.pl{margin:0;border-bottom:1px solid var(--line)}
+.pl-row{display:grid;grid-template-columns:minmax(190px,230px) minmax(0,1fr) auto;gap:4px 14px;align-items:center;padding:9px 4px;cursor:pointer;color:var(--ink);font-size:13.5px;list-style:none}
+.pl-row::-webkit-details-marker{display:none}
+.pl-row .pl-name{font-weight:600;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.pl-row .pl-name::before{content:"\25B8";color:var(--soft);font-size:11px;width:10px}
+.co-group.pl[open]>.pl-row .pl-name::before{content:"\25BE"}
+.pl-row .pl-name .co-chip{font-weight:400}
+.pl-row .pl-when{color:var(--ink);font-size:12.5px}
+.pl-row .co-n{justify-self:end}
+.co-group.pl.empty .pl-row{opacity:.55}
+.co-group.pl summary .co-n{margin-left:0}
+.pl-body{padding:0 0 8px 18px}
+.pl-body .co-sub{margin-top:10px}
+@container win (max-width: 560px){.pl-row{grid-template-columns:minmax(0,1fr) auto}.pl-row .pl-when{grid-column:1/3;font-size:12px;color:var(--soft)}.pl-row .co-n{grid-row:1;grid-column:2}}
+.co-skill .sk-pin{flex:none;margin-left:auto;display:inline-grid;place-items:center;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:none;color:var(--soft);cursor:pointer;opacity:0}
+.co-skill:hover .sk-pin,.co-skill:focus-within .sk-pin,.sk-pin:focus-visible{opacity:1}
+.co-skill .sk-pin.on{opacity:1;color:var(--ink)}.sk-pin.on svg{fill:currentColor}
+.sk-pin:hover{background:var(--hover);color:var(--ink)}
+.sk-pinchip svg{width:12px;height:12px}.co-h .sk-pinchip{height:24px;font-size:12px;margin-left:4px}.co-h .sk-pinchip.on{background:var(--track)}
+.sk-ghost{border-top:1px solid var(--line);opacity:.55}.sk-ghost .act,.sk-ghost .sk-pin{flex:none;margin:0 0 0 auto;opacity:1}.sk-ghost .sk-pin svg{fill:none}
+.pl-choose{position:static;display:inline-flex;flex-direction:column;align-items:stretch;width:max-content;max-width:100%;margin:0 0 10px}
+.pl-choose .act{width:100%}
+.ti-card{margin:0 0 14px;padding:14px 16px;border:1px solid var(--line2);border-radius:14px;background:var(--card);display:grid;gap:16px}
+.ti-card.accent{border-left:3px solid var(--hot-dot)}
+.ti{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13.5px}
+.ti-from code{font:12.5px var(--mono);overflow-wrap:anywhere}
+.ti-arrow{font-size:14px}
+.ti-to{flex:1 1 220px;min-width:0;overflow-wrap:anywhere}
+.ti .ti-open{margin-left:auto;font-size:12.5px;color:var(--soft);text-decoration:underline;text-underline-offset:3px}
+.cf{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+@container win (max-width: 560px){.cf{grid-template-columns:minmax(0,1fr)}}
+.cf-box{display:grid;gap:8px;align-content:space-between;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}
+.cf-box blockquote{margin:0;font-size:14px;line-height:1.5;overflow-wrap:anywhere}
+.cf-from{font-size:11.5px;color:var(--soft);font-family:var(--mono);overflow-wrap:anywhere}
+.cf-box .act{justify-self:start;margin:0}
+.cf-box.kept{border-color:var(--ink);background:var(--card)}
+.cf-box.kept .act{border-color:transparent;padding-left:0;font-weight:600;gap:5px}
+.cf-box.off{opacity:.5}
+.pr-row{display:flex;align-items:center;gap:12px;padding-top:14px;border-top:1px solid var(--line)}
+.pr-l{font-size:13px;color:var(--soft);flex:1}
+.pr-row .act{margin:0}
+.sk-general .act{flex:none;margin:0 0 0 auto}
+.sk-find .sk-of{font-size:12px;color:var(--soft);margin-left:auto}

@@ -7,10 +7,11 @@ session no longer finds its task. This copies all of it; the old copy is not cha
 
 Without `--apply` nothing is written (an agent may run that). With it, only a person at a terminal may run it.
 Never overwritten: what the new copy already has is skipped and listed, so a run can be repeated.
-Not carried: `runtime/capture/` (debug input, large, holds code), `runtime/board-serve.json` (the old process's port),
+Not carried: `runtime/capture/` (debug input, large, holds code), `runtime/board-serve.json` (the old process's port), `runtime/skillcache.json` (keyed by the old copy's paths),
 the target repositories (outside the harness), the short command (in PATH; `doctor` says when it points at the old copy).
-Shipped files the company changed (the code standards, the knowledge base instructions, `domain-*` skills and the skills that start with the company's `skill_prefix`) are carried
-when git in the old copy says they were changed there. Any other changed file is only listed. Then `company sync`: the copies in `.github/` come from the company content of the knowledge base.
+Shipped files the company changed (the code standards, the knowledge base instructions) are carried
+when git in the old copy says they were changed there. Any other changed file is only listed. Every skill folder of the old `.github/skills/` is carried but the harness's own and the unchanged copies the harness made of
+company or pack skills (they are read where they are kept); what is not carried is named. Then `company sync`: the copies in `.github/` come from the company content of the knowledge base.
 """
 
 from __future__ import annotations
@@ -32,8 +33,8 @@ GOALS_DIR = ".workspace/goals"
 REPORTS_DIR = ".workspace/reports/tasks"
 POLICIES_DIR = ".harness/policies"
 SKILLS_DIR = ".github/skills"
-DOMAIN_PREFIX = "domain-"
-RUNTIME_LEFT_OUT = {"capture", "board-serve.json"}
+HARNESS_WORDS = ("harness", "generic")  # the first word of the skills the harness ships (`domain-*` are the company's)
+RUNTIME_LEFT_OUT = {"capture", "board-serve.json", "skillcache.json"}  # the last: it is keyed by the paths of the old copy
 SUPER_DIR = ".workspace/super"  # the home of the super agent: carried file by file, like `runtime/`
 COMPANY_FILES = (".harness/standards/code-standards.md", ".github/instructions/knowledgebase.instructions.md")
 PLACEHOLDER = {"README.md", ".gitkeep"}  # what an empty knowledge base ships with
@@ -195,7 +196,7 @@ class Plan:
             self.copy("knowledge-base", KB_DIR, "dir", source, target)  # copied whole; counting its files (its .git too) only cost time
 
     def company(self, old: Path, root: Path, before: Optional[List[str]], now: Optional[List[str]]) -> None:
-        """Shipped files the company changed, and the `domain-*` skills and the `<skill_prefix>-*` skills it added. Carried only when git in the old copy says it changed them."""
+        """Shipped files the company changed: carried only when git in the old copy says it changed them. Then the skills of the old `.github/skills/` (`skills`)."""
         for relative in COMPANY_FILES:
             source, target = old / relative, root / relative
             if not source.is_file() or (target.is_file() and source.read_bytes() == target.read_bytes()):
@@ -208,17 +209,41 @@ class Plan:
                 self.skip(relative, say("reinstall.why.both_changed"))
             else:
                 self.copy("company", relative, "file", source, target)
-        skills = old / SKILLS_DIR
-        if skills.is_dir():
-            company = old_prefix(old) or skillcheck.company_prefix(root)  # the company's own skills: the old copy says which word they start with
-            names = {item for pattern in (f"{DOMAIN_PREFIX}*", f"{company}-*" if company else "") if pattern for item in skills.glob(pattern)}
-            for item in sorted(names):
-                if not item.is_dir():
-                    continue
-                if (root / SKILLS_DIR / item.name).exists():
-                    self.skip(f"{SKILLS_DIR}/{item.name}", say("reinstall.why.exists"))
-                else:
-                    self.copy("company", f"{SKILLS_DIR}/{item.name}", "dir", item, root / SKILLS_DIR / item.name)
+        self.skills(old, root)
+
+    def skills(self, old: Path, root: Path) -> None:
+        """Every skill folder of the old `.github/skills/` is carried, but the harness's own (`harness-*`, `generic-*`) and the copies the harness made of a company or pack skill that nobody changed
+        (`company.prove_copy` in the old copy: `same`): those are read where they are kept. A copy that was changed, one with no source to prove it by, a link, a `domain-*` skill and a person's own skill
+        all come over: nothing a person owns is left behind. What is not carried and is not shipped here again is named in `skipped`. What this copy has already is kept."""
+        folder = old / SKILLS_DIR
+        if not folder.is_dir():
+            return
+        made: List[str] = []
+        gone: List[str] = []
+        for item in sorted(folder.iterdir()):
+            name = item.name
+            if name.startswith(".") or not item.is_dir():
+                continue
+            own = name.split("-")[0] in HARNESS_WORDS
+            if (root / SKILLS_DIR / name).exists():
+                if not own:
+                    self.skip(f"{SKILLS_DIR}/{name}", say("reinstall.why.exists"))
+                continue
+            if own:
+                gone.append(name)
+                continue
+            try:
+                state = company_content.prove_copy(old, name)[0]
+            except Exception:  # noqa: BLE001 - a source that cannot be read proves nothing: the skill is carried
+                state = "unproven"
+            if state == "same":
+                made.append(name)
+            else:
+                self.copy("company", f"{SKILLS_DIR}/{name}", "dir", item, root / SKILLS_DIR / name)
+        for names, why in ((made, "reinstall.why.copy_made"), (gone, "reinstall.why.shipped_gone")):
+            if names:
+                more = f" (+{len(names) - LEFT_ALONE_SHOWN})" if len(names) > LEFT_ALONE_SHOWN else ""
+                self.skip(f"{SKILLS_DIR}/" + ", ".join(names[:LEFT_ALONE_SHOWN]) + more, say(why))
 
 
 def old_prefix(old: Path) -> str:

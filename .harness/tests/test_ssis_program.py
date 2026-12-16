@@ -1,4 +1,4 @@
-"""smars-beta 2.0.17: the program of the `ssis` tool pack (`ssis deploy`), run against fake programs.
+"""smars-beta 2.0.18: the program of the `ssis` tool pack (`ssis deploy`), run against fake programs.
 
 The fakes are small Python scripts in a temp folder that is first on PATH: `devenv.com`, `ISDeploymentWizard.exe` and `sqlcmd`. Each writes its arguments to `calls.jsonl` and prints a canned answer
 that the test sets with files in the same folder (`<name>.exit`, `<name>.out`). The real programs (Visual Studio, the deploy wizard, a SQL Server) are for the Windows test plan, not here."""

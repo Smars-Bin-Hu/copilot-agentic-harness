@@ -13,52 +13,39 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from . import skillcheck, tasks
+from . import skillcatalog, tasks
 
-SKILLS_DIR = ".harness/skills"
+SKILLS_DIR = skillcatalog.KEPT_DIR
 KIND_KEY = "task-kind"
 
 
 def kinds_of(fields: Dict[str, str]) -> List[str]:
     """The task kinds a skill names in `task-kind` (one, or several with commas), lowercase, as written: `bad_kinds` says which are not kinds."""
-    return [word.strip().lower() for word in str(fields.get(KIND_KEY, "")).strip("[] ").split(",") if word.strip()]
+    return skillcatalog.words(fields, KIND_KEY)
 
 
 def bad_kinds(fields: Dict[str, str]) -> List[str]:
     return [kind for kind in kinds_of(fields) if kind not in tasks.KINDS]
 
 
+def _kept(root: Path) -> List[Dict[str, Any]]:
+    """The catalog's entries of the places that are the harness's own and not listed by Copilot: `.harness/skills/`."""
+    return [item for item in skillcatalog.entries(root, ("harness",)) if not item["listed"]]
+
+
 def pages(root: Path) -> List[Path]:
-    base = root / SKILLS_DIR
-    try:
-        items = sorted(base.iterdir()) if base.is_dir() else []
-    except OSError:
-        items = []
-    return [item / "SKILL.md" for item in items if (item / "SKILL.md").is_file()]
+    return [item["folder"] / skillcatalog.SKILL_FILE for item in _kept(root)]
 
 
 def folders(root: Path) -> List[Path]:
     """Every skill folder here, for `skill check`."""
-    return [page.parent for page in pages(root)]
+    return [item["folder"] for item in _kept(root)]
 
 
 def skills(root: Path, kind: Optional[str] = None) -> List[Dict[str, Any]]:
-    """The skills kept here (only those of `kind` when given): name, description, kinds, who starts it, path."""
-    out: List[Dict[str, Any]] = []
-    for page in pages(root):
-        try:
-            fields, _body = skillcheck.frontmatter(page.read_text(encoding="utf-8", errors="replace"))
-        except OSError:
-            continue
-        kinds = kinds_of(fields)
-        if kind is not None and kind not in kinds:
-            continue
-        user_only = str(fields.get("disable-model-invocation", "")).lower() == "true"
-        out.append({
-            "name": fields.get("name") or page.parent.name, "description": fields.get("description", ""), "kinds": kinds,
-            "start": "user-only" if user_only else "agent", "path": page.relative_to(root).as_posix(),
-        })
-    return out
+    """The skills kept here (only those of `kind` when given): name, description, kinds, who starts it, path. Read through the catalog."""
+    return [{"name": item["name"], "description": item["description"], "kinds": item["attrs"]["kinds"], "start": item["start"], "path": item["path"]}
+            for item in _kept(root) if kind is None or kind in item["attrs"]["kinds"]]
 
 
 WHEN_MAX = 1024  # characters of a description in the list with reasons (the most `skill check` lets a description have)
@@ -86,14 +73,8 @@ def hint(root: Path, kind: str, reasons: bool = False) -> str:
 
 
 def page_of(root: Path, name: str) -> Optional[Path]:
-    """The SKILL.md of a skill by its name, in `.github/skills/` or here (a plain name only: never a path)."""
-    if not skillcheck.NAME.match(name or ""):
-        return None
-    for base in (root / skillcheck.SKILLS_DIR, root / SKILLS_DIR):  # a name in both: the one Copilot loads, as `all_pages`
-        page = base / name / "SKILL.md"
-        if page.is_file():
-            return page
-    return None
+    """The SKILL.md of a skill by its name, in `.github/skills/` or here (a plain name only: never a path). The catalog's `page_of` finds a skill in any place; this one is the harness's own two."""
+    return skillcatalog.page_of(root, name, ("harness",))
 
 
 def kept(root: Path, name: str) -> bool:
@@ -111,30 +92,14 @@ def call(root: Path, name: str) -> str:
 
 def all_pages(root: Path) -> List[Path]:
     """The SKILL.md of every skill of this copy that is a file in it: `.github/skills/`, then those kept here (a name in both: the one Copilot loads)."""
-    base = root / skillcheck.SKILLS_DIR
-    try:
-        loaded = sorted(base.glob("*/SKILL.md")) if base.is_dir() else []
-    except OSError:
-        loaded = []
-    have = {page.parent.name for page in loaded}
-    return sorted(loaded + [page for page in pages(root) if page.parent.name not in have], key=lambda page: page.parent.name)
+    found: Dict[str, Path] = {}
+    for item in skillcatalog.entries(root, ("harness",)):
+        found.setdefault(item["folder"].name, item["folder"] / skillcatalog.SKILL_FILE)
+    return [found[name] for name in sorted(found)]
 
 
 def budget(root: Path) -> Dict[str, Any]:
-    """What every chat carries: the count of the skills in `.github/skills/` and the bytes of their names and descriptions; and the same for the skills kept here."""
-    def total(found: List[Path]) -> Dict[str, int]:
-        size = 0
-        for page in found:
-            try:
-                fields, _body = skillcheck.frontmatter(page.read_text(encoding="utf-8", errors="replace"))
-            except OSError:
-                continue
-            size += len((fields.get("name") or page.parent.name).encode("utf-8")) + len(str(fields.get("description", "")).encode("utf-8"))
-        return {"skills": len(found), "bytes": size}
-
-    base = root / skillcheck.SKILLS_DIR
-    try:
-        loaded = [item / "SKILL.md" for item in sorted(base.iterdir()) if (item / "SKILL.md").is_file()] if base.is_dir() else []
-    except OSError:
-        loaded = []
-    return {"every_chat": total(loaded), "on_demand": total(pages(root))}
+    """What every chat carries: the count of the skills in `.github/skills/` and the bytes of their names and descriptions; and the same for the skills kept here. Both of the harness's own places;
+    `skillcatalog.budget` counts every place."""
+    mine = skillcatalog.entries(root, ("harness",))
+    return {"every_chat": skillcatalog.weight(item for item in mine if item["listed"]), "on_demand": skillcatalog.weight(item for item in mine if not item["listed"])}

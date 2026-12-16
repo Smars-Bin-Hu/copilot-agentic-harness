@@ -22,7 +22,7 @@ from support import HarnessTestCase
 from test_board_enter import StubLink, clean, item, settled
 from test_boardserve import ServeCase
 
-from core import ahp, config, launchenv, messages, programs, setup, targets, wizard
+from core import ahp, config, launchenv, messages, programs, setup, skillcatalog, targets, wizard
 from core import connections as conn_core
 from modules.task import boardserve, ready, setupjob, vslink
 
@@ -618,7 +618,8 @@ class SaveTests(HarnessTestCase):
         ran["git"]()
         ran["sync"]()
         self.assertEqual(read_user(self.root).get("skill_prefix"), "fern")
-        self.assertTrue((self.root / ".github" / "skills" / "fern-check" / "SKILL.md").is_file())
+        self.assertFalse((self.root / ".github" / "skills" / "fern-check").exists(), "2.0: a company skill is read in the knowledge base, not copied")
+        self.assertIn("fern-check", [item["name"] for item in skillcatalog.entries(self.root, owners=["company"])])
 
     def test_a_word_the_person_set_is_never_replaced_by_the_knowledge_base(self) -> None:
         self.kb_with_skills("fern")

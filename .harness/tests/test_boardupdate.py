@@ -115,6 +115,19 @@ class UpdateOverHttp(ServeCase):
         self.assertEqual((found["stage"], found["code"]), ("install", "pair-me"))
         self.board.next_code = ""
 
+    def test_a_failed_install_names_the_file(self) -> None:
+        # 1.9.46: a failure on a work computer said only "mixed"; the error and the file now come with the words
+        self.board.update_write("failed", "99.0.0", self.have, None, "mixed", "PermissionError: docs/x.md")
+        for language in ("en", "zh"):
+            with mock.patch.dict(os.environ, {"HARNESS_LANGUAGE": language}):
+                messages.reset()
+                found = self.update()
+                self.assertTrue(found["words"].startswith(messages.text("update.why.mixed")), found["words"])
+                self.assertIn("PermissionError: docs/x.md", found["words"])
+        self.board.update_write("failed", "99.0.0", self.have, None, "network", "PermissionError: docs/x.md")
+        self.assertNotIn("docs/x.md", self.update()["words"])  # only a failed write says a file
+        messages.reset()
+
     def test_a_failure_has_its_words_in_both_languages(self) -> None:
         for why in ("network", "timeout", "git", "badzip", "version", "write", "busy"):
             self.board.update_write("failed", "99.0.0", self.have, None, why)

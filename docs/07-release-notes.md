@@ -1104,6 +1104,15 @@ To see which version you have: `harness --version`.
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
 
+## 2.0.17 (2026-12-15)
+
+Holds 1.9.43, as 2.0.16, and this of its own.
+
+### Added
+
+- **The SSIS tool pack** (`ssis`, 0.1.0): `ssis deploy --server <host,port> --project <.dtproj> --to /SSISDB/<folder>/<project>` builds the whole SSIS project with Visual Studio's `devenv.com`, deploys the `.ispac` with `ISDeploymentWizard`, and shows the project's versions in SSISDB with the `sqlcmd` call that rolls back. It rides on the `sqlserver` connections (no connection or sign-in of its own): on DEV and IST a deploy waits for you, or runs when you opened that connection for the task; on QAT and PROD it is refused. `ISDeploymentWizard`, `SSISDeploy`, `dtutil` and `devenv` called directly are refused. Turn it on with `sqlserver`: `{"use": ["sqlserver", "ssis"]}`.
+- A connection type may ride on another (`uses` in a type file, [the tool pack protocol](../.harness/contracts/toolpack/README.md)).
+
 ## 2.0.16 (2026-12-15)
 
 Holds 1.9.43 (the checker, on by default), and this of its own. The ADO tool pack stays 0.6.3-smars.10.

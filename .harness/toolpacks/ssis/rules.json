@@ -1,0 +1,20 @@
+{
+  "systems": {
+    "ssis-other": {
+      "reach": {
+        "cli": [
+          "isdeploymentwizard",
+          "ssisdeploy",
+          "dtutil",
+          "devenv",
+          "devenv.com"
+        ]
+      },
+      "env": "none",
+      "blocked": {
+        "en": "The gate cannot tell which server this program deploys to (`devenv /Deploy` uses the server written in the project). Deploy with `ssis deploy --server <host,port> --project <.dtproj> --to /SSISDB/<folder>/<project>` on a sqlserver connection (`harness connections find <words>`): the gate judges that, and a person can approve it. To build, `ssis deploy` builds too.",
+        "zh": "gate 看不出这个程序会部署到哪台服务器（`devenv /Deploy` 用的是项目里写的服务器）。请用 `ssis deploy --server <host,port> --project <.dtproj> --to /SSISDB/<文件夹>/<项目>`，部署到一个 sqlserver 连接上（`harness connections find <词>`）：gate 判断得了它，需要时用户也能批准。要编译的话，`ssis deploy` 也会编译。"
+      }
+    }
+  }
+}

@@ -71,11 +71,34 @@ def types(root: Path, guard: bool = False) -> Dict[str, Dict[str, Any]]:
             continue
         if isinstance(kind, dict) and kind.get("via") == "mcp" and not mcp:  # MCP is not allowed here: the type is not offered
             continue
+        if isinstance(kind, dict) and kind.get("uses") is not None:  # a rider is no connection type: no connection is made of it (`riders`)
+            continue
         if isinstance(kind, dict) and kind.get("type") and str(kind["type"]) not in found:
             found[str(kind["type"])] = dict(kind, toolpack=pack_name)  # its connections' systems are the tool pack's: Open to the agent leaves them closed
             own = toolpacks.own_commands(item, kind)  # 1.7.38: a pack that lists the subcommands of its own program: the gate refuses any other word after it
             if own and "commands" not in kind:
                 found[str(kind["type"])]["commands"] = own
+    return found
+
+
+def riders(root: Path, guard: bool = False) -> Dict[str, Dict[str, Any]]:
+    """(smars-beta 2.0.17) The types that ride on another type's connections (`"uses": "sqlserver"`), `{name: kind}`, of the packs the gate reads. A pack that is off brings none: its program
+    is then refused as the program of a pack that is off (`unconnected`). A rider brings a program and its gate rules; the connection, its sign-in and its test stay the other type's. `derived` makes one system for each
+    connection of that type, named `<alias>__<rider>`, with `base` the connection's alias: opening the connection for a task opens the rider's calls on it too."""
+    from . import toolpacks
+
+    found: Dict[str, Dict[str, Any]] = {}
+    for pack_name, path, item in toolpacks.typed_entries(root, guard):
+        try:
+            kind = json.loads(path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(kind, dict) or kind.get("uses") is None or not kind.get("type") or str(kind["type"]) in found:
+            continue
+        found[str(kind["type"])] = dict(kind, toolpack=pack_name)
+        own = toolpacks.own_commands(item, kind)
+        if own and "commands" not in kind:
+            found[str(kind["type"])]["commands"] = own
     return found
 
 
@@ -87,7 +110,7 @@ def _say_text_ok(text: Any) -> bool:
 
 
 TYPE_KEYS = ("type", "label", "description", "via", "env", "fields", "auth", "test", "expect", "denied", "down", "signin_lost", "cli", "match", "command", "commands", "verbs", "target", "rules", "show", "say", "body",
-             "open", "openable", "item", "link", "input", "reads", "writes", "refuse", "directives", "functions", "outputs", "pin", "free", "call", "toolpack")  # every top-level key of a type file (the protocol's list; `toolpack` is put in by `types` when it loads one); a key not here is a typo (1.7.38, L8)
+             "open", "openable", "item", "link", "input", "reads", "writes", "refuse", "directives", "functions", "outputs", "pin", "free", "call", "toolpack", "uses")  # every top-level key of a type file (the protocol's list; `toolpack` is put in by `types` when it loads one); a key not here is a typo (1.7.38, L8)
 
 
 def type_problems(kind: Dict[str, Any]) -> List[str]:
@@ -103,18 +126,29 @@ def type_problems(kind: Dict[str, Any]) -> List[str]:
         out.append(f"types.{name}: `via` is one of {', '.join(VIAS)}")
     if kind.get("env") not in (None, "none"):  # 1.7.38: `"env": "none"` says the type has no environments (a ticket board)
         out.append(f"types.{name}: `env` is `none` (a type with no environments), or left out")
-    if not isinstance(kind.get("fields", {}), dict) or (kind.get("via") != "mcp" and not kind.get("fields")):
+    if kind.get("uses") is not None:  # (smars-beta 2.0.17) a type that rides on the connections of another type (`ssis` on `sqlserver`): it has no connections, sign-in or test of its own
+        if not isinstance(kind["uses"], str) or not kind["uses"].strip() or kind["uses"] == name:
+            out.append(f"types.{name}: `uses` is the name of another connection type")
+        if not kind.get("cli") or not kind.get("match"):
+            out.append(f"types.{name}: a type with `uses` names its program (`cli`) and how a call names the connection (`match`)")
+        for key in ("auth", "test", "via"):
+            if kind.get(key) is not None:
+                out.append(f"types.{name}: a type with `uses` has no `{key}`: the connection's own type has it")
+        if not isinstance(kind.get("fields", {}), dict):
+            out.append(f"types.{name}: `fields` (optional with `uses`) gives defaults of the connection's fields")
+    elif not isinstance(kind.get("fields", {}), dict) or (kind.get("via") != "mcp" and not kind.get("fields")):
         out.append(f"types.{name}: `fields` names what a connection of this type needs (host, port, org, ...)")
     if kind.get("via") == "mcp":
         return out
-    if not isinstance(kind.get("auth"), dict) or not kind["auth"]:
+    rider = kind.get("uses") is not None
+    if not rider and (not isinstance(kind.get("auth"), dict) or not kind["auth"]):
         out.append(f"types.{name}: `auth` names at least one way in")
     for mode, auth in (kind.get("auth") or {}).items():
         if not isinstance(auth, dict) or auth.get("identity") not in IDENTITIES:
             out.append(f"types.{name}.auth.{mode}: `identity` is one of {', '.join(IDENTITIES)}")
         elif auth.get("needs") is not None and (not isinstance(auth["needs"], list) or not all(isinstance(one, str) and re.match(r"^[\w.\-]+$", one) for one in auth["needs"])):
             out.append(f"types.{name}.auth.{mode}.needs: a list of program names")
-    if not test_command(kind):
+    if not rider and not test_command(kind):
         out.append(f"types.{name}: `test` is the command that tests the way in (or {{\"command\": ..., \"timeout\": seconds}})")
     if isinstance(kind.get("test"), dict):
         wait = kind["test"].get("timeout", 1)
@@ -475,7 +509,7 @@ def unconnected(root: Path, systems: Dict[str, Any]) -> Dict[str, Any]:
                 continue
             words, default = _free_words(kind)
             system: Dict[str, Any] = {"reach": {"cli": programs}, "env": "none", "toolpack": pack,
-                                      "noconn": {"type": str(kind.get("type") or path.stem), "free": words, "default": default, "pin": kind["pin"] if isinstance(kind.get("pin"), dict) else None}}
+                                      "noconn": {"type": str(kind.get("uses") or kind.get("type") or path.stem), "free": words, "default": default, "pin": kind["pin"] if isinstance(kind.get("pin"), dict) else None}}
             for key in ("verbs", "reads", "writes", "refuse", "input", "directives", "functions", "outputs"):  # what the refuse list needs to read the statements of the call
                 if kind.get(key) is not None:
                     system[key] = kind[key]
@@ -631,6 +665,7 @@ def derived(root: Path, tools_policy: Dict[str, Any]) -> Dict[str, Dict[str, Any
 
     known, env, wrapped = types(root, guard=True), read_env(root), set(state(root).get("wrap") or [])
     on = toolpacks.active(root)
+    riding = riders(root, guard=True)
     out: Dict[str, Dict[str, Any]] = {}
     for alias, server in listed(root).items():
         kind = known.get(str(server.get("type")))
@@ -663,7 +698,27 @@ def derived(root: Path, tools_policy: Dict[str, Any]) -> Dict[str, Dict[str, Any
         if server.get("open") is not None and outside.scope_rule(server["open"], str(server.get("env") or "")) == outside.NO:
             system["locked"] = True  # the company closed this connection: it is never opened
         out[alias] = system
+        for name, rider in riding.items():  # (smars-beta 2.0.17) a type that rides on this connection's type: its program reaches this connection too
+            if str(rider.get("uses")) == str(server.get("type")) and not type_problems(rider):
+                out[f"{alias}__{name}"] = _rider_system(rider, kind, server, alias)
     return {alias: system for alias, system in out.items() if alias not in (tools_policy.get("systems") or {})}
+
+
+def _rider_system(rider: Dict[str, Any], kind: Dict[str, Any], server: Dict[str, Any], alias: str) -> Dict[str, Any]:
+    """The system of a rider (`uses`) on one connection: the rider's program and gate rules, the connection's fields and environment. `base` is the connection: the gate looks there for
+    whether the person opened it. Never `access`: a QAT or PROD connection declared read-only may be opened for its reads, and that must not open the rider's calls (a deploy is no read).
+    No `needs`: the connection's own system probes it."""
+    fields = dict(kind.get("fields") or {}, **(rider.get("fields") or {}))
+    values = {field: (server.get(field) if server.get(field) not in (None, "") else (spec or {}).get("default", "")) for field, spec in fields.items() if isinstance(spec, dict)}
+    system: Dict[str, Any] = {"reach": {"cli": rider["cli"], "when": _fill(rider["match"], values, escape=True)}, "env": server["env"], "base": alias}
+    for key in ("verbs", "target", "show", "rules", "say", "body", "toolpack", "openable", "item", "link", "commands", "command", "input", "reads", "writes", "refuse", "directives", "functions", "outputs", "pin"):
+        if rider.get(key) is not None:
+            system[key] = rider[key]
+    system["open"] = connection_scope(rider, server)
+    system["connection"] = True
+    if server.get("open") is not None and outside.scope_rule(server["open"], str(server.get("env") or "")) == outside.NO:
+        system["locked"] = True
+    return system
 
 
 def type_scope(kind: Dict[str, Any], env: str) -> str:

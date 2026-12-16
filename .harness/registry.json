@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": "2.0.16",
+  "version": "2.0.17",
   "released": "2026-12-09",
   "copyright": "Smars Hu",
   "contributors": [
@@ -488,7 +488,9 @@
         ".harness/tests/test_c13_d5.py",
         ".harness/tests/test_launchenv.py",
         ".harness/tests/test_ticketflow.py",
-        ".harness/tests/test_toolpacks.py"
+        ".harness/tests/test_toolpacks.py",
+        ".harness/tests/test_gate_ssis.py",
+        ".harness/tests/test_ssis_program.py"
       ],
       "retire_when": "Copilot itself supports limiting writes by path and can refuse dangerous terminal commands. The guardrails and the write scope of a task do not retire"
     },

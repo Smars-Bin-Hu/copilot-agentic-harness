@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "name": "ssis",
+  "version": "0.1.0",
+  "harness": "2.0.17",
+  "description": "SSIS through its own program `ssis`: `ssis deploy` builds an SSIS project into an .ispac with Visual Studio's devenv.com and deploys it to the SSIS catalog (SSISDB) of a SQL Server connection with ISDeploymentWizard, then shows the project's versions and the call that rolls back. It rides on the sqlserver pack's connections: no connection or sign-in of its own. On DEV and IST a deploy waits for the person, or runs when they opened the connection; on QAT and PROD it is refused.",
+  "needs": {
+    "programs": [
+      "sqlcmd"
+    ],
+    "trust": []
+  },
+  "commands": [
+    "deploy"
+  ]
+}

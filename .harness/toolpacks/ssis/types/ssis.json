@@ -1,0 +1,88 @@
+{
+  "type": "ssis",
+  "label": "SSIS deploy",
+  "uses": "sqlserver",
+  "description": "Rides on the connections of type sqlserver: `ssis deploy --server <host,port> ...` reaches the SSIS catalog of the connection with that server. The connection, its Windows account and its test are the sqlserver type's.",
+  "cli": [
+    "ssis"
+  ],
+  "match": "--server(?:\\s+|=)\"?{host},{port}(?![\\w.,-])",
+  "pin": {
+    "options": [
+      "--server"
+    ],
+    "fold": [
+      [
+        "^tcp:",
+        ""
+      ],
+      [
+        "\\s*,\\s*",
+        ","
+      ],
+      [
+        "(?<!:):(\\d+)$",
+        ",\\1"
+      ],
+      [
+        "\\.(?=,|$)",
+        ""
+      ],
+      [
+        ",0+(?=\\d)",
+        ","
+      ],
+      [
+        "^([^,]+)$",
+        "\\1,1433"
+      ]
+    ],
+    "free": [
+      "--help",
+      "-h",
+      "--version"
+    ]
+  },
+  "verbs": [
+    {
+      "pattern": "\\bdeploy\\b",
+      "verb": "exec"
+    }
+  ],
+  "rules": {
+    "dev": {
+      "exec": "outbox"
+    },
+    "ist": {
+      "exec": "outbox"
+    },
+    "qat": {
+      "exec": "deny"
+    },
+    "prod": {
+      "exec": "deny"
+    }
+  },
+  "open": {
+    "dev": "all",
+    "ist": "all",
+    "*": "no"
+  },
+  "target": "--to(?:\\s+|=)\"?(/SSISDB/[^\\s\"]+)",
+  "say": [
+    {
+      "pattern": "\\bdeploy\\b.*--project(?:\\s+|=)\"?([^\"]+?\\.dtproj)\"?(?:\\s|$).*--to(?:\\s+|=)\"?(/SSISDB/[^\\s\"]+)",
+      "text": {
+        "en": "Deploy the SSIS project {1} to {2}",
+        "zh": "把 SSIS 项目 {1} 部署到 {2}"
+      }
+    },
+    {
+      "pattern": "\\bdeploy\\b.*--to(?:\\s+|=)\"?(/SSISDB/[^\\s\"]+)",
+      "text": {
+        "en": "Deploy an SSIS project to {1}",
+        "zh": "把一个 SSIS 项目部署到 {1}"
+      }
+    }
+  ]
+}

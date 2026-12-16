@@ -117,6 +117,7 @@ SYSTEMS_SCHEMA = {
             "blocked": {"type": ["string", "object"], "minLength": 1},  # 1.7.38 (C13 F2): a program (or code) the gate cannot judge: every call of it is refused with this text (a string, or {"en": ..., "zh": ...}), which says what to do instead
             "broken": {"type": "string", "minLength": 1},  # 1.7.38 (G-1): written by the harness for a tool pack whose type file or rules file is faulty: what is wrong. Every call of the programs it lists is held (it owns them before any other system)
             "openable": {"type": "boolean"},
+            "base": {"type": "string", "minLength": 1},  # (smars-beta 2.0.17) a rider's system (`ssis` on a `sqlserver` connection): the connection it rides on; the gate looks there for whether it is opened
             "connection": {"type": "boolean"},  # (1.8.51) derived from a connection of the list: the Open to the agent dialog may open it
             "access": {"enum": ["read-only"]},  # (1.8.51) the account only reads: QAT and PROD may then be opened
             "locked": {"type": "boolean"},  # (1.8.51) the company wrote `open: no` on the connection

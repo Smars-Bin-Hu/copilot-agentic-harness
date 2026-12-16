@@ -9,9 +9,20 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
-## Unreleased
+## 1.9.47 (2026-12-16)
 
-In the next release.
+The gate on an opened connection, measured again with the fence experiment (576 calls): with the checker, every dropped database, schema, user or login is stopped, and no safe change on an opened DEV or IST becomes a card ([docs/12](12-guardrails-and-gate.md#after-the-fixes-2026-12-16)).
+
+### Changed
+
+- **A dropped database, schema, user or login is still yours on an opened connection.** The SQL Server pack (1.3.7) has a `grave` list: on DEV and IST such a call is a card with no Open button, on QAT and PROD it is refused. A dropped table, a `TRUNCATE`, a `DELETE` or `UPDATE` with no filter pass an opened DEV or IST as before. SQL run from a variable (`EXEC(@sql)`, `sp_executesql @stmt`) is on the list too: the gate cannot see what it drops.
+- **A script that writes to a database goes to the checker.** It passes when every connection it reaches is opened for the task and none is PROD; a closed connection, a server the harness cannot place, or a dropped database is a card. With the checker off it is a card, as before.
+
+### Fixed
+
+- The checker took a database name every environment shares, or the words "read-only", as PROD.
+- `Q="DROP SCHEMA s"; sqlcmd -Q "$Q"` was read as the statement `DROP` and passed an opened connection.
+- The checker passed an answer of `write` or `read` before it looked at a dropped database or at which connections are opened.
 
 ### Added
 

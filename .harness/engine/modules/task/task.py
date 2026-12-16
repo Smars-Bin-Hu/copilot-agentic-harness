@@ -225,6 +225,7 @@ def attach(root: Path, raw_task: str, session_id: str, surface: str = "vscode", 
                     if taskreopen.checks_running(data):  # a new round would move DEV/ away under the check after the close (review 1 of 1.8.21)
                         raise CommandError(say("reopen.refused.checks", task=name_of(task)))
                 if data.get("status") == "closed":
+                    data.pop("deliver_taken", None)  # `tasklife.TAKEN`
                     data.pop("deliver", None)  # 1.9.32: the delivery belonged to the round that was closed; a Stop of the reopened task must not offer it again
                 if state_now == "done":
                     new_round = True
@@ -497,6 +498,7 @@ def close(root: Path, raw_task: str = "", reason: str = "", todo_open: str = "",
         if data["promote"]["state"] == "partial":
             raise CommandError(say("task.promote.partial.open", task=task))
         data["status"] = "closed"
+        data.pop("deliver_taken", None)  # `tasklife.TAKEN`
         note(data, "close", reason.strip() + (f" ({len(left)} TODO step(s) not ticked: {todo_open.strip()})" if left else ""))
         if left and todo_note.strip():
             with open(tasks.task_dir(root, task) / tasks.TODO_FILE, "a", encoding="utf-8") as handle:
@@ -1085,17 +1087,30 @@ def write_review(root: Path, task: str, data: Dict[str, Any], result: Dict[str, 
     return rel(root, path)
 
 
+def require_promotable(root: Path, task: str, data: Dict[str, Any]) -> Dict[str, Any]:
+    """The task is open, its plan is approved and it was not promoted yet. Its promote record."""
+    require_open(data)
+    require_plan(root, task, data)
+    record = data["promote"]
+    if record["state"] == "done":
+        raise CommandError(say("promote.done_already"))
+    if record["state"] == "partial":
+        raise CommandError(say("promote.partial.before", recover=recover_command(task)))
+    return record
+
+
 def run_promote(root: Path, raw_task: str, dry_run: bool) -> Dict[str, Any]:
+    from . import completion, taskreview, tasksnap  # they need this module
+
     task = resolve(root, raw_task)
+    if dry_run:  # the completion point of a task that writes back: the check is opened here, not by a Stop (`completion.py`)
+        data = read(root, task)
+        require_promotable(root, task, data)
+        opened = completion.before_promote(root, task, data)
+        if opened:
+            return opened
     with locked(root, task) as data:
-        require_open(data)
-        require_plan(root, task, data)
-        record = data["promote"]
-        if record["state"] == "done":
-            raise CommandError(say("promote.done_already"))
-        if record["state"] == "partial":
-            raise CommandError(say("promote.partial.before", recover=recover_command(task)))
-        from . import taskreview, tasksnap  # they need this module
+        record = require_promotable(root, task, data)
 
         if dry_run:
             taskreview.require(root, task, data)
@@ -1115,6 +1130,9 @@ def run_promote(root: Path, raw_task: str, dry_run: bool) -> Dict[str, Any]:
                 if result["approved"]
                 else say("promote.dry.ask", review_name=tasks.REVIEW_NAME, review_file=result["review_file"], approve=approve_command(task))
             )
+            untested = completion.self_test(root, task, data) if not taskreview.state_of(data)["n"] else {"state": ""}
+            if untested["state"] == "none":  # no check is asked for, so nothing held the dry run: the person who approves is told
+                result["next"] += " " + say("promote.selftest.untold")
             return {"dry_run": True, **common.shown(result)}
         if record["state"] != "dry_run" or record.get("plan_sha256") != result["plan_sha256"]:
             raise CommandError(say("promote.no_dry_run"))

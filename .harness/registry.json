@@ -323,6 +323,7 @@
         ".harness/tests/test_skillinject.py",
         ".harness/tests/test_kbtranslate.py",
         ".harness/tests/test_taskreview.py",
+        ".harness/tests/test_completion.py",
         ".harness/tests/test_reviewcheck.py",
         ".harness/tests/test_taskrules.py",
         ".harness/tests/test_targets.py",

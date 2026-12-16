@@ -31,6 +31,7 @@ digest of the result as it is now, so nobody has to remember to reset them.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -50,6 +51,7 @@ DEFAULTS = {"extra_checks": 2, "max_n": 5, "free_invalid": 2}
 PACKAGE = "package.md"
 SELF = "self"  # `kind` of a round that is a self-check of a checkpoint (the checks are off): no reviewer, no package
 NOTE_SHOWN = 300
+STEP_SHOWN = 200
 VERDICT_FILE = "verdict.md"
 VERDICT_LINES = 3  # the verdict is looked for in this many non-empty lines from the top
 CHANGED_SHOWN = 5  # the files changed after a pass that a message names; the rest are counted
@@ -544,6 +546,42 @@ def satisfied(root: Path, task: str, data: Dict[str, Any]) -> bool:
     return info["n"] == 0 or info["passes"] >= info["n"] or info["waived"]
 
 
+def needs_check(root: Path, task: str, data: Dict[str, Any]) -> bool:
+    """There is a result, checks are asked for, and they are neither passed nor waived on the result as it is now. False once the write-back is done: its checks are history."""
+    return state_of(data)["n"] > 0 and not is_settled(data) and has_something(root, task, data) and not satisfied(root, task, data)
+
+
+def completed(data: Dict[str, Any]) -> bool:
+    """The work of this round of the task reached its completion point: the harness opened a check of the whole result (`completion.py`). From then on it is checked whole, whatever steps are still open."""
+    return any(item.get("whole") for item in rounds_now(data))
+
+
+def notes_digest(root: Path, task: str, data: Dict[str, Any]) -> str:
+    """Files that are no result, but where the whole fix of a finding can be: the steps of TODO.md (the package lists the open ones), and TASK.md of a Q&A task, which holds its answer."""
+    found = hashlib.sha256()
+    for name in (tasks.TODO_FILE, *((tasks.TASK_FILE,) if data.get("kind") == "qa" else ())):
+        path = tasks.task_dir(root, task) / name
+        found.update(path.read_bytes() if path.is_file() else b"")
+    return found.hexdigest()[:16]
+
+
+def failed_as_it_is(root: Path, task: str, data: Dict[str, Any], scope: Optional["Scope"], digest: str) -> Optional[Dict[str, Any]]:
+    """The last check of `scope`, when it failed the result exactly as it is now: one more reviewer would read the same files. Not a FAIL that named nothing to fix (`invalid`).
+    Not in autorun: a run that can fix nothing uses up its checks, and that is what parks the checkpoint."""
+    if tasks.autorun_live(data):
+        return None
+    done = done_now(data, scope=scope)
+    last = done[-1] if done else None
+    if last is None or last["verdict"] != "FAIL" or last.get("invalid") or not digest or last.get("digest") != digest:
+        return None
+    return last if last.get("notes") in (None, notes_digest(root, task, data)) else None
+
+
+def open_steps(root: Path, task: str) -> List[Dict[str, Any]]:
+    """The steps of TODO.md that are neither done nor parked."""
+    return [step for step in steps_of(root, task) if not step["done"] and not step["parked"]]
+
+
 def set_n(root: Path, task: str, number: int) -> Dict[str, Any]:
     """Called by the hook when the user writes the marker in a prompt of the task."""
     number = min(number, settings(root)["max_n"])
@@ -627,8 +665,16 @@ def package_text(root: Path, task: str, data: Dict[str, Any], entry: Dict[str, A
         lines += ["", say("review.package.items", req=f"{task}/{tasks.REQ_FILE}", runs=f"{task}/{reviewcheck.RUNS_DIR}/",
                           after=", ".join(items["A"]) or "-")]
     lines += scope_lines(root, task, data, scope, files)
+    left = open_steps(root, task) if entry.get("whole") else []
+    if left:  # opened at the completion point: what is still open by design (the promote itself) is for the reviewer to judge, not a reason for no check
+        lines += ["", say("review.package.open_steps"), ""] + [f"- {step['n']}. {step['text'][:STEP_SHOWN]}" for step in left]
     if diff_file:
         lines += ["", say("review.package.diff", path=diff_file)]
+        from . import completion  # it needs this module
+
+        tested = completion.self_test(root, task, data)
+        if tested["state"] == "old":
+            lines += ["", say("review.package.selftest_old", files=completion.shown(tested["files"]))]
     lines += ["", say("review.package.files"), "", say("review.package.table"), "| --- | --- | --- |"]
     lines += [f"| {task}/{item['path']} | {item['sha256'][:16]} | {item['bytes']} |" for item in files]
     runs = evidence.listing(root, task)
@@ -708,7 +754,8 @@ def count_in(data: Dict[str, Any], scope: Optional[Scope], digest: str, after: b
     return streak(data, after, scope)
 
 
-def start(root: Path, raw_task: str = "", checkpoint: Optional[int] = None) -> Dict[str, Any]:
+def start(root: Path, raw_task: str = "", checkpoint: Optional[int] = None, whole: bool = False) -> Dict[str, Any]:
+    """Open a check. `whole`: the completion point was reached (`completion.py` only): the whole result is checked though steps are open; the package names them."""
     task = task_ops.resolve(root, raw_task)
     early = ""
     with task_ops.locked(root, task) as data:  # what refuses before a round: no check is used; a run that is not back is handed to the person
@@ -734,8 +781,9 @@ def start(root: Path, raw_task: str = "", checkpoint: Optional[int] = None) -> D
             marks = marks_of(root, task)
             if checkpoint is not None and marks and checkpoint not in marks:
                 raise CommandError(say("review.checkpoint.unknown", after=checkpoint, marks=", ".join(str(item) for item in marks)))
-            if checkpoint is None and waiting is None and marks:  # 1.9.6 (Q17): with steps still open only a checkpoint can be checked; the whole result is checked when the steps are done
-                left = [str(step["n"]) for step in steps_of(root, task) if not step["done"] and not step["parked"]]
+            whole = checkpoint is None and (whole or completed(data))
+            if checkpoint is None and waiting is None and marks and not whole:  # 1.9.6 (Q17): with steps still open only a checkpoint can be checked; the whole result is checked when the steps are done
+                left = [str(step["n"]) for step in open_steps(root, task)]
                 if left:
                     raise CommandError(say("review.open_steps", steps=", ".join(left[:8]) + (" …" if len(left) > 8 else ""), marks=", ".join(str(item) for item in marks)))
             if waiting is not None:
@@ -747,6 +795,9 @@ def start(root: Path, raw_task: str = "", checkpoint: Optional[int] = None) -> D
                 scope = scope_of(root, task, found["after"] if found else None)
         if count_in(data, scope, digest, after) >= wanted:
             raise CommandError(say("review.after.enough" if after else "review.enough", n=wanted))
+        same = failed_as_it_is(root, task, data, scope, digest) if waiting is None and not after else None  # the checks after a close are asked for by the person, on a result that cannot change
+        if same is not None and used(data, after, scope) < limit(root, data, after, scope):
+            raise CommandError(say("review.unchanged", verdict=f"{round_dir(task, int(same['number']))}/{VERDICT_FILE}"))
         if waiting is None and used(data, after, scope) >= limit(root, data, after, scope):
             gone = None if after or not is_last(scope) else outdated(root, task, data, digest)  # the last check passed: say what undid it, not where its problems are (1.8.59)
             if gone:
@@ -764,7 +815,9 @@ def start(root: Path, raw_task: str = "", checkpoint: Optional[int] = None) -> D
         number = waiting["number"] if waiting else len(review["rounds"]) + 1
         snapshot = tasksnap.take(root, task, f"review-{number:03d}")
         entry = waiting or {"number": number, "task_round": data["round"], **({"after": True} if after else {}), **({"checkpoint": scope[0]} if scope is not None else {})}
-        entry.update(digest=snapshot["digest"], started_at=utc_now(), snapshot=snapshot["snapshot"], ordinal=len(done) + 1, verdict="")
+        entry.update(digest=snapshot["digest"], started_at=utc_now(), snapshot=snapshot["snapshot"], ordinal=len(done) + 1, verdict="", notes=notes_digest(root, task, data))
+        if whole and not after:
+            entry["whole"] = True
         if waiting is None:
             review["rounds"].append(entry)
         previous = done[-1] if done and done[-1]["verdict"] != "PASS" else None
@@ -860,7 +913,7 @@ def next_text(root: Path, task: str, data: Dict[str, Any]) -> str:
     if info["waived"]:
         return say("review.next.waived")
     if info["passes"] >= info["n"]:
-        return say("review.next.done", n=info["n"])
+        return done_text(data, info["n"])
     if info["pending_round"]:
         return say("review.start.next", agent=AGENT, package=f"{round_dir(task, info['pending_round'])}/{PACKAGE}")
     if not has_something(root, task, data):
@@ -875,7 +928,27 @@ def next_text(root: Path, task: str, data: Dict[str, Any]) -> str:
     left = info["n"] - info["passes"]
     if info["last_verdict"] and info["last_verdict"] != "PASS":
         return say("review.next.fix", left=left, verdict=f"{round_dir(task, done_now(data)[-1]['number'])}/{VERDICT_FILE}")
+    if not info["checks_used"] and not tasks.autorun_live(data):
+        return say("review.inject.finish", agent=AGENT)  # the first check is the harness's to open
     return say("review.next.more", left=left, n=info["n"])
+
+
+def prompt_text(root: Path, task: str, data: Dict[str, Any]) -> str:
+    """What the next prompt says of the checks, after the counts: who opens the first one; once the work was called finished, what comes next (an open check is waited for by nobody else: a Stop does not ask for it)."""
+    if tasks.autorun_live(data) or is_settled(data):
+        return ""  # a run has its own rules; a written-back task has its checks behind it
+    return say("review.inject.open", next=next_text(root, task, data)) if completed(data) else say("review.inject.finish", agent=AGENT)
+
+
+def done_text(data: Dict[str, Any], n: int) -> str:
+    """The passes are there: the one step that is left, by where the task stands."""
+    if data.get("kind") in tasks.WRITES_BACK and data.get("target_mode") and not tasks.autorun_live(data):
+        record, last = data.get("promote") or {}, done_now(data)[-1:]
+        if record.get("state") == "none" or (record.get("state") == "dry_run" and last and str(record.get("at") or "") <= str(last[0].get("finished_at") or "")):
+            return say("review.next.done.promote", n=n)  # no plan yet, or one made before this pass
+    if isinstance(data.get("deliver"), dict):
+        return say("review.next.done.delivered", n=n)
+    return say("review.next.done", n=n)
 
 
 def undone_text(info: Dict[str, Any]) -> str:

@@ -994,6 +994,84 @@ class RelayReminderTests(LifeCase):
         self.done("README.md", S2)
         self.assertEqual(self.stop(S2), {})
 
+    # 2026-12-16: the files are looked at, not the tool. A shell command writes with no path in its input, so the hook never saw those writes.
+    def filled(self, name: str = "job") -> None:
+        """TASK.md as the agent left it in an earlier turn: the four lines written, and everything in the folder older than the next prompt."""
+        path = self.folder(name) / "TASK.md"
+        path.write_text(re.sub(r"(?m)^(- \*\*[^*]+\*\*\s*[:\uff1a]\s*)<[^>]+>\s*$", r"\1written", path.read_text(encoding="utf-8")), encoding="utf-8")
+        for item in self.folder(name).rglob("*"):
+            if item.is_file():
+                os.utime(str(item), (time.time() - 600, time.time() - 600))
+
+    def turn(self, *shell: str, name: str = "job") -> Dict[str, Any]:
+        """One prompt in which a shell command (no tool path for the hook) writes the files `shell`, then Stop."""
+        self.hook(payload("UserPromptSubmit", S1, prompt="go on"))
+        for relative in shell:
+            path = self.folder(name) / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            before = path.read_text(encoding="utf-8") if path.is_file() else ""
+            path.write_text(before + "\nby a shell command\n", encoding="utf-8")
+        return self.stop()
+
+    def test_a_task_file_written_with_a_shell_command_counts_as_updated(self) -> None:
+        self.new()
+        self.filled()
+        self.assertEqual(self.turn("RCA.md", "TASK.md"), {})
+        self.hook(payload("UserPromptSubmit", S1, prompt="go on"))
+        self.done(f"{BASE}/job/RCA.md")  # the work with the edit tool, TASK.md with the shell: the false reminder seen on real Copilot
+        path = self.folder() / "TASK.md"
+        path.write_text(path.read_text(encoding="utf-8") + "\nmore\n", encoding="utf-8")
+        self.assertEqual(self.stop(), {})
+
+    def test_work_written_with_a_shell_command_is_reminded_too(self) -> None:
+        for relative in ("RCA.md", "TODO.md", "LOG.md", "DEV/repo/load.sql"):
+            with self.subTest(relative):
+                name = "job-" + re.sub(r"[^a-z]", "", relative.lower())
+                self.new(name)
+                self.filled(name)
+                said = self.turn(relative, name=name)
+                self.assertEqual(said.get("decision"), "block", relative)
+                self.assertIn(f"{BASE}/{name}/TASK.md", said["reason"])
+                self.assertEqual(self.stop(), {}, "once a prompt")
+
+    def test_a_step_the_run_parked_itself_is_not_the_agent_s_work(self) -> None:
+        self.new("job", "dev")
+        self.filled()
+        path = self.folder() / ".task" / "task.json"
+        path.write_text(json.dumps(dict(self.data(), autorun={"state": "off"})), encoding="utf-8")
+        self.assertEqual(self.turn("TODO.md"), {}, "autorun writes `[?]` and the notes of a step into TODO.md at Stop")
+        self.assertEqual(self.turn("RCA.md").get("decision"), "block", "a result file still counts")
+
+    def test_what_is_no_work_of_the_agent_is_not_reminded(self) -> None:
+        self.new()
+        self.filled()
+        for relative in ("REQ/spec.md", "REF/note.md", "INBOX/out.txt", "REVIEW/round-1/report.md", "PROMOTE-PLAN.diff", "CHANGES.diff", ".task/x.json", "DEV/repo/__pycache__/a.pyc"):
+            self.assertEqual(self.turn(relative), {}, relative)
+
+    def test_a_turn_that_only_made_the_task_is_not_reminded_and_work_in_it_is(self) -> None:
+        self.hook(payload("UserPromptSubmit", S1, prompt="look into the late orders"))
+        self.new("fresh")  # the command wrote TASK.md, REQ.md and LOG.md: not the agent's work, and TASK.md is still the template
+        self.assertEqual(self.stop(), {})
+        self.hook(payload("UserPromptSubmit", S1, prompt="another one"))
+        self.new("busy")
+        path = self.folder("busy") / "RCA.md"
+        path.write_text("x", encoding="utf-8")
+        os.utime(str(path), (time.time() + 30, time.time() + 30))  # the agent's next call comes some time after the command
+        self.assertEqual(self.stop().get("decision"), "block", "TASK.md still holds the template's text: it was made in this turn, not updated")
+
+    def test_the_reminder_says_rewrite_and_one_line(self) -> None:
+        text = {language: json.loads((ENGINE / "core" / f"messages.{language}.json").read_text(encoding="utf-8"))["task.relay.update"] for language in ("en", "zh")}
+        for part in ("Rewrite", "do not append", "LOG.md", "one line", "do not repeat"):
+            self.assertIn(part, text["en"])
+        self.new()
+        self.filled()
+        self.assertEqual(self.turn("RCA.md")["reason"], messages.text("task.relay.update", task=f"{BASE}/job"))
+
+    def test_the_template_says_rewrite(self) -> None:
+        folder = self.root / ".harness" / "contracts" / "templates" / "task"
+        self.assertIn("rewrite the old lines", (folder / "en" / "TASK.md").read_text(encoding="utf-8"))
+        self.assertIn("\u6539\u5199", (folder / "zh" / "TASK.md").read_text(encoding="utf-8"))
+
     def test_the_policy_switches_it_off(self) -> None:
         path = self.root / ".harness" / "policies" / "task.json"
         data = json.loads(path.read_text(encoding="utf-8"))

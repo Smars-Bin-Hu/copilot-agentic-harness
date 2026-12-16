@@ -621,6 +621,7 @@ HANDOFFS = ("tests", "run")  # work for the person outside the harness; `task ha
 WHAT_LENGTH = 200
 ENV_LENGTH = 40
 GO_MARKS = ("go-req", "go-plan", "go-promote", "go-recover", "go-review")  # an approval was given and the agent has not been told (the next prompt takes the mark away)
+TAKEN = "deliver_taken"  # 2026-12-16: the delivery the person's message took away, with the digest of the result at that moment: when the agent stops and the result is the same, it is delivered again
 PROMOTED_TAKEN = "deliver_promoted"  # W1-09: a promote's delivery the person's message took away ("Not yet"), kept in task.json until the agent's turn ends (`set_waiting`)
 
 
@@ -871,6 +872,8 @@ def set_waiting(root: Path, task: str, mark: Optional[Dict[str, Any]]) -> None:
         if mark is not None and mark.get("why") == "stopped" and isinstance(data.get(PROMOTED_TAKEN), dict) and promote.get("state") == "done" and promote.get("branch"):
             data["deliver"] = data.pop(PROMOTED_TAKEN)  # W1-09: the promoted work still waits on its branch: the turn after "Not yet" ends, and the Accept is offered again
             mark = dict(mark, why="accept")
+        if mark is not None and mark.get("why") in ("stopped", "accept"):
+            mark = dict(mark, why=delivered_why(root, task, data))
         changed = data.get("waiting") != mark
         if mark is None:  # 1.9.3: the person wrote (or answered): a stopped run's wait is theirs to have answered, so the next turn end is a plain wait from that turn end (`waiting`)
             changed = task_ops.clear_waiting(data) or changed
@@ -881,8 +884,37 @@ def set_waiting(root: Path, task: str, mark: Optional[Dict[str, Any]]) -> None:
             changed = True
             if isinstance(taken, dict) and taken.get("promoted"):
                 data[PROMOTED_TAKEN] = taken  # a promote's delivery is kept aside: the agent is not told to deliver after a promote, so nothing else would bring the Accept back
+            elif isinstance(taken, dict):
+                from . import tasksnap  # it needs the task modules
+
+                data[TAKEN] = {"deliver": taken, "digest": tasksnap.results_digest(root, task)}
         if changed:
             atomic_write(path, data)
+
+
+def delivery_stands(root: Path, task: str, data: Dict[str, Any]) -> bool:
+    """The work is delivered, or the person's message took the delivery aside and no result file changed since."""
+    from . import tasksnap  # it needs the task modules
+
+    if isinstance(data.get("deliver"), dict):
+        return True
+    taken = data.get(TAKEN)
+    return isinstance(taken, dict) and isinstance(taken.get("deliver"), dict) and taken.get("digest") == tasksnap.results_digest(root, task)
+
+
+def delivered_why(root: Path, task: str, data: Dict[str, Any]) -> str:
+    """The agent stopped: `accept` when the work is delivered and its checks (if any) passed, else `stopped`. Puts back a delivery the person's message took away when the result files are as they were then;
+    over changed work it is dropped (the agent delivers again: the prompt told it). Not in a run of autorun, and not while the person owes a run: that wait comes first. Inside the task lock."""
+    from . import taskreview  # it needs this module
+
+    if isinstance(data.get(TAKEN), dict) and not isinstance(data.get("deliver"), dict) and not data.get("handoff") and not tasks.autorun_live(data):
+        stands = delivery_stands(root, task, data)
+        taken = data.pop(TAKEN)
+        if stands:
+            data["deliver"] = taken["deliver"]
+    if not isinstance(data.get("deliver"), dict):
+        return "stopped"
+    return "stopped" if taskreview.needs_check(root, task, data) else "accept"
 
 
 def promoted_wait(data: Dict[str, Any], why: str) -> str:

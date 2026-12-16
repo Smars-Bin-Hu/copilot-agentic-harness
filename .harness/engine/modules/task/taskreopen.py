@@ -117,6 +117,7 @@ def reopen(root: Path, raw_task: str, seen: Any = None) -> Dict[str, Any]:
         if new_round:
             task_ops.archive_round(root, task, data)
         data["status"] = "open"
+        data.pop("deliver_taken", None)  # `tasklife.TAKEN`
         data.pop("deliver", None)  # 1.9.32: the delivery belonged to the round that was closed (accepted or not): the Stop hook turns a kept one into "to accept" again, with that round's work
         task_ops.clear_waiting(data)
         task_ops.note(data, "reopen", say("task.note.reopen", round=data["round"]))

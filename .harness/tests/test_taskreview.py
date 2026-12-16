@@ -6,6 +6,7 @@ import io
 import hashlib
 import json
 import os
+import re
 import time
 import unittest
 from pathlib import Path
@@ -67,6 +68,11 @@ class ReviewCase(LifeCase):
         path = self.folder() / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text + "\n", encoding="utf-8")
+
+    def handover(self) -> None:
+        """TASK.md brought up to date, as the agent does before it stops: else Stop asks for that."""
+        path = self.folder() / "TASK.md"
+        path.write_text(re.sub(r"(?m)^(- \*\*[^*]+\*\*\s*[:\uff1a]\s*)<[^>]+>\s*$", r"\1written", path.read_text(encoding="utf-8")), encoding="utf-8")
 
     def start(self, checkpoint: Optional[int] = None) -> Dict[str, Any]:
         return self.cli_json("task", "review", "start", *(["--checkpoint", str(checkpoint)] if checkpoint is not None else []))
@@ -312,8 +318,10 @@ class CountTests(ReviewCase):
 
     def test_a_fail_between_two_passes_breaks_the_row(self) -> None:
         self.job(2)
-        for answer in (PASS, FAIL, PASS):
+        for answer in (PASS, FAIL):
             self.check(answer)
+        self.result("v2")
+        self.check(PASS)
         self.assertEqual(self.status()["passes"], 1)
 
     def test_the_requirement_and_the_plan_are_part_of_what_was_checked(self) -> None:
@@ -339,6 +347,7 @@ class CountTests(ReviewCase):
         self.assertNotIn("增加检查次数", text)  # no button name: the board shows the decision
         self.assertIn("由用户决定", text)
         self.assertIn("你都做不了", text)
+        self.handover()
         self.assertEqual(self.stop(), {})  # nothing more to ask of the agent: the person decides
         result = self.person(taskreview.extend, 2)
         self.assertEqual(result["checks_limit"], 5)
@@ -364,54 +373,21 @@ class CountTests(ReviewCase):
 
 
 class StopTests(ReviewCase):
-    def test_a_result_without_its_passes_is_asked_for_once_per_prompt(self) -> None:
+    """A Stop asks for no check (2026-12-16): the harness opens it at the completion point, `test_completion.py`."""
+
+    def test_with_or_without_the_passes_it_may_stop(self) -> None:
         self.job()
-        first = self.stop()
-        self.assertEqual(first["decision"], "block")
-        self.assertIn("task review start", first["reason"])
-        self.assertEqual(self.stop(active=True), {})
         self.assertEqual(self.stop(), {})
         self.say("继续")
-        self.assertEqual(self.stop()["decision"], "block")
-
-    def test_with_the_passes_it_may_stop(self) -> None:
-        self.job()
         self.check(PASS)
         self.hook(post_tool(S1, "Write", {"path": f"{self.base}/{JOB}/TASK.md", "file_text": "x"}))
         self.assertEqual(self.stop(), {})
 
-    def deliver(self) -> None:
-        self.cli_json("task", "deliver", "--summary", "done: the note is in RCA.md")
-
-    def test_before_the_delivery_the_check_is_asked_for_and_after_a_question_it_is_not(self) -> None:
-        """1.9.6 (Q18): a task that was delivered and then asked about is question and answer: the agent may touch a result file and no paid check round follows."""
-        self.job()
-        self.deliver()
-        self.assertEqual(self.stop()["decision"], "block", "the delivery itself is no pass: the check is still asked for")
-        self.say("one question about the second finding")
-        self.result("v2 with one more sentence")
-        self.hook(post_tool(S1, "Write", {"path": f"{self.base}/{JOB}/RCA.md", "file_text": "x"}))
-        self.assertNotIn("开启了独立检查", self.stop().get("reason", ""), "after a delivery and a question the Stop does not ask for a check")
-
-    def test_the_agent_that_delivers_again_is_asked_for_the_check_again(self) -> None:
-        self.job()
-        self.deliver()
-        self.say("another question")
-        self.result("v2")
-        self.assertNotIn("开启了独立检查", self.stop().get("reason", ""))
-        self.deliver()
-        self.assertIn("开启了独立检查", self.stop().get("reason", ""), "delivered again with changed work and no pass: the first Stop says so, as before")
-
-    def test_a_task_never_delivered_is_stopped_as_before(self) -> None:
-        self.job()
-        self.say("a question, no delivery yet")
-        self.assertIn("开启了独立检查", self.stop().get("reason", ""))
-
-    def test_the_task_file_reminder_and_the_check_are_said_together(self) -> None:
+    def test_the_task_file_reminder_says_nothing_of_the_check(self) -> None:
         self.job()
         self.hook(post_tool(S1, "Write", {"path": f"{self.base}/{JOB}/RCA.md", "file_text": "x"}))
         reason = self.stop()["reason"]
-        self.assertIn("task review start", reason)
+        self.assertNotIn("task review start", reason)
         self.assertIn("TASK.md", reason)
 
 
@@ -785,7 +761,7 @@ class PromoteGateTests(TaskCase):
         self.want(1)
         refused = self.run_cli("task", "promote", "--dry-run", ok=False)["stderr"]
         self.assertIn("要连续通过 1 次独立检查，现在是 0 次", refused)
-        self.assertIn("task review start", refused)
+        self.assertIn("RUNS/DEV", refused)  # the self-test comes first; the checks the dry run opens itself: test_completion.py
         started = self.check(FAIL)
         package = (self.root / started["package"]).read_text(encoding="utf-8")
         self.assertIn(f"{TASK}/CHANGES.diff", package)
@@ -801,9 +777,8 @@ class PromoteGateTests(TaskCase):
         self.want(1)
         self.check(PASS)
         self.dev("repo_b/src/a.sql", "select 9;\n")
-        refused = self.run_cli("task", "promote", "--dry-run", ok=False)["stderr"]
-        self.assertIn("现在是 0 次", refused)
-        self.assertIn("最后一次检查（第 1 轮）通过了，但之后这些成果文件改了：`DEV/repo_b/src/a.sql`", refused)  # why, not only the count (1.8.59)
+        self.assertIn("现在是 0 次", self.run_cli("task", "promote", "--dry-run", ok=False)["stderr"])
+        self.assertIn("最后一次检查（第 1 轮）通过了，但之后这些成果文件改了：`DEV/repo_b/src/a.sql`", self.run_cli("task", "review", "status")["next"])  # why, not only the count (1.8.59)
 
     def test_the_person_may_waive_this_version_and_only_this_version(self) -> None:
         self.changed()
@@ -857,6 +832,7 @@ class CheckpointTests(ReviewCase):
         self.check(PASS, 1)
         self.assertEqual(self.rows(), [(1, "review", 2, 1, 4, 1, "open"), (3, "review", 2, 0, 4, 0, "todo")])
         self.check(FAIL, 1)
+        self.result("v2")
         self.check(PASS, 1)
         self.check(PASS, 1)
         self.assertEqual(self.rows()[0], (1, "review", 2, 4, 4, 2, "pass"), "n + 2 = 4 checks, 2 passes in a row at the end")
@@ -880,7 +856,8 @@ class CheckpointTests(ReviewCase):
     def test_checks_up_to_the_limit_of_one_checkpoint_do_not_use_the_other_ones(self) -> None:
         self.job(1)
         self.plan()
-        for _ in range(3):
+        for number in range(3):
+            self.result(f"fix {number}")
             self.check(FAIL, 1)
         self.assertEqual(self.rows()[0], (1, "review", 1, 3, 3, 0, "open"))
         refused = self.refused("task", "review", "start", "--checkpoint", "1")
@@ -892,9 +869,11 @@ class CheckpointTests(ReviewCase):
     def test_the_person_extends_the_checkpoint_that_is_checked_now(self) -> None:
         self.job(1)
         self.plan()
-        for _ in range(3):
+        for number in range(3):
+            self.result(f"fix {number}")
             self.check(FAIL, 1)
         self.person(taskreview.extend, 2)
+        self.result("the fix after the person allowed more")
         self.assertEqual(self.review_state()["extras"], {"1": 2})
         self.assertEqual([(item[0], item[4]) for item in self.rows()], [(1, 5), (3, 3)])
         self.check(PASS, 1)

@@ -257,6 +257,7 @@ class BoardTests(test_boardacts.ActsCase):
         self.assertEqual([(item["used"], item["verdict"]) for item in before["checkpoints"]], [(0, "open"), (0, "todo")])
         self.run_cli("task", "review", "start")
         taskreview.record(self.root, TASK, "VERDICT: FAIL\n- DEV/notes.md:1 the rows are wrong | basis: REQ.md\n")
+        self.dev("notes.md", "v2\n")  # the same work is not checked twice
         self.run_cli("task", "review", "start")
         taskreview.record(self.root, TASK, "VERDICT: PASS\n")
         status, data, _ = self.request("GET", "/api/subagents?task=" + NAME, cookie=cookie)

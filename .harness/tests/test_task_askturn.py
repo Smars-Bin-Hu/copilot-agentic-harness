@@ -64,8 +64,9 @@ class WaitKeptTests(AskTurnCase):
         data = self.data()
         self.assertNotIn("deliver", data)
         self.assertFalse(data.get("waiting"))
+        self.result("RCA.md", "the second section, longer")
         self.stop()
-        self.assertEqual(self.data()["waiting"]["why"], "stopped")
+        self.assertEqual(self.data()["waiting"]["why"], "stopped", "the work changed and was not delivered again")
 
 
 class CancelAndEndTests(AskTurnCase):

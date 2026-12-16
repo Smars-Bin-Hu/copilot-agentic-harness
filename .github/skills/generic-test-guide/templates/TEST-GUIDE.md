@@ -2,7 +2,7 @@
 
 Written for: <user name>. Change under test: <one line>, branch `<branch>` of `<repository>`, written back by task `<development task>` ([REQ.md](.workspace/sandbox/tasks/<development task>/REQ.md), [CHANGES.diff](.workspace/sandbox/tasks/<development task>/CHANGES.diff)).
 
-Environment: IST, the first after DEV. DEV is not in this guide: what the development task ran there is in its plan's line `Self-test on DEV:` and [its runs](.workspace/sandbox/tasks/<development task>/RUNS/DEV/). Send the results back in VS Code; the list "Send back" says what.
+Environment: IST, the first after DEV. DEV is not in this guide, unless the user asked to test it again (then `## DEV` comes first and this sentence goes): what the development task ran there is in its plan's line `Self-test on DEV:` and [its runs](.workspace/sandbox/tasks/<development task>/RUNS/DEV/). Send the results back in VS Code; the list "Send back" says what.
 
 ## <IST>
 

@@ -34,11 +34,11 @@ class TableTests(unittest.TestCase):
 
     def test_every_block_of_the_stop_hook_is_in_the_table(self) -> None:
         blocks = re.findall(r"Decision\(block=True, reason=([^\n]*)", HANDLER)
-        self.assertEqual(len(blocks), 10, "a new `block=True` in handler.py: register its key in promptsource.MESSAGE_KEYS and count it here")
+        self.assertEqual(len(blocks), 8, "a new `block=True` in handler.py: register its key in promptsource.MESSAGE_KEYS and count it here")
         named = {key for line in blocks for key in re.findall(r'say\("([a-z0-9_.]+)"', line)} | set(re.findall(r'say\("(task\.done\.[a-z]+)"', HANDLER))
         named.add("autorun.push")  # the autorun block is `autorun.on_stop`'s text: `say("autorun.push") + the next step`
         named |= set(re.findall(r'watched_news\(ctx, data, "stop", "([a-z.]+)", "([a-z.]+)"\)', HANDLER)[0])  # the watched-job block is `watched_news`'s text: the note, or the second one when no job of it ended
-        self.assertGreaterEqual(len(named), 10)
+        self.assertGreaterEqual(len(named), 8)
         for key in sorted(named):
             self.assertIn(key, promptsource.MESSAGE_KEYS, key)
             self.assertEqual(promptsource.MESSAGE_KEYS[key]["source"], promptsource.BOARD, key)
@@ -155,7 +155,7 @@ class AnswersTests(unittest.TestCase):
         return dict({"id": "t1", "message": {"origin": {"kind": "user"}, "text": text}}, **more)
 
     def test_the_live_feed_item_says_its_source(self) -> None:
-        for text, want in (("fix the failing load", "person"), (spoken("en", "review.stop"), "board"), (spoken("zh", "task.relay.reminder"), "board"), ("/compact", "board"),
+        for text, want in (("fix the failing load", "person"), (spoken("en", "review.stop"), "board"), (spoken("zh", "task.relay.reminder"), "board"), (spoken("en", "task.relay.update"), "board"), (spoken("zh", "task.relay.update"), "board"), ("/compact", "board"),
                            ("Check the review package .workspace/x/REVIEW/round-2", "agent")):
             item = chatlive.said_item(self.turn(text))
             self.assertEqual(item["source"], want, text[:40])

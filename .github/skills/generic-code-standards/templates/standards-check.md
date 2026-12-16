@@ -18,4 +18,4 @@
 
 ## Next
 
-<`task review start` again if independent checks are on; `task diff` again before the dry run>
+<`task diff` again before the dry run; with independent checks on, the dry run opens a new check>

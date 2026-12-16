@@ -26,7 +26,7 @@ specificTo: generic
 
    | From → to | Read first |
    | --- | --- |
-   | dev → test | `REQ.md` ("Done when" becomes the test criteria), `PLAN.md` (how to accept; its line `Self-test on DEV:`), `CHANGES.diff`, `RUNS/` (what DEV already showed: DEV is not in the test guide), the branch in `FORK.md` (what is tested) |
+   | dev → test | `REQ.md` ("Done when" becomes the test criteria), `PLAN.md` (how to accept; its line `Self-test on DEV:`), `CHANGES.diff`, `RUNS/` (what DEV already showed: DEV is not in the test guide unless the user asks to test it again), the branch in `FORK.md` (what is tested) |
    | test → fix | `TEST/defects.md` (the open defects are what to fix), the results of each environment |
    | rca → fix | `RCA.md` (the root cause names the defect) |
    | test → dev | `TEST/` (defects that are really new work: the new requirement comes from them), the results of each environment |

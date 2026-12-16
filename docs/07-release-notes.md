@@ -1139,6 +1139,14 @@ Your company's repositories hold skills, and you have your own on your computer.
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
 
+## 2.0.20 (2026-12-15)
+
+Holds 1.9.45, as 2.0.19, and this of its own. The ADO tool pack stays 0.6.3-smars.10.
+
+### Fixed
+
+- **`ssis deploy` deploys what the task changed** (SSIS tool pack 0.1.1). It used to build the `.dtproj` it was given as it lay on disk: given the project in the target repository, it deployed main without the task's change, and said nothing. Now `--project` is the `.dtproj` as the task has it, `<task>/DEV/<repo>/<path>.dtproj`, fetched or not: the program checks out the commit the task fetched from in a git worktree in a temp folder, copies the task's changed and new files of `DEV/<repo>/` over it, removes its deletes, builds and deploys there, and removes the worktree after. Its `stage:` lines name the commit and the task's files that went in. A path outside a task's `DEV/` is refused. So the agent fetches only the `.dtsx` it changes, and "deploy this dtsx to DEV" works; the skill tells you first that the whole project goes.
+
 ## 2.0.19 (2026-12-15)
 
 Holds 1.9.45: Super is closed until you open it, one live card per task, and reading its switch no longer makes the board read every task. This line had all of it since 2.0.5 and 2.0.17; Super keeps the model this line picks for it. Nothing else is new. The ADO tool pack stays 0.6.3-smars.10.

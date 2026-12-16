@@ -1,10 +1,13 @@
 """Deploy an SSIS project to the SSIS catalog (SSISDB) of a SQL Server (smars-beta): `ssis deploy`.
 
-  ssis deploy --server <host,port> --project <path to .dtproj> --to /SSISDB/<folder>/<project>
+  ssis deploy --server <host,port> --project <task>/DEV/<repo>/<path to .dtproj> --to /SSISDB/<folder>/<project>
 
-It does what a person does with the right-click Deploy of Visual Studio, in four stages, and prints a line before each so a long run shows where it is:
+It does what a person does with the right-click Deploy of Visual Studio, in five stages, and prints a line before each so a long run shows where it is:
 
-  find    devenv.com (Visual Studio with the SSIS extension), ISDeploymentWizard.exe and sqlcmd
+  find    devenv.com (Visual Studio with the SSIS extension), ISDeploymentWizard.exe, sqlcmd and git
+  stage   the project as the task has it: a git worktree of the target repository at the commit the task fetched from (`targets` of the task's task.json),
+          in a temp folder, with the task's changed and new files of DEV/<repo>/ copied over it and its deletes removed. The .dtproj need not be fetched.
+          The build runs there, so nothing is written to DEV/ or to the repository; the worktree is removed at the end.
   build   devenv.com <dtproj> /Build <config>, the default configuration of the project (the first one in the .dtproj); then the newest .ispac of bin/<config>/
   deploy  ISDeploymentWizard.exe /Silent /ModelType:Project, the whole project, to the server and the SSISDB path
   read    sqlcmd: the project's newest versions in SSISDB, the new one marked, and the one line that rolls back to the one before
@@ -16,15 +19,17 @@ Python 3.9, standard library only. Windows is the real platform; the tests run i
 
 import argparse
 import glob
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import xml.etree.ElementTree as ET
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 TAIL = 20  # lines of a program's output shown when a stage fails
 KEEP = 5  # versions listed
 TO_RE = re.compile(r"^/SSISDB/([^/]+)/([^/]+)$")
@@ -114,9 +119,10 @@ def find_wizard() -> str:
 
 
 def stage_find() -> tuple:
-    say("find: devenv.com, ISDeploymentWizard.exe, sqlcmd")
+    say("find: devenv.com, ISDeploymentWizard.exe, sqlcmd, git")
     devenv, wizard, sqlcmd = find_devenv(), find_wizard(), shutil.which("sqlcmd") or ""
-    missing = [(name, var) for name, path, var in (("devenv.com", devenv, "SSIS_DEVENV"), ("ISDeploymentWizard.exe", wizard, "SSIS_DEPLOY_WIZARD"), ("sqlcmd", sqlcmd, "")) if not path]
+    git = shutil.which("git") or ""
+    missing = [(name, var) for name, path, var in (("devenv.com", devenv, "SSIS_DEVENV"), ("ISDeploymentWizard.exe", wizard, "SSIS_DEPLOY_WIZARD"), ("sqlcmd", sqlcmd, ""), ("git", git, "")) if not path]
     if missing:
         lines = []
         for name, var in missing:
@@ -125,7 +131,95 @@ def stage_find() -> tuple:
             else:
                 lines.append("%s was not found: the user sets its folder in %s" % (name, SETTINGS))
         raise Fail("find", 1, "\n".join(lines))
-    return devenv, wizard, sqlcmd
+    return devenv, wizard, sqlcmd, git
+
+
+# --- stage ---------------------------------------------------------------------------------------------------------------------------------------------
+
+FORM = "--project must be the .dtproj as the task has it: <task>/DEV/<repo>/<path to .dtproj> (fetched or not)"
+
+
+class Place(object):
+    """Where the project is: the task folder, the repository by its name in the task, its path and the commit the task fetched from, and the .dtproj in the repository."""
+
+    def __init__(self, task: str, repo: str, repo_path: str, commit: str, relative: str, deletes: list) -> None:
+        self.task, self.repo, self.repo_path, self.commit, self.relative, self.deletes = task, repo, repo_path, commit, relative, deletes
+
+
+def place_of(dtproj: str) -> Place:
+    """The task, repository and commit of `<task>/DEV/<repo>/<path>.dtproj`; a Fail("stage") that names the right form otherwise."""
+    real = os.path.realpath(dtproj)
+    parts = real.split(os.sep)
+    for at in range(len(parts) - 3, 0, -1):
+        if parts[at] != "DEV":
+            continue
+        task = os.sep.join(parts[:at]) or os.sep
+        state = os.path.join(task, ".task", "task.json")
+        if not os.path.isfile(state):
+            continue
+        repo, relative = parts[at + 1], "/".join(parts[at + 2:])
+        try:
+            with open(state, encoding="utf-8") as handle:
+                data = json.load(handle)
+        except (OSError, ValueError) as err:
+            raise Fail("stage", 1, "the task's state cannot be read: %s: %s" % (state, err))
+        target = (data.get("targets") or {}).get(repo) or {}
+        if not target.get("path") or not target.get("base_commit"):
+            raise Fail("stage", 1, "the task has fetched nothing of the repository %s yet, so it has no commit to build from. Fetch the .dtproj to read it first:\n"
+                       "harness task fetch %s/%s --read" % (repo, repo, relative))
+        deletes = [key[len(repo) + 1:] for key in (data.get("deletes") or []) if isinstance(key, str) and key.startswith(repo + "/")]
+        return Place(task, repo, str(target["path"]), str(target["base_commit"]), relative, deletes)
+    raise Fail("stage", 1, "%s is not in a task's DEV/ folder: %s\n%s" % (dtproj, real, FORM))
+
+
+def git_run(git: str, repo: str, *args: str) -> tuple:
+    return run([git, "-C", repo] + list(args))
+
+
+def stage_copy(git: str, place: Place, where: str) -> str:
+    """A worktree of the repository at the task's commit, in `where`, with the task's changed and new files copied over and its deletes removed. Returns the .dtproj in it."""
+    say("stage: %s at %s, with the task's changes" % (place.repo, place.commit[:12]))
+    code, out = git_run(git, place.repo_path, "-c", "core.longpaths=true", "worktree", "add", "--detach", "--quiet", where, place.commit)  # long paths: Windows
+    if code != 0:
+        raise Fail("stage", code, out)
+    dev = os.path.join(place.task, "DEV", place.repo)
+    base = os.path.join(place.task, ".task", "base", place.repo)
+    taken = []
+    for top, _dirs, files in os.walk(dev):
+        for name in sorted(files):
+            source = os.path.join(top, name)
+            relative = os.path.relpath(source, dev)
+            kept = os.path.join(base, relative)
+            if os.path.isfile(kept) and same(source, kept):
+                continue  # fetched and not changed: the worktree has it as the commit has it
+            target = os.path.join(where, relative)
+            taken.append(relative.replace(os.sep, "/") + ("" if os.path.isfile(target) else " (new)"))
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            shutil.copyfile(source, target)
+    for relative in place.deletes:
+        target = os.path.join(where, relative.replace("/", os.sep))
+        if os.path.isfile(target):
+            os.remove(target)
+            taken.append(relative + " (deleted)")
+    say("stage: from the task: " + (", ".join(sorted(taken)) if taken else "nothing changed, the project as the commit has it"))
+    dtproj = os.path.join(where, place.relative.replace("/", os.sep))
+    if not os.path.isfile(dtproj):
+        raise Fail("stage", 1, "%s has no %s at %s, and the task has none either" % (place.repo, place.relative, place.commit[:12]))
+    return dtproj
+
+
+def same(one: str, two: str) -> bool:
+    with open(one, "rb") as a, open(two, "rb") as b:
+        return a.read() == b.read()
+
+
+def stage_clean(git: str, place: Place, where: str, top: str) -> None:
+    """The worktree goes, also after a failure; what git cannot remove, the folder removal does, and prune drops its record."""
+    git_run(git, place.repo_path, "worktree", "remove", "--force", where)
+    shutil.rmtree(top, ignore_errors=True)
+    git_run(git, place.repo_path, "worktree", "prune")
+    if os.path.exists(top):  # Windows: a build program may still hold a file
+        say("stage: the temp folder could not be removed (a program still holds a file in it); delete it later: " + top)
 
 
 # --- build ---------------------------------------------------------------------------------------------------------------------------------------------
@@ -157,6 +251,8 @@ def stage_build(devenv: str, dtproj: str) -> str:
     config = default_config(dtproj)
     folder = os.path.dirname(dtproj)
     say("build: %s /Build %s (devenv.com can take minutes)" % (os.path.basename(dtproj), config))
+    for stale in glob.glob(os.path.join(folder, "bin", config, "*.ispac")):
+        os.remove(stale)  # an .ispac the repository holds is not this build's; the folder is the staged copy
     started = time.time() - 2  # a file system keeps a coarse time
     code, out = run([devenv, dtproj, "/Build", config], cwd=folder)
     if code != 0:
@@ -251,12 +347,13 @@ def deploy(args: argparse.Namespace) -> int:
         print("ssis deploy: --server must be <host,port>", file=sys.stderr)
         return 2
     folder, project = match.group(1), match.group(2)
-    dtproj = os.path.abspath(args.project)
+    top, place, git = "", None, ""
     try:
-        if not os.path.isfile(dtproj):
-            raise Fail("find", 1, "the project file does not exist: " + dtproj)
-        devenv, wizard, sqlcmd = stage_find()
+        place = place_of(os.path.abspath(args.project))
+        devenv, wizard, sqlcmd, git = stage_find()
         started = server_time(sqlcmd, args.server)
+        top = tempfile.mkdtemp(prefix="ssis-")
+        dtproj = stage_copy(git, place, os.path.join(top, "w"))
         ispac = stage_build(devenv, dtproj)
         stage_deploy(wizard, ispac, args.server, args.to)
         return 0 if stage_read(sqlcmd, args.server, folder, project, started) else 1
@@ -266,6 +363,9 @@ def deploy(args: argparse.Namespace) -> int:
         if text:
             print(text, file=sys.stderr)
         return 1
+    finally:
+        if top and place is not None:
+            stage_clean(git, place, os.path.join(top, "w"), top)
 
 
 def main(argv: list) -> int:
@@ -275,7 +375,7 @@ def main(argv: list) -> int:
     sub.required = True
     one = sub.add_parser("deploy", allow_abbrev=False, help="build the whole project into an .ispac, deploy it, show the versions in SSISDB")
     one.add_argument("--server", required=True, metavar="HOST,PORT", help="the SQL Server of the connection, as in its sqlcmd line")
-    one.add_argument("--project", required=True, metavar="PATH", help="the .dtproj file")
+    one.add_argument("--project", required=True, metavar="PATH", help="the .dtproj as the task has it: <task>/DEV/<repo>/<path>.dtproj, fetched or not")
     one.add_argument("--to", required=True, metavar="/SSISDB/FOLDER/PROJECT", help="where the project is deployed in the catalog")
     if sum(1 for word in argv if word == "--server" or word.startswith("--server=")) > 1:  # the gate pins one server: a second one is never read past it
         print("ssis deploy: give --server once", file=sys.stderr)

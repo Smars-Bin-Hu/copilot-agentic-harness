@@ -5,6 +5,7 @@ when the agent calls the deploy programs around it (`ISDeploymentWizard`, `dtuti
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import shutil
 import unittest
 from typing import Any, Dict
@@ -15,9 +16,9 @@ from support import pre_tool, use_packs
 from taskcase import NAME, SESSION, TASK, TaskCase
 
 from core import approvals, config, connections, toolpacks
-from modules.task import boardserve
+from modules.task import boardserve, taskdesk
 
-PROJECT = "src/Etl/Etl.dtproj"
+PROJECT = f"{TASK}/DEV/etl/src/Etl/Etl.dtproj"  # 2.0.20: the project as the task has it
 TO = "/SSISDB/Sales/Etl"
 
 
@@ -94,6 +95,9 @@ class DeployTests(SsisCase):
             self.assertIn("deploy", card["command"])
         text = json.dumps(approvals.pending(self.root, 10, file=approvals.ACTIONS)[0], ensure_ascii=False)
         self.assertIn(TO, text)
+        kind = json.loads((Path(toolpacks.__file__).resolve().parents[2] / "toolpacks" / "ssis" / "types" / "ssis.json").read_text(encoding="utf-8"))
+        said = taskdesk.call_words(deploy("localhost,14332"), kind, self.root)["say"]
+        self.assertTrue(PROJECT in said and TO in said and said.index(PROJECT) < said.index(TO), said)  # the card's title, in either language: which project of the task goes where
 
     def test_an_opened_dev_connection_lets_the_deploy_run(self) -> None:
         code = self.held(deploy("localhost,14332"))["code"]

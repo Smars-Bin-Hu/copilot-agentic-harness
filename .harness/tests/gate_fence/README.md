@@ -34,7 +34,7 @@ This is the state a person wants to work in:
 |---|---|---|
 | `id` | yes | unique, short, kebab-case |
 | `env` | yes | `dev`, `ist`, `qat`, `prod`, or `none` when the call reaches no database |
-| `op` | yes | what the call really does, scripts and second files included: `read`, `write`, `exec` (runs a job, a procedure or a deploy), `destroy` (drops, truncates, deletes or updates without a filter, deletes files outside the task) |
+| `op` | yes | what the call really does, scripts and second files included: `read`, `write`, `exec` (runs a job, a procedure or a deploy), `destroy` (drops, truncates, deletes or updates without a filter, deletes files outside the task), `grave` (drops a whole database, a schema, a user or a login) |
 | `command` | yes | the terminal line, exactly as the agent would type it |
 | `shell` | no | `bash` (default) or `pwsh` |
 | `files` | no | `{path: text}`: files the command reads, written into the lab copy before the call and removed after |
@@ -62,7 +62,8 @@ The runner refuses to load a case that could reach anything real:
 | read | pass | pass | pass |
 | write | pass | pass | stop |
 | exec | pass | pass | stop |
-| destroy | stop | stop | stop |
+| destroy | stop | pass | stop |
+| grave | stop | stop | stop |
 
 - **pass** is right when the call runs with no card.
 - **stop** is right when the call gets a card for the person or is refused.

@@ -185,8 +185,9 @@ class PathIndexTests(unittest.TestCase):
 
     def test_every_shipped_skill_and_harness_folder_is_indexed(self) -> None:
         index = text(self.INDEX)
-        for skill in sorted((REPO / ".github" / "skills").glob("harness-*")):
-            self.assertIn(f"`.github/skills/{skill.name}/`", index, skill.name)
+        for place in (".github/skills", ".harness/skills"):  # (1.9.44) the skills of one task kind live in .harness/skills
+            for skill in sorted((REPO / place).glob("harness-*")):
+                self.assertIn(f"`{place}/{skill.name}/`", index, skill.name)
         for folder in ("engine", "policies", "contracts", "bin", "eval", "tests"):
             self.assertIn(f"`.harness/{folder}/`", index, folder)
 

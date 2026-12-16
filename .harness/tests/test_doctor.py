@@ -1045,7 +1045,7 @@ class LayoutTests(unittest.TestCase):
             self.assertFalse((REPO / gone).exists(), gone)
 
     def test_skill_directory_names_match_their_name_field_and_use_a_known_prefix(self) -> None:
-        for skill in sorted((REPO / ".github" / "skills").glob("*/SKILL.md")):
+        for skill in sorted([*(REPO / ".github" / "skills").glob("*/SKILL.md"), *(REPO / ".harness" / "skills").glob("*/SKILL.md")]):  # (1.9.44) the skills of one task kind live in .harness/skills
             text = skill.read_text(encoding="utf-8")
             name = next(line.split(":", 1)[1].strip() for line in text.splitlines() if line.startswith("name:"))
             with self.subTest(skill.parent.name):

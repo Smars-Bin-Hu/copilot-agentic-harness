@@ -1152,7 +1152,7 @@ A second release line, on the branch `smars-beta`. Each of its releases holds th
 
 ## 2.0.21 (2026-12-16)
 
-Holds 1.9.46: an upgrade writes only the files the release changes, waits out a file held for a moment and names the file when one fails; short windows of the board no longer show scroll bars on Windows. Nothing else is new. The ADO tool pack stays 0.6.3-smars.10.
+Holds 1.9.46: an upgrade writes only the files the release changes, waits out a file held for a moment and names the file when one fails; short windows of the board no longer show scroll bars on Windows; the skills told to a chat keep their order, `harness` and hook processes start lighter, and five test files that failed since 1.9.43/1.9.44 pass again. Nothing else is new. The ADO tool pack stays 0.6.3-smars.10.
 
 ## 2.0.20 (2026-12-15)
 

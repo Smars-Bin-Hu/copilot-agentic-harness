@@ -61,9 +61,12 @@ def prepare(root: Path, version: str, source: Dict[str, str], progress: Optional
     # download (stage "download", with a percent), verify (stage "check"), unpack; returns the folder that holds the new tree
     # (`.harness/runtime/update/stage-<version>/`). Raises UpdateError. Changes nothing outside `.harness/runtime/update/`.
 def install(root: Path, stage: Path) -> None
-    # back up what will be overwritten (`.harness/runtime/update/backup-<old version>/`, only the newest is kept), copy the tree over the root,
+    # write only the files whose bytes or mode differ from the copy (1.9.46); back up what will be overwritten or removed
+    # (`.harness/runtime/update/backup-<old version>/`, only the newest is kept), copy those files over the root,
     # remove the files the last installed package had and this one has not, write `installed.json` (the file list of this package).
-    # On any failure: put everything back, then raise UpdateError("write").
+    # A file held for a moment (PermissionError) is tried again after a short wait (LOCK_WAITS).
+    # On any failure: put everything back, then raise UpdateError("write"), or "mixed" when a file could not be put back and is not the old one;
+    # `.detail` names the error and the file ("PermissionError: docs/x.md"), which the board keeps as `detail` of `apply` and shows with the reason.
 ```
 
 Neither writes the state file: the board does, from `progress` and from what they raise.

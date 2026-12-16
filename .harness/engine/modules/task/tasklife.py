@@ -186,7 +186,7 @@ def attach(root: Path, task: str, session_id: str, surface: str, kind: str = "",
 
 def new(root: Path, raw_name: str, kind: str, tier: str, session_id: str, surface: str = "vscode") -> Dict[str, Any]:
     name = clean_name(raw_name)
-    tier = tier or tasks.DEFAULT_TIER[kind]
+    tier = board_tier(root, name, kind) or tier or tasks.DEFAULT_TIER[kind]  # the person's Quick switch in New task wins over the agent's --tier
     task = f"{tasks.TASKS_DIR}/{name}"
     if tasks.task_dir(root, task).exists() or any(task_ops.name_of(folder).lower() == name for folder in tasks.folders(root)):  # 1.9.2 (U3): unique without case, whatever the file system says
         raise CommandError(say("task.exists", task=task, name=name))
@@ -255,6 +255,21 @@ def take_start(root: Path, name: str) -> Optional[Dict[str, Any]]:
         return None
     chosen = found.get("settings") if isinstance(found, dict) else None
     return chosen if isinstance(chosen, dict) and chosen else None
+
+
+def board_tier(root: Path, name: str, kind: str) -> str:
+    """The tier the person chose in New task for `name` ("light"), read without taking the file (`take_start` takes it once the task is made), or "": none chosen, too old, not readable,
+    or a kind that changes a repository (a light task has no DEV/; `chatnew` refuses that pair, and a kind the agent gave differently is not made light by a guess)."""
+    path = start_file(root, name)
+    try:
+        if time.time() - path.stat().st_mtime > START_KEEP:
+            return ""
+        found = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    chosen = found.get("settings") if isinstance(found, dict) else None
+    wanted = chosen.get("tier") if isinstance(chosen, dict) else None
+    return "light" if wanted == "light" and kind not in tasks.WRITES_BACK else ""
 
 
 def apply_start(root: Path, task: str, chosen: Dict[str, Any]) -> Dict[str, Any]:
@@ -517,7 +532,8 @@ def _skill_hint(root: Path, data: Dict[str, Any], ctx: Any, reasons: bool, remem
     mine = modules.get("task") if isinstance(modules.get("task"), dict) else {}
     memory = mine.get("skills_told") if isinstance(mine.get("skills_told"), dict) else {}
     task = str(data.get("task") or "")
-    said = set(str(name) for name in memory.get("names") or []) if memory.get("task") == task and isinstance(memory.get("names"), list) else set()
+    said_order = [str(name) for name in memory.get("names") or []] if memory.get("task") == task and isinstance(memory.get("names"), list) else []  # the order they were told in: the oldest go first past TOLD_MAX
+    said = set(said_order)
     fresh = taken if reasons else [item for item in taken if item["name"] not in said]
     lines: List[str] = []
     shown: List[Dict[str, Any]] = []
@@ -544,7 +560,7 @@ def _skill_hint(root: Path, data: Dict[str, Any], ctx: Any, reasons: bool, remem
         if by_repo[repo]:
             out.append(say("skills.inject.repo", repo=clean(repo, NAME_CAP), names=", ".join(by_repo[repo][:REPO_NAMES_MAX])))
     if remember and shown and isinstance(state.get("modules"), dict):
-        names = (list(said) if memory.get("task") == task else []) + [item["name"] for item in shown if item["name"] not in said]
+        names = said_order + [item["name"] for item in shown if item["name"] not in said]  # never the set's order: it changes with each process's hash seed, so the service and a hook process kept different names
         state["modules"].setdefault("task", {})["skills_told"] = {"task": task, "names": names[-TOLD_MAX:]}
     return "\n".join(out)
 

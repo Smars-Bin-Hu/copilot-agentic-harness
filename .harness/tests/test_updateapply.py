@@ -422,5 +422,91 @@ class ApplyCase(unittest.TestCase):
         self.assertEqual([p.name for p in (self.root / ".harness/runtime/update").glob("clone-*")], [])
 
 
+    # 1.9.46: an upgrade failed on a work computer with "mixed", and a minute later no file was held and every file was the old one again.
+    @mock.patch.object(updateapply, "LOCK_WAITS", (0, 0, 0))  # 1.9.46: a held file is tried again; no waiting in tests
+    def test_a_file_the_release_did_not_change_is_not_written(self) -> None:
+        self.upgrade("1.0.0")
+        stage = updateapply.prepare(self.root, "1.1.0", self.source("1.1.0"))
+        written: List[str] = []
+        real = updateapply._copy_file
+
+        def watch(source: Path, target: Path) -> None:
+            written.append(target.relative_to(self.root).as_posix())
+            real(source, target)
+
+        with mock.patch.object(updateapply, "_copy_file", watch):
+            updateapply.install(self.root, stage)
+        self.assertEqual(self.version(), "1.1.0")
+        same = [rel for rel in updateapply._tree(stage) if not updateapply.protected(rel) and rel not in written]
+        self.assertTrue(same, "the test release keeps some files as they were")
+        backup = self.root / ".harness/runtime/update/backup-1.0.0"
+        for rel in same:
+            self.assertFalse((backup / rel).exists(), rel)  # nothing to keep for a file that is not written
+        for rel in written:
+            self.assertEqual((self.root / rel).read_bytes(), (stage / rel).read_bytes())
+        installed = json.loads((self.root / ".harness/runtime/update/installed.json").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(installed["files"]), sorted(rel for rel in updateapply._tree(stage) if not updateapply.protected(rel)))  # the list is still the whole package
+
+    @mock.patch.object(updateapply, "LOCK_WAITS", (0, 0, 0))  # 1.9.46: a held file is tried again; no waiting in tests
+    def test_a_file_held_for_a_moment_is_tried_again(self) -> None:
+        stage = updateapply.prepare(self.root, "1.1.0", self.source("1.1.0"))
+        real = os.replace
+        held = {"n": 0}
+
+        def replace(source, target) -> None:
+            if str(target).endswith("a.py") and held["n"] < 2:
+                held["n"] += 1
+                raise PermissionError(13, "The process cannot access the file because it is being used by another process")
+            real(source, target)
+
+        with mock.patch.object(updateapply.os, "replace", replace):
+            updateapply.install(self.root, stage)
+        self.assertEqual(held["n"], 2)
+        self.assertEqual(self.version(), "1.1.0")
+        self.assertEqual((self.root / ".harness/engine/core/a.py").read_text(encoding="utf-8"), "A = 2\n")
+
+    @mock.patch.object(updateapply, "LOCK_WAITS", (0, 0, 0))  # 1.9.46: a held file is tried again; no waiting in tests
+    def test_a_file_held_for_good_is_named_and_everything_goes_back(self) -> None:
+        stage = updateapply.prepare(self.root, "1.1.0", self.source("1.1.0"))
+        before = (self.root / ".harness/engine/core/a.py").read_bytes()
+        real = os.replace
+
+        def replace(source, target) -> None:
+            if str(target).endswith("a.py") and str(source).endswith(updateapply.TEMP_SUFFIX) and stage.as_posix() not in Path(source).as_posix():
+                raise PermissionError(13, "held")
+            real(source, target)
+
+        with mock.patch.object(updateapply.os, "replace", replace):
+            with self.assertRaises(UpdateError) as caught:
+                updateapply.install(self.root, stage)
+        self.assertEqual(caught.exception.why, "write")
+        self.assertEqual(caught.exception.detail, "PermissionError: .harness/engine/core/a.py")
+        self.assertEqual((self.root / ".harness/engine/core/a.py").read_bytes(), before)
+        self.assertEqual(self.version(), "1.0.0")
+
+    @mock.patch.object(updateapply, "LOCK_WAITS", (0, 0, 0))  # 1.9.46: a held file is tried again; no waiting in tests
+    def test_a_put_back_that_fails_on_a_file_already_old_is_no_mixed(self) -> None:
+        stage = updateapply.prepare(self.root, "1.1.0", self.source("1.1.0"))
+        real = updateapply._copy_file
+        calls = {"n": 0}
+
+        def flaky(source: Path, target: Path) -> None:
+            if stage in source.parents:
+                calls["n"] += 1
+                if calls["n"] == 3:
+                    raise PermissionError(13, "held")
+                real(source, target)
+                return
+            real(source, target)  # the put-back lands, and then reports a failure (a lock on the temp file left beside it)
+            raise PermissionError(13, "held after the copy")
+
+        with mock.patch.object(updateapply, "_copy_file", flaky):
+            with self.assertRaises(UpdateError) as caught:
+                updateapply.install(self.root, stage)
+        self.assertEqual(caught.exception.why, "write")  # every file is the old one: not "mixed"
+        self.assertTrue(caught.exception.detail.startswith("PermissionError: "))
+        self.assertEqual(self.version(), "1.0.0")
+
+
 if __name__ == "__main__":
     unittest.main()

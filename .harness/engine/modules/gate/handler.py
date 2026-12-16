@@ -22,7 +22,7 @@ import json
 import os
 import re
 
-from core import autorunfiles, calls, config, govern, messages, pinfiles, procenv, reach, repo_paths, connections, targets, tasks, unseen, writepass
+from core import autorunfiles, calls, config, govern, messages, pinfiles, procenv, reach, repo_paths, connections, targets, tasks, unseen
 from core import gitcard as gitcard_core
 from core import termcard
 from core import systems as systems_mod
@@ -30,7 +30,7 @@ from core.paths import board_serve_port, hook_serve_file, hook_serve_port
 from core.context import Context
 from core.events import Decision, HookEvent, merge
 
-from . import approvals, askturn, builtin, checker, external, failclosed, fallback, gitcard, gitcmd, harnesscmd, keyguard, listrules, outbox, plainread, readings, rules, scriptcheck, shellwords, superagent, targetfault, terminal
+from . import approvals, askturn, builtin, external, failclosed, fallback, gitcard, gitcmd, harnesscmd, keyguard, listrules, outbox, readings, rules, scriptcheck, shellwords, superagent, targetfault, terminal
 from . import policy as gate_policy
 from .policy import POLICY_NAME, Compiled, validate_policy
 
@@ -488,6 +488,8 @@ def judge_external(event: HookEvent, ctx: Context) -> Optional[Dict[str, Any]]:
 def _leave_passes(ctx: Context, judged: Dict[str, Any], data: Optional[Dict[str, Any]]) -> None:
     """(1.9.43, checkpoint 2) The line goes through: each write or run of a pack's program in it leaves one pass (`core.writepass`), which the program takes right before it writes.
     A write the gate did not let through as written (from a script, another program, a model's approval in the gate's place) finds no pass, and the program does not write. Never raises."""
+    from core import writepass  # loaded here: only a call that a pack's system lets through needs it, and every module costs a hook process and `harness` (test_cli_imports)
+
     try:
         minutes = approvals.minutes(ctx.policy(POLICY_NAME))
     except Exception:  # noqa: BLE001 - the default time
@@ -1095,8 +1097,16 @@ def _terminal_decided(event: HookEvent, ctx: Context, compiled: Compiled, policy
     return decided
 
 
+def _plain_read(command: str, root: Any, cwd: str) -> bool:
+    from . import plainread  # loaded here: only `checker` or `assisted` on needs it (test_cli_imports)
+
+    return plainread.plain(command, root, cwd)
+
+
 def checker_may(event: HookEvent) -> bool:
     """True when the checker can judge this call: the extension can ask it (the first call), or this is its answer (the second); an answer that it cannot run is not."""
+    from . import checker  # loaded here and in check_with_model: only `checker` on needs it (test_cli_imports)
+
     raw = event.raw.get("harness_checker") if isinstance(event.raw, dict) else None
     if checker.can_ask(raw):
         return True
@@ -1109,6 +1119,8 @@ def check_with_model(event: HookEvent, ctx: Context, policy: dict, decided: Opti
     extension says the checker cannot run), and the gate does what it does with `checker` off. An approval the person gave for this exact command is used first."""
     if not config.checker(policy):
         return None
+    from . import checker
+
     raw = event.raw.get("harness_checker") if isinstance(event.raw, dict) else None
     cwd = event.cwd or ""
     answer = checker.answer_of(raw, event.command, cwd)
@@ -1279,7 +1291,7 @@ def _handle_call(event: HookEvent, ctx: Context, policy: dict, compiled: Compile
             if data:  # the call goes through now: the task keeps what let it through, so a run the agent records can say it (core.calls, 1.7.9)
                 calls.note(ctx.root, data["task"], event.command, judged["action"].system, judged["action"].env, judged["action"].verb, judged.get("how", ""), judged.get("code", ""), floor=not judged["action"].named)
             _leave_passes(ctx, judged, data)  # (1.9.43) with or without a task: the program checks the pass before it writes
-        plain = (config.checker(policy) or config.assisted(policy)) and plainread.plain(event.command, ctx.root, event.cwd or "")
+        plain = (config.checker(policy) or config.assisted(policy)) and _plain_read(event.command, ctx.root, event.cwd or "")
         if not judged and (decided is None or decided.is_empty()) and (config.checker(policy) or config.assisted(policy)) and not harnesscmd.only_harness(event.command) and not plain:
             checked = check_with_model(event, ctx, policy, decided)  # (1.9.43) no system of a pack, no rule and no plain read: the checker judges it
             if checked is not None:

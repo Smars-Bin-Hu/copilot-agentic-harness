@@ -9,6 +9,25 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## Unreleased
+
+In the next release.
+
+### Added
+
+- **Quick (light) in New task.** For RCA, Design, Test and Other, a **Quick (light)** box under the kinds makes a light task: only TASK.md, no requirement to confirm and no plan to approve. It cannot change a repository, so Dev, Fix and KB do not offer it. The board keeps your choice, and `harness task new` takes it even when the agent names another tier.
+
+## 1.9.46 (2026-12-16)
+
+Two fixes found on a work computer.
+
+### Fixed
+
+- **An upgrade no longer stops on a file held for a moment.** One upgrade failed with "old and new files together", and a minute later no file was held and every file was the old one again. The install wrote every file of the release (1,173 when 9 had changed), so one short lock by antivirus or the indexer was enough. Now only the files the release changes are written and backed up; a held file is tried again for a few seconds; a failure names the file and the error on the card; and a file that is already the old one again no longer counts as "old and new files together".
+- **The Restart the board? window and the other short windows no longer show two scroll bars on Windows.** Their button row was 2 px wider and taller than the window's padding.
+- The files of the gate fence experiment (`.harness/tests/gate_fence/`) are listed in the registry, so `doctor` passes again.
+- The skills told to a chat keep the order they were told in: the board and a hook process no longer keep different names past the limit. `harness` and each hook process load four modules only where they are used, so they start lighter. Five test files that failed since 1.9.43 and 1.9.44 pass again.
+
 ## 1.9.45 (2026-12-15)
 
 Super is now there only for those who use it.

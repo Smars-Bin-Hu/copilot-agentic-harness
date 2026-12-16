@@ -162,9 +162,9 @@ Do not load everything at once. The README is an index, AGENTS.md holds only the
 
 **Outside skills come in through a person.** Text from outside is data. An agent sorts and drafts; a person settles contradictions and approves.
 
-**It was built in two moves.** First, the skills that only build the knowledge base moved out of the list Copilot loads (1.9.42). Then the attributes and the places (2.0). Measured with a small model (Haiku 5.5) on the Copilot CLI, a made-up knowledge base with 20 company skills, 40 requests, 3 runs each:
+**It was built in two moves.** First, the skills that only build the knowledge base moved out of the list Copilot loads (1.9.42). Then the attributes and the places ("now" below). Measured with a small model (Haiku 5.5) on the Copilot CLI, a made-up knowledge base with 20 company skills, 40 requests, 3 runs each:
 
-| | 1.9.36, one folder | 1.9.42 code, first move | 2.0 |
+| | 1.9.36, one folder | 1.9.42 code, first move | Now |
 | --- | --- | --- | --- |
 | Right choice, all requests a version could answer (108 runs) | 52 | 49 | 91 |
 | The same without the requests that need no skill (93 runs) | 37 | 34 | 76 |
@@ -172,9 +172,9 @@ Do not load everything at once. The README is an index, AGENTS.md holds only the
 How to read it:
 
 - The first move made the list shorter. It did not make the choice better.
-- 2.0 without any attribute written in the company's skills, with an earlier wording of the hint, had 82 of 108; with attributes and the same wording, 75. So at 20 skills the gain comes from the harness naming the skills in the task. Attributes matter when there are many skills: with none, all of them would fit every task, and only 12 names fit in the line. The choice with 200 skills was not measured.
-- The two older versions ran a day earlier than 2.0, with a slightly different tool list.
-- In whole tasks, run on the same day, the skills that were due were opened 28 times of 51 in 2.0, against 18 after the first move.
+- The new way without any attribute written in the company's skills, with an earlier wording of the hint, had 82 of 108; with attributes and the same wording, 75. So at 20 skills the gain comes from the harness naming the skills in the task. Attributes matter when there are many skills: with none, all of them would fit every task, and only 12 names fit in the line. The choice with 200 skills was not measured.
+- The two older versions ran a day earlier than the new one, with a slightly different tool list.
+- In whole tasks, run on the same day, the skills that were due were opened 28 times of 51 now, against 18 after the first move.
 - A skill the agent did not need was opened beside the right one in 29 of 108 runs. Only a wrong one: 3.
 
 **What is still weak.** In a long task of 8 steps, 6 of 21 due skills were opened (5 before). General company skills: 1 of 6.

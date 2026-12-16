@@ -124,6 +124,8 @@ class GateTests(OpenPickCase):
             self.held(f"{SERVER} -i " + self.script(statement + "\n", f"hidden{number}.sql"))
         for number, statement in enumerate(("EXEC('SELECT 1')", "EXEC dbo.load_orders", "CREATE PROCEDURE dbo.fill AS INSERT INTO t SELECT 1", "DROP TABLE dbo.stage")):
             self.runs(f"{SERVER} -i " + self.script(statement + "\n", f"fine{number}.sql"))
+        self.held(f'Q="DROP SCHEMA stage"; {SERVER} -Q "$Q"')  # the line's words lost their quotes: read as one statement too, not as `DROP`
+        self.runs(f'Q="SELECT 1"; {SERVER} -Q "$Q"')
         self.held(f'{SERVER} -Q "DROP DATABASE AcmeDW_copy"')  # the last card, for the offer below
         from core import approvals
 

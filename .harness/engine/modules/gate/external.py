@@ -577,6 +577,12 @@ def _expand(tokens: List[str], variables: Dict[str, str]) -> List[str]:
     return out
 
 
+def _expand_whole(tokens: List[str], variables: Dict[str, str]) -> List[str]:
+    """(the fence experiment, 2026-12-15) As `_expand`, but a variable that stands for a whole word stays one word: `Q="DROP SCHEMA s"; sqlcmd -Q "$Q"` gives sqlcmd one statement.
+    The words of the line lost their quotes, so the gate reads the line both ways; the strictest reading stands."""
+    return [_VARIABLE.sub(lambda m: variables.get(m.group(1) or m.group(2), m.group(0)), token) for token in tokens]
+
+
 _COMPARE = frozenset("-eq -ne -gt -ge -lt -le -ceq -cne -ieq -ine -like -notlike -match -notmatch".split())
 _VALUE = re.compile(r"^(?:-?\d+(?:\.\d+)?|\$\w+|'[^']*'|\$(?:true|false|null))$", re.IGNORECASE)
 
@@ -1016,9 +1022,12 @@ def _scan(text: str, systems: Dict[str, Any], programs: Dict[str, List[str]], de
                 variables[key] = value
             continue
         raw = tokens
+        whole = _without_redirects(_expand(tokens[:1], variables) + _expand_whole(tokens[1:], variables))  # a variable that is the program stays split (`A="ado item"; $A 1`)
         tokens = _without_redirects(_expand(tokens, variables))
         if not tokens:
             continue
+        if whole != tokens and depth < MAX_DEPTH:
+            _scan(" ".join(shlex_quote(item) for item in whole), systems, programs, depth + 1, found, variables, ctx)
         if len(tokens) > 2 and _name(tokens[0]) == "command" and tokens[1] in ("-v", "-V"):
             continue  # `command -v sqlcmd` looks a program up: it runs nothing
         plain = _unescaped(tokens)

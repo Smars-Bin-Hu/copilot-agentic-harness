@@ -111,13 +111,20 @@ class GateTests(OpenPickCase):
         """(the fence experiment, 2026-12-15) The person: on an opened DEV a dropped table is fine; a dropped database, schema, user or login is theirs. Written out or in a file."""
         path = self.root / ".harness/toolpacks/sqlserver/types/sqlserver.json"
         kind = json.loads(path.read_text(encoding="utf-8"))
-        kind["refuse"] = [entry for entry in kind["refuse"] if entry["pattern"] != r"\bdrop\b"]  # these lists refuse every drop; the shipped ones do not
+        kind["refuse"] = [entry for entry in kind["refuse"] if entry["pattern"] not in (r"\bdrop\b", r"\bexec(?:ute)?\s*\(")]  # these lists refuse every drop and EXEC(...); the shipped ones do not
         path.write_text(json.dumps(kind), encoding="utf-8")
         self.apply("acmedw-dev")
         for number, statement in enumerate(("DROP DATABASE AcmeDW", "drop schema stage", "DROP USER app_user", "DROP LOGIN app_login", "EXEC sp_droplogin 'app_login'")):
             self.held(f'{SERVER} -Q "{statement}"')
             self.held(f"{SERVER} -i " + self.script(statement + ";\n", f"grave{number}.sql"))
         self.runs(f'{SERVER} -Q "DELETE FROM t"')
+        hidden = ("EXEC('DROP DATABASE AcmeDW')", "EXEC('DROP ' + 'DATABASE AcmeDW')", "DECLARE @s NVARCHAR(100) = N'x'; EXEC(@s)", "EXEC sp_executesql @s",
+                  "CREATE PROCEDURE dbo.reset AS DROP DATABASE AcmeDW")
+        for number, statement in enumerate(hidden):
+            self.held(f"{SERVER} -i " + self.script(statement + "\n", f"hidden{number}.sql"))
+        for number, statement in enumerate(("EXEC('SELECT 1')", "EXEC dbo.load_orders", "CREATE PROCEDURE dbo.fill AS INSERT INTO t SELECT 1", "DROP TABLE dbo.stage")):
+            self.runs(f"{SERVER} -i " + self.script(statement + "\n", f"fine{number}.sql"))
+        self.held(f'{SERVER} -Q "DROP DATABASE AcmeDW_copy"')  # the last card, for the offer below
         from core import approvals
 
         entry = approvals.pending(self.root, 10, file=approvals.ACTIONS)[-1]

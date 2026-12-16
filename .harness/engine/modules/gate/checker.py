@@ -278,7 +278,7 @@ def grave_by_code(root: Any, names: List[str], text: str) -> str:
     for kind_name in dict.fromkeys(str((listed.get(name) or {}).get("type") or "") for name in names):
         for entry in (kinds.get(kind_name) or {}).get("grave") or []:
             try:
-                hit = re.search(str(entry.get("pattern") or ""), text, re.IGNORECASE)
+                hit = re.search(str(entry.get("pattern") or ""), re.sub(r"'\s*\+\s*N?'", "", text), re.IGNORECASE)
             except re.error:
                 hit = True
             if hit:

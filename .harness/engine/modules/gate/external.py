@@ -831,7 +831,7 @@ def _by_lists(system: Dict[str, Any], name: str, env: str, target: str, text: st
         return Action(name, env, strict([rest, WRITE]), target, text, named=rest is not None, call=call, zone=statements.ASK, blind=True, stdin=True,
                       words=_write_words(system, " ".join(lead + args), outside) if heavy else "", outputs=tuple(outside) if heavy else ())
     joined = " ; ".join(_kind_text(item) for item in read.items)
-    grave = _grave(system, joined)
+    grave = _grave(system, " ; ".join(item.raw or item.text for item in read.items))  # as written (literals kept) and whole, a definition's body too: a procedure deployed now runs its body later
     label = inputfiles.strictest([inputfiles.verb_of_text(system, joined), rest])
     verdict = statements.judge(system, read.items)
     file = read.files.get(verdict.statement, "") if verdict.zone == statements.REFUSE else read.file
@@ -856,9 +856,13 @@ def _by_lists(system: Dict[str, Any], name: str, env: str, target: str, text: st
     return Action(name, env, READ, target, text, call=call, zone=statements.READ)
 
 
+GLUED = re.compile(r"'\s*\+\s*N?'")
+
+
 def _grave(system: Dict[str, Any], text: str) -> str:
     """The reason of the first `grave` entry of the type a statement of the text matches (in the language of the session), "" for none. A pattern that does not compile
     counts as found: the type checks keep it out, and a guard that cannot read itself holds."""
+    text = GLUED.sub("", text)  # `'DROP ' + 'DATABASE x'`: the pieces of a literal read as one
     for entry in system.get("grave") or []:
         try:
             hit = re.search(str(entry.get("pattern") or ""), text, re.IGNORECASE)

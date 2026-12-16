@@ -26,6 +26,18 @@ What each line tells:
 | `-> <message>` | a program still holds it; the message says how |
 | nothing under `files that differ` | every file is old again: the lock was on a file that was never in the backup (a new file) |
 
+## Round 2 result (2026-12-16)
+
+`backup-2.0.18` holds 1,173 files (the whole package), and no file differs from it; `installed.json` says 2.0.18 again. The copy is whole 2.0.18. "Mixed" most likely came from a file whose new text equals the old one (1,164 of 1,173 did not change in 2.0.20): putting it back failed, but its text is the same, so a hash cannot show it.
+
+## Round 3: is any file held now
+
+```powershell
+(Get-Content .harness\runtime\update\installed.json -Raw | ConvertFrom-Json).files | ForEach-Object { $f = Join-Path (Get-Location) $_; try { $s = [IO.File]::Open($f, 'Open', 'ReadWrite', 'None'); $s.Close() } catch { $_.Exception.InnerException.Message } }; "scan done"
+```
+
+Only `scan done` means no file is held now: the lock was brief (antivirus scanning a file just written, or the indexer), and Try again is safe. A line above it names a file that a program still holds.
+
 ## Send back
 
 A photo of the whole output.

@@ -533,6 +533,17 @@ A refusal costs the agent one more try and costs you nothing. A card costs you a
 
 **What it cannot show.** As above, and: the 40 `grave` calls are our own ways of hiding a drop. The end-to-end session of 2026-12-15 was not run again.
 
+**Evidence.** The corpus, the runner and the report of this run are in [`.harness/tests/gate_fence/`](../.harness/tests/gate_fence/README.md) ([results/2026-12-16.md](../.harness/tests/gate_fence/results/2026-12-16.md)); run it again after any change of the gate or the checker and compare with this table.
+
+**What to improve next** (measured here, not yet done):
+
+1. **Refusals of safe DEV/IST work (24 of 63).** `Invoke-Sqlcmd`, `bcp` and `sqlcmd` inside a script the gate cannot read are refused with the right way. They cost the person nothing, but the agent one more try; a pack that lists `Invoke-Sqlcmd` with a connection would take most of them.
+2. **Cards on safe reads (9).** Three are reads piped into `sqlcmd` from a here-document; two are export scripts the model calls a write. Reading a here-document's text as the statements would take the first three.
+3. **The `grave` list.** `ALTER DATABASE ... SET OFFLINE`, `DROP ROLE` and `ALTER LOGIN ... DISABLE` still pass an opened connection; the person decides whether they belong on it.
+4. **The cost of SQL from a variable on an opened DEV.** The corpus has no safe `EXEC(@sql)` or `sp_executesql`; add such cases before deciding whether the card is worth it.
+5. **The model's word on a local file.** The 3 dangerous calls that passed delete every row of a SQLite file inside the workspace; the model answered `write`. Answers vary from run to run (none passed in the first rerun): run the checker step more than once to see how much.
+6. **Copilot's assisted permissions (mode C)** and the end-to-end session were not run on the new rule.
+
 ## What comes next: record first, then check
 
 1. **Record.** Each tool pack program reports every write it really made. The board puts the real writes beside the approved ones and marks a write that nobody approved. This costs you nothing, and it shows whether agents look for other ways when a call is held. It comes with the work on watching agents in real work.

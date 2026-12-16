@@ -99,6 +99,29 @@ class Verdict(unittest.TestCase):
         self.assertIsNone(checker.answer_of(None, "x", "/c"))
 
 
+class Environments(TaskCase):
+    """(the fence experiment, 2026-12-15) The environment of a call is found by a connection's name and its server, never by a word every environment shares."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.root / ".harness/policies/connections.company.json").write_text(json.dumps({"connections": {
+            "sales-dev": {"type": "sqlserver", "env": "dev", "host": "sql-dev-01.corp.example", "database": "SalesDW"},
+            "sales-ist": {"type": "sqlserver", "env": "ist", "host": "sql-ist-01.corp.example", "database": "SalesDW"},
+            "sales-qat": {"type": "sqlserver", "env": "qat", "host": "sql-qat-01.corp.example", "database": "SalesDW", "access": "read-only"},
+            "sales-prod": {"type": "sqlserver", "env": "prod", "host": "sql-prod-01.corp.example", "database": "SalesDW", "access": "read-only"}}}), encoding="utf-8")
+
+    def test_a_database_name_every_environment_shares_names_none_of_them(self) -> None:
+        self.assertEqual(checker.environments(self.root, "sql-dev-01.corp.example, database SalesDW"), ["DEV"])
+        self.assertEqual(checker.environments(self.root, "SELECT COUNT(*) FROM SalesDW.dbo.orders"), [])
+
+    def test_how_a_connection_is_used_is_no_name_of_it(self) -> None:
+        self.assertEqual(checker.environments(self.root, "a read-only SELECT on sql-ist-01.corp.example"), ["IST"])
+
+    def test_the_connection_name_and_the_server_name_it(self) -> None:
+        self.assertEqual(checker.reached(self.root, "connect to sales-prod"), [("sales-prod", "PROD")])
+        self.assertEqual(checker.environments(self.root, "Server=sql-qat-01.corp.example;Database=SalesDW"), ["QAT"])
+
+
 class Checker(TaskCase):
     def setUp(self) -> None:
         super().setUp()

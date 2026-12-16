@@ -207,27 +207,48 @@ def _words(value: Any) -> List[str]:
     return found
 
 
-def environments(root: Any, text: str) -> List[str]:
-    """The environments of the connections the text names (by the connection's name or one of its server fields). Read by code, never by the model."""
+NOT_A_NAME = ("type", "env", "auth", "description", "access", "open", "say", "body")  # fields that say how a connection is used, not which server it is
+
+
+def reached(root: Any, text: str) -> List[Tuple[str, str]]:
+    """The connections the text names, as (name, ENV): by the connection's name or one of its server fields. Read by code, never by the model.
+    A word that belongs to connections of different environments names none of them: a database every environment calls `SalesDW`, the default port or address."""
     try:
         listed = connections.listed(Path(str(root)))
     except Exception:  # noqa: BLE001 - no registry: nothing named
         return []
-    low = text.lower()
-    found: List[str] = []
+    words_of: Dict[str, List[str]] = {}
+    envs_of_word: Dict[str, set] = {}
     for name, conn in listed.items():
         if not isinstance(conn, dict):
             continue
         words = _words(name)
         for key, value in conn.items():
-            if key not in ("type", "env", "auth", "description") and not key.startswith("_"):
+            if key not in NOT_A_NAME and not key.startswith("_"):
                 words += _words(value)
+        words_of[name] = words
         for word in words:
+            envs_of_word.setdefault(word.lower(), set()).add(str(conn.get("env") or "").lower())
+    low = text.lower()
+    found: List[Tuple[str, str]] = []
+    for name, words in words_of.items():
+        for word in words:
+            if len(envs_of_word.get(word.lower(), ())) > 1:
+                continue
             if re.search(r"(?<![\w.-])" + re.escape(word.lower()) + r"(?![\w-])", low):
-                env = str(conn.get("env") or "").upper()
-                if env and env not in found:
-                    found.append(env)
+                env = str(listed[name].get("env") or "").upper()
+                if env:
+                    found.append((name, env))
                 break
+    return found
+
+
+def environments(root: Any, text: str) -> List[str]:
+    """The environments of the connections the text names (`reached`)."""
+    found: List[str] = []
+    for _name, env in reached(root, text):
+        if env not in found:
+            found.append(env)
     return found
 
 

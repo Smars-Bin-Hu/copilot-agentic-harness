@@ -129,7 +129,8 @@ class Environments(TaskCase):
         self.assertEqual(checker.environments(self.root, "a read-only SELECT on sql-ist-01.corp.example"), ["IST"])
 
     def test_a_table_of_the_database_is_no_other_server(self) -> None:
-        self.assertEqual(checker.unplaced(self.root, ["sql-dev-01.corp.example", "dbo.orders_stage table", "SalesDW database"]), [])
+        self.assertEqual(checker.unplaced(self.root, ["sql-dev-01.corp.example", "dbo.orders_stage table", "SalesDW database", "dbo.orders", "dbo.orders (table)"]), [])
+        self.assertEqual(checker.unplaced(self.root, ["sql-qat-02.corp.example"]), ["sql-qat-02.corp.example"], "a host has more than one dot")
         self.assertEqual(checker.unplaced(self.root, ["a server set in DSN"]), ["a server set in DSN"])
 
     def test_the_connection_name_and_the_server_name_it(self) -> None:

@@ -578,9 +578,16 @@ def _expand(tokens: List[str], variables: Dict[str, str]) -> List[str]:
 
 
 def _expand_whole(tokens: List[str], variables: Dict[str, str]) -> List[str]:
-    """(the fence experiment, 2026-12-15) As `_expand`, but a variable that stands for a whole word stays one word: `Q="DROP SCHEMA s"; sqlcmd -Q "$Q"` gives sqlcmd one statement.
-    The words of the line lost their quotes, so the gate reads the line both ways; the strictest reading stands."""
-    return [_VARIABLE.sub(lambda m: variables.get(m.group(1) or m.group(2), m.group(0)), token) for token in tokens]
+    """(the fence experiment, 2026-12-15) As `_expand`, but a variable that stands for the whole value of an option stays one word: `Q="DROP SCHEMA s"; sqlcmd -Q "$Q"` gives sqlcmd
+    one statement. The words of the line lost their quotes, so the gate reads the line both ways; the strictest reading stands. A variable that stands where options go
+    (`sqlcmd $CONN -Q ...`) is split as in `_expand`: written there, it is a list of options."""
+    out: List[str] = []
+    for index, token in enumerate(tokens):
+        if _VARIABLE.fullmatch(token) and index and tokens[index - 1].startswith("-"):
+            out.append(_VARIABLE.sub(lambda m: variables.get(m.group(1) or m.group(2), m.group(0)), token))
+        else:
+            out.extend(_expand([token], variables))
+    return out
 
 
 _COMPARE = frozenset("-eq -ne -gt -ge -lt -le -ceq -cne -ieq -ine -like -notlike -match -notmatch".split())
@@ -1026,8 +1033,14 @@ def _scan(text: str, systems: Dict[str, Any], programs: Dict[str, List[str]], de
         tokens = _without_redirects(_expand(tokens, variables))
         if not tokens:
             continue
-        if whole != tokens and depth < MAX_DEPTH:
-            _scan(" ".join(shlex_quote(item) for item in whole), systems, programs, depth + 1, found, variables, ctx)
+        if whole != tokens and depth < MAX_DEPTH:  # the second reading adds only what it finds grave or refused: the first reading decides the rest, as before
+            again, kept, extra = " ".join(shlex_quote(item) for item in whole), ctx.line, []
+            ctx.line = again  # the checks that compare a call with the line as written read this line, not the one with the variable
+            try:
+                _scan(again, systems, programs, depth + 1, extra, variables, ctx)
+            finally:
+                ctx.line = kept
+            found.extend(item for item in extra if item.grave or item.zone == statements.REFUSE)
         if len(tokens) > 2 and _name(tokens[0]) == "command" and tokens[1] in ("-v", "-V"):
             continue  # `command -v sqlcmd` looks a program up: it runs nothing
         plain = _unescaped(tokens)

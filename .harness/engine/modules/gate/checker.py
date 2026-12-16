@@ -248,6 +248,9 @@ def reached(root: Any, text: str) -> List[Tuple[str, str]]:
 OBJECT = re.compile(r"^\s*(?:the\s+)?(?:table|view|procedure|function)?\s*[\w\[\]#]+\.[\w\[\]#]+\s+(?:table|view|procedure|function|stored procedure)s?\s*$|^\s*(?:table|view|procedure|function)\s+[\w\[\]#]+\.[\w\[\]#]+\s*$")
 
 
+NAME = re.compile(r"^\s*\[?\w+\]?\.\[?#?\w+\]?\s*(?:\((?:table|view|procedure|function|stored procedure)\))?\s*$")  # `dbo.orders`, `dbo.orders (table)`: two parts, one dot (a host has more, or none)
+
+
 def unplaced(root: Any, systems: List[str]) -> List[str]:
     """The systems the model named that the code cannot tie to a connection: no connection's name or server, and no word every connection shares (a database name). An opened
     connection does not pass a call that may reach one of them."""
@@ -265,7 +268,7 @@ def unplaced(root: Any, systems: List[str]) -> List[str]:
     out = []
     for system in systems:
         low = str(system).lower()
-        if OBJECT.match(low):  # `dbo.orders table`: a table of the database the call reaches, no other server
+        if OBJECT.match(low) or NAME.match(low):  # `dbo.orders table`, `dbo.orders`: a table of the database the call reaches, no other server
             continue
         if not any(re.search(r"(?<![\w.-])" + re.escape(word) + r"(?![\w-])", low) for word in words):
             out.append(system)

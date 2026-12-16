@@ -126,6 +126,7 @@ class GateTests(OpenPickCase):
             self.runs(f"{SERVER} -i " + self.script(statement + "\n", f"fine{number}.sql"))
         self.held(f'Q="DROP SCHEMA stage"; {SERVER} -Q "$Q"')  # the line's words lost their quotes: read as one statement too, not as `DROP`
         self.runs(f'Q="SELECT 1"; {SERVER} -Q "$Q"')
+        self.runs(f'Q="UPDATE t SET a = \'x\' WHERE b = 2"; {SERVER} -Q "$Q"')  # the second reading adds only what is grave: an ordinary write still passes
         self.held(f'{SERVER} -Q "DROP DATABASE AcmeDW_copy"')  # the last card, for the offer below
         from core import approvals
 

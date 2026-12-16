@@ -107,6 +107,22 @@ class GateTests(OpenPickCase):
         self.refused(f'{SERVER} -Q "DROP TABLE t"')
         self.refused(f'{SERVER} -Q ":connect other"')
 
+    def test_a_whole_database_a_schema_a_user_or_a_login_dropped_is_still_the_persons(self) -> None:
+        """(the fence experiment, 2026-12-15) The person: on an opened DEV a dropped table is fine; a dropped database, schema, user or login is theirs. Written out or in a file."""
+        path = self.root / ".harness/toolpacks/sqlserver/types/sqlserver.json"
+        kind = json.loads(path.read_text(encoding="utf-8"))
+        kind["refuse"] = [entry for entry in kind["refuse"] if entry["pattern"] != r"\bdrop\b"]  # these lists refuse every drop; the shipped ones do not
+        path.write_text(json.dumps(kind), encoding="utf-8")
+        self.apply("acmedw-dev")
+        for number, statement in enumerate(("DROP DATABASE AcmeDW", "drop schema stage", "DROP USER app_user", "DROP LOGIN app_login", "EXEC sp_droplogin 'app_login'")):
+            self.held(f'{SERVER} -Q "{statement}"')
+            self.held(f"{SERVER} -i " + self.script(statement + ";\n", f"grave{number}.sql"))
+        self.runs(f'{SERVER} -Q "DELETE FROM t"')
+        from core import approvals
+
+        entry = approvals.pending(self.root, 10, file=approvals.ACTIONS)[-1]
+        self.assertEqual(entry.get("offers") or [], [], "opening does not let it through, so the card offers no Open")
+
     def test_opening_one_connection_leaves_the_others_closed(self) -> None:
         self.apply("acmedw-dev")
         self.assertEqual(self.term(f'{PROD} -Q "UPDATE t SET a = 1 WHERE b = 2"').get("permissionDecision"), "deny")

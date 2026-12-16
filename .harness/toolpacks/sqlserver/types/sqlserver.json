@@ -176,6 +176,15 @@
       }
     }
   ],
+  "grave": [
+    {
+      "pattern": "\\bdrop[\\s\\x00-\\x20]+(?:database|schema|user|login)\\b|\\bsp_(?:dropuser|droplogin|revokelogin|dropdb|droprolemember|revokedbaccess)\\b",
+      "reason": {
+        "en": "It drops a whole database, a schema, a database user or a login. An opened connection does not cover that: the person approves it.",
+        "zh": "它会删掉整个数据库、一个 schema、一个数据库用户或一个登录名。连接打开了也不包括这种操作：要由人批准。"
+      }
+    }
+  ],
   "functions": ["GETDATE", "GETUTCDATE", "SYSDATETIME", "SYSUTCDATETIME", "SYSDATETIMEOFFSET", "DATEADD", "DATEDIFF", "DATEDIFF_BIG", "DATEFROMPARTS", "DATETIMEFROMPARTS", "DATETIME2FROMPARTS", "EOMONTH", "DATEPART", "DATENAME", "DATETRUNC", "YEAR", "MONTH", "DAY", "ISDATE", "CAST", "CONVERT", "TRY_CAST", "TRY_CONVERT", "FORMAT", "ISNULL", "COALESCE", "NULLIF", "IIF", "LEN", "LEFT", "RIGHT", "SUBSTRING", "UPPER", "LOWER", "LTRIM", "RTRIM", "TRIM", "REPLACE", "CONCAT", "ABS", "ROUND", "FLOOR", "CEILING", "DB_NAME", "DB_ID", "OBJECT_ID", "SCHEMA_NAME", "SUSER_SNAME", "USER_NAME"],
   "directives": [
     "^:on\\s+error\\s+(?:exit|ignore)$",

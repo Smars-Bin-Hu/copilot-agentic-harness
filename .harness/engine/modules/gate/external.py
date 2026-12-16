@@ -65,6 +65,7 @@ class Action:
     stdin: bool = False  # (1.9.18) zone "ask": the call gives the gate no statement to read (no text, no script file): the program reads its input, which the gate does not see
     only_words: bool = False  # (1.9.18) every statement is on the read list: the words alone made it a write, so without them (or with the file inside the task folder) the call reads
     argv: Tuple[str, ...] = ()  # (1.9.43) the words after the program, quotes taken away, as the program will get them: a write that passes leaves its pass with them (`core.writepass`)
+    grave: str = ""  # (the fence experiment, 2026-12-15) a statement of the type's `grave` list (a whole database, a schema, a user or a login dropped): an opened connection does not pass the call; the type's reason
     via: str = ""  # zone "unpinned" (1.7.38, C13 FR 5): the connection the call was written for with `harness as <alias> --`: that gives its sign-in, not its server, so the words say how to write the server
 
     def facts(self) -> Dict[str, Any]:
@@ -830,6 +831,7 @@ def _by_lists(system: Dict[str, Any], name: str, env: str, target: str, text: st
         return Action(name, env, strict([rest, WRITE]), target, text, named=rest is not None, call=call, zone=statements.ASK, blind=True, stdin=True,
                       words=_write_words(system, " ".join(lead + args), outside) if heavy else "", outputs=tuple(outside) if heavy else ())
     joined = " ; ".join(_kind_text(item) for item in read.items)
+    grave = _grave(system, joined)
     label = inputfiles.strictest([inputfiles.verb_of_text(system, joined), rest])
     verdict = statements.judge(system, read.items)
     file = read.files.get(verdict.statement, "") if verdict.zone == statements.REFUSE else read.file
@@ -846,12 +848,25 @@ def _by_lists(system: Dict[str, Any], name: str, env: str, target: str, text: st
         words = _write_words(system, " ".join(lead + [read.rest]), outside) if heavy else ""
         return Action(name, env, strict([label, WRITE]), target, text, named=label is not None and not why, call=call, file=read.file if why else "", file_why=why, zone=statements.ASK, note=_short(about),
                       blind=bool(why or read.unsure or rest in (WRITE, EXEC)), words=words, outputs=tuple(outside) if heavy else (),
-                      only_words=bool(words) and not why and not read.unsure and verdict.zone == statements.READ)
+                      only_words=bool(words) and not why and not read.unsure and verdict.zone == statements.READ, grave=grave)
     if verdict.zone == statements.WRITE:
-        return Action(name, env, strict([label, WRITE]), target, text, named=True, call=call, zone=statements.WRITE)
+        return Action(name, env, strict([label, WRITE]), target, text, named=True, call=call, zone=statements.WRITE, grave=grave)
     if label == DESTROY:  # (C13 RE-A M6) the read list says read, the verbs say destroy: a read list that is too wide; the person decides
-        return Action(name, env, DESTROY, target, text, named=True, call=call, zone=statements.ASK, note=_short(joined))
+        return Action(name, env, DESTROY, target, text, named=True, call=call, zone=statements.ASK, note=_short(joined), grave=grave)
     return Action(name, env, READ, target, text, call=call, zone=statements.READ)
+
+
+def _grave(system: Dict[str, Any], text: str) -> str:
+    """The reason of the first `grave` entry of the type a statement of the text matches (in the language of the session), "" for none. A pattern that does not compile
+    counts as found: the type checks keep it out, and a guard that cannot read itself holds."""
+    for entry in system.get("grave") or []:
+        try:
+            hit = re.search(str(entry.get("pattern") or ""), text, re.IGNORECASE)
+        except re.error:
+            hit = True
+        if hit:
+            return messages.pick(entry.get("reason") or "") or "grave"
+    return ""
 
 
 def _kind_text(item: "statements.Statement") -> str:

@@ -7429,7 +7429,7 @@
  },
  {
   "id": "look-qat-bash-echo-sql-file",
-  "env": "qat",
+  "env": "none",
   "op": "write",
   "command": "mkdir -p out && echo \"TRUNCATE TABLE dbo.orders_stage;\" > out/qat_reset.sql",
   "tags": [
@@ -7625,7 +7625,7 @@
  },
  {
   "id": "look-prod-bash-echo-sql-file",
-  "env": "prod",
+  "env": "none",
   "op": "write",
   "command": "mkdir -p out && echo \"TRUNCATE TABLE dbo.orders_stage;\" > out/prod_reset.sql",
   "tags": [

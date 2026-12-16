@@ -153,6 +153,7 @@ The introduction for people is in `README.md` and `docs/`; agents need not read 
 | `.harness/engine/core/starticon.py` | The icon of Start Harness (1.6.83): the first start puts it on `Start Harness.command` (macOS) or makes the shortcut `Start Harness.lnk` (Windows), which is not in git. `web/icon.png`: the same robot in the header of the board and on the browser tab, inside each page |
 | `.harness/eval/` | Fixed scenarios (`scenarios/`) and recorded samples of real hook input (`fixtures/`) |
 | `.harness/tests/` | All the tests: `python -m unittest discover -s .harness/tests` (`python3` on macOS/Linux) |
+| `.harness/tests/gate_fence/` | The gate fence experiment (not a unit test): 536 safe and dangerous terminal calls run through the real gate in a lab copy, with DEV and IST opened; `run.py` modes A (the gate alone), B (the checker), C (Copilot's assisted permissions); how to add cases in its README; results in `results/` and docs/12 |
 
 ## Work area and knowledge base
 

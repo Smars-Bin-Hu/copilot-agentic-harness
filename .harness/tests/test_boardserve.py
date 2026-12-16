@@ -112,6 +112,8 @@ class ServeCase(TaskCase):
         self.assertTrue(started.wait(10))
         self.server = holder["server"]
         self.addCleanup(self.stop)
+        for board in self.served_boards:
+            board.brain.power.state = "on"  # 1.10: a board starts with Super closed; these tests are about the routes of an open one (test_superpower has the switch)
         self.agent_stopped()  # a person clicks a button after the agent stopped; a test about the agent at work calls `agent_at_work`
 
     def make_link(self) -> Any:

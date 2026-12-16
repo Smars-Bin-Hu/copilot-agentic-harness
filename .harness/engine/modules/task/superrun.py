@@ -127,15 +127,15 @@ class Runner:
         return found
 
     def compose(self, entry: Dict[str, Any], rows: List[Dict[str, Any]], words: str) -> None:
-        """A `send` that came as `fields`: its call carries the message `superprompt` makes (the template of the task's kind, the fields, then the person's words pasted by code), as the card shows it.
-        Not when the call carries the person's own words alone (a task that waits for an answer). A message that cannot be composed leaves the plain text."""
+        """A `send` that came as `fields`: its call carries the message `superprompt` makes (the template of the task's kind with the fields; nothing of the person's words, 1.10), as the card shows it.
+        Not for a task that waits for an answer (`superexec.OWN_WORDS`): its answer is the plain text the card shows, not the kind's work template. A message that cannot be composed leaves the plain text."""
         proposal = entry.get("proposal") if isinstance(entry.get("proposal"), dict) else {}
         if proposal.get("kind") != "send" or not isinstance(proposal.get("fields"), dict):
             return
         row = superact.row_of(rows, proposal.get("task"))
         for call in entry.get("calls") or []:
             if call.get("path") == "/api/super/send" and row is not None and row.get("waiting_why") not in superexec.OWN_WORDS and call["body"].get("text") == proposal.get("text"):
-                made = superprompt.compose(self.root, row, proposal["fields"], words)
+                made = superprompt.compose(self.root, row, proposal["fields"])
                 if made.get("text"):
                     call["body"]["text"] = made["text"]
 
@@ -269,7 +269,7 @@ class Runner:
         if state == "done" and wrote:
             found["file"] = wrote
         if isinstance(job.get("text"), str):
-            found["sent"] = job["text"]  # what the task was sent, as it went (the person's own words to a task that waits for an answer): the card shows this, not a text made again later
+            found["sent"] = job["text"]  # what the task was sent, as it went: the card shows this, not a text made again later
         return found
 
     def holds_it(self, key: str, calls: List[Dict[str, Any]]) -> bool:

@@ -1151,14 +1151,30 @@
   const workbench = superView && typeof WORKBENCH !== "undefined" ? WORKBENCH.create({superView, rows: () => rows, more: () => hidden, back: () => setMode("list"), open: () => setMode("super")}) : null;  // the full-screen layer that holds the super agent view
   const badge = h("span", {class: "cnt sa-badge", hidden: ""});
   const superBtn = superView ? h("button", {type: "button", class: "act br-super", title: t("board.mode.super.tip"), "aria-label": t("board.mode.super")}, uiIcon("agent", 15), h("span", {class: "sw"}, t("br.super")), badge) : null;
-  if (superBtn) superBtn.addEventListener("click", () => { if (typeof TASKWIN !== "undefined" && TASKWIN.toggleSuper) TASKWIN.toggleSuper(); else setMode("super"); });  // the Super button opens the pinned Super tab of the task window, and folds it when it shows (front-end rework F19)
+  // 1.10: the Super button is Super's switch. Closed: it opens Super (the pane shows the steps). Open and shown: it closes Super (its two chats are let go), then the pane folds.
+  // Open but not shown (the window is folded, or shows a task): it shows Super. Folding the window does not close Super.
+  const superPower = superView && superView.power ? superView.power : null;
+  const powerTip = (now) => t(now === "on" ? "super.power.btn.on" : now === "opening" ? "super.power.opening" : now === "closing" ? "super.power.closing" : "super.power.btn.off");
+  const showSuperPane = () => { if (typeof TASKWIN !== "undefined" && TASKWIN.showSuper) TASKWIN.showSuper(); else setMode("super"); };
+  const superPaneShown = () => (typeof TASKWIN !== "undefined" && TASKWIN.superShown ? Boolean(TASKWIN.superShown()) && TASKWIN.isOpen() : mode === "super");
+  if (superBtn && superPower) {
+    const drawPower = (now) => { superBtn.classList.toggle("on", now === "on"); superBtn.classList.toggle("moving", now === "opening" || now === "closing"); superBtn.setAttribute("aria-pressed", now === "on" ? "true" : "false"); drawBadge(); };
+    superPower.subscribe((now, was) => { drawPower(now); if (now === "off" && (was === "closing" || was === "on") && superPaneShown()) { if (typeof TASKWIN !== "undefined" && TASKWIN.minimize) TASKWIN.minimize(); else setMode("list"); } });
+    drawPower(superPower.state());
+    superBtn.addEventListener("click", () => {
+      const now = superPower.state();
+      if (now === "on" && superPaneShown()) { superPower.close(); return; }
+      showSuperPane();
+      if (now === "off" || now === "") superPower.open();
+    });
+  } else if (superBtn) superBtn.addEventListener("click", () => { if (typeof TASKWIN !== "undefined" && TASKWIN.toggleSuper) TASKWIN.toggleSuper(); else setMode("super"); });  // the Super button opens the pinned Super tab of the task window, and folds it when it shows (front-end rework F19)
   function setMode(name) { mode = name; drawMode(); }
   function drawBadge() {
     if (!superView) return;
     const count = SUPER.waiting(rows);
     badge.hidden = !count;
     badge.textContent = count;
-    superBtn.title = t("board.mode.super.tip") + (count ? "\n" + t("board.mode.super.badge", {n: count}) : "");
+    superBtn.title = (superPower ? powerTip(superPower.state()) : t("board.mode.super.tip")) + (count ? "\n" + t("board.mode.super.badge", {n: count}) : "");  // 1.10: the state of Super's switch first
     superBtn.setAttribute("aria-label", t("board.mode.super") + (count ? t("board.colon") + t("board.mode.super.badge", {n: count}) : ""));
     if (workbench) workbench.update();
   }

@@ -488,13 +488,26 @@ class PageWords(unittest.TestCase):
         self.assertIn('field.value = "@" + task + " " + field.value.replace(', page)  # the pet let go over an avatar
         self.assertIn("ask(null, typed, target);", page)  # the pop-out goes the same way
 
+    def test_the_new_task_card_says_it_is_being_made_after_the_forms_create_and_why_it_was_not(self) -> None:  # H1: nothing showed on the card until the task appeared
+        page, form = self.source("super.js"), self.source("chat.js")
+        self.assertIn("if (making === true) working(go);", page)  # the page's own working word on the card's button
+        self.assertIn("else if (making) said.replaceChildren(...actBad(making));", page)  # a refusal: the server's reason on the card
+        self.assertIn("Promise.resolve(run).then(null, (error) => { state.making.set(at, error || new Error(\"\")); actDraw(state); emit(); });", page)
+        self.assertIn("files: files.filter((item) => item.ok).map((item) => ({name: item.name, path: item.path})), placed}); });", page)
+        self.assertIn("presetChips(one.presets), said);", page)
+        self.assertEqual(form.count('if (preset && typeof preset.placed === "function") preset.placed('), 2)  # both ways the form's Create goes (the store on, and off)
+        self.assertIn("preset.placed(made);", form)
+        self.assertIn("preset.placed(asked);", form)
+
     def test_the_relay_card_is_words_send_and_drop_and_its_send_is_held_by_the_board(self) -> None:
         page = self.source("super.js")
         self.assertIn('directSend(one.task, text, {relay: true}, false, {key, say: "relay"})', page)
         self.assertIn('const held = INTENT.decision(one.task, "direct", key);', page)
         self.assertIn("INTENT.stamp(held, {rank: 1})", page)  # the board's own stamp and Undo, no countdown of the view's own
         self.assertIn('t("super.relay.drop")', page)
-        self.assertIn('t(got ? "super.relay.got" : "super.relay.sent")', page)
+        self.assertIn('t(got ? "super.relay.got" : queued ? "super.direct.how.queued" : "super.relay.sent")', page)  # W7-05: a relay the board queued behind a running turn says Queued, not Sent
+        self.assertIn('const got = state.got.has(at), queued = !got && Boolean(state.queuedTo && state.queuedTo.has(at));', page)
+        self.assertIn('if (result.how === "queued") (state.queuedTo = state.queuedTo || new Set()).add(at);', page)
         self.assertNotIn("SUPERDIRECT.menu(box", page)  # no options menu on a card
         self.assertIn('{act: "direct", ...(mark || {})}', self.source("superdirect.js"))
         actions = self.source("actions.js")
@@ -554,7 +567,7 @@ class PageWords(unittest.TestCase):
         self.assertIn('ACTIONS.raw("/api/super/send"', self.source("superdirect.js"))
         self.assertIn('ACTIONS.raw("/api/super/history/act"', self.source("superhist.js"))
         posted = sorted(set(re.findall(r'SERVE\.(?:post|call)\("(/api/[a-z/]+)"', page)))
-        self.assertEqual(posted, ["/api/act", "/api/live", "/api/super", "/api/super/ask", "/api/super/clean", "/api/super/preview", "/api/super/pulse", "/api/super/settings", "/api/super/stop", "/api/super/talk"])  # /api/live (a relay card looks whether the task's chat shows the words) is a read; /api/super/stop ends the super agent's own turn, no task's (1.9.2, N5: /api/super/day is read by superday.js only: a handled card no longer looks up its Undo, the held call's own is the Undo)  # reads (Accept's preview), the super agent's own chat; batch c took Compact, Try again, Rename and Autorun off behind
+        self.assertEqual(posted, ["/api/act", "/api/live", "/api/super", "/api/super/ask", "/api/super/clean", "/api/super/power", "/api/super/preview", "/api/super/pulse", "/api/super/settings", "/api/super/stop", "/api/super/talk"])  # /api/super/power (1.10) is Super's own switch: no task changes  # /api/live (a relay card looks whether the task's chat shows the words) is a read; /api/super/stop ends the super agent's own turn, no task's (1.9.2, N5: /api/super/day is read by superday.js only: a handled card no longer looks up its Undo, the held call's own is the Undo)  # reads (Accept's preview), the super agent's own chat; batch c took Compact, Try again, Rename and Autorun off behind
 
     def test_the_checks_of_a_closed_task_are_named_checks_after_the_close(self) -> None:
         menu = self.source("superdirect.js")

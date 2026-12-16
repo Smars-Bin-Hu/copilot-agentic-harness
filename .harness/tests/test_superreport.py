@@ -47,7 +47,8 @@ class ReportTurnTests(ReportCase):
         self.assertEqual(len(self.briefed(text)), 5)
         self.assertIn(superbrain.REPORT_HOW + "\n# Report", text)
         self.assertIn(SKILL_MARK, text)
-        self.assertTrue(text.endswith(superbrain.REPORT_ASK))
+        self.assertTrue(text.endswith(superbrain.REPORT_ASK + self.brain.lang_line()))  # E1: the same reply-language line as the advice
+        self.assertTrue(text.endswith(superbrain.LANG_LINES["zh"]) or text.endswith(superbrain.LANG_LINES["en"]))
         self.assertLess(text.index("Open tasks: 5"), text.index("Brief of "))
         self.assertLess(text.rindex("Brief of "), text.index(superbrain.REPORT_HOW))
         self.assertLess(text.index(superbrain.REPORT_HOW), text.index(superbrain.REPORT_ASK))

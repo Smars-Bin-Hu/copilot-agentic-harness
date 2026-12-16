@@ -41,6 +41,7 @@ from core import messages as core_messages
 from core.paths import runtime_dir, utc_now
 from core.state import atomic_write
 
+from . import superpower
 from . import autorun_spend, chatctx, chatsend, superaccounts, superadvice, supercontext, superhome, superact, superbrief, supercand, superchats, superexec, superfiles, superjournal, superlearn, supermemory, superspare, thinkfacts, thinklevel, supernames, supernew, superprompt, superroute, superskills, superstops, superundo, superview, taskreview, vslink
 
 MARKER = "/harness-super"  # the same as `modules/gate/superagent.MARKER`: the gate knows the chat by its first message
@@ -298,8 +299,9 @@ def turn_nano(turn: Dict[str, Any]) -> Optional[float]:
 class Brain:
     """One per board. `link`: the `VsLink`; `rows`: what `BoardServer.rows()` is (called when a digest is made); `now`: the local time (the tests set it)."""
 
-    def __init__(self, root: Path, link: Any, rows: Callable[[], Dict[str, Any]], now: Optional[Callable[[], datetime]] = None, served: Optional[Callable[[], Any]] = None, run: Optional[Callable[..., Any]] = None, threaded: bool = True) -> None:
+    def __init__(self, root: Path, link: Any, rows: Callable[[], Dict[str, Any]], now: Optional[Callable[[], datetime]] = None, served: Optional[Callable[[], Any]] = None, run: Optional[Callable[..., Any]] = None, threaded: bool = True, opened: bool = True) -> None:
         self.root = Path(root)
+        self.power = superpower.Power(self, opened=opened, threaded=threaded)  # 1.10: Super is closed until the person opens it (the board passes `opened=False`); closed, it binds no chat and sends no turn
         self.link = link
         self.rows = rows
         self.served = served  # what the board server runs from the page (`BoardServer.served`); None: not known (proposals of `review set` are then judged by the row alone)
@@ -318,6 +320,7 @@ class Brain:
         self.run = run  # `run(turn_id, kind, words, agent_text, picked, token) -> [result]` carries out what the words asked; None: nothing is ever carried out
         self.threaded = threaded
         self.pairing = ""  # the pairing token of the browser that typed last (memory only: never in a file, a log or an answer)
+        self.reply_lang = ""  # the reply language of the person's last words (`en`, `zh`, or "" for none: the board's `language`); memory only. Turns the board starts itself use it (`lang_line`)
         self.acting = False  # True while `run` works for a turn that ended (memory only); a turn is then counted as running
         self.acted: set = set()  # ids of turns this process carried out already (memory only)
         self.tokens: Dict[str, str] = {}  # turn id -> the pairing token known when this process sent the turn (memory only). A turn this process did not send (found after a restart) has none: nothing is pressed for it
@@ -372,6 +375,11 @@ class Brain:
         base["stable"] = {"fp": str(base["stable"].get("fp") or "")} if isinstance(base["stable"], dict) else {"fp": ""}
         base["review_day"] = str(base["review_day"]) if isinstance(base["review_day"], str) else ""
         return base
+
+    def lang_line(self) -> str:
+        """(H5) The reply-language line for a turn the board starts by itself (advice, stop summaries): the language of the person's last words, else the board's `language`. Their material is English."""
+        lang = self.reply_lang if self.reply_lang in LANG_LINES else core_messages.language(self.root)
+        return "\n\n" + LANG_LINES[lang] if lang in LANG_LINES else ""
 
     @staticmethod
     def extra_of(rec: Dict[str, Any]) -> float:
@@ -435,7 +443,7 @@ class Brain:
         """Take what the chat shows into `rec`: the answers of turns that ended, what they cost, the Copilot session id; then the events file. True when `rec` changed.
         It only notices: it sends nothing and presses nothing (`tick` does, outside the lock)."""
         changed = False
-        if rec["chat"] and self.watched != rec["chat"] and self.link.status().get("ready"):
+        if rec["chat"] and self.watched != rec["chat"] and self.power.binds() and self.link.status().get("ready"):
             self.link.super_watch(rec["session"], rec["chat"])
             self.watched = rec["chat"]
         view = self.link.super_view() if rec["chat"] else None
@@ -494,7 +502,7 @@ class Brain:
         if not rec.get("queued"):
             self.held = ""
             return False
-        if self.running(rec) or (self.held not in ("", "asleep", "limit", "busy") and time.time() < self.retry_at):
+        if self.running(rec) or (self.held not in ("", "asleep", "limit", "busy", "off") and time.time() < self.retry_at):
             return False
         queued = list(rec["queued"])
         if queued[0].get("redo") or queued[0].get("about"):
@@ -606,6 +614,7 @@ class Brain:
             out = {"state": state, "spent": round(spent, 3), "limit": limit, "base": base, "extra": extra, "acting": self.acting, "messages": messages, "asks": [superroute.public(item) for item in rec["asks"]], "says": list(rec["says"]), "accounts": superaccounts.totals(rec, 0)}
             newest = self._newest_words(rec)
             out["back"] = bool(newest is not None and not newest.get("end"))  # 1.9.27: the person's newest words can still be taken back. `state` alone does not say it: with staff mode it is also "thinking" for a reading, after their words were answered
+            out["power"] = self.power.view()  # 1.10: Super is closed, opens, is open or closes, with the steps of the change
             out["top"] = self.top(rec)  # 1.9.2 (N4): the model and the context of the super agent's own chat, for the top of its view
             out["lines"] = supercontext.shown_lines(self.root, rec["lines"], self.now().date().isoformat())  # step 17: lines made by code (a file edited outside, a name noted, a rule due for a look); the page puts them among the messages by `at`
             out["routines"] = superlearn.shown(self.root, self.now().date().isoformat())  # delivery 3: the routines the agent named (quick buttons); the page uses one with `{op: routine, name, task}` on `/api/super/learned`
@@ -705,7 +714,7 @@ class Brain:
               files: Optional[Dict[str, List[str]]] = None) -> List[Dict[str, Any]]:
         """The agent's messages as the person sees them: the proposal block is cut out of `text`; with `proposals`, a message that had a block gets `proposals`, checked against the rows of this moment.
         `did`: the results kept for each turn id; a proposal whose turn has results gets `auto` (the verdict of its result, matched by its position `n`) and, when the result has them, `why` and `did: {status, said, at}`.
-        `said`: the person's words of each turn id; the `text` of a `send` that came as `fields` is the message `superprompt` composes with them (what the board sends when it acts itself, and what the card sends when the person presses).
+        `said`: the person's words of each turn id (kept for the callers; 1.10: they no longer go into a message). The `text` of a `send` that came as `fields` is the message `superprompt` composes from the fields (what the board sends when it acts itself, and what the card sends when the person presses).
         `files` (1.9.11): the paths of the files the person attached, by turn id. A `new` proposal's `files` become `[{path, name, ok, why?}]` (`superfiles.view`): those it named, or the turn's when it named none."""
         found: Optional[Dict[str, Any]] = None
         made: Optional[Dict[str, str]] = None
@@ -749,7 +758,7 @@ class Brain:
                     if one.get("kind") == "send" and one.get("ok") and isinstance(one.get("fields"), dict):
                         row = superact.row_of(found.get("rows") if isinstance(found, dict) else None, one.get("task"))
                         if row is not None and row.get("waiting_why") not in superexec.OWN_WORDS:
-                            made = superprompt.compose(self.root, row, one["fields"], (said or {}).get(turn, ""))
+                            made = superprompt.compose(self.root, row, one["fields"])
                             if made.get("text"):
                                 one["text"] = made["text"]
                                 superlearn.note_rule_used(self.root, made.get("used"), f"{turn}:{place}")  # the counted rules that went into this card (once for each proposal)
@@ -954,6 +963,7 @@ class Brain:
             shown = (shown + "\n" if shown else "") + core_messages.text("super.ask.files", names=names)
             if kept:
                 extra += "\n" + superfiles.ATTACHED_LINE + "; ".join(f"{item['path']} ({item['type']})" for item in kept)
+        self.reply_lang = lang if lang in LANG_LINES else ""
         if lang in LANG_LINES:
             extra += "\n" + LANG_LINES[lang]
         extra = extra[:MAX_EXTRA]
@@ -1062,7 +1072,7 @@ class Brain:
 
     def summary(self) -> Dict[str, Any]:
         """A request for the short summary (when the person presses for it; nothing asks for it by itself)."""
-        return self.turn("summary", SUMMARY_ASK, SUMMARY_SHOWN)
+        return self.turn("summary", SUMMARY_ASK + self.lang_line(), SUMMARY_SHOWN)  # E1: a button, not words: the reply language (`lang_line`) goes with it
 
     report_names: Any = ()  # the tasks the running `report` call was asked for, and how many open ones have no brief (memory only; set under the lock for the one call)
     report_more = 0
@@ -1081,7 +1091,7 @@ class Brain:
                 return {"ok": False, "why": "error"}
             self.report_names, self.report_more = tuple(wanted), 0
             try:
-                done = self.turn("report", REPORT_ASK, REPORT_SHOWN + (": " + ", ".join(wanted) if wanted else ""))
+                done = self.turn("report", REPORT_ASK + self.lang_line(), REPORT_SHOWN + (": " + ", ".join(wanted) if wanted else ""))
                 if done.get("ok") and self.report_more:
                     rec = self.load()
                     if rec["exchanges"]:
@@ -1111,14 +1121,21 @@ class Brain:
             parts.append(REPORT_HOW + "\n" + skill.strip()[:REPORT_SKILL_CHARS])
         return "\n\n".join(parts)
 
-    def briefs(self, found: Dict[str, Any], view: Dict[str, Any], words: str, rec: Optional[Dict[str, Any]] = None, about: str = "", again: bool = False) -> str:
+    def briefs(self, found: Dict[str, Any], view: Dict[str, Any], words: str, rec: Optional[Dict[str, Any]] = None, about: str = "", again: bool = False, picked: Optional[Dict[str, str]] = None) -> str:
         """The briefs of the tasks that get one (`superbrief.chosen`: the ones the words name, and the top waiting one; for the summary only that one). Empty text when none.
         1.9.20: every task the words name gets a brief (no limit for the named ones), and, with `rec` given and no relay (`about`), what its chat said in its last turn (`superchats`); `self.chats_given` then holds
-        what was given, for the exchange. `again`: give the chats' text whole even when this chat had it (the chat is made anew)."""
+        what was given, for the exchange. `again`: give the chats' text whole even when this chat had it (the chat is made anew). `picked` (`{ref, task}`, the candidate the person pressed): that task
+        is named, and the words of `ref` name no other task (1.10, walk W7-04: the turn carried the brief of the task not picked and none of the picked one)."""
         rows = found.get("rows") if isinstance(found, dict) else None
         items = view.get("items") or []
         chosen = superbrief.chosen(words, rows or [], str(items[0]["task"]) if items else "", only_waiting=not words, everyone=superexec.all_said(words), order=[str(item["task"]) for item in items])
-        named = superbrief.named(words, [row for row in rows or [] if isinstance(row, dict) and row.get("status") == "open"]) if words else []
+        open_rows = [row for row in rows or [] if isinstance(row, dict) and row.get("status") == "open"]
+        pick = picked_of(picked)
+        chose = [row for row in open_rows if pick and superview.name_of(row) == pick["task"]][:1]
+        named = superbrief.named(re.sub(r"\s+".join(map(re.escape, pick["ref"].split())), " ", words, count=1, flags=re.IGNORECASE) if chose else words, open_rows) if words else []  # the ref as `supercand` finds it
+        named = chose + [row for row in named if row not in chose]
+        if chose:
+            chosen = [row for row in chosen if row in named or row not in superbrief.named(pick["ref"], open_rows)]
         chosen = named + [row for row in chosen if row not in named]
         out = [f"Brief of {superview.name_of(row)}:\n{superbrief.brief(self.root, row)}" for row in chosen]
         self.chats_given = {}
@@ -1147,6 +1164,8 @@ class Brain:
         `picked`: the candidate button the person pressed, kept on the exchange. `files` (1.9.11): the paths of the files the person attached to these words, kept on the exchange: a `new` proposal of
         this turn that names none takes them (`shown`). `about`: the task a relay names (its words are kept as `words`): the proposals of such a turn are cards, never pressed by the board (`carry`)."""
         with self.lock:
+            if not self.power.is_on():
+                return {"ok": False, "why": "off"}  # 1.10: Super is closed: no turn of any kind (the person's words stay queued, advice and summaries wait)
             if not self.link.status().get("ready"):
                 return {"ok": False, "why": "asleep"}
             if self.spent(rec) >= limit_of(self.root) + self.extra_of(rec):
@@ -1161,14 +1180,14 @@ class Brain:
                 return {"ok": False, "why": "error"}
             self.sending = True
         try:
-            more = "" if kind in (superstops.KIND, "redo", superlearn.KIND) else self.report_briefs(found, view) if kind == "report" else self.briefs(found, view, words, rec, about)  # a stop turn carries the briefs of its own tasks (its request holds them)
+            more = "" if kind in (superstops.KIND, "redo", superlearn.KIND) else self.report_briefs(found, view) if kind == "report" else self.briefs(found, view, words, rec, about, picked=picked)  # a stop turn carries the briefs of its own tasks (its request holds them)
         except Exception:  # noqa: BLE001 - a brief must never stop a turn
             more = ""
         given = dict(getattr(self, "chats_given", None) or {}) if more and kind not in (superstops.KIND, "redo", superlearn.KIND, "report") else {}  # 1.9.20: the chats' text this turn carries, kept on the exchange
         more_again = more
         if given and rec.get("chat"):
             try:
-                more_again = self.briefs(found, view, words, rec, about, again=True)  # for a chat the host lost and that is made again: it has seen nothing
+                more_again = self.briefs(found, view, words, rec, about, again=True, picked=picked)  # for a chat the host lost and that is made again: it has seen nothing
             except Exception:  # noqa: BLE001
                 more_again = more
         who = ""
@@ -1466,6 +1485,14 @@ class Brain:
         if fresh:
             done = dict(done, warm_nano=superspare.switched(self, spare, done, time.monotonic() - began, why))
         return done
+
+    def model_id(self) -> str:
+        """The model a turn of Super asks for: the Copilot account's Haiku (`superspare` and `superpower` ask it here)."""
+        return MODEL_ID
+
+    def model_name(self) -> str:
+        wanted = self.model_id()
+        return next((str(item.get("name") or "") for item in list(getattr(self.link, "models", None) or []) if isinstance(item, dict) and item.get("id") == wanted), "") or wanted
 
     def plan_of(self, rec: Dict[str, Any]) -> Dict[str, Any]:
         """What the link is told of a turn of the chat of `rec`: `{session, chat, agent, model, approve}`. 1.9.20: the model asks for its large window (`big_context_tokens` of the rules), so Copilot does not sum the chat up by itself; `superspare` decides."""

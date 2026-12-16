@@ -100,8 +100,9 @@ def place(brain: Any, rec: Dict[str, Any]) -> Dict[str, Any]:
     try:
         if not rec.get("chat"):
             return dict(out, reason="no_chat")
-        line = lines(brain.root, superbrain.MODEL_ID)
-        size, cache = size_of(brain, rec), cache_of(brain, rec, superbrain.MODEL_ID)
+        model = brain.model_id() if callable(getattr(brain, "model_id", None)) else superbrain.MODEL_ID
+        line = lines(brain.root, model)
+        size, cache = size_of(brain, rec), cache_of(brain, rec, model)
         out.update(size=size, cache=cache, new_line=line["new"], compact_line=line["compact"])
         if rec.get("switch") and size is not None and size >= line["compact"]:
             return dict(out, chat="new", reason="compact_failed")
@@ -206,7 +207,7 @@ def forget(rec: Dict[str, Any]) -> None:
 
 def _compact_line(brain: Any) -> float:
     from . import superbrain
-    return lines(brain.root, superbrain.MODEL_ID)["compact"]
+    return lines(brain.root, brain.model_id() if callable(getattr(brain, "model_id", None)) else superbrain.MODEL_ID)["compact"]  # the model Super asks for, as `place`
 
 
 def _follow(brain: Any, rec: Dict[str, Any]) -> None:
@@ -247,6 +248,9 @@ def _follow(brain: Any, rec: Dict[str, Any]) -> None:
 def _step(brain: Any) -> None:
     from . import superbrain
     now = time.time()
+    power = getattr(brain, "power", None)
+    if power is not None and not power.is_on():
+        return  # 1.10: Super is closed: no compaction, no standby (opening makes it: `superpower`)
     with brain.lock:
         rec = brain.load_round()
         if rec.get("compact"):

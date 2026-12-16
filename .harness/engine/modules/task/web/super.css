@@ -672,3 +672,45 @@ ul.sa-told-v{padding-left:16px}
 .sp-head.sp-tight .sa-hsum span,.sp-head:not(.sp-named) .sa-hsum span{display:none}  /* a pane with no room: the switch alone; its name is in the hover and in the list */
 .sp-head.sp-tight .sp-hbar > .sa-hstaff{margin-left:auto}
 .sp-head.sp-tight .sp-hbar > .sa-hstaff + .sa-top{margin-left:0}
+
+/* 1.10: Super is closed until the person opens it (super.js `power`): one card over the pane, with the steps and a bar while it opens or closes */
+.sa-pw{font-family:var(--ui);position:absolute;inset:0;z-index:40;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;background:var(--bg);overflow:auto}
+.sa-pw[hidden]{display:none}
+.sa-pw-card{display:flex;flex-direction:column;gap:12px;width:100%;max-width:340px;min-width:0}
+.sa-pw-title{font-size:15px;font-weight:600;color:var(--text);overflow-wrap:anywhere}
+.sa-pw-bar{height:6px;border-radius:3px;background:var(--track);overflow:hidden}
+.sa-pw-bar[hidden],.sa-pw-steps[hidden],.sa-pw-note[hidden],.sa-pw-go[hidden]{display:none}
+.sa-pw-bar>i{display:block;height:100%;width:0;border-radius:3px;background:var(--good-dot);transition:width .35s ease}
+.sa-pw-steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.sa-pw-step{display:flex;align-items:baseline;gap:8px;min-width:0;font-size:13px;color:var(--muted)}
+.sa-pw-step>i{flex:none;width:14px;text-align:center;font-style:normal}
+.sa-pw-step>span{min-width:0;overflow-wrap:anywhere}
+.sa-pw-step>em{margin-left:auto;font-style:normal;font-size:12px;color:var(--muted);text-align:right;min-width:0;overflow-wrap:anywhere}
+.sa-pw-step.pw-doing{color:var(--text)}
+.sa-pw-step.pw-done>i{color:var(--good-dot)}
+.sa-pw-step.pw-failed>i{color:var(--hot-dot)}
+.sa-pw-note{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.sa-pw-go{align-self:flex-start}
+@media (prefers-reduced-motion:reduce){.sa-pw-bar>i{transition:none}}
+/* H2 (2026-12-11): one live card per task. The reply of a task the super agent sent to is on its card: a small mark in the head (its times in the hover), its words four lines and "Show all", which opens
+   them in the card (they scroll there). The old place of a card that moved down is a grey line with a down mark (a click goes to the card). A card the person works in stands still: a "news" mark in its
+   head and a line at the foot of the chat that moves it. H3: the button that brings the waiting cards down. A follow-up line that says a reply on a card again is not drawn. */
+.sa-rmark{display:inline-flex;align-items:center;color:var(--good-dot);cursor:help;flex:none}
+.sa-what.sa-reply4{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;line-clamp:4;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere;cursor:auto}
+.sa-what.sa-reply4.open{display:block;-webkit-line-clamp:unset;line-clamp:unset;max-height:340px;overflow:auto;overscroll-behavior:contain}
+.sa-more4{border:0;background:none;padding:0;margin:2px 0 0;font:inherit;font-size:12px;color:var(--soft);cursor:pointer;text-decoration:underline;text-underline-offset:2px;align-self:flex-start}
+.sa-more4:hover{color:var(--ink)}
+.sa-more4[hidden]{display:none}
+.sa-newsmark{display:inline-flex;align-items:center;gap:2px;font-size:11.5px;color:var(--hot);font-weight:600;cursor:help;flex:none;white-space:nowrap}
+.sa-moved{display:inline-flex;align-items:center;gap:3px;color:var(--soft)}
+.sa-row.note.dim.sa-movedrow{cursor:pointer}
+.sa-row.note.dim.sa-movedrow:hover .sa-bub{opacity:1;border-color:var(--line2)}
+.sg-line.sa-newsline{align-items:center}
+.sa-newsline .sg-txt{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.sa-newsline .sa-newsgo{margin:0 0 0 auto;display:inline-flex;align-items:center;gap:4px}
+.sa-newsdot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--hot-dot);box-shadow:0 0 0 3px var(--hot-bg);flex:none}
+.sa-quick button.sa-pull{display:inline-flex;align-items:center;gap:4px;color:var(--hot);border-color:var(--hot-line)}
+.sa-quick button.sa-pull:hover{background:var(--hot-bg)}
+.sa-row.sa-quiet .sa-bub{opacity:.8}
+.sg-line.sa-twin{display:none}
+.sa-quick button.sa-pull[hidden]{display:none}

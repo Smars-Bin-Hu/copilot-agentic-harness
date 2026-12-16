@@ -458,6 +458,24 @@ const holder = h("div"); holder.append(env.added[0].node);
 SF.settle({messages: []}); assert.strictEqual(env.added[0].node.parentNode, holder);
 """)
 
+    def test_the_queued_line_follows_the_servers_reason_in_plain_words(self) -> None:  # walk W3-02: "sent when the answer is done" for ever; "(unguarded)" on the line
+        self.run_js(r"""
+const {SF, env} = boot();
+SF.queued({id: "q-7", text: "What waits for me the longest?", at: "2026-12-11T06:03:33Z"});
+const line = () => env.added[0].node.querySelector(".sf-qtext").textContent;
+assert.strictEqual(line(), "Queued: sent when the answer is done");
+SF.you({id: "q-7", role: "you", text: "What waits for me the longest?", queued: true, why: "unguarded"});
+assert.strictEqual(env.added.length, 1);
+assert.strictEqual(line(), "Queued: not sent yet. The harness extension that checks Super's tool calls cannot run now. It is tried again.");
+assert.ok(!line().includes("unguarded"));
+SF.you({id: "q-7", role: "you", text: "What waits for me the longest?", queued: true, why: "off"});
+assert.strictEqual(line(), "Queued: not sent yet. The super agent is switched off. It is tried again.");
+SF.you({id: "q-7", role: "you", text: "What waits for me the longest?", queued: true, why: "timeout"});
+assert.strictEqual(line(), "Queued: not sent yet. The agent is not available. Messages still come. It is tried again.");
+SF.you({id: "q-7", role: "you", text: "What waits for me the longest?", queued: true});
+assert.strictEqual(line(), "Queued: sent when the answer is done");
+""")
+
     def test_a_failed_unqueue_keeps_the_bubble_and_the_cross_works_again(self) -> None:
         self.run_js(r"""
 const {SF, env} = boot();

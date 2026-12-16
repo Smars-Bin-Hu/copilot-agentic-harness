@@ -247,7 +247,7 @@ def _step(brain: Any) -> None:
         if not blocks:
             return
         sent = [item for item in taken if item["task"] in rows]
-    got = brain.launch(rec, KIND, request(blocks), "Stop summary: " + ", ".join(name for name, _, _ in blocks))
+    got = brain.launch(rec, KIND, request(blocks) + brain.lang_line(), "Stop summary: " + ", ".join(name for name, _, _ in blocks))
     with brain.lock:
         if got.get("ok"):
             stops.done(sent)

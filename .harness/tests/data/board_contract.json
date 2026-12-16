@@ -201,6 +201,7 @@
    "/api/super/ask": 1,
    "/api/super/clean": 1,
    "/api/super/file": 1,
+   "/api/super/power": 1,
    "/api/super/preview": 3,
    "/api/super/pulse": 1,
    "/api/super/settings": 2,
@@ -470,6 +471,10 @@
    "/api/super/clean": {
     "count": 1,
     "reason": "the clean-up of the handled lines of the super agent's chat: a line of its journal, no task changes; the lines go at once"
+   },
+   "/api/super/power": {
+    "count": 1,
+    "reason": "Super's own switch (1.10): opens or closes the super agent (binds its two chats, or lets them go); no task changes; the pane shows the steps of the change as the answer and reads them again until it ends"
    },
    "/api/super/settings": {
     "count": 2,
@@ -1154,6 +1159,11 @@
    "/api/super/loops": {
     "callers": [
      "superloop.js"
+    ]
+   },
+   "/api/super/power": {
+    "callers": [
+     "super.js"
     ]
    },
    "/api/super/preview": {

@@ -188,14 +188,22 @@ class DialogTests(unittest.TestCase):
         found = self.one("tell " + A + " go", {"kind": "send", "task": A, "text": "go"}, open_row(A))
         self.assertEqual(found["calls"][-1]["body"], {"task": A, "text": "go", "new_chat": True})
 
-    def test_send_to_a_task_waiting_on_its_own_question_carries_only_the_persons_words(self) -> None:
+    def test_send_to_a_task_waiting_on_its_own_question_carries_the_text_the_card_shows(self) -> None:  # 1.10 (the person, 2026-12-11): Super restates; the person's sentence is not sent
         words = "tell " + A + " to use the second option"
         item = {"kind": "send", "task": A, "fields": {"goal": "the model's own goal", "scope": "s", "done": "d"}, "text": "the model's text"}
-        for why in ("question", "asking", "stopped"):
+        for why in ("question", "asking", "stopped", None):
             found = self.one(words, item, open_row(A, why=why, chat={"bound": True, "state": "idle"}))
-            self.assertEqual((found["verdict"], found["calls"][-1]["body"]["text"]), ("do", words), why)
-        found = self.one(words, item, open_row(A, chat={"bound": True, "state": "idle"}))
-        self.assertEqual(found["calls"][-1]["body"]["text"], "Goal: the model's own goal\nScope: s\nDone when: d")
+            self.assertEqual((found["verdict"], found["calls"][-1]["body"]["text"]), ("do", "Goal: the model's own goal\nScope: s\nDone when: d"), why)
+            self.assertEqual(found["calls"][-1]["body"]["text"], found["proposal"]["text"], why)
+
+    def test_go_on_to_both_waiting_tasks_sends_what_super_wrote(self) -> None:  # walk W7-02 / W3-10: one task got the person's whole sentence, the card said "Go on."
+        words = "tell both waiting tasks to go on, \u7ee7\u7eed"
+        items = [{"kind": "send", "task": A, "text": "Go on."}, {"kind": "send", "task": B, "text": "\u7ee7\u7eed"}]
+        found = run(words, items, [open_row(A, why="stopped", chat={"bound": True, "state": "idle"}), open_row(B, why="question", chat={"bound": True, "state": "idle"})])
+        self.assertEqual([one["verdict"] for one in found], ["do", "do"])
+        self.assertEqual([one["calls"][-1]["body"]["text"] for one in found], ["Go on.", "\u7ee7\u7eed"])
+        self.assertEqual([one["calls"][-1]["body"]["text"] for one in found], [one["proposal"]["text"] for one in found])  # the card's text is what is sent
+        self.assertEqual(run("", items[:1], [open_row(A, why="stopped", chat={"bound": True, "state": "idle"})])[0]["verdict"], "do")  # no words of the person needed (the old "words" card)
 
     def test_send_with_fields_builds_the_text(self) -> None:
         found = self.one("ask " + A + " to fix it", {"kind": "send", "task": A, "fields": {"goal": "fix it"}, "text": "ignored"}, open_row(A, chat={"bound": True, "state": "idle"}))

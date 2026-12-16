@@ -346,7 +346,7 @@ def _step(brain: Any) -> None:
             waits.done(one["id"])  # the wait is gone, or there is nothing to read: no turn
         return
     text, total, path = doc
-    got = brain.launch(rec, KIND, request(one["task"], one["why"], superbrief.brief(brain.root, row), text, total, path), f"Advice: {one['task']} ({DOC_WORD[one['why']]})")
+    got = brain.launch(rec, KIND, request(one["task"], one["why"], superbrief.brief(brain.root, row), text, total, path) + brain.lang_line(), f"Advice: {one['task']} ({DOC_WORD[one['why']]})")
     with brain.lock:
         if got.get("ok"):
             waits.done(one["id"])

@@ -50,6 +50,7 @@ const TASKWIN = (function () {
   // the bottom half of a tall one. The divider sets the share (state.ratio, kept); the board keeps BOARD_MIN at least. Float makes it a floating window, split again (state.mode, kept).
   // `layout` sets the classes and the size after every change: the window shown, split or float, maximized, minimized, a resize of the browser window.
   const BOARD_MIN = 560, SPLIT_MIN = 360;  // narrower, the board's own blocks (laid out for the window, not for their side) fall apart
+  let barTries = 0;
   function layout() {
     const root = document.documentElement;
     const shown = Boolean(ui && !ui.win.hidden);
@@ -59,6 +60,7 @@ const TASKWIN = (function () {
     const ratio = typeof state.ratio === "number" && state.ratio > 0 && state.ratio < 1 ? state.ratio : 0.5;
     const bar = document.querySelector(".br-top");
     root.style.setProperty("--bar-h", (on && bar ? Math.round(bar.getBoundingClientRect().height) : 0) + "px");  // 1.9.5 (layout B): the split window starts under the top bar
+    if (on && !(bar && bar.getBoundingClientRect().height) && barTries < 120) { barTries += 1; requestAnimationFrame(layout); }  // 1.10: a window restored at a reload is laid out before the top bar is drawn: it covered the bar (and the Super button) until the next resize
     root.style.setProperty("--tw-sp", Math.round(Math.max(SPLIT_MIN, Math.min(room - BOARD_MIN, room * ratio))) + "px");
     root.classList.toggle("tw-split", on);
     root.classList.toggle("tw-tall", tall);

@@ -1010,6 +1010,29 @@ class VsLink:
             self.dirty = True
         self.wake.set()
 
+    def super_let_go(self) -> List[str]:
+        """1.10: the person closed Super: neither of its two chats is wanted any more, so the next look unsubscribes them and the host lets their sessions (and extension processes) go.
+        Both are noted as let go (`let_go_log`), so the exit of their extensions is no error. Gives the chats that were held."""
+        with self.lock:
+            held = [dict(item) for item in (self.super_chat, self.super_spare) if item]
+            for item in held:
+                try:
+                    self.let_go_log.pop(item["chat"], None)
+                    self.let_go_log[item["chat"]] = {"ids": sorted(self._ids_of(item["session"], item["chat"])), "at": time.time(), "back": 0.0, "before": 0.0, "chat": item["chat"], "session": item["session"]}
+                    while len(self.let_go_log) > LETGO_KEEP:
+                        self.let_go_log.pop(next(iter(self.let_go_log)))
+                except Exception:  # noqa: BLE001 - the note is a help for doctor; the let-go itself must happen
+                    pass
+            self.super_chat = self.super_spare = None
+            self.dirty = True
+        self.wake.set()
+        return [item["chat"] for item in held]
+
+    def holds(self, chat: str) -> bool:
+        """1.10: is this chat subscribed now (its state is in the cache)?"""
+        with self.lock:
+            return chat in self.chats
+
     def super_spare_view(self) -> Optional[Dict[str, Any]]:
         """1.9.20, from the cache: `{state, status}` of the standby chat, as `super_view`; None when the link is not ready or there is none."""
         with self.lock:

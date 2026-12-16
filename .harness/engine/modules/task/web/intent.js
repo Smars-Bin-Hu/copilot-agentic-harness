@@ -272,6 +272,8 @@ const INTENT = (function () {
         if (label) { label.textContent = rest > 0 ? Math.ceil(rest / 1000) + " s" : ""; const ring = label.parentNode; if (ring && ring.setAttribute) ring.setAttribute("title", t("waits.decide.undo.tip", {key: KEYS}) + (rest > 0 ? " \u00b7 " + label.textContent : "")); }
         node.classList.toggle("over", expired);
         node.classList.toggle("paused", paused);
+        const said = node.querySelector(".stamp-w"), want = paused ? t("waits.decide.paused") : node.getAttribute("data-word") || "";  // W5-05: the pointer holds it, and the stamp's word says so (it waited 2 min and nothing said why)
+        if (said && said.textContent !== want) said.textContent = want;
       }
       for (const [node, box] of boxes) if (box && shows(node)) { decorated.add(box); paint(box, node, item, rest / total); }
     }

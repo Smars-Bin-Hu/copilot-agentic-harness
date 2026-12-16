@@ -81,7 +81,7 @@ const REPLY = (function () {
   // on hover. There is no mark yet for a skill meant only for agents, so every other skill is listed too.
   const SEARCH = ["M7 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10z", "M10.6 10.6L14 14"];
   const PERSON = ["M8 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z", "M3 14a5 5 0 0 1 10 0"];
-  const skill = {items: null, loading: false, open: false, failed: "", at: 0};
+  const skill = {items: null, loading: false, open: false, failed: "", at: 0, pinned: false, pinsKey: "", watched: false};  // `pinned`: the menu lists only what the person pinned (Skills tab, 2.0), in the order pinned
   const skillBtn = h("button", {type: "button", class: "act rp-skill-b", "aria-haspopup": "listbox", "aria-expanded": "false", title: t("desk.rw.skill.tip")}, h("b", null, "/"), " " + t("desk.rw.skill"), icon(["M4.5 6.5L8 10l3.5-3.5"], 12));
   const skillFind = h("input", {type: "search", class: "rp-skill-find", placeholder: t("desk.rw.skill.find"), "aria-label": t("desk.rw.skill.find"), autocomplete: "off", spellcheck: "false"});
   const skillList = h("div", {class: "rp-skill-list", role: "listbox", "aria-label": t("desk.rw.skill")});
@@ -100,6 +100,25 @@ const REPLY = (function () {
     });
     const rows = [];
     let index = 0;
+    if (skill.pinned) {  // only the pinned ones, in the order pinned: no groups
+      for (const item of found) {
+        const at = index++;
+        const row = h("button", {type: "button", role: "option", class: "rp-skill-o" + (at === skill.at ? " on" : ""), "data-at": String(at), "aria-selected": String(at === skill.at),
+          title: [("/" + item.name + (item.hint ? " " + item.hint : "")), item.about, item.person ? t("desk.rw.skill.person") : ""].filter(Boolean).join("\n")},
+          h("span", {class: "rp-skill-n"}, h("b", null, item.name), item.person ? h("span", {class: "rp-skill-p", "aria-label": t("desk.rw.skill.person")}, icon(PERSON, 12)) : null),
+          item.about ? h("span", {class: "rp-skill-a"}, item.about) : null);
+        row.addEventListener("click", () => pickSkill(item));
+        row.addEventListener("mousemove", () => { if (skill.at !== at) { skill.at = at; paintSkillOn(); } });
+        row._skill = item;
+        rows.push(row);
+      }
+      return rows;
+    }
+    if (typeof DOCK !== "undefined" && DOCK.kbWindow) {  // nothing pinned: the whole list, and one line that leads to where the person picks
+      const line = h("a", {class: "sk-line", href: "#", title: t("desk.rw.skill.line.tip")}, t("desk.rw.skill.line"));
+      line.addEventListener("click", (event) => { event.preventDefault(); closeSkills(false); DOCK.kbWindow("skills"); });
+      rows.push(line);
+    }
     for (const group of groups) {
       const mine = found.filter((item) => groupOf(item.name) === group);
       rows.push(h("div", {class: "rp-skill-g", role: "presentation"}, group + "-", h("span", null, " · " + mine.length)));
@@ -130,15 +149,22 @@ const REPLY = (function () {
     if (above >= 240 || above >= below) { skillMenu.style.top = ""; skillMenu.style.bottom = (innerHeight - r.top + 6) + "px"; skillMenu.style.maxHeight = Math.max(160, above - 6) + "px"; }
     else { skillMenu.style.bottom = ""; skillMenu.style.top = (r.bottom + 6) + "px"; skillMenu.style.maxHeight = Math.max(160, below - 6) + "px"; }
   }
+  // The list comes from the board each time it is not kept: kept while the stream carries `skillpins` (a pin from another page or from `harness skill pin` drops it), else asked at every open.
+  function loadSkills() {
+    skill.loading = true; skill.failed = "";
+    SERVE.post("/api/skill", {step: "menu"}).then((data) => { skill.items = data.result.skills || []; skill.pinned = Boolean(data.result.pinned); skill.pinsKey = JSON.stringify(data.result.pins || []); skill.loading = false; if (skill.open) paintSkills(); },
+      (error) => { skill.loading = false; skill.failed = String((error && error.message) || error); if (skill.open) paintSkills(); });
+    if (!skill.watched && typeof STORE !== "undefined" && STORE.on()) {
+      skill.watched = true;
+      STORE.want("skillpins", true);
+      STORE.onSide((topic, data, line) => { if (topic === "skillpins" && JSON.stringify((line && line.pins) || []) !== skill.pinsKey) { skill.items = null; if (skill.open && !skill.loading) { skill.at = 0; loadSkills(); } } });
+    }
+  }
   function openSkills() {
     skill.open = true; skill.at = 0;
     skillMenu.hidden = false; skillBtn.setAttribute("aria-expanded", "true");
     skillFind.value = "";
-    if (!skill.items && !skill.loading) {
-      skill.loading = true; skill.failed = "";
-      SERVE.post("/api/skill", {step: "menu"}).then((data) => { skill.items = data.result.skills || []; skill.loading = false; if (skill.open) paintSkills(); },
-        (error) => { skill.loading = false; skill.failed = String((error && error.message) || error); if (skill.open) paintSkills(); });
-    }
+    if (!skill.items && !skill.loading) loadSkills();
     paintSkills(); placeSkillMenu();
     skillFind.focus();
   }
@@ -146,6 +172,7 @@ const REPLY = (function () {
     if (!skill.open) return;
     skill.open = false; skillMenu.hidden = true; skillBtn.setAttribute("aria-expanded", "false");
     if (skill.failed) { skill.failed = ""; }
+    if (typeof STORE === "undefined" || !STORE.sideOk("skillpins")) skill.items = null;  // nothing tells this page of a pin: ask again at the next open
     if (back) skillBtn.focus();
   }
   function pickSkill(item) {

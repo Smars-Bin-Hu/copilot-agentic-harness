@@ -6,6 +6,7 @@ import time
 import unittest
 
 import support
+from test_skillcatalog import CatalogCase
 
 from modules.task import kbview, skillsend
 from modules.task.common import CommandError
@@ -49,6 +50,39 @@ class MenuTests(unittest.TestCase):
         for item in found.values():
             self.assertLessEqual(len(item["about"]), skillsend.MENU_ABOUT + 3, item["name"])
             self.assertNotIn("\n", item["about"])
+
+
+class PinnedMenuTests(unittest.TestCase):
+    """2.0 (INTERFACE 6b): with pins the menu lists only the pinned skills that exist, in the order pinned; with none it is the whole list."""
+
+    def test_three_pins_give_three_rows_in_that_order_and_a_gone_name_gives_none(self) -> None:
+        pins = ["harness-my-task", "no-such-skill", "harness-help", "generic-kb-refresh"]
+        listed, every = skillsend.menu_all(support.REPO, pins)
+        self.assertEqual([item["name"] for item in listed], ["harness-my-task", "harness-help", "generic-kb-refresh"])
+        self.assertTrue(all(item["pinned"] for item in listed))
+        self.assertEqual(every, len(skillsend.menu(support.REPO)))
+
+    def test_nothing_pinned_is_the_whole_menu_with_no_pin_marks(self) -> None:
+        for pins in (None, []):
+            listed = skillsend.menu(support.REPO, pins)
+            self.assertGreater(len(listed), 10)
+            self.assertFalse(any(item["pinned"] for item in listed))
+
+    def test_the_words_of_a_pick_are_a_slash_for_a_skill_copilot_lists(self) -> None:
+        said = {item["name"]: item["said"] for item in skillsend.menu(support.REPO)}
+        self.assertEqual(said["harness-my-task"], "/harness-my-task")
+
+
+class StartWordsTests(CatalogCase):
+    """2.0: a click on Start of a skill read in place (company, tool pack, the shelf) says where its file is, as the menu does; a skill Copilot lists is `/<name>`."""
+
+    def test_the_message_names_the_file_of_a_skill_that_copilot_does_not_list(self) -> None:
+        self.assertTrue(skillsend.known(self.root, "acme-general"))
+        self.assertFalse(skillsend.known(self.root, "domain-sales-load"))
+        self.assertFalse(skillsend.known(self.root, "shop-style"))
+        self.assertEqual(skillsend.message(self.root, {"skill": "harness-listed", "words": "go"}), "/harness-listed go")
+        self.assertEqual(skillsend.message(self.root, {"skill": "acme-general"}), "Use the skill acme-general: read `knowledge-base/company/skills/acme-general/SKILL.md` and follow it.")
+        self.assertEqual(skillsend.message(self.root, {"skill": "demotracker-ticket", "lang": "zh"}).endswith("[ZH]"), True)
 
 
 class ViewTests(unittest.TestCase):

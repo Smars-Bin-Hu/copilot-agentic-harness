@@ -82,10 +82,10 @@ class Abilities(ToolpackCase):
                 self.assertIsNone(toolpacks.provider(self.root, "pull_request", url))
         self.assertIsNone(toolpacks.provider(self.root, "deploy", "https://git.example.test/x"))
 
-    def test_the_skill_name_carries_the_company_prefix(self) -> None:
+    def test_the_skill_name_is_the_packs_own_whatever_the_company_prefix(self) -> None:
         (self.root / ".harness/policies/user.override.json").write_text(json.dumps({"skill_prefix": "acme"}), encoding="utf-8")
         toolpacks.set_use(self.root, "tracker", True)
-        self.assertEqual(toolpacks.provider(self.root, "pull_request", "https://git.example.test/x")["skill"], "acme-tracker-pr")
+        self.assertEqual(toolpacks.provider(self.root, "pull_request", "https://git.example.test/x")["skill"], "tracker-pr")  # 2.0: read in the pack, under its own name
 
     def test_two_packs_match_the_one_first_in_use_wins(self) -> None:
         other = pack(self.root / ".harness" / "toolpacks" / "other", provides=PROVIDES)

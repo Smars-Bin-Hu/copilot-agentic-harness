@@ -52,10 +52,11 @@ class SyncOnStartTests(CompanyCase):
         self.assertTrue(company.diff(self.root)["in_sync"])
         self.assertIn("Read it first", mine.read_text(encoding="utf-8"))
 
-    def test_it_puts_a_company_skill_that_is_not_there_yet(self) -> None:
+    def test_it_puts_a_company_instruction_that_is_not_there_yet_and_no_skill(self) -> None:
         set_prefix(self.root)
         boardserve.sync_on_start(self.root)
-        self.assertTrue((self.root / ".github" / "skills" / "acme-ticket" / "SKILL.md").is_file())
+        self.assertTrue((self.root / ".github" / "instructions" / "knowledgebase.instructions.md").is_file())
+        self.assertFalse((self.root / ".github" / "skills" / "acme-ticket").exists(), "2.0: a company skill is read in the knowledge base")
 
     def test_it_takes_nothing_back(self) -> None:
         set_prefix(self.root)

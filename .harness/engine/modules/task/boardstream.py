@@ -24,7 +24,7 @@ SLICE = 0.5  # seconds a stream waits on the hub at most: it then looks at the c
 WRITE_LIMIT = 5.0  # seconds one write to a reader may take: a reader that does not read is dropped, not waited for
 STATE_WAIT = 25.0  # the longest `/api/state` holds an answer
 TOPICS = ("rows", "acts")  # the numbered topics: the hub's events
-SIDE = ("super", "ready", "ready:live")  # 1.9.x: topics made for the reader and sent with no number (`boardtopics`); `live:<name>` is the other, one for each open Live tab. Others in a request are left out
+SIDE = ("super", "ready", "ready:live", "skillpins")  # 1.9.x: topics made for the reader and sent with no number (`boardtopics`); `live:<name>` is the other, one for each open Live tab. Others in a request are left out
 PARTS = ("state", "files", "calls", "approvals", "log", "wait", "watch")  # what a notice may say changed (1.9: `wait` a watched job changed, `watch` one was handed over)
 NAME = re.compile(r'[^\\/:*?"<>|\x00-\x1f]{1,200}')  # a task folder name: no path, no characters a folder cannot have
 NOTICES_PER_SECOND = 50
@@ -286,6 +286,10 @@ def notice(handler: Any, board: Any, data: Dict[str, Any]) -> None:
     the rate limit, then the one look at the disk (does the task exist)."""
     hub = board.hub
     name, part = data.get("task"), data.get("part")
+    if name is None and part == "skills":  # 2.0: `harness skill pin` wrote the pins file (INTERFACE 6b): not about a task; the board reads the file once and tells the pages that follow `skillpins`. It tells the caller nothing
+        if handler.client_address[0] in LOCAL and board.notices.take() and getattr(board, "pins", None) is not None and board.pins.heard():
+            hub.touch()
+        return handler.answer(200, {"ok": True})
     shaped = handler.client_address[0] in LOCAL and isinstance(name, str) and isinstance(part, str) and part in PARTS and NAME.fullmatch(name) is not None and not name.startswith(".")
     if not shaped or not board.notices.take() or not tasks.find(board.root, name):
         return handler.answer(200, {"ok": True})

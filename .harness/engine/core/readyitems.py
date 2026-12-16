@@ -79,7 +79,7 @@ def knowledge_base(root: Path) -> Tuple[Optional[str], Optional[Path]]:
 
 def sync_item(root: Path) -> Optional[Dict[str, Any]]:
     """The company content against its copies (`company.diff`, files only): a problem of the knowledge base row when a sync would change something (1.7.38), with the button that does it.
-    None when they are the same, when there is no company content, and when the only thing wrong is the skill prefix (the Company skills row says that, with its own button)."""
+    None when they are the same, when there is no company content, and when the only thing wrong is the skill prefix (the Instructions row says that, with its own button)."""
     try:
         found = company.diff(root)
     except Exception:  # noqa: BLE001 - a broken copy is doctor's to report
@@ -120,20 +120,20 @@ def kb_item(root: Path, name: Optional[str], path: Optional[Path]) -> Dict[str, 
 # --- skills, instructions, standards -----------------------------------------------------------------------------------------------------------------------------
 
 def company_skills(root: Path, folder: Optional[Path], prefix: str, packs: Dict[str, Any]) -> List[Tuple[str, Path]]:
-    """`(name, folder)` of the company's own skills: those in `.github/skills/` that are neither the harness's nor a tool pack's, and those in the knowledge base not copied yet."""
-    here = root / skillcheck.SKILLS_DIR
-    have = {path.parent.name: path.parent for path in sorted(here.glob("*/SKILL.md"))} if here.is_dir() else {}
-    found = [(name, path) for name, path in have.items() if skillgroups.group(name, prefix, packs)[0] == "company"]
+    """`(name, folder)` of the company's own skills, read where the knowledge base keeps them (2.0: nothing is copied to `.github/skills/`): the skills the catalog finds in each `company/skills/`,
+    and the folders there with no SKILL.md (a skill not by the rules). A skill an older version copied to `.github/skills/` is not counted: it is the same one."""
+    from . import skillcatalog  # noqa: PLC0415
+
+    found = [(item["name"], item["folder"]) for item in skillcatalog.entries(root, owners=["company"]) if skillgroups.of_entry(item)[0] == "company"]
+    seen = {path.resolve() for _name, path in found}
     source = folder / "skills" if folder is not None else None
     if source is not None and source.is_dir():
-        found += [(path.name, path) for path in sorted(source.iterdir()) if path.is_dir() and not path.name.startswith(".") and path.name not in have]  # a folder with no SKILL.md is a skill not by the rules
-    return found
+        found += [(path.name, path) for path in sorted(source.iterdir()) if path.is_dir() and not path.name.startswith(".") and path.resolve() not in seen]
+    return sorted(found, key=lambda one: one[1].name)
 
 
 def skill_trouble(path: Path, prefix: str) -> str:
-    """Why a company skill is not by the rules, as one sentence, or ""."""
-    if prefix and not path.name.startswith(prefix + "-"):
-        return say("ready.why.prefix", prefix=prefix)
+    """The first error of `skill check` in a company skill, as one sentence, or "". A name without the prefix is no error: the skill is read all the same."""
     errors = skillcheck.check(path, prefix)["errors"]
     return sentence(errors[0]) if errors else ""
 
@@ -150,37 +150,47 @@ def _stop(problem: str) -> str:
     return one + "." if one else ""
 
 
+def words_differ(root: Path, folder: Optional[Path]) -> Tuple[str, str, str]:
+    """`(clash, used, wanted)`: the person's word, the company content's word, and how they differ: "other", "none" (the person has none) or ""."""
+    used = skillcheck.company_prefix(root)  # the word a sync names the copies by: only the person's file counts (1.7.38)
+    wanted = skillcheck.usable(company.wanted_prefix(folder)) if folder is not None else ""
+    return ("" if not wanted or wanted == used.casefold() else "other" if used else "none"), used, wanted
+
+
+def instructions_item(root: Path, folder: Optional[Path], has_kb: bool) -> Dict[str, Any]:
+    """The Instructions row. The copies of the instruction files are named with the skill prefix, so while the two words differ a sync copies none: told here (2.0: the skills do not need the word), with one button that sets the company's word and syncs."""
+    found = files_item("instructions", folder / "instructions" if folder is not None else None, has_kb)
+    clash, used, wanted = words_differ(root, folder)
+    if not clash or folder is None or all(path.name == company.MAIN_INSTRUCTION for path in company.instruction_sources(folder)):  # the main file keeps its name: it needs no word
+        return found
+    values = {"wanted": wanted, "prefix": used}
+    text, short = ("ready.p.prefix.other", "ready.p.prefix.short.other") if clash == "other" else ("ready.p.prefix.none", "ready.p.prefix.short.none")
+    use = {"to": "sync", "op": "prefix", "label": say("ready.fix.prefix", word=wanted)}
+    problem = {"key": "instructions", "text": say(text, **values), "why": say("ready.p.prefix.why"), "short": say(short, **values), "fix": use}
+    return item("instructions", "yellow", found["detail"], use, problems=[problem], tip=found["tip"])
+
+
 def skills_item(root: Path, folder: Optional[Path]) -> Dict[str, Any]:
     prefix = skillcheck.effective_prefix(root)  # the word the names are judged by: the person's, else the company's
-    used = skillcheck.company_prefix(root)  # the word a sync copies by: only the person's file counts (1.7.38: the row tells when the two words differ)
-    wanted = skillcheck.usable(company.wanted_prefix(folder)) if folder is not None else ""  # what the company content says its word is
+    clash, used, wanted = words_differ(root, folder)  # only shown here: the skills are read whatever the words are
     found = company_skills(root, folder, prefix, skillgroups.active_packs(root))
-    clash = "other" if wanted and used and wanted != used.casefold() else "none" if wanted and not used and found else ""
     bad = [(path.name, skill_trouble(path, prefix)) for _name, path in found]
     bad = [(name, why) for name, why in bad if why]
     parts = [str(len(found))]
     if clash == "other":
         parts.append(say("ready.skills.prefix.other", prefix=used, wanted=wanted))
-    elif clash == "none":
+    elif clash == "none" and found:
         parts.append(say("ready.skills.prefix.none", wanted=wanted))
     elif prefix:
         parts.append(say("ready.skills.prefix", prefix=prefix))
     elif found:
         parts.append(say("ready.skills.noprefix"))
-    if bad and not clash:
+    if bad:
         parts.append(say("ready.skills.bad", n=len(bad)))
     problems: List[Dict[str, Any]] = []
     fix = fix_kb("company", say("ready.fix.show"))
-    use = {"to": "sync", "op": "prefix", "label": say("ready.fix.prefix", word=wanted)}
-    if clash:  # nothing is copied while the two words differ, so that comes first; one button sets the company's word and syncs
-        values = {"wanted": wanted, "prefix": used}
-        text, short = ("ready.p.prefix.other", "ready.p.prefix.short.other") if clash == "other" else ("ready.p.prefix.none", "ready.p.prefix.short.none")
-        problems.append({"key": "skills", "text": say(text, **values), "why": say("ready.p.prefix.why"), "short": say(short, **values), "fix": use})
-        fix = use
-    elif bad:
+    if bad:
         problems.append({"key": "skills", "text": say("ready.p.skills.one" if len(bad) == 1 else "ready.p.skills", n=len(bad), names=names_text([name for name, _why in bad])), "why": bad[0][1], "short": "", "fix": fix})
-    elif found and not prefix:
-        problems.append({"key": "skills", "text": say("ready.p.noprefix"), "why": say("ready.p.noprefix.why"), "short": "", "fix": fix_setup("company", say("ready.fix.setup"))})
     state = "yellow" if problems else "ok" if found else "grey"
     return item("skills", state, " \u00b7 ".join(parts) if found or prefix else DASH, fix if problems else {}, problems=problems)
 
@@ -420,7 +430,7 @@ def items(root: Path) -> List[Dict[str, Any]]:
     has_kb = name is not None
     parts: List[Tuple[str, Callable[[], Dict[str, Any]]]] = [
         ("kb", lambda: kb_item(root, name, path)),
-        ("instructions", lambda: files_item("instructions", folder / "instructions" if folder else None, has_kb)),
+        ("instructions", lambda: instructions_item(root, folder, has_kb)),
         ("skills", lambda: skills_item(root, folder)),
         ("standards", lambda: files_item("standards", folder / "standards" if folder else None, has_kb)),
         ("packs", lambda: packs_item(root)),

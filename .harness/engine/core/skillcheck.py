@@ -16,10 +16,11 @@ from . import config, messages
 
 SKILLS_DIR = ".github/skills"
 PREFIXES = ("harness-", "generic-", "domain-")
-COMPANY_FORM = re.compile(r"^[a-z0-9]+$")
+COMPANY_FORM = re.compile(r"^[a-z0-9]+\Z")
 RESERVED = ("harness", "generic", "domain")
-NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-DOMAIN_NAME = re.compile(r"^domain-[a-z0-9]+-[a-z0-9]+(?:-[a-z0-9]+)*$")
+NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*\Z")  # \Z, not $: `$` also matches before a trailing line break
+DOMAIN_NAME = re.compile(r"^domain-[a-z0-9]+-[a-z0-9]+(?:-[a-z0-9]+)*\Z")
+NAME_MAX = 64  # the longest name `check` allows: also the longest name a task is told (one rule)
 MIN_DESCRIPTION, MAX_DESCRIPTION, WIDE_DESCRIPTION = 10, 1024, 600
 MAX_BODY, BIG_BODY = 500, 200
 LINK = re.compile(r"\]\(([^)\s]+)\)")
@@ -31,7 +32,7 @@ RESOURCE_DIRS = ("references", "templates", "scripts", "assets")
 
 
 def company_prefix(root: Path) -> str:
-    """The first word of the company's own skills (`skill_prefix` of the policy `user`), or "" when it is not set or not valid (`doctor` says which). `company sync` copies company skills only when the person set it."""
+    """The first word of the company's own skills (`skill_prefix` of the policy `user`), or "" when it is not set or not valid (`doctor` says which). `company sync` names the copies of the instruction files with it."""
     return usable(config.policy_or_empty(root, "user").get("skill_prefix", ""))
 
 
@@ -87,6 +88,21 @@ def toolpack_names(root: Path) -> List[str]:
     return sorted(toolpacks.installed(root))
 
 
+def legal_name(name: Any) -> bool:
+    """The one rule for a skill's name: lowercase words with dashes, at most NAME_MAX characters. A name from outside that does not pass is not said to the agent."""
+    return isinstance(name, str) and len(name) <= NAME_MAX and bool(NAME.match(name))
+
+
+def escapes(file: Path) -> bool:
+    """A skill file whose real path leaves the folder its skill is kept in (`skills/`): a link to a file elsewhere. Its text is not read as the skill's."""
+    try:
+        base = os.path.realpath(str(file.parent.parent))
+        real = os.path.realpath(str(file))
+        return os.path.commonpath([base, real]) != base
+    except (OSError, ValueError):
+        return True
+
+
 def frontmatter(text: str) -> Tuple[Dict[str, str], str]:
     """(the keys of the frontmatter, the body). A small reading of YAML: `key: value`, quoted values, and `>` or `|` blocks."""
     lines = text.lstrip("﻿").splitlines()
@@ -130,8 +146,10 @@ def say(key: str, /, **values: Any) -> str:
     return messages.text(key, **values)
 
 
-def check(folder: Path, company: str = "") -> Dict[str, Any]:
-    """{"skill", "errors", "warnings"} for one skill folder. `company`: the company's prefix, when it has one."""
+def check(folder: Path, company: str = "", known: Any = None, rules: bool = True) -> Dict[str, Any]:
+    """{"skill", "errors", "warnings"} for one skill folder. `company`: the company's prefix, when it has one. `known`: the legal values of the `task-*` keys (`skillcatalog.Legal`):
+    with it, a domain, a system or a repository the copy does not know is a warning. `rules` False (a skill in a repository, which the company has not taken in): the harness's own
+    rules of place and name do not apply."""
     owned = PREFIXES + ((company + "-",) if company else ())
     errors: List[str] = []
     warnings: List[str] = []
@@ -139,6 +157,9 @@ def check(folder: Path, company: str = "") -> Dict[str, Any]:
     file = folder / "SKILL.md"
     if not file.is_file():
         errors.append(say("skill.no_file"))
+        return result
+    if escapes(file):
+        errors.append(say("skill.escapes"))
         return result
     try:
         text = file.read_text(encoding="utf-8")
@@ -158,11 +179,11 @@ def check(folder: Path, company: str = "") -> Dict[str, Any]:
     else:
         if name != folder.name:
             errors.append(say("skill.name.folder", name=name, folder=folder.name))
-        if not NAME.match(name) or len(name) > 64:
+        if not legal_name(name):
             errors.append(say("skill.name.form"))
         if name.startswith("domain-") and not DOMAIN_NAME.match(name):
             errors.append(say("skill.name.domain"))
-        elif not name.startswith(owned):
+        elif rules and not name.startswith(owned):
             warnings.append(say("skill.name.prefix", prefixes=", ".join(owned)))
     description = fields.get("description", "")
     if not description:
@@ -183,16 +204,21 @@ def check(folder: Path, company: str = "") -> Dict[str, Any]:
             warnings.append(say("skill.specific.missing"))
         elif DOMAIN_NAME.match(name) and str(fields["specificTo"]).lower() != name.split("-")[1]:  # a domain name matches in any case
             warnings.append(say("skill.specific.domain", actual=fields["specificTo"], expected=name.split("-")[1]))
-    from . import kindskills  # noqa: PLC0415 - it reads frontmatter through this module
+    from . import kindskills, skillcatalog  # noqa: PLC0415 - they read frontmatter through this module
 
     place = folder.resolve().parent.as_posix()
     wrong = kindskills.bad_kinds(fields)
     if wrong:
         errors.append(say("skill.kind.unknown", kinds=", ".join(wrong), known=", ".join(kindskills.tasks.KINDS)))
-    if kindskills.kinds_of(fields) and place.endswith("/" + SKILLS_DIR):  # a skill for one kind of task costs every chat when it stays where Copilot loads it
-        errors.append(say("skill.kind.place", folder=kindskills.SKILLS_DIR))
-    if not kindskills.kinds_of(fields) and place.endswith("/" + kindskills.SKILLS_DIR):  # nothing would ever name it to the agent
-        errors.append(say("skill.kind.missing", key=kindskills.KIND_KEY))
+    keys = skillcatalog.attr_keys(fields)
+    if known is not None:
+        for key, values in known.unknown({key: skillcatalog.words(fields, skillcatalog.FIELD[key]) for key in ("domains", "systems", "repos")}).items():
+            legal = known[key] or set()
+            warnings.append(say("skill.attr.unknown", key=skillcatalog.FIELD[key], values=", ".join(values), known=", ".join(sorted(legal)[:12]) or "-"))
+    if rules and keys and place.endswith("/" + SKILLS_DIR):  # a skill for some tasks only costs every chat when it stays where Copilot loads it
+        errors.append(say("skill.kind.place", keys=", ".join(keys), folder=kindskills.SKILLS_DIR))
+    if rules and not keys and place.endswith("/" + kindskills.SKILLS_DIR):  # nothing would ever name it to the agent
+        errors.append(say("skill.kind.missing", keys=", ".join(skillcatalog.FIELD[key] for key in skillcatalog.KEYS)))
     lines = len(body.splitlines())
     if lines > MAX_BODY:
         errors.append(say("skill.body.long", count=lines, maximum=MAX_BODY))
@@ -244,27 +270,44 @@ def hollow(folder: Path) -> bool:
 
 
 def check_all(root: Path, only: List[str] | None = None) -> List[Dict[str, Any]]:
-    """Every skill folder under `.github/skills/` and `.harness/skills/`, or the named ones (a folder name or a path)."""
-    from . import kindskills  # it reads frontmatter with this module
+    """Every skill of every place the catalog reads (`skillcatalog.roots`), or the named ones (a skill's name, a folder name or a path). A skill in a repository is not taken in:
+    what would be an error there is a warning. A name two taken-in skills have is an error on both."""
+    from . import skillcatalog  # noqa: PLC0415 - it reads frontmatter with this module
 
+    found = skillcatalog.entries(root)
+    by_folder = {item["folder"].resolve(): item for item in found}
     base = root / SKILLS_DIR
     if only:
         folders = []
         for item in only:
             path = Path(item)
-            kept = root / kindskills.SKILLS_DIR / item
-            folders.append(path if path.is_dir() or path.is_absolute() else kept if kept.is_dir() and not (base / item).is_dir() else base / item)
+            if path.is_dir() or path.is_absolute():
+                folders.append(path)
+            else:
+                page = skillcatalog.page_of(root, item)
+                folders.append(page.parent if page else base / item)
     else:
-        from . import domainskills  # it reads frontmatter with this module
-
         folders = [item for item in sorted(base.iterdir()) if item.is_dir() and not hollow(item)] if base.is_dir() else []
-        folders += kindskills.folders(root)  # the skills for one kind of task, in .harness/skills/
-        folders += domainskills.folders(root)  # the skills of the domains, in the knowledge base
+        have = {item.resolve() for item in folders}
+        folders += [item["folder"] for item in found if item["folder"].resolve() not in have]
+        have |= {item.resolve() for item in folders}
+        folders += [item.parent for item in skillcatalog.escaping(root) if item.parent.resolve() not in have]  # a skill the catalog does not read, for a link that leaves its place: named as an error
     company = effective_prefix(root)
     owners = toolpack_names(root)
-    results = [check(folder, next((name for name in owners if folder.name.startswith(name + "-")), company)) for folder in folders]
-    twice = {item.name for item in kindskills.folders(root)} & ({item.name for item in base.iterdir() if (item / "SKILL.md").is_file()} if base.is_dir() else set())
-    for result, folder in zip(results, folders):  # the same skill in both places (a copy an upgrade left behind): Copilot loads the old one
-        if folder.name in twice:
-            result["errors"].append(say("skill.twice", name=folder.name, kept=kindskills.SKILLS_DIR, loaded=SKILLS_DIR))
+    known = skillcatalog.Legal(root)
+    dups = skillcatalog.twice(found)
+    results = []
+    for folder in folders:
+        entry = by_folder.get(folder.resolve())
+        if entry is not None and entry["owner"] == "pack":
+            prefix = entry["owner_name"]  # a tool pack's skill is named from the pack's name
+        else:
+            prefix = next((name for name in owners if folder.name.startswith(name + "-")), company)
+        result = check(folder, prefix, known, rules=entry is None or entry["taken_in"])
+        if entry is not None and not entry["taken_in"]:
+            result["warnings"] = result["errors"] + result["warnings"]  # not the company's skill: advice, not a fault of the harness's
+            result["errors"] = []
+        if entry is not None and entry["taken_in"] and entry["name"] in dups:
+            result["errors"].append(say("skill.twice", name=entry["name"], places=", ".join(dups[entry["name"]])))
+        results.append(result)
     return results

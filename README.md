@@ -234,7 +234,7 @@ This repository (the harness)
 │   ├── copilot-instructions.md    repository-level rules
 │   ├── instructions/              rules by category; knowledgebase.instructions.md belongs to the company
 │   │                              knowledge base and must be plugged in (ships empty)
-│   ├── skills/                    skills: harness-*, generic-* (companies add their own domain-*)
+│   ├── skills/                    skills: harness-*, generic-* (a company keeps its own in the knowledge base)
 │   ├── agents/                    reviewer, worker, mapper, the super agent
 │   └── extensions/harness/        the Copilot extension that answers the hooks
 ├── .harness/

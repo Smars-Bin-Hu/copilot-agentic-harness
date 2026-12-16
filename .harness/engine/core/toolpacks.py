@@ -6,7 +6,7 @@ The harness knows no tool pack. A tool pack brings what the harness already read
                     "needs": {"programs": [...], "trust": [variables that name the CA bundle for its program]}}
   kinds/*.json     kinds of server (core.servers): a ticket board is a "server" with an org and a project, reached by the tool's own sign-in
   systems.json     {"systems": {...}}: systems of the tools policy written by hand; layered after the company pack's, before tools.override.json
-  skills/<name>-*  skills, copied to `.github/skills/` (Copilot finds them only there). Each starts with the tool pack's name, so two never clash
+  skills/<name>-*  skills, read where they lie (2.0: `core.skillcatalog`; before 2.0 they were copied to `.github/skills/`). Each starts with the tool pack's name, so two never clash
   "links" in toolpack.json   {<type>: {"label", "kind", "url"}} (1.7.15): a task can name an item of the tool (`<type>:<id>`, `harness task link`);
                    `url` is filled with `{id}` and the fields of the first server of `kind` (`{org}`, `{project}`). The board shows a chip that opens it
   "mcp" in toolpack.json   {"tools": [{"pattern": <regular expression on the tool's name>, "verb": read|write|exec|destroy}]} (1.7.14): the gate
@@ -21,10 +21,9 @@ There is no installed copy (1.7.30). A pack is read where it lies:
   .harness/runtime/toolpacks.json `paths`    folders this computer added to try a pack (`harness toolpack add <folder>`)
 
 Its types, rules, `bin/` and MCP servers are read in place. A pack that is off still guards its connections (1.7.38): while a connection uses a type
-of an off pack, the gate reads that pack's types, rules and MCP rules (`guarded`); turning a pack off takes back only its skills and its `bin/` on the PATH. The only thing copied is the skills: `sync_skills` (run by `company sync`) puts the
-skills of the active packs into `.github/skills/`, renamed `<prefix>-<pack>-<skill>` when the company has a `skill_prefix`, takes away the skills of
-a pack no longer active, and puts them again when the pack's version changed (`ado 0.4.5 -> 0.5.0 updated`). `.harness/runtime/toolpacks.json`
-`packs` keeps what was put there, so a removal takes back that and nothing else. To update the harness is to unzip it over the old one.
+of an off pack, the gate reads that pack's types, rules and MCP rules (`guarded`); turning a pack off takes back only its `bin/` on the PATH. Nothing is copied (2.0): a pack's skills are read in the pack, under their own names, and show for a task
+that touches the pack. `sync_skills` (run by `company sync`) only moves the copies an older version put in `.github/skills/` to a backup folder, and only a copy that is the same as its source
+(`company.take_back_old`). `.harness/runtime/toolpacks.json` `packs` keeps the version (`ado 0.4.5 -> 0.5.0 updated`), the MCP servers, and the old copies that stay. To update the harness is to unzip it over the old one.
 """
 
 from __future__ import annotations
@@ -289,7 +288,6 @@ def provider(root: Path, ability: str, remote_url: str) -> Optional[Dict[str, st
         return None
     packs = active(root)
     order = [name for name in use_list(root) if name in packs] + [name for name in packs if name not in use_list(root)]
-    prefix = skillcheck.effective_prefix(root)
     for name in order:
         spec = (packs[name]["manifest"].get("provides") or {}).get(ability) if isinstance(packs[name]["manifest"].get("provides"), dict) else None
         if not isinstance(spec, dict) or not isinstance(spec.get(key), list) or not isinstance(spec.get("skill"), str):
@@ -297,7 +295,7 @@ def provider(root: Path, ability: str, remote_url: str) -> Optional[Dict[str, st
         if any(isinstance(one, str) and fnmatchcase(host, one.strip().lower()) for one in spec[key]):
             skill = _pack_skill(packs[name]["folder"], name, spec["skill"])
             if skill:
-                return {"pack": name, "skill": _final(prefix, skill)}
+                return {"pack": name, "skill": skill}
     return None
 
 
@@ -999,15 +997,10 @@ def add(root: Path, raw: str, origin: str = "", replace: bool = False) -> Dict[s
     book["paths"] = [item for item in book["paths"] if item not in older]
     if path not in book["paths"]:
         book["paths"].append(path)
-    clash = [final for final in _final_names(root, name, folder) if (root / SKILLS_DIR / final).exists() and final not in set(((book["packs"].get(name) or {}).get("skills")) or [])
-             and _rendered(root, name, folder).get(final) != _on_disk(root / SKILLS_DIR / final)]
-    if clash:
-        raise ToolpackError(say("toolpack.skill.clash", skills=", ".join(clash)))
     _write_ledger(root, book)
     sync_skills(root)
     apply_mcp(root)
-    entry = ledger(root)["packs"].get(name) or {}
-    return {"installed": name, "version": str(found.get("version")), "path": path, "skills": entry.get("skills") or [], "next": say("toolpack.added", name=name)}
+    return {"installed": name, "version": str(found.get("version")), "path": path, "skills": sorted(_final_names(root, name, folder)), "next": say("toolpack.added", name=name)}
 
 
 def _name_at(path: str) -> str:
@@ -1037,8 +1030,8 @@ def remove(root: Path, name: str) -> Dict[str, Any]:
 
 
 def _final_names(root: Path, name: str, folder: Path) -> List[str]:
-    prefix = skillcheck.effective_prefix(root)
-    return [_final(prefix, skill.name) for skill in _skills(folder)]
+    """The names of a pack's skills as the agent knows them: the folder names the pack keeps (2.0: read where they are kept, no company prefix put before them)."""
+    return [skill.name for skill in _skills(folder)]
 
 
 def _final(prefix: str, skill: str) -> str:
@@ -1064,101 +1057,72 @@ def _render(folder: Path, names: Dict[str, str]) -> Dict[str, bytes]:
     return out
 
 
-def _on_disk(place: Path) -> Dict[str, bytes]:
-    if not place.is_dir():
-        return {}
-    return {item.relative_to(place).as_posix(): item.read_bytes() for item in sorted(place.rglob("*")) if item.is_file() and item.name not in SKIP_FILES and "__pycache__" not in item.parts}
+def old_renderings(root: Path, final: str) -> List[Dict[str, bytes]]:
+    """What an older version (before 2.0) put in `.github/skills/<final>` for a pack's skill: the files of each pack skill whose name is `final`, or `final` without a company prefix before it,
+    with the names of the pack's skills renamed as that version did. Empty when no pack on this computer has such a skill: the copy cannot be proved to be one."""
+    out: List[Dict[str, bytes]] = []
+    for item in listed(root).values():
+        skills = _skills(item["folder"])
+        for skill in skills:
+            if final == skill.name:
+                prefix = ""
+            elif final.endswith("-" + skill.name):
+                prefix = final[:-len(skill.name) - 1]
+            else:
+                continue
+            out.append(_render(skill, {one.name: _final(prefix, one.name) for one in skills}))
+    return out
 
 
-def _rendered(root: Path, name: str, folder: Path) -> Dict[str, Dict[str, bytes]]:
-    """`{final skill name: files}` of a pack's skills."""
-    prefix = skillcheck.effective_prefix(root)
-    skills = _skills(folder)
-    names = {skill.name: _final(prefix, skill.name) for skill in skills}
-    return {names[skill.name]: _render(skill, names) for skill in skills}
-
-
-def _put(place: Path, files: Dict[str, bytes], origin: Path) -> None:
-    if place.exists():
-        shutil.rmtree(place)
-    for relative, data in files.items():
-        target = place / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
-    if os.name != "nt":
-        for relative in files:  # a script of the skill keeps its execute bit
-            source = origin / relative
-            if source.is_file() and source.stat().st_mode & 0o111:
-                (place / relative).chmod((place / relative).stat().st_mode | 0o111)
+def forget_copies(root: Path, names: List[str]) -> None:
+    """Take names out of the `skills` lists of the ledger (the copies are gone): the one place that writes it for this."""
+    gone = set(names)
+    book = ledger(root)
+    changed = False
+    for entry in book["packs"].values():
+        have = [str(one) for one in entry.get("skills") or []]
+        if any(one in gone for one in have):
+            entry["skills"] = [one for one in have if one not in gone]
+            changed = True
+    if changed:
+        _write_ledger(root, book)
 
 
 def skill_plan(root: Path) -> Dict[str, Any]:
-    """What `sync_skills` would do, from files only: `{put: [(final, files, origin folder, names)], keep: {pack: [names]}, drop: [(pack, name)], refused: [...], updated: [...]}`."""
+    """What `sync_skills` would do, from files only (2.0: nothing is put; a pack's skills are read where the pack keeps them): `{put: [], same: [], drop: [], refused: [...], updated: [...], renamed: [], entries}`.
+    `entries` is the ledger as it would be: a pack's `skills` is only the old copies (older versions) still in `.github/skills/` that stay."""
     book = ledger(root)["packs"]
-    prefix = skillcheck.effective_prefix(root)
     plan: Dict[str, Any] = {"put": [], "same": [], "drop": [], "refused": [], "updated": [], "renamed": [], "entries": {}}
     plan["refused"] += [{"toolpack": name, "skill": name, "why": say("toolpack.clash", name=name)} for name in clashes(root)]
-    on = active(root)
-    for name, item in on.items():
-        skills = _skills(item["folder"])
-        names = {skill.name: _final(prefix, skill.name) for skill in skills}
+    for name, item in active(root).items():
         old = book.get(name) or {}
-        mine = set(old.get("skills") or [])
-        got: List[str] = []
-        for skill in skills:
-            final = names[skill.name]
-            files = _render(skill, names)
-            have = _on_disk(root / SKILLS_DIR / final)
-            if have and final not in mine and have != files:
-                plan["refused"].append({"toolpack": name, "skill": final, "why": say("toolpack.skill.clash", skills=final)})
-                continue
-            got.append(final)
-            (plan["same"] if have == files else plan["put"]).append((final, files, skill, name))
-        plan["drop"] += [(name, gone) for gone in sorted(mine - set(got))]
-        for gone in sorted(mine - set(got)):  # a skill that only changed its company prefix is renamed, not dropped (1.7.35)
-            for skill in skills:
-                final = names[skill.name]
-                if final in got and final not in mine and (gone == skill.name or gone.endswith("-" + skill.name)):
-                    plan["renamed"].append({"toolpack": name, "from": gone, "to": final, "base": skill.name})
-                    break
         version = str(item["manifest"].get("version") or "")
-        entry = {"source": item["source"], "version": version, "skills": sorted(got), "mcp": old.get("mcp") or []}
+        left = sorted(str(one) for one in old.get("skills") or [] if (root / SKILLS_DIR / str(one)).is_dir())
+        entry = {"source": item["source"], "version": version, "skills": left, "mcp": old.get("mcp") or []}
         if old.get("version") and str(old["version"]) != version:
             entry["updated"] = {"from": str(old["version"]), "to": version, "at": utc_now()}
             plan["updated"].append({"toolpack": name, "from": str(old["version"]), "to": version})
         elif isinstance(old.get("updated"), dict):
             entry["updated"] = old["updated"]
         plan["entries"][name] = entry
-    for name, old in book.items():
-        if name not in on:
-            plan["drop"] += [(name, skill) for skill in old.get("skills") or []]
     return plan
 
 
 def sync_skills(root: Path) -> Dict[str, Any]:
-    """Put the skills of the active packs into `.github/skills/` and take back those of a pack no longer active (they go to the backup folder).
-    Returns `{put, removed, updated, refused, lines}` (and `renamed: [{toolpack, from, to}]` when a changed company prefix renamed skills); `lines` are the sentences the board and doctor show.
-    1.7.38: when a company pack has the name of a factory pack it stops before it changes anything (no skill put, no skill taken back, no ledger written) and answers
-    `{failed: True, clashes: [names], error: <the line>, put: [], removed: [], ...}`; what the last good sync put stays as it was."""
+    """2.0: the skills of the active packs stay in the pack (`skills/`) and are read there, under their own names; nothing is put in `.github/skills/` any more. What this does:
+    it moves the copies an older version put there (the ledgers name them, and the copy is the same as its source) to the backup folder, writes the ledger (versions, MCP servers), and tells.
+    Returns `{put, removed, updated, refused, lines}` (`put` is always empty); `removed` are the old copies moved; `kept_copies` are the old copies left in place, each with the reason; `lines` are the sentences the board and doctor show.
+    1.7.38: when a company pack has the name of a factory pack it stops before it changes anything and answers
+    `{failed: True, clashes: [names], error: <the line>, put: [], removed: [], ...}`; what the last good sync did stays as it was."""
     stop = clash_stop(root)
     if stop:
         return {"put": [], "removed": [], "updated": [], "refused": [{"toolpack": name, "skill": name, "why": say("toolpack.clash", name=name)} for name in clashes(root)], "unknown_use": unknown_use(root),
                 "lines": clash_lines(root), "failed": True, "clashes": clashes(root), "error": stop}
+    from . import company  # noqa: PLC0415 - it reads this module for the copies it must prove
+
+    back = company.take_back_old(root)
     plan = skill_plan(root)
     book = ledger(root)
-    put: List[str] = []
-    for final, files, origin, _name in plan["put"]:
-        _put(root / SKILLS_DIR / final, files, origin)
-        put.append(final)
-    removed: List[str] = []
-    backup = runtime_dir(root) / BACKUP_DIR / time.strftime("%Y%m%d-%H%M%S")
-    kept = {skill for entry in plan["entries"].values() for skill in entry["skills"]}
-    for pack, skill in plan["drop"]:
-        place = root / SKILLS_DIR / skill
-        if skill not in kept and place.is_dir():
-            backup.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(place), str(backup / "skills" / skill))
-            removed.append(skill)
     gone_packs = [name for name in book["packs"] if name not in plan["entries"]]
     _drop_mcp(root, [server for name in gone_packs for server in book["packs"][name].get("mcp") or []])
     new_book = {"packs": plan["entries"], "paths": book["paths"]}
@@ -1166,22 +1130,16 @@ def sync_skills(root: Path) -> Dict[str, Any]:
         _write_ledger(root, new_book)
     gone = unknown_use(root)
     lines = clash_lines(root) + ([say("doctor.toolpacks.unknown", names=", ".join(gone))] if gone else []) + [say("toolpack.updated", name=item["toolpack"], old=item["from"], new=item["to"]) for item in plan["updated"]]
-    renamed = [{"toolpack": item["toolpack"], "from": item["from"], "to": item["to"]} for item in plan["renamed"] if item["to"] in put or item["from"] in removed]
-    for pack in dict.fromkeys(item["toolpack"] for item in renamed):
-        rows = [item for item in plan["renamed"] if item["toolpack"] == pack]
-        stem = os.path.commonprefix([item["base"] for item in rows])
-        stem = stem[:stem.rfind("-") + 1] if "-" in stem else ""
-        old, new = rows[0]["from"], rows[0]["to"]
-        base = len(rows[0]["base"])
-        lines.append(say("toolpack.renamed", name=pack, old=old[:len(old) - base] + stem + "*", new=new[:len(new) - base] + stem + "*"))
-    return {"put": put, "removed": removed, "updated": plan["updated"], "refused": plan["refused"], "unknown_use": gone, "lines": lines, **({"renamed": renamed} if renamed else {}), **({"backup": str(backup)} if removed else {})}
+    lines += back["lines"]
+    return {"put": [], "removed": back["moved"], "updated": plan["updated"], "refused": plan["refused"], "unknown_use": gone, "lines": lines, **({"kept_copies": back["kept"]} if back["kept"] else {}),
+            **({"backup": back["backup"]} if back["moved"] else {})}
 
 
 _CODE = re.compile(r"```.*?```|`[^`\n]+`", re.S)
 
 
 def command_problems(root: Path) -> List[Dict[str, str]]:
-    """Skills of the company (`.github/skills/<prefix>-*`) that write `<program> <word>` in code, where `<program>` is the program of an active pack that lists its `commands`
+    """Skills of the company (read where the knowledge base keeps them, `company/skills/<prefix>-*`) that write `<program> <word>` in code, where `<program>` is the program of an active pack that lists its `commands`
     and `<word>` is not one of them (1.7.30): `[{skill, program, word, pack}]`. A pack with no `commands` is not checked."""
     prefix = skillcheck.effective_prefix(root)
     if not prefix:
@@ -1196,8 +1154,10 @@ def command_problems(root: Path) -> List[Dict[str, str]]:
             if isinstance(kind, dict) and isinstance(kind.get("cli"), list) and kind["cli"]:
                 programs.setdefault(str(kind["cli"][0]), (name, {str(one) for one in commands}))
     out: List[Dict[str, str]] = []
-    base = root / SKILLS_DIR
-    for folder in sorted(base.glob(f"{prefix}-*")) if base.is_dir() and programs else []:
+    from . import skillcatalog  # noqa: PLC0415 - it reads this module for the active packs
+
+    folders = sorted((item["folder"] for item in skillcatalog.entries(root, owners=["company"]) if item["name"].startswith(f"{prefix}-")), key=lambda one: one.name) if programs else []
+    for folder in folders:
         for file in sorted(folder.rglob("*.md")):
             try:
                 text = file.read_text(encoding="utf-8")

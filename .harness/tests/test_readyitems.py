@@ -65,28 +65,28 @@ class KnowledgeBaseTests(TaskCase):
         self.assertEqual(readyitems.count(2, "ready.files"), say("ready.files", n=2))
         self.assertEqual(readyitems.names_text(["a", "b", "c", "d", "e", "f"]), "a, b, c, d +2")
 
-    def test_the_company_skills_count_the_prefix_and_the_ones_not_by_the_rules(self) -> None:
-        skills = self.root / ".github" / "skills"
+    def test_the_company_skills_count_the_prefix_and_the_ones_with_an_error(self) -> None:
+        skills = self.kb() / "company" / "skills"  # 2.0: read where the knowledge base keeps them
         (self.kb() / "company").mkdir(parents=True)
         (self.kb() / "company" / "company.json").write_text('{"skill_prefix": "acme"}', encoding="utf-8")
         setup.write(self.root, "user", {"skill_prefix": "acme"})  # the word a sync copies by is the person's own
-        for name in ("acme-release", "acme-triage", "release-notes", "harness-keep", "acme-ado-flow"):
+        for name in ("acme-release", "acme-triage", "release-notes", "acme-ado-flow"):
             (skills / name).mkdir(parents=True, exist_ok=True)
-            (skills / name / "SKILL.md").write_text(SKILL.format(name=name), encoding="utf-8")
+            (skills / name / "SKILL.md").write_text(SKILL.format(name="other-name" if name == "acme-triage" else name), encoding="utf-8")
         (self.kb() / "domains" / "d").mkdir(parents=True)
         with mock.patch.object(readyitems.skillgroups, "active_packs", return_value={"ado": {}}):
             skills_item = by_key(readyitems.items(self.root))["skills"]
-        self.assertEqual(skills_item["detail"], " · ".join(["3", say("ready.skills.prefix", prefix="acme"), say("ready.skills.bad", n=1)]))  # three of the company's (the harness's and the pack's are not); one is not by the rules
+        self.assertEqual(skills_item["detail"], " · ".join(["4", say("ready.skills.prefix", prefix="acme"), say("ready.skills.bad", n=1)]))  # all four kept in the knowledge base are the company's (a tool pack's skills are kept in the pack); acme-triage has an error, and release-notes, without the word, has none
         self.assertEqual(skills_item["state"], "yellow")
         problem = skills_item["problems"][0]
-        self.assertEqual((problem["key"], problem["text"], problem["why"], problem["fix"]["to"], problem["fix"]["tab"]), ("skills", say("ready.p.skills.one", names="release-notes"), say("ready.why.prefix", prefix="acme"), "kb", "company"))
+        self.assertEqual((problem["key"], problem["text"], problem["fix"]["to"], problem["fix"]["tab"]), ("skills", say("ready.p.skills.one", names="acme-triage"), "kb", "company"))
+        self.assertIn("other-name", problem["why"])
 
-    def test_company_skills_with_no_prefix_are_not_copied_and_that_is_said(self) -> None:
+    def test_company_skills_with_no_prefix_are_read_and_are_no_problem(self) -> None:
         (self.kb() / "company" / "skills" / "release").mkdir(parents=True)
         (self.kb() / "company" / "skills" / "release" / "SKILL.md").write_text(SKILL.format(name="release"), encoding="utf-8")
-        skills_item = by_key(readyitems.items(self.root))["skills"]  # in the knowledge base, not copied yet
-        self.assertEqual((skills_item["state"], [problem["key"] for problem in skills_item["problems"]]), ("yellow", ["skills"]))
-        self.assertEqual(skills_item["problems"][0]["text"], say("ready.p.noprefix"))
+        skills_item = by_key(readyitems.items(self.root))["skills"]
+        self.assertEqual((skills_item["state"], [problem["key"] for problem in skills_item["problems"]]), ("ok", []))
         self.assertIn(say("ready.skills.noprefix"), skills_item["detail"])
 
     def test_a_part_that_cannot_be_read_is_a_yellow_item_and_the_others_are_still_there(self) -> None:
@@ -110,27 +110,35 @@ class SyncAndPrefixTests(TaskCase):
 
     def test_copies_that_differ_are_one_line_of_the_knowledge_base_row_with_a_sync_button(self) -> None:
         self.company_files()
+        (self.kb() / "company" / "instructions").mkdir(parents=True)
+        (self.kb() / "company" / "instructions" / "sql.instructions.md").write_text("sql\n", encoding="utf-8")
         setup.write(self.root, "user", {"skill_prefix": "acme"})
         found = by_key(readyitems.items(self.root))["kb"]
         problem = found["problems"][0]
         self.assertEqual((found["state"], problem["key"], problem["text"], problem["fix"]["to"], problem["fix"]["op"], problem["fix"]["label"]), ("yellow", "sync", say("ready.p.sync.one"), "sync", "sync", say("ready.fix.sync")))
-        self.assertEqual(problem["why"], "acme-release")  # the skill, not each of its files
+        self.assertEqual(problem["why"], "acme-sql.instructions.md")  # 2.0: a skill is never copied; the instruction file is the copy that can differ
         self.assertEqual(problem["short"], say("ready.p.sync.short.one"))
         company.sync(self.root)
         self.assertEqual((by_key(readyitems.items(self.root))["kb"]["state"], by_key(readyitems.items(self.root))["kb"]["problems"]), ("ok", []))
 
-    def test_the_two_words_of_the_prefix_are_told_on_the_skills_row_with_one_button_and_not_twice(self) -> None:
+    def test_the_two_words_of_the_prefix_are_told_on_the_instructions_row_with_one_button_and_not_twice(self) -> None:
         self.company_files("acmeco")
         setup.write(self.root, "user", {"skill_prefix": "acme"})
         found = by_key(readyitems.items(self.root))
         skills = found["skills"]
-        self.assertEqual(skills["state"], "yellow")
+        self.assertEqual((skills["state"], skills["problems"], found["instructions"]["problems"]), ("ok", [], []))  # skills alone: they are read whatever the words are
         self.assertIn(say("ready.skills.prefix.other", prefix="acme", wanted="acmeco"), skills["detail"])
-        problem = skills["problems"][0]
+        (self.kb() / "company" / "instructions").mkdir(parents=True)
+        (self.kb() / "company" / "instructions" / "knowledgebase.instructions.md").write_text("main\n", encoding="utf-8")
+        self.assertEqual(by_key(readyitems.items(self.root))["instructions"]["problems"], [])  # the main file keeps its name
+        (self.kb() / "company" / "instructions" / "sql.instructions.md").write_text("sql\n", encoding="utf-8")
+        found = by_key(readyitems.items(self.root))
+        self.assertEqual((found["skills"]["state"], found["instructions"]["state"]), ("ok", "yellow"))
+        problem = found["instructions"]["problems"][0]
         self.assertEqual((problem["text"], problem["fix"]["op"], problem["fix"]["label"]), (say("ready.p.prefix.other", wanted="acmeco", prefix="acme"), "prefix", say("ready.fix.prefix", word="acmeco")))
         self.assertEqual(found["kb"]["problems"], [])  # the knowledge base row does not say the same thing again
         (self.root / ".harness" / "policies" / "user.override.json").write_text("{}", encoding="utf-8")
-        none = by_key(readyitems.items(self.root))["skills"]["problems"][0]
+        none = by_key(readyitems.items(self.root))["instructions"]["problems"][0]
         self.assertEqual((none["text"], none["fix"]["op"]), (say("ready.p.prefix.none", wanted="acmeco"), "prefix"))
 
 

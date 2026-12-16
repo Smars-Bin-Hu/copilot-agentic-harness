@@ -73,7 +73,8 @@
    "/api/company": 8,
    "/api/kb": 2,
    "/api/setup": 2,
-   "/api/skill": 2
+   "/api/skill": 2,
+   "/api/skills": 1
   },
   "enter.js": {
    "/api/gh": 2,
@@ -343,6 +344,10 @@
    "/api/skill": {
     "count": 1,
     "reason": "a read or a preview that changes nothing; the answer is the result and is drawn at once (rows: dock.skills.list, dock.start.again, dock.start.more.input, dock.start.preview.open and more)"
+   },
+   "/api/skills": {
+    "count": 1,
+    "reason": "the Skills tab asks for its one answer (`view`) and sends a pin, a take-in or a choice of a sentence; every answer is the whole view and is drawn at once; the click waits for it. The `/ Skill` menu is told by the topic `skillpins`."
    }
   },
   "enter.js": {
@@ -610,6 +615,7 @@
   "side": [
    "ready",
    "ready:live",
+   "skillpins",
    "super"
   ],
   "stream_parts": [
@@ -684,6 +690,7 @@
     "callers": [
      "board.js",
      "chat.js",
+     "companytab.js",
      "desk.js",
      "dock.js",
      "perfpage.js",
@@ -1060,6 +1067,11 @@
      "help.js",
      "reply.js",
      "superdirect.js"
+    ]
+   },
+   "/api/skills": {
+    "callers": [
+     "dock.js"
     ]
    },
    "/api/state": {

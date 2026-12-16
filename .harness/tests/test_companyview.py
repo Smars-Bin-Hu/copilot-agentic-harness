@@ -56,8 +56,7 @@ class Sections(ViewCase):
         found = companyview.company(self.root, "en")
         self.assertFalse(found["found"])
         self.assertEqual((found["tools"], found["standards"]), ([], []))  # the domains are the knowledge base window's (kbstatus.totals), not repeated here
-        self.assertTrue(found["skills"]["harness"], "the skills that come with the harness are listed")
-        self.assertEqual((found["skills"]["company"], found["skills"]["pack"]), ([], []))
+        self.assertNotIn("skills", found, "2.0: the skills have their own tab (companyview.skills_tab)")
 
     def test_the_company_part_names_what_the_files_say(self) -> None:
         put(self.kb, {**FILES, "company/manifest.json": '{"version": "3", "made": "2026-11-01 10:00"}', "domains/orders/domain.yaml": "x", "domains/.hidden/x": "x", "company/standards/naming.md": "---\nx: y\n---\n\n## Names\n\nBody"})
@@ -91,25 +90,38 @@ class Sections(ViewCase):
         put(self.kb, {**FILES, "company/tools/packs.json": '{"use": ["ado", "nope"]}'})
         self.assertEqual(companyview.company(self.root, "en")["unknown_use"], ["nope"])
 
-    def test_skills_are_grouped_by_name_and_one_in_the_knowledge_base_but_not_copied_is_marked(self) -> None:
+    def test_the_company_tab_has_no_skills_part_and_its_other_three_parts_are_still_there(self) -> None:
+        put(self.kb, {**FILES, "company/skills/acme-tracker-sop/SKILL.md": SKILL.format(name="acme-tracker-sop"), "company/standards/naming.md": "# Names"})
+        set_prefix(self.root)
+        self.install()
+        found = companyview.company(self.root, "en")
+        self.assertNotIn("skills", found)
+        self.assertEqual([item["name"] for item in found["tools"]], ["tracker"])
+        self.assertEqual([row["file"] for row in found["standards"]], ["code-standards.md", "naming.md"])
+        self.assertEqual([row["file"] for row in found["instructions"]], ["knowledgebase.instructions.md"])
+        self.assertFalse((self.root / ".github/skills/acme-tracker-ticket").exists(), "2.0: a pack's skill is read where it is kept, not copied")
+
+    def test_the_skills_tab_lists_a_pack_and_a_company_skill_where_they_are_kept(self) -> None:
         put(self.kb, {**FILES, "company/skills/acme-tracker-sop/SKILL.md": SKILL.format(name="acme-tracker-sop")})
         set_prefix(self.root)
         self.install()
-        self.assertTrue((self.root / ".github/skills/acme-tracker-ticket").is_dir(), "1.7.30: the prefix is put on the pack's skills by sync")
-        (self.root / ".github/skills/acme-other").mkdir()
-        (self.root / ".github/skills/acme-other/SKILL.md").write_text(SKILL.format(name="acme-other"), encoding="utf-8")
-        skills = companyview.company(self.root, "en")["skills"]
-        self.assertEqual({row["name"]: row["synced"] for row in skills["company"]}, {"acme-other": True, "acme-ticket": False})
-        self.assertEqual({row["name"]: (row["pack"], row["synced"]) for row in skills["pack"]}, {"acme-tracker-ticket": ("tracker", True), "acme-tracker-sop": ("tracker", False)})
-        self.assertTrue(all(row["name"].split("-")[0] in ("harness", "generic") for row in skills["harness"]))
-        self.assertIn("Open a ticket", skills["company"][0]["about"])
+        view = companyview.skills_tab(self.root, [])
+        places = {place["key"]: {row["name"]: row for row in place["skills"]} for place in view["places"]}
+        self.assertIn("acme-tracker-sop", places["company"])
+        self.assertIn("tracker-ticket", places["pack"], "a pack's skill has its own name, no company word in front")
+        self.assertEqual(places["pack"]["tracker-ticket"]["owner_name"], "tracker")
+        self.assertIn("ticket of the tracker", places["pack"]["tracker-ticket"]["about"])
+        self.assertTrue(all(row["name"].split("-")[0] in ("harness", "generic") for row in places["harness"].values()))
 
-    def test_the_board_list_of_skills_carries_the_same_group(self) -> None:
+    def test_the_board_list_of_skills_reads_company_and_pack_skills_where_they_are_kept(self) -> None:
+        put(self.kb, {**FILES, "company/skills/acme-tracker-sop/SKILL.md": SKILL.format(name="acme-tracker-sop").replace("type: workflow", "type: workflow\nboard-opens: chat")})
+        set_prefix(self.root)
         self.install()
-        path = self.root / ".github/skills/tracker-ticket/SKILL.md"
-        path.write_text(path.read_text(encoding="utf-8").replace("type: workflow", "type: workflow\nboard-opens: chat"), encoding="utf-8")
-        row = next(item for item in skillboard.skills(self.root) if item["name"] == "tracker-ticket")
-        self.assertEqual((row["naming"], row["pack"], row["own"]), ("pack", "tracker", True))
+        found = {item["name"]: item for item in skillboard.skills(self.root)}
+        self.assertEqual((found["acme-tracker-sop"]["naming"], found["acme-tracker-sop"]["opens"], found["acme-tracker-sop"]["own"], found["acme-tracker-sop"]["gone"]), ("company", "chat", True, False))
+        row = found["tracker-ticket"]  # a pack's skill is listed under its pack even with no click-to-start, with its own name
+        self.assertEqual((row["naming"], row["pack"], row["own"], row["opens"]), ("pack", "tracker", True, ""))
+        self.assertFalse((self.root / ".github/skills/tracker-ticket").exists(), "read in place: nothing was copied")
 
 
 class Tools(ViewCase):

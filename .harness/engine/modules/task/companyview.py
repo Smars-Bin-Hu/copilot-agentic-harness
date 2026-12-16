@@ -1,7 +1,7 @@
 """The Company tab of the knowledge base window (1.7.32): what this company's agent can do, from the files that are in place.
 
-One section for each part of `company/`: the company itself, its tools (one block for each active tool pack), its skills (three groups by name,
-core/skillgroups.py), its standards and instructions, and the domains. Only reads. Nothing is configured for it. The page draws it (dock.js).
+One section for each part of `company/`: the company itself, its tools (one block for each active tool pack), its standards and instructions. Only reads. Nothing is configured for it. The page draws it (dock.js).
+Since 2.0 the skills are not here: the Skills tab has them (`skills_tab`, below), read where they are kept (core/skillcatalog.py).
 """
 
 from __future__ import annotations
@@ -12,13 +12,12 @@ import shutil
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from core import config, connections, messages, reach, skillboard, skillcheck, skillgroups, standards, targets, toolpacks
+from core import config, connections, messages, reach, skillboard, skillcatalog, skillcheck, skillgroups, standards, targets, toolpacks
 
 FIRST_LINE = 160
 NO_WORD = re.compile(r"\\.")
 OPTION = re.compile(r"(?<![\w-])--?[A-Za-z][\w-]*")  # `--json`, `-h`: an option is no command
 WORD = re.compile(r"[A-Za-z][\w-]*")
-SKILL_DIR = skillcheck.SKILLS_DIR
 
 
 def _json(path: Path) -> Dict[str, Any]:
@@ -43,14 +42,6 @@ def first_line(path: Path) -> str:
         if text:
             return text if len(text) <= FIRST_LINE else text[:FIRST_LINE].rsplit(" ", 1)[0] + "..."
     return ""
-
-
-def skill_about(path: Path) -> str:
-    try:
-        fields, _body = skillcheck.frontmatter(path.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        return ""
-    return skillboard.first_sentence(fields.get("description", ""))
 
 
 # --- tools --------------------------------------------------------------------------------------------------------------------------------------------
@@ -161,38 +152,7 @@ def tools(root: Path, lang: str) -> List[Dict[str, Any]]:
     return out
 
 
-# --- skills -------------------------------------------------------------------------------------------------------------------------------------------
-
-def skills(root: Path, company: Optional[Path], prefix: str, packs: Dict[str, Dict[str, Any]]) -> Dict[str, List[Dict[str, Any]]]:
-    """The skills in `.github/skills/`, in the three groups, then those in the knowledge base or in a tool pack that are not copied there yet (`synced: False`)."""
-    out: Dict[str, List[Dict[str, Any]]] = {"harness": [], "company": [], "pack": []}
-    here = root / SKILL_DIR
-    have = {path.parent.name: path for path in sorted(here.glob("*/SKILL.md"))} if here.is_dir() else {}
-
-    def add(name: str, path: Path, synced: bool) -> None:
-        kind, pack = skillgroups.group(name, prefix, packs)
-        out[kind].append({"name": name, "about": skill_about(path), "pack": pack, "synced": synced})
-
-    for name, path in have.items():
-        add(name, path, True)
-    from core import kindskills  # noqa: PLC0415
-
-    for path in kindskills.pages(root):  # the harness's skills for one kind of task, kept in .harness/skills/
-        if path.parent.name not in have:
-            add(path.parent.name, path, True)
-    wanted = sorted(item for item in (company / "skills").iterdir() if item.is_dir() and (item / "SKILL.md").is_file()) if company and (company / "skills").is_dir() else []
-    for folder in wanted:
-        if folder.name not in have:
-            add(folder.name, folder / "SKILL.md", False)
-    for pack, item in packs.items():
-        for folder in sorted((item["folder"] / "skills").glob("*/SKILL.md")) if (item["folder"] / "skills").is_dir() else []:
-            named = f"{prefix}-{folder.parent.name}" if prefix else folder.parent.name  # the name its copy gets
-            if folder.parent.name not in have and named not in have:
-                add(named, folder, False)
-    for kind in out.values():
-        kind.sort(key=lambda row: (row["pack"], row["name"]))
-    return out
-
+# --- the other parts --------------------------------------------------------------------------------------------------------------------------------------
 
 def files(folder: Path, suffix: str = ".md") -> List[Dict[str, str]]:
     try:
@@ -232,10 +192,9 @@ def standard_state(path_name: str) -> str:
 def company(root: Path, lang: str = "") -> Dict[str, Any]:
     lang = lang or messages.language()
     folder = targets.company_folder(root)
-    packs = skillgroups.active_packs(root)
     prefix = skillcheck.company_prefix(root)
     out: Dict[str, Any] = {"found": folder is not None, "prefix": prefix, "name": "", "version": "", "made": "", "stale": 0, "standards": [], "instructions": [], "tools": tools(root, lang),
-                           "unknown_use": toolpacks.unknown_use(root), "unreadable": [{"name": one["name"], "problem": one["problem"]} for one in toolpacks.unreadable(root)], "skills": skills(root, folder, prefix, packs)}
+                           "unknown_use": toolpacks.unknown_use(root), "unreadable": [{"name": one["name"], "problem": one["problem"]} for one in toolpacks.unreadable(root)]}
     if folder is None:
         return out
     config_file = _json(folder / "company.json")
@@ -250,3 +209,91 @@ def company(root: Path, lang: str = "") -> Dict[str, Any]:
     except Exception:  # noqa: BLE001 - a view must not fail for a broken copy
         pass
     return out
+
+
+# --- the Skills tab -----------------------------------------------------------------------------------------------------------------------------------
+# One function gives the page everything it draws; the page parses nothing. Every text that comes from a skill or from a file that was taken in is cleaned and cut here (`skillboard.clean`).
+
+PLACES = ("harness", "shelf", "company", "domain", "pack", "repo")  # the order of the rows; the words of each are in the message table (`dock.sk.place.*`, `.when.*`)
+NAME_MAX, WORD_MAX, WORDS_MAX = 120, 60, 12
+CONFLICT_TEXT = 400
+
+
+def place_of(entry: Dict[str, Any]) -> str:
+    if entry["owner"] == "harness":
+        return "harness" if entry["listed"] else "shelf"
+    return str(entry["owner"])
+
+
+def _taken_to(found: List[Dict[str, Any]]) -> Dict[str, Dict[str, str]]:
+    """For a skill kept in a repository that a skill of the company or of a domain was made from: where it went. The origin that was recorded is the folder of the original."""
+    by_folder = {}
+    for entry in found:
+        if entry["owner"] == "repo":
+            try:
+                by_folder[str(entry["folder"].resolve())] = entry
+            except OSError:
+                continue
+    out: Dict[str, Dict[str, str]] = {}
+    for entry in found:
+        origin = (entry.get("source") or {}).get("origin")
+        if not origin or entry["owner"] not in ("company", "domain"):
+            continue
+        try:
+            original = by_folder.get(str(Path(origin).resolve()))
+        except (OSError, ValueError):
+            continue
+        if original is not None:
+            out[original["path"]] = {"to": entry["owner"], "name": skillboard.clean(entry["owner_name"], WORD_MAX)}
+    return out
+
+
+def _row(entry: Dict[str, Any], pinned: set, taken: Dict[str, Dict[str, str]]) -> Dict[str, Any]:
+    source = entry.get("source") or {}
+    unknown = {key: [skillboard.clean(word, WORD_MAX) for word in words[:WORDS_MAX]] for key, words in (entry.get("unknown") or {}).items()}
+    to = taken.get(entry["path"])
+    state = "changed" if source.get("changed") is True else "nomatch" if unknown else "covered" if entry.get("covered_by") else "taken" if to else ""  # one mark, in this order
+    attrs = {key: [skillboard.clean(word, WORD_MAX) for word in (entry["attrs"].get(key) or [])[:WORDS_MAX]] for key in skillcatalog.KEYS}
+    return {"name": skillboard.clean(entry["name"], NAME_MAX), "about": skillboard.first_sentence(skillboard.clean(entry.get("description"), 400)), "owner": entry["owner"], "owner_name": skillboard.clean(entry["owner_name"], WORD_MAX),
+            "state": state, "pinned": entry["name"] in pinned and not entry.get("covered_by"), "pin": not entry.get("covered_by"), "attrs": attrs, "general": bool(entry["general"]), "person": entry["start"] == "user-only", "unknown": unknown,
+            "origin": skillboard.clean(source.get("origin"), 200) if state == "changed" else "", "covered_by": skillboard.clean(entry.get("covered_by"), 200) if entry.get("covered_by") else "", "taken_to": to}
+
+
+def _record(item: Dict[str, Any]) -> Dict[str, Any]:
+    """One take-in as `core/skillintake.records` gives it, with every text cleaned and cut again: the page draws what this gives."""
+    def side(found: Any) -> Dict[str, str]:
+        found = found if isinstance(found, dict) else {}
+        return {"text": skillboard.clean(found.get("text"), CONFLICT_TEXT), "where": skillboard.clean(found.get("where"), 200), "skill": skillboard.clean(found.get("skill"), NAME_MAX)}
+
+    counts = item.get("counts") if isinstance(item.get("counts"), dict) else {}
+    conflicts = [{"paragraph": skillboard.clean(one.get("paragraph"), 20), "theirs": side(one.get("theirs")), "ours": side(one.get("ours")), "keep": one.get("keep") if one.get("keep") in ("theirs", "ours") else ""}
+                 for one in (item.get("conflicts") if isinstance(item.get("conflicts"), list) else [])[:50] if isinstance(one, dict)]
+    return {"task": skillboard.clean(item.get("task"), 200), "slug": skillboard.clean(item.get("slug"), 80), "origin": skillboard.clean(item.get("origin"), 120), "origin_place": "repo" if item.get("origin_place") == "repo" else "file",
+            "origin_name": skillboard.clean(item.get("origin_name"), WORD_MAX), "to": skillboard.clean(item.get("to"), 80),
+            "state": item.get("state") if item.get("state") in ("sorting", "waits", "ready", "taken_in", "changed") else "sorting",
+            "counts": {key: counts[key] if isinstance(counts.get(key), int) and not isinstance(counts.get(key), bool) and 0 <= counts[key] < 10 ** 6 else 0 for key in ("knowledge", "have", "add", "conflict", "new")}, "conflicts": conflicts,
+            "skills": [skillboard.clean(name, NAME_MAX) for name in (item.get("skills") if isinstance(item.get("skills"), list) else [])[:20]],
+            "generals": [{"name": skillboard.clean(one.get("name"), NAME_MAX), "allowed": one.get("allowed") is True} for one in (item.get("generals") if isinstance(item.get("generals"), list) else [])[:20] if isinstance(one, dict)]}  # a draft with no attribute: named in every task, so a person allows it
+
+
+def takeins(root: Path) -> List[Dict[str, Any]]:
+    """The take-ins of this copy, new first (`core/skillintake.records`). A copy that cannot read them shows none."""
+    try:
+        found = skillboard.intake().records(root)
+        return [_record(item) for item in found[:20] if isinstance(item, dict)]
+    except Exception:  # noqa: BLE001 - a view must not fail for a take-in it cannot read
+        return []
+
+
+def skills_tab(root: Path, pins: List[str]) -> Dict[str, Any]:
+    """What the Skills tab draws: the six places (each: key, count, its skills), the pins (their names, and those whose skill is gone), the take-ins. `pins` is the board's memory of the pinned names: this
+    function does not read the pins file."""
+    found = skillcatalog.entries(root)
+    pinned, taken = set(pins), _taken_to(found)
+    rows: Dict[str, List[Dict[str, Any]]] = {key: [] for key in PLACES}
+    for entry in found:
+        rows[place_of(entry)].append(_row(entry, pinned, taken))
+    for key in PLACES:
+        rows[key].sort(key=lambda row: (row["owner_name"], row["name"]))
+    alive = {entry["name"] for entry in found if not entry.get("covered_by")}
+    return {"total": len(found), "places": [{"key": key, "count": len(rows[key]), "skills": rows[key]} for key in PLACES], "pins": list(pins), "gone": [name for name in pins if name not in alive], "takein": takeins(root)}

@@ -684,6 +684,7 @@ class WalkThroughTests(unittest.TestCase):
             with mock.patch.object(subprocess, "run", side_effect=AssertionError("no program may start")):
                 self.assertEqual((setupjob.browse(name)["folders"], setupjob.browse(name)["zips"]), (["A", "b"], []))
                 self.assertEqual(setupjob.browse(name, True)["zips"], ["kb.ZIP"])
+                self.assertEqual(setupjob.browse(name, False, True)["zips"], ["note.txt"], "2.0: a folder to take a skill in from may also hold a .md or .txt file to pick")
             with mock.patch.object(setupjob.os, "scandir", side_effect=PermissionError):
                 self.assertTrue(setupjob.browse(name)["error"])
             self.assertTrue(setupjob.browse("relative/path")["error"])

@@ -91,6 +91,28 @@ class BoardTests(unittest.TestCase):
                 found = {item["name"]: item["gone"] for item in skillboard.skills(root)}
         self.assertEqual(found, {"acme-kept": False, "acme-out": True, "other-mine": False})
 
+    def test_a_text_from_a_skill_is_made_safe_to_show(self) -> None:  # 2.0: the Skills tab shows what a file says; Python cleans and cuts it
+        self.assertEqual(skillboard.clean("a\n\tb\x00c  d"), "a b c d")
+        self.assertEqual(skillboard.clean("<img onerror=x> ok"), "<img onerror=x> ok")  # no change of the words: the page writes text, never HTML
+        cut = skillboard.clean("word " * 100, 20)
+        self.assertTrue(cut.endswith("...") and len(cut) <= 23)
+        self.assertEqual(skillboard.clean("x" * 50, 10), "x" * 10 + "...")  # no word to cut at
+        self.assertEqual((skillboard.clean(None), skillboard.clean(5)), ("", "5"))
+
+    def test_a_bidi_switch_and_a_zero_width_mark_are_taken_out_as_the_prompt_text_does(self) -> None:
+        text = "safe\u202e gnp.exe \u200b\u2066x\ufeff"
+        self.assertEqual(skillboard.clean(text), "safe gnp.exe x")
+        from modules.task import tasklife
+
+        self.assertEqual(skillboard.clean(text), tasklife.clean(text, 500))
+
+    def test_the_take_in_module_is_looked_for_when_needed(self) -> None:
+        try:
+            module = skillboard.intake()
+        except ImportError:
+            return  # step 7 has not put core/skillintake.py in place in this copy: the board then shows no take-in
+        self.assertTrue(callable(getattr(module, "records", None)))
+
     def test_a_wrong_value_is_a_problem(self) -> None:
         self.assertEqual(skillboard.problems({"board-opens": "chat", "board-place": "kb, all"}), [])
         self.assertEqual(skillboard.problems({"board-opens": "fly"}), ["board-opens"])

@@ -234,14 +234,14 @@ How to read a row:
 ### F14 Skills: harness, company SOP, tool-pack SOP
 
 - Pain: COMPLEX, QUALITY
-- Guaranteed by: text (the agent loads a skill when it fits; five start only when the person types their name), code (`harness skill check` checks the frontmatter)
-- What it does: a skill is a short instruction file the agent loads when it fits the job. The harness ships 30: 19 in `.github/skills/`, and the 11 that only build the knowledge base in `.harness/skills/`, which the agent is told about in a knowledge base task; five start only when the person types their name. The company's own skills carry its prefix and are copied in from the knowledge base's `company/skills/`; a tool pack brings its SOP skills; skills of one business domain live in the knowledge base and the agent is told them when the task names its domain. A skill appears on the board when its frontmatter says so.
+- Guaranteed by: text (the agent loads a skill when it fits; two start only when the person types their name), code (which skills a task is told; `harness skill check` checks the frontmatter)
+- What it does: a skill is a short instruction file the agent loads when it fits the job. The harness ships 30: 19 in `.github/skills/`, and the 11 that only build the knowledge base in `.harness/skills/`, which the agent is told about in a knowledge base task; two start only when the person types their name. The company's own skills, those of a domain, of a tool pack and of a target repository are read where they lie, and the agent is told of one when the task fits it (its kind, domain, system or repository). A skill from outside is taken in through a task, and a person approves it. A skill appears on the board when its frontmatter says so.
 - Copilot: yes (E146, E147, E148, E149, E150): skills load progressively (name and description first, the body on a match or a slash command), many can be installed without filling the context, and an administrator can restrict skills to managed plugins.
 - Claude Code: yes (E72, E73, E74): skills load from enterprise, personal, project and plugin locations, trigger by the description or `/name`, and the description is capped in the listing while the body loads only when used.
 - Codex: yes (E219, E220, E221, E222): a skill is a directory with a `SKILL.md`; names and descriptions load within a token budget, and the body loads when chosen implicitly or called by name; implicit use can be switched off.
 - Where vendors are stronger: the loading, the listing caps and the administrators' control over which skills may load are the host's own; the harness has none of its own.
-- What only the harness does: the content: the skills of the harness's flow, the company's SOPs and the SOPs of each tool pack, which no vendor ships, and the board that shows them.
-- Verdict: keep: the mechanism is already the host's; what is kept is the company's own content.
+- What only the harness does: the content: the skills of the harness's flow, the company's SOPs and the SOPs of each tool pack, which no vendor ships, the attributes that tie a skill to a task, and the board that shows them.
+- Verdict: keep: the loading is already the host's; what is kept is the company's own content and the rule for when it shows.
 - Retire when: not by a platform feature: the loader is already the host's, and the procedures are the company's own.
 - Checked on: 2026-12-06
 

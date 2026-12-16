@@ -23,7 +23,7 @@ One thing first: the harness's own log records no token counts, only the numbers
 
 ## 3. Read less: let the model read only what it needs
 
-- **Step-by-step disclosure.** [AGENTS.md](../AGENTS.md) holds only the core rules; the README is just an index; of a skill only the name and the description show at first, and the whole text is read when needed; rules by topic use `applyTo` and are loaded only when a matching file is met. The knowledge base likewise: `architecture.md` and `domain.yaml` first, then one card through `objects/index.jsonl`, then only the source files that card names.
+- **Step-by-step disclosure.** [AGENTS.md](../AGENTS.md) holds only the core rules; the README is just an index; of a skill only the name and the description show at first, and the whole text is read when needed; a skill for one kind of task, one domain, one system or one repository shows only in a task that fits it ([why](05-design.md#skills-where-it-lies-says-who-keeps-it-the-task-says-when-it-shows)); rules by topic use `applyTo` and are loaded only when a matching file is met. The knowledge base likewise: `architecture.md` and `domain.yaml` first, then one card through `objects/index.jsonl`, then only the source files that card names.
 - **Reading the knowledge base must beat reading the code.** That is the only reason it exists: a task that starts from a short, true map of the domain needs fewer prompts, fewer files read and fewer wrong turns than one that searches the code. So the standard sets limits (`architecture.md` at most 300 lines, a card at most 120; `kb check` warns past them), lists each object once, and points at sections, not files. A card that is longer than its code, or out of date, costs more than it saves: `kb check` and `kb stale` find those.
 - **The knowledge base grows from tasks.** When an agent meets knowledge that is wrong, stale or missing, it notes it and asks you at the next stop whether to update; the update is a small `kb` task. The next task of that domain starts from the better map instead of rediscovering it.
 - **Only a short piece of rules is injected with every prompt**: three or four lines without a task; with a task, how far this task is. Not the whole set of rules.
@@ -201,7 +201,7 @@ From Copilot's session records on one development computer (2026-11-26: 608 sess
 | The first call of a worker (1.9.6) | 40,311 tokens with the full list of 51 tools, 8,023 with the short list of 9 (read, search, edit, execute) |
 | The first call of a reviewer | about 7,500 tokens |
 | Tools the main agent ever called in the records | 29; 12 of them made 99% of 7,613 tool calls |
-| Text the harness itself adds (`AGENTS.md`, the instruction file, the names and descriptions of 35 skills) | about 6,600 tokens (worked out from the file sizes) |
+| Text the harness itself adds (`AGENTS.md`, the instruction file, the names and descriptions of 35 skills, as it was then; Copilot now lists 19) | about 6,600 tokens (worked out from the file sizes) |
 | The first call of a subagent (9 tools) | about 7,700 tokens |
 | One run of a subagent | 3 model calls and about 3 credits at the median; one run in ten took 10 calls or more and 11 to 12 credits |
 

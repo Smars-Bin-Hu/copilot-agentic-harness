@@ -4,7 +4,7 @@
 //   The outermost page opens POST /api/stream and reads lines. A line `ev` is taken only when its seq is the one held plus 1; an older one is dropped; a gap, `resync` or a new epoch
 //   connects again. A stream that cannot open, breaks or is silent for 30 s changes to the long poll POST /api/state; the stream is tried again every 60 s.
 //   A page in an iframe asks the outer page with postMessage and gets the lines the same way.
-//   Side topics (boardtopics.py): `super` (the Super queue and talk), `live:<name>` (a Live tab) and `ready`, `ready:live` (the Enter checks answer: READY.fetch in readyui.js reads it) are asked for with STORE.want(topic, on); the stream then opens again with the new list.
+//   Side topics (boardtopics.py): `super` (the Super queue and talk), `live:<name>` (a Live tab) and `ready`, `ready:live` (the Enter checks answer: READY.fetch in readyui.js reads it) and `skillpins` (2.0: the names pinned for the `/ Skill` menu, `line.pins`; dock.js and reply.js listen with STORE.onSide) are asked for with STORE.want(topic, on); the stream then opens again with the new list.
 //   `task:<name>` (a task page): one small line when that task changed (the hub's mark, the row's v, the stream file, the chat link); the page asks for its parts only then (desk.js). Their lines have
 //   no number (they are made for this reader, not events of the hub), so they never move `seq` and never make a gap. STORE.sideOk(topic) says whether the stream carries a topic now (the stream is
 //   up and the first line of that topic came): then the page does not poll for it; else it polls as before.
@@ -22,7 +22,7 @@ const STORE = (function () {
   const LOOK = {1: "shadow", 2: "own", 3: "progress", 4: "sent", 5: "progress", 6: "where"};
   const LIVE = ["sending", "accepted", "done"], NOTE_MS = 6000, REMOTE_MS = 160000;  // NOTE_MS: how long the neutral "not applied" line stays
   const watchers = [], actors = [], windows = [], sideWatchers = [];
-  const mine = new Set(), winWants = new Map(), sideSeen = {}, sideData = {super: null, ready: null, "ready:live": null};
+  const mine = new Set(), winWants = new Map(), sideSeen = {}, sideData = {super: null, ready: null, "ready:live": null, skillpins: null};
   let openSig = "", resubTimer = null;
   let queued = false;
 
@@ -80,7 +80,7 @@ const STORE = (function () {
   function setLink(value) { if (value !== link) { link = value; if (!framed) send({t: "link", link}); changed(); } }
 
   // ---- the side topics ----------------------------------------------------------------------------------------------------------------------------------------------
-  const isSide = (topic) => topic === "super" || topic === "ready" || topic === "ready:live" || (typeof topic === "string" && (topic.indexOf("live:") === 0 || topic.indexOf("task:") === 0) && topic.length > 5);
+  const isSide = (topic) => topic === "super" || topic === "ready" || topic === "ready:live" || topic === "skillpins" || (typeof topic === "string" && (topic.indexOf("live:") === 0 || topic.indexOf("task:") === 0) && topic.length > 5);
   const sideOk = (topic) => on && link === "stream" && sideSeen[topic] === true;
   // The talk of the Super view comes as changes: scalars that differ, and for each list {ids, put} (all ids in order, the entries that are new or changed) or the whole array.
   function mergeTalk(held, delta) {

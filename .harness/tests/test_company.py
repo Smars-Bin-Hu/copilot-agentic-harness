@@ -146,86 +146,78 @@ class SyncTests(CompanyCase):
         self.assertFalse(company.sync(self.root)["found"])
         self.assertIsNone(company.drift(self.root))
 
-    def test_skills_and_instructions_are_copied_where_copilot_finds_them_and_again_is_harmless(self) -> None:
+    def test_instructions_are_copied_where_copilot_finds_them_a_skill_is_not_and_again_is_harmless(self) -> None:
         set_prefix(self.root)
         first = company.sync(self.root)
-        self.assertEqual(first["copied"], [".github/skills/acme-ticket", ".github/instructions/knowledgebase.instructions.md"])
-        self.assertTrue((self.root / ".github" / "skills" / "acme-ticket" / "SKILL.md").is_file())
+        self.assertEqual(first["copied"], [".github/instructions/knowledgebase.instructions.md"])
+        self.assertFalse((self.root / ".github" / "skills" / "acme-ticket").exists(), "2.0: a company skill is read where the knowledge base keeps it")
         self.assertIn("applyTo: '**'", (self.root / ".github" / "instructions" / "knowledgebase.instructions.md").read_text(encoding="utf-8"))
         again = company.sync(self.root)
-        self.assertEqual((again["copied"], again["already_same"]), ([], 2))
+        self.assertEqual((again["copied"], again["already_same"]), ([], 1))
 
     def test_a_copy_is_replaced_whole_and_nothing_else_is_touched(self) -> None:
         set_prefix(self.root)
         company.sync(self.root)
-        copy = self.root / ".github" / "skills" / "acme-ticket"
-        (copy / "old.md").write_text("gone\n", encoding="utf-8")
+        copy = self.root / ".github" / "instructions" / "knowledgebase.instructions.md"
+        copy.write_text("edited here\n", encoding="utf-8")
         put(self.root, {".github/skills/generic-mine/SKILL.md": "mine\n", ".github/skills/acme-local/SKILL.md": "mine\n"})
         result = company.sync(self.root)
-        self.assertEqual(result["copied"], [".github/skills/acme-ticket"])
-        self.assertFalse((copy / "old.md").exists())
-        self.assertEqual(result["only_here"], ["acme-local"])  # listed, not deleted
-        self.assertIn("acme-local", result["next"])
+        self.assertEqual(result["copied"], [".github/instructions/knowledgebase.instructions.md"])
+        self.assertIn("applyTo: '**'", copy.read_text(encoding="utf-8"))
+        self.assertEqual(result["only_here"], [])  # 2.0: a skill of the prefix that no ledger names is a person's own: not listed, not touched
         self.assertTrue((self.root / ".github" / "skills" / "acme-local" / "SKILL.md").is_file())
         self.assertTrue((self.root / ".github" / "skills" / "generic-mine" / "SKILL.md").is_file())
 
     def test_diff_sees_an_added_a_changed_and_a_removed_file_and_a_sync_clears_them(self) -> None:
         set_prefix(self.root)
+        put(self.kb, {"company/instructions/sql.instructions.md": "sql\n"})
         company.sync(self.root)
         self.assertTrue(company.diff(self.root)["in_sync"])
-        copy = self.root / ".github" / "skills" / "acme-ticket"
-        (copy / "extra.md").write_text("only in the copy\n", encoding="utf-8")
-        (copy / "SKILL.md").write_text("edited\n", encoding="utf-8")
-        source = company.targets.company_folder(self.root) / "skills" / "acme-ticket"
-        (source / "new.md").write_text("new\n", encoding="utf-8")
+        source = company.targets.company_folder(self.root) / "instructions" / "sql.instructions.md"
+        source.write_text("sql, changed\n", encoding="utf-8")
         found = company.diff(self.root)
         self.assertFalse(found["in_sync"])
-        self.assertEqual({row["path"].rsplit("/", 1)[1]: row["change"] for row in found["changes"]}, {"SKILL.md": "change", "extra.md": "remove", "new.md": "add"})
+        self.assertEqual([(row["path"], row["change"]) for row in found["changes"]], [(".github/instructions/acme-sql.instructions.md", "change")])
         company.sync(self.root, remove=True)
         self.assertTrue(company.diff(self.root)["in_sync"])
 
-    def test_a_skill_that_left_the_content_goes_only_when_a_person_asks(self) -> None:
+    def test_a_skill_of_the_prefix_no_ledger_names_is_left_alone_even_when_a_person_asks(self) -> None:
         set_prefix(self.root)
         company.sync(self.root)
         put(self.root, {".github/skills/acme-gone/SKILL.md": "old\n"})
-        self.assertIn({"path": ".github/skills/acme-gone", "change": "remove"}, company.diff(self.root)["changes"])
+        self.assertEqual(company.diff(self.root)["changes"], [])
         company.sync_after(self.root)
-        self.assertTrue((self.root / ".github" / "skills" / "acme-gone").is_dir())
         company.sync(self.root, remove=True)
-        self.assertFalse((self.root / ".github" / "skills" / "acme-gone").exists())
-        self.assertEqual([path.name for path in (self.root / ".harness" / "runtime" / "company-backup").glob("*/*")], ["acme-gone"])
+        self.assertTrue((self.root / ".github" / "skills" / "acme-gone").is_dir())
+        self.assertFalse((self.root / ".harness" / "runtime" / "company-backup").exists())
 
-    def test_a_copy_put_under_an_old_word_is_taken_back_when_the_word_changes(self) -> None:
+    def test_a_copy_whose_source_is_gone_after_the_word_changed_is_kept_and_told_not_guessed_at(self) -> None:
+        """The older version recorded the name, not what it put there: a copy with no source left to compare with is not proved to be ours, so it stays and the sync says so."""
         set_prefix(self.root)
-        company.sync(self.root)
-        self.assertEqual(json.loads((self.root / ".harness" / "runtime" / "company-copies.json").read_text(encoding="utf-8"))["skills"], ["acme-ticket"])
-        put(self.root, {".github/skills/mine-own/SKILL.md": "not the company's\n"})
+        put(self.root, {".github/skills/acme-ticket/SKILL.md": SKILL.format(name="acme-ticket")})
+        (self.root / ".harness" / "runtime").mkdir(parents=True, exist_ok=True)
+        (self.root / ".harness" / "runtime" / "company-copies.json").write_text(json.dumps({"skills": ["acme-ticket"], "instructions": []}), encoding="utf-8")
         shutil.move(str(self.kb / "company" / "skills" / "acme-ticket"), str(self.kb / "company" / "skills" / "bnk-ticket"))
         (self.kb / "company" / "company.json").write_text('{ "skill_prefix": "bnk" }\n', encoding="utf-8")
         (self.kb / "company" / "skills" / "bnk-ticket" / "SKILL.md").write_text(SKILL.format(name="bnk-ticket"), encoding="utf-8")
         set_prefix(self.root, "bnk")
-        self.assertIn({"path": ".github/skills/acme-ticket", "change": "remove"}, company.diff(self.root)["changes"])
-        company.sync_after(self.root)
-        self.assertTrue((self.root / ".github" / "skills" / "acme-ticket").is_dir())  # only a person's sync takes it back
         result = company.sync(self.root, remove=True)
-        self.assertIn(".github/skills/acme-ticket", result["copied"])
-        self.assertFalse((self.root / ".github" / "skills" / "acme-ticket").exists())
-        self.assertTrue((self.root / ".github" / "skills" / "bnk-ticket").is_dir())
-        self.assertTrue((self.root / ".github" / "skills" / "mine-own").is_dir())  # not in the ledger: none of our business
-        self.assertEqual([path.name for path in (self.root / ".harness" / "runtime" / "company-backup").glob("*/*")], ["acme-ticket"])
-        self.assertTrue(company.diff(self.root)["in_sync"])
+        self.assertTrue((self.root / ".github" / "skills" / "acme-ticket").is_dir())
+        self.assertEqual(result["toolpacks"]["kept_copies"], [{"name": "acme-ticket", "why": company.say("company.copy.why.unproven")}])
+        self.assertFalse((self.root / ".github" / "skills" / "bnk-ticket").exists())
 
     def test_no_company_content_is_no_difference(self) -> None:
         with mock.patch.object(company.targets, "company_folder", return_value=None):
             self.assertTrue(company.diff(self.root)["in_sync"])
 
-    def test_a_skill_without_the_word_or_with_an_error_is_refused_and_the_rest_goes_on(self) -> None:
+    def test_a_skill_with_an_error_is_told_one_without_the_word_is_fine_and_the_rest_goes_on(self) -> None:
         set_prefix(self.root)
         put(self.kb, {"company/skills/generic-review/SKILL.md": SKILL.format(name="generic-review"), "company/skills/acme-broken/SKILL.md": "no frontmatter\n"})
         result = company.sync(self.root)
-        self.assertEqual(sorted(item["skill"] for item in result["refused"]), ["acme-broken", "generic-review"])
+        self.assertEqual(sorted(item["skill"] for item in result["refused"]), ["acme-broken"])  # 2.0: a skill is read where it lies, whatever its first word
         self.assertEqual(result["exit_code"], 1)
-        self.assertTrue((self.root / ".github" / "skills" / "acme-ticket").is_dir())
+        self.assertEqual(result["copied"], [".github/instructions/knowledgebase.instructions.md"])
+        self.assertFalse((self.root / ".github" / "skills" / "acme-ticket").exists())
         self.assertFalse((self.root / ".github" / "skills" / "generic-review").exists())
 
     def test_each_instruction_file_is_copied_with_the_companys_word_in_front_and_the_main_one_keeps_its_name(self) -> None:
@@ -242,7 +234,7 @@ class SyncTests(CompanyCase):
         self.assertEqual((shipped / "acme-skills.instructions.md").read_text(encoding="utf-8"), "the company's\n")
         self.assertIn(".github/instructions/acme-sql.instructions.md", result["copied"])
         self.assertEqual(json.loads((self.root / ".harness" / "runtime" / "company-copies.json").read_text(encoding="utf-8"))["instructions"], ["acme-etl.instructions.md", "acme-skills.instructions.md", "acme-sql.instructions.md"])  # the main file is the harness's: never in the ledger
-        self.assertEqual(company.sync(self.root)["already_same"], 5)  # a skill, the main file and three more instruction files: nothing changed
+        self.assertEqual(company.sync(self.root)["already_same"], 4)  # the main file and three more instruction files: nothing changed
         self.assertTrue(company.diff(self.root)["in_sync"])
 
     def test_two_instruction_files_with_one_copy_name_are_told_and_the_first_wins(self) -> None:
@@ -310,7 +302,7 @@ class SyncTests(CompanyCase):
         self.assertIn("knowledgebase.instructions.md", names)
         self.assertNotIn("acme-sql.instructions.md", names)
 
-    def test_an_instruction_file_needs_the_word_like_a_skill_does(self) -> None:
+    def test_an_instruction_file_needs_the_word(self) -> None:
         put(self.kb, {"company/instructions/sql.instructions.md": "sql\n"})
         shutil.rmtree(self.kb / "company" / "skills")
         with self.assertRaises(CompanyError):
@@ -319,7 +311,38 @@ class SyncTests(CompanyCase):
         put(self.kb, {"company/instructions/knowledgebase.instructions.md": "main\n"})
         self.assertFalse(company.sync(self.root)["refused"])  # the main file alone needs no word
 
+    def test_skills_alone_need_no_word_and_a_sync_goes_on(self) -> None:
+        """2.0: only the copies of the instruction files are named with the word. The main file, the connections and the skills are not held up by it."""
+        put(self.kb, {"company/skills/review/SKILL.md": SKILL.format(name="review")})
+        for word in ("", "other"):
+            if word:
+                set_prefix(self.root, word)
+            result = company.sync(self.root)
+            self.assertEqual((result["refused"], result["exit_code"]), ([], 0), word)
+            self.assertTrue(company.diff(self.root)["in_sync"], word)
+            self.assertEqual(company.drift(self.root)["problem"], "", word)
+        from core import skillcatalog
+
+        self.assertLessEqual({"acme-ticket", "review"}, {item["name"] for item in skillcatalog.entries(self.root, owners=["company"]) if item["taken_in"]})  # and the agent has both
+
+    def test_doctor_tells_a_stale_copy_and_a_broken_skill_apart(self) -> None:
+        set_prefix(self.root)
+        put(self.kb, {"company/skills/acme-broken/SKILL.md": "no frontmatter\n"})
+        import doctor
+
+        def told() -> list:
+            report = mock.Mock()
+            doctor.check_company(report, self.root)
+            return [call.args[0] for call in report.warn.call_args_list]
+
+        broken = company.say("doctor.company.refused", names="acme-broken")
+        self.assertEqual(told(), [company.say("doctor.company.stale", names=".github/instructions/knowledgebase.instructions.md"), broken])
+        company.sync(self.root)
+        self.assertEqual(told(), [broken])  # a sync cannot repair it, so it is not what doctor asks for
+        self.assertEqual(company.diff(self.root)["next"], company.say("company.sync.problems"))  # nor `company diff`
+
     def test_no_word_or_another_word_stops_before_anything_is_copied(self) -> None:
+        put(self.kb, {"company/instructions/sql.instructions.md": "sql\n"})
         with self.assertRaises(CompanyError) as caught:
             company.sync(self.root)
         self.assertIn('"skill_prefix": "acme"', str(caught.exception))
@@ -330,11 +353,11 @@ class SyncTests(CompanyCase):
 
     def test_doctor_says_when_a_copy_is_behind(self) -> None:
         set_prefix(self.root)
-        self.assertIn("acme-ticket", self.cli("doctor").stdout)
+        self.assertIn("knowledgebase.instructions.md", self.cli("doctor").stdout)
         company.sync(self.root)
         self.assertEqual(company.drift(self.root)["stale"], [])
-        (self.kb / "company" / "skills" / "acme-ticket" / "SKILL.md").write_text(SKILL.format(name="acme-ticket") + "\nMore.\n", encoding="utf-8")
-        self.assertEqual(company.drift(self.root)["stale"], [".github/skills/acme-ticket"])
+        (self.kb / "company" / "instructions" / "knowledgebase.instructions.md").write_text("---\napplyTo: '**'\n---\n\nMore.\n", encoding="utf-8")
+        self.assertEqual(company.drift(self.root)["stale"], [".github/instructions/knowledgebase.instructions.md"])
 
 
 class ToolsTests(CompanyCase):
@@ -510,7 +533,7 @@ class PackageCase(HarnessTestCase):
         set_prefix(self.mate)
         result = self.update(package)
         self.assertEqual(result["backup"], "")
-        self.assertEqual(result["synced"]["copied"], [".github/skills/acme-ticket", ".github/instructions/knowledgebase.instructions.md"])
+        self.assertEqual(result["synced"]["copied"], [".github/instructions/knowledgebase.instructions.md"])
         self.assertEqual((self.mate / "knowledge-base" / "README.md").read_text(encoding="utf-8"), "# kb\n")
         self.assertEqual(standards.rules(self.mate)[0]["title"], "No select star")
 
@@ -571,6 +594,7 @@ class PackageCase(HarnessTestCase):
         self.assertFalse((self.place / "evil.md").exists())
 
     def test_apply_is_for_a_person_and_without_the_word_the_files_still_arrive(self) -> None:
+        self.owner_changes({"company/instructions/sql.instructions.md": "sql\n"})  # its copy is named with the word, so the sync at the end cannot go on
         package = self.pack()["package"]
         with self.assertRaises(CompanyError):
             company.update(self.mate, package, True, interactive=False)
@@ -583,8 +607,8 @@ class PackageCase(HarnessTestCase):
         set_prefix(self.root)
         shutil.rmtree(self.mate / "knowledge-base")
         result = reinstall.run(self.mate, str(self.root), apply=True, interactive=True)
-        self.assertEqual(result["company_sync"]["copied"], [".github/skills/acme-ticket", ".github/instructions/knowledgebase.instructions.md"])
-        self.assertTrue((self.mate / ".github" / "skills" / "acme-ticket").is_dir())
+        self.assertEqual(result["company_sync"]["copied"], [".github/instructions/knowledgebase.instructions.md"])
+        self.assertFalse((self.mate / ".github" / "skills" / "acme-ticket").exists())
 
 
 class KnowledgeBaseTests(CompanyCase):
@@ -632,10 +656,12 @@ class LayoutTests(unittest.TestCase):
             self.assertIn("company/standards/code-standards.md", part["text"])
             (self.kb / name).unlink()
 
-    def test_skills_need_their_word(self) -> None:
+    def test_skills_without_the_word_count_and_are_named(self) -> None:
         self.put("company/skills/acme-one/SKILL.md", "company/skills/other/SKILL.md")
-        self.assertFalse(self.parts()["skills"]["ok"])
+        self.assertEqual((self.parts()["skills"]["ok"], self.parts()["skills"]["count"]), (True, 2))
+        self.assertIn("company/company.json", self.parts()["skills"]["text"])
         self.word()
+        self.assertEqual((self.parts()["skills"]["ok"], self.parts()["skills"]["count"]), (True, 2))
         self.assertIn("other", self.parts()["skills"]["text"])
 
     def test_no_skills_is_no_fault(self) -> None:
@@ -648,7 +674,7 @@ class LayoutTests(unittest.TestCase):
 
     def test_capitals_are_no_difference_and_another_word_comes_with_a_fix(self) -> None:
         folder = self.kb / "company"
-        self.put("company/skills/bns-one/SKILL.md")
+        self.put("company/skills/bns-one/SKILL.md", "company/instructions/sql.instructions.md")
         self.word("BNS")
         with mock.patch.object(company.skillcheck, "company_prefix", return_value="bns"), mock.patch.object(company.skillcheck, "check", return_value={"errors": []}):
             self.assertEqual(company.copies(self.kb, folder)["refused"], [])
@@ -689,7 +715,8 @@ class SkillTroubleTests(unittest.TestCase):
             (skill / "SKILL.md").write_text("---\nname: demo-one\ndescription: A skill. Use when asked.\n---\n", encoding="utf-8")
             self.assertIn("demo-one", company.skill_trouble(skill, "bns"))
             self.assertIn("bns-one: ", company.skill_trouble(skill, "bns"))
-            self.assertIn("acme-", company.skill_trouble(skill, "acme"))
+            (skill / "SKILL.md").write_text("---\nname: bns-one\ndescription: A skill. Use when asked.\n---\n", encoding="utf-8")
+            self.assertEqual(company.skill_trouble(skill, "acme"), "")  # a name without the word is no error: a colleague's copy reads it
 
 
 class PickerTests(unittest.TestCase):

@@ -58,10 +58,10 @@ OTHER_STEPS = {"gate.git.never": 2, "gate.git.needs_approval": 3, "gate.external
 # every command the person-only rule names, as the words after `harness`
 PERSON_COMMANDS = (
     "task approve-plan", "task confirm-req", "task approve-promote", "task recover", "task review extend", "task review waive", "task review dismiss", "task review set", "task test runner", "task allow",
-    "task pause", "task resume", "task offwork", "task onwork", "task autorun on", "task board", "approve-command", "approve-action", "admin on", "doctor --accept", "doctor --accept-hooks",
+    "task pause", "task resume", "task offwork", "task onwork", "task autorun on", "task board", "approve-command", "approve-action", "skill pin", "skill unpin", "skill settle", "skill settle t s --general foo", "admin on", "doctor --accept", "doctor --accept-hooks",
 )
 # commands with no board button: the person decides, nothing is asked
-NO_BUTTON = {"task board", "approve-command", "admin on", "doctor --accept-hooks"}
+NO_BUTTON = {"task board", "approve-command", "admin on", "doctor --accept-hooks", "skill pin", "skill unpin", "skill settle", "skill settle t s --general foo"}
 
 
 def load(lang: str) -> dict:
@@ -117,6 +117,13 @@ class PersonCommandTests(unittest.TestCase):
             found = personcmds.find(name)
             self.assertIsNotNone(found, f"no row in personcmds.PERSON_ONLY for {name}")
             self.assertEqual(found[1] is None, name in NO_BUTTON, name)
+
+    def test_skill_intake_stays_open_to_the_agent_but_pins_and_settles_do_not(self) -> None:
+        regex = re.compile(person_rule()["pattern"], re.IGNORECASE)
+        self.assertIsNone(regex.search("harness skill intake /abs/folder"))
+        self.assertIsNone(regex.search("harness skill list"))
+        for line in ("python3 .harness/engine/cli.py skill settle t s p1 theirs", "harness skill pin foo", "harness skill unpin foo", "harness skill settle t s --general foo"):
+            self.assertTrue(regex.search(line), line)
 
     def test_every_row_is_in_the_rule_and_its_button_exists(self) -> None:
         regex = re.compile(person_rule()["pattern"], re.IGNORECASE)

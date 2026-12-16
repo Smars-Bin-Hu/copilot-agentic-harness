@@ -77,7 +77,8 @@ class DomainSkillTests(TaskCase):
         self.new(kind="qa")
         result = tasklife.set_domains(self.root, TASK, ["billing", "SALES", "Sales"])
         self.assertEqual(result["domains"], ["Billing", "sales"])  # stored as the folders have them, without repeats
-        self.assertEqual([item["name"] for item in result["skills"]], ["domain-billing-rerun", "domain-sales-load-check"])
+        self.assertEqual([item["name"] for item in result["skills"]], [], "told once: in `skills_new`")
+        self.assertTrue(all(name in result["skills_new"] for name in ("domain-billing-rerun", "domain-sales-load-check")))
         self.assertIn("domain-billing-rerun", self.context(self.prompt("go on")))
         self.assertEqual([item["warnings"] for item in skillcheck.check_all(self.root) if item["skill"] == "domain-billing-rerun"], [[]])  # specificTo: Billing
         with self.assertRaises(CommandError):

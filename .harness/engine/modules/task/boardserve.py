@@ -4396,7 +4396,7 @@ def handler_for(board: Board) -> type:
 
         def route(self, path: str, data: Dict[str, Any]) -> None:
             """What the POST of `path` does, once its body is read and the front checks passed (split from `do_POST` in 1.9.x so that a call with a `cid` can be worked out on another thread by `Echo`)."""
-            self.quiet = path in READ_ONLY or (path in PREVIEWS and data.get("step") in ("preview", "steps", "check")) or (path == "/api/skill" and data.get("step") == "help") or (path == "/api/skills" and data.get("op") == "view")  # 1.9.x: no touch of the hub after this request (see `touching`)
+            self.quiet = path in READ_ONLY or (path in PREVIEWS and data.get("step") in ("preview", "steps", "check")) or (path == "/api/skill" and data.get("step") == "help") or (path == "/api/skills" and data.get("op") == "view") or (path == "/api/super/power" and data.get("on") is None)  # 1.9.x: no touch of the hub after this request (see `touching`). The Super switch without `on` is a read the page repeats every 0.4 s while Super opens or closes
             if path in ("/api/stream", "/api/state", "/api/part", "/api/look") and not board.paired(self.token()):  # 1.9.x: like /api/board
                 return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
             self.handled = True  # 1.9.x: past the front checks, a handler has it; what it may have changed is what the body names

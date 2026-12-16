@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import Any, Dict, List
+from unittest import mock
 
 import support  # noqa: F401 - puts the engine on the path
 from modules.task import helpchat, superbrain, superpower, superspare, vslink
@@ -233,6 +235,22 @@ class RouteTests(ServeCase):
         found = self.request("POST", "/api/super/ask", {"text": "hi"}, cookie=cookie)[1]
         self.assertEqual((found["ok"], found["why"]), (False, "off"))
         self.assertEqual(self.request("POST", "/api/super/power", {"on": False}, cookie=cookie)[1]["power"]["state"], "off")  # closing a closed Super changes nothing
+
+    def test_reading_the_switch_looks_at_no_task_again_and_using_it_does(self) -> None:
+        """The page reads the switch every 0.4 s while Super opens or closes: each read made the board look at every task again."""
+        board = self.served_boards[-1]
+        board.brain.power.state = "off"
+        cookie = self.pair()
+        with mock.patch.object(board, "hub", mock.Mock()) as hub:
+            for body in ({}, {"on": None}):
+                self.assertEqual(self.request("POST", "/api/super/power", body, cookie=cookie)[1]["power"]["state"], "off")
+            # The touch comes after the answer is sent: a press on the same board, whose touch is waited for, shows the reads made none.
+            self.assertTrue(self.request("POST", "/api/super/power", {"on": False}, cookie=cookie)[1]["ok"])
+            deadline = time.time() + 5
+            while not hub.touch.called and time.time() < deadline:
+                time.sleep(0.01)
+            time.sleep(0.1)
+            self.assertEqual(hub.touch.call_args_list, [mock.call("")])
 
     def test_the_board_makes_its_brain_closed(self) -> None:
         import inspect

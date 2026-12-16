@@ -26,6 +26,7 @@ SKILL_TOOL = "skill"  # 1.9.2 (hotfix): the host's own note for a message that s
 SYNTH_SKILL = "synth-skill-"
 HARNESS_EXT = "(project:harness)"  # how the host names the extension of `.github/extensions/harness/` in its load question ("Extension 'harness' (project:harness) wants to load ..."; test/consent-shape.md of the goal)
 DEFAULT = "default"  # the host's value of `autoApprove` that asks for what no one allowed (`ahp.PERMISSIONS`)
+ASSISTED = "assisted"  # (1.9.43) Copilot's model judges a call the harness left to it (gate.json `assisted`): it runs it or asks the person
 REASONS = ("off", "policy", "missing", "changed", "noservice", "unread")  # why the board does not send (`preflight`; `noservice`: the board's judging service is not running; `unread`: the host's settings could not be read and the chat's extension is not connected)
 STOPS = ("nostart", "lost", "unjudged")  # why a turn is stopped
 
@@ -147,13 +148,14 @@ def _asked(asked: Callable[[str], bool], ident: str) -> bool:
         return False
 
 
-def look(state: Any, presence: Dict[str, Any], now: float, turn_started: Optional[float] = None, approve: Any = None, main: bool = True, asked: Optional[Callable[[str], bool]] = None, preparing: bool = False) -> List[Dict[str, Any]]:
+def look(state: Any, presence: Dict[str, Any], now: float, turn_started: Optional[float] = None, approve: Any = None, main: bool = True, asked: Optional[Callable[[str], bool]] = None, preparing: bool = False,
+         assisted: bool = False) -> List[Dict[str, Any]]:
     """What to do about one chat, from its cached state and the extension's presence (`hookserve.present`: `{state: connected|gone|never, since, why}`, or `unknown` while the board knows no Copilot
     session id of the chat) at `now` (epoch seconds), in this order:
       {"do": "consent", "call", "action"}   the extension's own load question: allow always when offered
       {"do": "deny", "call", "command", "action"}   a call that waits for Copilot's confirmation: nobody judged it, so it does not run
       {"do": "cancel", "why": nostart|lost|unjudged, "turn", "started", ...}   stop the running turn (it ends as cancelled)
-      {"do": "reset", "value": "default"}   the chat is on a permission that asks for nothing (not the default): put it back
+      {"do": "reset", "value", "was"}   the chat is not on the permission it must be on (`wanted`): put it there
     `turn_started`: when the running turn began (default: read from the state); the board gives the time it answered the extension's load question when that is later. A turn is stopped as
     `nostart` only once it has a tool call, ARM_S after that time, while no load question is open. `approve`: the `autoApprove` value of the chat, or None when not known. `main`: false for the chat of a subagent: its presence is the
     one of its parent, so only the calls are looked at (a deny there is for the caller to turn into a stop of the parent's turn). `asked`: whether the gate answered a call id with `ask` (`hookserve.was_asked`):
@@ -190,6 +192,13 @@ def look(state: Any, presence: Dict[str, Any], now: float, turn_started: Optiona
             stop = {"why": "unjudged", "command": next(act["command"] for act in acts if act["do"] == "deny")}
         if stop:
             acts.append({"do": "cancel", "turn": turn, "started": active.get("startedAt"), **stop})
-    if approve is not None and approve != DEFAULT:
-        acts.append({"do": "reset", "value": DEFAULT})
+    want = wanted(assisted, presence)
+    if approve is not None and approve != want:
+        acts.append({"do": "reset", "value": want, "was": str(approve)})
     return acts
+
+
+def wanted(assisted: bool, presence: Dict[str, Any]) -> str:
+    """(1.9.43) The `autoApprove` a chat of the board must be on. ASSISTED only while gate.json `assisted` is on and the harness extension of the chat is connected: without the extension
+    no hook judges a call, and Copilot's model alone would run what it approves. Anything else: DEFAULT (a call nobody judged waits, and `look` refuses it)."""
+    return ASSISTED if assisted and isinstance(presence, dict) and presence.get("state") == "connected" else DEFAULT

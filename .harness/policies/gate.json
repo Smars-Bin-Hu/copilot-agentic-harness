@@ -1,6 +1,8 @@
 {
   "schema_version": 1,
   "description": "The gate guards writes and some reads. Guardrail files cannot be changed, except in a session a person switched to admin mode (admin_locked_paths stay closed there too); a session that holds a task writes inside the task folder only; dangerous terminal commands are denied or need a person to confirm; a read of a file on the sensitive-file list (keys, credentials, .env files, password files) needs a person to confirm, and every other read passes. See docs/15-gate-list.md.",
+  "assisted": false,
+  "checker": true,
   "guardrail_paths": [
     ".github/hooks/**",
     ".github/extensions/**",
@@ -199,14 +201,16 @@
           "en": "it deletes files",
           "zh": "删除文件"
         },
-        "pattern": "{cmd}(?:rm|rmdir|unlink|del|erase|rd|remove-item)\\b|\\bxargs\\s+rm\\b|\\bfind\\b[^;&|\\n]*(?:-delete\\b|-exec\\s+rm\\b)"
+        "pattern": "{cmd}(?:rm|rmdir|unlink|del|erase|rd|remove-item)\\b|\\bxargs\\s+rm\\b|\\bfind\\b[^;&|\\n]*(?:-delete\\b|-exec\\s+rm\\b)",
+        "checker": true
       },
       {
         "why": {
           "en": "it goes on the network",
           "zh": "会联网"
         },
-        "pattern": "{cmd}(?:curl|wget|nc|ncat|ssh|scp|sftp|rsync|ftp|telnet|invoke-webrequest|iwr|invoke-restmethod|irm)\\b"
+        "pattern": "{cmd}(?:curl|wget|nc|ncat|ssh|scp|sftp|rsync|ftp|telnet|invoke-webrequest|iwr|invoke-restmethod|irm)\\b",
+        "checker": true
       },
       {
         "why": {

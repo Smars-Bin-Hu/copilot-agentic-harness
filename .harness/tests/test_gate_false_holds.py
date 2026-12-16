@@ -125,6 +125,22 @@ class HeldProgramTests(unittest.TestCase):
         self.assertEqual(handler.held_program("rm -r build", self.compiled, "x"), "rm")
 
 
+class PowerConditionTests(unittest.TestCase):  # (1.9.43) corpus work-ps-run-tests
+    SYSTEMS = {"sqlserver": {"clis": ["sqlcmd"], "verbs": {}}}
+
+    def held(self, command: str) -> list:
+        from modules.gate import external
+        return [action.text for action, _ in external.classify(command, self.SYSTEMS, unseen=True)]
+
+    def test_a_comparison_in_a_powershell_condition_is_no_program(self) -> None:
+        for command in ("python3 -m unittest; if ($LASTEXITCODE -eq 0) { Write-Output 'ok' }", "if ($LASTEXITCODE -ne 0) { exit 1 }", "while ($n -lt 3) { Start-Sleep 1 }"):
+            self.assertEqual(self.held(command), [], command)
+
+    def test_a_program_in_a_variable_is_still_held(self) -> None:
+        for command in ("$X -eq 0", "if ($X -eq 0) then", "if ($P) { x }", "if ($A -eq $(sqlcmd -Q 'drop t')) { x }", "if ($X -eq 0) { $X }"):
+            self.assertTrue(self.held(command), command)
+
+
 class SaidInThePageLanguageTests(unittest.TestCase):
     def speak(self, language: str) -> None:
         patcher = mock.patch.dict("os.environ", {"HARNESS_LANGUAGE": language})

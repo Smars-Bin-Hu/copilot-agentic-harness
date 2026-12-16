@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": "2.0.15",
+  "version": "2.0.16",
   "released": "2026-12-09",
   "copyright": "Smars Hu",
   "contributors": [
@@ -484,6 +484,9 @@
         ".harness/tests/test_ado_defedit.py",
         ".harness/tests/test_ado_why.py",
         ".harness/tests/test_ado_skeleton.py",
+        ".harness/tests/test_writepass.py",
+        ".harness/tests/test_assisted.py",
+        ".harness/tests/test_checker.py",
         ".harness/tests/test_git_card.py",
         ".harness/tests/test_terminal_card.py",
         ".harness/tests/test_connection_find.py",

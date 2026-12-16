@@ -1532,7 +1532,7 @@
     const asked = (item) => h("div", {class: "tk-peek-q"}, item.title !== found.message ? h("b", null, item.title) : null, item.message && item.message !== item.title ? h("p", {class: "sub"}, item.message) : null,
       item.options.length ? h("ul", null, item.options.map((option) => h("li", null, option.label))) : null, item.free ? h("p", {class: "sub"}, t("desk.ask.peek.free")) : null);
     return {sig: JSON.stringify(found), build: () => h("div", {class: "tk-peek"}, found.kind === "confirm"
-      ? [found.agent ? h("p", {class: "sub"}, t("board.ask.agent", {agent: found.agent})) : null, found.title ? h("b", null, found.title) : null, found.intention ? h("p", {class: "sub"}, found.intention) : null, h("pre", {class: "send-preview"}, found.command || "-"), h("p", {class: "sub"}, t("board.ask.call", {tool: found.tool || "-", id: found.tool_call_id}))]
+      ? [found.agent ? h("p", {class: "sub"}, t("board.ask.agent", {agent: found.agent})) : null, found.title ? h("b", null, found.title) : null, found.intention ? h("p", {class: "sub"}, found.intention) : null, found.judge ? h("p", {class: "sub"}, t("board.ask.judge", {reason: found.judge})) : null, h("pre", {class: "send-preview"}, found.command || "-"), h("p", {class: "sub"}, t("board.ask.call", {tool: found.tool || "-", id: found.tool_call_id}))]
       : found.kind === "auth" ? [h("b", null, t("board.ask.card.auth")), h("p", {class: "sub"}, [found.server, found.tool].filter(Boolean).join(" \u00b7 "))]
       : [h("b", null, found.message), (found.questions || []).map(asked)],
     found.count > 1 ? h("p", {class: "sub"}, t("board.ask.more", {count: found.count - 1})) : null)};
@@ -3143,10 +3143,11 @@
     if (item.kind === "decision") return decisionRow(item, stamp);
     const gate = item.kind === "gate";
     const head = [h("b", null, item.tool), item.source ? [" ", h("span", {class: "tag", title: t("desk.trace.source", {name: item.source})}, item.source)] : null,
-      gate ? [" ", tag(t("desk.trace." + item.decision), item.decision === "deny" ? "bad" : "hot"), item.rule ? h("span", {class: "sub", title: item.rule}, " \u00b7 " + ruleWords(item.rule)) : null] : null,
+      gate ? [" ", tag(t("desk.trace." + item.decision), item.decision === "deny" ? "bad" : "hot"), item.rule && !item.checker ? h("span", {class: "sub", title: item.rule}, " \u00b7 " + ruleWords(item.rule)) : null] : null,
       !gate && item.ok === false ? [" ", tag(t("desk.trace.failed"), "bad")] : null,
       !gate && item.ok === null ? [" ", item.stopped ? tag(t("desk.trace.stopped")) : tag(t("desk.trace.running"), "good run")] : null,
       item.seconds ? h("span", {class: "sub"}, " \u00b7 " + spent(item.seconds)) : null,
+      item.checker ? checkerMark(item.checker) : item.by === "plain-read" ? h("span", {class: "tr-chk", title: t("desk.trace.checker.gate.tip")}, t("desk.trace.checker.gate")) : null,
       item.call ? callMark(item.call) : null,
       (item.paths || []).map((path) => [" ", h("span", {class: "path", title: path}, path)])];
     const rowClass = (gate ? (item.decision === "held" ? "tr-held" : "tr-gate") : item.ok === false ? "tr-fail" : "") + (item.source ? " tr-in" : "");
@@ -3168,15 +3169,28 @@
     if (!gate && item.command) {  // a call that went through (1.8.22): the start of its command under it, the whole of it when the row opens
       const key = item.at + "|" + item.tool;
       const summary = h("summary", null, ...head, h("span", {class: "tr-cmdline"}, item.command.split("\n")[0]));
-      const box = h("details", {class: "tr-call", open: cmdOpen.has(key) ? "" : null}, summary, h("pre", {class: "tr-full", tabindex: "0"}, item.command));
+      const box = h("details", {class: "tr-call", open: cmdOpen.has(key) ? "" : null}, summary, h("pre", {class: "tr-full", tabindex: "0"}, item.command), item.checker ? checkerBox(item.checker) : null);
       summary.addEventListener("click", () => { if (box.open) cmdOpen.delete(key); else cmdOpen.add(key); });  // a click, not `toggle`: a poll draws the row again, open as it was
       return h("li", {class: rowClass}, stamp, h("div", {class: "what"}, box, item.error ? h("div", {class: "sub"}, item.error) : null));
     }
     return h("li", {class: rowClass}, stamp,
       h("div", {class: "what"}, ...head,
         item.command ? [" ", h("code", null, item.command)] : null,
-        item.reason ? reasonNode(item.reason) : null,
+        item.checker ? checkerBox(item.checker) : item.reason ? reasonNode(item.reason) : null,
         item.error ? h("div", {class: "sub"}, item.error) : null));
+  }
+  // (1.9.43) What the checker said of a call: a mark with its kind and its time (the hover holds its reason), and, where the row opens or waits, a box with the reason, the files it read and the systems.
+  const CHECKER_EYE = ["M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z", "M10 8a2 2 0 1 1-4 0a2 2 0 1 1 4 0z"];
+  const checkerSeconds = (said) => said.ms ? " \u00b7 " + (Number(said.ms) / 1000).toFixed(1) + " s" : "";
+  function checkerMark(said) {
+    const mark = h("span", {class: "tr-chk " + ({pass: "ok", card: "card", deny: "no"}[said.outcome] || ""), title: t("desk.trace.checker.tip", {model: said.model || "-", reason: said.reason || "-"})});
+    mark.append(icon(CHECKER_EYE, 12), String(said.kind || "") + checkerSeconds(said));
+    return [" ", mark];
+  }
+  function checkerBox(said) {
+    const outcome = {pass: t("desk.trace.checker.pass"), card: t("desk.trace.checker.card"), deny: t("desk.trace.checker.deny")}[said.outcome] || String(said.outcome || "");
+    const facts = [said.files && said.files.length ? t("desk.trace.checker.read", {files: said.files.join(", ")}) : "", said.systems && said.systems.length ? t("desk.trace.checker.systems", {systems: said.systems.join(", ")}) : "", said.model || "", checkerSeconds(said).replace(" \u00b7 ", "")].filter(Boolean);
+    return h("div", {class: "tr-chkbox"}, h("div", {class: "k"}, t("desk.trace.checker.head", {kind: said.kind || "", outcome})), said.reason ? h("div", null, said.reason) : null, facts.length ? h("div", {class: "files"}, facts.join(" \u00b7 ")) : null);
   }
   // The mark of a call to an outside system (1.8.22): the system, the environment and what the call does; a write or a run stands out. The hover says what let it through.
   function callMark(call) {
@@ -3204,7 +3218,8 @@
       tile(amount(stats.tool_calls), t("desk.trace.stat.tools", {time: clock(stats.tool_s)})),
       tile(amount(stats.subagents), t("desk.trace.stat.subagents", {time: clock(stats.subagent_s)})),
       tile(amount(stats.blocked), t("desk.trace.stat.blocked"), stats.blocked ? "bad" : ""),
-      tile(amount(stats.failed), t("desk.trace.stat.failed"), stats.failed ? "bad" : ""));
+      tile(amount(stats.failed), t("desk.trace.stat.failed"), stats.failed ? "bad" : ""),
+      stats.checked ? tile(amount(stats.checked), t("desk.trace.stat.checked", {s: (Number(stats.checked_ms || 0) / 1000).toFixed(1)})) : null);
   }
 
   function goPrompt(number) {

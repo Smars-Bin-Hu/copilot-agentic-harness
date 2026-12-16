@@ -2481,6 +2481,32 @@ def unknown_option(words):
     return ""
 
 
+WRITES = frozenset("comment update create link unlink attach release-set queue cancel retry deploy release-create".split())  # the writes and runs; the gate's `verbs` of the type say the same (a test holds them together)
+PR_READS = frozenset("list show defaults reviewers".split())
+
+
+def is_write(args) -> bool:
+    return args.command in WRITES or (args.command == "pr" and args.pr_command not in PR_READS)
+
+
+def check_pass(given: list) -> None:
+    """The last check before a write (checkpoint 2, harness 1.9.43): the gate left a pass for this write when it let the line through as written. No pass, no write: the write came from a
+    script, a loop, another program or a spelling the gate did not judge as this write, or a model approved it in the gate's place. Raises Stop."""
+    root = harness_root()
+    sys.path.insert(0, str(root / ".harness" / "engine"))
+    try:
+        from core import writepass  # noqa: PLC0415 - the harness's own record of the passes
+    except ImportError as error:
+        raise Stop(f"not written: the harness that checks writes cannot be loaded ({error})") from None
+    try:
+        found = writepass.take(root, "ado", given)
+    except writepass.Unreadable as error:
+        raise Stop(f"not written: the harness record of the writes it let through cannot be read ({str(error)[:200]}). Tell the user; do not try another way") from None
+    if found is None:
+        raise Stop("not written: the harness did not let this write through as written. Run it on its own line in the terminal, the `ado ...` command written out in full, not from a script, a loop or another program: "
+                   "the gate then judges it, and a write that needs the user waits for them on the task page. (A person who runs ado by hand: approve the write on the task page instead.)")
+
+
 def main(argv=None) -> int:
     given = sys.argv[1:] if argv is None else list(argv)
     wrong = unknown_option(given)
@@ -2516,7 +2542,10 @@ def main(argv=None) -> int:
             return 0
         if getattr(args, "out", ""):  # refused before Azure DevOps is asked anything
             out_place(args.out, folder=args.command in FOLDER_OUT)
-        print(COMMANDS[args.command](Ado(connection(args.conn, args.org, args.project)), args))
+        if is_write(args):
+            check_pass(given)  # before the connection: a write the harness did not let through touches no credential
+        conn = connection(args.conn, args.org, args.project)
+        print(COMMANDS[args.command](Ado(conn), args))
         return 0
     except Stop as error:
         print(f"ado: {error}", file=sys.stderr)

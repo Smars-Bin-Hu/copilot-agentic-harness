@@ -517,7 +517,8 @@ def _skill_hint(root: Path, data: Dict[str, Any], ctx: Any, reasons: bool, remem
     mine = modules.get("task") if isinstance(modules.get("task"), dict) else {}
     memory = mine.get("skills_told") if isinstance(mine.get("skills_told"), dict) else {}
     task = str(data.get("task") or "")
-    said = set(str(name) for name in memory.get("names") or []) if memory.get("task") == task and isinstance(memory.get("names"), list) else set()
+    said_order = [str(name) for name in memory.get("names") or []] if memory.get("task") == task and isinstance(memory.get("names"), list) else []  # the order they were told in: the oldest go first past TOLD_MAX
+    said = set(said_order)
     fresh = taken if reasons else [item for item in taken if item["name"] not in said]
     lines: List[str] = []
     shown: List[Dict[str, Any]] = []
@@ -544,7 +545,7 @@ def _skill_hint(root: Path, data: Dict[str, Any], ctx: Any, reasons: bool, remem
         if by_repo[repo]:
             out.append(say("skills.inject.repo", repo=clean(repo, NAME_CAP), names=", ".join(by_repo[repo][:REPO_NAMES_MAX])))
     if remember and shown and isinstance(state.get("modules"), dict):
-        names = (list(said) if memory.get("task") == task else []) + [item["name"] for item in shown if item["name"] not in said]
+        names = said_order + [item["name"] for item in shown if item["name"] not in said]  # never the set's order: it changes with each process's hash seed, so the service and a hook process kept different names
         state["modules"].setdefault("task", {})["skills_told"] = {"task": task, "names": names[-TOLD_MAX:]}
     return "\n".join(out)
 

@@ -202,6 +202,21 @@ class FormStateTests(unittest.TestCase):
         self.assertNotIn("kind.replaceChildren", create)
         self.assertNotIn("found.kinds", create)
 
+    def test_quick_shows_only_for_kinds_that_can_be_light_and_goes_with_preview_create_and_the_draft(self) -> None:
+        chat = source("chat.js")
+        found = re.search(r"const LIGHT_KINDS = \[([^\]]*)\];", chat)
+        self.assertIsNotNone(found)
+        self.assertEqual(re.findall(r'"([a-z]+)"', found.group(1)), [kind for kind in tasks.KINDS if kind not in tasks.WRITES_BACK and tasks.DEFAULT_TIER[kind] != "light"])  # Q&A is light already; dev, fix, kb are refused by chatnew
+        create = self.create()
+        self.assertIn("lightBox.hidden = !LIGHT_KINDS.includes(kind.value)", create)  # painted with the kind chips
+        self.assertIn('light.checked && LIGHT_KINDS.includes(kind.value) ? "light" : ""', create)  # a hidden switch sends nothing
+        self.assertIn("tier: tierOf()", create.split("const body = (step) =>")[1].split("\n")[0])
+        self.assertIn("tier: tierOf()", create.split("const draftNow = () =>")[1].split("\n")[0])
+        self.assertIn("tier: tierOf()", create.split("const form = {files:")[1].split("\n")[0])
+        self.assertIn('light.checked = filled.tier === "light"', create)  # a draft or Retry brings it back
+        for lang in ("en", "zh"):
+            self.assertTrue(messages.table(lang).get("ui.form.new.light") and messages.table(lang).get("board.new.light"), lang)
+
     def test_f4_a_late_option_list_fills_without_touching_what_the_person_picked(self) -> None:
         create = self.create()
         fill = create.split("function fill(found)")[1].split("function again()")[0]

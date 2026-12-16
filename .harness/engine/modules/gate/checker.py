@@ -275,6 +275,9 @@ def unplaced(root: Any, systems: List[str]) -> List[str]:
     return out
 
 
+PIECES = re.compile(r"""(['"])\s*\+?\s*[NnfFrRbBuU]?(['"])""")  # `'DROP ' + 'DATABASE'`, `"DR" + "OP"`, `"DROP " "DATABASE"`: pieces of a literal read as one
+
+
 def grave_by_code(root: Any, names: List[str], text: str) -> str:
     """The type's reason when the text holds a statement of the `grave` list of a type of the connections named (a dropped database, schema, user or login); "" for none.
     A pattern that does not compile counts as found."""
@@ -288,7 +291,7 @@ def grave_by_code(root: Any, names: List[str], text: str) -> str:
             if entry.get("scripts") is False:  # a pattern of the program's own statements (`EXEC(@s)`): in a script's code it means something else (Python's `conn.execute(`)
                 continue
             try:
-                hit = re.search(str(entry.get("pattern") or ""), re.sub(r"'\s*\+\s*N?'", "", text), re.IGNORECASE)
+                hit = re.search(str(entry.get("pattern") or ""), PIECES.sub("", text), re.IGNORECASE)
             except re.error:
                 hit = True
             if hit:
@@ -323,6 +326,8 @@ def verdict(answer: Dict[str, Any], envs: List[str], line_envs: Optional[List[st
         prod = is_prod(envs if line_envs is None else line_envs)
     if kind == "error":
         return "card", "error"
+    if answer.get("grave") is True:  # the model found a dropped database, schema, user or login: the person's whatever kind it named, refused on PROD (review 2026-12-16)
+        return ("deny", "prod") if prod else ("card", "closed")
     if kind == "read":
         return "pass", ""
     if prod and kind == "write":

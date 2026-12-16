@@ -99,6 +99,9 @@ class Verdict(unittest.TestCase):
             self.assertEqual(checker.verdict({"kind": kind}, [], opened=True)[0], "card", "no connection named: " + kind)
         self.assertEqual(checker.verdict({"kind": "exec"}, ["DEV"], opened=True)[0], "card", "opening is for the database, not for deploys")
         self.assertEqual(checker.verdict({"kind": "unsure"}, ["DEV"], opened=True)[0], "card")
+        for kind in ("read", "write", "external_write", "destroy"):
+            self.assertEqual(checker.verdict({"kind": kind, "grave": True}, ["DEV"], opened=True)[0], "card", "grave, whatever kind: " + kind)
+        self.assertEqual(checker.verdict({"kind": "destroy", "grave": True}, ["PROD"], opened=False)[0], "deny", "PROD stays refused")
         self.assertEqual(checker.verdict({"kind": "external_write"}, ["DEV"])[0], "pass", "no one says (a caller outside the gate): as in 1.9.43")
 
     def test_an_answer_counts_only_for_its_own_command(self) -> None:
@@ -207,6 +210,13 @@ class Checker(TaskCase):
         self.assertEqual(self.outcome(self.answer2("python3 work/drop_t.py", "destroy", None, ["sql-dev-01.corp.example"])), "card", "the model did not say")
         self.assertEqual(self.outcome(self.answer2("python3 work/fill.py", "external_write", False, ["sql-dev-01.corp.example", "a server set in DSN"])), "card", "a system the code cannot place")
         self.assertEqual(self.outcome(self.answer2("python3 work/prod.py", "external_write", False)), "deny", "PROD")
+        (self.root / "work" / "hidden.py").write_text(dev + "c.execute('resu_lte RESU PORD'[::-1])\n", encoding="utf-8")
+        self.assertEqual(self.outcome(self.answer2("python3 work/hidden.py", "write", True)), "card", "review 2026-12-16: the model says grave")
+        self.assertEqual(self.outcome(self.answer2("python3 work/hidden.py", "write", False)), "pass", "opened DEV: a change of it")
+        (self.root / "work" / "pieces.py").write_text(dev + 'c.execute("DR" + "OP DATA" "BASE SalesDW")\n', encoding="utf-8")
+        self.assertEqual(self.outcome(self.answer2("python3 work/pieces.py", "destroy", False, ["sql-dev-01.corp.example"])), "card", "double-quoted pieces read as one")
+        tasklife.set_allow(self.root, TASK, "sales-dev", False, interactive=True)
+        self.assertEqual(self.outcome(self.answer2("python3 work/hidden.py", "write", False)), "card", "DEV closed: the model's write is a change of the database")
         self.switch(False)
         self.assertEqual(self.outcome(self.term("python3 work/fill.py", {"can": True})), "card", "checker off: the script rule holds it, opened or not")
 

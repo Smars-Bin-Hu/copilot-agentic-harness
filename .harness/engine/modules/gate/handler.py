@@ -1125,6 +1125,10 @@ def check_with_model(event: HookEvent, ctx: Context, policy: dict, decided: Opti
     read = checker.files(event.command, ctx.root, cwd)
     if answer["kind"] in ("read", "write") and scriptcheck.db_write(event.command, ctx.root, cwd, (ctx.root / str(ctx.state.get("active_task"))) if ctx.state.get("active_task") else None):  # the code found a database write the model did not: the code's word is the floor
         answer = {**answer, "kind": "external_write"}
+    elif answer["kind"] == "write" and scriptcheck.DB_WAYS.search(checker.blob(event.command, read)):  # (review 2026-12-16) "inside the workspace", yet the code reaches a database of a connection
+        reach = checker.reached(ctx.root, checker.blob(event.command, read))  # (not PROD: a PROD export stays as before, its account only reads)
+        if reach and not any(env == "PROD" for _name, env in reach):
+            answer = {**answer, "kind": "external_write"}  # a statement built at run time: judged as a change of that database
     envs = checker.environments(ctx.root, checker.blob(event.command, read) + "\n" + "\n".join(answer["systems"]))
     line_envs = checker.environments(ctx.root, event.command + "\n" + "\n".join(answer["systems"]))
     outcome, why = checker.verdict(answer, envs, line_envs, _checker_opened(ctx, event.command, read, answer))

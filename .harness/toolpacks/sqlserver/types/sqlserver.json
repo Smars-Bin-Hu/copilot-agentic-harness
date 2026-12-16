@@ -185,6 +185,7 @@
       }
     },
     {
+      "scripts": false,
       "pattern": "\\bexec(?:ute)?\\s*\\((?!\\s*N?'[^']*'\\s*\\))|\\bsp_executesql\\s+(?!N?'[^']*'\\s*(?:,|;|$))|\\bexec(?:ute)?\\s+@\\w+\\s*(?:;|$)",
       "reason": {
         "en": "It runs SQL kept in a variable or put together from pieces, so the gate cannot see whether it drops a database, a schema, a user or a login. An opened connection does not cover that: the person approves it. Write the statement out, or run it from a literal: `EXEC('...')`.",

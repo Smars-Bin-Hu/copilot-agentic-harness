@@ -128,6 +128,10 @@ class Environments(TaskCase):
     def test_how_a_connection_is_used_is_no_name_of_it(self) -> None:
         self.assertEqual(checker.environments(self.root, "a read-only SELECT on sql-ist-01.corp.example"), ["IST"])
 
+    def test_a_table_of_the_database_is_no_other_server(self) -> None:
+        self.assertEqual(checker.unplaced(self.root, ["sql-dev-01.corp.example", "dbo.orders_stage table", "SalesDW database"]), [])
+        self.assertEqual(checker.unplaced(self.root, ["a server set in DSN"]), ["a server set in DSN"])
+
     def test_the_connection_name_and_the_server_name_it(self) -> None:
         self.assertEqual(checker.reached(self.root, "connect to sales-prod"), [("sales-prod", "PROD")])
         self.assertEqual(checker.environments(self.root, "Server=sql-qat-01.corp.example;Database=SalesDW"), ["QAT"])
@@ -193,6 +197,8 @@ class Checker(TaskCase):
         self.assertEqual(self.outcome(self.answer2("python3 work/fill.py", "external_write", False, ["sql-dev-01.corp.example"])), "card", "DEV is not opened yet")
         tasklife.set_allow(self.root, TASK, "sales-dev", True, interactive=True)
         self.assertEqual(self.outcome(self.answer2("python3 work/fill.py", "external_write", False, ["sql-dev-01.corp.example", "SalesDW"])), "pass", "opened")
+        (self.root / "work" / "call.py").write_text(dev + "cur = c.cursor()\ncur.execute('UPDATE stage.orders SET a = 1 WHERE b = 2')\nc.commit()\n", encoding="utf-8")
+        self.assertEqual(self.outcome(self.answer2("python3 work/call.py", "external_write", False, ["sql-dev-01.corp.example"])), "pass", "Python's execute( is no EXEC( of SQL")
         self.assertEqual(self.outcome(self.answer2("python3 work/drop_t.py", "destroy", False, ["sql-dev-01.corp.example"])), "pass", "a dropped table on an opened DEV")
         self.assertEqual(self.outcome(self.answer2("python3 work/fill.py", "read", False)), "pass", "the code found the write; DEV is opened")
         self.assertEqual(self.outcome(self.answer2("python3 work/drop_db.py", "destroy", False, ["sql-dev-01.corp.example"])), "card", "the type's grave list, whatever the model says")

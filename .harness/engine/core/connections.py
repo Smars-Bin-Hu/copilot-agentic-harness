@@ -187,8 +187,8 @@ def type_problems(kind: Dict[str, Any]) -> List[str]:
     if kind.get("grave") is not None and not isinstance(kind["grave"], list):  # (the fence experiment, 2026-12-15) what an opened connection still holds for the person
         out.append(f"types.{name}.grave: a list of {{\"pattern\", \"reason\"}}")
     for index, entry in enumerate(kind.get("grave") or []):
-        if not isinstance(entry, dict) or not entry.get("pattern") or not _say_text_ok(entry.get("reason")):
-            out.append(f"types.{name}.grave[{index}]: `pattern` and `reason` (a string, or an object with `en` and `zh` strings)")
+        if not isinstance(entry, dict) or not entry.get("pattern") or not _say_text_ok(entry.get("reason")) or not isinstance(entry.get("scripts", True), bool):
+            out.append(f"types.{name}.grave[{index}]: `pattern` and `reason` (a string, or an object with `en` and `zh` strings), and `scripts` true or false when given")
             continue
         try:
             re.compile(str(entry["pattern"]))

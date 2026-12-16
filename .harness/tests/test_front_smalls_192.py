@@ -87,8 +87,44 @@ class TallWindowTests(unittest.TestCase):
 
     def test_the_shared_card_windows_that_end_in_a_button_row_keep_it_at_the_bottom(self) -> None:
         css = source("forms.css")
-        self.assertRegex(css, r">\.row:last-child,[^{]*>\.win-foot:last-child\{position:sticky;bottom:-20px;")
+        self.assertRegex(css, r">\.row:last-child,[^{]*>\.win-foot:last-child\{position:sticky;bottom:-18px;")
         self.assertIn(".dialog.fm .fm-foot{position:sticky;", css)  # the form windows had it before
+
+    def test_a_sticky_button_row_reaches_the_window_edge_and_not_past_it(self) -> None:
+        # The row's negative margins must equal the window's padding: 2 px more and the window scrolls both ways, and Windows draws two scroll bars (the Restart board? window, 1.9.2 to the fix).
+        def rule(css: str, selector: str) -> str:
+            found = re.search(re.escape(selector) + r"\{([^}]*)\}", css)
+            self.assertIsNotNone(found, selector)
+            return found.group(1)
+
+        def px(body: str, prop: str) -> list:
+            found = re.search(r"(?:^|;)" + prop + r":([^;]+)", body)
+            self.assertIsNotNone(found, prop)
+            return [int(v) for v in re.findall(r"(-?\d+)(?:px)?(?:\s|$)", found.group(1).strip())]
+
+        def box(values: list) -> tuple:  # (top, right, bottom, left) of a 1 to 4 value shorthand
+            top = values[0]
+            right = values[1] if len(values) > 1 else top
+            bottom = values[2] if len(values) > 2 else top
+            left = values[3] if len(values) > 3 else right
+            return top, right, bottom, left
+
+        card = box(px(rule(source("ui.css"), "\n.card"), "padding"))  # the last .card rule wins: ui.css comes after page.css
+        shared = rule(source("forms.css"), ">.win-foot:last-child")
+        self.assertEqual(px(shared, "bottom"), [-card[2]])
+        self.assertEqual(px(shared, "margin-bottom"), [-card[2]])
+        self.assertEqual(px(shared, "margin-left") + px(shared, "margin-right"), [-card[3], -card[1]])
+        page = source("page.css")
+        actions = rule(page, ".dialog .new-actions")
+        self.assertEqual(box(px(actions, "margin"))[1:], (-card[1], -card[2], -card[3]))
+        fm = box(px(rule(source("forms.css"), ".dialog.fm"), "padding"))
+        foot = rule(source("forms.css"), ".dialog.fm .fm-foot")
+        self.assertEqual(box(px(foot, "margin"))[1:], (-fm[1], -fm[2], -fm[3]))
+        self.assertEqual(px(foot, "bottom"), [-fm[2]])
+        form = box(px(rule(source("settings.css"), ".dialog.sv-formwin"), "padding"))
+        ffoot = rule(source("settings.css"), ".dialog.sv-formwin>.sv-ffoot")
+        self.assertEqual(box(px(ffoot, "margin"))[1:], (-form[1], -form[2], -form[3]))
+        self.assertEqual(px(ffoot, "bottom"), [-form[2]])
 
 
 class HintTests(unittest.TestCase):

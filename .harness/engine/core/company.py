@@ -62,10 +62,10 @@ class CompanyError(Exception):
 
 
 class BadSkills(CompanyError):
-    """Company skills a package would not carry: each with its reason, so that the words say what to change."""
+    """Company skills with an error, which stop a package: each with its reason, so that the words say what to change."""
 
-    def __init__(self, skills: List[str], word: str) -> None:
-        super().__init__(say("company.pack.bad_skills", names="; ".join(skills), word=word))
+    def __init__(self, skills: List[str]) -> None:
+        super().__init__(say("company.pack.bad_skills", names="; ".join(skills)))
         self.skills = skills
 
 
@@ -164,23 +164,21 @@ def git(folder: Path, *arguments: str) -> subprocess.CompletedProcess:
 
 
 def copies(root: Path, folder: Path) -> Dict[str, Any]:
-    """What the company content asks of `.github/`: `pairs` (name, source, target; no skill since 2.0), `refused` (a skill that breaks the rules, and why), `only_here` (always empty since 2.0: the skill copies an older version made are `old_copies`), `files_gone`."""
+    """What the company content asks of `.github/`: `pairs` (name, source, target; no skill since 2.0), `refused` (a skill with an error of `skill check`, or an instruction file whose copy has the name of another, and why), `only_here` (always empty since 2.0: the skill copies an older version made are `old_copies`), `files_gone`."""
     wanted = str(read_json(folder / CONFIG_FILE).get("skill_prefix") or "")
     have = skillcheck.company_prefix(root)
     source = folder / "skills"
     skills = sorted(item for item in source.iterdir() if item.is_dir()) if source.is_dir() else []
     notes = [item for item in instruction_sources(folder) if item.name != MAIN_INSTRUCTION]
-    if (skills or notes) and not have:
+    if notes and not have:  # the word names the copies of the instruction files; a skill is read where it lies, with or without the word
         raise CompanyError(say("company.no_prefix", word=wanted or "<word>"))
-    if wanted and have and wanted.casefold() != have.casefold():  # `BNS` in the file and `bns` here are one word: the form of a word is the harness's, not the company's
+    if notes and wanted and wanted.casefold() != have.casefold():  # `BNS` in the file and `bns` here are one word: the form of a word is the harness's, not the company's
         raise CompanyError(say("company.other_prefix", wanted=wanted, have=have))
     pairs: List[Tuple[str, Path, Path]] = []
     refused: List[Dict[str, str]] = []
     for item in skills:
         errors = skillcheck.check(item, have)["errors"]
-        if not item.name.startswith(have + "-"):
-            refused.append({"skill": item.name, "why": say("company.why.prefix", word=have)})
-        elif errors:
+        if errors:
             refused.append({"skill": item.name, "why": "; ".join(errors)})
     copied: Dict[str, str] = {}  # the name of a copy -> the file it came from: two files with one copy name would write one over the other
     for item in instruction_sources(folder):
@@ -517,7 +515,7 @@ def diff(root: Path) -> Dict[str, Any]:
     changes += [{"path": f"{INSTRUCTIONS_DIR}/{name}", "change": "remove"} for name in plan["files_gone"]]  # a file taken out of the content (1.7.38)
     changes += pack_changes(root)
     same_now = not changes and not plan["refused"]
-    return {"found": True, "in_sync": same_now, "changes": changes[:DIFF_SHOWN], "total": len(changes), "refused": plan["refused"], "problem": "", "next": say("company.diff.same" if same_now else "company.diff.differs.one" if len(changes) == 1 else "company.diff.differs", count=len(changes))}
+    return {"found": True, "in_sync": same_now, "changes": changes[:DIFF_SHOWN], "total": len(changes), "refused": plan["refused"], "problem": "", "next": say("company.diff.same" if same_now else "company.sync.problems" if not changes else "company.diff.differs.one" if len(changes) == 1 else "company.diff.differs", count=len(changes))}
 
 
 # --- pack: the owner's zip ----------------------------------------------------------------------------------------------------------------------------------
@@ -612,7 +610,7 @@ def tools_part(company: Path) -> List[Dict[str, Any]]:
 
 
 def skills_part(company: Path) -> List[Dict[str, Any]]:
-    """The company skills of a knowledge base: their word in `company.json`, and each folder under that word. No skills is no fault: a team may have none."""
+    """The company skills of a knowledge base: how many, and which names lack the word of `company.json`. Every one is read where it lies, so a missing word is told and is no fault. No skills is no fault: a team may have none."""
     try:
         word = skillcheck.usable(str(read_json(company / CONFIG_FILE).get("skill_prefix") or "").strip().lower())
     except Exception:  # noqa: BLE001 - a broken file is told by the sync; here it is a word that is not there
@@ -624,10 +622,10 @@ def skills_part(company: Path) -> List[Dict[str, Any]]:
     if not names:
         return []
     if not word:
-        return [{"key": "skills", "ok": False, "count": 0, "text": say("setup.layout.skills.word", file=f"{targets.COMPANY_DIR}/{CONFIG_FILE}")}]
+        return [{"key": "skills", "ok": True, "count": len(names), "text": say("setup.layout.skills.word", n=len(names), file=f"{targets.COMPANY_DIR}/{CONFIG_FILE}")}]
     other = [name for name in names if not name.startswith(word + "-")]
     if other:
-        return [{"key": "skills", "ok": False, "count": len(names) - len(other), "text": say("setup.layout.skills.names", names=", ".join(other[:5]), word=word)}]
+        return [{"key": "skills", "ok": True, "count": len(names), "text": say("setup.layout.skills.names", n=len(names), names=", ".join(other[:5]), word=word)}]
     return [{"key": "skills", "ok": True, "count": len(names), "text": say("setup.layout.skills", n=len(names))}]
 
 
@@ -679,8 +677,8 @@ def _found_in_place(root: Path) -> List[str]:
 
 
 def skill_trouble(folder: Path, word: str) -> str:
-    """Why a company skill would not reach a colleague, with its name; "" when it would."""
-    why = say("company.why.prefix", word=word) if not folder.name.startswith(word + "-") else next(iter(skillcheck.check(folder, word)["errors"]), "")
+    """The first error of `skill check` in a company skill, with its name; "" when there is none. A name without the word is no error: the skill is read all the same."""
+    why = next(iter(skillcheck.check(folder, word)["errors"]), "")
     stops = ". \u3002"  # a full stop in English and in Chinese; outside the f-string: Python before 3.12 refuses a backslash there
     return f"{folder.name}: {why.rstrip(stops)}" if why else ""  # the message that holds the list ends with its own full stop
 
@@ -706,7 +704,7 @@ def check_for_pack(root: Path, kb: Path) -> str:
     source = kb / targets.COMPANY_DIR / "skills"
     bad = [why for why in (skill_trouble(item, word) for item in sorted(source.iterdir()) if item.is_dir()) if why] if source.is_dir() else []
     if bad:
-        raise BadSkills(bad, word)
+        raise BadSkills(bad)
     errors = kbstd.check(root)["errors"]
     if errors:
         raise CompanyError(say("company.pack.kb_errors", count=errors))

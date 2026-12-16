@@ -32,7 +32,7 @@ RESOURCE_DIRS = ("references", "templates", "scripts", "assets")
 
 
 def company_prefix(root: Path) -> str:
-    """The first word of the company's own skills (`skill_prefix` of the policy `user`), or "" when it is not set or not valid (`doctor` says which). `company sync` copies company skills only when the person set it."""
+    """The first word of the company's own skills (`skill_prefix` of the policy `user`), or "" when it is not set or not valid (`doctor` says which). `company sync` names the copies of the instruction files with it."""
     return usable(config.policy_or_empty(root, "user").get("skill_prefix", ""))
 
 

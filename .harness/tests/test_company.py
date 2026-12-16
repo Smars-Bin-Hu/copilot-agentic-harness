@@ -210,12 +210,13 @@ class SyncTests(CompanyCase):
         with mock.patch.object(company.targets, "company_folder", return_value=None):
             self.assertTrue(company.diff(self.root)["in_sync"])
 
-    def test_a_skill_without_the_word_or_with_an_error_is_refused_and_the_rest_goes_on(self) -> None:
+    def test_a_skill_with_an_error_is_told_one_without_the_word_is_fine_and_the_rest_goes_on(self) -> None:
         set_prefix(self.root)
         put(self.kb, {"company/skills/generic-review/SKILL.md": SKILL.format(name="generic-review"), "company/skills/acme-broken/SKILL.md": "no frontmatter\n"})
         result = company.sync(self.root)
-        self.assertEqual(sorted(item["skill"] for item in result["refused"]), ["acme-broken", "generic-review"])
+        self.assertEqual(sorted(item["skill"] for item in result["refused"]), ["acme-broken"])  # 2.0: a skill is read where it lies, whatever its first word
         self.assertEqual(result["exit_code"], 1)
+        self.assertEqual(result["copied"], [".github/instructions/knowledgebase.instructions.md"])
         self.assertFalse((self.root / ".github" / "skills" / "acme-ticket").exists())
         self.assertFalse((self.root / ".github" / "skills" / "generic-review").exists())
 
@@ -301,7 +302,7 @@ class SyncTests(CompanyCase):
         self.assertIn("knowledgebase.instructions.md", names)
         self.assertNotIn("acme-sql.instructions.md", names)
 
-    def test_an_instruction_file_needs_the_word_like_a_skill_does(self) -> None:
+    def test_an_instruction_file_needs_the_word(self) -> None:
         put(self.kb, {"company/instructions/sql.instructions.md": "sql\n"})
         shutil.rmtree(self.kb / "company" / "skills")
         with self.assertRaises(CompanyError):
@@ -310,7 +311,38 @@ class SyncTests(CompanyCase):
         put(self.kb, {"company/instructions/knowledgebase.instructions.md": "main\n"})
         self.assertFalse(company.sync(self.root)["refused"])  # the main file alone needs no word
 
+    def test_skills_alone_need_no_word_and_a_sync_goes_on(self) -> None:
+        """2.0: only the copies of the instruction files are named with the word. The main file, the connections and the skills are not held up by it."""
+        put(self.kb, {"company/skills/review/SKILL.md": SKILL.format(name="review")})
+        for word in ("", "other"):
+            if word:
+                set_prefix(self.root, word)
+            result = company.sync(self.root)
+            self.assertEqual((result["refused"], result["exit_code"]), ([], 0), word)
+            self.assertTrue(company.diff(self.root)["in_sync"], word)
+            self.assertEqual(company.drift(self.root)["problem"], "", word)
+        from core import skillcatalog
+
+        self.assertLessEqual({"acme-ticket", "review"}, {item["name"] for item in skillcatalog.entries(self.root, owners=["company"]) if item["taken_in"]})  # and the agent has both
+
+    def test_doctor_tells_a_stale_copy_and_a_broken_skill_apart(self) -> None:
+        set_prefix(self.root)
+        put(self.kb, {"company/skills/acme-broken/SKILL.md": "no frontmatter\n"})
+        import doctor
+
+        def told() -> list:
+            report = mock.Mock()
+            doctor.check_company(report, self.root)
+            return [call.args[0] for call in report.warn.call_args_list]
+
+        broken = company.say("doctor.company.refused", names="acme-broken")
+        self.assertEqual(told(), [company.say("doctor.company.stale", names=".github/instructions/knowledgebase.instructions.md"), broken])
+        company.sync(self.root)
+        self.assertEqual(told(), [broken])  # a sync cannot repair it, so it is not what doctor asks for
+        self.assertEqual(company.diff(self.root)["next"], company.say("company.sync.problems"))  # nor `company diff`
+
     def test_no_word_or_another_word_stops_before_anything_is_copied(self) -> None:
+        put(self.kb, {"company/instructions/sql.instructions.md": "sql\n"})
         with self.assertRaises(CompanyError) as caught:
             company.sync(self.root)
         self.assertIn('"skill_prefix": "acme"', str(caught.exception))
@@ -562,6 +594,7 @@ class PackageCase(HarnessTestCase):
         self.assertFalse((self.place / "evil.md").exists())
 
     def test_apply_is_for_a_person_and_without_the_word_the_files_still_arrive(self) -> None:
+        self.owner_changes({"company/instructions/sql.instructions.md": "sql\n"})  # its copy is named with the word, so the sync at the end cannot go on
         package = self.pack()["package"]
         with self.assertRaises(CompanyError):
             company.update(self.mate, package, True, interactive=False)
@@ -623,10 +656,12 @@ class LayoutTests(unittest.TestCase):
             self.assertIn("company/standards/code-standards.md", part["text"])
             (self.kb / name).unlink()
 
-    def test_skills_need_their_word(self) -> None:
+    def test_skills_without_the_word_count_and_are_named(self) -> None:
         self.put("company/skills/acme-one/SKILL.md", "company/skills/other/SKILL.md")
-        self.assertFalse(self.parts()["skills"]["ok"])
+        self.assertEqual((self.parts()["skills"]["ok"], self.parts()["skills"]["count"]), (True, 2))
+        self.assertIn("company/company.json", self.parts()["skills"]["text"])
         self.word()
+        self.assertEqual((self.parts()["skills"]["ok"], self.parts()["skills"]["count"]), (True, 2))
         self.assertIn("other", self.parts()["skills"]["text"])
 
     def test_no_skills_is_no_fault(self) -> None:
@@ -639,7 +674,7 @@ class LayoutTests(unittest.TestCase):
 
     def test_capitals_are_no_difference_and_another_word_comes_with_a_fix(self) -> None:
         folder = self.kb / "company"
-        self.put("company/skills/bns-one/SKILL.md")
+        self.put("company/skills/bns-one/SKILL.md", "company/instructions/sql.instructions.md")
         self.word("BNS")
         with mock.patch.object(company.skillcheck, "company_prefix", return_value="bns"), mock.patch.object(company.skillcheck, "check", return_value={"errors": []}):
             self.assertEqual(company.copies(self.kb, folder)["refused"], [])
@@ -680,7 +715,8 @@ class SkillTroubleTests(unittest.TestCase):
             (skill / "SKILL.md").write_text("---\nname: demo-one\ndescription: A skill. Use when asked.\n---\n", encoding="utf-8")
             self.assertIn("demo-one", company.skill_trouble(skill, "bns"))
             self.assertIn("bns-one: ", company.skill_trouble(skill, "bns"))
-            self.assertIn("acme-", company.skill_trouble(skill, "acme"))
+            (skill / "SKILL.md").write_text("---\nname: bns-one\ndescription: A skill. Use when asked.\n---\n", encoding="utf-8")
+            self.assertEqual(company.skill_trouble(skill, "acme"), "")  # a name without the word is no error: a colleague's copy reads it
 
 
 class PickerTests(unittest.TestCase):

@@ -1204,8 +1204,11 @@ def check_company(report: Report, root: Path) -> None:
         return
     if found["problem"]:
         report.warn(found["problem"])
-    elif found["stale"] or found["refused"]:
-        report.warn(say("doctor.company.stale", names=", ".join(found["stale"] + found["refused"])))
+    elif found["stale"] or found["refused"]:  # two faults with two fixes: a sync brings the copies in line, only a change in the knowledge base repairs the content
+        if found["stale"]:
+            report.warn(say("doctor.company.stale", names=", ".join(found["stale"])))
+        if found["refused"]:
+            report.warn(say("doctor.company.refused", names=", ".join(found["refused"])))
     else:
         report.ok(say("doctor.company.ok", version=found["version"] or "-"))
 

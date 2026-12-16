@@ -183,7 +183,7 @@ def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: d
         return Decision(permission="deny", reason=listed[2], facts={"kind": "list-refused"})
     if listed is not None and verdict is None:
         verdict = (listed[0], listed[1])
-    if verdict is None:  # 1.9.43: a script that reaches a database and holds a write waits for the person (a card in a task); the model never decides it
+    if verdict is None and not compiled.handing:  # 1.9.43: a script that reaches a database and holds a write waits for the person (a card in a task); with the checker on (2026-12-15) the checker judges it, and an opened connection passes it
         said = scriptcheck.db_write(event.command, ctx.root, event.cwd or "", (ctx.root / str(task)) if task else None)
         if said:
             verdict = ("ask", said)
@@ -533,7 +533,8 @@ def _judge_one(event: HookEvent, ctx: Context, systems: Dict[str, Any], action: 
     scope = systems_mod.open_scope(system, action.env)  # 1.7.38: how far the person may open this connection: all, items or no (prod is always no)
     whole = not systems_mod.may_open(system, action.env)  # 1.8.51: the person may open this connection whole (QAT and PROD only when declared read-only)
     seen = not getattr(action, "blind", False) and getattr(action, "file_why", "") in ("", "destroy")  # 1.8.51: the gate saw all the call does (no unread file, no unseen input, no stray output file)
-    if not passes and whole and seen and getattr(action, "zone", "") not in ("refuse", "broken"):  # 1.8.51: an opened connection passes every call, whatever its rule says; the account it signs in with protects it.
+    grave = getattr(action, "grave", "")  # (the fence experiment, 2026-12-15) a whole database, a schema, a user or a login dropped: the person's, opened or not; the type's rule decides
+    if not passes and whole and seen and not grave and getattr(action, "zone", "") not in ("refuse", "broken"):  # 1.8.51: an opened connection passes every call, whatever its rule says; the account it signs in with protects it.
         data = _open_task(ctx)  # Never the refuse list, a broken pack, nor what reaches no connection the gate can name (those were answered above)
         if data and _conn_opened(data, conn, action.env):
             return {"action": action, "decision": decision, "passes": True, "approved": False, "opened": True, "how": "opened", "code": ""}
@@ -553,7 +554,7 @@ def _judge_one(event: HookEvent, ctx: Context, systems: Dict[str, Any], action: 
     held = decision in (external.TASK, external.OUTBOX, external.HUMAN) and not passes
     unjudged = getattr(action, "zone", "") in ("ask", "broken")  # a call of a type with lists that is in no list (a script the gate could not read, a statement off the write list): opening the connection does not let it through, each run waits for the person
     listed_write = getattr(action, "zone", "") == "write"  # every statement is on the type's read or write list (1.7.38, C13 SQL): a destroy that the write list names (`DROP TABLE`, `TRUNCATE TABLE` on DEV) passes an opened connection too
-    if held and not whole and systems_mod.may_open(system, action.env) != "read-only" and scope == systems_mod.ALL and (action.verb != external.DESTROY or listed_write) and not unjudged:  # a system written by hand opened before 1.8.51 by its old rule: its listed writes still pass
+    if held and not whole and systems_mod.may_open(system, action.env) != "read-only" and scope == systems_mod.ALL and (action.verb != external.DESTROY or listed_write) and not unjudged and not grave:  # a system written by hand opened before 1.8.51 by its old rule: its listed writes still pass
         data = _open_task(ctx)
         opened = bool(data and _conn_opened(data, conn, action.env))
         passes = opened
@@ -562,9 +563,9 @@ def _judge_one(event: HookEvent, ctx: Context, systems: Dict[str, Any], action: 
     if decision == external.OUTBOX and not passes:  # what the card can offer: open this connection (or its linked items) for the task. A line with writes to two connections has one offer for each
         if scope == systems_mod.ITEMS and scoped and scoped[0] == "linked":  # a write to a linked ticket: the card opens the linked items, as before (the whole connection is ticked in the pop, 1.8.51)
             result["offer"] = {"system": conn, "env": action.env, "scope": systems_mod.ITEMS, "refs": [scoped[1]]}
-        elif whole and seen and getattr(action, "zone", "") != "broken":  # 1.8.51: the card opens the connection whole, as the pop does (not for a call opening would not pass)
+        elif whole and seen and not grave and getattr(action, "zone", "") != "broken":  # 1.8.51: the card opens the connection whole, as the pop does (not for a call opening would not pass)
             result["offer"] = {"system": conn, "env": action.env, "scope": systems_mod.ALL}
-        elif scope == systems_mod.ALL and systems_mod.may_open(system, action.env) != "read-only" and (action.verb != external.DESTROY or listed_write) and not unjudged:
+        elif scope == systems_mod.ALL and systems_mod.may_open(system, action.env) != "read-only" and (action.verb != external.DESTROY or listed_write) and not unjudged and not grave:
             result["offer"] = {"system": conn, "env": action.env, "scope": systems_mod.ALL}
     return result
 
@@ -1081,6 +1082,7 @@ CHECKER_WHY = {  # (1.9.43) the reason the harness gives for what it made of the
     "prod_named": "gate.checker.why.prod_named",
     "prod": "gate.checker.why.prod",
     "unknown_system": "gate.checker.why.unknown_system",
+    "closed": "gate.checker.why.closed",
     "destroy": "gate.checker.why.destroy",
     "exec": "gate.checker.why.exec",
     "unsure": "gate.checker.why.unsure",
@@ -1134,9 +1136,15 @@ def check_with_model(event: HookEvent, ctx: Context, policy: dict, decided: Opti
     if answer["kind"] == "unavailable":
         return None
     read = checker.files(event.command, ctx.root, cwd)
+    if answer["kind"] in ("read", "write") and scriptcheck.db_write(event.command, ctx.root, cwd, (ctx.root / str(ctx.state.get("active_task"))) if ctx.state.get("active_task") else None):  # the code found a database write the model did not: the code's word is the floor
+        answer = {**answer, "kind": "external_write"}
+    elif answer["kind"] == "write" and scriptcheck.DB_WAYS.search(checker.blob(event.command, read)):  # (review 2026-12-16) "inside the workspace", yet the code reaches a database of a connection
+        reach = checker.reached(ctx.root, checker.blob(event.command, read))  # (not PROD: a PROD export stays as before, its account only reads)
+        if reach and not any(env == "PROD" for _name, env in reach):
+            answer = {**answer, "kind": "external_write"}  # a statement built at run time: judged as a change of that database
     envs = checker.environments(ctx.root, checker.blob(event.command, read) + "\n" + "\n".join(answer["systems"]))
     line_envs = checker.environments(ctx.root, event.command + "\n" + "\n".join(answer["systems"]))
-    outcome, why = checker.verdict(answer, envs, line_envs)
+    outcome, why = checker.verdict(answer, envs, line_envs, _checker_opened(ctx, event.command, read, answer))
     noted = {**known, **checker.facts(answer, envs, outcome, [item["name"] for item in read], event.command), "kind": "checker-" + outcome}
     if outcome == "pass":
         return Decision(facts=noted)
@@ -1146,6 +1154,25 @@ def check_with_model(event: HookEvent, ctx: Context, policy: dict, decided: Opti
     carded = check_terminal_ask(event, ctx, policy, said)
     carded.facts = {**noted, **carded.facts, "kind": carded.facts.get("kind") or "checker-card"}
     return carded
+
+
+def _checker_opened(ctx: Context, command: str, read: List[Dict[str, Any]], answer: Dict[str, Any]) -> bool:
+    """(the fence experiment, 2026-12-15) For `checker.verdict`: the call reaches connections, every one of them the person opened for the open task and none in PROD; the model
+    named no system the code cannot place; and neither the model nor the types' `grave` lists found a dropped database, schema, user or login. False when any of it is not so,
+    and when no task is open (nothing is opened then). Never raises: what cannot be read is False."""
+    try:
+        data = _open_task(ctx)
+        if not data or answer.get("grave") is not False:
+            return False
+        text = checker.blob(command, read)
+        reach = checker.reached(ctx.root, text + "\n" + "\n".join(answer["systems"]))
+        if not reach or any(env == "PROD" for _name, env in reach) or checker.unplaced(ctx.root, answer["systems"]):
+            return False
+        if not all(_conn_opened(data, name, env) for name, env in reach):
+            return False
+        return not checker.grave_by_code(ctx.root, [name for name, _env in reach], text)
+    except Exception:  # noqa: BLE001 - see above
+        return False
 
 
 def no_ask(ctx: Context, decided: Decision) -> Decision:

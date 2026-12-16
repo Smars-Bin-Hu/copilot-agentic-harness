@@ -176,6 +176,23 @@
       }
     }
   ],
+  "grave": [
+    {
+      "pattern": "\\bdrop[\\s\\x00-\\x20]+(?:database|schema|user|login)\\b|\\bsp_(?:dropuser|droplogin|revokelogin|dropdb|droprolemember|revokedbaccess)\\b",
+      "reason": {
+        "en": "It drops a whole database, a schema, a database user or a login. An opened connection does not cover that: the person approves it.",
+        "zh": "它会删掉整个数据库、一个 schema、一个数据库用户或一个登录名。连接打开了也不包括这种操作：要由人批准。"
+      }
+    },
+    {
+      "scripts": false,
+      "pattern": "\\bexec(?:ute)?\\s*\\((?!\\s*N?'[^']*'\\s*\\))|\\bsp_executesql\\s+(?!N?'[^']*'\\s*(?:,|;|$))|\\bexec(?:ute)?\\s+@\\w+\\s*(?:;|$)",
+      "reason": {
+        "en": "It runs SQL kept in a variable or put together from pieces, so the gate cannot see whether it drops a database, a schema, a user or a login. An opened connection does not cover that: the person approves it. Write the statement out, or run it from a literal: `EXEC('...')`.",
+        "zh": "它执行的是存在变量里或拼接出来的 SQL，gate 看不出它会不会删掉数据库、schema、用户或登录名。连接打开了也不包括这种操作：要由人批准。可以把语句直接写出来，或者用字面量执行：`EXEC('...')`。"
+      }
+    }
+  ],
   "functions": ["GETDATE", "GETUTCDATE", "SYSDATETIME", "SYSUTCDATETIME", "SYSDATETIMEOFFSET", "DATEADD", "DATEDIFF", "DATEDIFF_BIG", "DATEFROMPARTS", "DATETIMEFROMPARTS", "DATETIME2FROMPARTS", "EOMONTH", "DATEPART", "DATENAME", "DATETRUNC", "YEAR", "MONTH", "DAY", "ISDATE", "CAST", "CONVERT", "TRY_CAST", "TRY_CONVERT", "FORMAT", "ISNULL", "COALESCE", "NULLIF", "IIF", "LEN", "LEFT", "RIGHT", "SUBSTRING", "UPPER", "LOWER", "LTRIM", "RTRIM", "TRIM", "REPLACE", "CONCAT", "ABS", "ROUND", "FLOOR", "CEILING", "DB_NAME", "DB_ID", "OBJECT_ID", "SCHEMA_NAME", "SUSER_SNAME", "USER_NAME"],
   "directives": [
     "^:on\\s+error\\s+(?:exit|ignore)$",

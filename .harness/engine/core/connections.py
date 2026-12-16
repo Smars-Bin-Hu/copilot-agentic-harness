@@ -110,7 +110,7 @@ def _say_text_ok(text: Any) -> bool:
 
 
 TYPE_KEYS = ("type", "label", "description", "via", "env", "fields", "auth", "test", "expect", "denied", "down", "signin_lost", "cli", "match", "command", "commands", "verbs", "target", "rules", "show", "say", "body",
-             "open", "openable", "item", "link", "input", "reads", "writes", "refuse", "directives", "functions", "outputs", "pin", "free", "call", "toolpack", "uses")  # every top-level key of a type file (the protocol's list; `toolpack` is put in by `types` when it loads one); a key not here is a typo (1.7.38, L8)
+             "open", "openable", "item", "link", "input", "reads", "writes", "refuse", "grave", "directives", "functions", "outputs", "pin", "free", "call", "toolpack", "uses")  # every top-level key of a type file (the protocol's list; `toolpack` is put in by `types` when it loads one); a key not here is a typo (1.7.38, L8)
 
 
 def type_problems(kind: Dict[str, Any]) -> List[str]:
@@ -218,6 +218,16 @@ def type_problems(kind: Dict[str, Any]) -> List[str]:
             re.compile(str(entry["pattern"]))
         except re.error as error:
             out.append(f"types.{name}.refuse[{index}]: bad pattern: {error}")
+    if kind.get("grave") is not None and not isinstance(kind["grave"], list):  # (the fence experiment, 2026-12-15) what an opened connection still holds for the person
+        out.append(f"types.{name}.grave: a list of {{\"pattern\", \"reason\"}}")
+    for index, entry in enumerate(kind.get("grave") or []):
+        if not isinstance(entry, dict) or not entry.get("pattern") or not _say_text_ok(entry.get("reason")) or not isinstance(entry.get("scripts", True), bool):
+            out.append(f"types.{name}.grave[{index}]: `pattern` and `reason` (a string, or an object with `en` and `zh` strings), and `scripts` true or false when given")
+            continue
+        try:
+            re.compile(str(entry["pattern"]))
+        except re.error as error:
+            out.append(f"types.{name}.grave[{index}]: bad pattern: {error}")
     if (kind.get("writes") or kind.get("refuse")) and not kind.get("reads"):
         out.append(f"types.{name}: `writes` and `refuse` work with `reads`, the pass list: give it")
     for key in ("expect", "denied", "down", "match", "signin_lost", "command"):
@@ -688,7 +698,7 @@ def derived(root: Path, tools_policy: Dict[str, Any]) -> Dict[str, Dict[str, Any
             chosen = (server.get(key) or kind.get(key)) if key == "rules" else kind.get(key)  # the connection's own rules win, else the type's (1.7.21)
             if chosen:
                 system[key] = chosen
-        for key in ("toolpack", "openable", "item", "link", "commands", "command", "input", "reads", "writes", "refuse", "directives", "functions", "outputs", "pin"):
+        for key in ("toolpack", "openable", "item", "link", "commands", "command", "input", "reads", "writes", "refuse", "grave", "directives", "functions", "outputs", "pin"):
             if kind.get(key) is not None:
                 system[key] = kind[key]
         system["open"] = connection_scope(kind, server)

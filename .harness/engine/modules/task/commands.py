@@ -413,7 +413,7 @@ def register_task(subparsers: Any) -> None:
         one.add_argument("ref", help="<type>:<id>, the type a tool pack names (ado, jira, ...)")
         one.add_argument("--task", default="", help="the task folder (or just its name); left out, the one open task")
         one.set_defaults(handler=lambda a, on=on: tasklife.link(repo_root(), a.task, a.ref, on))
-    allow = commands.add_parser("allow", help="the person opens one connection for one task: the agent's writes and runs on it go without a further approval (terminal only; a destroy is still refused, prod cannot be opened). The board's card of a held call does the same with a button")
+    allow = commands.add_parser("allow", help="the person opens one connection for one task: the agent's writes and runs on it go without a further approval (terminal only; a dropped database, schema, user or login still waits for the person; QAT and PROD open only when the connection is read-only). The board's card of a held call does the same with a button")
     allow.add_argument("--task", default="", help="the task folder (or just its name); left out, the one open task")
     allow.add_argument("--conn", default="", help="the connection, by its name (`harness connections` lists them); its type says how far it may be opened")
     allow.add_argument("--env", default="", help="retired in 1.7.38: an environment is not opened any more, a connection is")

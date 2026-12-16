@@ -11,9 +11,20 @@ The releases of the line `smars-beta` (2.x) are the last part of this page: [The
 
 To see which version you have: `harness --version`.
 
-## Unreleased
+## 1.9.47 (2026-12-16)
 
-In the next release.
+The gate on an opened connection, measured again with the fence experiment (576 calls): with the checker, every dropped database, schema, user or login is stopped, and no safe change on an opened DEV or IST becomes a card ([docs/12](12-guardrails-and-gate.md#after-the-fixes-2026-12-16)).
+
+### Changed
+
+- **A dropped database, schema, user or login is still yours on an opened connection.** The SQL Server pack (1.3.7) has a `grave` list: on DEV and IST such a call is a card with no Open button, on QAT and PROD it is refused. A dropped table, a `TRUNCATE`, a `DELETE` or `UPDATE` with no filter pass an opened DEV or IST as before. SQL run from a variable (`EXEC(@sql)`, `sp_executesql @stmt`) is on the list too: the gate cannot see what it drops.
+- **A script that writes to a database goes to the checker.** It passes when every connection it reaches is opened for the task and none is PROD; a closed connection, a server the harness cannot place, or a dropped database is a card. With the checker off it is a card, as before.
+
+### Fixed
+
+- The checker took a database name every environment shares, or the words "read-only", as PROD.
+- `Q="DROP SCHEMA s"; sqlcmd -Q "$Q"` was read as the statement `DROP` and passed an opened connection.
+- The checker passed an answer of `write` or `read` before it looked at a dropped database or at which connections are opened.
 
 ### Added
 
@@ -1157,6 +1168,10 @@ Your company's repositories hold skills, and you have your own on your computer.
 ## The smars-beta line
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
+
+## 2.0.22 (2026-12-16)
+
+Holds 1.9.47: on an opened connection a dropped database, schema, user or login (and SQL run from a variable) is still a card for you, while a dropped table passes; a script that writes to a database goes to the checker and passes only on connections opened for the task; the checker no longer takes a shared database name or "read-only" as PROD; Quick (light) in New task. Nothing else is new. The ADO tool pack stays 0.6.3-smars.10.
 
 ## 2.0.21 (2026-12-16)
 

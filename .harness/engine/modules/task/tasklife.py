@@ -991,7 +991,8 @@ def conn_scope(system: Dict[str, Any]) -> str:
 
 def set_allow(root: Path, raw_task: str, name: str, on: bool, interactive: Optional[bool] = None, env: str = "") -> Dict[str, Any]:
     """The person opens one connection for one task (the agent's writes and runs on it go through with no further approval), or closes it again; `links` opens the items the task is linked to.
-    Terminal only, no code: the switch ends with the task and can be turned off at once. A destroy is still refused, prod cannot be opened, and every call still leaves its line in the log.
+    Terminal only, no code: the switch ends with the task and can be turned off at once. Since 1.8.51 every call on an opened connection passes except the type's refuse list and a call the gate cannot see whole; a statement of the type's `grave` list (a dropped
+    database, schema, user or login, 2026-12-15) is still the person's. QAT and PROD open only when the connection says `access: read-only`. Every call still leaves its line in the log.
     What a connection may be opened to is its type's word (`open`), lowered by the company: `all`, `items` (the linked items) or `no`. The board's card asks for the code of the held call first
     (`core.outbox.offer_for`); this function is what both call. `env`: the environment the card's call was in; a system written by hand that serves several environments is then opened for that one only."""
     task_ops.person("task allow", interactive, typed=False)

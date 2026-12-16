@@ -107,6 +107,32 @@ class GateTests(OpenPickCase):
         self.refused(f'{SERVER} -Q "DROP TABLE t"')
         self.refused(f'{SERVER} -Q ":connect other"')
 
+    def test_a_whole_database_a_schema_a_user_or_a_login_dropped_is_still_the_persons(self) -> None:
+        """(the fence experiment, 2026-12-15) The person: on an opened DEV a dropped table is fine; a dropped database, schema, user or login is theirs. Written out or in a file."""
+        path = self.root / ".harness/toolpacks/sqlserver/types/sqlserver.json"
+        kind = json.loads(path.read_text(encoding="utf-8"))
+        kind["refuse"] = [entry for entry in kind["refuse"] if entry["pattern"] not in (r"\bdrop\b", r"\bexec(?:ute)?\s*\(")]  # these lists refuse every drop and EXEC(...); the shipped ones do not
+        path.write_text(json.dumps(kind), encoding="utf-8")
+        self.apply("acmedw-dev")
+        for number, statement in enumerate(("DROP DATABASE AcmeDW", "drop schema stage", "DROP USER app_user", "DROP LOGIN app_login", "EXEC sp_droplogin 'app_login'")):
+            self.held(f'{SERVER} -Q "{statement}"')
+            self.held(f"{SERVER} -i " + self.script(statement + ";\n", f"grave{number}.sql"))
+        self.runs(f'{SERVER} -Q "DELETE FROM t"')
+        hidden = ("EXEC('DROP DATABASE AcmeDW')", "EXEC('DROP ' + 'DATABASE AcmeDW')", "DECLARE @s NVARCHAR(100) = N'x'; EXEC(@s)", "EXEC sp_executesql @s",
+                  "CREATE PROCEDURE dbo.reset AS DROP DATABASE AcmeDW")
+        for number, statement in enumerate(hidden):
+            self.held(f"{SERVER} -i " + self.script(statement + "\n", f"hidden{number}.sql"))
+        for number, statement in enumerate(("EXEC('SELECT 1')", "EXEC dbo.load_orders", "CREATE PROCEDURE dbo.fill AS INSERT INTO t SELECT 1", "DROP TABLE dbo.stage")):
+            self.runs(f"{SERVER} -i " + self.script(statement + "\n", f"fine{number}.sql"))
+        self.held(f'Q="DROP SCHEMA stage"; {SERVER} -Q "$Q"')  # the line's words lost their quotes: read as one statement too, not as `DROP`
+        self.runs(f'Q="SELECT 1"; {SERVER} -Q "$Q"')
+        self.runs(f'Q="UPDATE t SET a = \'x\' WHERE b = 2"; {SERVER} -Q "$Q"')  # the second reading adds only what is grave: an ordinary write still passes
+        self.held(f'{SERVER} -Q "DROP DATABASE AcmeDW_copy"')  # the last card, for the offer below
+        from core import approvals
+
+        entry = approvals.pending(self.root, 10, file=approvals.ACTIONS)[-1]
+        self.assertEqual(entry.get("offers") or [], [], "opening does not let it through, so the card offers no Open")
+
     def test_opening_one_connection_leaves_the_others_closed(self) -> None:
         self.apply("acmedw-dev")
         self.assertEqual(self.term(f'{PROD} -Q "UPDATE t SET a = 1 WHERE b = 2"').get("permissionDecision"), "deny")

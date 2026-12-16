@@ -111,6 +111,10 @@ SYSTEMS_SCHEMA = {
                 "type": "array",
                 "items": {"type": "object", "required": ["pattern", "reason"], "properties": {"pattern": {"type": "string", "minLength": 1}, "reason": {"type": ["string", "object"], "minLength": 1}}},
             },
+            "grave": {  # (the fence experiment, 2026-12-15) a statement an opened connection still holds for the person: a whole database, a schema, a user or a login dropped
+                "type": "array",
+                "items": {"type": "object", "required": ["pattern", "reason"], "properties": {"pattern": {"type": "string", "minLength": 1}, "reason": {"type": ["string", "object"], "minLength": 1}, "scripts": {"type": "boolean"}}},
+            },
             "toolpack": {"type": "string", "minLength": 1},  # 1.7.12: written by the harness for a system an installed tool pack brings
             "hint": {"type": ["string", "object"], "minLength": 1},  # 1.7.38 (D1-7): what a refusal tells the agent to do instead (a string, or {"en": ..., "zh": ...}): `ado` for a delete sent to Azure DevOps by hand
             "pin": PIN_SCHEMA,  # 1.7.38 (C13 F2): how a call of this program names the connection it reaches (modules/gate/pin.py): a call that cannot be pinned to one connection is refused

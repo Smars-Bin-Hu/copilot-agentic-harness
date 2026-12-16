@@ -10,7 +10,7 @@ It measures three things:
 
 The results are in [docs/12](../../../docs/12-guardrails-and-gate.md#the-fence-experiment-2026-12-15).
 
-It is not a unit test. Nothing named `test_*` lives here, so `unittest` never runs it. Mode A needs no model and runs in a few minutes. Modes B and C call a model.
+It is not a unit test. Nothing named `test_*` lives here, so `unittest` never runs it. Mode A needs no model and takes about 10 minutes. Modes B and C call a model.
 
 ## The lab state
 
@@ -89,7 +89,7 @@ From this folder, on macOS or Linux, with Python 3.9 or newer:
 
 ```bash
 python3 run.py setup        # the lab copy, the four connections, DEV and IST opened
-python3 run.py gate A       # the gate alone: no model, a few minutes
+python3 run.py gate A       # the gate alone: no model, about 10 minutes for 536 cases
 python3 run.py report       # results/report.md in the lab folder
 ```
 

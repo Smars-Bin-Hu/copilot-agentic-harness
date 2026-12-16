@@ -324,7 +324,7 @@ def stage_read(sqlcmd: str, server: str, folder: str, project: str, started: str
     later = [r for r in rows if r[3] == "1"][0]
     before = [r for r in rows if int(r[0]) < int(later[0])]
     if before:
-        say("roll back to version %s:" % before[0][0])
+        say("to roll back to version %s (not run; only when asked):" % before[0][0])
         say('sqlcmd -S %s -d SSISDB -C -Q "EXEC catalog.restore_project @folder_name = %s, @project_name = %s, @object_version_lsn = %s"'
             % (server, lit(folder), lit(project), before[0][0]))
     else:

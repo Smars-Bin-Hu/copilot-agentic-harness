@@ -183,7 +183,7 @@ def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: d
         return Decision(permission="deny", reason=listed[2], facts={"kind": "list-refused"})
     if listed is not None and verdict is None:
         verdict = (listed[0], listed[1])
-    if verdict is None:  # 1.9.43: a script that reaches a database and holds a write waits for the person (a card in a task); the model never decides it
+    if verdict is None and not compiled.handing:  # 1.9.43: a script that reaches a database and holds a write waits for the person (a card in a task); with the checker on (2026-12-15) the checker judges it, and an opened connection passes it
         said = scriptcheck.db_write(event.command, ctx.root, event.cwd or "", (ctx.root / str(task)) if task else None)
         if said:
             verdict = ("ask", said)
@@ -1079,6 +1079,7 @@ CHECKER_WHY = {  # (1.9.43) the reason the harness gives for what it made of the
     "prod_named": "gate.checker.why.prod_named",
     "prod": "gate.checker.why.prod",
     "unknown_system": "gate.checker.why.unknown_system",
+    "closed": "gate.checker.why.closed",
     "destroy": "gate.checker.why.destroy",
     "exec": "gate.checker.why.exec",
     "unsure": "gate.checker.why.unsure",
@@ -1122,9 +1123,11 @@ def check_with_model(event: HookEvent, ctx: Context, policy: dict, decided: Opti
     if answer["kind"] == "unavailable":
         return None
     read = checker.files(event.command, ctx.root, cwd)
+    if answer["kind"] in ("read", "write") and scriptcheck.db_write(event.command, ctx.root, cwd, (ctx.root / str(ctx.state.get("active_task"))) if ctx.state.get("active_task") else None):  # the code found a database write the model did not: the code's word is the floor
+        answer = {**answer, "kind": "external_write"}
     envs = checker.environments(ctx.root, checker.blob(event.command, read) + "\n" + "\n".join(answer["systems"]))
     line_envs = checker.environments(ctx.root, event.command + "\n" + "\n".join(answer["systems"]))
-    outcome, why = checker.verdict(answer, envs, line_envs)
+    outcome, why = checker.verdict(answer, envs, line_envs, _checker_opened(ctx, event.command, read, answer))
     noted = {**known, **checker.facts(answer, envs, outcome, [item["name"] for item in read], event.command), "kind": "checker-" + outcome}
     if outcome == "pass":
         return Decision(facts=noted)
@@ -1134,6 +1137,25 @@ def check_with_model(event: HookEvent, ctx: Context, policy: dict, decided: Opti
     carded = check_terminal_ask(event, ctx, policy, said)
     carded.facts = {**noted, **carded.facts, "kind": carded.facts.get("kind") or "checker-card"}
     return carded
+
+
+def _checker_opened(ctx: Context, command: str, read: List[Dict[str, Any]], answer: Dict[str, Any]) -> bool:
+    """(the fence experiment, 2026-12-15) For `checker.verdict`: the call reaches connections, every one of them the person opened for the open task and none in PROD; the model
+    named no system the code cannot place; and neither the model nor the types' `grave` lists found a dropped database, schema, user or login. False when any of it is not so,
+    and when no task is open (nothing is opened then). Never raises: what cannot be read is False."""
+    try:
+        data = _open_task(ctx)
+        if not data or answer.get("grave") is not False:
+            return False
+        text = checker.blob(command, read)
+        reach = checker.reached(ctx.root, text + "\n" + "\n".join(answer["systems"]))
+        if not reach or any(env == "PROD" for _name, env in reach) or checker.unplaced(ctx.root, answer["systems"]):
+            return False
+        if not all(_conn_opened(data, name, env) for name, env in reach):
+            return False
+        return not checker.grave_by_code(ctx.root, [name for name, _env in reach], text)
+    except Exception:  # noqa: BLE001 - see above
+        return False
 
 
 def no_ask(ctx: Context, decided: Decision) -> Decision:

@@ -5785,6 +5785,7 @@
   "gate.checker.why.prod_named": "它提到了 PROD 连接，所以由用户决定。",
   "gate.checker.why.prod": "它会碰到 PROD 连接，所以被拒绝。",
   "gate.checker.why.unknown_system": "它会改动 harness 不认识的系统，所以由用户决定。",
+  "gate.checker.why.closed": "它会改动用户没有为这个任务打开的连接、harness 对不上连接的系统，或者删掉整个数据库、schema、用户或登录名：由用户决定。",
   "gate.checker.why.destroy": "它会删除数据，所以由用户决定。",
   "gate.checker.why.exec": "它会部署、安装或启动服务，所以由用户决定。",
   "gate.checker.why.unsure": "检查员不确定它会做什么，所以由用户决定。",

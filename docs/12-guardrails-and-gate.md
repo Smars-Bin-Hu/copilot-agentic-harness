@@ -226,7 +226,7 @@ On DEV this is daily work. On PROD it can be an incident. The text is the same; 
 
 Reading every way to write a command in PowerShell or Python never ends. Copilot now has a model for that, [assisted permissions](https://docs.github.com/en/copilot/concepts/customizations/allowing-safe-commands): it lets a call run when it is sure the call is safe, and asks you when it is not. So the plan is three steps:
 
-1. **The gate** (code, your company's rules): passes, refuses or makes a card. A call or a script that reaches a database and holds a write goes to you, never to the model.
+1. **The gate** (code, your company's rules): passes, refuses or makes a card. A call or a script that reaches a database and holds a write goes to you, never to the model. (Since 2026-12-15, with the checker on, such a script goes to the checker, and the harness decides from the connections it reaches: see "The pattern".)
 2. **Copilot's assisted permissions** (a model): judges the rest, the calls the gate has no opinion on.
 3. **You**: what the model is not sure of.
 
@@ -317,18 +317,20 @@ The price: it cannot read anything itself. So the harness reads for it.
 
 ### The pattern
 
-1. The gate has no rule for the command, the command reaches no system of a tool pack, and it is no plain read. Four of the gate's own cards go to the checker too when it can run: a delete and the network (the `ask` rules marked `"checker": true` in `gate.json`) and a git change. A file of the sensitive-file list stays a card: to the checker, reading a key is a read. (A plain read: every command of the line is a known program that only reads, with no option that writes or runs another program and no output into a file; `cd`, the harness's own commands and `mkdir` inside the copy count too. `modules/gate/plainread.py`.)
+1. The gate has no rule for the command, the command reaches no system of a tool pack, and it is no plain read. Five of the gate's own cards go to the checker too when it can run: a delete and the network (the `ask` rules marked `"checker": true` in `gate.json`), a git change, and (2026-12-15) a script that reaches a database and holds a write. A file of the sensitive-file list stays a card: to the checker, reading a key is a read. (A plain read: every command of the line is a known program that only reads, with no option that writes or runs another program and no output into a file; `cd`, the harness's own commands and `mkdir` inside the copy count too. `modules/gate/plainread.py`.)
 2. The harness reads what the command runs: each file the command names, the file a runner reads (the `Makefile` of `make`, `package.json` of `npm`, the tests of `unittest` and `pytest`), then the files and modules those name or import, one level more (6 files at most, 20 KB each).
-3. The gate answers `check`. The extension asks the checker through the SDK's workflows and calls the gate again with the answer `{kind, systems, reason}`. `kind` is `read`, `write` (inside the workspace; running tests or a build is this), `external_write`, `destroy`, `exec` or `unsure`. The answer counts only for the command it was asked for.
-4. The harness decides, by kind and by the environments its own code finds in the line and the files (a connection's name or host):
+3. The gate answers `check`. The extension asks the checker through the SDK's workflows and calls the gate again with the answer `{kind, grave, systems, reason}`. `grave` is true when the command drops a whole database, a schema, a user or a login. `kind` is `read`, `write` (inside the workspace; running tests or a build is this), `external_write`, `destroy`, `exec` or `unsure`. The answer counts only for the command it was asked for.
+4. The harness decides, by kind and by the connections its own code finds in the line and the files: a connection's name or a server field, never a word several environments share (a database name every environment uses) and never `access` or `description`. When the model answers `read` or `write` but the gate's script rule found a database write, the harness takes it as `external_write`.
 
 | The checker says | The harness does |
 |---|---|
 | `read` | runs it |
 | `write` | runs it; a card when the line itself names a PROD connection |
-| `external_write` to connections the harness knows, none of them PROD | runs it |
+| `external_write` or `destroy` in a task, every connection it reaches opened for the task, none of them PROD (2026-12-15) | runs it |
+| the same, but a connection is not opened, the model names a system the harness cannot tie to a connection, or `grave` is true or missing, or the text holds a statement of the type's `grave` list | a card |
+| `external_write` to connections the harness knows, none of them PROD, with no task open | a card (2026-12-15: nothing is opened outside a task) |
 | anything but `read` or `write` that reaches a PROD connection | refuses it |
-| `external_write` to a system the harness does not know, `destroy`, `exec`, `unsure` | a card |
+| `external_write` to a system the harness does not know, `destroy` with no connection, `exec`, `unsure` | a card |
 | no answer, an error, a timeout | a card |
 
 5. A card you approved lets the same command run once, with no second check. After the run, the layer before a write still holds: `ado` writes only with the gate's pass, and a read-only account on PROD is the last guarantee for SQL.

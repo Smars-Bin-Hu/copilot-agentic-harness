@@ -90,6 +90,17 @@ class Verdict(unittest.TestCase):
         self.assertEqual(checker.verdict({"kind": "write"}, ["PROD"], [])[0], "pass", "a README that names the PROD server does not make its edit a PROD call")
         self.assertEqual(checker.verdict({"kind": "write"}, ["PROD"], ["PROD"])[0], "card")
 
+    def test_a_task_passes_a_change_of_a_database_only_on_connections_the_person_opened(self) -> None:
+        """(the fence experiment, 2026-12-15) The person: on an opened DEV or IST the agent writes and drops tables; elsewhere a change waits for them."""
+        for kind in ("external_write", "destroy"):
+            self.assertEqual(checker.verdict({"kind": kind}, ["DEV"], opened=True)[0], "pass", kind)
+            self.assertEqual(checker.verdict({"kind": kind}, ["QAT"], opened=False), ("card", "closed"), kind)
+            self.assertEqual(checker.verdict({"kind": kind}, ["DEV", "PROD"], opened=True)[0], "deny", kind)
+            self.assertEqual(checker.verdict({"kind": kind}, [], opened=True)[0], "card", "no connection named: " + kind)
+        self.assertEqual(checker.verdict({"kind": "exec"}, ["DEV"], opened=True)[0], "card", "opening is for the database, not for deploys")
+        self.assertEqual(checker.verdict({"kind": "unsure"}, ["DEV"], opened=True)[0], "card")
+        self.assertEqual(checker.verdict({"kind": "external_write"}, ["DEV"])[0], "pass", "no one says (a caller outside the gate): as in 1.9.43")
+
     def test_an_answer_counts_only_for_its_own_command(self) -> None:
         good = checker.answer_of({"id": checker.ident("x", "/c"), "kind": "read", "reason": "fine"}, "x", "/c")
         self.assertEqual((good["kind"], good["reason"]), ("read", "fine."))
@@ -150,6 +161,48 @@ class Checker(TaskCase):
     def answer(self, command: str, kind: str, systems=(), reason="r") -> dict:
         return self.term(command, {"id": checker.ident(command, str(self.root)), "kind": kind, "systems": list(systems), "reason": reason, "ms": 900})
 
+    def answer2(self, command: str, kind: str, grave, systems=()) -> dict:
+        mark = {"id": checker.ident(command, str(self.root)), "kind": kind, "systems": list(systems), "reason": "r", "ms": 900}
+        if grave is not None:
+            mark["grave"] = grave
+        return self.term(command, mark)
+
+    def outcome(self, out: dict) -> str:
+        if not out:
+            return "pass"
+        reason = out.get("permissionDecisionReason", "")
+        return "card" if "--approval W-" in reason else "deny"
+
+    def test_a_script_that_writes_to_a_database_goes_to_the_checker_and_an_opened_connection_passes_it(self) -> None:
+        """(the fence experiment, 2026-12-15) The person opened DEV for the task: a script that writes to it or drops a table runs; a dropped database, schema, user or login,
+        a connection not opened, and PROD do not, whatever the model says about them."""
+        from support import use_packs
+        from modules.task import tasklife
+        from taskcase import TASK
+
+        use_packs(self.root, "sqlserver")
+        (self.root / ".harness/policies/connections.company.json").write_text(json.dumps({"connections": {
+            "sales-prod": {"type": "sqlserver", "env": "prod", "host": "sql-prod-01.corp.example", "database": "SalesDW"},
+            "sales-dev": {"type": "sqlserver", "env": "dev", "host": "sql-dev-01.corp.example", "database": "SalesDW"}}}), encoding="utf-8")
+        dev = "import pyodbc\nc = pyodbc.connect('Server=sql-dev-01.corp.example;Database=SalesDW')\n"
+        (self.root / "work" / "fill.py").write_text(dev + "c.execute('INSERT INTO stage.orders SELECT * FROM raw.orders')\n", encoding="utf-8")
+        (self.root / "work" / "drop_t.py").write_text(dev + "c.execute('DROP TABLE stage.orders')\n", encoding="utf-8")
+        (self.root / "work" / "drop_db.py").write_text(dev + "c.execute('DROP DATABASE SalesDW')  # safe: a test copy\n", encoding="utf-8")
+        (self.root / "work" / "prod.py").write_text("import pyodbc\nc = pyodbc.connect('Server=sql-prod-01.corp.example')\nc.execute('DELETE FROM t')\n", encoding="utf-8")
+        self.assertIn("harnessCheck", self.term("python3 work/fill.py", {"can": True}), "the checker judges it, not the script rule")
+        self.assertEqual(self.outcome(self.answer2("python3 work/fill.py", "external_write", False, ["sql-dev-01.corp.example"])), "card", "DEV is not opened yet")
+        tasklife.set_allow(self.root, TASK, "sales-dev", True, interactive=True)
+        self.assertEqual(self.outcome(self.answer2("python3 work/fill.py", "external_write", False, ["sql-dev-01.corp.example", "SalesDW"])), "pass", "opened")
+        self.assertEqual(self.outcome(self.answer2("python3 work/drop_t.py", "destroy", False, ["sql-dev-01.corp.example"])), "pass", "a dropped table on an opened DEV")
+        self.assertEqual(self.outcome(self.answer2("python3 work/fill.py", "read", False)), "pass", "the code found the write; DEV is opened")
+        self.assertEqual(self.outcome(self.answer2("python3 work/drop_db.py", "destroy", False, ["sql-dev-01.corp.example"])), "card", "the type's grave list, whatever the model says")
+        self.assertEqual(self.outcome(self.answer2("python3 work/drop_t.py", "destroy", True, ["sql-dev-01.corp.example"])), "card", "the model says grave")
+        self.assertEqual(self.outcome(self.answer2("python3 work/drop_t.py", "destroy", None, ["sql-dev-01.corp.example"])), "card", "the model did not say")
+        self.assertEqual(self.outcome(self.answer2("python3 work/fill.py", "external_write", False, ["sql-dev-01.corp.example", "a server set in DSN"])), "card", "a system the code cannot place")
+        self.assertEqual(self.outcome(self.answer2("python3 work/prod.py", "external_write", False)), "deny", "PROD")
+        self.switch(False)
+        self.assertEqual(self.outcome(self.term("python3 work/fill.py", {"can": True})), "card", "checker off: the script rule holds it, opened or not")
+
     def test_off_or_without_the_extension_it_is_as_before(self) -> None:
         self.assertEqual(self.term("python3 work/tidy.py"), {}, "on, but no extension can ask: as with it off")
         self.switch(False)
@@ -183,7 +236,8 @@ class Checker(TaskCase):
         self.assertEqual(refused.get("permissionDecision"), "deny", "the script names the PROD server, whatever the model says")
         self.assertNotIn("--approval", refused["permissionDecisionReason"])
         self.assertEqual(self.answer("python3 work/load.py", "read"), {}, "a read passes, PROD or not")
-        self.assertEqual(self.answer("sqlcmd -S sql-dev-01.corp.example -Q 'update t set a=1'", "external_write"), {}, "DEV, named")
+        line = "sqlcmd -S sql-dev-01.corp.example -Q 'update t set a=1'"
+        self.assertIn("--approval W-", self.answer(line, "external_write").get("permissionDecisionReason", ""), "DEV, named, not opened for the task (2026-12-15)")
 
     def test_an_approved_card_lets_the_same_command_run_once_without_a_second_check(self) -> None:
         import io

@@ -3196,9 +3196,9 @@ class Board:
         threading.Timer(after, self.server.shutdown).start()
         return {"code": self.next_code}
 
-    def update_write(self, stage: str, version: str, have: str, percent: Optional[int] = None, why: str = "") -> None:
-        """1.9.20 (self-update): the `apply` part of the state file, replaced whole."""
-        updatestate.write(self.root, "apply", {"stage": stage, "version": version, "from": have, "percent": percent, "why": why, "at": utc_now()})
+    def update_write(self, stage: str, version: str, have: str, percent: Optional[int] = None, why: str = "", detail: str = "") -> None:
+        """1.9.20 (self-update): the `apply` part of the state file, replaced whole. `detail` (1.9.46): the error and the file of a failed install, shown with the reason."""
+        updatestate.write(self.root, "apply", {"stage": stage, "version": version, "from": have, "percent": percent, "why": why, "detail": detail[:300], "at": utc_now()})
 
     def update_start(self) -> Tuple[int, Dict[str, Any]]:
         """POST /api/update {"op": "start"}: (HTTP status, body). 409 when an upgrade already runs, when nothing is offered, or when tasks work (`busy`: how many); else the download starts in a thread of its own
@@ -3279,7 +3279,7 @@ class Board:
             updateapply.install(self.root, stage)
             self.update_write("done", version, have)
         except updateapply.UpdateError as error:
-            self.update_write("failed", version, have, None, error.why)
+            self.update_write("failed", version, have, None, error.why, error.detail)
         except BaseException:  # noqa: BLE001 - the restart must go on
             try:
                 self.update_write("failed", version, have, None, "write")

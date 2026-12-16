@@ -936,6 +936,9 @@ class Ready:
                 why = "write"
             busy = self.busy_count() if version else 0
             words = messages.text(f"update.why.{why}", n=busy) if why else ""
+            detail = str(apply.get("detail") or "")[:300] if why in ("write", "mixed") else ""
+            if detail:  # 1.9.46: the file and the error, so a failure on a work computer can be traced from the screen
+                words += " " + messages.text("update.why.detail", detail=detail)
             code = str(self.code_of() or "") if stage == "install" and self.code_of is not None else ""
             return {"version": version, "have": have, "busy": busy, "stage": stage, "percent": percent, "why": why, "words": words, "code": code}
         except Exception:  # noqa: BLE001 - the Enter screen must not fail for a line about updates

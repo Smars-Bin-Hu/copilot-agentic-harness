@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": "2.0.20",
+  "version": "2.0.21",
   "released": "2026-12-09",
   "copyright": "Smars Hu",
   "contributors": [
@@ -475,6 +475,7 @@
         ".harness/tests/test_gate_redteam.py",
         ".harness/tests/test_gate_security.py",
         ".harness/tests/gate_security/",
+        ".harness/tests/gate_fence/",
         ".harness/tests/fixtures/",
         ".harness/tests/test_ado_pipelines.py",
         ".harness/tests/test_ado_pr.py",

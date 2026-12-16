@@ -20,6 +20,7 @@ import socket
 import ssl
 import stat
 import subprocess
+import time
 import urllib.error
 import urllib.request
 import zipfile
@@ -34,6 +35,7 @@ REGISTRY = ".harness/registry.json"
 VERSION_FORM = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.\-]{0,40}$")
 NET_SECONDS = 30
 GIT_SECONDS = 180
+LOCK_WAITS = (0.2, 0.5, 1.0, 2.0)  # 1.9.46: seconds between tries of a file Windows holds for a moment (antivirus or the indexer reading a file just written)
 CHUNK = 64 * 1024
 TEMP_SUFFIX = ".updnew"
 
@@ -370,14 +372,37 @@ def _tree(base: Path) -> List[str]:
     return sorted(found)
 
 
+def _patient(step: Callable[[], Any]) -> Any:
+    """Run a step on a file again after a short wait while it fails with PermissionError: on Windows a file is often held for a moment by antivirus or the
+    indexer right after it was written (1.9.46: an upgrade failed on a work computer, and a minute later nothing held any file). Other errors are raised at once."""
+    for wait in LOCK_WAITS:
+        try:
+            return step()
+        except PermissionError:
+            time.sleep(wait)
+    return step()
+
+
+def _same_file(source: Path, target: Path) -> bool:
+    """The target already is the source: same bytes and the same mode (1.9.46: a file the release did not change is not written again)."""
+    try:
+        if not target.is_file() or target.is_symlink() or source.stat().st_size != target.stat().st_size:
+            return False
+        if stat.S_IMODE(source.stat().st_mode) != stat.S_IMODE(target.stat().st_mode):
+            return False
+        return source.read_bytes() == target.read_bytes()
+    except OSError:
+        return False
+
+
 def _copy_file(source: Path, target: Path) -> None:
-    """Copy through a temp name beside the target, keeping the mode; the target is replaced in one step."""
+    """Copy through a temp name beside the target, keeping the mode; the target is replaced in one step, tried again while a held file lets go."""
     target.parent.mkdir(parents=True, exist_ok=True)
     temp = target.with_name(target.name + TEMP_SUFFIX)
     try:
-        shutil.copyfile(source, temp)
+        _patient(lambda: shutil.copyfile(source, temp))
         shutil.copymode(source, temp)
-        os.replace(temp, target)
+        _patient(lambda: os.replace(temp, target))
     finally:
         if temp.exists():
             try:
@@ -433,6 +458,7 @@ def install(root: Path, stage: Path) -> None:
     package = [rel for rel in _tree(stage) if not protected(rel)]
     package = [rel for rel in package if rel != REGISTRY] + [rel for rel in package if rel == REGISTRY]
     wanted: Set[str] = set(package)
+    changed = [rel for rel in package if not _same_file(stage / rel, root / rel)]  # 1.9.46: only what the release changes is written (9 of 1,173 files in one release): fewer files a lock can stop
     last = _read_installed(folder)
     gone = [rel for rel in (last or []) if rel not in wanted and not protected(rel) and (root / rel).is_file()]
     backup = folder / f"backup-{old_version}"
@@ -441,9 +467,11 @@ def install(root: Path, stage: Path) -> None:
     created: List[Path] = []  # files that did not exist
     made_dirs: List[Path] = []  # folders that did not exist
     previous = (folder / INSTALLED).read_bytes() if (folder / INSTALLED).is_file() else None
+    doing = ""  # the file at hand, named in the error
     try:
         folder.mkdir(parents=True, exist_ok=True)
         _rmtree(backup)
+        backup.mkdir(parents=True)  # there even when the release changes no file: it names the version this install came from
 
         def keep(rel: str) -> None:
             target = root / rel
@@ -454,11 +482,14 @@ def install(root: Path, stage: Path) -> None:
                 shutil.copymode(target, copy)
                 saved.append(rel)
 
-        for rel in package:
+        for rel in changed:
+            doing = rel
             keep(rel)
         for rel in gone:
+            doing = rel
             keep(rel)
-        for rel in package:
+        for rel in changed:
+            doing = rel
             target = root / rel
             missing = [parent for parent in reversed(target.parents) if root in parent.parents and not parent.exists()]
             existed = target.exists() or target.is_symlink()
@@ -468,15 +499,17 @@ def install(root: Path, stage: Path) -> None:
             if not existed:
                 created.append(target)
         for rel in gone:
-            (root / rel).unlink()
+            doing = rel
+            _patient((root / rel).unlink)
             touched.add(rel)
+        doing = INSTALLED
         record = json.dumps({"version": new_version, "files": sorted(package)}, indent=2).encode("utf-8")
         temp = folder / (INSTALLED + TEMP_SUFFIX)
         temp.write_bytes(record)
         os.replace(temp, folder / INSTALLED)
     except Exception as error:
         whole = _roll_back(root, backup, [rel for rel in saved if rel in touched], created, made_dirs, folder, previous)
-        raise UpdateError("write" if whole else "mixed", type(error).__name__) from None
+        raise UpdateError("write" if whole else "mixed", f"{type(error).__name__}: {doing or 'backup'}") from None  # 1.9.46: which file, so the next failure names it
     for rel in gone:  # a folder the removed files leave empty goes too (a skill that moved leaves `.github/skills/<name>/`, which `skill check` would call a skill with no file)
         for parent in (root / rel).parents:
             if parent == root or root not in parent.parents:
@@ -501,10 +534,11 @@ def _roll_back(root: Path, backup: Path, saved: List[str], created: List[Path], 
         try:
             _copy_file(backup / rel, root / rel)
         except Exception:
-            whole = False
+            if not _same_file(backup / rel, root / rel):  # 1.9.46: a file that already is the old one was put back, whatever the copy said
+                whole = False
     for path in created:
         try:
-            path.unlink()
+            _patient(path.unlink)
         except FileNotFoundError:
             pass
         except OSError:

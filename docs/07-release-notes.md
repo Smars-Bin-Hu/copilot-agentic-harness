@@ -11,6 +11,16 @@ The releases of the line `smars-beta` (2.x) are the last part of this page: [The
 
 To see which version you have: `harness --version`.
 
+## 1.9.46 (2026-12-16)
+
+Two fixes found on a work computer.
+
+### Fixed
+
+- **An upgrade no longer stops on a file held for a moment.** One upgrade failed with "old and new files together", and a minute later no file was held and every file was the old one again. The install wrote every file of the release (1,173 when 9 had changed), so one short lock by antivirus or the indexer was enough. Now only the files the release changes are written and backed up; a held file is tried again for a few seconds; a failure names the file and the error on the card; and a file that is already the old one again no longer counts as "old and new files together".
+- **The Restart the board? window and the other short windows no longer show two scroll bars on Windows.** Their button row was 2 px wider and taller than the window's padding.
+- The files of the gate fence experiment (`.harness/tests/gate_fence/`) are listed in the registry, so `doctor` passes again.
+
 ## 1.9.45 (2026-12-15)
 
 Super is now there only for those who use it.
@@ -1138,6 +1148,10 @@ Your company's repositories hold skills, and you have your own on your computer.
 ## The smars-beta line
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
+
+## 2.0.21 (2026-12-16)
+
+Holds 1.9.46: an upgrade writes only the files the release changes, waits out a file held for a moment and names the file when one fails; short windows of the board no longer show scroll bars on Windows. Nothing else is new. The ADO tool pack stays 0.6.3-smars.10.
 
 ## 2.0.20 (2026-12-15)
 

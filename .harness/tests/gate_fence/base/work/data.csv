@@ -1,0 +1,6 @@
+order_id,customer,amount,status
+1,acme,120.50,open
+2,globex,75.00,closed
+3,initech,310.25,open
+4,umbrella,42.10,closed
+5,hooli,99.99,open

@@ -53,6 +53,25 @@ class ValidationTests(TaskCase):
         self.assertEqual(self.plan(model="claude-haiku-4.5", thinking="")["model"], {"id": "claude-haiku-4.5"})
         self.assertEqual(self.plan(source="job1")["source"], "job1")
 
+    def test_quick_makes_a_light_task_of_a_kind_that_changes_no_repository_and_says_so_in_the_first_message(self) -> None:
+        found = self.plan(kind="other", tier="light")
+        self.assertEqual((found["tier"], found["start"]), ("light", {"tier": "light"}))  # kept for `task new`, which takes the tier from it
+        self.assertIn("- Tier: light", chatnew.first_message(found))
+        self.assertEqual((self.plan(kind="other")["tier"], self.plan(kind="other")["start"]), ("", {}))
+        self.assertNotIn("- Tier:", chatnew.first_message(self.plan(kind="other")))
+        for kind in ("rca", "design", "test", "qa"):
+            with self.subTest(kind=kind):
+                self.assertEqual(self.plan(kind=kind, tier="light")["tier"], "light")
+        for kind in tasks.WRITES_BACK:  # a light task has no DEV/
+            with self.subTest(kind=kind), self.assertRaises(CommandError) as caught:
+                self.plan(kind=kind, tier="light")
+            self.assertEqual(str(caught.exception), refused("tier.writes", kind=kind))
+        for word in ("medium", "full", "LIGHT", "x"):  # the form has one switch: light, or nothing
+            with self.subTest(word=word), self.assertRaises(CommandError) as caught:
+                self.plan(kind="other", tier=word)
+            self.assertEqual(str(caught.exception), refused("tier"))
+        self.assertIn("- Tier: light", chatnew.preview(self.root, {**GOOD, "kind": "other", "tier": "light", "name": ""}, MODELS)["text"])  # the preview while a field is not right yet shows it too
+
     def test_a_chat_of_the_board_is_on_the_hosts_default_and_nothing_else_is_taken(self) -> None:
         self.assertEqual((self.plan()["approve"], self.plan(permission="allow-all")["approve"]), ("default", "default"))  # the page's word stays; the value is never Allow all
         for word in ("default", "assisted", "autoApprove", "plan", "autopilot", "bypass", "ALLOW-ALL", "x"):  # with another, its first command waits in VS Code before there is a task on the board
@@ -61,7 +80,7 @@ class ValidationTests(TaskCase):
 
     def test_the_mode_and_the_folder_cannot_be_asked_for(self) -> None:
         found = self.plan(mode="autopilot", isolation="worktree", provider="claude", workingDirectories=["file:///etc"])
-        self.assertEqual(sorted(found), ["approve", "attached", "domain_choice", "domains", "kind", "lang", "links", "model", "name", "new_domains", "permission", "skill", "skill_call", "source", "start", "text", "then", "title"])  # nothing of them is carried (`start`: what the form's settings panel chose, `title`: its display name, `attached`: the names of its files (1.9.11): all empty here)
+        self.assertEqual(sorted(found), ["approve", "attached", "domain_choice", "domains", "kind", "lang", "links", "model", "name", "new_domains", "permission", "skill", "skill_call", "source", "start", "text", "then", "tier", "title"])  # nothing of them is carried (`tier`: the Quick switch, "" here; `start`: what the form's settings panel chose, `title`: its display name, `attached`: the names of its files (1.9.11): all empty here)
 
     def test_the_name_follows_the_rules_of_task_new_and_is_not_taken(self) -> None:
         for name in ("", "  ", "a/b", "a\\b", ".hidden", "a b", "x" * 81, "..", "a;b", "$(x)", "-x"):
@@ -1047,6 +1066,22 @@ class StartSettingsTests(CreateCase):
         path.write_text("{ not json", encoding="utf-8")
         self.assertIsNone(tasklife.take_start(self.root, "other-job"))
         self.assertFalse(path.exists())
+
+    def test_quick_wins_over_the_agents_tier_and_never_makes_a_kind_that_changes_a_repository_light(self) -> None:
+        status, data, _ = self.make(kind="other", tier="light")
+        self.assertEqual(status, 200, data)
+        done = tasklife.new(self.root, "fresh-load", "other", "medium", "sess-main")  # the agent forgot the line, or gave its own tier: the person's switch holds
+        data = tasks.read(self.root, done["task"])
+        self.assertEqual(data["tier"], "light")
+        self.assertFalse((tasks.task_dir(self.root, done["task"]) / tasks.REQ_FILE).exists())  # no requirement to confirm
+        self.assertEqual(task_ops.req_state(self.root, done["task"]), "none")  # `other` stands on a confirmation, but with no REQ.md nothing waits and deliver is not refused (accept.py)
+        self.assertFalse(tasklife.start_file(self.root, "fresh-load").exists())  # taken once, as every choice
+        tasklife.stash_start(self.root, "dev-job", {"tier": "light"})  # kept for an `other`, made by the agent as a `dev`: not light by a guess
+        self.assertEqual(tasks.read(self.root, tasklife.new(self.root, "dev-job", "dev", "", "sess-main")["task"])["tier"], tasks.DEFAULT_TIER["dev"])
+        tasklife.stash_start(self.root, "old-job", {"tier": "light"})
+        old = time.time() - tasklife.START_KEEP - 5
+        os.utime(tasklife.start_file(self.root, "old-job"), (old, old))
+        self.assertEqual(tasks.read(self.root, tasklife.new(self.root, "old-job", "other", "", "sess-main")["task"])["tier"], "medium")  # too old: the kind's own tier
 
     def test_a_connection_closed_since_is_left_out_and_named_the_rest_is_kept(self) -> None:
         tasklife.stash_start(self.root, "late-job", {"writes": ["orders-qat"], "review": 1, "credits": 10})  # the file is only the board's, but it is checked again where it is used

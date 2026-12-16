@@ -11,6 +11,14 @@ The releases of the line `smars-beta` (2.x) are the last part of this page: [The
 
 To see which version you have: `harness --version`.
 
+## Unreleased
+
+In the next release.
+
+### Added
+
+- **Quick (light) in New task.** For RCA, Design, Test and Other, a **Quick (light)** box under the kinds makes a light task: only TASK.md, no requirement to confirm and no plan to approve. It cannot change a repository, so Dev, Fix and KB do not offer it. The board keeps your choice, and `harness task new` takes it even when the agent names another tier.
+
 ## 1.9.46 (2026-12-16)
 
 Two fixes found on a work computer.

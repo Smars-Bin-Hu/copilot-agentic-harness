@@ -528,6 +528,7 @@ const CHAT = (function () {
   }
 
   const KINDS = ["qa", "rca", "design", "dev", "fix", "test", "kb", "other"];  // the kinds of a task, in the engine's order (core/tasks.py KINDS; a test pins both): the Kind chips are built from this at once, the options answer never rebuilds them (F4)
+  const LIGHT_KINDS = ["rca", "design", "test", "other"];  // the kinds the Quick switch shows for: Q&A is light already, and dev, fix and kb change a repository (a light task has no DEV/; core/tasks.py WRITES_BACK, chatnew refuses the pair)
   // The name a task gets from the first words of what to do (forms d2), until the person types one: four words of plain letters and digits, joined by dashes. Words in other scripts give none.
   // 1.9.2 (U3): a task name is lowercase a-z, 0-9 and single `-`, starts with a letter, 3 to 48 characters (tasklife.clean_name says the same): the auto name follows it, and gives none when the words do not.
   const NAME_MIN = 3, NAME_MAX = 48, TITLE_MAX = 80;
@@ -609,12 +610,16 @@ const CHAT = (function () {
     const display = h("input", {type: "text", class: "send-body fm-in", maxlength: TITLE_MAX, autocomplete: "off", spellcheck: "false", placeholder: t("ts.new.display.ph"), "aria-label": t("ts.new.display")});  // optional display name, any language (1.8.5 title)
     const displayErr = errLine();
     const kind = {value: "dev"};
+    // Quick (light): TASK.md only, no requirement to confirm and no plan. Shown beside the kinds it fits; sent as `tier` only while shown and ticked (`task new` takes it from what the board kept).
+    const light = h("input", {type: "checkbox"});
+    const lightBox = h("label", {class: "fm-check fm-light", title: t("board.new.light"), hidden: ""}, light, h("span", null, t("ui.form.new.light")));
+    const tierOf = () => (light.checked && LIGHT_KINDS.includes(kind.value) ? "light" : "");
     const kindChips = KINDS.map((item) => {
       const chip = h("button", {type: "button", class: "chip fm-kind", "data-kind": item, "aria-pressed": "false", title: t("task.kind." + item)}, t("ui.form.kind." + item));
       chip.addEventListener("click", () => { kind.value = item; paintKinds(); slider.kind(item); if (!state.touched.model && !remembered()) { model.value = defaultModel(); levels(); rooms(""); } refresh(); });  // 1.9.6 (D15): the default follows the kind until a model was picked
       return chip;
     });
-    const paintKinds = () => kindChips.forEach((chip) => { const on = chip.dataset.kind === kind.value; chip.classList.toggle("on", on); chip.setAttribute("aria-pressed", on ? "true" : "false"); });
+    const paintKinds = () => { kindChips.forEach((chip) => { const on = chip.dataset.kind === kind.value; chip.classList.toggle("on", on); chip.setAttribute("aria-pressed", on ? "true" : "false"); }); lightBox.hidden = !LIGHT_KINDS.includes(kind.value); };
     paintKinds();
     const loading = () => h("option", {value: ""}, t("board.serve.working"));  // until the options answer: one entry, never an empty select
     const source = h("select", {class: "send-body", "aria-label": t("board.new.source")}, loading());
@@ -643,6 +648,7 @@ const CHAT = (function () {
     const preview = h("pre", {class: "send-preview fm-pre"}, spinner());  // 1.8.5: turns until the server has made the message
     const grill = h("input", {type: "checkbox"});  // Ask me first: the opening of the task, not a thing of its own
     grill.addEventListener("change", () => { paintMore(); refresh(); });
+    light.addEventListener("change", () => refresh());
     const problem = h("p", {class: "fm-quiet"});  // what the server finds not right yet: shown quietly, beside the dim Create; the same words are in Create's hover card
     const blocked = h("div", {class: "fm-bar bad", hidden: "", role: "alert"});
     const kbBox = h("div", {class: "new-kb"});  // the knowledge base domains a task may be about: ticks, and "None" (a choice of its own). Drawn when the options come.
@@ -719,17 +725,18 @@ const CHAT = (function () {
           h("div", {class: "fm-field"}, h("div", {class: "fm-hl"}, h("span", {class: "fm-label"}, t("board.new.name")), nameHelp, nameCount), name, nameUsed, nameErr),
           h("div", {class: "fm-field"}, h("div", {class: "fm-hl"}, h("span", {class: "fm-label"}, t("board.new.text")), textHelp), text, textErr),
           h("div", {class: "fm-line"}, files.attach, files.picker, files.tray, h("span", {class: "fm-grow"}), h("div", {class: "chips fm-kinds", role: "group", "aria-label": t("board.new.kind")}, kindChips)),
+          h("div", {class: "fm-line fm-lightrow"}, h("span", {class: "fm-grow"}), lightBox),
           modelRow, brainRow, moreBtn, more),
         side),
       SERVE.foot(said, [problem, back, go], h("span", {class: "fm-lead"}, eye, setBtn, setSum))], false, {cls: "fm big new-wide", focus: preset && preset.text ? name : text});
     files.zone(view.box);
     // W5-08: the server is asked about the name the line under the box says it will use ("walk-w5" for "walk-w5-"), so the two never contradict
-    const body = (step) => ({step, name: usedName(name.value), kind: kind.value, source: source.value, text: grill.checked ? text.value.trimEnd() + "\n\nFirst use the skill generic-grill-me: ask me what is unclear." : text.value,
+    const body = (step) => ({step, name: usedName(name.value), kind: kind.value, tier: tierOf(), source: source.value, text: grill.checked ? text.value.trimEnd() + "\n\nFirst use the skill generic-grill-me: ask me what is unclear." : text.value,
       ...(harness() ? {think: slider.level()} : {model: model.value, thinking: thinking.value, context: sizes.chosen()}), lang: state.lang, domains: Array.from(state.domains), links: linksOf(), settings: settingsBody(), title: display.value.trim(), skill: state.skill,
       super_files: files.refList().map((item) => item.path), file_names: files.names(), ...(preset && preset.card ? {card: preset.card} : {})});  // the Super card the form came from: that card then says "Task created"
     // The draft (1.9.2, N3): what is typed and chosen, in this browser, a moment after the last change and when the dialog closes; one draft, the line at the top says since when and has Clear. A form that a skill, Super or Retry filled
     // in is not the draft (it is neither read from nor written to it). The attachments are not kept.
-    const draftNow = () => ({name: name.value, named: state.named, display: display.value, text: text.value, kind: kind.value, source: source.value, domains: Array.from(state.domains), lang: state.lang, grill: grill.checked,
+    const draftNow = () => ({name: name.value, named: state.named, display: display.value, text: text.value, kind: kind.value, tier: tierOf(), source: source.value, domains: Array.from(state.domains), lang: state.lang, grill: grill.checked,
       settings: settingsBody(), links: linksOf(), ...(harness() && slider.changed() ? {think: slider.level()} : {})});
     function showDraft(at) {
       const ms = Date.parse(at);
@@ -756,7 +763,7 @@ const CHAT = (function () {
     const draftClear = h("button", {type: "button", class: "fm-link"}, t("ts.draft.clear"));
     draftClear.addEventListener("click", () => {  // the form is as empty as a new one, and nothing is kept
       draftStore.clear(); state.saved = ""; draftLine.hidden = true;
-      name.value = ""; state.named = false; display.value = ""; text.value = ""; kind.value = "dev"; paintKinds(); source.value = ""; state.domains.clear(); drawKb(); pickLang("en"); grill.checked = false;
+      name.value = ""; state.named = false; display.value = ""; text.value = ""; kind.value = "dev"; light.checked = false; paintKinds(); source.value = ""; state.domains.clear(); drawKb(); pickLang("en"); grill.checked = false;
       panel.set(null); paintSettings(); clearErrs(); paintName(); paintMore(); refresh();
       text.focus();
     });
@@ -945,7 +952,7 @@ const CHAT = (function () {
     // the form again with it. An answer that fails turns the row red with the server's reason (ACTIONS.run); one that is ok changes nothing here: the server's `making` entry or the row takes the place.
     function place() {
       const sent = {...body("act"), attachments: files.list()};
-      const form = {files: files.refList(), name: usedName(name.value), display: display.value.trim(), settings: settingsBody(), kind: kind.value, domains: Array.from(state.domains), text: text.value, skill: state.skill, thinking: thinking.value, source: source.value, links: linksOf(), lang: state.lang, grill: grill.checked, model: model.value, context: sizes.chosen(), ...(harness() ? {think: slider.level()} : {})};
+      const form = {files: files.refList(), name: usedName(name.value), display: display.value.trim(), settings: settingsBody(), kind: kind.value, tier: tierOf(), domains: Array.from(state.domains), text: text.value, skill: state.skill, thinking: thinking.value, source: source.value, links: linksOf(), lang: state.lang, grill: grill.checked, model: model.value, context: sizes.chosen(), ...(harness() ? {think: slider.level()} : {})};
       const at = new Date().toISOString();
       state.placing = true;  // 1.9.2 (N3): the form closes now and the draft stays until the board says the task was made; a refusal keeps it (and Retry opens the form from the row)
       justMade(form.name);
@@ -987,6 +994,7 @@ const CHAT = (function () {
           if (filled.links) panel.set({...panel.state(), tickets: String(filled.links).replace(/,/g, " ").split(/\s+/).filter(Boolean)});
           if (typeof filled.think === "number") slider.restore(filled.think);
           if (filled.kind && KINDS.includes(filled.kind)) { kind.value = filled.kind; paintKinds(); slider.kind(filled.kind); }
+          light.checked = filled.tier === "light";
           for (const domain of filled.domains || []) {  // a domain that has no folder yet is offered here too: a `kb` task may learn it
             const same = state.domainList.find((item) => item.toLowerCase() === domain.toLowerCase());
             if (!same) state.domainList.push(domain);

@@ -38,6 +38,7 @@ print("LOADED " + json.dumps(sorted(m for m in sys.modules if m.split(".")[0] in
 # gate.listrules, gate.readings), loaded through the gate handler the parser already loads.
 LIST_BOUND = 115
 # 1.9.19: +1 for modules.task.filesstop (the Stop hook's file reminder), loaded through the handler the parser already loads.
+# 1.9.45: no raise: core.approvedrun, core.writepass, gate.checker and gate.plainread load where they are used (`harness run`, a pack's write, `checker`/`assisted` on).
 PARSER_BOUND = 91
 
 

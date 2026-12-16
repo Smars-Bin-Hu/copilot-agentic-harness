@@ -288,6 +288,12 @@ def servers_login(root: Path, alias: str, kind: str = "", given: Optional[List[s
     return {"exit_code": code, "_text": say("connections.login.after", alias=alias) if code == 0 else ""}  # a person's command (the board's Sign in runs it in the Terminal window): words, not JSON
 
 
+def _why_not_run(args: Any) -> Any:
+    from core import approvedrun  # loaded when `harness run` runs, not to build the parser (test_cli_imports)
+
+    return approvedrun.why_not(repo_root(), args.handle)
+
+
 def _wait(root: Path, args: Any) -> Dict[str, Any]:
     from . import wait  # it imports this module's CommandError
 
@@ -391,11 +397,9 @@ def register(subparsers: Any) -> None:
     waiting.add_argument("--out", default="", help="a file inside the task folder where the last output is written whole, to record as evidence: RUNS/DEV/wait-job.txt means the task's own RUNS/")
     waiting.add_argument("--task", default="", help="the task the file belongs to (or just its name); left out, the one open task")
     waiting.set_defaults(handler=lambda a: _wait(repo_root(), a))
-    from core import approvedrun
-
     running = subparsers.add_parser("run", help="the agent runs a held call the person approved, by its handle: `harness run W-...`, alone in the call. The gate puts the approved command in its place; this command itself runs nothing and says why it was reached")
     running.add_argument("handle", metavar="HANDLE", help="the handle of the held call (W-...)")
-    running.set_defaults(handler=lambda a: approvedrun.why_not(repo_root(), a.handle))
+    running.set_defaults(handler=_why_not_run)
     from . import jobwatch  # it imports this module's CommandError
 
     jobwatch.register(subparsers, repo_root)  # 1.9: `harness job watch | wait | stop`, the long job watch

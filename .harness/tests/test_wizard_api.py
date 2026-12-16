@@ -623,12 +623,25 @@ class SaveTests(HarnessTestCase):
 
     def test_a_word_the_person_set_is_never_replaced_by_the_knowledge_base(self) -> None:
         self.kb_with_skills("fern")
+        notes = self.root / "knowledge-base" / targets.COMPANY_DIR / "instructions"
+        notes.mkdir()
+        (notes / "loads.instructions.md").write_text("---\napplyTo: '**'\n---\n\nRerun a load from the start.\n", encoding="utf-8")
         write_user(self.root, skill_prefix="mine")
         ran = {name: step for name, step in setupjob.steps(self.root, {"kb_mode": "none"})}
         ran["git"]()
-        with self.assertRaises(ValueError):  # the sync says the two words differ; the person decides
+        with self.assertRaises(ValueError):  # the word names the copies of the instruction files: the sync says the two words differ; the person decides
             ran["sync"]()
         self.assertEqual(read_user(self.root).get("skill_prefix"), "mine")
+
+    def test_with_skills_only_another_word_stops_no_sync_and_is_kept(self) -> None:  # (1.9.44) a skill is read where it lies, so the word no longer names a copy
+        self.kb_with_skills("fern")
+        write_user(self.root, skill_prefix="mine")
+        ran = {name: step for name, step in setupjob.steps(self.root, {"kb_mode": "none"})}
+        ran["git"]()
+        ran["sync"]()
+        self.assertEqual(read_user(self.root).get("skill_prefix"), "mine")
+        self.assertFalse((self.root / ".github" / "skills" / "fern-check").exists())
+        self.assertIn("fern-check", [item["name"] for item in skillcatalog.entries(self.root, owners=["company"])])
 
 
 class SummaryTests(HarnessTestCase):

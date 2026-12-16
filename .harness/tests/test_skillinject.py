@@ -460,3 +460,15 @@ class CostTests(InjectCase):
         self.assertIn("acme-bulk-001", text)
         print(f"\nskill_hint with 200+ skills, best of 5: {best * 1000:.1f} ms")
         self.assertLess(best, 0.15)  # the line is 50 ms on a quiet machine; the check here is only that nothing grew out of shape (three times the line, for a busy one)
+
+    def test_what_a_chat_remembers_keeps_the_order_it_was_told_in(self) -> None:
+        """Not the order of a set: that changes with each process's hash seed, so the service and a hook process kept different names past TOLD_MAX (test_hookequiv)."""
+        for number in range(30):
+            self.skill(self.kb / "company" / "skills", f"acme-bulk-{number:03d}", f"Bulk {number}. Use when a dev task needs bulk {number}.", "task-kind: dev\n")
+        self.new()
+        old = [f"zz-gone-{n:02d}" for n in range(40, 0, -1)]  # told before, in an order no sort gives
+        chat: Dict[str, Any] = {"modules": {"task": {"skills_told": {"task": TASK, "names": list(old)}}}}
+        tasklife.skill_hint(self.root, self.data(), chat)
+        names = chat["modules"]["task"]["skills_told"]["names"]
+        self.assertEqual(names[:len(old)], old)
+        self.assertIn("acme-bulk-000", names[len(old):])

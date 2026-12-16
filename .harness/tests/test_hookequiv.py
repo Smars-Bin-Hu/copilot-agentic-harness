@@ -44,11 +44,11 @@ import hookclient
 HERE = Path(__file__).resolve().parent
 
 # Run by default: the files that send the most hook calls through the gate and the task hooks, and what those reach: the gate in all its parts (rules, lists, external programs, git, approvals, the super agent, red team, the hook
-# key and the root-level files), the breaker, the observer, admin mode, the outbox and the language, the task hooks (autorun, rules) and the pins of a held call, the connections; and the small files of other areas (under a
+# key and the root-level files), the breaker, the observer, admin mode, the outbox and the language, the task hooks (autorun, rules, the skills a prompt is told of: a long-lived service keeps the skill cache, a hook process reads it) and the pins of a held call, the connections; and the small files of other areas (under a
 # minute each: sessions replayed, map-reduce, the agents, the stages of a task, the eval check, the knowledge base status). About 13 minutes with 4 at once.
 HOOK_TESTS = (
     "test_gate", "test_gate_lists", "test_gate_external", "test_gate_git", "test_gate_approval", "test_gate_ask", "test_gate_super", "test_gate_redteam", "test_keyguard", "test_open_pick",
-    "test_breaker", "test_observe", "test_admin", "test_outbox", "test_language", "test_accept", "test_c13_d5",
+    "test_breaker", "test_observe", "test_admin", "test_outbox", "test_language", "test_accept", "test_c13_d5", "test_skillinject",
     "test_autorun_hooks", "test_taskrules", "test_connections", "test_connection_find",
     "test_readers", "test_taskagents", "test_rewind", "test_health", "test_wait", "test_evidence", "test_taskfork", "test_evalcheck", "test_kbstatus", "test_c12_fc", "test_autorun_spend", "test_subagents", "test_testdefects", "test_taskinbox",
     "test_jobwatch", "test_ado_pr", "test_ado_pipelines", "test_writepass", "test_assisted", "test_checker", "test_git_card", "test_terminal_card", "test_approvedrun", "test_fixkind", "test_waitforeground", "test_wrongcode", "test_page_contradictions", "test_promote_push",
@@ -114,6 +114,9 @@ HEX12 = re.compile(r"^[0-9a-f]{12}$")
 HEX6 = re.compile(r"(?<![0-9A-Za-z])[0-9A-F]{6}(?![0-9A-Za-z])")
 HANDLE = re.compile(r"(?<![0-9A-Za-z])W-[0-9A-F]{8}(?![0-9A-Za-z])")  # 1.9.2 (U12): the agent's handle for a held call (`approvals.HANDLE_PREFIX` and 4 random bytes): a random name like the code, and it is in the entry, in the draft's file name and in the text the agent reads
 SKIPPED_FILES = ("hookserve.json", "hookserve.json.part", "hookclient.jsonl")  # the service's own, and the trace of the hook process that asked it (the local path has none; it is checked apart, `trace_problem`)
+# (1.9.44) and the skill cache (`core.skillcatalog._Cache`): what it holds is no judgement. It keeps each SKILL.md by `[size, mtime_ns, inode]` and only files older than
+# `FRESH_NS`, so the second judge, after `restore` copied the tree back (new inodes) and some seconds later, finds other entries. What the agent is told is compared in the output and the chat's state.
+SKIPPED_FILES += ("skillcache.json",)
 MOST_SERVED = 0.8  # of all the calls, at least this part must have been judged by the service
 # The reasons a call may not be judged by the service in this run, and why (a reason that is not here is a fault of the service or of the way the test calls it).
 ALLOWED_FALLBACKS: Dict[str, str] = {}

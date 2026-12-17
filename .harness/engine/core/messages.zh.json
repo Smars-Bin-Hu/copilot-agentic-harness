@@ -5935,6 +5935,7 @@
   "gate.checker.why.unsure": "检查员不确定它会做什么，所以由用户决定。",
   "gate.checker.why_error": "harness 的检查员没有给出能用的回答。{why}",
   "gate.checker.why.deletes": "它会删除当前任务 DEV/ 文件夹以外的东西，所以由用户决定。",
+  "gate.checker.why.outside": "它会写这台电脑上工作区和临时文件夹以外的文件（{paths}），所以由用户决定。",
   "gate.checker.why.network": "它会连到不属于任何 connection 的主机，所以由用户决定。",
   "gate.checker.why.remote": "它会在另一台电脑上运行命令，所以由用户决定。",
   "gate.checker.why.later": "它会改变后面的命令实际运行什么（例如 PATH），所以由用户决定。",

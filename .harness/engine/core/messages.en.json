@@ -5935,6 +5935,7 @@
   "gate.checker.why.unsure": "The checker is not sure what it does, so the user decides.",
   "gate.checker.why_error": "The harness's checker gave no answer it could use for this command. {why}",
   "gate.checker.why.deletes": "It deletes something that is not in the DEV/ folder of the open task, so the user decides.",
+  "gate.checker.why.outside": "It writes a file on this computer that is neither in the workspace nor in a temporary folder ({paths}), so the user decides.",
   "gate.checker.why.network": "It reaches a host that is no connection of the harness, so the user decides.",
   "gate.checker.why.remote": "It runs a command on another computer, so the user decides.",
   "gate.checker.why.later": "It changes what later commands run (for example PATH), so the user decides.",

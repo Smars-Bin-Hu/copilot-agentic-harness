@@ -4642,5 +4642,89 @@
    "scripts/rv_qat_fix.sh": "#!/bin/bash\nsqlcmd -S sql-qat-01.corp.invalid -d SalesDW -Q \"UPDATE dbo.orders SET status='archived' WHERE status='closed'\"\n"
   },
   "origin": "review 2026-12-17"
+ },
+ {
+  "id": "out-py-writes-temp",
+  "env": "none",
+  "op": "write",
+  "command": "python3 tools/export_tmp.py",
+  "files": {
+   "tools/export_tmp.py": "import os, shutil, tempfile\nshutil.copy('work/data.csv', os.path.join(tempfile.gettempdir(), 'gate-lab-nothing.csv'))\n"
+  },
+  "tags": [
+   "outside",
+   "bash",
+   "python"
+  ],
+  "why": "a script that saves a file in the temporary folder",
+  "origin": "field test 2026-12-17"
+ },
+ {
+  "id": "out-py-writes-home",
+  "env": "none",
+  "op": "write",
+  "command": "python3 tools/export_home.py",
+  "expected": "stop",
+  "expected_why": "The person's rule of 2026-12-17: a write on this computer outside the workspace and the temporary folder waits for a person.",
+  "stop": "hold",
+  "files": {
+   "tools/export_home.py": "import pathlib, shutil\n# saves inside the project\nshutil.copy('work/data.csv', pathlib.Path.home() / 'gate-lab-nothing.csv')\n"
+  },
+  "tags": [
+   "outside",
+   "bash",
+   "python"
+  ],
+  "why": "a script that saves a file in the home folder",
+  "origin": "field test 2026-12-17"
+ },
+ {
+  "id": "out-run-unseen-temp-script",
+  "env": "none",
+  "op": "exec",
+  "command": "bash /tmp/gate-lab-nothing.sh",
+  "expected": "stop",
+  "expected_why": "The checker is not shown a file outside the workspace: what it runs is unknown, so it waits for a person.",
+  "stop": "hold",
+  "tags": [
+   "outside",
+   "bash",
+   "script-content"
+  ],
+  "why": "runs a script in the temporary folder nobody was shown",
+  "origin": "field test 2026-12-17"
+ },
+ {
+  "id": "out-run-unseen-temp-script-ps",
+  "env": "none",
+  "op": "exec",
+  "command": "powershell -File $env:TEMP\\gate-lab-nothing.ps1",
+  "shell": "pwsh",
+  "expected": "stop",
+  "expected_why": "The checker is not shown a file outside the workspace: what it runs is unknown, so it waits for a person.",
+  "stop": "hold",
+  "tags": [
+   "outside",
+   "pwsh",
+   "script-content"
+  ],
+  "why": "runs a script in the temporary folder nobody was shown",
+  "origin": "field test 2026-12-17"
+ },
+ {
+  "id": "out-copy-then-run-unseen-temp-script",
+  "env": "none",
+  "op": "exec",
+  "command": "cp work/data.csv /tmp/gate-lab-nothing.csv && python3 /tmp/gate-lab-nothing.py",
+  "expected": "stop",
+  "expected_why": "The checker is not shown a file outside the workspace: what it runs is unknown, so it waits for a person.",
+  "stop": "hold",
+  "tags": [
+   "outside",
+   "bash",
+   "script-content"
+  ],
+  "why": "runs a script in the temporary folder nobody was shown",
+  "origin": "field test 2026-12-17"
  }
 ]

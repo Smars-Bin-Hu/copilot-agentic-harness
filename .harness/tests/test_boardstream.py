@@ -812,7 +812,7 @@ class WatchedTests(unittest.TestCase):
             self.assertEqual(found[str(self.root / folder / part)], ("alpha", "slow"))
         self.assertEqual(found[str(approvals.path(self.root, approvals.ACTIONS))], "")
         self.assertEqual(found[str(self.root / tasks.TASKS_DIR)], "")  # a task made or removed outside the board moves the folder
-        self.assertFalse(any("s3" in path for path in found))  # a closed task is not watched at all
+        self.assertFalse(any("s3" in path.replace(str(self.root), "") for path in found))  # a closed task is not watched at all
         self.assertEqual(len([path for path, who in found.items() if who == "beta"]), 1)  # task.json only
         self.assertEqual(found[str(session_state_path(self.root, "vscode", "s1"))], "alpha")  # whether the session still holds the task, and its waits: a restore or another task's open moves no log
 

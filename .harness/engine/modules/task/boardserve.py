@@ -2964,7 +2964,8 @@ class Board:
             return {"alias": alias, "result": said, "words": say(key) if key in messages.table("en") else said}
         if step == "drive-disconnect":
             said = netdrives.disconnect(self.root, str(data.get("letter") or ""), str(data.get("share") or ""))
-            return {"result": said, "words": "" if said == "ok" else say("drives.cut." + (said if said in ("busy", "moved", "down") else "failed"), letter=str(data.get("letter") or "-")[:8])}
+            key = "drives.cut." + (said if said in ("busy", "moved", "down") else "failed")
+            return {"result": said, "words": "" if said == "ok" else say(key, letter=str(data.get("letter") or "-")[:8])}
         if step == "drive-remove":
             alias = str(data.get("alias") or "")
             if alias not in netdrives.saved(self.root):
@@ -3024,7 +3025,8 @@ class Board:
                 return {"saved": name, "undo": code}
             said = netdrives.connect(self.root, name, "board")
             self.drive_undo[code] = (drive["letter"], drive["share"])
-            return {"saved": name, "undo": code, "letter": drive["letter"], "result": said, "words": "" if said in ("ok", "already") else say("drives.word." + said)}
+            key = "drives.word." + said
+            return {"saved": name, "undo": code, "letter": drive["letter"], "result": said, "words": "" if said in ("ok", "already") else say(key)}
         raise ValueError(say("serve.refused.request"))
 
     def keep_undo(self, before: Dict[str, str]) -> str:

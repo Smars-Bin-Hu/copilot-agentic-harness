@@ -1466,7 +1466,7 @@ class MessageTests(unittest.TestCase):
             "wizard.c.way.by.", "wizard.c.way.why.",  # 1.9.22: wizard.js builds the key from where the proxy was found and from why the way to GitHub is closed (core/netway.py)
             "update.why.",  # self-update: ready.py builds the key from the failure code of the upgrade (network, timeout, git, badzip, version, write, mixed, busy)
             "waits.what.",  # 1.8.5: common.js startingTip builds the key from what the board sent (`starting.what`)
-            "drives.word.", "drives.why.", "drives.now.",  # Windows server pack: boardserve and servers.js build the key from how connecting a network drive ended (core/winnet.word)
+            "drives.word.", "drives.why.", "drives.now.", "drives.cut.",  # Windows server pack: boardserve and servers.js build the key from how connecting a network drive ended (core/winnet.word)
             "waits.step.",  # 1.9.5 (start steps B): common.js stepsNode builds the short label from the step's name
             "desk.faces.go.",  # W9-12: common.js goWords builds the key from the kind of a go-on message the board sent (req, plan, promote, recover, review)
             "waits.intent.",  # 1.9.x step 51: intent.js builds the key from the in-progress word of the action table (actions.js `TABLE`: pausing, resuming ...)

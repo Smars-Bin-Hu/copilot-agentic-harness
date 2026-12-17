@@ -831,7 +831,7 @@
   "promote.hint.set_branch": "用 `task set-branch --branch feature/<名字>` 设一个。",
   "promote.hint.rename_branch": "换一个分支名（`task set-branch`），或先处理掉那个分支。",
   "promote.hint.drop": "把它从 DEV/ 里拿掉。",
-  "promote.hint.stray": "要 promote：放到 DEV/<仓库名>/<路径> 下。在服务器上跑、不 promote 的脚本：用 mv 移到 DEV/_server/<路径>。笔记：移到任务目录根下（DEV/ 之外）。空目录留着就行，不要 rmdir（删除要用户确认），再重新 --dry-run。",
+  "promote.hint.stray": "要 promote：放到 DEV/<仓库名>/<路径> 下。在服务器上跑、不 promote 的脚本：用 mv 移到 DEV/_server/<路径>。笔记：移到任务目录根下（DEV/ 之外）。空目录可以自己删，再重新 --dry-run。",
   "task.not_started": "任务 `{task}` 还没有开始。先运行 `{command} task open {name} --session-id <会话 id>`。",
   "task.damaged": "任务 `{task}` 读不了：它的文件 {file} 已损坏。这个任务的内容都无法显示或修改，它也不是一个还没开始的任务。需要人从副本恢复这个文件；任务的其他文件没有被动过。",
   "task.closed.bare": "任务已经关闭。要接着做，运行 `{command} task open {name} --session-id <会话 id>`。",

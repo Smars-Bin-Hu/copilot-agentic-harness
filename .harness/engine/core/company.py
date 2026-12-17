@@ -1,7 +1,7 @@
 """The company's own content: `<knowledge base>/company/`, kept apart from the harness so that a copy of the harness stays clean.
 
   company/company.json      { "skill_prefix": "<word>" }
-  company/standards/        code-standards.md, read where it is (`standards.py`)
+  company/standards/        code-standards.md and the other rules files, read where they are (`standards.py`)
   company/skills/           `<prefix>-<name>/`, read where they lie (2.0: `core.skillcatalog`; before 2.0 they were copied to `.github/skills/`, so Copilot listed them in every chat)
   company/instructions/     `<name>.instructions.md`, any number, copied to `.github/instructions/` as `<skill_prefix>-<name>.instructions.md` (1.7.38), for the same reason;
                             `knowledgebase.instructions.md` keeps its name: it replaces the one the harness ships. A file that left the content is taken back by a sync a person asked for
@@ -552,8 +552,9 @@ def layout(kb: Path) -> List[Dict[str, Any]]:
         out.append({"key": "instructions", "ok": False, "count": 0, "text": say("setup.layout.moved", found=near[0], wanted=guide) if near else say("setup.layout.instructions.none", wanted=guide)})
     rules = f"{targets.COMPANY_DIR}/{standards.COMPANY_FILE}"
     near = misplaced(kb, "standard", rules)
-    if (kb / rules).is_file():
-        out.append({"key": "standards", "ok": True, "count": 1, "text": say("setup.layout.standards")})
+    many = len(standards.rule_files(company / standards.COMPANY_FOLDER))
+    if many:
+        out.append({"key": "standards", "ok": True, "count": many, "text": say("setup.layout.standards")})
     elif near or company.is_dir():
         out.append({"key": "standards", "ok": False, "count": 0, "text": say("setup.layout.moved", found=near[0], wanted=rules) if near else say("setup.layout.standards.none", wanted=rules)})
     if company.is_dir():

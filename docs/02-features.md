@@ -96,6 +96,7 @@ Nothing is checked by default. When you pick a number in the **Subagents** windo
 
 - **Who checks**: the subagent reviewer. It has not seen the author's reasoning and looks only at the requirement (`REQ.md`, `PLAN.md`), the work and the diff. It has no edit tools. It is a new reviewer every time.
 - **When it checks**: when the agent calls the work finished, not when it stops. For work that goes back to a repository that is `task promote --dry-run`, after the self-test on DEV; for any other task it is `task deliver`. The harness opens the check itself (a snapshot is saved and the review package written) and tells the agent to call the reviewer. The agent's answer to a question starts no check. Without checks on, the call is refused.
+- **Your code standards come before both**: once your company has written rules, a development or fix task gets no promote plan, and no check opens, until every rule has a verdict on the code as it is now. This holds with the checks off too. See [Code standards](03-configure.md#code-standards).
 - **The self-test comes first**: for a development or fix task, no check is opened while `RUNS/DEV/` has no record, or only one older than the code, unless the plan's line `Self-test on DEV:` says it is skipped and why.
 - **The verdict**: the first line of the reviewer's answer is `VERDICT: PASS` or `VERDICT: FAIL`, and every finding after it has "file:line" (the line number is approximate). A hook saves the answer as written, as `REVIEW/round-NNN/verdict.md`; the agent cannot change it.
 - **Not passed**: the agent fixes the findings itself and checks again. While no result file changed since the FAIL, a new check is refused and none is used. From the 2nd check on the reviewer reports only what affects correctness.
@@ -252,7 +253,8 @@ Ask in your own words; the agent picks the skill (it asks first for the ones mar
 | Know what a change touches before the plan | `generic-impact-analysis` |
 | Be asked every question first, until nothing is unclear | `generic-grill-me` |
 | Keep what a task taught for the next time | `generic-capture-knowledge` (asks first) |
-| Check code against your company's standards | `generic-code-standards` (asks first) |
+| Check code against your company's standards | `generic-code-standards` (runs by itself before a promote, once you have written rules) |
+| Add a rule to your company's standards, or clean them up | `generic-build-company-standards` (say the rule in your own words) |
 | Read a lot in parallel | The Parallel subagents switch; the agent starts the readers |
 | Change files in parallel | `harness task subagents set --workers 2` |
 | Let the agent work down a list unattended (beta) | `/harness-autorun`; start it on the task page |

@@ -54,6 +54,45 @@ class RulesTests(unittest.TestCase):
         self.assertEqual(standards.rules(self.root), [])
 
 
+class SeveralFilesTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.folder = self.root / "knowledge-base" / "company" / "standards"
+        (self.folder / "templates").mkdir(parents=True)
+
+    def put(self, name: str, text: str) -> None:
+        (self.folder / name).write_text(text, encoding="utf-8")
+
+    def test_every_rules_file_is_read_the_code_standards_first(self) -> None:
+        self.put("deployment.md", RULE.replace("R1", "DEP1"))
+        self.put("code-standards.md", RULE)
+        self.assertEqual([item["title"] for item in standards.rules(self.root)], ["R1 Lower snake case", "DEP1 Lower snake case"])
+        self.assertEqual(standards.shown(self.root), "knowledge-base/company/standards/*.md")
+
+    def test_a_note_a_readme_and_a_template_are_no_rules(self) -> None:
+        self.put("sql.md", RULE)
+        self.put("notes.md", "# Notes\n\n### A heading\n\nText.\n")
+        self.put("README.md", RULE)
+        self.put("templates/proc.md", RULE)
+        self.assertEqual([path.name for path in standards.sources(self.root)], ["sql.md"])
+        self.assertEqual(standards.shown(self.root), "knowledge-base/company/standards/sql.md")
+
+    def test_with_no_rule_in_the_knowledge_base_the_file_of_the_harness_is_read(self) -> None:
+        write(self.root, RULE)
+        self.put("notes.md", "# Notes\n")
+        self.assertEqual(standards.sources(self.root), [self.root / standards.STANDARDS_FILE])
+
+    def test_an_id_used_in_two_files_is_found(self) -> None:
+        self.put("sql.md", RULE)
+        self.put("python.md", "### R1 Spaces only\n- **Applies to**: `*.py`\n- **Rule**: no tabs.\n\n### R2 One\n- **Applies to**: `*`\n- **Rule**: x.\n")
+        self.assertEqual(standards.repeated(standards.rules(self.root)), ["R1"])
+
+    def test_the_template_of_the_skill_is_a_rule_the_harness_reads(self) -> None:
+        self.put("sql.md", (REPO / ".github/skills/generic-build-company-standards/templates/standard.md").read_text(encoding="utf-8"))
+        self.assertEqual([item["missing"] for item in standards.rules(self.root)], [[]])
+
+
 class HintTests(TaskCase):
     def test_a_task_that_may_change_code_hears_of_the_standards_only_when_there_are_some(self) -> None:
         self.new(kind="dev")
@@ -68,10 +107,10 @@ class HintTests(TaskCase):
 class DoctorTests(TargetCase):
     def test_doctor_says_whether_standards_are_plugged_in_and_warns_about_a_rule_that_cannot_be_checked(self) -> None:
         out = self.cli("doctor").stdout
-        self.assertIn("没有接入代码规范", out)
+        self.assertIn("没有接入公司规范", out)
         write(self.root, RULE + "\n### R2 No tabs\n- **Rule**: spaces only.\n")
         out = self.cli("doctor").stdout
-        self.assertIn("已接入 2 条代码规范", out)
+        self.assertIn("已接入 2 条公司规范", out)
         self.assertIn("R2 No tabs", out)
 
 

@@ -1344,6 +1344,9 @@ def check_standards(report: Report, root: Path) -> None:
         report.ok(say("doctor.standards.none", file=standards.shown(root)))
         return
     report.ok(say("doctor.standards.ok", count=len(found), file=standards.shown(root)))
+    twice = standards.repeated(found)
+    if twice:
+        report.warn(say("doctor.standards.repeated", file=standards.shown(root), names=", ".join(twice[:5])))
     bad = [item for item in found if item["missing"]]
     if bad:
         fields = ", ".join(sorted({name for item in bad for name in item["missing"]}))

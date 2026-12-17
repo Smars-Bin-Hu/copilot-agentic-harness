@@ -408,6 +408,11 @@ class MarkdownTests(unittest.TestCase):
         self.assertEqual(tree[5]["items"][1]["date"], "2026-11-10")
         self.assertEqual((tree[6]["t"], tree[6]["align"]), ("table", ["center", "right"]))  # G9
 
+    def test_the_zh_now_mark_of_the_template_is_read_as_now(self) -> None:  # the zh TODO template writes `← 现在`
+        items = mdtree.parse("# TODO\n\n- [x] 一\n- [ ] 二 (files: DEV/a.sql) ← 现在\n")["blocks"][1]["items"]
+        self.assertEqual((items[0].get("now", False), items[1]["now"]), (False, True))
+        self.assertNotIn("现在", str(items[1]["spans"]))
+
     def test_names_with_underscores_stay_names(self) -> None:
         self.assertEqual(mdtree.spans("usp__load__orders and snake_case_name"), [{"t": "text", "v": "usp__load__orders and snake_case_name"}])
 

@@ -9,38 +9,12 @@ Nobody can be asked while autorun runs. Ask everything here, with `generic-grill
 | A task, at the full tier | `harness task status` | No task: use the skill `harness-my-task`. Not full: `harness task upgrade --tier full` |
 | A clear requirement | Read `REQ.md`, look at "Done when" | Complete it with the user. If the standard cannot be put in words, autorun does not fit |
 | An approved plan | `harness task status` | Write `PLAN.md`; the person approves it |
-| Steps in `TODO.md` | Read it | Break the work down as below |
+| Steps in `TODO.md` | Read it | Write or fix them as below |
 | The files to change are fetched | They are under `DEV/` | `harness task fetch <repository>/<path>` |
 
-## How to write the steps in `TODO.md`
+## The steps in `TODO.md`
 
-The worker starts every step with an empty head. A step must carry what it needs.
-
-- One step, one line, one task: `- [ ] <what to do> (PLAN §<section>)`.
-- Name the `PLAN.md` section the step follows. The worker reads that section, not the whole plan.
-- Name the file to change and what comes out, so a step can be told done or not.
-- If the step's SOP names a check, say so. The worker runs it before it hands back.
-- When the step changes files, end it with `(files: path, path)` (last on the line), the paths relative to the task folder (`DEV/...`). A step that only reads has none. A step with no `(files: ...)` still gets the level's worker model. Workers are handed steps by these files, and two steps with the same file never run at the same time.
-- Order at the end of the line: `(PLAN §x)`, then `(model: <id>)`, then `(files: ...)`, then `[check]` where the step has a checkpoint. For a hard step, add `(model: <id>)` of a stronger model; a model below Sonnet is not taken (workers run on Sonnet at medium thinking at least). `<id>` has no space and no bracket. Leave it out for the rest: they use the default model. (`(needs: N)` is written later, by the agent in the run, and goes last.)
-- Order by what depends on what.
-- Put `[check]` on the steps after which the work should be checked, by the size of the work: after a risky step, or after a group of steps that make one result. About one per 3 to 5 steps. The last step always has a checkpoint, so leave it out there. A checkpoint is a barrier: no step after it starts before it has passed. Each checkpoint is checked by the independent reviewer when checks are on, and by a self-check when they are off.
-- Do not write the check or the promote as steps. The loop does the checks at the checkpoints and the promote after the last one.
-- No step like "check with the user": nobody is there. A point that needs a person goes into `QUESTIONS.md` during the run, or is asked now.
-- About 5 to 15 steps.
-
-Good:
-
-```text
-- [ ] Add the column delay_minutes in DEV/sim_repo/sql/orders_delay.sql (PLAN §2) (files: DEV/sim_repo/sql/orders_delay.sql)
-- [ ] Rewrite the date join in DEV/sim_repo/sql/load_orders.sql, run the row-count check in the SOP (PLAN §3.2) (model: claude-opus-5.5) (files: DEV/sim_repo/sql/load_orders.sql) [check]
-```
-
-Bad:
-
-```text
-- [ ] Develop
-- [ ] Check the definition with the user
-```
+They are written as in [todo-steps.md](../../harness-my-task/references/todo-steps.md), the same for every plan. A plan written before autorun was thought of may fall short: read `TODO.md` against that page, and fix the steps that do not hold (no `(PLAN §x)`, too broad, a "check with the user" step, no `[check]` in a long list). `TODO.md` is not part of the approval, so this needs no new approval; a change to `PLAN.md` does.
 
 ## What to ask the user before switching on
 

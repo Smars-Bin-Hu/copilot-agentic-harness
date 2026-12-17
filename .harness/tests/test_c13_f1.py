@@ -106,7 +106,7 @@ class UnreadablePackTests(English, ListedCase):
         (self.root / ".harness" / "policies" / "connections.company.json").write_text(json.dumps({"connections": {}}), encoding="utf-8")
         self.spoil()
         self.assertEqual([one["pack"] for one in toolpacks.faults(self.root)], [])
-        reason = self.refused('sqlcmd -S elsewhere -Q "SELECT 1"')  # merged with C13 F2: a program a type declares with no connection of its type is refused (no card, no hold); it is not held for the faulty file
+        reason = self.stopped('sqlcmd -S elsewhere -Q "SELECT 1"')  # merged with C13 F2: a program a type declares with no connection of its type; it is not held for the faulty file
         self.assertNotIn("toolpack.json", reason)
         self.runs("ls")
 

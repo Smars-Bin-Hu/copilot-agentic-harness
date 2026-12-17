@@ -278,7 +278,7 @@ class AsShapeTests(lists.ListedCase):
         inner = f"harness as acmedw-dev {self.DROP}"
         for line in (f"bash -c '{inner}'", f"sh -c '{inner}'", f"env X=1 bash -c '{inner}'", f"pwsh -NoProfile -Command '{inner}'", f"cmd /c '{inner}'", f"eval '{inner}'", f"nohup bash -c '{inner}'",
                      f"bash -c {shlex.quote(f'bash -c {shlex.quote(inner)}')}", f"harness wait --run {shlex.quote(inner)} --until x", f"harness as acmedw-dev -- bash -c {shlex.quote(inner)}", f"echo {shlex.quote(inner)} | bash", f"bash <<'EOT'\n{inner}\nEOT"):
-            self.assertEqual(self.answer(line), "refused", line)
+            self.assertEqual(self.answer(line), "held" if line.startswith("echo ") else "refused", line)  # 1.9.48: text another program prints for a shell is not read: a card (or the checker)
 
     def test_json_is_taken_away_before_the_program_sees_its_words(self) -> None:
         """`cli.py` drops every `--json` before it reads the other words, so `-Q --json "SELECT 1"` is `-Q "SELECT 1"`: judged as the program is given it."""
@@ -317,7 +317,7 @@ class AsShapeTests(lists.ListedCase):
         line = inner
         for _ in range(4):
             line = f"bash -c {shlex.quote(line)}"
-        reason = self.refused(line)
+        reason = self.stopped(line, drop_seen=False)
         self.assertIn(messages.text("gate.external.hidden.deep", program="sqlcmd"), reason)
         line = "echo hi"
         for _ in range(5):

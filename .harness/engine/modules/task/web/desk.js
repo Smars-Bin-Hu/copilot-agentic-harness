@@ -46,7 +46,20 @@
   let poller = null;  // pollEvery's handle: it says when its poll has stopped for good
   let owed = false, wake = false, pulledAt = 0;  // 1.9.x told: a pull that was put off (the person typed, a call ran, nobody looked) and is still due; the page was shown again; when the last pull began
   let checking = false, checkedAt = "", waitedAt = Date.now(), late = null, routeWait = false, wantRound = 0, wantTab = "";  // wantRound, wantTab: the earlier round (and tab) the page waits to show while `rounds` has not come; checking: the footer says "checking" (the page was shown again); checkedAt: the last answer for the core; late: a drawing put off while the person types
-  const typingNow = () => document.activeElement && ["TEXTAREA", "INPUT"].includes(document.activeElement.tagName);
+  // The person types in a field of this window: a drawing waits. Not when the window has no focus (an input keeps `activeElement` after the person went to another window: a card that needs them was not drawn
+  // until a reload), and not for longer than TYPING_CAP, except while a word is being composed (an input method). The drawing keeps what was typed (`draw`).
+  const TYPING_CAP = 20000;
+  let typingSince = 0, composing = false;
+  if (typeof document.addEventListener === "function") { document.addEventListener("compositionstart", () => { composing = true; }); document.addEventListener("compositionend", () => { composing = false; }); }
+  const typingNow = () => {
+    const field = document.activeElement;
+    if (!field || !["TEXTAREA", "INPUT"].includes(field.tagName) || (typeof document.hasFocus === "function" && !document.hasFocus())) { typingSince = 0; return false; }
+    if (composing) return true;
+    if (!typingSince) typingSince = Date.now();
+    if (Date.now() - typingSince < TYPING_CAP) return true;
+    typingSince = Date.now();  // drawn now; the next drawing may wait again
+    return false;
+  };
   const notLoaded = (part) => Boolean(loader) && !desk.past && !loader.loaded(part);
   // A tab whose part has not come: it is there when `hints` says so (the strip shows it with a spinner where the count will be). undefined: no waiting, the page decides as before.
   const hubWait = (tab) => (loader && !desk.past && PARTS.hinted(tab) && !loader.ready(PARTS.strip(tab)) ? Boolean((full.hints || {})[tab]) : undefined);
@@ -3373,6 +3386,15 @@
   // A redraw changes the parts of the page that depend on the data: the header is changed in place (paintHead), the card of waits, the tabs and the open tab are made again. A list or a code window that
   // scrolls by itself (marked `data-keep`) is put back where it was, and so is the focus on a tab. A text box marked `data-keep` that the person is typing in gets its focus and its caret back too
   // (1.6.107: a picture pasted into the results made the box start again at its top, with no focus).
+  const FIELDS = "input[type=text],input:not([type]),input[type=search],textarea";
+  const fieldSign = (node) => [node.tagName, node.className, node.getAttribute("placeholder") || "", node.getAttribute("aria-label") || ""].join("|");
+  function fieldPlace(node) {  // the kind of a field and its number among the fields of that kind
+    const sign = fieldSign(node);
+    return {sign, index: [...app.querySelectorAll(FIELDS)].filter((one) => fieldSign(one) === sign).indexOf(node)};
+  }
+  function fieldAt(place) {
+    return place && place.index >= 0 ? [...app.querySelectorAll(FIELDS)].filter((one) => fieldSign(one) === place.sign)[place.index] || null : null;
+  }
   function draw(keepScroll, chromeOnly) {
     if (loader) loader.focus(current, Boolean(desk.past) || routeWait);  // 1.9.x parts: the parts of the open tab come first
     docOutputs = 0;  // the same block keeps the same id from one drawing to the next
@@ -3383,8 +3405,8 @@
     const focused = document.activeElement && document.activeElement.closest ? document.activeElement.closest("[data-key]") : null;
     const focusKey = focused && ui.tabs.contains(focused) ? focused.dataset.key : "";
     const field = document.activeElement;
-    const typing = field && app.contains(field) && field.dataset && field.dataset.keep && typeof field.selectionStart === "number"
-      ? {key: field.dataset.keep, start: field.selectionStart, end: field.selectionEnd, way: field.selectionDirection || "none"} : null;
+    const typing = field && app.contains(field) && typeof field.selectionStart === "number"  // a field with no `data-keep` is found again by its place among fields like it; its text is put back
+      ? {key: (field.dataset && field.dataset.keep) || "", place: fieldPlace(field), value: field.value, start: field.selectionStart, end: field.selectionEnd, way: field.selectionDirection || "none"} : null;
     paintHead();
     paintLive();
     if (typeof AUTORUN !== "undefined") AUTORUN.watch({task: desk.name, run: served() && !saved && !desk.past && Boolean(desk.autorun || desk.autorun_run), on: Boolean(desk.autorun), onTrace: traceAt});
@@ -3398,8 +3420,9 @@
       h("footer", {title: footTip(checkedAt) || null}, footText(checkedAt), copyright())]);  // a null would be drawn as the word "null"
     if (focusKey) { const again = ui.tabs.querySelector('[data-key="' + focusKey + '"]'); if (again) again.focus({preventScroll: true}); }
     if (typing) {
-      const again = [...app.querySelectorAll("[data-keep]")].find((node) => node.dataset.keep === typing.key);
+      const again = typing.key ? [...app.querySelectorAll("[data-keep]")].find((node) => node.dataset.keep === typing.key) : fieldAt(typing.place);
       if (again && again !== field && typeof again.setSelectionRange === "function") {
+        if (again.value !== typing.value) { again.value = typing.value; again.dispatchEvent(new Event("input", {bubbles: true})); }  // the text the person typed, also where the page keeps no copy of it
         again.focus({preventScroll: true});
         try { again.setSelectionRange(typing.start, typing.end, typing.way); } catch (error) { /* a field that takes no range */ }
       }
@@ -3486,7 +3509,7 @@
       document.addEventListener("visibilitychange", () => { if (!document.hidden) loader.look(); });  // 1.9.x: the person came back: the first poll is built, not answered from the memo
     }
     // 1.9.x parts: end
-    const typing = () => document.activeElement && ["TEXTAREA", "INPUT"].includes(document.activeElement.tagName);  // a redraw would take the focus from what the person is typing
+    const typing = typingNow;  // a redraw would take the focus from what the person is typing
     if (typeof LIVE !== "undefined") {  // the stream is asked every second, the page every few: when the chat starts or stops waiting the rest follows at once, or the two say different things for a moment
       let chat = "";
       LIVE.onChange(() => {

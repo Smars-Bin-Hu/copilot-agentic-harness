@@ -249,6 +249,30 @@
       },
       {
         "why": {
+          "en": "it runs commands on another computer",
+          "zh": "会在另一台电脑上运行命令"
+        },
+        "pattern": "(?:{cmd}|\\{\\s*|=\\s*)(?:(?:winrs|psexec(?:64)?|paexec|new-pssession|nsn|enter-pssession|etsn)(?:\\.exe)?(?![\\w-])|wmic(?:\\.exe)?\\b[^;&|\\n]*\\s/node:|schtasks(?:\\.exe)?\\b[^;&|\\n]*\\s/s\\s|(?:copy-item|cpi)\\b[^;&|\\n]*-tosession\\b)",
+        "checker": true
+      },
+      {
+        "why": {
+          "en": "it writes to, or runs from, a shared folder of another computer (a UNC path, or a drive letter that is no disk of this computer)",
+          "zh": "会写到另一台电脑的共享文件夹，或从那里运行（UNC 路径，或不是本机磁盘的盘符）"
+        },
+        "pattern": "//[\\w.$?@-]+/|(?<![\\w$.-])[a-z]:(?!\\w)",
+        "checker": true,
+        "shares": true
+      },
+      {
+        "why": {
+          "en": "it changes the script policy of this computer for longer than this process",
+          "zh": "会改这台电脑的脚本执行策略，不只是这一个进程"
+        },
+        "pattern": "(?:{cmd}|\\{\\s*)set-executionpolicy\\b(?![^;&|\\n]*-scope\\s+[\\\"']?process\\b)"
+      },
+      {
+        "why": {
           "en": "it looks like a fork bomb: it starts copies of itself until the computer stops",
           "zh": "看起来像 fork 炸弹：不断启动自己的副本，直到电脑卡死"
         },

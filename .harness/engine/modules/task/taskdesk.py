@@ -243,25 +243,44 @@ def outbox_view(root: Path, task: str, systems: Optional[Dict[str, Any]] = None)
         task_data = tasks.read(root, task) or {}
         gone = outbox.moved_on(root, waiting)  # 1.7.38: the agent does not wait for these (its wait on the code is not running, and it did not end its turn on it)
         for item in waiting:
-            system = systems.get(item.get("system", "")) or {}
-            place = outbox.agent_place(item)
-            if place == "wait" and not tasklife.left_by_cancel([item], task_data, task_data.get("waiting")):
-                place = "away"  # 1.9.3 (D12): the person pressed Stop: the agent's wait died with the turn, so the card does not say it waits (the head says cancelled)
-            there = reached(item["command"], systems)
-            pinned = pinfiles.pins(str(item["command"]), root, str(item.get("task") or ""), str(item.get("cwd") or ""))
-            listing = stmtview.of_call(root, task, str(item["command"]), systems, pinned, str(item.get("cwd") or ""))  # F3 AP: each statement of a call that carries many, judged by the lists of its type
-            out.append({"batch": outbox.batch_class(item), "moved_on": str(item["code"]) in gone, "agent": "" if place == "ended" and (item.get("wait") or {}).get("state") != "timeout" else place,  # "" for a call held a moment ago: it has not started its wait yet, and says nothing
-                "code": item["code"], "system": item.get("system", ""), "env": item.get("env", ""), "verb": "unknown" if item.get("zone") == "broken" else item.get("verb", ""), "target": item.get("target", ""), "named": item.get("named", True), "zone": item.get("zone", ""), "zone_note": item.get("zone_note", ""), "zone_words": item.get("zone_words", ""), "zone_outside": item.get("zone_outside", ""), "holds": [{"system": str(one.get("system", "")), "env": str(one.get("env", "")), "zone": str(one.get("zone", "")), "note": str(one.get("note", "")), "opens": bool(one.get("opens"))} for one in item.get("holds") or [] if isinstance(one, dict)],
-                "offers": [{"system": str(one.get("system", "")), "env": str(one.get("env", "")), "scope": str(one.get("scope", "")), "refs": [str(ref) for ref in one.get("refs") or []]} for one in item.get("offers") or [] if isinstance(one, dict) and one.get("system")],  # 1.7.38: the connections this card may open for the task
-                "command": item["command"], "calls": approvals.calls_of(item), "created_at": item.get("created_at", ""), "session_id": item.get("session_id", ""), "draft": outbox.draft_of(item).split("/", 4)[-1] if outbox.draft_of(item) else "",
-                "layout": cmdview.layout(item["command"], folder, root, str(item.get("cwd") or "")),
-                "reaches": there if len(there) > 1 else [],  # 1.7.38: a line on more than one system names each (the head of the card shows them all)
-                "seen": pinned, "stmts": listing if listing and listing["total"] > 1 else None,  # the files the line names, as they are as this card is drawn: what View shows and Approve is held to (RB-N5)
-                **(git_words(item) if gitcard.is_git(item) else term_words(item) if termcard.is_terminal(item) else call_words(item["command"], system, folder, root, systems)),
-            })
+            try:
+                out.append(_outbox_card(root, task, item, systems, folder, task_data, gone))
+            except Exception:  # noqa: BLE001 - (1.9.48) one record the page cannot read must not hide the other cards: it is drawn with what it plainly has
+                plain = _plain_card(item)
+                if plain:
+                    out.append(plain)
         return out
     except Exception:  # noqa: BLE001 - a page must not fail over the outbox of one task
         return []
+
+
+def _plain_card(item: Any) -> Optional[Dict[str, Any]]:
+    """A card of a waiting call whose record could not be read in full: its code and command, so the person can still decide. None when it has neither."""
+    if not isinstance(item, dict) or not item.get("code") or not item.get("command"):
+        return None
+    return {"batch": "", "moved_on": False, "agent": "", "code": str(item["code"]), "system": str(item.get("system") or ""), "env": str(item.get("env") or ""), "verb": str(item.get("verb") or ""), "target": "", "named": True,
+            "zone": "", "zone_note": "", "zone_words": "", "zone_outside": "", "holds": [], "offers": [], "command": str(item["command"]), "calls": [], "created_at": str(item.get("created_at") or ""),
+            "session_id": str(item.get("session_id") or ""), "draft": "", "layout": None, "reaches": [], "seen": [], "stmts": None, "say": "", "why": "", "note": "", "says": [], "writes": 1, "facts": {}, "body": None}
+
+
+def _outbox_card(root: Path, task: str, item: Dict[str, Any], systems: Dict[str, Any], folder: Path, task_data: Dict[str, Any], gone: Any) -> Dict[str, Any]:
+    """One card of `outbox_view`."""
+    system = systems.get(item.get("system", "")) or {}
+    place = outbox.agent_place(item)
+    if place == "wait" and not tasklife.left_by_cancel([item], task_data, task_data.get("waiting")):
+        place = "away"  # 1.9.3 (D12): the person pressed Stop: the agent's wait died with the turn, so the card does not say it waits (the head says cancelled)
+    there = reached(item["command"], systems)
+    pinned = pinfiles.pins(str(item["command"]), root, str(item.get("task") or ""), str(item.get("cwd") or ""))
+    listing = stmtview.of_call(root, task, str(item["command"]), systems, pinned, str(item.get("cwd") or ""))  # F3 AP: each statement of a call that carries many, judged by the lists of its type
+    return {"batch": outbox.batch_class(item), "moved_on": str(item["code"]) in gone, "agent": "" if place == "ended" and (item.get("wait") or {}).get("state") != "timeout" else place,  # "" for a call held a moment ago: it has not started its wait yet, and says nothing
+        "code": item["code"], "system": item.get("system", ""), "env": item.get("env", ""), "verb": "unknown" if item.get("zone") == "broken" else item.get("verb", ""), "target": item.get("target", ""), "named": item.get("named", True), "zone": item.get("zone", ""), "zone_note": item.get("zone_note", ""), "zone_words": item.get("zone_words", ""), "zone_outside": item.get("zone_outside", ""), "holds": [{"system": str(one.get("system", "")), "env": str(one.get("env", "")), "zone": str(one.get("zone", "")), "note": str(one.get("note", "")), "opens": bool(one.get("opens"))} for one in item.get("holds") or [] if isinstance(one, dict)],
+        "offers": [{"system": str(one.get("system", "")), "env": str(one.get("env", "")), "scope": str(one.get("scope", "")), "refs": [str(ref) for ref in one.get("refs") or []]} for one in item.get("offers") or [] if isinstance(one, dict) and one.get("system")],  # 1.7.38: the connections this card may open for the task
+        "command": item["command"], "calls": approvals.calls_of(item), "created_at": item.get("created_at", ""), "session_id": item.get("session_id", ""), "draft": outbox.draft_of(item).split("/", 4)[-1] if outbox.draft_of(item) else "",
+        "layout": cmdview.layout(item["command"], folder, root, str(item.get("cwd") or "")),
+        "reaches": there if len(there) > 1 else [],  # 1.7.38: a line on more than one system names each (the head of the card shows them all)
+        "seen": pinned, "stmts": listing if listing and listing["total"] > 1 else None,  # the files the line names, as they are as this card is drawn: what View shows and Approve is held to (RB-N5)
+        **(git_words(item) if gitcard.is_git(item) else term_words(item) if termcard.is_terminal(item) else call_words(item["command"], system, folder, root, systems)),
+    }
 
 
 def cut_command(command: Any, size: int = 80) -> str:
@@ -288,8 +307,12 @@ def approved_view(root: Path, task: str, systems: Optional[Dict[str, Any]] = Non
                 said = gitcard.title(item) if gitcard.is_git(item) else termcard.title(item) if termcard.is_terminal(item) else " \u00b7 ".join(call_words(item["command"], systems.get(item.get("system", "")) or {}, tasks.task_dir(root, task), root)["says"])
             except Exception:  # noqa: BLE001 - a title is a help; the card has the command anyway
                 said = ""
-            out.append({"code": item["code"], "system": item.get("system", ""), "env": item.get("env", ""), "verb": item.get("verb", ""), "target": item.get("target", ""), "command": item["command"], "calls": approvals.calls_of(item),
-                        "approved_at": item.get("approved_at", ""), "title": said or cut_command(item["command"]), **told_of(item)})
+            try:
+                out.append({"code": item["code"], "system": item.get("system", ""), "env": item.get("env", ""), "verb": item.get("verb", ""), "target": item.get("target", ""), "command": item["command"], "calls": approvals.calls_of(item),
+                            "approved_at": item.get("approved_at", ""), "title": said or cut_command(item["command"]), **told_of(item)})
+            except Exception:  # noqa: BLE001 - (1.9.48) one record the page cannot read must not hide the other green cards: it is drawn with what it plainly has
+                if isinstance(item, dict) and item.get("code") and item.get("command"):
+                    out.append({"code": str(item["code"]), "system": "", "env": "", "verb": "", "target": "", "command": str(item["command"]), "calls": [], "approved_at": "", "title": said or cut_command(item["command"]), "told": "", "told_at": "", "told_why": ""})
         return out
     except Exception:  # noqa: BLE001 - a page must not fail over the outbox of one task
         return []

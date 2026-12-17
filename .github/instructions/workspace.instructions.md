@@ -49,6 +49,7 @@ Every file has one of these places. Make no other top-level folder; a skill that
 - Code you only read (to understand it, or to write a knowledge base card from it): `task fetch --read`. It goes to `READ/<repository>/<path>`, not `DEV/`, so it never holds a promote back.
 - Do not write these directly: `.task/`, `REVIEW/`, `SNAPSHOT/`, `OUTBOX/`, `READ/`, `CHANGES.diff` and `PROMOTE-PLAN.diff` in a task folder, and `reports/` and `super/`. The CLI writes them, and a hook refuses.
 - A task folder is ignored by git, so search tools do not find the files in it. Read them by path, or use `ls` in the terminal.
+- Run a task's `.ps1` with `powershell -ExecutionPolicy Bypass -File <file>`. Never change the script policy of the computer: a lasting `Set-ExecutionPolicy` waits for the user.
 - A parent folder must exist before you create a file in it. Make it in the terminal: `mkdir -p` on macOS/Linux, `mkdir` on Windows.
 - Do not paste a whole file (`PLAN.md`, `PROMOTE-PLAN.diff`) into the conversation. When you point at a file, write the link with the path from the repository root, `[PLAN.md](.workspace/sandbox/tasks/<task>/PLAN.md)`: a path from the task folder does not open. Do not tell the user where to press to approve, and do not give the task page address unless the user asks.
 - `goals/<id>/` holds the records of the retired `/generic-goal-driven` (before 1.9.7). Do not start new ones: a long job is one task with a plan run by autorun.

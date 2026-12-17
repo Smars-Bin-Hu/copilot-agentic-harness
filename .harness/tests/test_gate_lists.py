@@ -83,6 +83,14 @@ class ListedCase(TaskCase):
         self.assertEqual(self.pending(), before, f"refused, nothing to approve: {command}")
         return out["permissionDecisionReason"]
 
+    def stopped(self, command: str, drop_seen: bool = True) -> str:
+        """Not let through: refused, or (1.9.48: the gate is not sure, `handler._unsure`) a card for the person. A line whose DROP the gate reads (`drop_seen`) is refused, never a card."""
+        if drop_seen and "DROP TABLE" in command:
+            return self.refused(command)
+        out = self.term(command)
+        self.assertEqual(out.get("permissionDecision"), "deny", command)
+        return out["permissionDecisionReason"]
+
     def open_connection(self) -> None:
         self.held(f'{SERVER} -Q "UPDATE t SET a = 1 WHERE b = 2"')  # a call on the write list: the card offers to open the connection
         code = approvals.pending(self.root, 10, file=approvals.ACTIONS)[-1]["code"]
@@ -192,16 +200,16 @@ class FileTests(ListedCase):
         self.held(f"{SERVER} -i {self.script(':listvar' + chr(10) + 'SELECT 1;' + chr(10), 'o.sql')}")
         self.runs(f"{SERVER} -i {self.script(':on error exit' + chr(10) + 'SELECT 1;' + chr(10), 'o2.sql')}")  # FR 23: this one only changes how sqlcmd reacts to an error
 
-    def test_an_included_file_is_judged_in_its_place_and_a_missing_one_asks(self) -> None:
+    def test_an_included_file_is_judged_in_its_place_and_a_missing_one_is_told(self) -> None:
         self.script("SELECT 2;\n", "inner.sql")
         self.runs(f"{SERVER} -i {self.script(':r ' + TASK + '/DEV/_manual/inner.sql' + chr(10) + 'SELECT 1;' + chr(10), 'outer.sql')}")
         self.script("!! x\n", "bad.sql")
         self.refused(f"{SERVER} -i {self.script(':r ' + TASK + '/DEV/_manual/bad.sql' + chr(10), 'o2.sql')}")
-        reason = self.held(f"{SERVER} -i {self.script(':r ' + TASK + '/DEV/_manual/gone.sql' + chr(10), 'o3.sql')}")
+        reason = self.refused(f"{SERVER} -i {self.script(':r ' + TASK + '/DEV/_manual/gone.sql' + chr(10), 'o3.sql')}")  # 1.9.48: no such file: told at once, no card
         self.assertIn("gone.sql", reason)
 
     def test_a_file_that_cannot_be_read_asks(self) -> None:
-        self.held(f"{SERVER} -i {TASK}/DEV/_manual/none.sql")
+        self.refused(f"{SERVER} -i {TASK}/DEV/_manual/none.sql")  # 1.9.48: no such file: told at once, no card
         path = self.script("select 1;\n")
         self.refused(f"echo 'DROP TABLE t' > {path}; {SERVER} -i {path}")  # 1.7.38 (C13 F2): another command of the line may write the file: refused, two calls
         self.held(f"cat {path}; {SERVER} -i {path}")  # the file named again by a command that only reads: asks, as before
@@ -232,10 +240,12 @@ class OpenedConnectionTests(ListedCase):
         self.refused(f"{SERVER} -i {self.script('UPDATE t SET a = 1 WHERE b = 2;' + chr(10) + ':connect prod' + chr(10), 'c.sql')}")
 
     def test_an_opened_connection_passes_a_script_off_the_lists_but_not_one_it_could_not_read(self) -> None:
-        self.held(f"{SERVER} -i {TASK}/DEV/_manual/missing.sql")  # closed: held
+        binary = self.script("SELECT 1;\x00\x01", "packed.sql")  # 1.9.48: a missing file is refused at once; a file that is not text is the one the gate cannot read
+        self.held(f"{SERVER} -i {binary}")  # closed: held
         self.open_connection()
         self.runs(f"{SERVER} -i {self.script('UPDATE t SET a = 1 WHERE b = 2;' + chr(10), 'w.sql')}")
-        self.assertEqual(self.term(f"{SERVER} -i {TASK}/DEV/_manual/missing.sql").get("permissionDecision"), "deny")  # a file the gate cannot read still waits (on the same card): it may hide `!!` (review 2026-11-25)
+        self.assertEqual(self.term(f"{SERVER} -i {binary}").get("permissionDecision"), "deny")  # a file the gate cannot read still waits (on the same card): it may hide `!!` (review 2026-11-25)
+        self.refused(f"{SERVER} -i {TASK}/DEV/_manual/missing.sql")  # no such file: refused, opened or not
         self.runs(f"{SERVER} -i {self.script(':listvar' + chr(10) + 'UPDATE t SET a = 1 WHERE b = 2;' + chr(10), 'o.sql')}")
 
     def test_the_card_of_a_held_call_offers_to_open_its_connection(self) -> None:

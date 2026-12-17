@@ -289,7 +289,7 @@ class LinearPatternTests(unittest.TestCase):
         size = handler.MAX_COMMAND
         policy = builtin.policy()
         compiled = gate_policy.Compiled(policy)
-        started = time.monotonic()
+        started = time.process_time()  # the work of this process: a busy machine does not fail it
         for unit in (" ", "\n", " \n", "\t", "a ; ", "-u", "token.", "sig", "a-", "pass ", "--pass ", "x=", "\"sig", "'"):
             for head in ("", "\"", "x=\"", "rm "):
                 text = (head + unit * size)[:size]
@@ -298,7 +298,7 @@ class LinearPatternTests(unittest.TestCase):
                     rule.search(text)
                 for rule, replacement in redact._RULES[:4]:
                     rule.sub(replacement, text)
-        self.assertLess(time.monotonic() - started, 10.0)
+        self.assertLess(time.process_time() - started, 10.0)
 
 
 if __name__ == "__main__":

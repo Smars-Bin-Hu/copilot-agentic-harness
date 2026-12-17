@@ -202,7 +202,7 @@ def too_many_waiting(n: object = None) -> str:
 
 def external_outbox(action: Any, command: str, handle: str, minutes: int, draft: str, offers: Any = None, changed: Any = None) -> str:
     where = say("gate.external.outbox_draft", draft=draft) if draft else say("gate.external.outbox_nodraft")
-    key = {"unread": "gate.external.input_unread", "twice": "gate.external.input_twice"}.get(getattr(action, "file_why", ""))  # 1.7.38: a file the gate could not judge made this a write
+    key = {"unread": "gate.external.input_unread", "twice": "gate.external.input_twice", "big": "gate.external.input_big", "binary": "gate.external.input_binary"}.get(getattr(action, "file_why", ""))  # 1.7.38: a file the gate could not judge made this a write
     gap = messages.gap()
     note = say(key, file=action.file) + gap if key else ""
     if getattr(action, "zone", "") == "broken":  # 1.7.38 (G-1): a file of the tool pack is faulty: the call waits, and the line says which file and what is wrong

@@ -154,6 +154,39 @@ class HoldTests(TerminalCardCase):
         self.assertEqual(self.entries(), [])
 
 
+class BadRecordTests(TerminalCardCase):
+    def test_one_record_the_page_cannot_read_does_not_hide_the_other_cards(self) -> None:
+        """1.9.48: one card of the task's list failed to build, and the page drew none of them."""
+        from unittest import mock
+        from modules.task import taskdesk
+
+        self.term("rm -r build")
+        self.term("rm -r dist")
+        real = taskdesk.term_words
+        with mock.patch.object(taskdesk, "term_words", side_effect=lambda item: real(item) if "dist" in item["command"] else 1 / 0):
+            view = taskdesk.outbox_view(self.root, TASK)
+        self.assertEqual(sorted(card["command"] for card in view), ["rm -r build", "rm -r dist"], "both cards: the bad one with what it plainly has")
+        plain = next(card for card in view if card["command"] == "rm -r build")
+        self.assertEqual((plain["code"], plain["layout"], plain["says"]), (next(item["code"] for item in self.entries() if item["command"] == "rm -r build"), None, []))
+
+    def test_one_approved_record_the_page_cannot_read_does_not_hide_the_other_green_cards(self) -> None:
+        """1.9.48: the same for `approved_view`: one green card that failed to build took the others with it."""
+        from unittest import mock
+        from modules.task import taskdesk
+
+        self.term("rm -r build")
+        self.term("rm -r dist")
+        codes = {item["command"]: item["code"] for item in self.entries()}
+        for code in codes.values():
+            approvals.approve(self.root, code, 10, file=approvals.ACTIONS)
+        real = taskdesk.approvals.calls_of
+        with mock.patch.object(taskdesk.approvals, "calls_of", side_effect=lambda item: real(item) if "dist" in item["command"] else 1 / 0):
+            view = taskdesk.approved_view(self.root, TASK)
+        self.assertEqual(sorted(card["command"] for card in view), ["rm -r build", "rm -r dist"], "both green cards: the bad one with what it plainly has")
+        plain = next(card for card in view if card["command"] == "rm -r build")
+        self.assertEqual((plain["code"], bool(plain["title"]), plain["calls"]), (codes["rm -r build"], True, []))
+
+
 class NoTaskTests(TerminalCardCase):
     def test_with_no_task_open_the_host_asks_as_before(self) -> None:
         """A card needs a task page to be drawn on and answered; with none open the host's own question is the only place a person can answer."""

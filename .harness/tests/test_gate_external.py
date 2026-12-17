@@ -132,9 +132,16 @@ class PowerAssignmentTests(unittest.TestCase):
         self.assertEqual(self.judged('$e = "dev"; cloudctl --sub $e delete --name x'), [("cloud", DESTROY, False, DENY)])
 
     def test_what_the_gate_cannot_see_through_stays_held(self) -> None:
-        for command in ('$e = "cloudctl delete"', "$e = $f", "$e += 1", "$e = `cloudctl", "$e ="):
+        for command in ('$e = "cloudctl delete"', "$e = `cloudctl", "$e = $c.Open()", "& $e"):
             with self.subTest(command):
                 self.assertIn(("", WRITE, True, HUMAN), self.judged(command))  # held; a stricter reading may add more
+
+    def test_a_value_set_from_a_value_is_not_sure_and_is_not_put_in(self) -> None:
+        """(A10) Layer 1 does not work out what `$e = $f` or `$e += 1` does: not sure (the checker reads it). A text the scan does not follow is never put in later."""
+        for command in ("$e = $f", "$e += 1", "$e ="):
+            with self.subTest(command):
+                self.assertEqual(self.judged(command), [("", WRITE, True, HUMAN)])
+        self.assertIn(("cloud", DESTROY, False, DENY), self.judged('$e = "dev"; $e += "x"; cloudctl --sub $e delete --name x'))
 
 
 class SharedProgramTests(unittest.TestCase):

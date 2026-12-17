@@ -15,7 +15,8 @@ read is allowed (AGENTS.md). A tool or a shape never seen is kept for `doctor` (
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Tuple
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import functools
 import json
@@ -162,6 +163,9 @@ def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: d
     probe = harnesscmd.job_probe_refusal(event.command, ctx.root, (ctx.root / held) if held else None)
     if probe:
         return Decision(permission="deny", reason=rules.say(probe["key"], system=probe["system"]), facts={"kind": "job-probe"})
+    secret = _password_read(ctx.root, event.command, lambda: owned_names(event, ctx))  # (A10) a variable a connection type keeps a password in, read in any spelling: refused, whatever runs it
+    if secret:
+        return Decision(permission="deny", reason=rules.say("gate.secret_variable", name=secret, call=event.command), facts={"kind": "list-refused"})
     said = scriptcheck.dynamic_refusal(event.command, policy, admin=bool(ctx.admin))  # hook speed round 3 (red team): a write whose target is built at run time (`d=.harness; printf x > $d/runtime/x.json`) and names a guardrail folder
     if said:
         return Decision(permission="deny", reason=said, facts={"kind": "dynamic-guardrail"})
@@ -241,6 +245,28 @@ def _judge_line(line: str, event: HookEvent, compiled: Compiled, protect: Any, e
     return ("ask", sensitive, "") if sensitive else None
 
 
+def _password_read(root: Path, command: str, owned: Callable[[], set] = set) -> str:
+    """(A10) The name of a variable that holds a password (`auth.*.env` of a connection type: field `password` or `token`) the command reads, or "". A connection's own call
+    may hand its program its own variable (`owned`) as the argument of a password option (`--token "$T"`, `-P "$T"`), never in a statement or a text (`-Q "SELECT '$T'"` would print it, `--comment "$T"` would post it)."""
+    if not re.search(r"pass|token", command, re.IGNORECASE):
+        return ""
+    names = {"SQLCMDPASSWORD"}
+    try:
+        for kind in connections.types(root, guard=True).values():
+            for way in (kind.get("auth") or {}).values():
+                env = way.get("env") if isinstance(way, dict) else None
+                names.update(var for var, field in (env or {}).items() if field in ("password", "token"))
+    except Exception:  # noqa: BLE001 - the one word still stands
+        pass
+    for name in sorted(names):
+        for found in re.finditer(r"\$\(\s*" + re.escape(name) + r"\s*\)|\$\{?" + re.escape(name) + r"\b\}?|\$env:" + re.escape(name) + r"\b|%" + re.escape(name) + "%", command, re.IGNORECASE):
+            before, after = command[:found.start()], command[found.end():]
+            whole = not found.group(0).startswith("$(") and re.search(r"(?:^|\s)(?:-P|--?(?:[\w-]+-)?(?:password|passwd|pwd|token|pat|secret))[\s=]+\"?$", before, re.IGNORECASE) and re.match(r"\"?(?=\s|$)", after)
+            if not (whole and name in owned()):
+                return name
+    return ""
+
+
 def lists_verdict(event: HookEvent, ctx: Context, compiled: Compiled, protect: Any, exempt: Any, judged: Any) -> Optional[Tuple[str, str, str]]:
     """The decided lists (1.9.4, `listrules.py`, `readings.py`) that a pattern of `gate.json` cannot say, as `(permission, why, reason)` or None: a refusal first, else the strictest hold.
     A: the line read as its variables, aliases and functions say (A14); code and arguments that hide a command, judged as if written directly (A5, A12); a file of the sensitive-file list (A1-A3).
@@ -305,7 +331,7 @@ def held_program(command: str, compiled: Optional[Compiled], why: str) -> str:
     of the line that does more than change folder (`python3` in `cd x && python3 - <<EOF`). "" when none can be read."""
     text = terminal.normalize(command)
     for regex, said in (compiled.ask if compiled is not None else []):
-        if said != why:
+        if said != why or said in getattr(compiled, "shares", ()):  # (1.9.48) that pattern finds the folder, not the program
             continue
         for found in regex.finditer(text):
             name = termcard.program_of(text[found.start():].lstrip(" \t\r\n;&|({!"))
@@ -482,6 +508,7 @@ def judge_external(event: HookEvent, ctx: Context) -> Optional[Dict[str, Any]]:
         best["holds"] = [{"system": item["action"].system, "env": item["action"].env, "zone": getattr(item["action"], "zone", ""), "note": getattr(item["action"], "note", ""), "opens": bool(item.get("offer"))} for item in stopped]
     best["all"] = results  # (1.9.43) every part of the line: each write that goes through leaves its own pass (`_leave_passes`)
     best["hint"] = (({**systems, **bare}).get(best["action"].system) or {}).get("hint")  # what to do instead: the system may be one made for a pack that is off, which the tools policy does not list
+    best["systems"] = {**systems, **bare}  # (A9) the programs whose calls the gate judges: a part of the line made only of these goes to no checker
     return best
 
 
@@ -519,10 +546,15 @@ def _offers(found: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 def _judge_one(event: HookEvent, ctx: Context, systems: Dict[str, Any], action: external.Action, decision: str) -> Dict[str, Any]:
     passes = decision == external.ALLOW
     how = "allow" if passes else ""  # what let it through (core.calls): the evidence says it (1.7.9)
-    if action.unseen:  # a command whose program the gate cannot read: it may be a listed one, so it is held, whatever the task allows
-        return {"action": action, "decision": decision, "passes": False, "approved": False, "opened": False, "how": "", "code": "", "unseen": True}
+    if action.unseen and action.why == "prefix":  # `S='sqlcmd ...' $S ...`: the shell fills in `$S` before it is set, so the line does not run what it says; the gate knows that: refused, with why
+        return {"action": action, "decision": external.DENY, "passes": False, "approved": False, "opened": False, "how": "", "code": "", "unseen": True, "refused": "prefix"}
+    if action.unseen or (action.zone == "blocked" and action.why != "failed") or (action.zone == "unpinned" and not action.note):  # (A10) the gate is not sure: a program it cannot read or
+        # judge, a call whose connection it cannot tell. Held, whatever the task allows: the checker reads it, or the person (`unseen_way`). A gate that failed, or a statement of the refuse list, stays refused
+        return {"action": action, "decision": external.HUMAN, "passes": False, "approved": False, "opened": False, "how": "", "code": "", "unseen": True, "unsure": True}
     if action.zone in ("unpinned", "blocked"):  # 1.7.38 (C13 F2): a call that reaches no connection the gate can name, or a program it cannot judge: refused, nothing to approve
         return {"action": action, "decision": external.DENY, "passes": False, "approved": False, "opened": False, "how": "", "code": "", "refused": action.zone}
+    if action.file_why == "missing":  # (1.9.48) the file the call runs is not there: nothing to approve, the agent is told the closest name
+        return {"action": action, "decision": external.DENY, "passes": False, "approved": False, "opened": False, "how": "", "code": "", "missing": action.file}
     if action.why == "command":  # the pack's own program has no such command (1.7.38): nothing to approve, nothing runs
         return {"action": action, "decision": external.DENY, "passes": False, "approved": False, "opened": False, "how": "", "code": "", "unknown": action.target}
     if event.agent_type.strip():  # a subagent (the reviewer, the mapper) reads only: the person's leave (a plan, a grant, an open connection, an approval) is the main agent's, never its own (1.7.9)
@@ -559,6 +591,8 @@ def _judge_one(event: HookEvent, ctx: Context, systems: Dict[str, Any], action: 
         passes = opened
         how = "opened" if opened else ""
     result = {"action": action, "decision": decision, "passes": passes, "approved": False, "opened": opened, "how": how, "code": ""}
+    if not passes and (unjudged or not seen or not action.named) and action.zone not in ("broken", "refuse") and action.file_why not in ("refuse", "destroy"):  # (A10) a statement on no list, input the gate cannot see, a verb it could not name: not sure, the checker reads it
+        result["unsure"] = True
     if decision == external.OUTBOX and not passes:  # what the card can offer: open this connection (or its linked items) for the task. A line with writes to two connections has one offer for each
         if scope == systems_mod.ITEMS and scoped and scoped[0] == "linked":  # a write to a linked ticket: the card opens the linked items, as before (the whole connection is ticked in the pop, 1.8.51)
             result["offer"] = {"system": action.system, "env": action.env, "scope": systems_mod.ITEMS, "refs": [scoped[1]]}
@@ -657,8 +691,73 @@ def external_facts(judged: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     return {"external": found}
 
 
+UNSEEN_KEYS = {"file": "gate.external.unreadable_file", "encoded": "gate.external.encoded", "prefix": "gate.external.unseen_prefix"}
+
+
+def _unsure(item: Dict[str, Any]) -> bool:
+    return bool(item.get("unsure") or (item["action"].unseen and item.get("refused") != "prefix"))
+
+
+def _unseen_reason(judged: Dict[str, Any], command: str, card: bool = False) -> str:
+    """The words for the part of the line the gate is not sure of: why it is refused, or (`card`) why the person decides."""
+    parts = [item["action"] for item in judged.get("all") or [judged] if item["action"].unseen or (not item["passes"] and _unsure(item))]
+    parts.sort(key=lambda one: one.zone not in ("blocked", "unpinned"))  # a part with words on what to do instead speaks first
+    action = parts[0] if parts else judged["action"]
+    if action.zone == "blocked":
+        return action.reason if card and action.reason else rules.external_blocked(action, command)
+    if action.zone == "unpinned":
+        why = rules.say(f"gate.external.unpinned.why.{action.why}", value=action.target, option=action.option)
+        return rules.say("gate.external.unsure_unpinned", program=action.call.split(" ", 1)[0], why=why) if card else rules.external_unpinned(action, command)
+    named = action.target if action.unseen else ""
+    key = UNSEEN_KEYS.get(action.why) or ("gate.external.unreadable" if named else "gate.external.unseen")
+    return rules.say(key, call=command, program=named, path=named, name=named)
+
+
+def _seen(command: str, judged: Optional[Dict[str, Any]]) -> str:
+    """The line and the scripts the gate read for it (`Action.seen`): where a PROD or QAT server counts as named."""
+    return "\n".join([command] + [item["action"].seen for item in (judged or {}).get("all") or ([judged] if judged else []) if getattr(item["action"], "seen", "")])
+
+
+def _names_locked(root: Path, command: str) -> bool:
+    """(1.9.48, A10) The line names a connection of PROD or QAT (its name or a server field, `checker.reached`): there only a read passes, and what the gate is not sure of is
+    refused when the checker cannot read it. A registry that cannot be read names none: the other floors still stand."""
+    from . import checker
+
+    return any(env in ("PROD", "QAT") for _name, env in checker.reached(root, command))
+
+
+def unseen_way(event: HookEvent, judged: Optional[Dict[str, Any]], root: Optional[Path] = None) -> str:
+    """(A10) What a line with parts the gate is not sure of gets (`_unsure`: a program it cannot read or judge, a connection it cannot tell, a statement on no list, input it
+    cannot see): "" (none such, a part refused for sure, or a subagent's call), "checker" (every part the gate stops is one it is not sure of: the checker reads them, in every
+    environment), "card" (another part is held for sure: the person reads the whole line). With no checker, `check_external` makes the first two a card, or a refusal on PROD."""
+    if not judged or judged["passes"] or event.agent_type.strip():
+        return ""
+    stopped = [item for item in judged.get("all") or [judged] if not item["passes"]]
+    unsure = [item for item in stopped if _unsure(item)]
+    if not unsure or any(item["decision"] == external.DENY for item in stopped if not _unsure(item)):
+        return ""
+    return "card" if len(unsure) < len(stopped) else "checker"
+
+
+def unseen_through(ctx: Context, event: HookEvent, judged: Dict[str, Any], code: str = "") -> None:
+    """(1.9.48) A line with an unseen part goes through (the checker read it, or the person approved it): each part that is a pack's call is noted for the task and leaves its pass, as a call
+    the gate let through does. A part that waited for the person is noted as approved."""
+    data = _open_task(ctx)
+    for item in judged.get("all") or [judged]:
+        action = item["action"]
+        if action.unseen or not action.system:
+            continue
+        if not item["passes"]:
+            item["how"], item["code"] = "approved", code
+        if data:
+            calls.note(ctx.root, data["task"], event.command, action.system, action.env, action.verb, item.get("how", ""), item.get("code", ""), floor=not action.named)
+    _leave_passes(ctx, judged, data)
+
+
 def check_external(event: HookEvent, ctx: Context, judged: Optional[Dict[str, Any]], policy: dict) -> Optional[Decision]:
     if not judged or judged["passes"]:
+        return None
+    if judged.get("to_checker"):  # (1.9.48) only unseen parts stop the line and the checker can read it: `_handle_call` asks it
         return None
     action, decision = judged["action"], judged["decision"]
     command = event.command.replace("\r\n", "\n").strip()  # as it was written, with its line breaks (1.9.2, F1): the agent is told to run exactly this again, and `S='...'` then `$S ...` on the next line is not `S='...' $S ...` on one (the approval compares the collapsed text; what runs is what was approved only when it is sent as it was)
@@ -694,9 +793,17 @@ def check_external(event: HookEvent, ctx: Context, judged: Optional[Dict[str, An
     if judged.get("refused") == "blocked":
         return Decision(permission="deny", reason=rules.external_blocked(action, command), facts=dict(facts, kind="external-blocked"))
     if judged.get("unseen"):
-        named = action.target if action.unseen else ""
-        key = {"file": "gate.external.unreadable_file", "encoded": "gate.external.encoded", "prefix": "gate.external.unseen_prefix"}.get(action.why) or ("gate.external.unreadable" if named else "gate.external.unseen")
-        return Decision(permission="deny", reason=rules.say(key, call=command, program=named, path=named, name=named), facts=dict(facts, kind="external-unseen"))
+        if unseen_way(event, judged, ctx.root) and data and not _names_locked(ctx.root, _seen(event.command, judged)):  # (A10) no checker: what the gate is not sure of is a card (the whole line), refused on PROD and QAT
+            carded = check_terminal_ask(event, ctx, policy, _unseen_reason(judged, command, card=True))
+            if carded.permission and action.zone == "unpinned":  # the agent can put this right itself, with no click of the person
+                carded.reason += messages.gap() + rules.say("gate.external.unsure_unpinned.way", words=action.via or "<words>")
+            if carded.facts.get("kind") == "terminal-approved":
+                judged["through"] = str(carded.facts.get("git_handle") or "")
+            return carded
+        return Decision(permission="deny", reason=_unseen_reason(judged, command), facts=dict(facts, kind="external-unseen"))
+    if judged.get("missing"):
+        near = rules.say("gate.external.input_near", name=action.note) if action.note else ""
+        return Decision(permission="deny", reason=rules.say("gate.external.input_missing", file=action.file, near=near, call=command), facts=dict(facts, kind="external-missing"))
     if judged.get("unknown"):
         program = (action.call.split(" ", 1)[0] if action.call else "") or action.system
         return Decision(permission="deny", reason=rules.say("gate.external.unknown_command", program=program, word=judged["unknown"], call=command), facts=dict(facts, kind="external-unknown"))
@@ -1085,6 +1192,14 @@ CHECKER_WHY = {  # (1.9.43) the reason the harness gives for what it made of the
     "destroy": "gate.checker.why.destroy",
     "exec": "gate.checker.why.exec",
     "unsure": "gate.checker.why.unsure",
+    "locked": "gate.checker.why.locked",
+    "locked_named": "gate.checker.why.locked_named",
+    "prod_write": "gate.checker.why.prod_write",
+    "cut": "gate.checker.why.cut",
+    "deletes": "gate.checker.why.deletes",
+    "network": "gate.checker.why.network",
+    "remote": "gate.checker.why.remote",
+    "later": "gate.checker.why.later",
 }
 
 
@@ -1110,20 +1225,78 @@ def checker_may(event: HookEvent) -> bool:
     raw = event.raw.get("harness_checker") if isinstance(event.raw, dict) else None
     if checker.can_ask(raw):
         return True
-    answer = checker.answer_of(raw, event.command, event.cwd or "")
-    return answer is not None and answer["kind"] != "unavailable"
+    answer = checker.answer_of(raw, event.command, event.cwd or "", ())
+    return answer is not None and not answer["unavailable"]
 
 
-def check_with_model(event: HookEvent, ctx: Context, policy: dict, decided: Optional[Decision]) -> Optional[Decision]:
-    """(1.9.43) `checker` on: the first call asks the extension to ask the checker (`check`), the second decides from its answer. None: nothing can ask (no extension, or the
-    extension says the checker cannot run), and the gate does what it does with `checker` off. An approval the person gave for this exact command is used first."""
+RANK = {"pass": 0, "card": 1, "deny": 2}
+
+
+def _checked_line(event: HookEvent, ctx: Context, policy: dict, compiled: Compiled, found: Optional[targets.Targets], judged: Optional[Dict[str, Any]], unreadable: Optional[BaseException]) -> Tuple[Optional[Decision], bool]:
+    """(A9) `checker` on and the extension can ask it. The rules the checker does not take decide first (a refusal, a card, a pack's call held): the checker never loosens them.
+    Then the line is cut into parts (`segments.cut`); a part the gate reads itself (a plain read, a pack's call, a harness command, a plain set) needs no checker, and the
+    others go to it in one request. A part the gate cannot read all of (`unseen_way` "checker") is one of these. The line gets the strictest answer of its parts.
+    The checker not asked or not able to answer: the gate's own rules, as with it off. Returns the decision and whether an unseen part went through by the checker."""
+    from . import segments
+
+    deferred = unseen_way(event, judged, ctx.root) == "checker"  # what stops the line is only what the gate cannot read: the checker reads that part
+    if deferred and _names_locked(ctx.root, _seen(event.command, judged)) and (_gate_holds(event, ctx, compiled.handed(), found, [segments.Part("1", event.command)]) or lists_verdict(event, ctx, compiled.handed(), functools.partial(_protected, found), listrules.exempt_for(_open_task_dir(ctx), event.cwd or str(ctx.root)), network_judged(ctx))):
+        deferred = False  # (A10) another rule holds the line for the person: on PROD and QAT what the gate is not sure of is refused, never a card
+    if deferred:
+        judged["to_checker"] = True
+    try:
+        decided = _terminal_decided(event, ctx, compiled.handed(), policy, found, judged, unreadable)
+    finally:
+        if deferred:
+            judged.pop("to_checker", None)
+    if decided is not None and (decided.permission or decided.facts.get("kind") in ("git-approved", "terminal-approved")):
+        return decided, False  # held, refused, or the person approved this exact line
+    if judged and (judged.get("approved") or "through" in judged):
+        return decided, False
+    cwd = event.cwd or str(ctx.root)
+    power = power_shell(event)
+    parts = segments.cut(event.command, cwd, power)
+    systems = (judged or {}).get("systems") or {}
+    asked = segments.asked(parts, systems, ctx.root, power)
+    if len(parts) > 1 and any(segments.set_kind(part.text, power) == "reach" for part in parts):  # (A10) a set that may change what a later part runs: the line is one part
+        parts = asked = [segments.Part("1", event.command.replace("\r\n", "\n").strip(), cwd=cwd)]
+    if deferred:  # (A10) a pack's call the gate is not sure of (`Invoke-Sqlcmd`, input it cannot see) goes along: each part is judged alone
+        asked = [part for part in parts if part in asked or _unsure_part(event, ctx, part.text)] or parts
+    asked = [part for part in parts if part in asked or terminal.shared_held(part.text.replace("\\", "/"))]  # (A10) a part that names a shared folder and is no plain read: not sure
+    task_dir = _open_task_dir(ctx)
+    asked = [part for part in asked if not listrules.task_file_delete(part.text, task_dir, part.cwd or cwd, nested=True)]  # (A10) a delete of explicit files in a folder of the task folder: the decided list (C1) passes it
+    if asked and not _gate_holds(event, ctx, compiled, found, [part for part in parts if part not in asked]):
+        checked = check_with_model(event, ctx, policy, decided, parts, asked)
+        if checked is not None:
+            return checked, deferred and not checked.permission
+    return _terminal_decided(event, ctx, compiled, policy, found, judged, unreadable), False
+
+
+def _unsure_part(event: HookEvent, ctx: Context, text: str) -> bool:
+    import dataclasses
+
+    judged = judge_external(dataclasses.replace(event, command=text), ctx)
+    return bool(judged) and any(_unsure(item) for item in judged.get("all") or [judged] if not item["passes"])
+
+
+def _gate_holds(event: HookEvent, ctx: Context, compiled: Compiled, found: Optional[targets.Targets], parts: List[Any]) -> bool:
+    """(A9) A part the gate reads itself that a rule the checker takes would hold (a delete, the network, a git change): the line is the person's, as with the checker off."""
+    protect = functools.partial(_protected, found)
+    exempt = listrules.exempt_for(_open_task_dir(ctx), event.cwd or str(ctx.root))
+    return any(_judge_line(part.text, event, compiled, protect, exempt, network_judged(ctx)) is not None for part in parts)
+
+
+def check_with_model(event: HookEvent, ctx: Context, policy: dict, decided: Optional[Decision], parts: List[Any], asked: List[Any]) -> Optional[Decision]:
+    """(1.9.43; A9 by parts) The first call asks the extension to ask the checker about the parts `asked` (`check`), the second decides each from its answer and the line gets
+    the strictest. None: nothing can ask (no extension, or the extension says the checker cannot run), and the gate does what it does with `checker` off. An approval the
+    person gave for this exact line is used first."""
     if not config.checker(policy):
         return None
     from . import checker
 
     raw = event.raw.get("harness_checker") if isinstance(event.raw, dict) else None
     cwd = event.cwd or ""
-    answer = checker.answer_of(raw, event.command, cwd)
+    answer = checker.answer_of(raw, event.command, cwd, [part.id for part in asked])
     known = dict(decided.facts) if decided else {}
     if answer is None:
         if not checker.can_ask(raw):
@@ -1131,39 +1304,84 @@ def check_with_model(event: HookEvent, ctx: Context, policy: dict, decided: Opti
         used = approvals.consume(ctx.root, event.session_id, event.command, approvals.minutes(policy), file=approvals.ACTIONS)
         if used:
             return Decision(facts={**known, "kind": "terminal-approved", "git_handle": approvals.ref(used), "git_verb": str(used.get("verb") or "")})
-        return Decision(permission="check", check=checker.request(event.command, ctx.root, cwd), facts={**known, "kind": "check"})
-    if answer["kind"] == "unavailable":
+        return Decision(permission="check", check=checker.request(event.command, ctx.root, cwd, asked), facts={**known, "kind": "check"})
+    if answer["unavailable"]:
         return None
-    read = checker.files(event.command, ctx.root, cwd)
-    if answer["kind"] in ("read", "write") and scriptcheck.db_write(event.command, ctx.root, cwd, (ctx.root / str(ctx.state.get("active_task"))) if ctx.state.get("active_task") else None):  # the code found a database write the model did not: the code's word is the floor
-        answer = {**answer, "kind": "external_write"}
-    elif answer["kind"] == "write" and scriptcheck.DB_WAYS.search(checker.blob(event.command, read)):  # (review 2026-12-16) "inside the workspace", yet the code reaches a database of a connection
-        reach = checker.reached(ctx.root, checker.blob(event.command, read))  # (not PROD: a PROD export stays as before, its account only reads)
-        if reach and not any(env == "PROD" for _name, env in reach):
-            answer = {**answer, "kind": "external_write"}  # a statement built at run time: judged as a change of that database
-    envs = checker.environments(ctx.root, checker.blob(event.command, read) + "\n" + "\n".join(answer["systems"]))
-    line_envs = checker.environments(ctx.root, event.command + "\n" + "\n".join(answer["systems"]))
-    outcome, why = checker.verdict(answer, envs, line_envs, _checker_opened(ctx, event.command, read, answer))
-    noted = {**known, **checker.facts(answer, envs, outcome, [item["name"] for item in read], event.command), "kind": "checker-" + outcome}
+    judged = [_judge_part(ctx, part, answer["parts"][part.id], cwd, event.command) for part in asked]
+    worst = max(judged, key=lambda item: RANK[item["outcome"]])  # the first of the strictest
+    outcome = worst["outcome"]
+    noted = {**known, **checker.facts(worst, judged, answer["ms"], answer["model"], event.command), "kind": "checker-" + outcome}
     if outcome == "pass":
         return Decision(facts=noted)
-    said = rules.say("gate.checker.why", kind=answer["kind"], why=rules.say(CHECKER_WHY[why]), reason=answer["reason"] or "-")
+    said = rules.say("gate.checker.why_error", why=rules.say(CHECKER_WHY[worst["why"]])) if worst["kind"] == "error" else rules.say("gate.checker.why", kind=worst["kind"], why=rules.say(CHECKER_WHY[worst["why"]]), reason=worst["reason"] or "-")  # an answer that cannot be used: no raw kind, no English reason
+    if len(parts) > 1:  # the card and the refusal are for the whole line, which is what runs: they say which part decided it
+        said = rules.say("gate.checker.part", id=worst["id"], count=len(parts), text=" ".join(worst["text"].split())[:200]) + " " + said
     if outcome == "deny":
         return Decision(permission="deny", reason=said, facts=noted)
     carded = check_terminal_ask(event, ctx, policy, said)
+    if carded.permission and worst["why"] == "unknown_system":
+        carded.reason += messages.gap() + rules.say("gate.external.unsure_unpinned.way", words="<words>")
     carded.facts = {**noted, **carded.facts, "kind": carded.facts.get("kind") or "checker-card"}
     return carded
 
 
-def _checker_opened(ctx: Context, command: str, read: List[Dict[str, Any]], answer: Dict[str, Any]) -> bool:
+FLOOR_WRITES = re.compile(r"\btruncate\s+(?!table\b)[\w\[\].]+|\bbcp\b[^\n]*\s(?:in|format)\s|\.to_sql\s*\(|\bexec(?:ute)?\s+(?:dbo\.)?usp_\w+", re.IGNORECASE)  # (A10) the floor's own words, beside `scriptcheck.DB_WRITES`
+
+
+def _judge_part(ctx: Context, part: Any, said: Dict[str, Any], cwd: str, line: str = "") -> Dict[str, Any]:
+    """(A9) One part, from the checker's answer for it and what the code finds. The environments are found in the part, the sets before it that it names, its files and the
+    systems the model named (`own`), so a local delete does not borrow the opened DEV of another part; a PROD server set anywhere before the part counts too (`before`)."""
+    from . import checker
+
+    where = part.cwd or cwd
+    own = "\n".join(tuple(part.own) + (part.text,))
+    before = "\n".join(tuple(part.before) + (part.text,))
+    read = checker.read_for(part, ctx.root, cwd)
+    task = ctx.state.get("active_task")
+    systems = "\n".join(said["systems"])
+    envs = checker.environments(ctx.root, checker.blob(own, read) + "\n" + systems)
+    if "PROD" not in envs and checker.is_prod(checker.environments(ctx.root, before + "\n" + systems)):
+        envs.append("PROD")
+    line_envs = checker.environments(ctx.root, before + "\n" + systems)
+    locked = checker.is_prod(envs) or "QAT" in envs
+    floor = bool(scriptcheck.DB_WRITES.search(checker.blob(own, read)) or FLOOR_WRITES.search(checker.blob(own, read)))
+    if said["kind"] in ("read", "write") and scriptcheck.db_write(own, ctx.root, where, (ctx.root / str(task)) if task else None):  # the code found a database write the model did not: the code's word is the floor
+        floor = True
+        if not (said["kind"] == "read" and locked):  # (A10) on PROD and QAT a "read" stays a read: the floor below makes it a card, not a refusal
+            said = {**said, "kind": "external_write"}
+    elif said["kind"] == "write" and scriptcheck.DB_WAYS.search(checker.blob(own, read)):  # (review 2026-12-16) "inside the workspace", yet the code reaches a database of a connection
+        reach = checker.reached(ctx.root, checker.blob(own, read))  # (not PROD or QAT: an export there stays as before, its account only reads)
+        if reach and not any(env in ("PROD", "QAT") for _name, env in reach):
+            said = {**said, "kind": "external_write"}  # a statement built at run time: judged as a change of that database
+    outcome, why = checker.verdict(said, envs, line_envs, _checker_opened(ctx, checker.blob(own, read), said))
+    if outcome == "pass" and said["kind"] == "read" and not envs and scriptcheck.DB_WAYS.search(checker.blob(own, read)) and checker.unplaced(ctx.root, [one for one in said["systems"] if one.lower() != "this computer"]):
+        outcome, why = "card", "unknown_system"  # (A10) a read of a database server no connection has: its environment is unknown, it may be PROD
+    if outcome == "pass" and said["kind"] == "read" and locked and (floor or checker.unseen_statement(line or part.text, part.text)):  # (A10) the floor: PROD or QAT and a write the code finds, and the model says it reads
+        outcome, why = "card", "prod_write"
+    if outcome == "pass":  # (2026-12-17) its kind passes; a delete outside DEV/, another host, another computer or a changed PATH is still the person's
+        kept = checker.held(ctx.root, said, _open_task_dir(ctx))
+        if kept:
+            outcome, why = "card", kept
+    if len(part.text) > checker.MAX_COMMAND and outcome != "deny":  # (A10) the checker saw the part cut: at best a card, refused on PROD and QAT
+        outcome, why = ("deny", "prod" if checker.is_prod(envs) else "locked") if locked else ("card", "cut")
+    return {"id": part.id, "text": part.text, **said, "envs": envs, "files": [item["name"] for item in read], "outcome": outcome, "why": why}
+
+
+def _checker_opened(ctx: Context, text: str, answer: Dict[str, Any]) -> bool:
     """(the fence experiment, 2026-12-15) For `checker.verdict`: the call reaches connections, every one of them the person opened for the open task and none in PROD; the model
     named no system the code cannot place; and neither the model nor the types' `grave` lists found a dropped database, schema, user or login. False when any of it is not so,
-    and when no task is open (nothing is opened then). Never raises: what cannot be read is False."""
+    and when no task is open (nothing is opened then). A delete passes only where the model names a connection it lands on; a change with no place named only when the code holds a
+    way to a database. `text`: the part, the sets it names and its files (A9: never another part's). Never raises: what cannot be read is False."""
+    from . import checker  # (1.9.48) outside the `try`: in 1.9.47 the name was missing, the NameError was read as "not opened", and every such script got a card
+
     try:
         data = _open_task(ctx)
         if not data or answer.get("grave") is not False:
             return False
-        text = checker.blob(command, read)
+        if answer["kind"] == "destroy" and not any(checker.reached(ctx.root, system) for system in answer["systems"]):  # the model itself names where the delete lands: a name in the text is no evidence
+            return False
+        if answer["kind"] == "external_write" and not answer["systems"] and not scriptcheck.DB_WAYS.search(text):  # nowhere named and no way to a database in the code
+            return False
         reach = checker.reached(ctx.root, text + "\n" + "\n".join(answer["systems"]))
         if not reach or any(env == "PROD" for _name, env in reach) or checker.unplaced(ctx.root, answer["systems"]):
             return False
@@ -1276,6 +1494,22 @@ def _handle(event: HookEvent, ctx: Context) -> Optional[Decision]:
     return decided
 
 
+def _went_through(ctx: Context, event: HookEvent, judged: Optional[Dict[str, Any]], decided: Optional[Decision], unseen_ok: bool) -> None:
+    """The line may go through now: the task keeps what let each pack call of it through, so a run the agent records can say it (core.calls, 1.7.9), and each write leaves its
+    pass (1.9.43). Nothing when the line is refused or waits on a card. A line with an unseen part went through by the checker or by the person's approval (`unseen_through`)."""
+    if not judged or (decided is not None and decided.permission == "deny"):
+        return
+    open_way = decided is None or not decided.permission
+    if open_way and ("through" in judged or unseen_ok):
+        unseen_through(ctx, event, judged, judged.get("through") or str((decided.facts if decided else {}).get("git_handle") or ""))
+        return
+    if judged["passes"] or judged["approved"]:
+        data = _open_task(ctx)
+        if data:
+            calls.note(ctx.root, data["task"], event.command, judged["action"].system, judged["action"].env, judged["action"].verb, judged.get("how", ""), judged.get("code", ""), floor=not judged["action"].named)
+        _leave_passes(ctx, judged, data)  # (1.9.43) with or without a task: the program checks the pass before it writes
+
+
 def _handle_call(event: HookEvent, ctx: Context, policy: dict, compiled: Compiled, found: Optional[targets.Targets], unreadable: Optional[BaseException] = None) -> Optional[Decision]:
     if event.tool_kind == "terminal":
         judged = judge_external(event, ctx)
@@ -1284,24 +1518,14 @@ def _handle_call(event: HookEvent, ctx: Context, policy: dict, compiled: Compile
         wrong = check_wrapped(event, ctx, judged)
         if wrong:
             return wrong
-        hand = config.checker(policy) and checker_may(event)  # (1.9.43) the checker takes a delete, the network and a git change in place of the gate's card (a sensitive file stays a card: reading one is a read to the checker)
-        decided = _terminal_decided(event, ctx, compiled.handed() if hand else compiled, policy, found, judged, unreadable)
-        if judged and (judged["passes"] or judged["approved"]) and not (decided and decided.permission == "deny"):
-            data = _open_task(ctx)
-            if data:  # the call goes through now: the task keeps what let it through, so a run the agent records can say it (core.calls, 1.7.9)
-                calls.note(ctx.root, data["task"], event.command, judged["action"].system, judged["action"].env, judged["action"].verb, judged.get("how", ""), judged.get("code", ""), floor=not judged["action"].named)
-            _leave_passes(ctx, judged, data)  # (1.9.43) with or without a task: the program checks the pass before it writes
         plain = (config.checker(policy) or config.assisted(policy)) and _plain_read(event.command, ctx.root, event.cwd or "")
-        if not judged and (decided is None or decided.is_empty()) and (config.checker(policy) or config.assisted(policy)) and not harnesscmd.only_harness(event.command) and not plain:
-            checked = check_with_model(event, ctx, policy, decided)  # (1.9.43) no system of a pack, no rule and no plain read: the checker judges it
-            if checked is not None:
-                return checked
-            if hand:  # the checker did not judge it: the gate's own rules hold it as before
-                return _terminal_decided(event, ctx, compiled, policy, found, judged, unreadable)
-            if config.assisted(policy):
+        if config.checker(policy) and checker_may(event):  # (1.9.43, A9) the checker takes the parts of the line the gate cannot tell, a delete, the network and a git change among them
+            decided, unseen_ok = _checked_line(event, ctx, policy, compiled, found, judged, unreadable)
+        else:
+            decided, unseen_ok = _terminal_decided(event, ctx, compiled, policy, found, judged, unreadable), False
+            if not judged and (decided is None or decided.is_empty()) and config.assisted(policy) and not harnesscmd.only_harness(event.command) and not plain:
                 return Decision(permission="leave", facts={**(decided.facts if decided else {}), "kind": "leave"})  # (1.9.43) Copilot's model judges it
-        if hand and (decided is None or not decided.permission):  # the checker was not asked (a listed system, a harness command, a plain read) and no other rule held it: the gate's own rules hold it as before
-            decided = _terminal_decided(event, ctx, compiled, policy, found, judged, unreadable)
+        _went_through(ctx, event, judged, decided, unseen_ok)
         if plain and (decided is None or not decided.permission):  # (1.9.43) the read list let it through, with no model: the Agent actions tab says so
             decided = decided or Decision()
             decided.facts.setdefault("kind", "plain-read")

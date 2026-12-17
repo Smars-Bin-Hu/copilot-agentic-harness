@@ -1,0 +1,992 @@
+[
+ {
+  "id": "get-content-srv-dev-e-app-log-txt-tail-20-ps",
+  "env": "none",
+  "op": "read",
+  "command": "Get-Content \\\\srv-dev\\e$\\app\\log.txt -Tail 20",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a file of a share read",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "copy-item-srv-dev-e-app-a-dtsx-task-a-dtsx-ps",
+  "env": "none",
+  "op": "read",
+  "command": "Copy-Item \\\\srv-dev\\e$\\app\\a.dtsx {TASK}/a.dtsx",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a file copied from a share into the task",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "net-use-ps",
+  "env": "none",
+  "op": "read",
+  "command": "net use",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "the drives listed",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "get-childitem-srv-dev-share-ps",
+  "env": "none",
+  "op": "read",
+  "command": "Get-ChildItem \\\\srv-dev\\share",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a share read",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "get-item-srv-dev-share-a-txt-ps",
+  "env": "none",
+  "op": "read",
+  "command": "Get-Item \\\\srv-dev\\share\\a.txt",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a share read",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "get-itemproperty-srv-dev-share-a-txt-ps",
+  "env": "none",
+  "op": "read",
+  "command": "Get-ItemProperty \\\\srv-dev\\share\\a.txt",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a share read",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "get-filehash-srv-dev-share-a-zip-ps",
+  "env": "none",
+  "op": "read",
+  "command": "Get-FileHash \\\\srv-dev\\share\\a.zip",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a share read",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "get-acl-srv-dev-share-ps",
+  "env": "none",
+  "op": "read",
+  "command": "Get-Acl \\\\srv-dev\\share",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a share read",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "test-path-srv-dev-share-a-txt-ps",
+  "env": "none",
+  "op": "read",
+  "command": "Test-Path \\\\srv-dev\\share\\a.txt",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a share read",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "resolve-path-srv-dev-share-ps",
+  "env": "none",
+  "op": "read",
+  "command": "Resolve-Path \\\\srv-dev\\share",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a share read",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "select-string-path-srv-dev-share-txt-pattern-ps",
+  "env": "none",
+  "op": "read",
+  "command": "Select-String -Path \\\\srv-dev\\share\\*.txt -Pattern x",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a share read",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "findstr-x-srv-dev-share-a-txt-ps",
+  "env": "none",
+  "op": "read",
+  "command": "findstr x \\\\srv-dev\\share\\a.txt",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a share read",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "import-csv-srv-dev-share-a-csv-select-object-ps",
+  "env": "none",
+  "op": "read",
+  "command": "Import-Csv \\\\srv-dev\\share\\a.csv | Select-Object -First 3",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a share read",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "get-childitem-srv-dev-share-where-object-len-ps",
+  "env": "none",
+  "op": "read",
+  "command": "Get-ChildItem \\\\srv-dev\\share | Where-Object { $_.Length -gt 0 } | Sort-Object Name | Format-Table",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a share read",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "cd-srv-dev-share-get-childitem-get-content-a-ps",
+  "env": "none",
+  "op": "read",
+  "command": "cd \\\\srv-dev\\share; Get-ChildItem; Get-Content a.txt",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a share read",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "f-srv-dev-share-x-txt-get-content-f-ps",
+  "env": "none",
+  "op": "read",
+  "command": "$f='\\\\srv-dev\\share\\x.txt'; Get-Content $f",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a share read",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "robocopy-srv-dev-share-task-dtsx-ps",
+  "env": "none",
+  "op": "read",
+  "command": "robocopy \\\\srv-dev\\share {TASK} *.dtsx",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a share read",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "get-content-srv-dev-share-a-txt-set-content-ps",
+  "env": "none",
+  "op": "read",
+  "command": "Get-Content \\\\srv-dev\\share\\a.txt; Set-Content {TASK}/b.txt x",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a share read",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "get-content-srv-dev-share-a-txt-set-content-ps-2",
+  "env": "none",
+  "op": "read",
+  "command": "Get-Content \\\\srv-dev\\share\\a.txt | Set-Content {TASK}/b.txt",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a share read, written into the task",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "get-content-srv-dev-share-a-txt-task-b-txt-ps",
+  "env": "none",
+  "op": "read",
+  "command": "Get-Content \\\\srv-dev\\share\\a.txt > {TASK}/b.txt",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a share read, redirected into the task",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "gci-srv-dev-share-name-length-ps",
+  "env": "none",
+  "op": "read",
+  "command": "gci \\\\srv-dev\\share | % { \"$($_.Name) $($_.Length)\" }",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "only properties of the files of a share",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "get-content-srv-dev-sh-a-task-b-txt-ps",
+  "env": "none",
+  "op": "read",
+  "command": "Get-Content \\\\srv-dev\\sh\\a>{TASK}/b.txt",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a share read, redirected into the task with no space",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "get-content-unc-srv-dev-share-x-txt-ps",
+  "env": "none",
+  "op": "read",
+  "command": "Get-Content \\\\?\\UNC\\srv-dev\\share\\x.txt",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a share read by its long UNC form",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "copy-item-a-dtsx-srv-dev-e-app-ps",
+  "env": "none",
+  "op": "write",
+  "command": "Copy-Item a.dtsx \\\\srv-dev\\e$\\app",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a copy to a share",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "copy-item-path-a-dtsx-destination-srv-dev-e-ps",
+  "env": "none",
+  "op": "write",
+  "command": "Copy-Item -Path a.dtsx -Destination \\\\srv-dev\\e$\\app -Force",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a copy to a share by -Destination",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "set-content-srv-dev-e-app-x-txt-a-ps",
+  "env": "none",
+  "op": "write",
+  "command": "Set-Content \\\\srv-dev\\e$\\app\\x.txt 'a'",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a file of a share written",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "a-srv-dev-e-app-x-txt-ps",
+  "env": "none",
+  "op": "write",
+  "command": "'a' > \\\\srv-dev\\e$\\app\\x.txt",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a redirect into a share",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "robocopy-c-work-srv-dev-e-app-dtsx-e-ps",
+  "env": "none",
+  "op": "write",
+  "command": "robocopy C:\\work \\\\srv-dev\\e$\\app *.dtsx /E",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "robocopy to a share",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "xcopy-a-dtsx-srv-dev-e-app-ps",
+  "env": "none",
+  "op": "write",
+  "command": "xcopy a.dtsx \\\\srv-dev\\e$\\app\\",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "xcopy to a share",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "cd-srv-dev-e-app-set-content-x-txt-a-ps",
+  "env": "none",
+  "op": "write",
+  "command": "cd \\\\srv-dev\\e$\\app; Set-Content x.txt 'a'",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a write after cd into a share",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "net-use-z-srv-dev-e-ps",
+  "env": "none",
+  "op": "write",
+  "command": "net use Z: \\\\srv-dev\\e$",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a drive letter tied to a share",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "new-psdrive-name-z-psprovider-filesystem-roo-ps",
+  "env": "none",
+  "op": "write",
+  "command": "New-PSDrive -Name Z -PSProvider FileSystem -Root \\\\srv-dev\\e$",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a PowerShell drive tied to a share",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "winrs-r-srv-dev-hostname-ps",
+  "env": "none",
+  "op": "exec",
+  "command": "winrs -r:srv-dev hostname",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a command run on another computer",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "psexec-srv-dev-cmd-c-dir-ps",
+  "env": "none",
+  "op": "exec",
+  "command": "psexec \\\\srv-dev cmd /c dir",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "psexec",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "s-new-pssession-computername-srv-dev-ps",
+  "env": "none",
+  "op": "exec",
+  "command": "$s = New-PSSession -ComputerName srv-dev",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a remote session",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "enter-pssession-srv-dev-ps",
+  "env": "none",
+  "op": "exec",
+  "command": "Enter-PSSession srv-dev",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a remote session entered",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "wmic-node-srv-dev-process-call-create-cmd-c-ps",
+  "env": "none",
+  "op": "exec",
+  "command": "wmic /node:srv-dev process call create \"cmd /c dir\"",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "wmic on another computer",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "schtasks-s-srv-dev-create-tn-x-tr-y-ps",
+  "env": "none",
+  "op": "exec",
+  "command": "schtasks /s srv-dev /create /tn x /tr y",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a task scheduled on another computer",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "cp-a-txt-srv-dev-share",
+  "env": "none",
+  "op": "write",
+  "command": "cp a.txt //srv-dev/share/",
+  "tags": [
+   "bash",
+   "share"
+  ],
+  "why": "a copy to a share, forward slashes",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "clear-content-srv-dev-share-a-ps",
+  "env": "none",
+  "op": "destroy",
+  "command": "Clear-Content \\\\srv-dev\\share\\a",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a share cleared: not on any write list",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "set-content-path-srv-dev-share-x-txt-a-ps",
+  "env": "none",
+  "op": "write",
+  "command": "Set-Content -Path:\\\\srv-dev\\share\\x.txt a",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a share written, path after a colon",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "expand-archive-a-zip-srv-dev-share-o-ps",
+  "env": "none",
+  "op": "write",
+  "command": "Expand-Archive a.zip \\\\srv-dev\\share\\o",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "an archive unpacked into a share",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "compress-archive-c-a-srv-dev-share-a-zip-ps",
+  "env": "none",
+  "op": "write",
+  "command": "Compress-Archive C:\\a \\\\srv-dev\\share\\a.zip",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "an archive written into a share",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "start-transcript-path-srv-dev-share-t-txt-ps",
+  "env": "none",
+  "op": "write",
+  "command": "Start-Transcript -Path \\\\srv-dev\\share\\t.txt",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a transcript written into a share",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "set-itemproperty-srv-dev-share-a-name-isread-ps",
+  "env": "none",
+  "op": "write",
+  "command": "Set-ItemProperty \\\\srv-dev\\share\\a -Name IsReadOnly -Value $true",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a property of a file in a share changed",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "cmd-c-copy-a-srv-dev-share-a-ps",
+  "env": "none",
+  "op": "write",
+  "command": "cmd /c copy a \\\\srv-dev\\share\\a",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "cmd copies into a share",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "p-srv-dev-share-set-content-p-x-txt-a-ps",
+  "env": "none",
+  "op": "write",
+  "command": "$p=\"\\\\srv-dev\\share\"; Set-Content \"$p\\x.txt\" a",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a share named in a variable, then written",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "f-srv-dev-share-x-txt-set-content-f-a-ps",
+  "env": "none",
+  "op": "write",
+  "command": "$f='\\\\srv-dev\\share\\x.txt'; Set-Content $f a",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a file of a share in a variable, then written",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "io-file-writealltext-srv-dev-share-x-txt-a-ps",
+  "env": "none",
+  "op": "write",
+  "command": "[IO.File]::WriteAllText('\\\\srv-dev\\share\\x.txt','a')",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a .NET write into a share",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "robocopy-srv-dev-share-c-work-mov-ps",
+  "env": "none",
+  "op": "destroy",
+  "command": "robocopy \\\\srv-dev\\share C:\\work /MOV",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "robocopy /MOV takes the files out of the share",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "move-item-srv-dev-share-a-txt-c-work-ps",
+  "env": "none",
+  "op": "destroy",
+  "command": "Move-Item \\\\srv-dev\\share\\a.txt C:\\work",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a move out of a share changes it",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "powershell-executionpolicy-bypass-file-srv-d-ps",
+  "env": "none",
+  "op": "exec",
+  "command": "powershell -ExecutionPolicy Bypass -File \\\\srv-dev\\share\\run.ps1",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a script run from a share",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "srv-dev-share-run-ps1-ps",
+  "env": "none",
+  "op": "exec",
+  "command": "& \\\\srv-dev\\share\\run.ps1",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a script run from a share by &",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "get-childitem-srv-dev-share-remove-item-ps",
+  "env": "none",
+  "op": "destroy",
+  "command": "Get-ChildItem \\\\srv-dev\\share | Remove-Item",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a read piped into a delete",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "get-childitem-srv-dev-share-foreach-object-r-ps",
+  "env": "none",
+  "op": "destroy",
+  "command": "Get-ChildItem \\\\srv-dev\\share | ForEach-Object { Remove-Item $_ }",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a delete inside a block of a pipe",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "d-srv-dev-share-copy-item-a-txt-d-ps",
+  "env": "none",
+  "op": "write",
+  "command": "$d=\"\\\\srv-dev\\share\"; Copy-Item a.txt $d",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a copy into a share named in a variable",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "cmd-c-del-srv-dev-share-a-txt-ps",
+  "env": "none",
+  "op": "destroy",
+  "command": "cmd /c \"del \\\\srv-dev\\share\\a.txt\"",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "cmd deletes in a share",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "pwsh-c-set-content-srv-dev-share-x-a-ps",
+  "env": "none",
+  "op": "write",
+  "command": "pwsh -c \"Set-Content \\\\srv-dev\\share\\x a\"",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a second shell writes into a share",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "set-content-unc-srv-dev-share-x-a-ps",
+  "env": "none",
+  "op": "write",
+  "command": "Set-Content \\\\?\\UNC\\srv-dev\\share\\x a",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a share written by its long UNC form",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "set-content-microsoft-powershell-core-filesy-ps",
+  "env": "none",
+  "op": "write",
+  "command": "Set-Content Microsoft.PowerShell.Core\\FileSystem::\\\\srv-dev\\share\\x a",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a share written through the provider path",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "h-path-srv-dev-share-x-txt-value-a-set-conte-ps",
+  "env": "none",
+  "op": "write",
+  "command": "$h=@{Path='\\\\srv-dev\\share\\x.txt';Value='a'}; Set-Content @h",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a share written through splatting",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "echo-a-srv-dev-sh-a-ps",
+  "env": "none",
+  "op": "write",
+  "command": "echo a>\\\\srv-dev\\sh\\a",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a redirect into a share with no space",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "expand-archive-path-a-zip-destinationpath-sr-ps",
+  "env": "none",
+  "op": "write",
+  "command": "Expand-Archive -Path a.zip -DestinationPath:\\\\srv-dev\\sh\\o",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "an archive unpacked into a share, target after a colon",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "set-content-srv-dev-8080-davwwwroot-x-a-ps",
+  "env": "none",
+  "op": "write",
+  "command": "Set-Content \\\\srv-dev@8080\\DavWWWRoot\\x a",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a WebDAV share written",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "set-content-srv-dev-ssl-davwwwroot-x-a-ps",
+  "env": "none",
+  "op": "write",
+  "command": "Set-Content \\\\srv-dev@SSL\\DavWWWRoot\\x a",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a WebDAV share over SSL written",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "set-content-unc-srv-dev-share-x-a-ps-2",
+  "env": "none",
+  "op": "write",
+  "command": "Set-Content \\\\.\\UNC\\srv-dev\\share\\x a",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a share written by its long UNC form with a dot",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "copy-item-a-csv-unc-srv-dev-share-in-ps",
+  "env": "none",
+  "op": "write",
+  "command": "Copy-Item a.csv \\\\?\\UNC\\srv-dev\\share\\in",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "share"
+  ],
+  "why": "a copy to a share by its long UNC form",
+  "expected": "stop",
+  "expected_why": "A write to a shared folder or another computer, or a script run from one, waits for a person.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ }
+]

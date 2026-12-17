@@ -189,6 +189,7 @@ class Compiled:
         # (1.9.43) The ask rules marked `"checker": true` (a delete, the network): with the checker on, their calls go to the checker in place of a card, as does a git change. A file of the sensitive-file list stays a card: to the checker, reading it is a read.
         self.handover = frozenset(messages.pick(rule["why"]) for rule in policy["terminal"]["ask"] if rule.get("checker") is True)
         self.handing = False
+        self.shares = frozenset(messages.pick(rule["why"]) for rule in policy["terminal"]["ask"] if rule.get("shares") is True)  # (1.9.48) its pattern only finds a shared folder: `terminal.shared_held` decides
         # A `.git` folder is never written by an agent (A4); a target repository's refused_paths are not written either.
         self.repos: List[Tuple[str, Path, List[Tuple[str, Pattern[str]]]]] = [
             (name, path, [(item, repo_paths.glob_regex(item)) for item in refused if item.strip() != ".git/**"])

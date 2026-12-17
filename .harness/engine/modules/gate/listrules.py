@@ -542,8 +542,9 @@ _GLOB = re.compile(r"[*?\[\]${}`~%<>]")
 PERSON_FOLDERS = tuple(tasks.PERSON_DIRS) + (".task",)  # the person's folders of a task and the CLI's own: the agent deletes nothing there by this rule
 
 
-def task_file_delete(segment: str, task_dir: Optional[Path], cwd: str) -> bool:
-    """Is this one command (the text between two separators of a line) a delete of explicit files that all lie inside the task folder? Not a folder (`-r`), not a pattern, not the person's folders, and nothing the gate cannot place."""
+def task_file_delete(segment: str, task_dir: Optional[Path], cwd: str, nested: bool = False) -> bool:
+    """Is this one command (the text between two separators of a line) a delete of explicit files that all lie inside the task folder? Not a folder (`-r`), not a pattern, not the person's folders, and nothing the gate cannot place.
+    `nested` (A10): only files in a folder below the task folder (`DEV/...`), not its own files (`REQ.md`, `PLAN.md`, `TASK.md`)."""
     if task_dir is None:
         return False
     try:
@@ -583,7 +584,7 @@ def task_file_delete(segment: str, task_dir: Optional[Path], cwd: str) -> bool:
         if absolute == root or not absolute.startswith(root + os.sep):
             return False
         below = absolute[len(root) + 1:].replace(os.sep, "/").split("/", 1)[0].lower()
-        if below in PERSON_FOLDERS or os.path.isdir(absolute):
+        if below in PERSON_FOLDERS or os.path.isdir(absolute) or (nested and os.sep not in absolute[len(root) + 1:]):
             return False
     return True
 

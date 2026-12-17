@@ -54,7 +54,7 @@ class Action:
     why: str = ""  # an unseen call that is not an unreadable program name: "file" (a script the gate cannot read), "encoded" (an encoded PowerShell command); "prefix" (1.9.2: `S=... $S ...` on one line, `target` is the variable); "command" (1.7.38): a word the system's own program does not have, its `target`
     unseen: bool = False  # a segment the gate cannot read (a program in a variable it cannot expand): held, never guessed (1.7.21)
     file: str = ""  # (1.7.38, C12 RC-G1) a file the call names as its input (`sqlcmd -i`): the one whose text made the call a destroy, or the first one the gate could not judge
-    file_why: str = ""  # "destroy" (the file holds a destroy of the `verbs`, a type with no lists: refused), "refuse" (the file holds a statement of the refuse list), "unread" (missing, too big, not text: asks the person), "twice" (the line names the file again and may change it: asks the person)
+    file_why: str = ""  # "destroy" (the file holds a destroy of the `verbs`, a type with no lists: refused), "refuse" (the file holds a statement of the refuse list), "big", "binary", "unread" (too big, not text, not read: asks the person), "twice" (the line names the file again and may change it: asks the person), "missing" (1.9.48: no such file: refused at once, `note` is the closest name)
     zone: str = ""  # (1.7.38) a type with lists (`reads`): "refuse" (a statement is on the refuse list), "read" (every statement is on the read list), "write" (every statement is on the read or write list: an opened connection passes it), "ask" (the rest); "broken" (G-1: a program of a tool pack whose file is faulty: always held, `note` says which file and what is wrong); "unpinned" (1.7.38, C13 F2: a program whose type pins its calls to a connection, and this call names none the gate can read: refused, `why` says what is wrong: none, many, unread, word, other, unknown; `note` and `reason` are the refuse list's, when it caught a statement); "blocked" (a program or code the gate cannot judge: refused, `reason` says what to do instead); "" for a type with no lists
     note: str = ""  # the statement that decided: the one the refuse list caught, or the first that is on no list (cut short)
     reason: str = ""  # zone "refuse": the type's reason for it, in the language of the session: tells the agent the right way
@@ -66,6 +66,7 @@ class Action:
     only_words: bool = False  # (1.9.18) every statement is on the read list: the words alone made it a write, so without them (or with the file inside the task folder) the call reads
     argv: Tuple[str, ...] = ()  # (1.9.43) the words after the program, quotes taken away, as the program will get them: a write that passes leaves its pass with them (`core.writepass`)
     grave: str = ""  # (the fence experiment, 2026-12-15) a statement of the type's `grave` list (a whole database, a schema, a user or a login dropped): an opened connection does not pass the call; the type's reason
+    seen: str = ""  # (A10) the text of the script whose words named the program: the gate read it already, so a PROD or QAT server in it counts as named
     via: str = ""  # zone "unpinned" (1.7.38, C13 FR 5): the connection the call was written for with `harness as <alias> --`: that gives its sign-in, not its server, so the words say how to write the server
 
     def facts(self) -> Dict[str, Any]:
@@ -94,10 +95,6 @@ def verb_named(system: Dict[str, Any], text: str) -> Optional[str]:
         if re.search(rule["pattern"], text, re.IGNORECASE):
             return rule["verb"]
     return None
-
-
-def verb_of(system: Dict[str, Any], text: str) -> str:
-    return verb_named(system, text) or WRITE
 
 
 def unknown_command(system: Dict[str, Any], args: str) -> str:
@@ -155,6 +152,16 @@ def addresses_fit(system: Dict[str, Any], args: str) -> bool:
     return bool(when and hosts and all(re.search(when, "//" + host, re.IGNORECASE) for host in hosts))
 
 
+def owns(tokens: List[str], systems: Dict[str, Any]) -> bool:
+    """(A9) This one command is a call the gate judges as a listed system's: its program is one a system lists by name, or one that only an address makes a call (`curl`) with
+    addresses all the system's. The checker is not asked about it."""
+    at = _head_index(tokens)
+    if at is None:
+        return False
+    name, args = _program(tokens[at]), " ".join(tokens[at + 1:])
+    return any(name in clis(system) or (name in by_address(system) and addresses_fit(system, args)) for system in systems.values() if isinstance(system, dict))
+
+
 _CONTINUED = re.compile(r"`[ \t]*\r?\n")
 
 
@@ -205,8 +212,6 @@ FILE_TOOLS = frozenset("flake8 ruff black pyflakes isort".split())
 _FILE_RUNS = ("--use-compress-program", "--to-command", "--checkpoint-action", "--rsh-command", "--info-script", "--new-volume-script", "-I", "-F", "-TT", "-T", "--unzip-command")
 _READERS = frozenset("cat tac head tail type get-content gc nl sort uniq less more".split())  # print files: into an interpreter they are its code
 _SED_RUNS = re.compile(r"(?:^|[;{}\n])\s*(?:\d+(?:,\d+)?|\$)?\s*e\b|/[gpiImM0-9]*e[gpiImM0-9]*\s*$")  # sed's `e` command and `s///e`: runs a command
-_CODE_INTERPRETERS = frozenset("python python3 py node bash sh zsh dash fish pwsh powershell ruby perl".split())
-_ENCODED = "encodedcommand"
 
 
 def _plain_name(token: str) -> str:
@@ -468,6 +473,20 @@ class _Ctx:
         self.type_lists: Optional[Dict[str, Dict[str, Any]]] = None  # (1.7.38, C13 FR 2) the lists of the types that can be read, for a call of a faulty pack: read when the first such call comes
         self.code: List[Tuple[Any, str]] = []  # (pattern of the words, system) of the systems that name `reach.code`: words a one-liner interpreter must not run (1.7.38, C13 F2)
         self.power = False  # 1.9.2-beta.1: the line is run by PowerShell (the hook's terminal tool says so): `$e = "..."` sets a variable there, while a POSIX shell runs the program in `$e`
+        self.whole = line  # the line as written: `line` changes while a second reading is scanned
+        self.last = ""  # (A10) the text of the last script `_file_state` found a program in
+
+    def keeps(self, name: str) -> bool:
+        """(A10) A variable's text is put in only on a flat line (no group, block, loop, `||`, nor another way to set it) that sets it once. Any other is kept as a text the gate does
+        not know: a call that uses it is not sure, and goes to the checker."""
+        line = re.sub(r"'[^']*'|\"[^\"]*\"", lambda found: found.group(0) if re.search(r"[$`]", found.group(0)[1:]) and found.group(0)[0] == '"' else "''", self.whole or "")
+        line = re.sub(r"\$\{(\w+)\}", r"$\1", line)  # `${P}` is `$P`
+        flags = re.IGNORECASE if self.power else 0
+        bare = len(re.findall(r"(?<![\w$.{:-])" + re.escape(name) + r"(?!\w)", line, flags))  # `q=` in a POSIX shell, `-Variable q` in PowerShell
+        return not _NOT_FLAT.search(line) and len(re.findall(r"(?<![\w$.{-])\$?" + re.escape(name) + r"\s*=", line, flags)) == 1 and bare == (0 if self.power else 1)
+
+
+_NOT_FLAT = re.compile(r"[(){}\[\]`]|\|\||[-+*/]=|\+\+|(?<=\w)--(?![\w-])|--(?=\$)|<<<|(?:^|[\s;])\.\s|\b(?:read|for|foreach|function|filter|param|set-variable|sv|new-variable|nv|printf|mapfile|readarray|declare|typeset|local|eval|source|while|until|if|select|case)\b", re.IGNORECASE)
 
 
 def _file_state(path: str, names: List[str], ctx: _Ctx, folders: Optional[List[str]] = None) -> Tuple[str, str]:
@@ -503,7 +522,9 @@ def _file_state(path: str, names: List[str], ctx: _Ctx, folders: Optional[List[s
             return "unreadable", ""
         if b"\0" in data[:8000]:
             return "ok", ""  # a program, not a script: the gate goes by its name (a limit)
-        found = _mentioned(data.decode("utf-8", errors="replace"), names)
+        body = data.decode("utf-8", errors="replace")
+        found = _mentioned(body, names)
+        ctx.last = body if found else ctx.last
         return ("names", found) if found else ("ok", "")
     return "missing", ""
 
@@ -854,7 +875,9 @@ def _by_lists(system: Dict[str, Any], name: str, env: str, target: str, text: st
         changing = _line_writer(ctx.line or text, read.named, ctx, set(clis(system)))
         if changing:
             return Action(name, env, DESTROY, target, text, call=call, file=read.named[0], zone=statements.REFUSE, note=changing, reason=messages.text("gate.external.same_line"))
-    why = read.state  # "unread", "twice": a file the gate could not read, or may change before it runs
+    if read.state == "missing":  # (1.9.48) no such file: told at once, with the closest name; nothing waits for the person
+        return Action(name, env, WRITE, target, text, named=False, call=call, file=read.file, file_why="missing", note=read.near)
+    why = read.state  # "big", "binary", "unread", "twice": a file the gate could not read, or may change before it runs
     if why or read.unsure or verdict.zone == statements.ASK or rest in (WRITE, EXEC):
         about = read.file if why else read.unsure or ((verdict.quote or verdict.statement) if verdict.zone == statements.ASK else read.rest)
         heavy = rest in (WRITE, EXEC, DESTROY)  # the words outside the statements alone make it a write (1.9.18: named in the refusal and on the card)
@@ -875,10 +898,10 @@ GLUED = re.compile(r"'\s*\+\s*N?'")
 def _grave(system: Dict[str, Any], text: str) -> str:
     """The reason of the first `grave` entry of the type a statement of the text matches (in the language of the session), "" for none. A pattern that does not compile
     counts as found: the type checks keep it out, and a guard that cannot read itself holds."""
-    text = GLUED.sub("", text)  # `'DROP ' + 'DATABASE x'`: the pieces of a literal read as one
+    glued = GLUED.sub("", text)  # `'DROP ' + 'DATABASE x'`: the pieces of a literal read as one; (A10) and as written: `EXEC('DR' + 'OP TABLE t')` puts text together
     for entry in system.get("grave") or []:
         try:
-            hit = re.search(str(entry.get("pattern") or ""), text, re.IGNORECASE)
+            hit = re.search(str(entry.get("pattern") or ""), glued, re.IGNORECASE) or re.search(str(entry.get("pattern") or ""), text, re.IGNORECASE)
         except re.error:
             hit = True
         if hit:
@@ -1019,6 +1042,8 @@ def _scan(text: str, systems: Dict[str, Any], programs: Dict[str, List[str]], de
         assigned = _power_assignment(tokens, list(programs)) if ctx.power else None
         if assigned is not None:  # 1.9.2-beta.1: `$e = "job:x"` in PowerShell sets a variable; a value that is a command is judged below as the call it is
             name_set, value = assigned
+            for known in [key for key in variables if key.lower() == name_set.lower()]:
+                del variables[known]  # 1.9.48: the old text is gone, whatever the new one is (`$q = 'SELECT 1'; $q = 'DROP ' + 't'; sqlcmd -Q $q` was read as the SELECT)
             if len(value) == 1:
                 variables[name_set] = value[0]
                 continue
@@ -1029,8 +1054,9 @@ def _scan(text: str, systems: Dict[str, Any], programs: Dict[str, List[str]], de
                 variables[key] = value
             continue
         raw = tokens
-        whole = _without_redirects(_expand(tokens[:1], variables) + _expand_whole(tokens[1:], variables))  # a variable that is the program stays split (`A="ado item"; $A 1`)
-        tokens = _without_redirects(_expand(tokens, variables))
+        shown = {key: value for key, value in variables.items() if ctx.keeps(key)}  # 1.9.48: a variable whose text the line may change in a way this scan does not follow (`q+=...`, `read q`) is never put in; it stays a setting of the calls after it
+        whole = _without_redirects(_expand(tokens[:1], shown) + _expand_whole(tokens[1:], shown))  # a variable that is the program stays split (`A="ado item"; $A 1`)
+        tokens = _without_redirects(_expand(tokens, shown))
         if not tokens:
             continue
         if whole != tokens and depth < MAX_DEPTH:  # the second reading adds only what it finds grave or refused: the first reading decides the rest, as before
@@ -1105,12 +1131,15 @@ def _scan(text: str, systems: Dict[str, Any], programs: Dict[str, List[str]], de
                     if read.named and not read.state and _line_writer(ctx.line or " ".join(tokens), read.named, ctx, set(clis(system))):
                         read.state = "twice"  # 1.7.38 (C13 F2): another command of the line may change the file: the call asks
                     verb = inputfiles.strictest([verb_named(system, read.rest), read.verb])
+                    if read.state == "missing":  # (1.9.48) no such file: told at once
+                        found.append(Action(name, environment(system, line), WRITE, target, " ".join(tokens), named=False, call=call, file=read.file, file_why="missing", note=read.near))
+                        continue
                     if read.state == "destroy":
                         verb, file, file_why = DESTROY, read.file, "destroy"
                     elif read.state:  # a file the gate cannot judge: the call is at least a write
                         verb = inputfiles.strictest([verb, WRITE])
                         file, file_why = (read.file, read.state) if verb == WRITE else ("", "")
-            found.append(Action(name, environment(system, line), verb or WRITE, target, " ".join(tokens), named=verb is not None and file_why not in ("unread", "twice"), call=call, file=file, file_why=file_why, argv=tuple(tokens[start + 1:])))
+            found.append(Action(name, environment(system, line), verb or WRITE, target, " ".join(tokens), named=verb is not None and file_why not in ("unread", "twice", "big", "binary"), call=call, file=file, file_why=file_why, argv=tuple(tokens[start + 1:])))
             continue
         if start is not None:
             continue  # the program of a listed system, none of whose systems owns this call: judged, and nothing to hold
@@ -1336,7 +1365,7 @@ def _text_runners(text: str, bodies: List[Tuple[str, bool]], names: List[str], c
             for path, body in read.texts:
                 program = _mentioned(body, names)
                 if program:
-                    hit, shown = program, _shown_path(path, ctx)
+                    hit, shown, ctx.last = program, _shown_path(path, ctx), body
                     break
             unread = read.unreadable[0] if read.unreadable and not hit else ""
         elif not hit:
@@ -1346,7 +1375,7 @@ def _text_runners(text: str, bodies: List[Tuple[str, bool]], names: List[str], c
                     hit, shown = program, path
                     break
         if hit:
-            found.append(_hidden("runner_file" if shown else "runner", " ".join(tokens), program=hit, runner=runner, file=shown))
+            found.append(_hidden("runner_file" if shown else "runner", " ".join(tokens), seen=ctx.last if shown else "", program=hit, runner=runner, file=shown))
             return
         if unread:
             found.append(Action("", "none", WRITE, _shown_path(unread, ctx), " ".join(tokens), named=False, call=" ".join(tokens), unseen=True, why="file"))
@@ -1374,8 +1403,8 @@ def _account(tokens: List[str], raw: List[str], names: List[str], feeds: bool, c
     will do with it. The files that the line runs or gives to an interpreter are read the same way (`_file_state`)."""
     text = " ".join(tokens)
 
-    def hold(target: str, why: str = "") -> None:
-        found.append(Action("", "none", WRITE, target, text, named=False, call=text, unseen=True, why=why))
+    def hold(target: str, why: str = "", seen: str = "") -> None:
+        found.append(Action("", "none", WRITE, target, text, named=False, call=text, unseen=True, why=why, seen=seen))
 
     at = _head_index(tokens)
     if at is None:
@@ -1394,7 +1423,7 @@ def _account(tokens: List[str], raw: List[str], names: List[str], feeds: bool, c
         path = path[1:] if maybe else path
         state, program = _file_state(path, names, ctx)
         if state == "names":
-            hold(program)
+            hold(program, seen=ctx.last)
             return
         if maybe:
             continue
@@ -1532,9 +1561,9 @@ _IEX = frozenset(["iex", "invoke-expression"])
 _START = frozenset(["start-process", "saps", "start"])
 
 
-def _hidden(kind: str, call: str, **values: Any) -> Action:
+def _hidden(kind: str, call: str, seen: str = "", **values: Any) -> Action:
     """A call of text the gate cannot read (1.7.38, C13 F2): refused with the way (write the command out in the line)."""
-    return Action("", "none", DESTROY, "", call, call=call, zone="blocked", reason=messages.text(f"gate.external.hidden.{kind}", **values))
+    return Action("", "none", DESTROY, "", call, call=call, zone="blocked", reason=messages.text(f"gate.external.hidden.{kind}", **values), seen=seen)
 
 
 def _launched(segments: List[List[str]], programs: Dict[str, List[str]], found: List[Action]) -> None:
@@ -1696,7 +1725,7 @@ def classify(command: str, systems: Dict[str, Any], unseen: bool = False, root: 
         again = _Ctx(root, cwd, hold=unseen, folder=folder, line=plain)
         again.quiet, again.direct, again.code, again.reasons, again.power = context.quiet, context.direct, context.code, context.reasons, context.power
         _scan(plain, systems, programs, 0, found, ctx=again)
-    return [(action, HUMAN if action.unseen else DENY if action.why == "command" or action.zone in ("refuse", "unpinned", "blocked") else decide(systems[action.system], action.env, action.verb)) for action in found if unseen or not action.unseen]
+    return [(action, HUMAN if action.unseen else DENY if action.why == "command" or action.file_why == "missing" or action.zone in ("refuse", "unpinned", "blocked") else decide(systems[action.system], action.env, action.verb)) for action in found if unseen or not action.unseen]
 
 
 def strictest(judged: List[Tuple[Action, str]]) -> Optional[Tuple[Action, str]]:

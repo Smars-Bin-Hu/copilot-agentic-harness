@@ -30,7 +30,7 @@ def refusal(root: Path, command: str, error: Any, kind: str = "failed") -> Optio
         return None
     from . import external
 
-    action = external.Action("", "none", external.DESTROY, program, command, call=command, zone="blocked", reason=messages.text(f"gate.external.{kind}", program=program, error=why(error)))
+    action = external.Action("", "none", external.DESTROY, program, command, call=command, zone="blocked", why="failed", reason=messages.text(f"gate.external.{kind}", program=program, error=why(error)))
     return {"action": action, "decision": external.DENY, "passes": False, "approved": False, "opened": False, "how": "", "code": "", "refused": "blocked"}
 
 

@@ -30,7 +30,7 @@ HOW = "harness connections find"  # the right way every refusal of an unpinned c
 
 class SqlCase(ListedCase):
     def refused_how(self, command: str) -> str:
-        reason = self.refused(command)
+        reason = self.stopped(command)
         self.assertIn(HOW, reason, command)
         return reason
 
@@ -115,9 +115,9 @@ class UnpinnedServerTests(SqlCase):
         action, decision = self.classify(f"sqlcmd -S 127.1,14332 {READ}")
         self.assertEqual((action.zone, action.why, action.option, decision), ("unpinned", "unknown", "-S", "deny"))
         self.assertEqual(action.target, "127.1,14332")
-        text = self.refused(f"sqlcmd -S 127.1,14332 {READ}")
+        text = self.stopped(f"sqlcmd -S 127.1,14332 {READ}")
         self.assertIn("127.1,14332", text)
-        self.assertIn("-S <", text)
+        self.assertIn(HOW, text)
         for language, word in (("en", "which connection"), ("zh", "哪个连接")):
             with mock.patch.dict("os.environ", {"HARNESS_LANGUAGE": language}):
                 messages.reset()
@@ -1283,8 +1283,8 @@ class BrokenGatePolicyTests(TaskCase):
         use_packs(self.root, "sqlserver")
         self.break_it()
         out = self.term("sqlcmd -S localhost,14332 -Q 'SELECT 1'")
-        self.assertEqual(out.get("permissionDecision"), "deny")  # no connection: the F2b answer, not the policy one
-        self.assertNotIn("gate.json", out["permissionDecisionReason"])
+        self.assertEqual(out.get("permissionDecision"), "deny")  # no connection: the F2b answer, not only the policy one
+        self.assertIn(HOW, out["permissionDecisionReason"])
 
     def test_other_tools_are_left_alone(self) -> None:
         self.break_it()
@@ -1612,11 +1612,11 @@ class MergedWithF1Tests(SqlCase):
         for server in ("evil,1", "localhost,14332"):
             reason = self.refused(f'sqlcmd -S {server} -Q "DROP TABLE [my table]"')
             self.assertIn("`DROP TABLE [my table]`", reason, server)  # not `drop table my_table`: the form that is judged is not the one the person reads
-        reason = self.refused('sqlcmd -S evil,1 -Q "SELECT N\'x\'"')
+        reason = self.stopped('sqlcmd -S evil,1 -Q "SELECT N\'x\'"')
         self.assertIn(HOW, reason)
 
-    def test_a_part_that_cannot_be_pinned_is_refused_whatever_the_other_part_is(self) -> None:
-        reason = self.refused(f"sqlcmd -S localhost,14332 {WRITE} ; sqlcmd -S evil,1 {READ}")  # the write on the connection could be held for the person: the other part is refused, so nothing waits
+    def test_a_part_that_cannot_be_pinned_stops_the_line_whatever_the_other_part_is(self) -> None:
+        reason = self.stopped(f"sqlcmd -S localhost,14332 {WRITE} ; sqlcmd -S evil,1 {READ}")  # 1.9.48: one card for the whole line, with the way to write the part that cannot be pinned
         self.assertIn("evil,1", reason)
         self.assertIn(HOW, reason)
 

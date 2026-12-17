@@ -119,7 +119,8 @@ class ScriptFileTests(TaskCase):
             self.assertIn(word, reason, name)
         self.open_connection()
         self.refused(f"{SERVER} -i {self.script('SELECT 1;' + chr(10) + '!! whoami' + chr(10), 'shell2.sql')}", f"{TASK}/DEV/_manual/shell2.sql")
-        self.held(f"{SERVER} -i {TASK}/DEV/_manual/missing.sql")  # a file it cannot read still waits for the person, opened or not
+        self.held(f"{SERVER} -i {self.script(b'SELECT 1;' + bytes([0, 1]), 'packed.sql')}")  # a file it cannot read still waits for the person, opened or not
+        self.refused(f"{SERVER} -i {TASK}/DEV/_manual/missing.sql", f"{TASK}/DEV/_manual/missing.sql")  # 1.9.48: no such file: told at once, opened or not
         self.assertEqual(self.term(f"{SERVER} -i {self.script(':listvar' + chr(10) + 'SELECT 1;' + chr(10), 'onerr.sql')}"), {})  # 1.8.51: a sqlcmd line no list names passes an opened connection
         self.assertEqual(self.term(f"{SERVER} -i {self.script(':setvar what orders' + chr(10) + 'SELECT * FROM dbo.$(what);' + chr(10), 'var.sql')}"), {}, "C13 SQL: the variable is filled in, and the read runs")
 
@@ -134,13 +135,13 @@ class ScriptFileTests(TaskCase):
 
         return config.load_policy(self.root, "tools")["systems"]
 
-    def test_a_file_that_is_missing_too_big_or_not_text_is_held_with_the_reason(self) -> None:
+    def test_a_file_that_is_missing_too_big_or_not_text_says_why(self) -> None:
+        """1.9.48: each has its own reason; a missing file is told at once, with no card (a typo came back as "a write that needs approval")."""
         big = self.script("select 1;" + " " * 300000, "big.sql")
         binary = self.script(b"\x00\x01\x02 select 1", "bin.sql")
-        for command, what in ((f"{SERVER} -i {TASK}/DEV/_manual/none.sql", "none.sql"), (f"{SERVER} -i {big}", "big.sql"), (f"{SERVER} -i {binary}", "bin.sql")):
-            reason = self.held(command)
-            self.assertIn(what, reason, command)
-            self.assertIn("200 KB", reason)  # the line of the note
+        for command, what, key in ((f"{SERVER} -i {big}", big, "gate.external.input_big"), (f"{SERVER} -i {binary}", binary, "gate.external.input_binary")):
+            self.assertIn(messages.text(key).format(file=what), self.held(command))
+        self.assertIn("none.sql", self.refused(f"{SERVER} -i {TASK}/DEV/_manual/none.sql", f"{TASK}/DEV/_manual/none.sql"))
 
     def test_the_text_of_a_file_of_exactly_the_limit_is_read(self) -> None:
         path = self.script("KILL 52;" + " " * (inputfiles.MAX_BYTES - 8), "limit.sql")
@@ -182,7 +183,7 @@ class ScriptFileTests(TaskCase):
         loop = self.script(f":r {TASK}/DEV/_manual/loop.sql\nselect 1;\n", "loop.sql")
         self.assertEqual(self.term(f"{SERVER} -i {loop}"), {}, "a file that includes itself ends")
         deep = self.script(f":r {TASK}/DEV/_manual/gone.sql\n", "deep.sql")
-        self.assertIn("gone.sql", self.held(f"{SERVER} -i {deep}"))  # an included file that is missing
+        self.assertIn("gone.sql", self.refused(f"{SERVER} -i {deep}"))  # an included file that is missing: told at once (1.9.48)
 
     def test_a_file_a_line_names_again_may_change_before_it_runs_so_it_is_held(self) -> None:
         path = self.script("select 1;\n")

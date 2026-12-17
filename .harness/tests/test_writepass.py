@@ -108,6 +108,18 @@ class WritePass(TaskCase):
         self.assertIn("not written", done.stderr)
         self.assertEqual(self.writes(), [])
 
+    def test_a_line_with_a_part_the_gate_cannot_read_leaves_the_pass_once_the_person_approves_it(self) -> None:
+        """1.9.48: `$c.Open(); ado ...` in PowerShell waits on one card for the whole line; approved, the line runs and `ado` finds its pass."""
+        line = "$c.Open(); ado " + " ".join(UPDATE)
+        data = pre_tool(SESSION, "powershell", {"command": line})
+        data["cwd"] = str(self.root)
+        self.assertIn("--approval W-", self.hook(data)["permissionDecisionReason"])
+        self.approve_held()
+        self.assertEqual(self.hook(data), {}, "the approved line goes through")
+        done = self.ado(*UPDATE)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(len(self.writes()), 1)
+
     # 4 and 5
     def test_a_write_the_gate_never_let_through_is_not_written(self) -> None:
         done = self.ado(*UPDATE)  # a script, a loop, another program, or a model that approved it in the gate's place: the gate left no pass

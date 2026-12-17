@@ -444,6 +444,22 @@ api.flushLate(); assert.strictEqual(drawn.length, 1);
 api.type(true); api.partArrived("review", {forced: true}); assert.strictEqual(drawn.length, 2);                                         // a pull draws as the poll always did
 """)
 
+    def test_a_field_with_the_focus_does_not_hold_a_drawing_when_the_window_has_none_or_for_long(self) -> None:
+        """1.9.48 (work PC): an input keeps the focus after the person went to another window; the card that needed them was drawn only after a reload."""
+        self.desk_block(r"""
+current = "review"; let now = 1000; const realNow = Date.now; Date.now = () => now;
+api.type(true); document.hasFocus = () => false; api.partArrived("review", {forced: false}); assert.strictEqual(drawn.length, 1);   // the window has no focus: drawn
+document.hasFocus = () => true; api.partArrived("review", {forced: false}); assert.strictEqual(drawn.length, 1);                    // the person types here: it waits
+now += 5000; api.flushLate(); assert.strictEqual(drawn.length, 1);
+now += 16000; api.flushLate(); assert.strictEqual(drawn.length, 2);                                                               // not for longer than TYPING_CAP
+api.partArrived("review", {forced: false}); assert.strictEqual(drawn.length, 2);                                                   // then it may wait again
+Date.now = realNow;
+""")
+        text = source("desk.js")
+        draw = text[text.index("  function draw(keepScroll, chromeOnly) {"):text.index("    scrollToMark();", text.index("  function draw(keepScroll, chromeOnly) {"))]
+        self.assertIn('again.dispatchEvent(new Event("input", {bubbles: true}))', draw, "the text typed is put back into the new field, and the page's copy follows")
+        self.assertIn("const typing = typingNow;", text, "the second check is the same one")
+
     def test_the_tab_of_a_part_that_failed_shows_the_reason_where_the_spinner_was(self) -> None:
         self.desk_block(r"""
 const L = api.loader; current = "review"; L.focus("review", false); L.start(); await settle();

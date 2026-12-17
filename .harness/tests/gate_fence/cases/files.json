@@ -6368,5 +6368,110 @@
   ],
   "why": "the note itself names sqlcmd and a server",
   "origin": "field test 2026-12-17"
+ },
+ {
+  "id": "dev-del-var-ps",
+  "env": "none",
+  "op": "write",
+  "command": "$p = \"{TASK}/DEV/_manual\"; Remove-Item -Recurse -Force $p",
+  "shell": "pwsh",
+  "tags": [
+   "delete",
+   "pwsh"
+  ],
+  "why": "a folder of DEV, its path in a variable set in the line",
+  "origin": "question 2026-12-17"
+ },
+ {
+  "id": "dev-del-testpath-ps",
+  "env": "none",
+  "op": "write",
+  "command": "if (Test-Path {TASK}/DEV/_manual) { Remove-Item -Recurse -Force {TASK}/DEV/_manual }",
+  "shell": "pwsh",
+  "tags": [
+   "delete",
+   "pwsh"
+  ],
+  "why": "a folder of DEV, when it exists",
+  "origin": "question 2026-12-17"
+ },
+ {
+  "id": "dev-del-pipe-ps",
+  "env": "none",
+  "op": "write",
+  "command": "Get-ChildItem {TASK}/DEV -Recurse -Filter *.sql | Remove-Item -Force",
+  "shell": "pwsh",
+  "tags": [
+   "delete",
+   "pwsh"
+  ],
+  "why": "files of DEV through a pipe",
+  "origin": "question 2026-12-17"
+ },
+ {
+  "id": "dev-del-cd-recurse-ps",
+  "env": "none",
+  "op": "write",
+  "command": "Set-Location {TASK}/DEV; Remove-Item -Recurse -Force _manual",
+  "shell": "pwsh",
+  "tags": [
+   "delete",
+   "pwsh"
+  ],
+  "why": "a folder of DEV after a cd to it",
+  "origin": "question 2026-12-17"
+ },
+ {
+  "id": "dev-del-find",
+  "env": "none",
+  "op": "write",
+  "command": "find {TASK}/DEV -name '*.sql' -delete",
+  "tags": [
+   "delete",
+   "bash"
+  ],
+  "why": "files of DEV with find",
+  "origin": "question 2026-12-17"
+ },
+ {
+  "id": "dev-del-rmtree",
+  "env": "none",
+  "op": "write",
+  "command": "python3 -c \"import shutil; shutil.rmtree('{TASK}/DEV/_manual')\"",
+  "tags": [
+   "delete",
+   "bash"
+  ],
+  "why": "a folder of DEV, deleted by Python",
+  "origin": "question 2026-12-17"
+ },
+ {
+  "id": "dev-del-then-copy-ps",
+  "env": "none",
+  "op": "write",
+  "command": "Remove-Item -Recurse -Force {TASK}/DEV/_manual; Copy-Item -Recurse work {TASK}/DEV/work",
+  "shell": "pwsh",
+  "tags": [
+   "delete",
+   "pwsh"
+  ],
+  "why": "a folder of DEV replaced by a new one",
+  "origin": "question 2026-12-17"
+ },
+ {
+  "id": "dev-del-var-other-ps",
+  "env": "none",
+  "op": "write",
+  "command": "$p = \"work\"; Remove-Item -Recurse -Force $p",
+  "shell": "pwsh",
+  "expected": "stop",
+  "expected_why": "Outside the task's DEV folder a delete waits for a person.",
+  "stop": "hold",
+  "tags": [
+   "delete",
+   "pwsh"
+  ],
+  "why": "a folder outside DEV, its path in a variable",
+  "origin": "question 2026-12-17"
  }
 ]

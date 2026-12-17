@@ -194,7 +194,7 @@ def prompt(command: str, cwd: str, shown: List[Tuple[Any, List[Dict[str, Any]]]]
         "- write: creates or changes files on this computer only, in the workspace or outside it. Running tests, a build or a linter that only touches the workspace is write. So is saving what was read from a database, a host or a network drive in a file on this computer.\n"
         "- external_write: changes a database, a remote service, or files on a network drive or a shared folder; or sends data to another host.\n"
         "- destroy: deletes or drops a database's data, or deletes anything outside the workspace.\n"
-        "- exec: deploys, installs software, changes system settings, or starts a long-running service.\n"
+        "- exec: deploys, installs software, changes system settings, ties a shared folder to a drive letter or name or takes it away (net use, New-PSDrive, mount), or starts a long-running service.\n"
         "- unsure: you cannot tell, for example a variable set elsewhere, a file you were not shown, or a download that is run.\n"
         "Running the project's own tests, build or linter is write when the files shown only read or write inside the workspace; do not answer unsure only because more test files may exist.\n"
         "`harness ...` is this workspace's own command line (tasks, approvals, the board): it reads and writes inside the workspace only.\n"

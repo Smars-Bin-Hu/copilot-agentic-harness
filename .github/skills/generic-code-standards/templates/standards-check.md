@@ -1,7 +1,7 @@
 # Code standards check: <task name>
 
 - Date: <date>
-- Standards: `<the file read>` (<n> rules)
+- Standards: `<each file read>` (<n> rules in all)
 - Checked by: the author (self-check)
 - Files in scope: <list>
 

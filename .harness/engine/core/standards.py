@@ -1,7 +1,8 @@
-"""The company's code standards, written by the company, read by the skill `generic-code-standards`: `<knowledge base>/company/standards/code-standards.md`
-when it is there, else `.harness/standards/code-standards.md`, so that a copy of the harness can stay clean.
+"""The company's code standards, written by the company, read by the skill `generic-code-standards`: every rules file directly in
+`<knowledge base>/company/standards/` (code-standards.md, sql.md, deployment.md ...), else `.harness/standards/code-standards.md`, so that a copy of the harness can stay clean.
 
-A rule is a `###` heading. The file ships without any, so "plugged in" means it has at least one rule outside an HTML comment.
+A rule is a `###` heading. The file ships without any, so "plugged in" means there is at least one rule outside an HTML comment. A file other than code-standards.md is a rules file when one of its
+headings has the field `Rule`: a note or an example beside the rules is none.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from . import domainskills, messages, targets
 
 STANDARDS_FILE = ".harness/standards/code-standards.md"
 COMPANY_FILE = "standards/code-standards.md"
+COMPANY_FOLDER = "standards"
 CHECK_FILE = "STANDARDS-CHECK.md"  # in the task folder: a verdict for every rule, written by the skill, asked for by the promote dry run (`modules/task/standardscheck.py`)
 COMMENT = re.compile(r"<!--.*?-->", re.S)
 FENCE = re.compile(r"^(```|~~~).*?^\1[ \t]*$", re.M | re.S)
@@ -29,18 +31,39 @@ _BAR = re.compile(r"(?<!\\)\|")
 _LINK = re.compile(r"\[([^\[\]]{1,200})\]\([^()]{0,300}\)")
 
 
-def source(root: Path) -> Path:
+def rule_files(folder: Path) -> List[Path]:
+    """The rules files directly in a standards folder: code-standards.md first, then the others by name. Not a README, a hidden file or a subfolder (templates)."""
+    main = Path(COMPANY_FILE).name
+    try:
+        found = [path for path in folder.iterdir() if path.suffix == ".md" and path.name != "README.md" and not path.name.startswith(".") and path.is_file()]
+    except OSError:
+        return []
+    return sorted((path for path in found if path.name == main or any("Rule" not in rule["missing"] for rule in read_rules(path))), key=lambda path: (path.name != main, path.name))
+
+
+def sources(root: Path) -> List[Path]:
     folder = targets.company_folder(root)
-    return folder / COMPANY_FILE if folder is not None and (folder / COMPANY_FILE).is_file() else root / STANDARDS_FILE
+    return (rule_files(folder / COMPANY_FOLDER) if folder is not None else []) or [root / STANDARDS_FILE]
 
 
 def shown(root: Path) -> str:
-    return domainskills.shown_path(root, source(root))
+    """The file the rules are in; of several, their folder as `.../standards/*.md`."""
+    found = sources(root)
+    return domainskills.shown_path(root, found[0]) if len(found) == 1 else domainskills.shown_path(root, found[0].parent) + "/*.md"
 
 
 def rules(root: Path) -> List[Dict[str, Any]]:
+    return [rule for path in sources(root) for rule in read_rules(path)]
+
+
+def repeated(found: List[Dict[str, Any]]) -> List[str]:
+    """The ids, or the titles of rules with none, that more than one rule has: one row of a table of verdicts cannot say which is meant."""
+    names = [head.group(0).upper() if head else rule["title"] for rule in found for head in [_ID.match(_plain(rule["title"]))]]
+    return sorted({name for name in names if names.count(name) > 1})
+
+
+def read_rules(path: Path) -> List[Dict[str, Any]]:
     """[{"title", "missing"}] for every rule of the file; `missing` names the fields (Applies to, Rule) a rule lacks. Empty when the file is missing or unreadable."""
-    path = source(root)
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):

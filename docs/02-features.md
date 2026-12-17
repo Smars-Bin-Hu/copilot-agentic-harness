@@ -254,6 +254,7 @@ Ask in your own words; the agent picks the skill (it asks first for the ones mar
 | Be asked every question first, until nothing is unclear | `generic-grill-me` |
 | Keep what a task taught for the next time | `generic-capture-knowledge` (asks first) |
 | Check code against your company's standards | `generic-code-standards` (runs by itself before a promote, once you have written rules) |
+| Add a rule to your company's standards, or clean them up | `generic-build-company-standards` (say the rule in your own words) |
 | Read a lot in parallel | The Parallel subagents switch; the agent starts the readers |
 | Change files in parallel | `harness task subagents set --workers 2` |
 | Let the agent work down a list unattended (beta) | `/harness-autorun`; start it on the task page |

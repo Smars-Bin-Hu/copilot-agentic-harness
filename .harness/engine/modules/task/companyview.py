@@ -184,9 +184,10 @@ def instruction_copy(root: Path, path_name: str) -> str:
     return company_core.instruction_copy(path_name, prefix) if prefix or path_name == company_core.MAIN_INSTRUCTION else ""
 
 
-def standard_state(path_name: str) -> str:
-    """`inplace` for the file the code-standards skill reads where it lies; `other` for the rest: not copied and not read by the harness itself."""
-    return "inplace" if "standards/" + path_name == standards.COMPANY_FILE else "other"
+def standard_rows(folder: Path) -> List[Dict[str, Any]]:
+    """The files of the standards folder, each with its state: `inplace` for a rules file, which the code-standards skill reads where it lies; `other` for the rest: not copied and not read by the harness itself."""
+    read = {path.name for path in standards.rule_files(folder)}
+    return [dict(row, state="inplace" if row["file"] in read else "other") for row in files(folder)]
 
 
 def company(root: Path, lang: str = "") -> Dict[str, Any]:
@@ -199,7 +200,7 @@ def company(root: Path, lang: str = "") -> Dict[str, Any]:
         return out
     config_file = _json(folder / "company.json")
     out.update(name=str(config_file.get("name") or ""), version=str(_json(folder / "manifest.json").get("version") or ""), made=str(_json(folder / "manifest.json").get("made") or ""),
-               standards=[dict(row, state=standard_state(row["file"])) for row in files(folder / "standards")],
+               standards=standard_rows(folder / standards.COMPANY_FOLDER),
                instructions=[dict(row, state=instruction_state(root, row["file"], folder / "instructions" / row["file"]), copy=instruction_copy(root, row["file"])) for row in files(folder / "instructions")])
     try:
         from core import company as company_core

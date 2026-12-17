@@ -1,6 +1,6 @@
 {
   "type": "netdrive",
-  "label": "Network drive",
+  "label": "Windows network drive",
   "via": "drive",
   "description": "A shared folder of a Windows server on a drive letter of this computer: connected with net use, or added on the board. The harness finds it; the person names its system and environment. Kept on this computer only. The test connects to the folder with the account and the password, through Windows (no command line), and opens it once.",
   "fields": {

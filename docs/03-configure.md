@@ -179,7 +179,15 @@ No knowledge base yet, or a repository nobody has learned: the agent builds one 
 
 Write your company's code standards in `<knowledge base>/company/standards/code-standards.md`, or, with no such file, in `.harness/standards/code-standards.md`, which ships without a rule. The first keeps your copy of the harness clean (see [Company content](#company-content)). Write one rule under each `###` heading, with `Applies to`, `Rule`, `Check`, `Fix` and `Severity`; the file explains each field and shows an example. Group the rules under a heading per language.
 
-After that, when a task that changed code is about to go to `task diff`, the agent asks you whether to run the skill `generic-code-standards`. On a yes it checks the files of the task against your rules (running the `Check` command of a rule, or reading the code), writes `STANDARDS-CHECK.md`, and fixes the lines that break a rule. It fixes only the lines the task changed, and only by your rules. `doctor` shows how many rules are plugged in and warns about a rule that lacks a field. The agent never changes this file.
+After that, the skill `generic-code-standards` runs before every promote of a development or fix task, without asking you:
+
+- It goes through your rules one by one, by running the `Check` command of a rule or by reading the code. A rule may be about a file the task did not change, such as "a new `.sql` file has a line in its project file".
+- It fixes what breaks a rule, only by your rules and inside the approved plan, and asks you about what needs a decision.
+- It writes `STANDARDS-CHECK.md` in the task folder: pass, fail or not applicable for every rule, with the file and line.
+
+The promote plan is not made while a rule has no verdict, or when the code changed after the verdicts; in autorun too. A rule that still fails does not stop the promote: the agent tells you which and why, and you decide. Without independent checks, the agent that wrote the code checks it. With them, the reviewer also judges every rule itself.
+
+`doctor` shows how many rules are plugged in and warns about a rule that lacks a field. The agent never changes your rules.
 
 ## Company content
 

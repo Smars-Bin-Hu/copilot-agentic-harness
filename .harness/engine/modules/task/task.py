@@ -447,8 +447,8 @@ def _next_step(root: Path, task: str, data: Dict[str, Any]) -> str:
     text = say("task.step.approved", dev=dev, task=task)
     if data.get("target_mode"):
         text += say("task.step.fetch")
-        if standards.plugged_in(root):
-            text += say("task.step.standards", file=standards.shown(root))
+        if data.get("kind") in standards.KINDS and standards.plugged_in(root):
+            text += say("task.step.standards", file=standards.shown(root), table=f"{task}/{standards.CHECK_FILE}")
     return text + say("task.step.close", finish=finish)
 
 
@@ -1104,12 +1104,13 @@ def require_promotable(root: Path, task: str, data: Dict[str, Any]) -> Dict[str,
 
 
 def run_promote(root: Path, raw_task: str, dry_run: bool) -> Dict[str, Any]:
-    from . import completion, taskreview, tasksnap  # they need this module
+    from . import completion, standardscheck, taskreview, tasksnap  # they need this module
 
     task = resolve(root, raw_task)
     if dry_run:  # the completion point of a task that writes back: the check is opened here, not by a Stop (`completion.py`)
         data = read(root, task)
         require_promotable(root, task, data)
+        standardscheck.require(root, task, data)  # with the checks off and in an autorun too
         opened = completion.before_promote(root, task, data)
         if opened:
             return opened
@@ -1137,6 +1138,7 @@ def run_promote(root: Path, raw_task: str, dry_run: bool) -> Dict[str, Any]:
             untested = completion.self_test(root, task, data) if not taskreview.state_of(data)["n"] else {"state": ""}
             if untested["state"] == "none":  # no check is asked for, so nothing held the dry run: the person who approves is told
                 result["next"] += " " + say("promote.selftest.untold")
+            result["next"] += standardscheck.failed_text(root, task, data)
             return {"dry_run": True, **common.shown(result)}
         if record["state"] != "dry_run" or record.get("plan_sha256") != result["plan_sha256"]:
             raise CommandError(say("promote.no_dry_run"))

@@ -2,7 +2,7 @@
 
 That the agent stopped says nothing about the work: it stops after every answer. So the Stop hook asks for no check and for no second delivery; the work moves on only here:
 
-  a task that writes back (dev, fix, kb)   `task promote --dry-run` (`before_promote`): the self-test on DEV, then the check, then the promote plan
+  a task that writes back (dev, fix, kb)   `task promote --dry-run` (`before_promote`): the code standards (`standardscheck.py`), the self-test on DEV, then the check, then the promote plan
   every other task                         `task deliver` (`after_deliver`): the delivery goes through, and the check is opened with it
                                            (a task that writes back may be delivered before its promote: the same self-test is asked for)
 
@@ -19,7 +19,7 @@ from typing import Any, Dict, List
 from core import messages, tasks
 from core.paths import cli_command
 
-from . import common, reviewcheck, task as task_ops, taskreview
+from . import common, reviewcheck, standardscheck, task as task_ops, taskreview
 from .common import CommandError
 
 ENV = "DEV"
@@ -75,8 +75,9 @@ def self_test_text(task: str, found: Dict[str, Any]) -> str:
 
 
 def open_check(root: Path, task: str, data: Dict[str, Any]) -> Dict[str, Any]:
-    """Opens the check, or gives the one that is open. Refused: work for a repository with no self-test on DEV of this code, whichever command opens the check; and whatever `taskreview.start` refuses."""
+    """Opens the check, or gives the one that is open. Refused: work for a repository with no verdicts on the company's code standards or no self-test on DEV of this code, whichever command opens the check; and whatever `taskreview.start` refuses."""
     if data.get("target_mode") and not taskreview.summary(root, task, data)["pending_round"]:
+        standardscheck.require(root, task, data)  # before the self-test: what it finds changes the code
         found = self_test(root, task, data)
         if found["state"] in ("none", "old"):
             raise CommandError(self_test_text(task, found))

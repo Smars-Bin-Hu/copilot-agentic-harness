@@ -332,6 +332,7 @@
         ".harness/tests/test_kbsetup.py",
         ".harness/tests/test_refs.py",
         ".harness/tests/test_standards.py",
+        ".harness/tests/test_standardscheck.py",
         ".harness/tests/test_company.py",
         ".harness/tests/test_skillsinplace.py",
         ".harness/tests/test_kbupdate.py",

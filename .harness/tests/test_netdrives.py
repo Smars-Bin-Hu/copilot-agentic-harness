@@ -8,7 +8,7 @@ import os
 import re
 import time
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List
 from unittest import mock
 
 from support import HarnessTestCase, payload, post_tool, pre_tool, use_packs
@@ -231,6 +231,147 @@ class HostSession(DriveCase):
         self.assertIn("--letter Y:", netdrives.as_prefix(self.root, "sqlcmd -i Y:\\x.sql", ACC))
         self.assertEqual(netdrives.as_prefix(self.root, "sqlcmd -i C:\\x.sql", ACC), "")
         self.assertEqual(netdrives.as_prefix(self.root, "sqlcmd -i Y:\\x.sql", "TESTCORP\\other"), "")
+
+
+class HostGets(DriveCase):
+    """The agent host runs in a Windows sign-in session of its own, with letters of its own (here: a second lab file). What the person connects reaches it at its next start, and the page and the agent say so until then."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.there = self.root / "lab-host.json"
+        self.set_lab(lambda data: data["drives"].clear())
+        self.there.write_text(self.lab.read_text(encoding="utf-8"), encoding="utf-8")
+        patcher = mock.patch.object(netonly, "available", return_value=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        connections.save(self.root, "sales-dev", {"account": ACC, "password": SECRET}, {"type": "sqlserver", "env": "dev", "host": "sql-dev-01.example.invalid", "auth": "windows"})
+        self.assertEqual(connections.state(self.root)["primary"], "sales-dev")
+
+    def mark(self) -> str:
+        return connections.host_identities(self.root)["mark"]
+
+    def start_host(self) -> List[str]:
+        """The host starts: a new session with no letters, and the helper of `host_line` runs in it. The letters it has then."""
+        data = json.loads(self.there.read_text(encoding="utf-8"))
+        data["drives"].clear()
+        self.there.write_text(json.dumps(data), encoding="utf-8")
+        line = connections.host_identities(self.root)["drives"]
+        words = line.split(" drives attach ", 1)[1].split()
+        self.env[winnet.LAB] = str(self.there)
+        try:
+            done = self.cli("drives", "attach", *words)
+        finally:
+            self.env[winnet.LAB] = str(self.lab)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return sorted(json.loads(self.there.read_text(encoding="utf-8"))["drives"])
+
+    def lacks(self, name: str) -> str:
+        return netdrives.host_lacks(self.root, netdrives.records(self.root), name, netdrives.saved(self.root)[name])
+
+    def says(self, name: str, chat: bool) -> str:
+        """What `harness connections find` says in a chat of the board (`chat`), or in a terminal of the person."""
+        with mock.patch.dict(os.environ, {netdrives.BOARD_VAR: "1"} if chat else {}):
+            if not chat:
+                os.environ.pop(netdrives.BOARD_VAR, None)
+            return netdrives.find_fields(self.root, netdrives.saved(self.root)[name])["state"]
+
+    def test_a_qat_drive_the_person_connects_reaches_the_chats_at_the_next_start_of_the_host(self) -> None:
+        name = self.keep("sales", "qat", "\\\\app-ist-02\\e$\\Apps", "Q:")
+        self.assertEqual(self.start_host(), [])  # never by itself
+        before = self.mark()
+        self.assertEqual(netdrives.join(self.root, name), "ok")
+        self.assertNotEqual(self.mark(), before, "the running host is stale: the board restarts it once no chat works")
+        self.assertEqual(self.lacks(name), "wait")
+        self.assertEqual(self.says(name, True), say("drives.now.wait"))
+        self.assertEqual(self.says(name, False), say("drives.now.wait.both"))
+        settled = self.mark()
+        self.assertEqual(self.start_host(), ["Q:"])
+        self.assertEqual((self.lacks(name), self.mark()), ("", settled), "it has it, and is not restarted again")
+        self.assertEqual(self.says(name, True), say("drives.now.connected"))
+        self.assertEqual(netdrives.join(self.root, name), "already")
+        self.assertEqual(self.mark(), settled, "a Connect for a drive the host has restarts nothing")
+
+    def test_a_drive_that_drops_by_itself_restarts_nothing_and_a_new_sign_in_to_windows_takes_qat_away(self) -> None:
+        name = self.keep("sales", "qat", "\\\\app-ist-02\\e$\\Apps", "Q:")
+        netdrives.join(self.root, name)
+        self.assertEqual(self.start_host(), ["Q:"])
+        settled = self.mark()
+        self.set_lab(lambda data: data["drives"].clear())
+        self.assertEqual(self.mark(), settled)
+        self.assertEqual(self.start_host(), [], "not here any more: not there either")
+        thread = netdrives.autoconnect(self.root)
+        assert thread is not None
+        thread.join(10)
+        self.assertEqual(netdrives.host_mark(self.root), {})
+        self.assertNotIn("Q:", self.lab_data()["drives"])
+
+    def test_a_dev_drive_saved_while_the_host_runs_waits_and_then_is_there(self) -> None:
+        self.keep("orders", "qat", "\\\\app-ist-02\\e$\\Apps", "Q:")
+        self.assertEqual(self.start_host(), [])
+        before = self.mark()
+        name = self.keep("sales", "dev", "\\\\app-dev-01\\e$\\Feeds", "Y:")
+        netdrives.join(self.root, name)
+        self.assertNotEqual(self.mark(), before)
+        self.assertEqual(self.lacks(name), "wait")
+        self.assertEqual(self.start_host(), ["Y:"])
+        self.assertEqual(self.lacks(name), "")
+
+    def test_a_server_that_did_not_answer_the_host_is_asked_again_by_connect(self) -> None:
+        name = self.keep("sales", "dev", "\\\\app-dev-01\\e$\\Feeds", "Y:")
+        data = json.loads(self.there.read_text(encoding="utf-8"))
+        data["servers"]["app-dev-01"]["down"] = True
+        self.there.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(self.start_host(), [])
+        netdrives.connect_many(self.root, "board")
+        self.assertEqual(self.lacks(name), "hostfail", "what the board's own session got does not make it true there")
+        data["servers"]["app-dev-01"]["down"] = False
+        self.there.write_text(json.dumps(data), encoding="utf-8")
+        before = self.mark()
+        self.assertEqual(netdrives.join(self.root, name), "already")
+        self.assertNotEqual(self.mark(), before)
+        self.assertEqual(self.lacks(name), "wait")
+        self.assertEqual(self.start_host(), ["Y:"])
+        self.assertEqual(self.lacks(name), "")
+
+    def test_disconnected_and_connected_again(self) -> None:
+        share = "\\\\app-dev-01\\e$\\Feeds"
+        name = self.keep("sales", "dev", share, "Y:")
+        netdrives.join(self.root, name)
+        self.assertEqual(self.start_host(), ["Y:"])
+        self.assertEqual(netdrives.disconnect(self.root, "Y:", share), "ok")
+        self.assertEqual(self.start_host(), [], "what the person disconnected is not connected there by itself")
+        before = self.mark()
+        netdrives.join(self.root, name)
+        self.assertNotEqual(self.mark(), before)
+        self.assertEqual(self.start_host(), ["Y:"])
+
+    def test_a_qat_drive_connected_in_windows_by_hand_asks_for_connect(self) -> None:
+        name = self.keep("sales", "qat", "\\\\app-ist-02\\e$\\Apps", "Q:")
+        self.assertEqual(self.start_host(), [])
+        self.set_lab(lambda data: data["drives"].update({"Q:": {"remote": "\\\\app-ist-02\\e$\\Apps", "account": ACC, "connected": True}}))
+        host = netdrives.records(self.root)["host"]
+        self.assertIn("_seen", host)
+        self.assertEqual(self.lacks(name), "press")
+        self.assertEqual(self.says(name, True), say("drives.now.press"))
+
+    def test_in_the_persons_own_session_nothing_waits(self) -> None:
+        name = self.keep("sales", "qat", "\\\\app-ist-02\\e$\\Apps", "Q:")
+        with mock.patch.object(netdrives, "_apart", return_value=False):
+            netdrives.join(self.root, name)
+            self.assertEqual((netdrives.host_mark(self.root), self.lacks(name)), ({}, ""))
+
+    def test_the_kept_mark_of_the_board_moves_with_a_connect(self) -> None:
+        from core import treewatch
+        from modules.task import hostmemo
+
+        name = self.keep("sales", "qat", "\\\\app-ist-02\\e$\\Apps", "Q:")
+        treewatch.rest_on(self.root)
+        self.addCleanup(treewatch.rest_off)
+        memo = hostmemo.Memo(self.root)
+        before = memo.get(self.mark)
+        self.assertEqual(memo.get(self.mark), before)
+        netdrives.join(self.root, name)
+        self.assertNotEqual(memo.get(self.mark), before)
 
 
 class NoSecret(DriveCase):
@@ -560,7 +701,7 @@ class AddAndDisconnect(DriveCase):
         netdrives.note_seen(self.root, "host", ["Y:"])
         with mock.patch.object(connections, "state", return_value={"primary": ""}):
             self.assertFalse(self.row("Y:")["host"])
-        with mock.patch.object(connections, "state", return_value={"primary": "sales-dev"}):
+        with mock.patch.object(netonly, "available", return_value=True), mock.patch.object(connections, "state", return_value={"primary": "sales-dev"}):
             self.assertTrue(self.row("Y:")["host"])
             self.assertFalse(self.row("X:")["host"])
 
@@ -772,6 +913,9 @@ class ReviewTwoWords(DriveCase):
         self.step("drive-save")
         drive = netdrives.saved(self.root)["sales-dev-files"]
         self.assertEqual(netdrives.find_fields(self.root, drive)["state"], messages.text("drives.now.connected"))
+        patcher = mock.patch.object(netdrives, "_apart", return_value=True)  # the chats run in a sign-in session of their own: in the person's session a letter is one for both
+        patcher.start()
+        self.addCleanup(patcher.stop)
         for state in ("other-account", "noaccess"):  # (a password refused in the board's chats is a refused password: Sign in, as the page says)
             netdrives.record(self.root, "host", "sales-dev-files", state)
             with mock.patch.dict(os.environ, {netdrives.BOARD_VAR: "1"}):

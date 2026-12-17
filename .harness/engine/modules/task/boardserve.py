@@ -2944,7 +2944,7 @@ class Board:
             raise ValueError(say("serve.refused.request"))
         if step == "drive-connect":
             alias = str(data.get("alias") or "")
-            said = netdrives.connect(self.root, alias, "board")
+            said = netdrives.join(self.root, alias)
             key = "drives.word." + said  # ok, already, taken, denied, other-account, down, noaccess, failed, none
             return {"alias": alias, "result": said, "words": say(key) if key in messages.table("en") else said}
         if step == "drive-disconnect":
@@ -3007,8 +3007,9 @@ class Board:
             self.tested.pop(key, None)
             code = self.keep_undo(before)
             if not add:
+                netdrives.ask_host(self.root, name)  # a drive this computer has already is for the agent in the board's chats too
                 return {"saved": name, "undo": code}
-            said = netdrives.connect(self.root, name, "board")
+            said = netdrives.join(self.root, name)
             self.drive_undo[code] = (drive["letter"], drive["share"])
             key = "drives.word." + said
             return {"saved": name, "undo": code, "letter": drive["letter"], "result": said, "words": "" if said in ("ok", "already") else say(key)}

@@ -413,10 +413,11 @@ def register(subparsers: Any) -> None:
     attaching.add_argument("--session", default="host", choices=["host", "as", "board"])
     attaching.add_argument("--letter", action="append", default=[])
     attaching.add_argument("--account", default="")
-    attaching.set_defaults(handler=lambda a: {"_text": "", "done": _drives().attach(repo_root(), a.session, a.letter, a.account)})
+    attaching.add_argument("--also", action="append", default=[], help="a saved QAT or PROD drive the person connected on the board")
+    attaching.set_defaults(handler=lambda a: {"_text": "", "done": _drives().attach(repo_root(), a.session, a.letter, a.account, also=a.also)})
     joining = drive_commands.add_parser("connect", help="connect one saved drive on its letter now, with its own account (the board's Connect button does the same; a person only)")
     joining.add_argument("name")
-    joining.set_defaults(handler=lambda a: {"name": a.name, "result": _drives().connect(repo_root(), a.name, "board")})
+    joining.set_defaults(handler=lambda a: {"name": a.name, "result": _drives().join(repo_root(), a.name)})
 
     connections_parser("connections", "the connections of this copy (the company pack's and your own) and whether an identity is saved for each; `test <alias>` tests the way in", lambda found: found)
     connections_parser("servers", "renamed: use `harness connections`. This old name says so, then does the same", lambda found: dict(found, renamed=say("connections.renamed")))  # 1.7.20

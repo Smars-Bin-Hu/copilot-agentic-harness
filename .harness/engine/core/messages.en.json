@@ -7874,7 +7874,7 @@
   "drives.check.noaccount": "none read",
   "drives.check.missing": "{name}: {share} is on no letter now (saved with {letter})",
   "drives.check.host": "The board's agent host session had these letters after its helper ran ({at}): {letters}",
-  "drives.check.nohost": "The board's agent host has not run the drives' helper yet (it runs only when the host starts with a Windows account and a DEV or IST drive is saved).",
+  "drives.check.nohost": "The board's agent host has not run the drives' helper yet (it runs only when the host starts with a Windows account and a drive with a sign-in is saved).",
   "drives.check.done": "{where}: {name}: {state} {why} ({at})",
   "drives.title": "Network drives",
   "drives.title.tip": "Network drives Windows has on this computer, found by the harness. What you set here stays on this computer: not in the company pack, not in git, not in Export",
@@ -8003,6 +8003,11 @@
   "drives.now.hostfail": "Not reachable from this chat: connecting it for the board's chats did not work. Ask the user to look at it in Settings → Connections.",
   "drives.now.away.both": "Connected in this computer's own terminals, but the board's chats cannot reach it (another account, or a refused password): for them, ask the user to press Sign in for it in Settings → Connections.",
   "drives.now.away": "Not reachable from this chat: the board's chats reach that server with another account, or Windows refused them. Ask the user to press Sign in for it in Settings → Connections.",
+  "drives.now.wait": "Not reachable from this chat yet: the board's agent host gets it when it restarts, which the board does by itself once no chat works. Tell the user, and end your turn so that it can.",
+  "drives.now.wait.both": "Connected in this computer's own terminals. The board's chats get it when their agent host restarts, which the board does by itself once no chat works.",
+  "drives.now.press": "Not reachable from this chat: it is connected on this computer only. Ask the user to press Connect for it in Settings → Connections.",
+  "drives.now.press.both": "Connected in this computer's own terminals, but not for the board's chats: for them, ask the user to press Connect for it in Settings → Connections.",
+  "drives.why.twin": "the password of another drive of this server was refused",
   "drives.form.noenv": "Its environment \"{env}\" is none of DEV, IST, QAT, PROD. Pick one below, then Test.",
   "drives.test.other.none": "This computer already reaches {server} with another account, and Windows allows one account per server. A new password does not help: use the account this computer already uses for {server}, or disconnect that one first (net use \\\\{server} /delete)."
 }

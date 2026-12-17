@@ -1285,6 +1285,11 @@ class VsLink:
         self.stale_checked = (now, answer)
         return answer
 
+    def host_moved(self) -> None:
+        """The person just changed what the host is started with: the next `host_stale` reads the files, whatever was kept a moment ago."""
+        with self.lock:
+            self.stale_checked = None
+
     def stop_host(self) -> bool:
         """The board stops on purpose: its agent host stops too (the next start takes a few seconds; only a VS Code update makes it download again). False when there was none."""
         with self.lock:

@@ -204,15 +204,24 @@ def differences(one: Any, other: Any, where: str = "") -> List[List[str]]:
 
 
 def restore(root: Path, backup: Path) -> None:
-    for child in Path(root).iterdir():
-        shutil.rmtree(child) if child.is_dir() and not child.is_symlink() else child.unlink()
-    for child in Path(backup).iterdir():
-        if child.is_symlink():  # a link stays a link (test_gate's link into the super agent's home points at the root itself: followed, it is copied as a folder or fails half way, and the root loses its registry)
-            os.symlink(os.readlink(child), Path(root) / child.name)
-        elif child.is_dir():
-            shutil.copytree(child, Path(root) / child.name, symlinks=True)
-        else:
-            shutil.copy2(child, Path(root) / child.name)
+    """The root as it was before the hook call. A test with a board has a thread that may write a page (`.workspace/reports`) at any moment, also while the folders are taken away and put back: a folder that is
+    there again is filled, not an error, and a folder that got a file while it was being taken away is taken away again."""
+    for last in (False, False, False, False, True):
+        try:
+            for child in Path(root).iterdir():
+                shutil.rmtree(child) if child.is_dir() and not child.is_symlink() else child.unlink()
+            for child in Path(backup).iterdir():
+                if child.is_symlink():  # a link stays a link (test_gate's link into the super agent's home points at the root itself: followed, it is copied as a folder or fails half way, and the root loses its registry)
+                    os.symlink(os.readlink(child), Path(root) / child.name)
+                elif child.is_dir():
+                    shutil.copytree(child, Path(root) / child.name, symlinks=True, dirs_exist_ok=True)
+                else:
+                    shutil.copy2(child, Path(root) / child.name)
+            return
+        except OSError:  # shutil.Error is one too
+            if last:
+                raise
+            time.sleep(0.05)
 
 
 # --- which files send hook calls --------------------------------------------------------------------------------------------------------------------

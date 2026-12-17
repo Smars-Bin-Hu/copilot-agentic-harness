@@ -52,7 +52,7 @@ EXCEPTIONS = {
     "doctor.integrity.none": DOCTOR, "doctor.integrity.broken": DOCTOR, "doctor.integrity.changed": DOCTOR, "doctor.integrity.cannot_write": DOCTOR,
     "company.pack.done": MAINTAINER,
     "promote.selftest.none": HANDOFF, "promote.selftest.old": HANDOFF,
-    "drives.now.hostfail.both": OWN_TERMINAL, "drives.now.away.both": OWN_TERMINAL,
+    "drives.now.hostfail.both": OWN_TERMINAL, "drives.now.away.both": OWN_TERMINAL, "drives.now.wait.both": OWN_TERMINAL, "drives.now.press.both": OWN_TERMINAL,
     "review.runs_missing": HANDOFF, "review.runs_marked": HANDOFF, "task.handoff.cleared.run": HANDOFF, "fetch.manual.next": HANDOFF, "promote.nothing.manual": HANDOFF,
 }
 # key -> step that owns it (listed, not failed)

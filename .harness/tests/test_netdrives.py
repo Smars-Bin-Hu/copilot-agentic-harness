@@ -124,7 +124,7 @@ class Testing(DriveCase):
         self.set_lab(lambda data: data["servers"]["app-dev-01"]["accounts"].update({"testcorp\\other": OTHER}))
         found = netdrives.test(self.root, "\\\\app-dev-01\\e$\\Orders", {"account": "TESTCORP\\other", "password": OTHER})
         self.assertEqual(found["state"], "denied")
-        self.assertIn("sales-dev-files", found["why"])  # the connection whose sign-in to use
+        self.assertEqual(found["why"], drivegate.say("drives.test.other", server="app-dev-01", account=ACC, letters="Y:"))  # who holds it, on which letter
 
     def test_a_server_that_never_answers_ends_at_the_limit(self) -> None:
         self.set_lab(lambda data: data["servers"]["app-ist-02"].update({"hang": 30}))
@@ -360,6 +360,38 @@ class HostGets(DriveCase):
             netdrives.join(self.root, name)
             self.assertEqual((netdrives.host_mark(self.root), self.lacks(name)), ({}, ""))
 
+    def row(self, name: str) -> Dict[str, Any]:
+        return next(row for row in netdrives.view(self.root)["rows"] if row["alias"] == name)
+
+    def test_the_page_shows_green_only_when_the_chats_have_it(self) -> None:
+        qat = self.keep("sales", "qat", "\\\\app-ist-02\\e$\\Apps", "Q:")
+        self.set_lab(lambda data: data["drives"].update({"Q:": {"remote": "\\\\app-ist-02\\e$\\Apps", "account": ACC, "connected": True}}))
+        self.start_host()
+        dev = self.keep("sales", "dev", "\\\\app-dev-01\\e$\\Feeds", "Y:")
+        netdrives.connect(self.root, dev, "board")
+        self.assertEqual((self.row(qat)["dot"], self.row(qat)["button"], self.row(qat)["tip"]), ("paused", "connect", say("drives.st.hostpress")))
+        self.assertEqual((self.row(dev)["dot"], self.row(dev)["button"], self.row(dev)["tip"]), ("paused", "", say("drives.st.hostwait")))
+        board = boardserve.Board(self.root, False, 8799, [])
+        self.addCleanup(lambda: board.link.stop() if hasattr(board.link, "stop") else None)
+        with mock.patch.object(boardserve.Board, "apply_local", return_value={"state": "waiting", "busy": ["load-orders"]}) as applied:
+            answer = board.servers({"step": "drive-connect", "alias": qat})
+        self.assertEqual((answer["result"], answer["agent_host"]), ("already", {"state": "waiting", "busy": ["load-orders"]}))
+        applied.assert_called_once()
+        self.assertEqual((self.row(qat)["dot"], self.row(qat)["button"]), ("paused", ""))
+        self.start_host()
+        self.assertEqual([self.row(name)["dot"] for name in (qat, dev)], ["working", "working"])
+
+    def test_a_server_that_did_not_answer_the_host_offers_connect(self) -> None:
+        name = self.keep("sales", "dev", "\\\\app-dev-01\\e$\\Feeds", "Y:")
+        data = json.loads(self.there.read_text(encoding="utf-8"))
+        data["servers"]["app-dev-01"]["down"] = True
+        self.there.write_text(json.dumps(data), encoding="utf-8")
+        self.start_host()
+        netdrives.connect(self.root, name, "board")
+        row = self.row(name)
+        self.assertEqual((row["dot"], row["button"]), ("paused", "connect"))
+        self.assertTrue(row["tip"].startswith(say("drives.st.hostfail", why="")[:20]))
+
     def test_the_kept_mark_of_the_board_moves_with_a_connect(self) -> None:
         from core import treewatch
         from modules.task import hostmemo
@@ -411,7 +443,7 @@ class Told(DriveCase):
         (self.root / ".harness/policies/connections.company.json").write_text(json.dumps({"connections": {
             "sales-ist": {"type": "sqlserver", "env": "ist", "host": "sql-ist-01.example.invalid", "port": "1433", "auth": "windows"}}}), encoding="utf-8")
         self.keep("sales", "ist", "\\\\app-ist-01\\feeds", "X:", "D:\\Feeds")
-        self.assertIn("1 Network drive", self.start())
+        self.assertIn("1 Windows network drive", self.start())
         first = self.hook(dict(payload("UserPromptSubmit", "s-told", prompt="Put the file in X:\\in please"), cwd=str(self.root))).get("additionalContext", "")
         self.assertIn("sales-ist-files", first)
         self.assertIn("D:\\Feeds", first)
@@ -427,7 +459,7 @@ class Told(DriveCase):
     def test_pack_off_tells_nothing(self) -> None:
         self.keep("sales", "ist", "\\\\app-ist-01\\feeds", "X:", "D:\\Feeds")
         (self.root / "knowledge-base/company/tools/packs.json").write_text(json.dumps({"use": ["sqlserver"]}), encoding="utf-8")
-        self.assertNotIn("Network drive", self.start("s-off"))
+        self.assertNotIn("network drive", self.start("s-off").lower())
         said = self.hook(dict(payload("UserPromptSubmit", "s-off", prompt="Put the file in X:\\in"), cwd=str(self.root))).get("additionalContext", "")
         self.assertNotIn("sales-ist-files", said)
 
@@ -437,7 +469,7 @@ class Told(DriveCase):
         rows = {row["key"]: row for row in netdrives.view(self.root)["rows"]}
         self.assertEqual(rows["Y:"]["guess"], {"from": "sales-dev", "system": "sales", "env": "dev", "host": "sql-dev-01.example.invalid"})
         self.assertEqual(rows["Y:"]["folder"], "E:\\Feeds")
-        self.assertEqual(rows["Y:"]["account"], ACC)  # read from Windows
+        self.assertEqual(rows["Y:"]["account"], "")  # nothing is typed for the person: an account alone would ask for its password
 
 
 class BoardSteps(DriveCase):
@@ -473,8 +505,10 @@ class BoardSteps(DriveCase):
             self.step("drive-save")  # an old stamp
         answers.append(self.step("drive-test"))
         with self.assertRaises(ValueError):
-            self.step("drive-save", drive={"folder": "E:\\Other"})  # not what was tested
-        saved = self.step("drive-save")
+            self.step("drive-save", "another-pw")  # not the sign-in that was tested
+        with self.assertRaises(ValueError):
+            self.step("drive-save", drive={"share": "\\\\app-dev-01\\e$\\Orders"})  # not the folder that was tested
+        saved = self.step("drive-save", drive={"folder": "E:\\Other", "about": "typed after the test"})  # words the test is not about
         answers.append(saved)
         self.assertEqual(saved["saved"], "sales-dev-files")
         self.assertIn("sales-dev-files", netdrives.saved(self.root))
@@ -573,6 +607,183 @@ class BoardSteps(DriveCase):
         self.step("drive-test", drive={"share": "\\\\app-dev-01\\e$\\Orders", "letter": "Z:"})
         self.step("drive-save", drive={"share": "\\\\app-dev-01\\e$\\Orders", "letter": "Z:"})
         self.assertIn(messages.text("drives.find.two"), commands.servers_find(self.root, ["sales", "dev"])["_text"])  # two drives: ask
+
+
+class SaveWithoutTest(DriveCase):
+    """A drive Windows has connected is set up and changed without a test; only a sign-in typed now is tested, also when Windows uses another account for that server (2026-12-17)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.board = boardserve.Board(self.root, False, 8799, [])
+        self.addCleanup(lambda: self.board.link.stop() if hasattr(self.board.link, "stop") else None)
+
+    step = BoardSteps.step
+
+    def row(self, key: str) -> Dict[str, Any]:
+        return next(row for row in netdrives.view(self.root)["rows"] if row["key"] == key)
+
+    def calls(self) -> list:
+        return self.lab_data().get("calls") or []
+
+    def other(self) -> None:
+        self.set_lab(lambda data: data["servers"]["app-dev-01"]["accounts"].update({"testcorp\\other": OTHER}))
+
+    def test_a_connected_drive_is_saved_with_no_account_and_no_test(self) -> None:
+        saved = self.step("drive-save", "", account="")
+        self.assertEqual(saved["saved"], "sales-dev-files")
+        self.assertEqual(self.calls(), [])  # Windows was not asked
+        self.assertEqual(netdrives.identity(self.root, "sales-dev-files").get("password", ""), "")
+        row = self.row("sales-dev-files")
+        self.assertEqual((row["dot"], row["button"], row["connected"], row["kept"]), ("working", "", True, False))
+        self.assertIn(ACC, row["tip"])  # the account Windows uses
+        self.assertEqual(self.board.servers({"step": "list"})["drives"]["apart"], "")
+
+    def test_the_chats_need_a_sign_in_only_when_they_run_apart(self) -> None:
+        self.step("drive-save", "", account="")
+        drive = netdrives.saved(self.root)["sales-dev-files"]
+        with mock.patch.object(connections, "state", return_value={"primary": "orders-dev"}):
+            row = self.row("sales-dev-files")
+            self.assertEqual((row["dot"], row["button"]), ("waits", "signin"))
+            self.assertEqual(row["tip"], say("drives.st.nosignin.chats", alias="orders-dev"))
+            self.assertEqual(netdrives.find_fields(self.root, drive)["state"], say("drives.now.nosignin.both"))
+            self.assertEqual(netdrives.host_line(self.root), "")  # nothing to connect with
+        self.assertEqual(netdrives.find_fields(self.root, drive)["state"], say("drives.now.connected"))
+
+    def test_qat_and_prod_never_ask_for_a_sign_in_for_the_chats(self) -> None:
+        self.set_lab(lambda data: data["drives"].update({"P:": {"remote": "\\\\app-prod-01\\feeds", "account": ACC}}))
+        self.step("drive-save", "", account="", drive={"share": "\\\\app-prod-01\\feeds", "letter": "P:", "env": "prod"})
+        with mock.patch.object(connections, "state", return_value={"primary": "orders-dev"}):
+            row = self.row("sales-prod-files")
+            self.assertEqual((row["dot"], row["button"]), ("working", ""))
+            self.assertEqual(row["tip"], say("drives.st.ready.nochats", account=ACC))
+
+    def test_a_drive_that_is_not_connected_is_not_saved_without_a_test(self) -> None:
+        self.set_lab(lambda data: data["drives"]["Y:"].update(connected=False))
+        with self.assertRaises(ValueError):
+            self.step("drive-save", "", account="")
+        with self.assertRaises(ValueError):
+            self.step("drive-save", "", account="", drive={"share": "\\\\app-dev-01\\e$\\Nowhere"})
+
+    def test_off_and_no_sign_in_asks_for_one(self) -> None:
+        self.step("drive-save", "", account="")
+        self.set_lab(lambda data: data["drives"]["Y:"].update(connected=False))
+        row = self.row("sales-dev-files")
+        self.assertEqual((row["dot"], row["button"]), ("paused", "signin"))
+        self.assertEqual(netdrives.find_fields(self.root, netdrives.saved(self.root)["sales-dev-files"])["state"], say("drives.now.nosignin"))
+
+    def test_a_saved_drive_is_changed_without_a_test_and_keeps_its_sign_in(self) -> None:
+        self.step("drive-test")
+        self.step("drive-save")
+        before = len(self.calls())
+        saved = self.step("drive-save", "", old="sales-dev-files", drive={"system": "orders", "env": "ist", "folder": "F:\\New", "about": "Nightly files"})
+        self.assertEqual(saved["saved"], "orders-ist-files")
+        self.assertEqual(list(netdrives.saved(self.root)), ["orders-ist-files"])
+        self.assertEqual(netdrives.identity(self.root, "orders-ist-files")["password"], SECRET)
+        row = self.row("orders-ist-files")
+        self.assertEqual((row["folder"], row["about"], row["kept"]), ("F:\\New", "Nightly files", True))
+        self.assertEqual(len(self.calls()), before)
+        self.board.servers({"step": "undo", "undo": saved["undo"]})
+        self.assertEqual(list(netdrives.saved(self.root)), ["sales-dev-files"])
+
+    def test_a_changed_sign_in_or_folder_needs_a_test(self) -> None:
+        self.step("drive-test")
+        self.step("drive-save")
+        for more in ({"password": "new-one"}, {"password": "", "account": "TESTCORP\\other"}, {"password": "", "drive": {"share": "\\\\app-dev-01\\e$\\Orders"}}):
+            with self.assertRaises(ValueError, msg=str(more)):
+                self.step("drive-save", old="sales-dev-files", **more)
+
+    def test_the_sign_in_can_be_taken_out(self) -> None:
+        self.step("drive-test")
+        self.step("drive-save")
+        self.step("drive-save", "", account="", old="sales-dev-files")
+        self.assertEqual(netdrives.identity(self.root, "sales-dev-files").get("account", ""), "")
+        self.assertEqual(netdrives.identity(self.root, "sales-dev-files").get("password", ""), "")
+
+    def test_a_refused_password_stays_refused_after_an_edit(self) -> None:
+        self.step("drive-test")
+        self.step("drive-save")
+        netdrives.record(self.root, "board", "sales-dev-files", "denied", "86")
+        self.step("drive-save", "", old="sales-dev-files", drive={"about": "other words"})
+        self.assertTrue(netdrives.refused(self.root, "sales-dev-files"))
+        self.step("drive-save", "", old="sales-dev-files", drive={"system": "orders"})
+        self.assertTrue(netdrives.refused(self.root, "orders-dev-files"))  # under its new name too: never sent again by itself
+
+    def test_undo_brings_back_that_a_password_was_refused(self) -> None:
+        self.step("drive-test")
+        self.step("drive-save")
+        netdrives.record(self.root, "host", "sales-dev-files", "denied", "86")
+        moved = self.step("drive-save", "", old="sales-dev-files", drive={"system": "orders"})
+        self.board.servers({"step": "undo", "undo": moved["undo"]})
+        self.assertTrue(netdrives.refused(self.root, "sales-dev-files"))
+        self.assertFalse(netdrives.refused(self.root, "orders-dev-files"))
+        self.step("drive-test", old="sales-dev-files")  # a new sign-in that passed, taken back: the old password is the refused one again
+        saved = self.step("drive-save", old="sales-dev-files")
+        self.assertFalse(netdrives.refused(self.root, "sales-dev-files"))
+        self.board.servers({"step": "undo", "undo": saved["undo"]}) if saved["undo"] else None
+        self.assertEqual(netdrives.refused(self.root, "sales-dev-files"), bool(saved["undo"]))
+
+    def test_a_kept_password_goes_to_no_other_folder(self) -> None:
+        self.step("drive-test")
+        self.step("drive-save")
+        before = len(self.calls())
+        found = self.step("drive-test", "", old="sales-dev-files", drive={"share": "\\\\app-ist-02\\Other"})
+        self.assertEqual(found["state"], "denied")
+        self.assertEqual(len(self.calls()), before)  # Windows was not asked
+        with self.assertRaises(ValueError):
+            self.step("drive-save", "", old="sales-dev-files", drive={"share": "\\\\app-ist-02\\Other"})
+
+    def test_another_account_is_tested_in_a_session_of_its_own_and_the_drive_stays(self) -> None:
+        self.other()
+        with mock.patch.object(connections, "state", return_value={"primary": "orders-dev"}):
+            found = self.step("drive-test", OTHER, account="TESTCORP\\other")
+        self.assertEqual(found["state"], "ok", found)
+        self.assertEqual(found["words"], say("drives.test.apart.chats", account="TESTCORP\\other", kept=ACC, letter="Y:"))
+        self.assertEqual(self.lab_data()["drives"]["Y:"]["account"], ACC)
+        self.assertEqual([bool(one.get("apart")) for one in self.calls()], [False, True])
+        self.assertNotIn(OTHER, json.dumps(found))
+        self.step("drive-save", OTHER, account="TESTCORP\\other")
+        self.assertEqual(netdrives.identity(self.root, "sales-dev-files")["account"], "TESTCORP\\other")
+        with mock.patch.object(connections, "state", return_value={"primary": "orders-dev"}):
+            self.assertEqual(self.row("sales-dev-files")["tip"], say("drives.st.ready.two", account=ACC, chats="TESTCORP\\other"))
+
+    def test_a_wrong_password_for_the_other_account_is_said_as_one(self) -> None:
+        self.other()
+        found = self.step("drive-test", "nope", account="TESTCORP\\other")
+        self.assertEqual((found["state"], found["why"]), ("denied", say("drives.test.denied")))
+        self.assertFalse(found.get("other"))
+        self.assertEqual(self.lab_data()["drives"]["Y:"]["account"], ACC)
+
+    def test_a_folder_the_other_account_may_not_open_does_not_pass(self) -> None:
+        self.other()
+        self.set_lab(lambda data: data["servers"]["app-dev-01"].update(walls=["\\\\app-dev-01\\e$\\Feeds"]))
+        self.assertNotEqual(self.step("drive-test", OTHER, account="TESTCORP\\other")["state"], "ok")
+
+    def test_when_the_session_cannot_start_the_conflict_is_the_answer(self) -> None:
+        self.other()
+        self.set_lab(lambda data: data.update(no_apart=True))
+        found = self.step("drive-test", OTHER, account="TESTCORP\\other")
+        self.assertEqual((found["state"], found["why"]), ("denied", say("drives.test.other", server="app-dev-01", account=ACC, letters="Y:")))
+        self.assertTrue(found["other"])
+
+    def test_the_password_is_on_no_command_line(self) -> None:
+        self.other()
+        seen = []
+        real = winnet.FakeNet.apart
+
+        def spy(net: Any, account: str, password: str, line: str, cwd: Path, extra: Dict[str, str], seconds: float) -> Any:
+            seen.append((line, dict(extra), seconds))
+            return real(net, account, password, line, cwd, extra, seconds)
+
+        with mock.patch.object(winnet.FakeNet, "apart", spy):
+            self.step("drive-test", OTHER, account="TESTCORP\\other")
+        (line, extra, seconds), = seen
+        self.assertNotIn(OTHER, line + json.dumps(extra))
+        self.assertNotIn("app-dev-01", line)  # nor the folder: no character of it is read by the shell
+        self.assertEqual(seconds, netdrives.TEST_SECONDS + netdrives.LOOK_SECONDS)
+
+    def test_the_sign_ins_say_their_server(self) -> None:
+        self.keep("sales", "dev", "\\\\app-dev-01\\e$\\Feeds", "Y:")
+        self.assertEqual([(one["alias"], one["server"]) for one in netdrives.signins(self.root)], [("sales-dev-files", "app-dev-01")])
 
 
 class AddAndDisconnect(DriveCase):
@@ -833,6 +1044,7 @@ class Gate(GateSetup):
     def test_the_agent_may_not_connect_or_attach_drives(self) -> None:
         for command in ("harness drives connect sales-dev-files", "harness drives attach --session host"):
             self.assertEqual(self.word(command), "deny", command)
+        self.assertEqual(self.word("harness drives attach --open"), "deny")
         self.assertEqual(self.word("harness drives check"), "pass")
 
 
@@ -929,13 +1141,16 @@ class ReviewTwoWords(DriveCase):
         with mock.patch.dict(os.environ, {netdrives.BOARD_VAR: "1"}):
             self.assertEqual(netdrives.find_fields(self.root, drive)["state"], messages.text("drives.now.hostfail"))
 
-    def test_10_1219_with_no_saved_drive_on_that_server_names_none_and_keeps_the_password(self) -> None:
+    def test_10_1219_names_the_account_and_its_letter_and_keeps_the_password(self) -> None:
         self.set_lab(lambda data: data["servers"]["app-dev-01"]["accounts"].update({"testcorp\\other": OTHER}))
         found = netdrives.test(self.root, "\\\\app-dev-01\\e$\\Orders", {"account": "TESTCORP\\other", "password": OTHER})  # Y: holds app-dev-01 with another account; no drive saved
         self.assertEqual(found["state"], "denied")
         self.assertTrue(found.get("other"))
+        self.assertEqual(found["why"], drivegate.say("drives.test.other", server="app-dev-01", account=ACC, letters="Y:"))
+        self.assertNotIn("net use", found["why"])  # what to do is on the page
+        self.set_lab(lambda data: (data["drives"].pop("Y:"), data["deviceless"].append({"remote": "\\\\app-dev-01\\e$", "account": ACC})) if "deviceless" in data else None)
+        found = netdrives.test(self.root, "\\\\app-dev-01\\e$\\Orders", {"account": "TESTCORP\\other", "password": OTHER})  # held with no letter
         self.assertEqual(found["why"], drivegate.say("drives.test.other.none", server="app-dev-01"))
-        self.assertNotIn("-", found["why"].split("server.")[0][-3:])
         self.step("drive-test", drive={"share": "\\\\app-ist-01\\feeds", "letter": "X:", "env": "ist"})
         self.step("drive-save", drive={"share": "\\\\app-ist-01\\feeds", "letter": "X:", "env": "ist"})
         self.set_lab(lambda data: (data["servers"]["app-ist-01"]["accounts"].update({"testcorp\\third": OTHER}),

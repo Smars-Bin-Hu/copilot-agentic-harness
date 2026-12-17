@@ -400,7 +400,7 @@ class StandardsTests(CompanyCase):
         self.assertEqual([item["title"] for item in standards.rules(self.root)], ["No select star"])
         self.assertEqual(standards.shown(self.root), "knowledge-base/company/standards/code-standards.md")
         (self.kb / "company" / "standards" / "code-standards.md").unlink()
-        self.assertEqual(standards.source(self.root), self.root / standards.STANDARDS_FILE)
+        self.assertEqual(standards.sources(self.root), [self.root / standards.STANDARDS_FILE])
 
 
 @unittest.skipUnless(GIT, "git is needed")

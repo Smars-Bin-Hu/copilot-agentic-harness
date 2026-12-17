@@ -1,5 +1,5 @@
 // Connections & sign-ins (1.7.10, one window since 1.7.38; the Connections place of Settings since the front-end rework, 2026-12): the connections of the company and the person's own, in groups
-// (Yours, Company pack, No longer listed), each one row: kind icon, name, environment, a state of one dot and one word, at most one main button (Sign in or Test), and ⋯ for the rest.
+// (Company pack, No longer listed, and Local last: the person's own connections, then the Windows network drives), each one row: kind icon, name, environment, a state of one dot and one word, at most one main button (Sign in or Test), and ⋯ for the rest.
 // A connection of one's own can be edited (the form it was added with, filled in; it saves only what passed a test, as Add does) and deleted (asked first: it takes the sign-in with it);
 // a connection the company or a tool pack lists cannot: the ⋯ menu says why. Forget my sign-in, Forget the az sign-in, a deleted or edited connection: one Undo line for 10 s (the board keeps
 // the old values in memory; they never come to the page). And the main Windows account of the board's agent host (`choose`, H6), when several are saved.
@@ -21,14 +21,22 @@ const SERVERS = (function () {
     shield: ["M8 2l5 2v4c0 3-2.2 5-5 6-2.8-1-5-3-5-6V4z"], ring: ["M8 3a5 5 0 1 0 0 10A5 5 0 0 0 8 3z"], chat: ["M2.5 3h11v7.5H7L4 13v-2.5H2.5z"],
     globe: ["M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM2 8h12M8 2c1.8 1.8 2.6 3.8 2.6 6S9.8 12.2 8 14C6.2 12.2 5.4 10.2 5.4 8S6.2 3.8 8 2z"], undo: ["M5.5 3.5L2.5 6.5l3 3", "M2.5 6.5h7a3.5 3.5 0 0 1 0 7H7"],
   };
+  const ADO_MARK = "M17 4v9.74l-4 3.28-6.2-2.26V17l-3.51-4.59 10.23.8V4.44zm-3.41.49L7.85 1v2.29L2.58 4.84 1 6.87v4.61l2.26 1V6.57z";  // the mark of Azure DevOps: filled, on a grid of 18
   function icon(name, size) {
     if (typeof uiIcon === "undefined") return null;
+    if (name === "ado") {
+      const svg = uiIcon("dots", size), path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      for (const [key, value] of Object.entries({viewBox: "0 0 18 18", fill: "currentColor", stroke: "none"})) svg.setAttribute(key, value);
+      path.setAttribute("d", ADO_MARK); svg.replaceChildren(path);
+      return svg;
+    }
     if (!OWN_ICONS[name]) return uiIcon(name, size);
     const svg = uiIcon("dots", size);
     svg.replaceChildren(...OWN_ICONS[name].map((d) => { const path = document.createElementNS("http://www.w3.org/2000/svg", "path"); path.setAttribute("d", d); return path; }));
     return svg;
   }
-  const kindIconOf = (row) => (row.via === "mcp" ? "chat" : row.identity === "tool" ? "agent" : /https?:/.test(String((row.fields || {}).url || "")) ? "globe" : "run");
+  const KIND_ICONS = {sqlserver: "db", "azure-devops": "ado"};  // by connection type; any other type by how it is reached
+  const kindIconOf = (row) => KIND_ICONS[row.type] || (row.via === "mcp" ? "chat" : row.identity === "tool" ? "agent" : /https?:/.test(String((row.fields || {}).url || "")) ? "globe" : "run");
 
   const field = (caption, input, tip) => h("label", {class: "sv-field"}, h("span", {class: "sv-cap", title: tip || null}, caption), input);  // a label over its box (RULES 14); what it means in the label's card
   function envChip(env, row) {  // the environment; a kind with none says so, with the address in its card (env none: no chip before the rework)
@@ -285,10 +293,10 @@ const SERVERS = (function () {
   // ------------------------------------------------------------------------------------------------ Add and Edit: one form (RULES 14). Edit opens it filled in; its Kind and Name stay as they are
   // (the card of each says why); the password is not sent back, so its box is empty and a sign-in not typed again stays. One main button: Test until a test passed, then Save; anything changed after
   // the test makes Test the main one again (the board saves only what passed a test in the last 15 minutes, `connections.save.untested`). Saving gives an Undo line.
-  function connForm(found, panel, row, pick) {  // `pick`: the kind already chosen ("+ Add" beside Network drives)
+  function connForm(found, panel, row, pick) {  // `pick`: the kind already chosen ("+ Add" beside Windows network drives)
     const kinds = found.types || {};
     const edit = Boolean(row);
-    const disks = !edit && found.drives && found.drives.on && !found.drives.fault ? driveAdd(found.drives, () => changed(), () => { if (!testBtn.classList.contains("is-off")) testBtn.click(); }) : null;  // a network drive has fields of its own (driveAdd)
+    const disks = !edit && found.drives && found.drives.on && !found.drives.fault ? driveAdd(found.drives, (keep) => changed(keep), () => { if (!testBtn.classList.contains("is-off")) testBtn.click(); }) : null;  // a network drive has fields of its own (driveAdd)
     const onDisk = () => Boolean(disks) && kind.value === DRIVE_KIND;
     const names = Object.keys(kinds);
     const offered = names.map((name) => [name, kinds[name].label]);
@@ -419,7 +427,7 @@ const SERVERS = (function () {
       saveBtn.title = saveOff ? (why || (unchanged ? t("connections.form.nothing") : t("connections.save.untested"))) : "";
       prodNote.hidden = onDisk() || envSel.value !== "prod" || envField.hidden;
     }
-    function changed() { passed = null; outcome.replaceChildren(); refresh(); }
+    function changed(keep) { if (keep !== true) { passed = null; outcome.replaceChildren(); } refresh(); }  // `keep`: what changed is not what the test was about (a drive's words)
     const checkName = () => {
       if (onDisk()) return;  // its form says what is wrong under the box itself
       // on pressing a Test or Save that is off, never on leaving the box: a line that appears then moves the buttons and the press is lost (W14-04): one red line under the box
@@ -500,12 +508,13 @@ const SERVERS = (function () {
       h("span", {class: "sv-st"}, stateDot("quiet", t("connections.st.gone"), t("machine.signins.orphan"))), h("span", {class: "sv-slot"}, forget)), said);
   }
 
-  // ------------------------------------------------------------------------------------------------ Network drives (Windows server pack): the drives Windows has on this computer, found by the harness
+  // ------------------------------------------------------------------------------------------------ Windows network drives (Windows server pack), the second part of Local: the drives Windows has on this computer, found by the harness
   // One row per drive: letter, system, environment, server (its full name and other name on hover), the folder on the server, a dot whose words are on hover only, and a button only where the person
   // must act (Set up, Connect, Sign in). What the drive is connected to stands as it is (`\\\\server\\share`), with the folder the server sees under it when that is known. The ⋯ of every row ends with
-  // Disconnect from Windows (asked first). "+ Add" opens the form of Add a connection with Network drive chosen (`driveAdd`): it connects a folder Windows does not have yet.
-  // Set up and Edit open the form under the row: System, Environment, Folder on the server (may stay empty), Account (read from Windows) and its password, or "same as" a saved
-  // connection, What it is for; Test before Save, the name the agent will use shown as it is typed. The data come from `netdrives.view`; a password is never sent back.
+  // Disconnect from Windows (asked first). "+ Add" opens the form of Add a connection with Windows network drive chosen (`driveAdd`): it connects a folder Windows does not have yet.
+  // Set up and Edit open the form under the row: System, Environment, Folder on the server, What it is for, then Account and its password or "same as" a saved connection, with one line that says who
+  // needs them. Only a sign-in typed now is tested before Save (`signNow`); a connected or saved drive is saved without one. The name the agent will use is shown as it is typed. The data come from
+  // `netdrives.view`; a password is never sent back.
   const DRIVE_ICON = ["M2 9.5h12v4H2z", "M4 9.5l1.2-6.5h5.6L12 9.5", "M11.5 11.5h.01"];
   const DRIVE_ENVS = ["dev", "ist", "qat", "prod"];
   const DRIVE_KIND = "netdrive";  // core.netdrives.TYPE
@@ -515,7 +524,7 @@ const SERVERS = (function () {
   const shortShare = (share) => { const parts = String(share || "").split("\\"); if (parts.length > 2 && !/^[\d.]+$/.test(parts[2])) parts[2] = parts[2].split(".")[0]; return parts.join("\\"); };  // the server's short name; an address stays whole
   // `focus`: where the focus goes after the next draw ({key, what}: what is a `data-f` of the row: main, more, undo, sys, env, folder, acc, pw, test, save, or "first" (the first field
   // that needs the person) or "row" (the row's own button)); a draw with none keeps the focus and the caret where they were (the list is drawn again by timers too).
-  const drives = {editing: "", form: null, undo: null, notes: new Map(), focus: null};
+  const drives = {editing: "", form: null, undo: null, notes: new Map(), fine: new Map(), focus: null};
   function driveIcon(size) { const svg = icon("dots", size); if (!svg) return null; svg.replaceChildren(...DRIVE_ICON.map((d) => { const path = document.createElementNS("http://www.w3.org/2000/svg", "path"); path.setAttribute("d", d); return path; })); return svg; }
   function driveName(view, row, system, env) {  // core.netdrives.name_for: `<system>-<env>-files`, then -2, -3; an edit keeps its own name when it still fits
     const base = (system + "-" + env + "-files").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
@@ -524,6 +533,15 @@ const SERVERS = (function () {
     if (!taken.has(base)) return base;
     let n = 2; while (taken.has(base + "-" + n)) n += 1;
     return base + "-" + n;
+  }
+  const hostName = (server) => { const name = String(server || "").toLowerCase(); return /^[\d.]+$/.test(name) ? name : name.split(".")[0]; };
+  function sameSign(view, server, alias, from) {  // the saved sign-in "same as" offers: the connection the form was filled in from, else one of the same server, else the first; never the drive's own
+    const all = (view.signins || []).filter((one) => one.alias !== alias), host = hostName(server);
+    return all.find((one) => from && one.alias === from) || (host && all.find((one) => hostName(one.server) === host)) || all[0] || null;
+  }
+  function driveHint(view, env) {  // who needs the account and password
+    if (env === "qat" || env === "prod") return t(view.apart ? "drives.hint.hand.chats" : "drives.hint.hand");
+    return view.apart ? t("drives.hint.chats", {alias: view.apart}) : t("drives.hint");
   }
   function driveEnvTip(env) { return t(env === "prod" ? "drives.env.tip.prod" : env === "qat" ? "drives.env.tip.qat" : "drives.env.tip.open"); }
   function driveFocusNow() {  // where the focus is in the block now, to put it back after a draw that nobody asked to move it
@@ -537,7 +555,7 @@ const SERVERS = (function () {
     if (!row) return;
     const pick = (what) => row.querySelector('[data-f="' + what + '"]:not([disabled])');
     let target = null;
-    if (want.what === "first") target = ["sys", "env", "acc", "pw", "test"].map((what) => row.querySelector('[data-f="' + what + '"][data-need]')).find(Boolean) || pick("test");
+    if (want.what === "first") target = ["sys", "env", "acc", "pw"].map((what) => row.querySelector('[data-f="' + what + '"][data-need]')).find(Boolean) || pick("sys");
     else if (want.what === "row") target = pick("main") || pick("more");
     else target = pick(want.what) || pick("main") || pick("more");
     if (!target) return;
@@ -550,52 +568,67 @@ const SERVERS = (function () {
     const guessEnv = DRIVE_ENVS.includes(guess.env) ? guess.env : "";
     const badEnv = Boolean(row.alias) && row.env_ok === false;  // a saved drive whose environment is none of the four: picked again here
     return {sys: row.system || guess.system || "", env: badEnv ? "" : row.env || guessEnv, folder: row.folder || "", about: row.about || "", acc: row.account || "", pw: "", from: "", passed: false,
-      kept: Boolean(row.kept) && !refused, refused, said: "", bad: false, reason: refused ? t("drives.form.refused") : badEnv ? t("drives.form.noenv", {env: row.env || "-"}) : reason || ""};
+      kept: Boolean(row.kept) && !refused, refused, tried: false, said: "", bad: false, reason: refused ? t("drives.form.refused") : badEnv ? t("drives.form.noenv", {env: row.env || "-"}) : reason || ""};
   }
   function driveForm(view, row, redraw) {
     if (!drives.form) drives.form = freshForm(row);
     const form = drives.form;
     const max = view.system_max || 24;
-    const sameAs = (view.signins || []).find((one) => row.guess && one.alias === row.guess.from) || (view.signins || [])[0] || null;
+    const sameAs = sameSign(view, row.server, row.alias, row.guess && row.guess.from);
     const box = (key, cls, extra) => h("input", Object.assign({type: "text", class: "su-in" + (cls ? " " + cls : ""), value: form[key], "data-k": key, "data-f": key, autocomplete: "off", spellcheck: "false"}, extra));
     const sys = box("sys", "", {placeholder: t("drives.f.system.ph"), "aria-label": t("drives.f.system"), maxlength: String(max)});
     const folder = box("folder", "su-mono", {placeholder: t("drives.f.folder.ph"), "aria-label": t("drives.f.folder")});
     const about = box("about", "", {placeholder: t("drives.f.about.ph"), "aria-label": t("drives.f.about")});
-    const acc = box("acc", "su-mono", {placeholder: "DOMAIN\\id", "aria-label": t("drives.f.account"), title: t("drives.f.account.read")});
-    const pw = h("input", {type: "password", class: "su-in su-mono", value: form.pw, placeholder: t("drives.f.password"), "aria-label": t("drives.f.password"), autocomplete: "new-password", "data-k": "pw", "data-f": "pw"});
+    const acc = box("acc", "su-mono", {placeholder: "DOMAIN\\id", "aria-label": t("drives.f.account")});
+    const pw = h("input", {type: "password", class: "su-in su-mono", value: form.pw, placeholder: t("drives.f.password.opt"), "aria-label": t("drives.f.password"), autocomplete: "new-password", "data-k": "pw", "data-f": "pw"});
     const use = sameAs ? h("button", {type: "button", title: t("drives.same.tip", {alias: sameAs.alias})}, t("drives.same", {alias: sameAs.alias})) : null;
     const said = h("span", {class: "nd-said", role: "status"});
     const why = h("span", {class: "nd-why"});
+    const hint = h("p", {class: "nd-why nd-hint"});
     const limit = h("span", {class: "nd-why nd-limit", hidden: ""}, t("drives.f.system.max", {max}));
     const test = h("button", {type: "button", class: "act", "data-f": "test"}, t("drives.test"));
     const save = h("button", {type: "button", class: "act", "data-f": "save"}, t("drives.save"));
     const cancel = h("button", {type: "button", class: "act", "data-f": "cancel"}, t("drives.cancel"));
     const name = h("span", {class: "nd-nm", title: t("drives.name.tip")});
-    const envs = DRIVE_ENVS.map((env, at) => { const b = h("button", {type: "button", title: driveEnvTip(env), "data-f": at ? "env-" + env : "env"}, env.toUpperCase()); b.addEventListener("click", () => { form.env = env; form.passed = false; show(); }); return b; });
-    const chips = (view.systems || []).filter((one) => one.length <= max).slice(0, 4).map((one) => { const b = h("button", {type: "button", title: t("drives.f.system.chip")}, one); b.addEventListener("click", () => { sys.value = form.sys = one; form.passed = false; show(); }); return b; });
+    const envs = DRIVE_ENVS.map((env, at) => { const b = h("button", {type: "button", title: driveEnvTip(env), "data-f": at ? "env-" + env : "env"}, env.toUpperCase()); b.addEventListener("click", () => { form.env = env; show(); }); return b; });
+    const chips = (view.systems || []).filter((one) => one.length <= max).slice(0, 4).map((one) => { const b = h("button", {type: "button", title: t("drives.f.system.chip")}, one); b.addEventListener("click", () => { sys.value = form.sys = one; show(); }); return b; });
     const body = () => ({drive: {system: form.sys, env: form.env, share: row.share, letter: row.letter || row.saved_letter || "", folder: form.folder, about: form.about}, account: form.acc, password: form.pw, from: form.from, old: row.alias || ""});
     const need = (node, on) => { if (on) node.setAttribute("data-need", ""); else node.removeAttribute("data-need"); };
+    const signNow = () => {  // the sign-in of the form: "none", "stays" (the one saved for this drive), "part" (something is missing), "new" (typed, or of another connection: tested before Save)
+      if (form.from) return "new";
+      if (form.pw) return form.acc ? "new" : "part";
+      if (!form.acc) return form.tried ? "part" : "none";
+      return row.alias && form.acc.toLowerCase() === String(row.account || "").toLowerCase() && row.kept && !form.tried ? "stays" : "part";
+    };
     function show() {
-      const signed = form.acc && (form.pw || form.from || form.kept);
-      pw.placeholder = form.from ? t("drives.f.kept") : form.kept ? t("drives.f.kept.again") : form.refused ? t("drives.f.refused") : t("drives.f.password");
+      const sign = signNow();
+      pw.placeholder = form.from ? t("drives.f.kept") : sign === "stays" && form.kept ? t("drives.f.kept.again") : form.refused ? t("drives.f.refused") : t("drives.f.password.opt");
       const badName = Boolean(form.sys) && !SYSTEM_NAME.test(form.sys);  // said while typing, not only after Test
-      const missing = !form.sys ? "sys" : badName ? "sysbad" : !form.env ? "env" : !form.acc ? "acc" : !signed ? "pw" : "";
-      test.disabled = Boolean(missing); test.className = "act" + (!test.disabled && !form.passed ? " hot live" : "");
-      save.disabled = !(form.sys && form.env && form.passed); save.className = "act" + (save.disabled ? "" : " hot live");
-      const later = missing || form.passed ? "" : "test";
+      const free = row.alias || row.connected;  // it needs no sign-in here: Windows has it, or it was saved before
+      const lack = !form.acc && (sign === "part" || (sign === "none" && !free)) ? "acc" : sign === "part" ? "pw" : "";
+      const missing = !form.sys ? "sys" : badName ? "sysbad" : !form.env ? "env" : lack;
+      const testable = !missing && (sign === "new" || (sign === "stays" && form.kept));
+      test.disabled = !testable; test.className = "act" + (testable && sign === "new" && !form.passed ? " hot live" : "");
+      save.disabled = Boolean(missing) || (sign === "new" && !form.passed); save.className = "act" + (save.disabled || (sign === "stays" && form.refused) ? "" : " hot live");
+      const later = !missing && save.disabled ? "test" : "";
+      hint.textContent = driveHint(view, form.env);
       const whyOf = (what) => (what === "sysbad" ? t("drives.f.system.bad") : t("drives.why." + what));
       why.textContent = missing ? whyOf(missing) : later ? whyOf(later) : "";  // what is missing, beside the grey button
       why.classList.toggle("bad", missing === "sysbad");
-      test.title = missing ? whyOf(missing) : "";
+      test.title = testable ? "" : missing ? whyOf(missing) : t("drives.why.notest");
       save.title = later ? whyOf(later) : missing ? whyOf(missing) : "";
       said.textContent = form.said; said.className = "nd-said" + (form.bad ? " bad" : "");
       limit.hidden = form.sys.length < max;
       if (use) use.classList.toggle("on", Boolean(form.from));
       name.textContent = form.sys && form.env ? driveName(view, row, form.sys, form.env) : "";
       envs.forEach((b, i) => b.classList.toggle("on", DRIVE_ENVS[i] === form.env));
-      need(sys, !form.sys || badName); need(envs[0], !form.env); need(acc, !form.acc); need(pw, form.acc && !signed);
+      need(sys, !form.sys || badName); need(envs[0], !form.env); need(acc, lack === "acc"); need(pw, lack === "pw" || (sign === "stays" && form.refused));
     }
-    for (const input of [sys, folder, about, acc, pw]) input.addEventListener("input", () => { form[input.dataset.k] = input.dataset.k === "pw" ? input.value : input.value.trim(); form.passed = false; form.said = ""; if (input === acc || input === pw) form.from = ""; show(); });
+    for (const input of [sys, folder, about, acc, pw]) input.addEventListener("input", () => { 
+      form[input.dataset.k] = input.dataset.k === "pw" ? input.value : input.value.trim();
+      if (input === acc || input === pw) { form.from = ""; form.passed = false; form.said = ""; form.tried = form.tried && Boolean(form.acc); }  // a test is about the sign-in: the other boxes leave it as it is
+      show();
+    });
     pw.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); if (!test.disabled) test.click(); } });  // Enter in the password presses Test when it is ready
     if (use) use.addEventListener("click", () => { acc.value = form.acc = sameAs.account; pw.value = form.pw = ""; form.from = sameAs.alias; form.passed = false; form.said = ""; show(); });
     const done = (what) => { drives.focus = {key: row.key, what}; redraw(); };  // the answer may come after the list was drawn again: the row on the page shows it
@@ -603,14 +636,14 @@ const SERVERS = (function () {
       form.said = t("drives.connecting"); form.bad = false; show(); test.disabled = true;
       ask("drive-test", body()).then((found) => {
         form.passed = found.state === "ok"; form.bad = !form.passed;
-        form.said = form.passed ? t("drives.connected", {account: found.who || form.acc}) : (found.why === "no-identity" ? t("drives.word.nosignin") : found.why || t("drives.word." + found.state));
-        if (found.state === "denied" && !found.other) { form.pw = ""; form.from = ""; if (found.again || form.kept) form.kept = false; }  // a refused password is typed again, never sent again (GOAL 2e); after 1219 it stays: a new one does not help
+        form.said = form.passed ? found.words || t("drives.connected", {account: found.who || form.acc}) : (found.why === "no-identity" ? t("drives.word.nosignin") : found.why || t("drives.word." + found.state));
+        if (found.state === "denied" && !found.other) { form.pw = ""; form.from = ""; form.tried = true; form.refused = true; form.kept = false; }  // a refused password is typed again, never sent again (GOAL 2e); after 1219 it stays: a new one does not help
         done(form.passed ? "save" : found.state === "denied" && !found.other ? "pw" : found.other ? "acc" : "test");
       }, (error) => { form.passed = false; form.bad = true; form.said = error.message; done("test"); });
     });
     save.addEventListener("click", () => {
       save.disabled = true;
-      ask("drive-save", body()).then((answer) => { drives.undo = {key: answer.saved, back: row.key, words: t("drives.saved", {name: answer.saved}), code: answer.undo}; drives.editing = ""; drives.form = null; drives.focus = {key: answer.saved, what: "row"}; redraw(); },
+      ask("drive-save", body()).then((answer) => { drives.undo = {key: answer.saved, back: row.key, words: t("drives.saved", {name: answer.saved}), code: answer.undo}; drives.editing = ""; drives.form = null; drives.focus = {key: answer.saved, what: "row"}; driveHost(answer.saved, answer.agent_host, redraw); redraw(); },
         (error) => { form.bad = true; form.said = error.message; form.passed = false; done("test"); });
     });
     const shut = () => { drives.editing = ""; drives.form = null; done("row"); };
@@ -620,43 +653,47 @@ const SERVERS = (function () {
       h("span", {class: "l"}, t("drives.f.system")), h("div", {class: "nd-sys"}, sys, chips, limit),
       h("span", {class: "l"}, t("drives.f.env")), h("div", {class: "nd-env"}, envs),
       h("span", {class: "l", title: t("drives.f.folder.tip")}, t("drives.f.folder")), folder,
-      h("span", {class: "l", title: t("drives.f.account.tip")}, t("drives.f.account")), h("div", {class: "nd-sys nd-sign"}, acc, pw, use),
       h("span", {class: "l", title: t("drives.f.about.tip")}, t("drives.f.about")), about,
+      h("span", {class: "l", title: t("drives.f.account.tip")}, t("drives.f.account")), h("div", null, h("div", {class: "nd-sys nd-sign"}, acc, pw, use), hint),
       h("div", {class: "nd-go"}, test, save, cancel, name, why, said));
     out.addEventListener("keydown", (event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); shut(); } });  // Esc closes the form, not Settings; the next Esc closes Settings
     show();
     return out;
   }
-  // A network drive Windows does not have yet: the part of the Add window for that kind. `changed` runs after every change, `enter` presses Test. Nothing is written before Save, which needs a passed
-  // Test of the same values; Save then connects the letter and keeps the drive (`drive-save`, `add`).
+  // A network drive Windows does not have yet: the part of the Add window for that kind. `changed` runs after every change (true: a change the test is not about), `enter` presses Test. Nothing is
+  // written before Save, which needs a passed Test of the same folder, account and password; Save then connects the letter and keeps the drive (`drive-save`, `add`).
   function driveAdd(view, changed, enter) {
-    const free = view.free || [], same = (view.signins || [])[0] || null;
+    const free = view.free || [];
+    let same = sameSign(view, "");
     const form = {from: ""};
     const text = (placeholder, mono, more) => h("input", Object.assign({class: "su-in" + (mono ? " su-mono" : ""), autocomplete: "off", spellcheck: "false", placeholder}, more));
     const share = text("\\\\app-dev-01\\Feeds", true), folder = text(t("drives.f.folder.ph"), true), sys = text(t("drives.f.system.ph"), false, {maxlength: String(view.system_max || 24)});
     const about = text(t("drives.f.about.ph"), false, {maxlength: "120"}), acc = text("DOMAIN\\id", true), pw = text(t("drives.f.password"), true, {type: "password", autocomplete: "new-password"});
     const letter = h("select", {class: "su-in"}, free.map((one) => h("option", {value: one}, one)));
     const env = h("select", {class: "su-in"}, h("option", {value: ""}, t("connections.own.env.pick")), DRIVE_ENVS.map((one) => h("option", {value: one}, one.toUpperCase())));
-    const use = same ? h("button", {type: "button", class: "act", title: t("drives.same.tip", {alias: same.alias})}, t("drives.same", {alias: same.alias})) : null;
+    const use = same ? h("button", {type: "button", class: "act"}) : null;
+    const offer = () => { if (!use || form.from) return; same = sameSign(view, unc(share.value).split("\\")[2]); use.title = t("drives.same.tip", {alias: same.alias}); use.textContent = t("drives.same", {alias: same.alias}); };  // a sign-in of the same server first
     const shareErr = h("span", {class: "sv-err"}), sysErr = h("span", {class: "sv-err"}), prod = h("p", {class: "sv-prod", hidden: ""}, t("connections.own.env.prod.short"));
     let own = false;  // the folder on the server was typed by the person: the share does not fill it in any more
     const holder = () => { const key = unc(share.value).toLowerCase(); const row = key ? (view.rows || []).find((one) => unc(one.share).toLowerCase() === key) : null; return row ? row.letter || row.alias : ""; };
-    const touched = () => {
+    const touched = (keep) => {
+      offer();
       const held = holder(), name = sys.value.trim();
       shareErr.textContent = held ? t("drives.add.twin", {holder: held}) : "";
       sysErr.textContent = name && !SYSTEM_NAME.test(name) ? t("drives.f.system.bad") : "";
       prod.hidden = env.value !== "prod";
       pw.placeholder = t(form.from ? "drives.f.kept" : "drives.f.password");
       if (use) use.classList.toggle("on", Boolean(form.from));
-      changed();
+      changed(keep === true);
     };
     share.addEventListener("input", () => { if (!own) folder.value = serverFolder(share.value); touched(); });
-    folder.addEventListener("input", () => { own = Boolean(folder.value.trim()); touched(); });
-    for (const input of [sys, about]) input.addEventListener("input", touched);
+    folder.addEventListener("input", () => { own = Boolean(folder.value.trim()); touched(true); });
+    for (const input of [sys, about]) input.addEventListener("input", () => touched(true));
     for (const input of [acc, pw]) input.addEventListener("input", () => { form.from = ""; touched(); });
-    for (const input of [letter, env]) input.addEventListener("change", touched);
+    for (const input of [letter, env]) input.addEventListener("change", () => touched(true));
     for (const input of [share, sys, folder, acc, pw]) input.addEventListener("keydown", (event) => { if (isEnter(event)) { event.preventDefault(); enter(); } });
     if (use) use.addEventListener("click", () => { acc.value = same.account; pw.value = ""; form.from = same.alias; touched(); });
+    offer();
     const node = h("div", {class: "sv-form nd-addform", hidden: ""},
       h("div", {class: "nd-addtop"}, h("div", null, field(t("drives.col.share"), share, t("drives.add.share.tip")), shareErr), field(t("drives.add.letter"), letter, t("drives.add.letter.tip"))),
       h("div", {class: "sv-two"}, h("div", null, field(t("drives.f.system"), sys, t("drives.add.system.tip")), sysErr), field(t("drives.f.env"), env, t("drives.add.env.tip"))), prod,
@@ -687,11 +724,19 @@ const SERVERS = (function () {
       },
     };
   }
+  // The answer of a Connect or a Save that gave a drive to the board's chats (`agent_host` of `apply_local`): their host restarted now, or waits for the chats that work.
+  // One line under the row, not red; the list is looked at again while the host starts, so the dot turns green once the chats have the drive.
+  function driveHost(key, host, redraw) {
+    if (!host || host.state === "same") return;
+    drives.fine.set(key, host.state === "restarted" ? t("drives.host.restarted") : t("drives.host.waiting", {names: (host.busy || []).join(", ")}));
+    if (host.state === "restarted") [4000, 12000, 30000].forEach((wait, n) => setTimeout(() => { if (n === 2) drives.fine.delete(key); redraw(); }, wait));
+  }
   function driveAdded(done) {  // the new row says what was done and takes it back for 10 s; a letter that did not connect after all says why
     const connected = ["ok", "already"].includes(done.result);
     if (!connected) drives.notes.set(done.saved, t("drives.failed", {why: done.words}));
     drives.editing = ""; drives.form = null;
     drives.undo = {key: done.saved, back: "+", words: connected ? t("drives.added", {letter: done.letter, name: done.saved}) : t("drives.saved", {name: done.saved}), code: done.undo};
+    if (connected) driveHost(done.saved, done.agent_host, () => {});
     drives.focus = {key: done.saved, what: "undo"};
   }
   // Disconnect from Windows: asked first, with what stays and what goes. Windows refuses while a file on the drive is open (it is never forced): the window stays open and says so.
@@ -727,12 +772,12 @@ const SERVERS = (function () {
     if (set && row.button && !editing) {
       button = h("button", {type: "button", class: "act hot live nd-fix", title: tip, "data-f": "main"}, t(row.button === "signin" ? "drives.signin" : row.button === "setup" ? "drives.setup" : "drives.connect"));
       button.addEventListener("click", () => {
-        if (row.button === "signin") return edit(tip, row.account ? "pw" : "acc");
+        if (row.button === "signin") return edit(row.kept ? tip : "", row.account ? "pw" : "acc");  // no sign-in saved: the line under the boxes says why it is needed
         if (row.button === "setup") return edit(tip);
         button.disabled = true; button.textContent = t("drives.connecting");
         drives.notes.delete(row.key);
         drives.focus = {key: row.key, what: "row"};
-        ask("drive-connect", {alias: row.alias}).then((answer) => { if (!["ok", "already"].includes(answer.result)) drives.notes.set(row.key, t("drives.failed", {why: answer.words})); else drives.notes.delete(row.key); redraw(); },
+        ask("drive-connect", {alias: row.alias}).then((answer) => { if (!["ok", "already"].includes(answer.result)) drives.notes.set(row.key, t("drives.failed", {why: answer.words})); else { drives.notes.delete(row.key); driveHost(row.key, answer.agent_host, redraw); } redraw(); },
           (error) => { drives.notes.set(row.key, error.message); redraw(); });
       });
     }
@@ -767,7 +812,8 @@ const SERVERS = (function () {
       if (go) go.addEventListener("click", () => ask("undo", {undo: undo.code}).then((answer) => { drives.undo = null; drives.focus = {key: undo.back || row.key, what: undo.back === "+" ? "plus" : "row"}; if (answer && answer.words) undoLine(answer.words); redraw(); }, (error) => { drives.notes.set(row.key, error.message); drives.undo = null; redraw(); }));
       back = h("div", {class: "nd-undo", role: "status"}, undo.words, go);
     }
-    const answer = note && !editing ? h("p", {class: "nd-answer bad", role: "status"}, note) : null;  // the answer to a press, seen without a hover (the dot keeps its words on hover)
+    const fine = row.dot === "working" ? (drives.fine.delete(row.key), "") : drives.fine.get(row.key);  // the chats have it: the line of the wait goes
+    const answer = note && !editing ? h("p", {class: "nd-answer bad", role: "status"}, note) : fine && !editing ? h("p", {class: "nd-answer", role: "status"}, fine) : null;  // the answer to a press, seen without a hover (the dot keeps its words on hover)
     return h("div", {class: "sv-item nd", "data-nd": row.key, "data-name": [row.letter, row.alias, row.system, row.server].join(" ").toLowerCase()}, line, answer, back, editing ? driveForm(view, row, redraw) : null);
   }
   function reloadButton() {
@@ -783,7 +829,7 @@ const SERVERS = (function () {
     if (drives.undo && !drives.undo.timer) drives.undo.timer = setTimeout(() => { drives.undo = null; redraw(); }, 10000);
     const plus = view.fault ? null : h("button", {type: "button", class: "act nd-plus", "data-f": "plus", title: t("drives.add.tip")}, t("drives.add"));
     if (plus) plus.addEventListener("click", add);
-    const section = h("section", {class: "sv-group nd-group", "data-group": "drives"}, h("div", {class: "sv-gh", "data-nd": "+"}, driveIcon(14), h("span", {tabindex: "0", title: t("drives.title.tip")}, t("drives.title") + (rows.length ? " \u00b7 " + rows.length : "")), plus),
+    const section = h("section", {class: "sv-group nd-group sv-sub", "data-group": "drives"}, h("div", {class: "sv-gh", "data-nd": "+"}, driveIcon(14), h("span", {tabindex: "0", title: t("drives.title.tip")}, t("drives.title") + (rows.length ? " \u00b7 " + rows.length : "")), plus),
       h("div", {class: "sv-list"}, view.fault ? h("p", {class: "nd-none bad", role: "alert"}, view.fault, " ", reloadButton()) : rows.length ? [h("div", {class: "nd-g nd-hd"}, [t("drives.col.drive"), t("drives.col.system"), t("drives.col.env"), t("drives.col.server"), t("drives.col.share"), "", ""].map((x) => h("span", {class: "nd-c"}, x))), rows.map((row) => driveRow(view, row, redraw))]
         : h("p", {class: "nd-none"}, t("drives.none"))));
     if (want) setTimeout(() => { if (section.isConnected) driveFocus(section, want); }, 0);
@@ -811,27 +857,31 @@ const SERVERS = (function () {
         {label: t("connections.menu.main"), icon: "person", off: !host, tip: host ? t("connections.open.lead") : t("connections.main.nohost"), run: () => choose()}], event.detail === 0);
     });
     const sortRows = (a, b) => String(a.type_label).localeCompare(String(b.type_label)) || ENV_ORDER.indexOf(a.env) - ENV_ORDER.indexOf(b.env) || a.alias.localeCompare(b.alias);
-    const NAMES = {yours: t("connections.group.yours"), company: t("connections.group.company"), gone: t("connections.group.gone")};
+    const NAMES = {company: t("connections.group.company"), gone: t("connections.group.gone")};
     const group = (key, iconName, tip, rows) => (rows.length ? h("section", {class: "sv-group", "data-group": key}, h("div", {class: "sv-gh"}, icon(iconName, 14), h("span", {tabindex: "0", title: tip}, NAMES[key] + " · " + rows.length)), h("div", {class: "sv-list"}, rows)) : null);
+    const local = (rows, drivesPart, count) => (rows.length || drivesPart ? h("section", {class: "sv-group sv-local", "data-group": "yours"},  // the person's own, last: the connections they added, then a sub-heading for the drives
+      h("div", {class: "sv-gh"}, icon("person", 14), h("span", {tabindex: "0", title: t("connections.group.yours.tip")}, t("connections.group.yours") + (count ? " \u00b7 " + count : ""))),
+      rows.length ? h("div", {class: "sv-list"}, rows) : null, drivesPart) : null);
     const redraw = () => ask("list").then((data) => {
       found = data;
       if (typeof HOVER !== "undefined") HOVER.close();
       const rows = data.connections.slice().sort(sortRows);
       const mine = rows.filter((row) => row.own), theirs = rows.filter((row) => !row.own), orphans = data.signins.orphans || [];
+      const ownRows = () => mine.map((row) => connRow(row, data, env));
+      const place = () => local(ownRows(), drivesBlock(data.drives, redraw, () => connForm(found, env, null, DRIVE_KIND)), mine.length + ((data.drives && data.drives.on && data.drives.rows) || []).length);
       filter.hidden = rows.length + orphans.length <= MANY;
       if (found.list_fault) {  // a list that cannot be read: the fault first, and no sign-in is offered to forget (1.7.38, C13 FR 3)
         const retry = h("button", {type: "button", class: "act"}, t("wizard.p.again"));
         retry.addEventListener("click", () => redraw());
-        list.replaceChildren(h("div", {class: "sv-banner bad", "data-fault": "connections"}, h("span", null, found.list_fault.text), retry), ...rows.length ? [group("company", "shield", t("connections.group.company.tip"), theirs.map((row) => connRow(row, data, env))), group("yours", "person", t("connections.group.yours.tip"), mine.map((row) => connRow(row, data, env)))] : []);
+        list.replaceChildren(h("div", {class: "sv-banner bad", "data-fault": "connections"}, h("span", null, found.list_fault.text), retry), ...rows.length ? [group("company", "shield", t("connections.group.company.tip"), theirs.map((row) => connRow(row, data, env))), local(ownRows(), null, mine.length)].filter(Boolean) : []);
       } else if (!rows.length && !orphans.length) {  // the empty place: the robot, one sentence, one button (RULES 9)
         const first = h("button", {type: "button", class: "act hot live sv-add"}, icon("plus", 14), t("connections.own.add.go"));
         first.addEventListener("click", () => connForm(found, env, null));
         const bot = typeof ROBOT !== "undefined" ? h("span", {class: "sv-bot", "aria-hidden": "true"}, ROBOT.svg()) : null;
-        list.replaceChildren(...[h("div", {class: "sv-empty"}, bot, h("p", {class: "sv-empty-t", tabindex: "0", title: t("connections.none.lead") + "\n" + t("connections.empty")}, t("connections.none.yet")), first), drivesBlock(data.drives, redraw, () => connForm(found, env, null, DRIVE_KIND))].filter(Boolean));  // 1.9.5 (U-h): the line under "No connections yet" is its hover
+        list.replaceChildren(...[h("div", {class: "sv-empty"}, bot, h("p", {class: "sv-empty-t", tabindex: "0", title: t("connections.none.lead") + "\n" + t("connections.empty")}, t("connections.none.yet")), first), place()].filter(Boolean));  // 1.9.5 (U-h): the line under "No connections yet" is its hover
       } else {
-        list.replaceChildren(...[group("yours", "person", t("connections.group.yours.tip"), mine.map((row) => connRow(row, data, env))),
-          group("company", "shield", t("connections.group.company.tip"), theirs.map((row) => connRow(row, data, env))),
-          group("gone", "ring", t("connections.group.gone.tip"), orphans.map((item) => orphanRow(item, env))), drivesBlock(data.drives, redraw, () => connForm(found, env, null, DRIVE_KIND))].filter(Boolean));
+        list.replaceChildren(...[group("company", "shield", t("connections.group.company.tip"), theirs.map((row) => connRow(row, data, env))),
+          group("gone", "ring", t("connections.group.gone.tip"), orphans.map((item) => orphanRow(item, env))), place()].filter(Boolean));
       }
       bar.hidden = !rows.length && !orphans.length && !data.list_fault;
       applyFilter();

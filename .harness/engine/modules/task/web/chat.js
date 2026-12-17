@@ -589,6 +589,7 @@ const CHAT = (function () {
   // fields (hidden while "Harness cost optimization" is on: the brain slider is there instead, round 3); More holds Fork, Knowledge base, Tickets, Reply language and Ask me first,
   // with a count of what is set; the first message is behind the eye. Every sentence of help is a hover card. Create is the one button; Cancel is the ✕ and Esc.
   function create(preset) {  // preset: {name, kind, domains, text, skill, note, thinking, back} for a skill; `back` opens the place the person came from; `text` is then only the words for the skill
+    const HOST_FINAL = ["no-cli", "cli-failed", "off"];  // why the host will not come by itself (`board.vs.why.*`): the new-task window stops asking for its models
     const state = {skill: "", lang: "en", busy: false, ready: false, pending: false, seq: 0, closed: false, touched: {model: false, thinking: false}, tries: 0, retry: null, timer: null, models: [], options: null, domainList: null, domains: new Set(), linkTypes: [], named: false, problem: "", blocked: "", plain: !preset, placing: false, saved: "", draftTimer: null};
     const errLine = () => h("p", {class: "fm-ferr", hidden: ""});
     const field = (label, control, err, extra) => h("label", {class: "fm-field" + (extra && extra.cls ? " " + extra.cls : "")}, h("span", {class: "fm-label", title: extra && extra.tip ? extra.tip : null}, label, extra && extra.req ? h("span", {class: "fm-req", "aria-hidden": "true"}, "*") : null), control, err || null);  // 1.9.2 (U1): `req` marks the label with a red star (the hover of the label says it is required)
@@ -1010,12 +1011,15 @@ const CHAT = (function () {
       else if (!first) { blocked.hidden = true; blocked.replaceChildren(); }
       paintMore();
       refresh();
-      // The host has just linked and lists no model yet: ask again every 2 s, 20 times at most, and fill without touching what the person changed.
-      if (!state.closed && (!found.ready || !state.models.length) && state.tries < 20) state.retry = setTimeout(again, 2000);
+      // The host is on its way, or has just linked and lists no model yet: ask again every 2 s for as long as the window is open, and fill without touching what the person changed.
+      // (the person, 2026-12-17) no count of tries: a first start of the host took 177 s on a slow work computer, and 20 tries (40 s) left the list empty. It stops when the host says it cannot come (HOST_FINAL).
+      state.tries = 0;
+      if (!state.closed && hostComing(found)) state.retry = setTimeout(again, 2000);
     }
+    function hostComing(found) { return found.ready ? !state.models.length : !HOST_FINAL.includes(found.why || "starting"); }
     function again() {
       if (state.closed) return;
-      state.tries++;
+      state.tries++;  // answers that did not come in a row: the board itself is away, not the host
       ask("/api/create", {step: "options"}).then((found) => { if (!state.closed) fill(found); }, () => { if (!state.closed && state.tries < 20) state.retry = setTimeout(again, 2000); });
     }
     ask("/api/create", {step: "options"}).then(fill, (error) => {

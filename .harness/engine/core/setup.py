@@ -317,14 +317,14 @@ def company_facts(root: Path) -> Dict[str, Any]:
         folder = targets.company_folder(root)
         out["folder"] = folder is not None
         out["instructions"] = bool(folder and company.instruction_sources(folder))
-        out["standards"] = bool(folder and (folder / standards.COMPANY_FILE).is_file())
+        out["standards"] = bool(folder and standards.rule_files(folder / standards.COMPANY_FOLDER))
         out["prefix"] = {"kb": skillcheck.knowledge_base_prefix(root), "effective": skillcheck.effective_prefix(root), "conflict": skillcheck.prefix_conflict(root)}
         out["packs"] = toolpacks.use_list(root)
         own = folder / toolpacks.COMPANY_PACKS if folder else None
         out["own_packs"] = sorted(item.name for item in own.iterdir() if item.is_dir() and not item.name.startswith(".")) if own is not None and own.is_dir() else []  # the company's own, besides the factory packs it turns on
         if folder:
             out["instructions_n"], out["instructions_unused"] = _files(folder / "instructions", (), company.INSTRUCTION_SUFFIX)
-            out["standards_n"], out["standards_unused"] = _files(folder / "standards", (Path(standards.COMPANY_FILE).name,))
+            out["standards_n"], out["standards_unused"] = _files(folder / standards.COMPANY_FOLDER, tuple(path.name for path in standards.rule_files(folder / standards.COMPANY_FOLDER)))
         out["skills"] = company_skills(root, folder)
         out["connections"] = list(conn_core.company_connections(config.policy_or_empty(root, conn_core.POLICY)))
         found = launchenv.recipe(root)

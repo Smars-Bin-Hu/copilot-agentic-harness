@@ -47,7 +47,7 @@ A release tag is `^\d{1,3}\.\d{1,3}\.\d{1,3}$`. Any other tag (`1.9.20-beta`, `v
 RELEASE: Pattern                                   # the release tag
 def source(root: Path) -> Optional[Dict[str, str]]  # {"repo", "zip"}, or None (off, a checkout, nothing set)
 def newest(tags: Iterable[str], have: str) -> str   # the newest release tag above `have`, or ""
-def check(root: Path, timeout: float = 8.0) -> Dict[str, Any]   # asks the source, writes and returns the `check` part; never raises
+def check(root: Path, timeout: float = CHECK_SECONDS) -> Dict[str, Any]   # asks the source, writes and returns the `check` part; never raises
 def start(root: Path) -> None                       # `check` in a daemon thread; returns at once
 ```
 

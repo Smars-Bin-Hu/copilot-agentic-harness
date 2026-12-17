@@ -52,7 +52,7 @@ HOOK_TESTS = (
     "test_autorun_hooks", "test_taskrules", "test_connections", "test_connection_find",
     "test_gate_unseen", "test_netdrives",
     "test_readers", "test_taskagents", "test_rewind", "test_health", "test_wait", "test_evidence", "test_taskfork", "test_evalcheck", "test_kbstatus", "test_c12_fc", "test_autorun_spend", "test_subagents", "test_testdefects", "test_taskinbox",
-    "test_jobwatch", "test_ado_pr", "test_ado_pipelines", "test_writepass", "test_assisted", "test_checker", "test_git_card", "test_terminal_card", "test_approvedrun", "test_fixkind", "test_waitforeground", "test_wrongcode", "test_page_contradictions", "test_promote_push",
+    "test_jobwatch", "test_ado_pr", "test_ado_pipelines", "test_writepass", "test_assisted", "test_checker", "test_checker_credits", "test_git_card", "test_terminal_card", "test_approvedrun", "test_fixkind", "test_waitforeground", "test_wrongcode", "test_page_contradictions", "test_promote_push",
 )
 # Not run by default, and why. `HOOKEQUIV_FILES=all` runs the routed ones of these too (about two hours with 5 at once).
 EXCLUDED: Dict[str, str] = {

@@ -10,7 +10,7 @@
 (function () {
   const whole = DATA.info;
   const rounds = whole.by_round ? Object.keys(whole.by_round).sort((a, b) => a - b) : [];
-  let info, totals, credits, priced, hasTotal, active, waiting, hasSplit;  // the report on show: set by show()
+  let info, totals, credits, checks, priced, hasTotal, active, waiting, hasSplit;  // the report on show: set by show()
   const app = document.getElementById("app");
   const PARTS = ["model", "tool", "subagent", "other"];  // the parts of the working time: the wait for an approval is the person's time, in "waiting for you" (taskinsight.split)
   const CAUSES = ["read", "expired", "warm", "new", "output", "compaction"];
@@ -26,6 +26,7 @@
     info = pick === "all" ? whole : whole.by_round[pick];
     totals = info.totals;
     credits = info.credits || null;
+    checks = info.checker || null;  // what the harness's own checker took; null: it was not asked
     hasTotal = totals.aiu !== null && totals.aiu !== undefined;  // an old record can have a total and no split (credits is null)
     priced = Boolean(credits) && hasTotal;
     active = totals.active_s;
@@ -43,6 +44,7 @@
   const lines = (...parts) => parts.flat().filter((part) => part !== null && part !== undefined && part !== false && part !== "").join("\n");
   const ic = (name, size) => uiIcon(name, size || 14);
   const callsText = (n) => t(n === 1 ? "report.model.call" : "report.model.calls", {n});
+  const checksText = (n) => t(n === 1 ? "report.who.checker.n1" : "report.who.checker.n", {n});
   const limitOf = (count, limit) => (count - limit >= 3 ? limit : count);  // a fold hides 3 rows or more; 1 or 2 rows are shown
   const paren = (text) => t("report.paren", {text});  // brackets and the comma of a list are the language's own (full-width in zh)
   const missing = (value) => value === null || value === undefined;
@@ -72,7 +74,7 @@
   function rowList(entries, total, opts) {
     const options = opts || {};
     const out = entries.map((entry) => h("div", {class: "rp-r", ...tp(entry.tip)}, entry.lead || h("span"), h("span", {class: "ell"}, entry.label),
-      h("span", {class: "v"}, writing(entry.value || 0, options.seconds)), h("span", {class: "p"}, total ? pc((entry.value || 0) / total) : "")));
+      h("span", {class: "v"}, entry.none ? DASH : writing(entry.value || 0, options.seconds)), h("span", {class: "p"}, total && !entry.none ? pc((entry.value || 0) / total) : "")));
     if (options.total) {
       const tip = lines(options.totalTip, roundedTip(entries.map((entry) => entry.value), total, options.seconds));
       out.push(h("div", {class: "rp-r t", ...tp(tip)}, h("span"), h("span", null, options.total), h("span", {class: "v"}, writing(options.seconds ? Math.round(total) : total, options.seconds)), h("span", {class: "p"}, total ? "100%" : "")));
@@ -255,11 +257,13 @@
       heading(null, t("report.by.who")), rowList([
         {lead: ic("agent", 12), label: t("report.who.main"), value: who.main, tip: t("report.who.main") + t("board.colon") + t("report.who.main.tip")},
         {lead: ic("columns", 12), label: t("report.who.subagents") + (subs ? " · " + subs : ""), value: who.subagents, tip: t("report.who.subagents") + t("board.colon") + t("report.who.subagents.tip")},
+        checks ? {lead: ic("eye", 12), label: t("report.who.checker") + " · " + checksText(checks.n), value: who.checker, none: missing(checks.aiu), tip: lines(t("report.who.checker") + t("board.colon") + t("report.who.checker.tip"),
+          [checksText(checks.n), clock(checks.seconds), t("report.who.checker.tokens", {n: n0(checks.tokens)}), checks.models.map((name) => modelLabel(name)).join(", ")].join(" \u00b7 "), checks.unpriced ? t("report.who.checker.unpriced", {n: checks.unpriced}) : "")} : null,
         {lead: ic("squeeze", 12), label: t("report.who.compaction"), value: who.compaction, tip: t("report.who.compaction") + t("board.colon") + t("report.who.compaction.tip")},
         who.small ? {lead: ic("dots", 12), label: t("report.who.small"), value: who.small, tip: t("report.who.small") + t("board.colon") + t("report.who.small.tip")} : null].filter(Boolean), total, {total: t("report.total")}),
-      heading(null, t("report.by.model")), rowList(credits.models.map((entry) => ({lead: ic("brain", 12), label: modelLabel(entry.model), value: entry.total,
-        tip: lines(entry.model + t("board.colon") + cr(entry.total) + " Credits · " + callsText(entry.calls), entry.prompts ? t("report.model.prompts", {n: entry.prompts}) : "", t("report.who.main") + t("board.colon") + cr(entry.main),
-          t("report.who.subagents") + t("board.colon") + cr(entry.subagents), t("report.who.compaction") + t("board.colon") + cr(entry.compaction), entry.small ? t("report.who.small") + t("board.colon") + cr(entry.small) : "", roundedTip([entry.main, entry.subagents, entry.compaction, entry.small || 0], entry.total))})), total, {total: t("report.total")})];
+      heading(null, t("report.by.model")), rowList(credits.models.map((entry) => ({lead: ic("brain", 12), label: modelLabel(entry.model), value: entry.total, none: entry.unknown,
+        tip: entry.unknown ? lines(entry.model + t("board.colon") + callsText(entry.calls), t("report.noprice.tip")) : lines(entry.model + t("board.colon") + cr(entry.total) + " Credits · " + callsText(entry.calls), entry.prompts ? t("report.model.prompts", {n: entry.prompts}) : "", t("report.who.main") + t("board.colon") + cr(entry.main),
+          t("report.who.subagents") + t("board.colon") + cr(entry.subagents), t("report.who.compaction") + t("board.colon") + cr(entry.compaction), entry.checker ? t("report.who.checker") + t("board.colon") + cr(entry.checker) : "", entry.small ? t("report.who.small") + t("board.colon") + cr(entry.small) : "", roundedTip([entry.main, entry.subagents, entry.checker || 0, entry.compaction, entry.small || 0], entry.total))})), total, {total: t("report.total")})];
     const mk = credits.makeup;
     if (mk && mk.parts && mk.parts.length) {
       body.push(h("h4", null, t("report.makeup"), h("span", {class: "soft", ...tp(lines(t("report.makeup.tip", {calls: mk.calls, aiu: cr(mk.aiu)}), roundedTip(mk.parts.map((part) => part.aiu), mk.aiu)))}, ic("info", 12))));
@@ -287,6 +291,7 @@
       const subsTimeTip = subTimes.length && subTimes.every((value) => !missing(value)) && Math.abs(subExact - (totals.subagent_s || 0)) <= subTimes.length / 2 + 0.5 && roundedTip(subTimes, totals.subagent_s, true) ? t("report.subs.time.rounded") : "";
       const rows = rowList(PARTS.map((name) => ({lead: swatch(PART_COLOR[name]), label: partLabel(name), value: totals[name + "_s"] || 0, tip: lines(partLabel(name) + t("board.colon") + t("report.part.tip." + name), name === "subagent" ? subsTimeTip : "")})), active, {seconds: true});
       rows.append(h("div", {class: "rp-r", ...tp(t("report.hook.tip"))}, h("span"), h("span", {class: "ell soft"}, t("report.hook")), h("span", {class: "v"}, missing(totals.hook_s) ? DASH : clock(totals.hook_s) + (missing(totals.hook_calls) ? "" : " \u00b7 " + t("report.hook.calls", {n: n0(totals.hook_calls)}))), h("span", {class: "p"})));  // an "of which" figure: not a part of the split, nothing is taken off for it
+      if (checks) rows.append(h("div", {class: "rp-r", ...tp(t("report.checker.time.tip"))}, h("span"), h("span", {class: "ell soft"}, t("report.checker.time")), h("span", {class: "v"}, clock(checks.seconds) + " · " + checksText(checks.n)), h("span", {class: "p"})));
       body.push(heading(null, t("report.time.inside"), roundedTip(PARTS.map((name) => totals[name + "_s"] || 0), active, true)), rows);
     }
     const waits = (info.waits || []).slice(0, 5);
@@ -448,13 +453,12 @@
     if (priced && credits.reread) {
       const reread = credits.reread, total = credits.total, subs = info.subagents.filter((entry) => entry.reread);
       const subSum = sum(subs, "reread"), shownSubs = limitOf(subs.length, 12);
-      const ofSubs = (field) => sum(subs.map((entry) => (entry.cause ? entry.cause[field] : 0)));
-      const mainRead = reread.read - ofSubs("read"), mainExpired = reread.expired - ofSubs("expired"), mainWarm = reread.warm - ofSubs("warm");  // the main agent's own three parts
+      const mine = reread.main_parts, mainRead = mine.read, mainExpired = mine.expired, mainWarm = mine.warm;  // the main agent's own three parts
       const warmKey = warm ? "report.reread.main.warm" : Number(cr(mainWarm).replace(/,/g, "")) > 0 ? "report.reread.main.warm.small" : "report.reread.main.warm.none";  // the count is of the rewrites over 2,000 tokens; the Credits are of all of them
       const entries = [{lead: ic("agent", 12), label: t("report.who.main"), value: reread.main, tip: lines(t("report.who.main") + t("board.colon") + t("report.reread.main.tip"), t("report.reread.main.read", {aiu: cr(mainRead)}),
         t("report.reread.main.expired", {aiu: cr(mainExpired), n: expired}), t(warmKey, {aiu: cr(mainWarm), n: warm}), roundedTip([mainRead, mainExpired, mainWarm], reread.main))}]
         .concat(subs.slice(0, shownSubs).map((entry) => ({lead: ic("columns", 12), label: entry.agent + " #" + entry.n, value: entry.reread, tip: t("report.reread.sub.tip", {name: entry.agent + " #" + entry.n, aiu: cr(entry.reread), cold: cr(entry.cause ? entry.cause.expired + entry.cause.warm : 0)})})));
-      body.push(heading("history", t("report.reread")), rowList(entries.concat(subs.length > shownSubs ? [{lead: ic("dots", 12), label: t("report.reread.others", {n: subs.length - shownSubs}), value: sum(subs.slice(shownSubs), "reread"), tip: ""}] : []), reread.total, {total: t("report.total"), totalTip: t("report.reread.total.tip")}));
+      body.push(heading("history", t("report.reread")), rowList(entries.concat(subs.length > shownSubs ? [{lead: ic("dots", 12), label: t("report.reread.others", {n: subs.length - shownSubs}), value: sum(subs.slice(shownSubs), "reread"), tip: ""}] : []).concat(reread.checker ? [{lead: ic("eye", 12), label: t("report.who.checker"), value: reread.checker, tip: t("report.who.checker") + t("board.colon") + t("report.reread.checker.tip")}] : []), reread.total, {total: t("report.total"), totalTip: t("report.reread.total.tip")}));
       void subSum; void total;
     }
     return card("cache", "db", t("report.cache"), t("report.cache.tip"), summary, body);

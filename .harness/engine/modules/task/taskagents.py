@@ -30,6 +30,8 @@ def subs_of(state: Dict[str, Any], now: float) -> List[Dict[str, Any]]:
     groups: Dict[str, List[float]] = {}
     for entry in (state.get("subagents") or {}).get("active") or []:
         try:
+            if entry.get("checker"):
+                continue  # the harness's own checker
             at = float(entry["at"])
             if now - at <= SUBAGENT_ACTIVE_TTL_SECONDS:
                 groups.setdefault(str(entry.get("agent_type") or ""), []).append(at)

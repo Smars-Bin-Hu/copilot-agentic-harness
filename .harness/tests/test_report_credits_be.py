@@ -123,7 +123,7 @@ class CreditsTests(Case):
         self.assertAlmostEqual(sum(found["cause"].values()), total, places=6)
         self.assertAlmostEqual(sum(found["who"].values()), total, places=6)
         self.assertAlmostEqual(sum(item["total"] for item in found["models"]), total, places=6)
-        self.assertEqual(sorted(found["who"]), ["compaction", "main", "small", "subagents"])
+        self.assertEqual(sorted(found["who"]), ["checker", "compaction", "main", "small", "subagents"])
         self.assertEqual(found["who"]["compaction"], 0.5)
         totals_by_model = [item["total"] for item in found["models"]]
         self.assertEqual(totals_by_model, sorted(totals_by_model, reverse=True))

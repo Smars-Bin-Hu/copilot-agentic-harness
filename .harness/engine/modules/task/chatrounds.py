@@ -45,6 +45,14 @@ def _sub_event(rounds: List[Dict[str, Any]], subs: Dict[str, Dict[str, Any]], ca
     reads it as before: only a subagent's message with no main round before it (Copilot's record that starts inside a subagent): it stays a round, no message of a person is dropped."""
     call = str(data.get("toolCallId") or "") if kind.startswith("subagent.") else ""
     one = subs.get(agent)
+    if one is not None and one.get("checker"):
+        return True
+    if one is not None and copilot_events.is_checker(kind, data):  # the harness's own checker: no subagent call of the round (its Credits stay in the round's)
+        for item in rounds:
+            if any(each is one for each in item.get("subs") or []):
+                item["subs"] = [each for each in item["subs"] if each is not one]
+        one["checker"] = True
+        return True
     if one is None:
         if not rounds:
             return False

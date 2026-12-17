@@ -63,7 +63,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from urllib.parse import parse_qs, quote, unquote, urlparse
 from urllib.request import Request, urlopen
 
-from core import ahp, approvals, company, config, messages, outbox, reach, registry, state, targets, tasks, toolpacks, user
+from core import ahp, approvals, company, config, messages, netdrives, outbox, reach, registry, state, targets, tasks, toolpacks, user
 from core import agenthost, copilotacct, filecache, ghauth, launchenv, meter, notify, pace, treewatch, watches
 from core import updateapply, updatecheck, updatestate
 from core import connections as conn_core
@@ -418,13 +418,19 @@ def servers_view(root: Path, vscode_open: bool) -> Dict[str, Any]:
                      "untested": bool(saved) and reached == reach.UNKNOWN and (seen.get(f"{alias}:{server.get('env', '')}") or {}).get("why") in (conn_core.UNTESTED, conn_core.UNTESTED_SLOW),
                      "untested_why": "no-answer" if bool(saved) and reached == reach.UNKNOWN and (seen.get(f"{alias}:{server.get('env', '')}") or {}).get("why") == conn_core.UNTESTED_SLOW else ""})  # 1.7.38: `who` is the name a passed test answered with (a token has no account of its own to show); `untested`: kept, and no test has reached the system since
     kinds_out = {name: {"label": kind.get("label", name), "env": kind.get("env") or "", "fields": kind.get("fields") or {}, "auth": {mode: {"label": (spec or {}).get("label", mode), "identity": (spec or {}).get("identity", ""), "login": (spec or {}).get("login", "")} for mode, spec in (kind.get("auth") or {}).items()}}
-                 for name, kind in known.items() if not conn_core.type_problems(kind)}
+                 for name, kind in known.items() if not conn_core.type_problems(kind) and kind.get("via") != "drive"}  # (smars-beta) a network drive is not added here: the harness finds it (`net use`, then Network drives)
     try:
         broken = conn_core.faults(root)
     except Exception:  # noqa: BLE001 - a note must not break the window
         broken = []
     fault = {"file": broken[0]["file"], "problem": str(broken[0]["problem"])[:240], "text": say("connections.list_fault", file=broken[0]["file"], problem=str(broken[0]["problem"])[:240])} if broken else None  # 1.7.38 (C13 FR 3): the list cannot be read: the window says so, and does not call a saved sign-in left over
-    return {"connections": rows, "list_fault": fault, "signins": conn_core.signins(root), "types": kinds_out, "kb": {key: targets.kb_status(root)[key] for key in ("has", "company")}, "state": conn_core.state(root), "vscode_open": bool(vscode_open), "windows": os.name == "nt"}
+    try:
+        drives = netdrives.view(root)  # (smars-beta) the Network drives block; `on` false: the pack is off or this is not Windows, and the page draws nothing
+    except Exception as error:  # noqa: BLE001 - a fault of the drives block never takes the other connections away
+        sys.stderr.write("drives block: %s\n" % (str(error)[:300],))  # for the log; the page gets plain words
+        drives = {"on": True, "rows": [], "fault": say("drives.fault")}
+    rows = [row for row in rows if row["type"] != netdrives.TYPE]  # a drive has its own block
+    return {"connections": rows, "drives": drives, "list_fault": fault, "signins": conn_core.signins(root), "types": kinds_out, "kb": {key: targets.kb_status(root)[key] for key in ("has", "company")}, "state": conn_core.state(root), "vscode_open": bool(vscode_open), "windows": os.name == "nt"}
 
 
 EMBEDDED = re.compile(r"\bElectron/\d")  # the user agent of VS Code's own browser (an Electron app); Chrome, Edge and Firefox never send it
@@ -2843,7 +2849,11 @@ class Board:
                 raise ValueError(say("connections.alias.bad", alias=alias))
             if own.get("env") not in ("dev", "ist", "qat", "prod", "none"):  # prod too (1.8.40): the gate lets only reads run there, whatever the account may do
                 raise ValueError(say("connections.own.env.none"))
+            if own.get("type") == netdrives.TYPE:  # (smars-beta) a network drive is not added by hand: the harness finds it (`net use`, then Settings, Connections, Network drives)
+                raise ValueError(say("drives.add.no"))
         stamp = hashlib.sha256(json.dumps([alias, given, own], sort_keys=True).encode("utf-8")).hexdigest()
+        if step.startswith("drive-"):
+            return self.drive_step(step, data)
         if step == "list":
             return servers_view(self.root, self.link.status().get("ready", False))
         if step == "test":
@@ -2919,6 +2929,67 @@ class Board:
             if host["state"] == "waiting":
                 out["why"] = say("machine.host.waiting", names=", ".join(host.get("busy") or []))
             return out
+        raise ValueError(say("serve.refused.request"))
+
+    def drive_step(self, step: str, data: Dict[str, Any]) -> Dict[str, Any]:
+        """(smars-beta, Windows server pack) The Network drives block: `drive-test` (the account and password typed, or the sign-in of another connection, `from`, read here and never sent back),
+        `drive-save` (only what passed a test in the last 15 minutes, the same values; name `<system>-<env>-files`), `drive-remove`, `drive-connect` (one saved drive on its letter now)."""
+        import hashlib
+
+        if not netdrives.active(self.root):
+            raise ValueError(say("serve.refused.request"))
+        if step == "drive-connect":
+            alias = str(data.get("alias") or "")
+            said = netdrives.connect(self.root, alias, "board")
+            key = "drives.word." + said  # ok, already, taken, denied, other-account, down, noaccess, failed, none
+            return {"alias": alias, "result": said, "words": say(key) if key in messages.table("en") else said}
+        if step == "drive-remove":
+            alias = str(data.get("alias") or "")
+            if alias not in netdrives.saved(self.root):
+                raise ValueError(say("connections.unknown", alias=alias))
+            before = conn_core.snapshot(self.root)
+            conn_core.forget(self.root, alias)
+            return {"removed": alias, "undo": self.keep_undo(before)}
+        raw = data.get("drive") if isinstance(data.get("drive"), dict) else {}
+        drive = {key: " ".join(str(raw.get(key) or "").split()) for key in ("system", "env", "share", "letter", "folder", "about")}
+        drive["system"] = drive["system"].lower()
+        if len(drive["system"]) > netdrives.SYSTEM_MAX:
+            raise ValueError(say("drives.f.system.max", max=netdrives.SYSTEM_MAX))
+        if drive["env"] not in netdrives.ENVS or not re.fullmatch(r"[a-z][a-z0-9-]*", drive["system"]) or not netdrives.norm(drive["share"]):
+            raise ValueError(say("drives.f.env.none") if drive["env"] not in netdrives.ENVS else say("drives.test.share") if not netdrives.norm(drive["share"]) else say("drives.f.system.bad"))
+        old = str(data.get("old") or "")
+        old = old if old in netdrives.saved(self.root) else ""
+        source = str(data.get("from") or "")
+        typed = {key: str(data.get(key) or "") for key in ("account", "password")}
+        if source:  # "same as <connection>": its account and password, read here
+            env = conn_core.read_env(self.root)
+            given = {field: env.get(conn_core.env_key(source, field), "") for field in ("account", "password")}
+        elif old and not typed["password"] and typed["account"].lower() == netdrives.identity(self.root, old).get("account", "").lower():
+            given = netdrives.identity(self.root, old)  # an edit with the password kept
+            if step == "drive-test" and netdrives.refused(self.root, old):  # GOAL 2e: a password Windows refused is not sent again (the account may get locked): the person types it again
+                return {"state": "denied", "why": say("drives.test.again"), "who": "", "seconds": 0, "again": True, "name": netdrives.name_for(self.root, drive["system"], drive["env"], keep=old)}
+        else:
+            given = typed
+        own = dict(drive, type=netdrives.TYPE, auth="windows")
+        key = "drive:" + netdrives.norm(drive["share"])
+        stamp = hashlib.sha256(json.dumps([drive, typed, source, old], sort_keys=True).encode("utf-8")).hexdigest()
+        if step == "drive-test":
+            found = conn_core.test(self.root, key, given, server=dict(own, own=True))
+            if found["state"] == "ok":
+                self.tested[key] = (stamp, time.time(), found.get("who", ""))
+            elif found["state"] == "denied" and not found.get("other") and old and given is not typed and not source:  # the kept password was refused: it is not sent again by itself (after 1219 it was never tried)
+                netdrives.record(self.root, "board", old, "denied", str(found.get("code") or ""))
+                found["again"] = True
+            found["name"] = netdrives.name_for(self.root, drive["system"], drive["env"], keep=old)
+            return found
+        if step == "drive-save":
+            passed = self.tested.get(key)
+            if not passed or passed[0] != stamp or time.time() - passed[1] > 900:
+                raise ValueError(say("connections.save.untested"))
+            before = conn_core.snapshot(self.root)
+            name = netdrives.save(self.root, netdrives.name_for(self.root, drive["system"], drive["env"], keep=old), own, given, old)
+            self.tested.pop(key, None)
+            return {"saved": name, "undo": self.keep_undo(before)}
         raise ValueError(say("serve.refused.request"))
 
     def keep_undo(self, before: Dict[str, str]) -> str:
@@ -5361,6 +5432,10 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
     taskarchive.prune_transcripts(root, taskarchive.remembered(root))
     sync_on_start(root)
     start_update(root)
+    try:
+        netdrives.autoconnect(root)  # (smars-beta) the saved DEV and IST drives that are not connected: once, in the background, each with a time limit; nothing waits for it
+    except Exception:  # noqa: BLE001 - a helper: the board starts whatever it does
+        pass
     link.start()  # the thread only; the board does not wait for VS Code
     board.space.start()
     board.clean.start()

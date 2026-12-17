@@ -191,6 +191,17 @@ def _names(value: str, root: Path, folder: Optional[Path], cwd: str, command: st
 _SHELL = re.compile(r"\$[A-Za-z_{(]|`")  # the shell fills these in before the program sees the text: the gate sees the words, not what they become
 
 
+def _drive_text(name: str, cwd: str) -> Any:
+    """(smars-beta) The text of a file on a network drive (`gate.drives.body`, None when it could not be read in time), or False when the name is no file on a drive."""
+    try:
+        from modules.gate import drives  # noqa: PLC0415 - late: the gate reads core
+
+        spot = drives.spot(name, cwd)
+        return drives.body(spot) if spot else False
+    except Exception:  # noqa: BLE001 - looked for as any file
+        return False
+
+
 def read(system: Dict[str, Any], args: List[str], root: Optional[Path], folder: Optional[Path], cwd: str, command: str) -> Optional[Found]:
     """What the text and the files this call names as its input say, or None when the system declares no input, or (a type with no `reads`) the call names none. `args` are the words after the
     program; `command` is the whole line as written; `root` is None where files cannot be looked for (every file is then unread)."""
@@ -229,7 +240,10 @@ def read(system: Dict[str, Any], args: List[str], root: Optional[Path], folder: 
     def visit(name: str, depth: int) -> None:
         if name not in found.named:
             found.named.append(name)  # a file a script includes counts as a file the call reads
-        path = pinfiles.locate(name, root, folder, cwd, command) if root is not None else None
+        drive = _drive_text(name, cwd)  # (smars-beta) a file on a network drive: read within the hook call's time limit, never looked for here
+        path = (Path(name) if isinstance(drive, str) else None) if drive is not False else pinfiles.locate(name, root, folder, cwd, command) if root is not None else None
+        if path is None and drive is not False:
+            return unread(name)
         if path is None and root is not None and depth <= MAX_DEPTH and len(seen) < MAX_FILES and _PLAIN_NAME.match(name):  # (1.9.48) no such file: a typo is told at once; a file the line writes first is "twice"
             return unread(name, "twice" if depth == 0 and command.count(Path(name.replace("\\", "/")).name) > 1 else "missing")
         if path is None or depth > MAX_DEPTH or len(seen) >= MAX_FILES:
@@ -237,7 +251,7 @@ def read(system: Dict[str, Any], args: List[str], root: Optional[Path], folder: 
         if path in seen:
             return
         seen.append(path)
-        text, why = _text(path)
+        text, why = (drive, "") if isinstance(drive, str) else _text(path)
         if text is None:
             return unread(name, why)
         if command.count(Path(name.replace("\\", "/")).name) > 1 and depth == 0:  # the line names the file in another place too (`echo ... > x.sql; sqlcmd -i x.sql`): it may be changed before it runs

@@ -464,6 +464,7 @@
         ".harness/tests/test_statements.py",
         ".harness/tests/test_gate_lists.py",
         ".harness/tests/test_gate_unseen.py",
+        ".harness/tests/test_netdrives.py",
         ".harness/tests/test_gate_sqlserver.py",
         ".harness/tests/test_gate_redteam.py",
         ".harness/tests/test_gate_security.py",

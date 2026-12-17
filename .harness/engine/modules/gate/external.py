@@ -489,6 +489,16 @@ class _Ctx:
 _NOT_FLAT = re.compile(r"[(){}\[\]`]|\|\||[-+*/]=|\+\+|(?<=\w)--(?![\w-])|--(?=\$)|<<<|(?:^|[\s;])\.\s|\b(?:read|for|foreach|function|filter|param|set-variable|sv|new-variable|nv|printf|mapfile|readarray|declare|typeset|local|eval|source|while|until|if|select|case)\b", re.IGNORECASE)
 
 
+def _drive_spot(path: str, base: str = "") -> str:
+    """(smars-beta) The path as a file on a network drive (`gate.drives.spot`), or "" (also when that cannot be told: then it is looked at as before)."""
+    try:
+        from . import drives as drivegate
+
+        return drivegate.spot(path, base)
+    except Exception:  # noqa: BLE001 - help only
+        return ""
+
+
 def _file_state(path: str, names: List[str], ctx: _Ctx, folders: Optional[List[str]] = None) -> Tuple[str, str]:
     """Read a file a command line runs (1.7.25). `("names", program)`: a listed program is a word in it. `("ok", "")`: it names none, is a binary, or is the harness's own engine or
     tests. `("missing", "")`: there is no such file. `("unreadable", "")`: too big (over 200 KB) or not readable."""
@@ -501,6 +511,15 @@ def _file_state(path: str, names: List[str], ctx: _Ctx, folders: Optional[List[s
     root = procenv.realpath(str(ctx.root)) if ctx.root is not None else ""
     bases = list(folders or []) + [os.path.join(ctx.cwd or ".", item) for item in reversed(ctx.dirs)] + [ctx.cwd or "", root or "."]
     for base in bases:
+        on_drive = _drive_spot(path, base)
+        if on_drive:  # (smars-beta) a file on a network drive: read once, with a time limit, never looked at here (a server that does not answer must not hang the hook)
+            from . import drives as drivegate
+
+            read, unread = drivegate.tree(on_drive)
+            if unread:
+                return "unreadable", ""
+            found = _mentioned("\n".join(text for _one, text in read), names)
+            return ("names", found) if found else ("ok", "")
         full = os.path.normpath(os.path.join(base or ".", procenv.expanduser(path.replace("\\", "/") if os.sep == "/" and not re.match(r"^[A-Za-z]:", path) else path)))
         if not os.path.isfile(procenv.anchored(full)):  # a relative name is read from the folder the hook's process was in
             continue
@@ -690,7 +709,12 @@ def _identities(name: str, ctx: "_Ctx") -> set:
     out: set = set()
     bases = pinfiles.bases(Path(str(ctx.root)), Path(str(ctx.folder)) if ctx.folder else Path(str(ctx.root)), ctx.cwd, ctx.line) if ctx.root is not None else [Path(ctx.cwd or ".")]
     shaped = procenv.expanduser(name.replace("\\", "/") if os.sep == "/" and not re.match(r"^[A-Za-z]:", name) else name)
+    if _drive_spot(name):  # (smars-beta) a file on a network drive is compared by its name: nothing is asked of the server
+        return {name.replace("\\", "/").lower()}
     for base in bases:
+        if _drive_spot(name, str(base)):
+            out.add(_drive_spot(name, str(base)).replace("\\", "/").lower())
+            continue
         full = shaped if os.path.isabs(shaped) else os.path.join(str(base), shaped)
         out.add(os.path.normcase(procenv.realpath(full)))
         try:
@@ -786,7 +810,9 @@ def _output_bases(ctx: "_Ctx") -> List[str]:
     folders = [ctx.cwd or str(ctx.root or ".")]
     for target in ctx.dirs:
         full = procenv.expanduser(target)
-        if not _SPECIAL.search(target) and "$" not in target and os.path.isabs(full) and os.path.isdir(procenv.anchored(full)):
+        if not _SPECIAL.search(target) and "$" not in target and _drive_spot(target):  # (smars-beta) a folder on a network drive is not looked at: the line goes there
+            folders = [target]
+        elif not _SPECIAL.search(target) and "$" not in target and os.path.isabs(full) and os.path.isdir(procenv.anchored(full)):
             folders = [full]
         else:
             folders = _after_cd(folders, ["cd", target], 0)

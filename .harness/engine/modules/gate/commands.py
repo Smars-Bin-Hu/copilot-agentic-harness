@@ -220,9 +220,23 @@ def _find_lines(found: Dict[str, Any], how_of: Optional[Dict[str, str]] = None) 
         where = "" if one["env"] in ("", "none") else f", {one['env'].upper()}"
         about = one["about"] or one["label"]
         how = how_of.get(one["alias"]) or one.get("how") or ""  # 1.7.38 (C13 FR 6): how to call it, one line, so the agent does not have to find the server anywhere else
+        drive = one.get("drive") or {}
+        if drive:  # (smars-beta) a network drive: its letter, the folder on the server, the server
+            about = one["about"]
+            lines.append(f"{one['alias']}  ({one['type_label']}{where})  " + say("drives.find.line", letter=drive.get("letter") or "-", folder=drive.get("folder") or drive.get("share") or "-", server=drive.get("server") or "-") + (f" ({about})" if about else ""))
+            if drive.get("state"):
+                lines.append("  " + drive["state"])
+            continue
         lines.append(f"{one['alias']}  ({one['type_label']}{where})" + (f"  {about}" if about else ""))
         if how:
             lines.append("  " + say("connections.find.call", call=how))
+    if any(one.get("drive") for one in found["matches"]):
+        lines.append(say("drives.find.which"))  # a SQL Server connection and a drive are two ways to one system: which one is by what the work is
+        kinds: Dict[str, int] = {}
+        for one in found["matches"]:
+            kinds[str(one.get("type_label") or "")] = kinds.get(str(one.get("type_label") or ""), 0) + 1
+        if any(count > 1 for count in kinds.values()):
+            lines.append(say("drives.find.two"))
     return lines
 
 
@@ -340,6 +354,12 @@ def _ca_bundle(root: Path, host: str, proxy: Any) -> Dict[str, Any]:
     return dict(made, exit_code=0 if made["ok"] else 1)
 
 
+def _drives() -> Any:
+    from core import netdrives
+
+    return netdrives
+
+
 def register(subparsers: Any) -> None:
     tools = subparsers.add_parser("tools", help="the outside systems the gate knows (the connections, the tool packs' rules.json from the company pack, or tools.override.json)")
     tools_commands = tools.add_subparsers(dest="tools_command", required=True)
@@ -384,6 +404,19 @@ def register(subparsers: Any) -> None:
         sign.add_argument("--set", action="append", default=[], metavar="FIELD=VALUE", help="a connection of your own not saved yet: one of its fields (more than once)")
         sign.set_defaults(handler=lambda a: wrap(servers_login(repo_root(), a.alias, a.type, a.set)))
         listing.set_defaults(handler=lambda a: wrap(servers_list(repo_root())))
+
+    drives = subparsers.add_parser("drives", help="(Windows server pack) the network drives of this computer: `check` says in plain words what Windows has and what the board's chats see; it changes nothing")
+    drive_commands = drives.add_subparsers(dest="drives_command", required=True)
+    looking_drives = drive_commands.add_parser("check", help="each network drive letter, where it points, the account Windows reads for it, and which drives the board's agent host session had: read-only, never a password")
+    looking_drives.set_defaults(handler=lambda a: {"_text": _drives().check_text(repo_root())})
+    attaching = drive_commands.add_parser("attach", help="connect the saved DEV and IST drives in this logon session (the harness runs it for the board's agent host and for `harness as`; a person only)")
+    attaching.add_argument("--session", default="host", choices=["host", "as", "board"])
+    attaching.add_argument("--letter", action="append", default=[])
+    attaching.add_argument("--account", default="")
+    attaching.set_defaults(handler=lambda a: {"_text": "", "done": _drives().attach(repo_root(), a.session, a.letter, a.account)})
+    joining = drive_commands.add_parser("connect", help="connect one saved drive on its letter now, with its own account (the board's Connect button does the same; a person only)")
+    joining.add_argument("name")
+    joining.set_defaults(handler=lambda a: {"name": a.name, "result": _drives().connect(repo_root(), a.name, "board")})
 
     connections_parser("connections", "the connections of this copy (the company pack's and your own) and whether an identity is saved for each; `test <alias>` tests the way in", lambda found: found)
     connections_parser("servers", "renamed: use `harness connections`. This old name says so, then does the same", lambda found: dict(found, renamed=say("connections.renamed")))  # 1.7.20

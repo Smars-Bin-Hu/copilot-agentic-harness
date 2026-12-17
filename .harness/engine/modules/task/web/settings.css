@@ -441,3 +441,22 @@ html.has-reply .sv-undo{bottom:76px}  /* 1.9.5 (U-d): above the Say something ba
 .st-packprogs{margin-top:14px}
 .tl-folders .tl-prow input{flex:1 1 320px}
 .tl-pprogs .tl-pwho{flex:0 1 auto}
+/* Network drives (smars-beta, Windows server pack): servers.js drivesBlock. Columns: letter, system, env, server, folder on the server, the dot and its one button, the ⋯ */
+.nd-group .sv-list{overflow:visible}.nd{position:relative}
+.nd-g{display:grid;grid-template-columns:30px minmax(60px,.7fr) 52px minmax(90px,1.4fr) minmax(70px,1fr) 108px 34px;gap:0 12px;align-items:center;padding:9px 8px 9px 14px;font-size:13.5px}
+.nd-g>*{min-width:0}.nd-hd{font-size:11.5px;color:var(--soft);padding-top:8px;padding-bottom:7px;border-bottom:1px solid var(--line)}
+.nd-c{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.nd-c small{display:block;overflow:hidden;text-overflow:ellipsis;font-size:12px;color:var(--soft)}.nd-g b{font-weight:600}.nd-p{font:12.5px/1.4 var(--mono)}
+.nd-g .sv-env{justify-self:start}.nd-g .sv-more{margin:0;justify-self:end}.nd-set{grid-column:6/8;justify-self:start;margin-left:24px!important}
+.nd-form{display:grid;grid-template-columns:150px minmax(0,1fr);gap:10px 12px;align-items:center;padding:6px 14px 14px 56px;font-size:13.5px}.nd-form .w{grid-column:1/3;margin:0;font-size:13px;color:var(--soft)}.nd-form input{width:100%;min-width:0;box-sizing:border-box}
+.nd-form .l{color:var(--soft)}.nd-env{display:flex;gap:6px;flex-wrap:wrap}.nd-env button{font:600 12px/1 var(--mono);padding:8px 11px;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--ink);cursor:pointer}.nd-env button:hover{border-color:var(--ink)}.nd-env button.on{background:var(--ink);color:var(--card);border-color:var(--ink)}
+.nd-sys{display:flex;gap:6px;align-items:center}.nd-sys input{flex:1 1 120px}.nd-sys button{font:inherit;font-size:13px;padding:5px 10px;border:1px solid var(--line);border-radius:999px;background:none;color:inherit;cursor:pointer;white-space:nowrap}.nd-sys button:hover{border-color:var(--ink)}.nd-sys button.on{border-color:var(--ink);background:var(--hover)}.nd-sign input{flex:1 1 90px}
+.nd-go{grid-column:2;display:flex;gap:8px;align-items:center;flex-wrap:wrap}.nd-go .act{margin:0}.nd-go button[disabled]{opacity:.4}.nd-nm{font:12.5px/1.5 var(--mono);color:var(--soft);overflow-wrap:anywhere}
+.nd-none{padding:14px;font-size:13.5px;color:var(--soft);margin:0}
+.nd-undo{display:flex;gap:10px;padding:0 14px 10px 56px;font-size:13px;color:var(--soft)}.nd-undo button{font:inherit;border:0;background:none;color:var(--ink);text-decoration:underline;cursor:pointer;padding:0}
+.nd-said{font-size:13px;color:var(--good)}.nd-said.bad{color:var(--bad)}
+.nd-st{display:flex;gap:10px;align-items:center}.nd-dot{flex:0 0 14px;width:14px;box-sizing:border-box;margin:0;cursor:default}.nd-g .nd-fix,.nd-g .nd-set{margin:0;width:82px;padding-left:0;padding-right:0;justify-content:center;text-align:center}
+@media (max-width:700px){.nd-hd{display:none}.nd-g{grid-template-columns:30px auto 1fr 34px;gap:4px 10px}.nd-g>*{grid-column:2/4}.nd-g .k1{grid-column:1;grid-row:1}.nd-g .k2{grid-column:2;grid-row:1}.nd-g .k3{grid-column:3;grid-row:1}.nd-g .k7{grid-column:4;grid-row:1}.nd-form{grid-template-columns:minmax(0,1fr);padding:6px 14px 14px;gap:5px}.nd-form .w,.nd-go{grid-column:1}.nd-set{justify-self:start;grid-column:2/4}.nd-sys{flex-wrap:wrap}}
+.nd-why{font-size:12.5px;color:var(--soft)}.nd-limit{flex:1 1 100%;color:var(--hot)}.nd-form .w.bad{color:var(--bad)}.nd-none.bad{color:var(--bad)}
+@media (max-width:700px){.nd-sign{flex-wrap:wrap}.nd-sign input{flex:1 1 100%}.nd-sign button{flex:0 0 auto}.nd-go .nd-why,.nd-go .nd-said{flex:1 1 100%}}
+.nd-sys:has(.nd-limit:not([hidden])){flex-wrap:wrap}.nd-sys .nd-limit{order:9}
+.nd p.nd-answer { margin: 0; padding: 0 14px 10px 56px; font-size: 12px; color: var(--bad, #b42318); overflow-wrap: anywhere; }

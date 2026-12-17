@@ -40,6 +40,7 @@ PATTERNS_ZH = (
 MAINTAINER = "output of `harness company pack` for the person who made the package: they tell their colleagues"
 PERSON_RAN = "a person reads it for a command they ran themselves, or on a page they use"
 HANDOFF = "the agent runs `task handoff run` itself: it marks the task as waiting for the person's run in their environment, no terminal of the person is involved"
+OWN_TERMINAL = "says where a network drive is connected; what the person does is on the Connections page"
 DOCTOR = "output of `harness doctor` for the person who ran it"
 
 # key -> reason (the text may keep the phrase)
@@ -50,6 +51,8 @@ EXCEPTIONS = {
     "doctor.hook.timeouts_ack": DOCTOR, "doctor.hook.cannot_write": DOCTOR, "doctor.extension.missing": DOCTOR, "doctor.extension.changed": DOCTOR,
     "doctor.integrity.none": DOCTOR, "doctor.integrity.broken": DOCTOR, "doctor.integrity.changed": DOCTOR, "doctor.integrity.cannot_write": DOCTOR,
     "company.pack.done": MAINTAINER,
+    "promote.selftest.none": HANDOFF, "promote.selftest.old": HANDOFF,
+    "drives.now.hostfail.both": OWN_TERMINAL, "drives.now.away.both": OWN_TERMINAL,
     "review.runs_missing": HANDOFF, "review.runs_marked": HANDOFF, "task.handoff.cleared.run": HANDOFF, "fetch.manual.next": HANDOFF, "promote.nothing.manual": HANDOFF,
 }
 # key -> step that owns it (listed, not failed)

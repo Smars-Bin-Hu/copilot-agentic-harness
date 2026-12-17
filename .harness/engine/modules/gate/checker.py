@@ -75,6 +75,8 @@ def _runner_files(command: str, base: str) -> List[str]:
     """The files a runner reads that the line does not name: the Makefile of `make`, package.json of `npm test`, the module of `python -m x.y`, the tests of
     `unittest discover` and `pytest` (the first few)."""
     found: List[str] = []
+    if _drive_spot(".", base):  # (smars-beta) a folder on a network drive is not looked at
+        return found
     for pattern, names in _RUNNERS:
         if pattern.search(command):
             found += [next((name for name in names if os.path.isfile(os.path.join(base, name))), names[0])]
@@ -93,6 +95,15 @@ def _runner_files(command: str, base: str) -> List[str]:
     return found
 
 
+def _drive_spot(name: str, near: str = "") -> str:
+    try:
+        from . import drives as drivegate
+
+        return drivegate.spot(name, near)
+    except Exception:  # noqa: BLE001 - help only
+        return ""
+
+
 def files(command: str, root: Any, cwd: str) -> List[Dict[str, Any]]:
     """What the command runs, as the harness reads it: each word of the line that names a file inside the copy, then the files and modules those files name or
     import (one level more). At most `MAX_FILES` files of `MAX_BYTES` each; a longer file is cut and says so."""
@@ -104,6 +115,15 @@ def files(command: str, root: Any, cwd: str) -> List[Dict[str, Any]]:
         name = name.strip().replace("\\", "/")
         if not name or "$" in name or name.startswith("-") or len(found) >= MAX_FILES:
             return None
+        on_drive = _drive_spot(name, near)
+        if on_drive:  # (smars-beta) a script on a network drive, and the scripts on drives it starts: read once, with a time limit (`gate.drives`), and shown by their drive path
+            from . import drives as drivegate
+
+            read, _unread = drivegate.tree(on_drive)
+            for one, text in read:
+                if one.lower() not in found and len(found) < MAX_FILES:
+                    found[one.lower()] = {"name": one.replace("/", "\\"), "text": text[:MAX_BYTES], "cut": len(text) > MAX_BYTES}
+            return read[0][1] if read else None
         full = os.path.realpath(name if os.path.isabs(name) else os.path.join(near, name))
         if full in found or not _inside(full, top):
             return None
@@ -130,7 +150,7 @@ def files(command: str, root: Any, cwd: str) -> List[Dict[str, Any]]:
     for word in _WORD.findall(command[:MAX_COMMAND]):
         text = take(word, base)
         if text is not None:
-            first.append((text, os.path.dirname(os.path.realpath(word if os.path.isabs(word) else os.path.join(base, word)))))
+            first.append((text, base if _drive_spot(word, base) else os.path.dirname(os.path.realpath(word if os.path.isabs(word) else os.path.join(base, word)))))
     shells = bool(_SHELL_RUN.search(command))
     for text, near in first:
         if shells:
@@ -175,7 +195,8 @@ def prompt(command: str, cwd: str, shown: List[Tuple[Any, List[Dict[str, Any]]]]
         "- unsure: you cannot tell, for example a variable set elsewhere, a file you were not shown, or a download that is run.\n"
         "Running the project's own tests, build or linter is write when the files shown only read or write inside the workspace; do not answer unsure only because more test files may exist.\n"
         "`harness ...` is this workspace's own command line (tasks, approvals, the board): it reads and writes inside the workspace only.\n"
-        "grave: true when the part drops or deletes a whole database, a schema, a database user or a login, in any spelling (built from pieces, encoded, in a file it runs); else false.\n"
+        "grave: true when the part drops or deletes a whole database, a schema, a database user or a login, or deletes or mirrors over (robocopy /MIR) the whole of a network drive "
+        "or of the shared folder it points to, in any spelling (built from pieces, encoded, in a file it runs); else false.\n"
         "does: every one of these that the part does, also through a file it runs; an empty list when none. It does not change the kind.\n"
         "- deletes: removes a file or a folder, or rows or tables of a local database file. Name each in deletes, as a path from the workspace or a full path (a pattern as written; the database file for its rows). Not: what git itself removes, "
         "a file a program makes and removes again in the system's temporary folder, a run that only shows what it would delete.\n"
@@ -288,6 +309,19 @@ def _words(value: Any) -> List[str]:
 NOT_A_NAME = ("type", "env", "auth", "description", "access", "open", "say", "body")  # fields that say how a connection is used, not which server it is
 
 
+def _conn_words(name: str, conn: Dict[str, Any]) -> List[str]:
+    """The words that name a connection. A network drive (smars-beta) is named by its name, its folder (`\\\\srv\\share`) and its letter (`y:`); `reached` places a path by
+    `gate.drives.named` instead (a word is not where a path lands: `\\\\srv\\share\\..\\x`)."""
+    if str(conn.get("type") or "") == "netdrive":
+        letter = str(conn.get("letter") or "").strip().rstrip(":")
+        return _words(name) + _words(str(conn.get("share") or "").strip()) + ([letter.lower() + ":"] if re.match(r"^[A-Za-z]$", letter) else [])
+    words = _words(name)
+    for key, value in conn.items():
+        if key not in NOT_A_NAME and not key.startswith("_"):
+            words += _words(value)
+    return words
+
+
 def reached(root: Any, text: str) -> List[Tuple[str, str]]:
     """The connections the text names, as (name, ENV): by the connection's name or one of its server fields. Read by code, never by the model.
     A word that belongs to connections of different environments names none of them: a database every environment calls `SalesDW`, the default port or address."""
@@ -300,10 +334,7 @@ def reached(root: Any, text: str) -> List[Tuple[str, str]]:
     for name, conn in listed.items():
         if not isinstance(conn, dict):
             continue
-        words = _words(name)
-        for key, value in conn.items():
-            if key not in NOT_A_NAME and not key.startswith("_"):
-                words += _words(value)
+        words = _words(name) if conn.get("type") == "netdrive" else _conn_words(name, conn)
         words_of[name] = words
         for word in words:
             envs_of_word.setdefault(word.lower(), set()).add(str(conn.get("env") or "").lower())
@@ -318,7 +349,9 @@ def reached(root: Any, text: str) -> List[Tuple[str, str]]:
                 if env:
                     found.append((name, env))
                 break
-    return found
+    from . import drives  # (smars-beta) the saved network drives the paths in the text are in
+
+    return found + [item for item in drives.named(Path(str(root)), text) if item not in found]
 
 
 OBJECT = re.compile(r"^\s*(?:the\s+)?(?:table|view|procedure|function)?\s*[\w\[\]#]+\.[\w\[\]#]+\s+(?:table|view|procedure|function|stored procedure)s?\s*$|^\s*(?:table|view|procedure|function)\s+[\w\[\]#]+\.[\w\[\]#]+\s*$")
@@ -337,10 +370,7 @@ def unplaced(root: Any, systems: List[str], hosts: bool = False) -> List[str]:
     words = set()
     for name, conn in listed.items():
         if isinstance(conn, dict):
-            words.update(word.lower() for word in _words(name))
-            for key, value in conn.items():
-                if key not in NOT_A_NAME and not key.startswith("_"):
-                    words.update(word.lower() for word in _words(value))
+            words.update(word.lower() for word in _conn_words(name, conn))
     out = []
     for system in systems:
         low = str(system).lower()
@@ -449,7 +479,10 @@ def held(root: Any, answer: Dict[str, Any], task_dir: Any) -> str:
     if "later" in does:
         return "later"
     if "deletes" in does or answer["deletes"]:
-        if not answer["deletes"] or any(not _in_dev(path, root, task_dir) for path in answer["deletes"]):
+        from . import drives  # (smars-beta) a path on a saved network drive is the drive table's
+
+        paths = [path for path in answer["deletes"] if not drives.named(Path(str(root)), path)]
+        if not answer["deletes"] or any(not _in_dev(path, root, task_dir) for path in paths):
             return "deletes"
     if "network" in does and (not answer["systems"] or unplaced(root, answer["systems"], hosts=True)):
         return "network"

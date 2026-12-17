@@ -30,7 +30,10 @@ from core import systems as systems_mod
 from core.paths import board_serve_port, hook_serve_file, hook_serve_port
 from core.context import Context
 from core.events import Decision, HookEvent, merge
+from core.lazywork import LazyModule
 
+drivegate = LazyModule(".drives", __package__)  # loaded where a call may touch a network drive
+netdrives = LazyModule("core.netdrives")
 from . import approvals, askturn, builtin, external, failclosed, fallback, gitcard, gitcmd, harnesscmd, keyguard, listrules, outbox, readings, rules, scriptcheck, shellwords, superagent, targetfault, terminal
 from . import policy as gate_policy
 from .policy import POLICY_NAME, Compiled, validate_policy
@@ -205,6 +208,8 @@ def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: d
     if verdict is None:
         return None
     permission, why = verdict
+    if permission == "ask" and any(env in ("PROD", "QAT") for _name, env in drivegate.named(ctx.root, event.command)):  # (smars-beta) on a network drive of QAT or PROD the agent only reads: what a rule holds there is refused
+        return Decision(permission="deny", reason=rules.terminal_denied(why, event.command), facts={"kind": "drive-refused"})
     if permission == "ask" and _open_task(ctx):
         return check_terminal_ask(event, ctx, policy, why, compiled)  # 1.9.4 (step 4): a command a rule holds is a card of the board; with no task open there is no page to draw it on, and the host asks as before
     reason = rules.terminal_denied(why, event.command) if permission == "deny" else rules.terminal_ask(why)
@@ -348,7 +353,7 @@ def held_program(command: str, compiled: Optional[Compiled], why: str) -> str:
     return termcard.program_of(command)
 
 
-def check_terminal_ask(event: HookEvent, ctx: Context, policy: dict, why: str, compiled: Optional[Compiled] = None) -> Decision:
+def check_terminal_ask(event: HookEvent, ctx: Context, policy: dict, why: str, compiled: Optional[Compiled] = None, offers: Optional[List[Dict[str, Any]]] = None) -> Decision:
     """A terminal command that a rule of `gate.json` holds (a delete, the network, an install) waits for a person (1.9.4, step 4): the same card as a git change. An entry of the action approvals with `system: "terminal"`
     (`core.termcard`); the agent is told the handle only, runs `harness wait --approval <handle>` and, once the person approved on the board, the same command once more (`kind: terminal-approved`, noted by `note_held_run`)."""
     minutes = approvals.minutes(policy)
@@ -359,6 +364,8 @@ def check_terminal_ask(event: HookEvent, ctx: Context, policy: dict, why: str, c
     task = data["task"] if data else None
     cwd = event.cwd or ""
     extra = {"system": termcard.SYSTEM, "env": "", "verb": held_program(event.command, compiled, why) or "run", "target": "", "task": task or "", "cwd": cwd, "named": True, "holds": [], "why": why, "folder": termcard.folder_of(cwd)}
+    if offers and task:  # (smars-beta) a network drive the task has not opened: the card's Open button opens it
+        extra["offers"] = offers
     try:
         code = approvals.request(ctx.root, event.surface, event.session_id, event.command, minutes, file=approvals.ACTIONS, extra=extra, call_id=event.call_id)
     except approvals.TooManyWaiting as full:
@@ -907,20 +914,33 @@ def named_servers(event: HookEvent, ctx: Context) -> Optional[Decision]:
     if not text:
         return None
     try:
-        found = [one for one in connections.calls(ctx.root, every=True) if re.search(rf"(?<![A-Za-z0-9_-]){re.escape(one['alias'])}(?![A-Za-z0-9_-])", text, re.IGNORECASE)]
+        drives = set(netdrives.saved(ctx.root))
+        found = [one for one in connections.calls(ctx.root, every=True) if one["alias"] not in drives and re.search(rf"(?<![A-Za-z0-9_-]){re.escape(one['alias'])}(?![A-Za-z0-9_-])", text, re.IGNORECASE)]
     except Exception:  # noqa: BLE001 - a reminder must not get in the way
         return None
-    if not found:
-        return None
     told = ctx.module_state(NAME).setdefault("told", [])
+    drive_text = drivegate.told(ctx.root, text, told, prompt=True)  # (smars-beta) a network drive the prompt names by its letter, server, folder or name
+    if not found:
+        return Decision(context=drive_text) if drive_text else None
     told.extend(one["alias"] for one in found if one["alias"] not in told)  # the details are given: the first call to it needs not give them again
-    return Decision(context=rules.say("connections.named.context", lines="\n".join(named_line(ctx, one) for one in found)))
+    return Decision(context=rules.say("connections.named.context", lines="\n".join(named_line(ctx, one) for one in found)) + (("\n" + drive_text) if drive_text else ""))
 
 
 def first_reach(event: HookEvent, ctx: Context) -> Optional[Decision]:
     """Layer 2 (1.7.38): the first time a command of the agent that reached a connection has run in a chat (read after it ran, whether it worked or not), the connection's details once: fields, the
     tool pack's skill and program, whether the sign-in is saved, and whether the person opened it for this task. A connection a prompt named has had them already. A call that was held did not
     run: the card and the hold message speak then, and the details come with the next call that does. Never in the way of anything."""
+    try:
+        drive_text = drivegate.told(ctx.root, event.command or "", ctx.module_state(NAME).setdefault("told", []))  # (smars-beta) a network drive the command reached, once
+    except Exception:  # noqa: BLE001
+        drive_text = ""
+    found = _first_reach(event, ctx)
+    if drive_text:
+        return merge([found, Decision(context=drive_text)])
+    return found
+
+
+def _first_reach(event: HookEvent, ctx: Context) -> Optional[Decision]:
     try:
         listed = ctx.policy("tools").get("systems") or {}
         if not listed or external.validate(listed):
@@ -1339,12 +1359,14 @@ def _judge_part(ctx: Context, part: Any, said: Dict[str, Any], cwd: str, line: s
     read = checker.read_for(part, ctx.root, cwd)
     task = ctx.state.get("active_task")
     systems = "\n".join(said["systems"])
-    envs = checker.environments(ctx.root, checker.blob(own, read) + "\n" + systems)
+    text = checker.blob(own, read) + ("\n" + where if drivegate.remote(where) else "")  # (smars-beta) a part run in a folder of a network drive reaches that drive
+    envs = checker.environments(ctx.root, text + "\n" + systems)
     if "PROD" not in envs and checker.is_prod(checker.environments(ctx.root, before + "\n" + systems)):
         envs.append("PROD")
     line_envs = checker.environments(ctx.root, before + "\n" + systems)
     locked = checker.is_prod(envs) or "QAT" in envs
     floor = bool(scriptcheck.DB_WRITES.search(checker.blob(own, read)) or FLOOR_WRITES.search(checker.blob(own, read)))
+    floor = floor or bool(drivegate.WRITE_WORDS.search(text) and any(env in ("PROD", "QAT") for _name, env in drivegate.named(ctx.root, text)))  # (smars-beta) the same floor for a drive of PROD or QAT
     if said["kind"] in ("read", "write") and scriptcheck.db_write(own, ctx.root, where, (ctx.root / str(task)) if task else None):  # the code found a database write the model did not: the code's word is the floor
         floor = True
         if not (said["kind"] == "read" and locked):  # (A10) on PROD and QAT a "read" stays a read: the floor below makes it a card, not a refusal
@@ -1353,7 +1375,7 @@ def _judge_part(ctx: Context, part: Any, said: Dict[str, Any], cwd: str, line: s
         reach = checker.reached(ctx.root, checker.blob(own, read))  # (not PROD or QAT: an export there stays as before, its account only reads)
         if reach and not any(env in ("PROD", "QAT") for _name, env in reach):
             said = {**said, "kind": "external_write"}  # a statement built at run time: judged as a change of that database
-    outcome, why = checker.verdict(said, envs, line_envs, _checker_opened(ctx, checker.blob(own, read), said))
+    outcome, why = checker.verdict(said, envs, line_envs, _checker_opened(ctx, text, said))
     if outcome == "pass" and said["kind"] == "read" and not envs and scriptcheck.DB_WAYS.search(checker.blob(own, read)) and checker.unplaced(ctx.root, [one for one in said["systems"] if one.lower() != "this computer"]):
         outcome, why = "card", "unknown_system"  # (A10) a read of a database server no connection has: its environment is unknown, it may be PROD
     if outcome == "pass" and said["kind"] == "read" and locked and (floor or checker.unseen_statement(line or part.text, part.text)):  # (A10) the floor: PROD or QAT and a write the code finds, and the model says it reads
@@ -1512,24 +1534,65 @@ def _went_through(ctx: Context, event: HookEvent, judged: Optional[Dict[str, Any
 
 def _handle_call(event: HookEvent, ctx: Context, policy: dict, compiled: Compiled, found: Optional[targets.Targets], unreadable: Optional[BaseException] = None) -> Optional[Decision]:
     if event.tool_kind == "terminal":
-        judged = judge_external(event, ctx)
-        if judged:
-            settle_opened(ctx, event.command)
-        wrong = check_wrapped(event, ctx, judged)
-        if wrong:
-            return wrong
-        plain = (config.checker(policy) or config.assisted(policy)) and _plain_read(event.command, ctx.root, event.cwd or "")
-        if config.checker(policy) and checker_may(event):  # (1.9.43, A9) the checker takes the parts of the line the gate cannot tell, a delete, the network and a git change among them
-            decided, unseen_ok = _checked_line(event, ctx, policy, compiled, found, judged, unreadable)
-        else:
-            decided, unseen_ok = _terminal_decided(event, ctx, compiled, policy, found, judged, unreadable), False
-            if not judged and (decided is None or decided.is_empty()) and config.assisted(policy) and not harnesscmd.only_harness(event.command) and not plain:
-                return Decision(permission="leave", facts={**(decided.facts if decided else {}), "kind": "leave"})  # (1.9.43) Copilot's model judges it
-        _went_through(ctx, event, judged, decided, unseen_ok)
-        if plain and (decided is None or not decided.permission):  # (1.9.43) the read list let it through, with no model: the Agent actions tab says so
-            decided = decided or Decision()
-            decided.facts.setdefault("kind", "plain-read")
-        return decided
+        drive = _drive_line(event, ctx, policy, compiled, found, unreadable)
+        if drive is not None:
+            return drive
+        return _terminal_call(event, ctx, policy, compiled, found, unreadable)
     if not event.paths:
         return Decision(permission="deny", reason=rules.write_no_path(event.tool_name), facts={"kind": "write-no-path"})
     return check_write(event, ctx, compiled)
+
+
+def _drive_line(event: HookEvent, ctx: Context, policy: dict, compiled: Compiled, found: Optional[targets.Targets], unreadable: Optional[BaseException]) -> Optional[Decision]:
+    """(smars-beta) A line that names a saved network drive (`gate.drives`). The closed list decides it (the rules the table does not take still hold it first: a protected file,
+    a refused program); a line the list does not hold goes on as any other (the checker reads it part by part). With no checker such a line is a card, refused when it names a drive
+    of QAT or PROD and is no plain read. None: the line goes on as any other."""
+    drivegate.begin()
+    task = _open_task(ctx)
+    try:
+        drive = drivegate.judge(event.command or "", ctx.root, task, event.cwd or str(ctx.root))
+    except Exception:  # noqa: BLE001 - the rule of shared folders holds the line as before
+        return None
+    if drive is None:
+        return None
+    facts = {"drives": drive["drives"]}
+    if drive["verdict"] == "unsure":
+        if drive["locked"] and not (config.checker(policy) and checker_may(event)) and not _plain_read(event.command, ctx.root, event.cwd or ""):
+            locked = drive["locked"]
+            why = rules.say("gate.drive.refused.unknown", alias=locked["alias"], env=locked["env"].upper(), place=locked["letter"] or locked["share"])
+            return Decision(permission="deny", reason=rules.terminal_denied(why, event.command), facts=dict(facts, kind="drive-refused"))
+        return None
+    if drive["verdict"] == "refuse":
+        return Decision(permission="deny", reason=rules.terminal_denied(drive["why"], event.command), facts=dict(facts, kind="drive-refused"))
+    decided = None if drive["whole"] else _terminal_decided(event, ctx, compiled.without_shares().handed(), policy, found, judge_external(event, ctx), unreadable)  # a whole drive: the table's card, not the refusal of a whole disk
+    if decided is not None and decided.permission:
+        return decided
+    if drive["verdict"] == "card":
+        if task:
+            return check_terminal_ask(event, ctx, policy, drive["why"], compiled, offers=drive["offers"])
+        return Decision(permission="ask", reason=rules.terminal_ask(drive["why"]), facts=dict(facts, kind="drive-ask"))
+    decided = decided or Decision()
+    decided.facts.update(facts, kind="drive-opened")
+    return decided
+
+
+def _terminal_call(event: HookEvent, ctx: Context, policy: dict, compiled: Compiled, found: Optional[targets.Targets], unreadable: Optional[BaseException] = None) -> Optional[Decision]:
+    """A terminal call."""
+    judged = judge_external(event, ctx)
+    if judged:
+        settle_opened(ctx, event.command)
+    wrong = check_wrapped(event, ctx, judged)
+    if wrong:
+        return wrong
+    plain = (config.checker(policy) or config.assisted(policy)) and _plain_read(event.command, ctx.root, event.cwd or "")
+    if config.checker(policy) and checker_may(event):  # (1.9.43, A9) the checker takes the parts of the line the gate cannot tell, a delete, the network and a git change among them
+        decided, unseen_ok = _checked_line(event, ctx, policy, compiled, found, judged, unreadable)
+    else:
+        decided, unseen_ok = _terminal_decided(event, ctx, compiled, policy, found, judged, unreadable), False
+        if not judged and (decided is None or decided.is_empty()) and config.assisted(policy) and not harnesscmd.only_harness(event.command) and not plain:
+            return Decision(permission="leave", facts={**(decided.facts if decided else {}), "kind": "leave"})  # (1.9.43) Copilot's model judges it
+    _went_through(ctx, event, judged, decided, unseen_ok)
+    if plain and (decided is None or not decided.permission):  # (1.9.43) the read list let it through, with no model: the Agent actions tab says so
+        decided = decided or Decision()
+        decided.facts.setdefault("kind", "plain-read")
+    return decided

@@ -11,6 +11,20 @@ The releases of the line `smars-beta` (2.x) are the last part of this page: [The
 
 To see which version you have: `harness --version`.
 
+## 1.9.49 (2026-12-17)
+
+The gate's files changed: accept the guardrail files again after the upgrade.
+
+### Added
+
+- **Windows servers and network drives** (tool pack `winserver` 0.2.0, off until the knowledge base turns it on; Windows only). **Settings → Connections → Network drives** lists the drives this computer has, with the server and the shared folder each points to. You say which system and environment a drive is; the agent then works with its files. Reads run; a write or a script waits for you unless the task opened the drive; QAT and PROD are read only. The password stays on this computer. Nothing runs on the server itself. See [Configure](03-configure.md#network-drives-of-a-windows-server).
+- **+ Add and Disconnect.** The board connects a new shared folder to a letter and sets it up in one go, and takes a drive off this computer again. A drive you disconnected stays off until you press **Connect**.
+
+### Fixed
+
+- The list of a drop-down was white in the dark theme.
+- When a connection could not be deleted, the reason in the window did not look like an error.
+
 ## 1.9.48 (2026-12-17)
 
 The gate's files changed: accept the guardrail files again after the upgrade.
@@ -1188,6 +1202,10 @@ Your company's repositories hold skills, and you have your own on your computer.
 ## The smars-beta line
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
+
+## 2.0.25 (2026-12-17)
+
+Holds 1.9.49: the network drives are on both lines now. New in the list: **+ Add**, **Disconnect from Windows**, the shared folder of each drive in place of `–`, and a test that opens the folder and says when the account may not. The ADO tool pack stays 0.6.3-smars.10. The gate's files changed: accept the guardrail files again after the upgrade.
 
 ## 2.0.24 (2026-12-17)
 

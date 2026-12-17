@@ -1,4 +1,4 @@
-"""The gate for the network drives the person saved (smars-beta, Windows server pack). Layer 1 of the gate (the three layers: `tests/gate_fence/README.md`): it gives facts, and decides only a short
+"""The gate for the network drives the person saved (Windows server pack). Layer 1 of the gate (the three layers: `tests/gate_fence/README.md`): it gives facts, and decides only a short
 closed list of whole lines with literal paths (`judge`). Any other line that names a saved drive is "not sure": the checker judges it part by part with the same table, or, with no checker,
 it is a card (refused when it names a drive of QAT or PROD).
 

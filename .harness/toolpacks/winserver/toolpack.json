@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "name": "winserver",
-  "version": "0.1.0",
-  "harness": "2.0.23",
-  "description": "Windows servers reached through the network drives the person added with net use. The harness finds the drives of this computer; the person says which system and environment each is, and its account. The agent uses the drive letter with ordinary commands. Does something on Windows only.",
+  "version": "0.2.0",
+  "harness": "1.9.49",
+  "description": "Windows servers reached through network drives. The harness finds the drives of this computer, and the person can add and disconnect one on the board; they say which system and environment each is, and its account. The agent uses the drive letter with ordinary commands. Does something on Windows only.",
   "needs": {
     "programs": [],
     "trust": []

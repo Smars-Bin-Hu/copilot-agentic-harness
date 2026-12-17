@@ -75,7 +75,7 @@ def _runner_files(command: str, base: str) -> List[str]:
     """The files a runner reads that the line does not name: the Makefile of `make`, package.json of `npm test`, the module of `python -m x.y`, the tests of
     `unittest discover` and `pytest` (the first few)."""
     found: List[str] = []
-    if _drive_spot(".", base):  # (smars-beta) a folder on a network drive is not looked at
+    if _drive_spot(".", base):  # a folder on a network drive is not looked at
         return found
     for pattern, names in _RUNNERS:
         if pattern.search(command):
@@ -116,7 +116,7 @@ def files(command: str, root: Any, cwd: str) -> List[Dict[str, Any]]:
         if not name or "$" in name or name.startswith("-") or len(found) >= MAX_FILES:
             return None
         on_drive = _drive_spot(name, near)
-        if on_drive:  # (smars-beta) a script on a network drive, and the scripts on drives it starts: read once, with a time limit (`gate.drives`), and shown by their drive path
+        if on_drive:  # a script on a network drive, and the scripts on drives it starts: read once, with a time limit (`gate.drives`), and shown by their drive path
             from . import drives as drivegate
 
             read, _unread = drivegate.tree(on_drive)
@@ -310,7 +310,7 @@ NOT_A_NAME = ("type", "env", "auth", "description", "access", "open", "say", "bo
 
 
 def _conn_words(name: str, conn: Dict[str, Any]) -> List[str]:
-    """The words that name a connection. A network drive (smars-beta) is named by its name, its folder (`\\\\srv\\share`) and its letter (`y:`); `reached` places a path by
+    """The words that name a connection. A network drive is named by its name, its folder (`\\\\srv\\share`) and its letter (`y:`); `reached` places a path by
     `gate.drives.named` instead (a word is not where a path lands: `\\\\srv\\share\\..\\x`)."""
     if str(conn.get("type") or "") == "netdrive":
         letter = str(conn.get("letter") or "").strip().rstrip(":")
@@ -349,7 +349,7 @@ def reached(root: Any, text: str) -> List[Tuple[str, str]]:
                 if env:
                     found.append((name, env))
                 break
-    from . import drives  # (smars-beta) the saved network drives the paths in the text are in
+    from . import drives  # the saved network drives the paths in the text are in
 
     return found + [item for item in drives.named(Path(str(root)), text) if item not in found]
 
@@ -479,7 +479,7 @@ def held(root: Any, answer: Dict[str, Any], task_dir: Any) -> str:
     if "later" in does:
         return "later"
     if "deletes" in does or answer["deletes"]:
-        from . import drives  # (smars-beta) a path on a saved network drive is the drive table's
+        from . import drives  # a path on a saved network drive is the drive table's
 
         paths = [path for path in answer["deletes"] if not drives.named(Path(str(root)), path)]
         if not answer["deletes"] or any(not _in_dev(path, root, task_dir) for path in paths):

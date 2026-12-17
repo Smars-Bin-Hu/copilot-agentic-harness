@@ -241,7 +241,7 @@ def drive_type(letter: str) -> int:
         import ctypes, os  # noqa: E401 - only for a line that names a lettered path and is no plain read
 
         if os.name != "nt":
-            from core import winnet  # (smars-beta) the lab's fake drives (tests, the lab board); 3 when none is set
+            from core import winnet  # the lab's fake drives (tests, the lab board); 3 when none is set
 
             return winnet.lab_drive_type(letter)
         return int(ctypes.windll.kernel32.GetDriveTypeW(f"{letter.upper()}:\\"))  # type: ignore[attr-defined]

@@ -263,7 +263,7 @@ class Compiled:
         return other
 
     def without_shares(self) -> "Compiled":
-        """(smars-beta, Windows server pack) A copy without the rule of shared folders: the line reaches saved network drives only, and their table decides (`gate/drives.py`)."""
+        """(Windows server pack) A copy without the rule of shared folders: the line reaches saved network drives only, and their table decides (`gate/drives.py`)."""
         other = copy.copy(self)
         other.ask = [(regex, why) for regex, why in self.ask if why not in self.shares]
         return other

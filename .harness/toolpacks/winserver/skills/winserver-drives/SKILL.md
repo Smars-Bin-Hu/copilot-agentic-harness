@@ -10,8 +10,8 @@ specificTo: generic
 ## Find the drive
 
 - `harness connections find "<system> <env>"` lists the SQL Server connection and the drives of that system and environment: the letter it has now, the server, and its state. A line reads `Y: = E:\Feeds on app-dev-01`: the letter on this computer, then the same folder as the server sees it.
-- `-` in the list means "none now": `-` as the letter means no letter points to the drive now (ask the person to press Connect); `-` as the folder means the person did not say where it is on the server.
-- No drive in the list: ask the person to map the folder with `net use` on their computer, then open Settings → Connections, and press Set up on it. Never run `net use`, `New-PSDrive` or `harness drives ...` yourself.
+- `-` in the list means "none now": `-` as the letter means no letter points to the drive now (ask the person to press Connect); `-` as the folder means the folder on the server is not known: the letter is the root of the share. Ask the person only when a job or a config needs that path.
+- No drive in the list: ask the person to open Settings → Connections, and under Network drives press Set up on the drive, or **+ Add** when Windows does not have it yet. Name the shared folder by the name it is shared under (`\\server\share`), not `e$`. Never run `net use`, `New-PSDrive` or `harness drives ...` yourself.
 - Not connected: ask the person to press Connect for it (Settings → Connections).
 - Password refused: ask the person to press Sign in for it. Do not try again.
 - It says this chat cannot reach it (the board's chats use another account for that server): ask the person to press Sign in for it. The same letter may work in their own terminal; that does not help this chat.

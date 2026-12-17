@@ -262,6 +262,21 @@ When a test does not pass the row shows four steps, **Program → Sign-in → Ac
 
 **Identities of the agent host.** The board's agent host holds every identity saved here by itself: the variables of each in its environment, and a Windows account the way `runas /netonly` holds it (Windows only). There is nothing to tick. When you save or forget an identity, the board restarts the host as soon as no chat is working. A sign-in that a program keeps itself (az) needs nothing from the host. A host holds one Windows account, and one value per variable: when two saved identities cannot share it (DEV and IST with different Windows accounts), the host holds one and the agent reaches the other through `harness as <name> -- <command>`, each such command with that connection's identity. The Connections page then has a yellow note; with several Windows accounts it has **Choose the main account**, which picks the one the host holds. The agent is told which go through the prefix at the start of each chat; the gate refuses a call without the prefix, with the line to run, and judges the command inside it as any other. `harness connections` lists the connections, `harness connections test <name>` tests one from a terminal.
 
+#### Network drives of a Windows server
+
+With the tool pack `winserver` on, the agent works on the files of a Windows server through a network drive. Windows only; off until the knowledge base turns the pack on (`{"use": ["winserver"]}`).
+
+**Settings → Connections → Network drives** lists the drives Windows has on this computer, each with its server and the shared folder it points to.
+
+- **Set up**: say which system and environment a drive is, and the account. **Test** connects to the folder and opens it once; then **Save**.
+- **+ Add**: connect a folder Windows does not have yet, and set it up in one go. Type the shared folder as for `net use`: `\\server\share`. Use the name it is shared under; `\\server\e$` is the whole disk and is usually for administrators of the server only.
+- **⋯ → Disconnect from Windows**: the letter goes from this computer, the files on the server stay. It is never forced: with a file open, the drive stays and the window says so. The settings stay too, and only **Connect** brings the drive back.
+- **⋯ → Clear setup**: the system, environment and sign-in go, the drive stays.
+
+**Folder on the server** may stay empty. It is the same folder as the server sees it (`D:\Feeds`), which the agent needs for a path in a job or a config. A share's name does not say it.
+
+The account and the password stay on this computer. A saved DEV or IST drive is connected again when the board starts; QAT and PROD wait for you. What the gate does with a drive, and what a drive cannot do (nothing runs on the server itself): [the pack's README](../.harness/toolpacks/winserver/README.md).
+
 #### Programs, network, MCP
 
 The agent's commands run in the board's agent host, with the environment it was started with. The board gives it these at each start; when you change one, it restarts the host as soon as no chat is working, and Settings says who it waits for. These three are the programs under each pack on the **Tool packs** page, the **Network** page, and the MCP switch on the Tool packs page of **Settings**.

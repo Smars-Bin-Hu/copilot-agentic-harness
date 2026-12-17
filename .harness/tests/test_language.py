@@ -110,6 +110,16 @@ class TableTests(unittest.TestCase):
         web = ENGINE / "modules" / "task" / "web"
         self.assertEqual([path.name for path in sorted(web.iterdir()) if path.is_file() and path.suffix != ".png" and HAN.search(path.read_text(encoding="utf-8"))], [])
 
+    def test_every_text_a_page_asks_for_reaches_the_page(self) -> None:
+        """A page gets only the keys under `taskhtml.TEXT_PREFIXES`: a key outside them, or one no table has, shows bare on the screen (`drives.title`, 2026-12-17)."""
+        from modules.task import taskhtml
+
+        keys = [key for key in messages.table("en") if key.startswith(taskhtml.TEXT_PREFIXES)]
+        for path in sorted((ENGINE / "modules/task/web").glob("*.js")):
+            for key in set(re.findall(r'\bt\(\s*"([a-z][A-Za-z0-9_.-]+)"', path.read_text(encoding="utf-8"))):
+                with self.subTest(page=path.name, key=key):
+                    self.assertTrue(key in keys or (key.endswith(".") and any(one.startswith(key) for one in keys)))
+
     def test_the_chinese_board_names_each_thing_once_and_in_chinese(self) -> None:
         """The walk of 2026-12-11 (W5-07, W5-12, W10): English left in, doubled words, four names for Super and for the packs section, a half-width colon."""
         chinese = messages.table("zh")

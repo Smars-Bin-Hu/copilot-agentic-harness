@@ -192,7 +192,7 @@ _SHELL = re.compile(r"\$[A-Za-z_{(]|`")  # the shell fills these in before the p
 
 
 def _drive_text(name: str, cwd: str) -> Any:
-    """(smars-beta) The text of a file on a network drive (`gate.drives.body`, None when it could not be read in time), or False when the name is no file on a drive."""
+    """The text of a file on a network drive (`gate.drives.body`, None when it could not be read in time), or False when the name is no file on a drive."""
     try:
         from modules.gate import drives  # noqa: PLC0415 - late: the gate reads core
 
@@ -240,7 +240,7 @@ def read(system: Dict[str, Any], args: List[str], root: Optional[Path], folder: 
     def visit(name: str, depth: int) -> None:
         if name not in found.named:
             found.named.append(name)  # a file a script includes counts as a file the call reads
-        drive = _drive_text(name, cwd)  # (smars-beta) a file on a network drive: read within the hook call's time limit, never looked for here
+        drive = _drive_text(name, cwd)  # a file on a network drive: read within the hook call's time limit, never looked for here
         path = (Path(name) if isinstance(drive, str) else None) if drive is not False else pinfiles.locate(name, root, folder, cwd, command) if root is not None else None
         if path is None and drive is not False:
             return unread(name)

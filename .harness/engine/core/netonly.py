@@ -210,7 +210,7 @@ class Process:
 
 
 def host_line(argv: List[str], out: Path, before: str = "") -> str:
-    """(smars-beta) What the started shell runs: the host, its output to `out`. `before`: a command started first in the same logon session, with no window and no output (`start "" /b`), so the host does
+    """What the started shell runs: the host, its output to `out`. `before`: a command started first in the same logon session, with no window and no output (`start "" /b`), so the host does
     not wait for it and starts as before whether it works, fails or hangs (the network drives of the Windows server pack: `netdrives.host_line`)."""
     host = f'{subprocess.list2cmdline(argv)} > "{out}" 2>&1'
     return f'start "" /b {before} >nul 2>&1 & {host}' if before.strip() else host

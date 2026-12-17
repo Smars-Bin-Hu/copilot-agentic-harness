@@ -897,6 +897,15 @@ class StepScopeTests(AutorunCase):
         self.assertEqual([step["n"] for step in steps], [1, 2, 3, 4, 5, 6])
         self.assertEqual([step["done"] for step in steps][3:5], [False, True])
 
+    def test_the_now_mark_of_the_template_does_not_hide_the_notes_before_it(self) -> None:  # the TODO template asks for `<- now` at the end of the line; `(files: ...)` and `(model: ...)` were read only at the very end
+        todo = "# TODO\n\n- [x] one (files: DEV/a.sql)\n- [ ] two (model: m-a) (files: DEV/b.sql) [check] <- now\n- [ ] three (files: DEV/c.sql) ← 现在\n- [ ] four <-- NOW\n"
+        self.prepare(todo=todo)
+        steps = autorun.steps_of(self.root, TASK)
+        self.assertEqual([(step["text"], step["model"], step["files"], step["check"]) for step in steps], [
+            ("one", "", ["DEV/a.sql"], False), ("two", "m-a", ["DEV/b.sql"], True), ("three", "", ["DEV/c.sql"], False), ("four", "", [], True),
+        ])
+        self.assertEqual(autorun.step_for(self.root, TASK, "- [ ] two (model: m-a) (files: DEV/b.sql) [check] <- now\ntask: x")["n"], 2)  # the line copied whole, mark and all, still finds its step
+
     def test_a_check_mark_is_cut_from_the_step_wherever_it_stands_and_the_last_step_always_has_one(self) -> None:
         todo = (
             "# TODO\n\n- [ ] load rows [check]\n- [ ] [check] first word\n- [ ] middle [CHECK] here (files: a.sql) (model: m-a)\n- [x] done one (files: b.sql) [check] (model: m-b)\n"

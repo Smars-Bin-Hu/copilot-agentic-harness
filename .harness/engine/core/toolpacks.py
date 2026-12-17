@@ -178,7 +178,7 @@ def problems(root: Path, folder: Path) -> List[str]:
 
 ABILITY = re.compile(r"^[a-z][a-z_]{1,30}$")
 ABILITIES = {"pull_request": "remotes"}  # each ability the harness asks for, and the key its entries are matched by
-CHECK_TIMEOUT = 15  # seconds for a pack's check of one company file
+CHECK_TIMEOUT = 120  # seconds for a pack's check of one company file (the person, 2026-12-17: 15 s was too short for a fresh process on a slow work computer)
 _CHECKED: Dict[tuple, Tuple[str, str]] = {}  # (pack, file, mtime, size, check) -> (state, problem): a check runs again only when the file changed
 
 

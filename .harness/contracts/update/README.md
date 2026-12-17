@@ -56,7 +56,7 @@ With `tag_prefix` (`^[A-Za-z][A-Za-z0-9\-]{0,30}$`):
 RELEASE: Pattern                                   # the release tag
 def source(root: Path) -> Optional[Dict[str, str]]  # {"repo", "zip"} and, with a tag prefix, "prefix"; or None (off, a checkout, nothing set, a prefix of a wrong form)
 def newest(tags: Iterable[str], have: str, prefix: str = "") -> str   # the number of the newest release above `have`, or ""
-def check(root: Path, timeout: float = 8.0) -> Dict[str, Any]   # asks the source, writes and returns the `check` part; never raises
+def check(root: Path, timeout: float = CHECK_SECONDS) -> Dict[str, Any]   # asks the source, writes and returns the `check` part; never raises
 def start(root: Path) -> None                       # `check` in a daemon thread; returns at once
 ```
 

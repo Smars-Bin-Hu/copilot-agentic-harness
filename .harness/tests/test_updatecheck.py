@@ -220,3 +220,17 @@ class NewestTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PersonsTimeLimitsTest(unittest.TestCase):
+    """(the person, 2026-12-17) Every time limit is the person's call, never the agent's. These are the values they set for a slow work computer: a change needs their word first."""
+
+    def test_the_values_the_person_set(self) -> None:
+        from core import ghauth, toolpacks
+        from modules.task import hookserve
+
+        self.assertEqual(updatecheck.CHECK_SECONDS, 120.0)  # git ls-remote of the self-update check (was 8 s: it timed out at every board start)
+        self.assertEqual(updatecheck.check.__defaults__, (120.0,))
+        self.assertEqual(hookserve.PRESENT_TIMEOUT, 30.0)  # a Copilot extension's beat (was 5 s)
+        self.assertEqual(toolpacks.CHECK_TIMEOUT, 120)  # a pack's check of one company file (was 15 s)
+        self.assertEqual(ghauth.RUN_TIMEOUT, 120)  # one gh run (was 30 s)

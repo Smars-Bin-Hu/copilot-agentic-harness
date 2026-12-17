@@ -159,7 +159,7 @@ A domain written before may still hold `environment.md`, `requests.md`, `exam.md
 | The recipe for each colleague's computer (CA bundle host and proxy, where a program is installed, as `{label, hint, program}`; no secret) | `tools/computer.json` |
 | SOP skills (no tool: `<prefix>-<name>`) | `skills/` |
 | Instructions for the agent, any number: `<name>.instructions.md` (a file with another name is not read by Copilot and is marked `not used`) | `instructions/` |
-| Code standards | `standards/code-standards.md` |
+| Standards, one file per area: code, a language, where files go, testing, deployment ([03 Configure](03-configure.md#code-standards)) | `standards/*.md` |
 
 Each instructions file is copied to `.github/instructions/` as `<prefix>-<name>.instructions.md`; `knowledgebase.instructions.md` (how to read the knowledge base) keeps its name and replaces the one the harness ships. A file you take out of `instructions/` is taken back by the next sync you ask for (it goes to `.harness/runtime/company-backup/`). Skills are not copied: they are read where they lie ([10 Skills](10-skills.md#6-your-own-skills)). The SOP skills of a tool pack come with the pack, as `<pack>-<name>`. Never put in `company/`: `.env`, accounts, passwords, tokens, certificates or a CA bundle. They stay on each computer.
 

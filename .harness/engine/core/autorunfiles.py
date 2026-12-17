@@ -22,6 +22,7 @@ NEEDS_NOTE = re.compile(r"\s*\(needs:\s*\d+(?:\s*,\s*\d+)*\s*\)")  # the same no
 NOTE_SPLIT = re.compile(r"\s\|\s(?=(?:options|why):)")  # the parts of a question line before `took:` and `answer:`: the text, then `options: ...` and `why: ...` in either order
 ANSWER_MAX = 1000
 OPTIONS_MAX = 12
+NOW_MARK = re.compile(r"\s*(?:<-+|←)\s*(?:now|\u73b0\u5728)\s*$", re.IGNORECASE)  # the mark of the step in progress the TODO template asks for (`<- now`, the zh template's arrow and word for now), at the very end of a line: cut first, or the notes before it are not read
 PLACEHOLDER = re.compile(r"^<[^<>]*>$")  # the line the template comes with: not a step yet
 STEP_SHOWN = 120
 QUESTIONS_FILE = "QUESTIONS.md"
@@ -55,6 +56,7 @@ def split_notes(body: str) -> Tuple[str, str, List[str], List[int]]:
     model = ""
     files: List[str] = []
     needs: List[int] = []
+    body = NOW_MARK.sub("", body).strip()
     for _note in range(3):
         tail = MODEL.search(body)
         if tail and not model:

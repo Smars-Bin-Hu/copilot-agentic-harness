@@ -7,6 +7,7 @@
   cancel()    take a connection away again (`WNetCancelConnection2W`); never by force: with a file open on it Windows refuses. `forget`: Windows does not bring it back at the next sign-in.
   look()      open a connected folder once, as a look into it does, with a time limit: an account may be let in and still not see the folder.
   free()      the letters nothing uses on this computer.
+  apart()     run a command in a logon session of its own that reaches other computers with another account (`core.netonly`): a test of an account while the person's own session holds another one (1219).
 
 Windows keeps drive letters per logon session. One server takes one account per session (error 1219). A drive may point below a share (`\\\\srv\\e$\\Feeds`).
 
@@ -24,6 +25,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+LAB_SESSION = "HARNESS_LAB_DRIVES_SESSION"  # the lab: this process stands for a logon session of its own, `[account, password]` as JSON (`FakeNet.apart`)
 LAB = "HARNESS_LAB_DRIVES"  # a JSON file of fake drives and servers (tests, the lab board); never set on a person's computer
 TIMEOUT = -1  # what `connect` answers when Windows did not answer within the time limit
 
@@ -188,6 +190,11 @@ class WinNet:
                 return int(getattr(error, "winerror", 0) or (ACCESS_DENIED if isinstance(error, PermissionError) else -2))
         return _with_limit(run, seconds)
 
+    def apart(self, account: str, password: str, line: str, cwd: Path, extra: Dict[str, str], seconds: float) -> Tuple[Optional[int], str]:
+        from . import netonly
+
+        return netonly.run(account, password, line, cwd, extra, seconds)
+
     def free(self) -> List[str]:
         bits = int(self.ctypes.windll.kernel32.GetLogicalDrives())  # type: ignore[attr-defined]
         held = self.letters()  # a remembered drive that is not connected has no bit, and its letter is not free
@@ -253,7 +260,29 @@ class FakeNet:
         temp.write_text(json.dumps(data, indent=1), encoding="utf-8")
         os.replace(temp, self.path)
 
+    @staticmethod
+    def _session() -> Optional[List[str]]:
+        """The account and password of a session of its own this process stands for (`apart`); None: the person's session."""
+        from . import procenv
+
+        text = procenv.getenv(LAB_SESSION) or ""
+        return [str(one) for one in json.loads(text)] if text else None
+
+    def apart(self, account: str, password: str, line: str, cwd: Path, extra: Dict[str, str], seconds: float) -> Tuple[Optional[int], str]:
+        """The same command as on Windows, run here by a shell; its process sees no drive of the person's session and reaches a server with this account. `no_apart` in the file: it cannot start."""
+        import subprocess
+
+        if self._read().get("no_apart"):
+            return None, "could not start with these credentials"
+        try:
+            done = subprocess.run(line, shell=True, cwd=str(cwd), env={**os.environ, **extra, LAB: str(self.path), LAB_SESSION: json.dumps([account, password])}, capture_output=True, text=True, timeout=seconds)  # noqa: S602 - the lab's own line
+        except subprocess.TimeoutExpired:
+            return None, f"no answer in {int(seconds)} s"
+        return done.returncode, done.stdout + done.stderr
+
     def letters(self) -> Dict[str, Dict[str, Any]]:
+        if self._session():
+            return {}
         return {letter: {"remote": str(item.get("remote") or ""), "connected": item.get("connected", True) is not False} for letter, item in self._read()["drives"].items() if item.get("remote")}
 
     def remote(self, letter: str) -> Tuple[str, bool]:
@@ -272,12 +301,17 @@ class FakeNet:
         return _with_limit(lambda: self._connect(letter_of(letter), remote, account, password), seconds)
 
     def _connect(self, letter: str, remote: str, account: str, password: str) -> int:
+        session = self._session()
+        if session and not account:  # no account given: Windows uses the one of the session
+            account, password = session
         with self._lock:
             data = self._read()
-            data["calls"].append({"letter": letter, "remote": remote, "account": account, "at": time.time()})
+            data["calls"].append({"letter": letter, "remote": remote, "account": account, "at": time.time(), **({"apart": True} if session else {})})
             server = data["servers"].get(server_of(remote))
-            code = self._answer(data, server, letter, remote, account, password)
-            if code == OK and letter:
+            code = self._answer({**data, "drives": {}, "deviceless": []} if session else data, server, letter, remote, account, password)
+            if session:
+                pass  # what a session of its own connects is not in the person's
+            elif code == OK and letter:
                 data["drives"][letter] = {"remote": remote, "account": account, "connected": True}
             elif code == OK:
                 data["deviceless"].append({"remote": remote, "account": account})
@@ -293,15 +327,15 @@ class FakeNet:
         held = data["drives"].get(letter) if letter else None
         if held and held.get("remote"):
             return ALREADY_ASSIGNED
+        others = [item for item in list(data["drives"].values()) + data["deviceless"] if server_of(item.get("remote", "")) == server_of(remote) and item.get("connected", True) is not False]
+        if any(str(item.get("account") or "").lower() != account.lower() for item in others):
+            return CREDENTIAL_CONFLICT  # before the password: Windows refuses here, the server is not asked
         if str(server.get("locked") or "") == account.lower():
             return ACCOUNT_LOCKED
         if (server.get("accounts") or {}).get(account.lower()) != password:
             return INVALID_PASSWORD
         if FakeNet._walled(server, remote) and server.get("wall_at") != "look":
             return ACCESS_DENIED
-        others = [item for item in list(data["drives"].values()) + data["deviceless"] if server_of(item.get("remote", "")) == server_of(remote) and item.get("connected", True) is not False]
-        if any(str(item.get("account") or "").lower() != account.lower() for item in others):
-            return CREDENTIAL_CONFLICT
         return OK
 
     @staticmethod
@@ -322,6 +356,8 @@ class FakeNet:
         return [letter for letter in LETTERS if letter not in data["drives"] and letter not in (data.get("disks") or [])]
 
     def cancel(self, name: str, forget: bool = False) -> int:
+        if self._session():
+            return OK
         with self._lock:
             data = self._read()
             letter = letter_of(name)

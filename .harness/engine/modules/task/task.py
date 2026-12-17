@@ -403,12 +403,14 @@ def finish_text(task: str, data: Dict[str, Any]) -> str:
 
 
 def step_of(root: Path, task: str, data: Dict[str, Any]) -> str:
-    """Which step `next_step` gives: handoff, test_agent, plan, approve_req, approve, promote_done or approved. The prompt's rules leave out of the task's fixed rules what this step already says."""
+    """Which step `next_step` gives: handoff, test_agent, test, plan, approve_req, approve, promote_done or approved. The prompt's rules leave out of the task's fixed rules what this step already says."""
     handed = data.get("handoff") if isinstance(data.get("handoff"), dict) else {}
     if handed.get("what"):  # handed to the person: their result comes before any next step
         return "handoff"
     if data.get("kind") == "test" and isinstance(data.get("test_runner"), dict) and any(value == "agent" for value in data["test_runner"].values()):
         return "test_agent"
+    if data.get("kind") == "test":  # a test task writes nothing back: it has no plan and no DEV/ (the board asks for none either, tasklife B65)
+        return "test"
     if not tasks.plan_digest(root, task):
         return "plan"
     if not tasks.plan_approved(root, task, data):
@@ -432,6 +434,8 @@ def _next_step(root: Path, task: str, data: Dict[str, Any]) -> str:
     if step == "test_agent":
         mine = ", ".join(sorted(env for env, value in data["test_runner"].items() if value == "agent"))
         return say("task.step.test_agent", envs=mine, task=task)
+    if step == "test":
+        return say("task.step.test", task=task) + page
     if step == "plan":
         return say("task.step.plan", plan=plan, dev=dev, task=task, finish=finish) + page
     if step == "approve_req":
@@ -443,8 +447,8 @@ def _next_step(root: Path, task: str, data: Dict[str, Any]) -> str:
     text = say("task.step.approved", dev=dev, task=task)
     if data.get("target_mode"):
         text += say("task.step.fetch")
-        if standards.plugged_in(root):
-            text += say("task.step.standards", file=standards.shown(root))
+        if data.get("kind") in standards.KINDS and standards.plugged_in(root):
+            text += say("task.step.standards", file=standards.shown(root), table=f"{task}/{standards.CHECK_FILE}")
     return text + say("task.step.close", finish=finish)
 
 
@@ -1100,12 +1104,13 @@ def require_promotable(root: Path, task: str, data: Dict[str, Any]) -> Dict[str,
 
 
 def run_promote(root: Path, raw_task: str, dry_run: bool) -> Dict[str, Any]:
-    from . import completion, taskreview, tasksnap  # they need this module
+    from . import completion, standardscheck, taskreview, tasksnap  # they need this module
 
     task = resolve(root, raw_task)
     if dry_run:  # the completion point of a task that writes back: the check is opened here, not by a Stop (`completion.py`)
         data = read(root, task)
         require_promotable(root, task, data)
+        standardscheck.require(root, task, data)  # with the checks off and in an autorun too
         opened = completion.before_promote(root, task, data)
         if opened:
             return opened
@@ -1133,6 +1138,7 @@ def run_promote(root: Path, raw_task: str, dry_run: bool) -> Dict[str, Any]:
             untested = completion.self_test(root, task, data) if not taskreview.state_of(data)["n"] else {"state": ""}
             if untested["state"] == "none":  # no check is asked for, so nothing held the dry run: the person who approves is told
                 result["next"] += " " + say("promote.selftest.untold")
+            result["next"] += standardscheck.failed_text(root, task, data)
             return {"dry_run": True, **common.shown(result)}
         if record["state"] != "dry_run" or record.get("plan_sha256") != result["plan_sha256"]:
             raise CommandError(say("promote.no_dry_run"))

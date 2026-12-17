@@ -223,7 +223,12 @@ class FormStateTests(unittest.TestCase):
         self.assertIn("state.touched.model", fill)
         self.assertIn("had.source", fill)
         self.assertIn("if (first) {", fill)  # chips, domains and the preset are made once
-        self.assertIn("state.tries < 20", fill)
+        self.assertIn("hostComing(found)", fill)  # (2026-12-17) no count of tries while the host is on its way: it asks until the host is ready with models or says it cannot come
+        coming = create.split("function hostComing(found)")[1].split("\n")[0]
+        self.assertIn("!state.models.length", coming)
+        self.assertIn("HOST_FINAL.includes", coming)
+        self.assertIn('const HOST_FINAL = ["no-cli", "cli-failed", "off"]', create)
+        self.assertIn("state.tries < 20", create.split("function again()")[1].split("\n    }")[0])  # a board that does not answer is still asked 20 times at most
         self.assertIn("setTimeout(again, 2000)", fill)
         self.assertIn("remembered()", fill)  # the remembered model is applied when the list holds it
         self.assertIn("clearTimeout(state.retry)", create.split("const close = ")[1].split("\n")[0])

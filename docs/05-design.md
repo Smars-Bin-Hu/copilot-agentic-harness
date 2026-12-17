@@ -87,7 +87,7 @@ The agent: asks until things are clear with harness-my-task ─ task new ─ wri
    │
 The agent: fetches files into DEV/ with task fetch ─ makes the changes in DEV/
    │
-self-test on DEV -> task promote --dry-run -> (with checks on) the check opens by itself, the reviewer checks -> if it does not pass, fix and check again, until n passes
+the company's code standards, when there are any -> self-test on DEV -> task promote --dry-run -> (with checks on) the check opens by itself, the reviewer checks -> if it does not pass, fix and check again, until n passes
    │
 task promote --dry-run again -> you read the diff in the editor and approve on the task page -> written to a new branch of the target repository, committed and pushed (a protected branch name is refused at the dry run; a secret-looking line holds the push; the task stays open for your Accept)
    │

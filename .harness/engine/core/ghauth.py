@@ -27,7 +27,7 @@ from . import procrun
 HOST = "github.com"
 GH_ENV = "HARNESS_GH"  # a person may point at gh (the program or its folder) by hand; `off`: no gh at all (the tests)
 DOWNLOAD_PAGE = "https://cli.github.com/"
-RUN_TIMEOUT = 30
+RUN_TIMEOUT = 120  # seconds for one gh run (the person, 2026-12-17: 30 s left a slow work computer behind a proxy no room)
 CODE_LIFE = 900  # seconds a one-time code of GitHub's device flow is good for
 CODE = re.compile(r"\b([A-Z0-9]{4}-[A-Z0-9]{4})\b")
 DEVICE_URL = re.compile(r"(https://[^\s]+/login/device)\b")

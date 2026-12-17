@@ -183,6 +183,42 @@ def forget_refusal(root: Path, alias: str) -> None:
         pass
 
 
+def notes(root: Path, alias: str) -> Dict[str, Any]:
+    """What is kept about a drive (the last connect of each place), for `notes_back`."""
+    return {where: items[alias] for where, items in records(root).items() if alias in items}
+
+
+def notes_back(root: Path, alias: str, old: str, kept: Dict[str, Any]) -> None:
+    """Undo of a save: the drive is `old` again (it was `alias`, or is new when `old` is empty), with what was kept about it then: a refused password stays refused."""
+    try:
+        with _LOCK:
+            data = records(root)
+            for items in data.values():
+                items.pop(alias, None)
+            for where, item in kept.items():
+                data.setdefault(where, {})[old] = item
+            (root / STATE).parent.mkdir(parents=True, exist_ok=True)
+            (root / STATE).write_text(json.dumps(data, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def move_records(root: Path, old: str, alias: str) -> None:
+    """A drive got another name with the same sign-in: what is kept about it goes with it."""
+    if old == alias:
+        return
+    try:
+        with _LOCK:
+            data = records(root)
+            for items in data.values():
+                if old in items:
+                    items[alias] = items.pop(old)
+            (root / STATE).parent.mkdir(parents=True, exist_ok=True)
+            (root / STATE).write_text(json.dumps(data, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+
+
 # --- connecting -------------------------------------------------------------------------------------------------------------------------------------------------
 
 def connect(root: Path, alias: str, where: str = "board", net: Any = None, seconds: Optional[float] = None, letters: Optional[Dict[str, Dict[str, Any]]] = None) -> str:
@@ -359,11 +395,83 @@ def as_prefix(root: Path, line: str, account: str) -> str:
     return helper_line(root, "as", letters, account) + " >nul 2>&1 & " if letters else ""
 
 
+def apart(root: Path) -> str:
+    """The connection whose Windows account the board's agent host is started with, so its chats run in a sign-in session of their own and do not see the person's drives. "": they run in the person's session."""
+    from . import connections
+
+    try:
+        return str(connections.state(root).get("primary") or "")
+    except Exception:  # noqa: BLE001 - a helper of the page's words
+        return ""
+
+
+def on_letter(share: str, net: Any = None) -> str:
+    """The letter this folder is connected on now; "" when it is on none, or remembered and not connected."""
+    net = net or winnet.backend()
+    letters = net.letters() if net is not None else {}
+    return next((letter for letter, item in sorted(letters.items()) if item.get("connected") and norm(item.get("remote", "")) == norm(share)), "")
+
+
 # --- the test before Save ---------------------------------------------------------------------------------------------------------------------------------------
+
+OPEN_VAR = "HARNESS_DRIVE_OPEN"  # the folder `drives attach --open` opens: in a variable, so no character of a name is read by the shell
+_ANSWER = re.compile(r"harness-drive-code (-?\d+) ([01])")
+
+
+def _open(net: Any, remote: str, account: str, password: str) -> Tuple[int, bool]:
+    """Connect with no letter, open the folder once, let go: (Windows' code, the folder was what did not open in time)."""
+    code = net.connect("", remote, account, password, TEST_SECONDS)
+    slow = False
+    if code == winnet.OK:
+        code = net.look(remote, LOOK_SECONDS)
+        slow = code == winnet.TIMEOUT
+        net.cancel(remote)
+    return code, slow
+
+
+def open_text() -> str:
+    """`harness drives attach --open`, in a sign-in session of its own (`_open_apart`): opens the folder of `OPEN_VAR` with the account of the session. Prints Windows' code, nothing else."""
+    net, remote = winnet.backend(), winnet.unc(procenv.getenv(OPEN_VAR) or "")
+    if net is None or not remote:
+        return ""
+    code, slow = _open(net, remote, "", "")
+    return f"harness-drive-code {code} {int(slow)}"
+
+
+def _open_apart(root: Path, net: Any, remote: str, sign: Dict[str, str]) -> Optional[Tuple[int, bool]]:
+    """The same test in a sign-in session of the account's own, as the board's chats have one: Windows allows one account per server in each session, so the drive the person has stays as it is.
+    None when the session could not be started or said nothing: the caller then reports the conflict. The password goes to Windows only, the folder in a variable."""
+    line = subprocess.list2cmdline([sys.executable, str(Path(__file__).resolve().parents[1] / "cli.py"), "drives", "attach", "--open"])
+    code, text = net.apart(sign["account"], sign["password"], line, root, {OPEN_VAR: remote}, TEST_SECONDS + LOOK_SECONDS)
+    if code is None and text.startswith("no answer"):
+        return winnet.TIMEOUT, False
+    found = _ANSWER.search(text or "")
+    return (int(found.group(1)), found.group(2) == "1") if found else None
+
+
+def _conflict(net: Any, remote: str, account: str) -> str:
+    """1219 in words: the account Windows uses for this server, the letters that hold it, and what to do on the page."""
+    server = server_of(remote)
+    held = [letter for letter, item in sorted(net.letters().items()) if item.get("connected") and server_of(item.get("remote", "")) == server]
+    used = next((one for one in (net.user(letter) for letter in held) if one), "")
+    if not held or used.lower() == account.lower():
+        return say("drives.test.other.none", server=server)
+    return say("drives.test.other" if used else "drives.test.other.who", server=server, account=used, letters=", ".join(held))
+
+
+def passed_words(root: Path, found: Dict[str, Any], env: str) -> str:
+    """What a passed test says when Windows keeps another account for the drive (`keeps`): who reaches it with which account. "" when there is one account only."""
+    keeps = found.get("keeps")
+    if found.get("state") != "ok" or not keeps:
+        return ""
+    chats = env in AUTO_ENVS and bool(apart(root))
+    return say("drives.test.apart.chats" if chats else "drives.test.apart", account=found.get("who", ""), kept=keeps.get("account") or say("drives.test.apart.who"), letter=keeps.get("letter", ""))
+
 
 def test(root: Path, share: str, sign: Dict[str, str], net: Any = None) -> Dict[str, Any]:
     """Connect to the folder with this account and password, with no letter, open it once, then let go. `{state, why, who, seconds}`: state ok, denied, down, failed. An account that is let in and
-    may not open the folder does not pass (`wall`: the password is right, another one does not help). A server that holds another account in this session (1219) is denied with the words that say so, and names the connection of that server whose sign-in to use."""
+    may not open the folder does not pass (`wall`: the password is right, another one does not help). A server that holds another account in this session (1219): when this very folder is connected now, the account is tested in a session of its own (`_open_apart`) and the drive stays as it is (`keeps`: its letter and account);
+    for a folder that is not connected the conflict is the answer, with the letters and the account that hold the server: it could not be connected here."""
     net = net or winnet.backend()
     started = time.time()
     if net is None:
@@ -373,12 +481,14 @@ def test(root: Path, share: str, sign: Dict[str, str], net: Any = None) -> Dict[
         return {"state": "failed", "why": say("drives.test.share"), "who": "", "seconds": 0}
     if not sign.get("account") or not sign.get("password"):
         return {"state": "denied", "why": "no-identity", "who": "", "seconds": 0}
-    code = net.connect("", remote, sign["account"], sign["password"], TEST_SECONDS)
-    slow = False
-    if code == winnet.OK:
-        code = net.look(remote, LOOK_SECONDS)
-        slow = code == winnet.TIMEOUT
-        net.cancel(remote)
+    code, slow = _open(net, remote, sign["account"], sign["password"])
+    keeps: Dict[str, str] = {}
+    letter = on_letter(remote, net) if winnet.word(code) == "other-account" else ""
+    if letter:
+        tried = _open_apart(root, net, remote, sign)
+        if tried is not None:
+            code, slow = tried
+            keeps = {"letter": letter, "account": net.user(letter)}
     said = winnet.word(code)
     seconds = round(time.time() - started, 1)
     if said == "noaccess":
@@ -388,11 +498,9 @@ def test(root: Path, share: str, sign: Dict[str, str], net: Any = None) -> Dict[
     if slow:
         return {"state": "down", "why": say("drives.test.slow", server=server_of(remote), seconds=int(LOOK_SECONDS)), "who": "", "seconds": seconds, "code": code, "timeout": int(LOOK_SECONDS)}
     if said == "ok":
-        return {"state": "ok", "why": "", "who": sign["account"], "seconds": seconds}
+        return {"state": "ok", "why": "", "who": sign["account"], "seconds": seconds, **({"keeps": keeps} if keeps else {})}
     if said == "other-account":
-        held = [alias for alias, drive in saved(root).items() if server_of(drive["share"]) == server_of(remote) and identity(root, alias).get("account", "").lower() != sign["account"].lower()]
-        why = say("drives.test.other", server=server_of(remote), names=", ".join(held)) if held else say("drives.test.other.none", server=server_of(remote))
-        return {"state": "denied", "why": why, "who": "", "seconds": seconds, "code": code, "other": True}
+        return {"state": "denied", "why": _conflict(net, remote, sign["account"]), "who": "", "seconds": seconds, "code": code, "other": True}
     if said == "denied":
         return {"state": "denied", "why": say("drives.test.denied"), "who": "", "seconds": seconds, "code": code}
     if said == "down":
@@ -400,17 +508,22 @@ def test(root: Path, share: str, sign: Dict[str, str], net: Any = None) -> Dict[
     return {"state": "failed", "why": say("drives.test.failed", code=code), "who": "", "seconds": seconds, "code": code}
 
 
-def save(root: Path, alias: str, own: Dict[str, Any], given: Dict[str, str], old: str = "") -> str:
-    """Keep a drive that passed its test, with the machinery of the other connections (`connections.save`). `old`: the name it had (an edit): it is taken away first. The name it was kept as."""
+def save(root: Path, alias: str, own: Dict[str, Any], given: Dict[str, str], old: str = "", kept: bool = False) -> str:
+    """Keep a drive, with the machinery of the other connections (`connections.save`). `given` may be empty: a drive Windows has connected needs no sign-in here. `old`: the name it had (an edit): it
+    is taken away first. `kept`: the sign-in is the one kept before and was not tested again, so what is known about it stays (a refused password stays refused). The name it was kept as."""
     from . import connections
 
     away = bool(old) and put_away(records(root), old)
-    if old and old != alias and old in saved(root):
+    dropped = bool(old) and not given.get("password") and bool(identity(root, old))  # the person took the sign-in out of the form
+    if old and (old != alias or dropped) and old in saved(root):
         connections.forget(root, old)
     if old == alias and old in saved(root):
         connections.edit(root, alias, own, given)
     else:
         connections.save(root, alias, given, own)
+    if kept:
+        move_records(root, old, alias)
+        return alias
     forget_refusal(root, alias)
     if away:  # an edit does not bring back a drive the person disconnected
         record(root, "board", alias, "off")
@@ -467,20 +580,35 @@ def same_server(root: Path, net: Any, server: str) -> Optional[Dict[str, str]]:
 
 
 def signins(root: Path) -> List[Dict[str, str]]:
-    """The saved sign-ins of other connections a drive may use ("same as ..."): a Windows account (`DOMAIN\\id`) with its password kept. Name and account only."""
+    """The saved sign-ins of other connections a drive may use ("same as ..."): a Windows account (`DOMAIN\\id`) with its password kept. Name, account and server only (the page offers the one of the same server first)."""
     from . import connections
 
     env = connections.read_env(root)
     out = []
-    for alias in connections.listed(root):
+    for alias, item in connections.listed(root).items():
         account = env.get(connections.env_key(alias, "account"), "")
         if "\\" in account and env.get(connections.env_key(alias, "password")):
-            out.append({"alias": alias, "account": account})
+            host = server_of(str(item.get("share") or "")) if str(item.get("type") or "") == TYPE else str(item.get("host") or "").split(",")[0].split(":")[0].split("\\")[0].strip().lower()
+            out.append({"alias": alias, "account": account, "server": host})
     return out
 
 
-def _state(root: Path, alias: str, drive: Dict[str, Any], letters: Dict[str, Dict[str, Any]], kept: Dict[str, Any]) -> Tuple[str, str, str]:
-    """(dot, the words of its hover, the one button) of a saved drive."""
+def _ready(root: Path, alias: str, drive: Dict[str, Any], used: str, chats: str) -> Tuple[str, str, str]:
+    """`_state` of a drive that is connected. `used`: the account Windows reads for it; `chats`: `apart`. Said only when the board's chats have a session of their own: there a drive needs a saved
+    sign-in, and QAT and PROD drives are never connected."""
+    sign = identity(root, alias)
+    mine = used or sign.get("account", "")
+    if chats and drive["env"] not in AUTO_ENVS:
+        return "working", say("drives.st.ready.nochats", account=mine or "-"), ""
+    if chats and not sign.get("password"):
+        return "waits", say("drives.st.nosignin.chats", alias=chats), "signin"
+    if chats and used and used.lower() != sign.get("account", "").lower():
+        return "working", say("drives.st.ready.two", account=used, chats=sign.get("account", "-")), ""
+    return "working", say("drives.st.ready", account=mine) if mine else say("drives.st.ready.plain"), ""
+
+
+def _state(root: Path, alias: str, drive: Dict[str, Any], letters: Dict[str, Dict[str, Any]], kept: Dict[str, Any], used: str = "", chats: str = "") -> Tuple[str, str, str]:
+    """(dot, the words of its hover, the one button) of a saved drive. `used`, `chats`: see `_ready`."""
     if drive["env"] not in ENVS:
         return "failed", say("drives.st.noenv", env=drive["env"] or "-"), "setup"
     letter, connected = letter_now(drive, letters)
@@ -493,8 +621,10 @@ def _state(root: Path, alias: str, drive: Dict[str, Any], letters: Dict[str, Dic
             return "failed", say("drives.st.away", server=server_of(drive["share"])), "signin"
         if host.get("state") in ("down", "failed", "taken"):
             return "paused", say("drives.st.hostfail", why=host.get("why") or host.get("state")), ""
-        return "working", say("drives.st.ready", account=identity(root, alias).get("account", "-")), ""
+        return _ready(root, alias, drive, used, chats)
     held = letters.get(drive["letter"])
+    if not identity(root, alias).get("password") and not (held and norm(held.get("remote", "")) != drive["key"]):
+        return "paused", say("drives.st.nosignin"), "signin"
     if put_away(kept, alias):
         return "paused", say("drives.st.off"), "connect"
     if held and norm(held.get("remote", "")) != drive["key"]:
@@ -509,7 +639,7 @@ def _state(root: Path, alias: str, drive: Dict[str, Any], letters: Dict[str, Dic
 
 
 def view(root: Path) -> Dict[str, Any]:
-    """The Network drives block of the Connections page: `{on, rows, signins, taken, free}` (`free`: the letters a new drive may take; a row's `host`: the board's chats hold it in a Windows sign-in
+    """The Windows network drives of the Connections page: `{on, apart, rows, signins, taken, free}` (`apart`: see `apart`; `free`: the letters a new drive may take; a row's `host`: the board's chats hold it in a Windows sign-in
     session of their own, so a disconnect here does not reach them before their host starts again). `on` false: the pack is off or this is not Windows, and the block is not drawn. Never a password."""
     if not active(root):
         return {"on": False, "rows": []}
@@ -519,20 +649,21 @@ def view(root: Path) -> Dict[str, Any]:
     kept = records(root)
     rows: List[Dict[str, Any]] = []
     shown: set = set()
-    apart = _host_letters(root, kept)
+    chats = apart(root)
+    theirs = _host_letters(kept) if chats else []
     for alias, drive in drives.items():
         letter, connected = letter_now(drive, letters)
         if letter and connected and put_away(kept, alias):  # the person connected it again in Windows
             forget_refusal(root, alias)
             kept = records(root)
-        dot, tip, button = _state(root, alias, drive, letters, kept)
+        dot, tip, button = _state(root, alias, drive, letters, kept, _user(net, letter) if letter and connected else "", chats)
         if drive["env"] not in ENVS:
             letter = letter or ""
         server = server_of(drive["share"])
         full, _addresses = _address(net, server)
         guess = same_server(root, net, server)
         rows.append({"key": alias, "also": (guess or {}).get("host", ""), "alias": alias, "letter": letter, "connected": connected, "saved_letter": drive["letter"], "system": drive["system"], "env": drive["env"], "server": server,
-                     "full": full or server, "share": drive["share"], "folder": drive["folder"], "about": drive["about"], "account": identity(root, alias).get("account", ""), "host": (letter or drive["letter"]) in apart,
+                     "full": full or server, "share": drive["share"], "folder": drive["folder"], "about": drive["about"], "account": identity(root, alias).get("account", ""), "host": (letter or drive["letter"]) in theirs,
                      "kept": bool(identity(root, alias).get("password")), "refused": refused(root, alias), "dot": dot, "tip": tip, "button": button})
         if letter:
             shown.add(letter)
@@ -544,29 +675,25 @@ def view(root: Path) -> Dict[str, Any]:
         full, _addresses = _address(net, server)
         was = next((alias for alias, drive in drives.items() if drive["letter"] == letter), "")
         guess = same_server(root, net, server)
-        try:
-            account = net.user(letter)
-        except Exception:  # noqa: BLE001
-            account = ""
         rows.append({"key": letter, "also": (guess or {}).get("host", ""), "alias": "", "letter": letter, "connected": bool(item.get("connected")), "system": "", "env": "", "server": server, "full": full or server, "share": winnet.unc(remote) or remote,
-                     "folder": folder_guess(remote), "about": "", "account": account, "kept": False, "host": letter in apart, "dot": "", "tip": say("drives.st.moved", letter=letter, name=was) if was else say("drives.st.unset"),
+                     "folder": folder_guess(remote), "about": "", "account": "", "kept": False, "host": letter in theirs, "dot": "", "tip": say("drives.st.moved", letter=letter, name=was) if was else say("drives.st.unset"),
                      "button": "setup", "guess": guess})
     order = {"dev": 0, "ist": 1, "qat": 2, "prod": 3}
     for row in rows:
         row["env_ok"] = row["env"] in ENVS
     rows.sort(key=lambda row: (row["letter"] == "", row["letter"] or "~", order.get(row["env"], 9)))
-    return {"on": True, "rows": rows, "signins": signins(root), "taken": sorted(_all_names(root)), "systems": sorted(_systems(root)), "system_max": SYSTEM_MAX, "free": free_letters(root, net)}
+    return {"on": True, "apart": chats, "rows": rows, "signins": signins(root), "taken": sorted(_all_names(root)), "systems": sorted(_systems(root)), "system_max": SYSTEM_MAX, "free": free_letters(root, net)}
 
 
-def _host_letters(root: Path, kept: Dict[str, Any]) -> List[str]:
-    """The letters the board's agent host has in a Windows sign-in session of its own. None when it runs in the person's session (no Windows account is planned for it): there a letter is one for both."""
-    from . import connections
-
+def _user(net: Any, letter: str) -> str:
     try:
-        if not connections.state(root).get("primary"):
-            return []
-    except Exception:  # noqa: BLE001 - only a line of the disconnect window
-        return []
+        return str(net.user(letter) or "")
+    except Exception:  # noqa: BLE001 - only a word of the page
+        return ""
+
+
+def _host_letters(kept: Dict[str, Any]) -> List[str]:
+    """The letters the board's agent host had in its own Windows sign-in session (`apart`), noted by its helper."""
     return [one for one in ((kept.get("host") or {}).get("_seen") or {}).get("letters") or [] if isinstance(one, str)]
 
 
@@ -600,7 +727,7 @@ def example(drive: Dict[str, Any], letter: str) -> str:
     return say("drives.example", letter=(letter or drive["letter"] or "?:"), folder=folder, server=server_of(drive["share"]))
 
 
-_NOW = "drives.now."  # + connected, notconn, denied, other, away, hostfail (and .both)
+_NOW = "drives.now."  # + connected, notconn, nosignin, denied, other, away, hostfail (and .both)
 BOARD_VAR = "HARNESS_BOARD_HOST"  # set in the board's own agent host (`agenthost.BOARD_VAR`): a process with it runs in the board's chats
 
 
@@ -615,7 +742,7 @@ def _letters(letters: Optional[Dict[str, Dict[str, Any]]]) -> Dict[str, Dict[str
 
 
 def status(root: Path, alias: str, drive: Dict[str, Any], letters: Dict[str, Dict[str, Any]]) -> Tuple[str, str]:
-    """For the agent: the letter it has now ("" when none) and one word of its state: connected, notconn, denied (the password was refused), other (another account is used for
+    """For the agent: the letter it has now ("" when none) and one word of its state: connected, notconn, nosignin (not connected here and no sign-in is saved), denied (the password was refused), other (another account is used for
     that server). Never a letter that does not point to it now."""
     letter, connected = letter_now(drive, letters)
     kept = records(root)
@@ -629,8 +756,10 @@ def status(root: Path, alias: str, drive: Dict[str, Any], letters: Dict[str, Dic
         if host in ("other-account", "denied", "noaccess", "down", "failed", "taken"):  # the board's chats cannot reach it, as the page says
             away = "away" if host in ("other-account", "denied", "noaccess") else "hostfail"
             return letter, away if procenv.environ().get(BOARD_VAR) else away + ".both"  # in the board's chat: that answer; elsewhere both, in one sentence
+        if drive["env"] in AUTO_ENVS and not identity(root, alias).get("password") and not procenv.environ().get(BOARD_VAR) and apart(root):
+            return letter, "nosignin.both"
         return letter, "connected"
-    return letter, "notconn"
+    return letter, "notconn" if identity(root, alias).get("password") else "nosignin"
 
 
 def details(root: Path, alias: str, letters: Optional[Dict[str, Dict[str, Any]]] = None) -> str:

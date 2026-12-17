@@ -76,7 +76,7 @@ class Memo:
         try:
             env = stamp(self.root / ".harness" / ".env")
             paths = self._policy_paths()
-            paths += [runtime_dir(self.root) / "toolpacks.json", runtime_dir(self.root) / "state" / "identities.json", self.root / ".harness" / "toolpacks"]
+            paths += [runtime_dir(self.root) / "toolpacks.json", runtime_dir(self.root) / "drives.json", runtime_dir(self.root) / "state" / "identities.json", self.root / ".harness" / "toolpacks"]
             for folder in self._knowledge_bases():
                 paths += [folder / "company" / "tools" / "packs.json", folder / "company" / "tools" / "packs"]
             bundle = self._bundle(env)

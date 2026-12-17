@@ -462,7 +462,8 @@ html.has-reply .sv-undo{bottom:76px}  /* 1.9.5 (U-d): above the Say something ba
 .nd-why{font-size:12.5px;color:var(--soft)}.nd-form p.nd-hint{margin:5px 0 0}.nd-limit{flex:1 1 100%;color:var(--hot)}.nd-form .w.bad{color:var(--bad)}.nd-none.bad{color:var(--bad)}
 @media (max-width:700px){.nd-sign{flex-wrap:wrap}.nd-sign input{flex:1 1 100%}.nd-sign button{flex:0 0 auto}.nd-go .nd-why,.nd-go .nd-said{flex:1 1 100%}}
 .nd-sys:has(.nd-limit:not([hidden])){flex-wrap:wrap}.nd-sys .nd-limit{order:9}
-.nd p.nd-answer { margin: 0; padding: 0 14px 10px 56px; font-size: 12px; color: var(--bad, #b42318); overflow-wrap: anywhere; }
+.nd p.nd-answer { margin: 0; padding: 0 14px 10px 56px; font-size: 12px; color: var(--soft); overflow-wrap: anywhere; }
+.nd p.nd-answer.bad { color: var(--bad, #b42318); }
 .nd-g b.nd-off{color:var(--soft);font-weight:500;justify-self:start}
 .nd-plus{margin:0 0 0 auto;height:26px;padding:0 10px;font-size:12.5px}
 .nd-cut{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left}.nd-cut bdi{direction:ltr;unicode-bidi:isolate}  /* a long path is cut at its start: the last folder stays in sight */

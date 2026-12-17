@@ -2964,9 +2964,9 @@ class Board:
             raise ValueError(say("serve.refused.request"))
         if step == "drive-connect":
             alias = str(data.get("alias") or "")
-            said = netdrives.connect(self.root, alias, "board")
+            said = netdrives.join(self.root, alias)
             key = "drives.word." + said  # ok, already, taken, denied, other-account, down, noaccess, failed, none
-            return {"alias": alias, "result": said, "words": say(key) if key in messages.table("en") else said}
+            return {"alias": alias, "result": said, "words": say(key) if key in messages.table("en") else said, "agent_host": self.drive_host()}
         if step == "drive-disconnect":
             said = netdrives.disconnect(self.root, str(data.get("letter") or ""), str(data.get("share") or ""))
             key = "drives.cut." + (said if said in ("busy", "moved", "down") else "failed")
@@ -3036,12 +3036,21 @@ class Board:
             if code:
                 self.drive_notes[code] = (name, old, notes)
             if not add:
-                return {"saved": name, "undo": code}
-            said = netdrives.connect(self.root, name, "board")
+                netdrives.ask_host(self.root, name)  # a drive this computer has already is for the agent in the board's chats too
+                return {"saved": name, "undo": code, "agent_host": self.drive_host()}
+            said = netdrives.join(self.root, name)
             self.drive_undo[code] = (drive["letter"], drive["share"])
             key = "drives.word." + said
-            return {"saved": name, "undo": code, "letter": drive["letter"], "result": said, "words": "" if said in ("ok", "already") else say(key)}
+            return {"saved": name, "undo": code, "letter": drive["letter"], "result": said, "words": "" if said in ("ok", "already") else say(key), "agent_host": self.drive_host()}
         raise ValueError(say("serve.refused.request"))
+
+    def drive_host(self) -> Dict[str, Any]:
+        """After a drive was asked for the board's chats (`netdrives.ask_host`): their agent host restarts now when no chat works, else once none does (`apply_local`). `{state: same | restarted | waiting, busy}`."""
+        try:
+            self.link.host_moved()
+        except AttributeError:  # a link with no host of its own (tests)
+            pass
+        return self.apply_local()
 
     def keep_undo(self, before: Dict[str, str]) -> str:
         """(front-end rework 2026-12) What a change of the Connections page wrote, with the values from before it, kept in memory for UNDO_SECONDS under a code the page gets. "" when nothing changed."""

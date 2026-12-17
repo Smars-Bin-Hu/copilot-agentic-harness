@@ -16,6 +16,8 @@ specificTo: generic
 - No account and password are saved for it: the board's chats cannot reach it, the person's own terminal may. Ask the person to press Sign in for it.
 - Password refused: ask the person to press Sign in for it. Do not try again.
 - It says this chat cannot reach it (the board's chats use another account for that server): ask the person to press Sign in for it. The same letter may work in their own terminal; that does not help this chat.
+- It says this chat gets it when the agent host restarts: tell the person and end your turn; the board restarts the host once no chat works. Do not connect it yourself.
+- It says it is connected on this computer only: ask the person to press Connect for it (Settings → Connections).
 - A letter that now points to another folder is not that drive. Use only the letter the list gives now.
 
 ## Which way

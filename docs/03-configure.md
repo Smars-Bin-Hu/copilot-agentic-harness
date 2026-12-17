@@ -288,7 +288,9 @@ With the tool pack `winserver` on, the agent works on the files of a Windows ser
 
 **Folder on the server** may stay empty. It is the same folder as the server sees it (`D:\Feeds`), which the agent needs for a path in a job or a config. A share's name does not say it.
 
-The account and the password stay on this computer. A saved DEV or IST drive is connected again when the board starts; QAT and PROD wait for you. What the gate does with a drive, and what a drive cannot do (nothing runs on the server itself): [the pack's README](../.harness/toolpacks/winserver/README.md).
+The account and the password stay on this computer. A saved DEV or IST drive is connected again when the board starts; QAT and PROD wait for you.
+
+When the board's chats run with a Windows account of their own, they have their own drive letters, and a drive reaches them only when their agent host starts. The dot is green only when the chats have the drive. A hollow dot with no button: they get it at the next start of the host, which the board does by itself once no chat works. **Connect** on a drive this computer already has: it gives the drive to the chats too (a QAT or PROD drive only this way), and says whether the host restarted now or which work it waits for. A drive that drops by itself restarts nothing. What the gate does with a drive, and what a drive cannot do (nothing runs on the server itself): [the pack's README](../.harness/toolpacks/winserver/README.md).
 
 #### Programs, network, MCP
 

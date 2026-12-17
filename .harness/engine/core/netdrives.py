@@ -7,6 +7,10 @@ the server sees it), `_ENV`, `_ABOUT`, and the identity `_ACCOUNT`, `_PASSWORD`.
 Which letter a drive has now is read from Windows each time (`core.winnet`): the label follows the shared folder, not the letter. A letter that points to another
 folder now is not that drive. What the board and the host's session did with a drive (connected, refused, no answer) is kept in `.harness/runtime/drives.json`, never a secret.
 
+The board's agent host may run in a Windows sign-in session of its own (`_apart`), and the letters of a session are seen in that session only. Nothing outside can connect a drive in it: the helper
+(`host_line`) does it when the host starts. So a Connect the person presses for a drive that session lacks is noted (`asked`), which makes the running host stale (`host_mark`): the board restarts it once
+no chat works, and the helper then connects the DEV and IST drives, and the QAT and PROD ones the person connected and this computer still has.
+
 The pack is off by default and does something on Windows only (`active`). A drive already saved is judged by the gate whether the pack is on or not.
 """
 
@@ -19,8 +23,9 @@ import subprocess
 import sys
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from . import messages, procenv, winnet
 from .paths import utc_now
@@ -34,6 +39,7 @@ TEST_SECONDS = 15.0
 LOOK_SECONDS = 10.0  # how long the test waits for the folder to open, after the server let the account in
 ENVS = ("dev", "ist", "qat", "prod")  # an environment outside these (a `.env` written by hand) is judged as PROD by the gate, and the page asks for a choice
 SYSTEM_MAX = 24  # the longest system name: `<system>-<env>-files-NN` must stay a name of the connections (`connections.ALIAS`, 41 characters)
+STARTING_SECONDS = 60.0  # how long a new session of the agent host is given to say what it has, before the page asks for Connect
 _LOCK = threading.Lock()
 
 
@@ -129,34 +135,42 @@ def records(root: Path) -> Dict[str, Any]:
     return out
 
 
+def _change(root: Path, change: Callable[[Dict[str, Any]], Any]) -> None:
+    """Change the file of `records`. A helper: a file that cannot be written stops nothing."""
+    try:
+        with _LOCK:
+            data = records(root)
+            change(data)
+            path = root / STATE
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temp = path.with_suffix(f".{os.getpid()}.tmp")
+            temp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+            os.replace(temp, path)
+    except OSError:
+        pass
+
+
 def record(root: Path, where: str, alias: str, state: str, why: str = "") -> None:
     """Keep what a connect did (`where`: board, host or as). A helper: it never stops the work."""
-    try:
-        with _LOCK:
-            data = records(root)
-            data.setdefault(where, {})[alias] = {"state": state, "why": str(why)[:200], "at": utc_now()}
-            path = root / STATE
-            path.parent.mkdir(parents=True, exist_ok=True)
-            temp = path.with_suffix(f".{os.getpid()}.tmp")
-            temp.write_text(json.dumps(data, indent=1), encoding="utf-8")
-            os.replace(temp, path)
-    except OSError:
-        pass
+    _change(root, lambda data: data.setdefault(where, {}).update({alias: {"state": state, "why": str(why)[:200], "at": utc_now()}}))
 
 
-def note_seen(root: Path, where: str, letters: List[str]) -> None:
-    """The letters a session (the host's) had after it connected: `harness drives check` says whether the board's chats see them."""
-    try:
-        with _LOCK:
-            data = records(root)
-            data.setdefault(where, {})["_seen"] = {"letters": sorted(letters), "at": utc_now()}
-            path = root / STATE
-            path.parent.mkdir(parents=True, exist_ok=True)
-            temp = path.with_suffix(f".{os.getpid()}.tmp")
-            temp.write_text(json.dumps(data, indent=1), encoding="utf-8")
-            os.replace(temp, path)
-    except OSError:
-        pass
+def note_start(root: Path, where: str) -> None:
+    """A new session (the host's) begins: what the one before it saw does not count for it."""
+    def change(data: Dict[str, Any]) -> None:
+        kept = data.setdefault(where, {})
+        kept.pop("_seen", None)
+        kept["_start"] = {"at": utc_now()}
+
+    _change(root, change)
+
+
+def note_seen(root: Path, where: str, letters: List[str], shares: Optional[List[str]] = None) -> None:
+    """The letters a session (the host's) had after it connected, and the folders they point to: `harness drives check` and the page say whether the board's chats see them."""
+    seen: Dict[str, Any] = {"letters": sorted(letters), "at": utc_now()}
+    if shares is not None:
+        seen["shares"] = sorted(shares)
+    _change(root, lambda data: data.setdefault(where, {}).update(_seen=seen))
 
 
 def refused(root: Path, alias: str) -> bool:
@@ -171,16 +185,93 @@ def put_away(kept: Dict[str, Any], alias: str) -> bool:
 
 
 def forget_refusal(root: Path, alias: str) -> None:
-    """A new sign-in was saved, the person pressed Connect and it got through, or a drive they had disconnected is there again: what was kept about the drive is gone."""
+    """A new sign-in was saved, or a drive the person had disconnected is there again: what was kept about the drive is gone."""
+    _change(root, lambda data: [(data.get(where) or {}).pop(alias, None) for where in ("board", "host", "as")])
+
+
+def _let_in(root: Path, alias: str) -> None:
+    """The board's session got through with the saved password: a refusal kept for it is gone, in every session. What else the host's session met (no answer, another account) is still true there."""
+    _change(root, lambda data: [data[where].pop(alias) for where in ("board", "host", "as") if ((data.get(where) or {}).get(alias) or {}).get("state") == "denied"])
+
+
+# --- the sign-in session of the board's agent host ---------------------------------------------------------------------------------------------------------------
+
+def _apart(root: Path) -> bool:
+    """The board's agent host runs in a Windows sign-in session of its own (a Windows account is planned for it, and this is Windows). Else it is in the person's session, where a letter is one for both."""
+    from . import netonly
+
+    return netonly.available() and bool(apart(root))
+
+
+def _age(at: str) -> float:
+    """Seconds since a time of `utc_now`; a time that cannot be read is long ago."""
     try:
-        with _LOCK:
-            data = records(root)
-            for where in ("board", "host", "as"):
-                (data.get(where) or {}).pop(alias, None)
-            (root / STATE).parent.mkdir(parents=True, exist_ok=True)
-            (root / STATE).write_text(json.dumps(data, indent=1), encoding="utf-8")
-    except OSError:
-        pass
+        return (datetime.now(timezone.utc) - datetime.fromisoformat(at)).total_seconds()
+    except (TypeError, ValueError):
+        return float("inf")
+
+
+def _host_has(kept: Dict[str, Any], alias: str, drive: Dict[str, Any]) -> bool:
+    """The host's session of now has this drive: its helper saw the folder on a letter, or connected it since that session began."""
+    host = kept.get("host") or {}
+    seen, start, own = host.get("_seen") or {}, str((host.get("_start") or {}).get("at") or ""), host.get(alias) or {}
+    shares = seen.get("shares")
+    if drive["key"] in shares if isinstance(shares, list) else drive["letter"] in (seen.get("letters") or []):  # no `shares`: noted by an older harness
+        return True
+    return bool(start) and own.get("state") == "ok" and str(own.get("at") or "") >= start
+
+
+def host_lacks(root: Path, kept: Dict[str, Any], alias: str, drive: Dict[str, Any], apart: Optional[bool] = None) -> str:
+    """Why the agent in the board's chats does not have a drive this computer has. "": it has it, or there is one session for both. "wait": the host gets it at its next start, which the board does by itself
+    once no chat works. "away" (that session reaches the server with another account, or was refused), "hostfail" (its connect failed). "press": nothing brings it there until the person presses Connect."""
+    host = kept.get("host") or {}
+    start, own = str((host.get("_start") or {}).get("at") or ""), host.get(alias) or {}
+    if not (_apart(root) if apart is None else apart) or _host_has(kept, alias, drive) or not identity(root, alias).get("password"):  # no sign-in saved: the helper cannot connect it (`nosignin`)
+        return ""
+    if str(((kept.get("asked") or {}).get(alias) or {}).get("at") or "") > start or (start and "_seen" not in host and _age(start) < STARTING_SECONDS):
+        return "wait"
+    if str(own.get("at") or "") < start:  # what a session before this one met
+        own = {}
+    if own.get("state") in ("other-account", "denied", "noaccess"):
+        return "away"
+    if own.get("state") in ("down", "failed", "taken"):
+        return "hostfail"
+    return "wait" if drive["env"] in AUTO_ENVS and not own else "press"  # a DEV or IST drive that session was never asked for was saved after it began: the saved sign-in alone makes the host stale
+
+
+def ask_host(root: Path, alias: str) -> bool:
+    """The person wants this drive, and this computer has it. When the host's session is another one and lacks it, note that (`host_mark` moves, so the board restarts the host once no chat works). True: noted."""
+    from . import treewatch
+
+    drive, net = saved(root).get(alias), winnet.backend()
+    if not drive or net is None or not identity(root, alias).get("password") or not _apart(root) or _host_has(records(root), alias, drive) or not letter_now(drive, net.letters())[1]:
+        return False
+    _change(root, lambda data: data.setdefault("asked", {}).update({alias: {"at": utc_now()}}))
+    treewatch.poke(root)
+    return True
+
+
+def _unask(root: Path, aliases: List[str]) -> None:
+    from . import treewatch
+
+    if any(alias in (records(root).get("asked") or {}) for alias in aliases):
+        _change(root, lambda data: [data.get("asked", {}).pop(alias, None) for alias in aliases])
+        treewatch.poke(root)
+
+
+def host_mark(root: Path) -> Dict[str, str]:
+    """`{name: when}` of the drives the person asked for since: part of the mark the running host is compared with. Only a press (Connect, Disconnect) moves it, never a drive that drops by itself."""
+    drives = saved(root)
+    return {alias: str(item.get("at") or "") for alias, item in sorted((records(root).get("asked") or {}).items()) if alias in drives}
+
+
+def _asked_here(root: Path, net: Any = None) -> List[str]:
+    """The QAT and PROD drives the person connected and this computer still has: the host's session gets these too. They never connect by themselves: after a new sign-in to Windows they are gone here, and so there."""
+    drives = saved(root)
+    asked = [alias for alias in records(root).get("asked") or {} if alias in drives and drives[alias]["env"] not in AUTO_ENVS]
+    net = (net or winnet.backend()) if asked else None
+    letters = net.letters() if net is not None else {}
+    return [alias for alias in asked if letter_now(drives[alias], letters)[1]]
 
 
 def notes(root: Path, alias: str) -> Dict[str, Any]:
@@ -248,13 +339,21 @@ def connect(root: Path, alias: str, where: str = "board", net: Any = None, secon
     said = winnet.word(code)
     record(root, where, alias, said, "" if code in (winnet.OK, winnet.TIMEOUT) else f"Windows error {code}")
     if said == "ok":
-        forget_refusal(root, alias) if where == "board" else None
+        _let_in(root, alias) if where == "board" else None
         record(root, where, alias, "ok")
     return said
 
 
-def connect_many(root: Path, where: str, aliases: Optional[List[str]] = None, net: Any = None, seconds: Optional[float] = None) -> Dict[str, str]:
-    """Connect the DEV and IST drives that have a saved sign-in and are not connected (`aliases`: only these). Never a QAT or PROD drive, never one whose password was refused,
+def join(root: Path, alias: str) -> str:
+    """The person presses Connect: the drive is connected on this computer, and the agent in the board's chats gets it too (`ask_host`). The word of `connect`."""
+    said = connect(root, alias, "board")
+    if said in ("ok", "already"):
+        ask_host(root, alias)
+    return said
+
+
+def connect_many(root: Path, where: str, aliases: Optional[List[str]] = None, net: Any = None, seconds: Optional[float] = None, also: Sequence[str] = ()) -> Dict[str, str]:
+    """Connect the DEV and IST drives that have a saved sign-in and are not connected (`aliases`: only these). Never a QAT or PROD drive but those of `also`, never one whose password was refused,
     never another drive of a server that refused a password in this round, never a letter in use for another folder, never a drive the person disconnected. `{name: word}`."""
     net = net or winnet.backend()
     if net is None:
@@ -267,7 +366,7 @@ def connect_many(root: Path, where: str, aliases: Optional[List[str]] = None, ne
     for alias, drive in every.items():
         if aliases is not None and alias not in aliases:
             continue
-        if drive["env"] not in AUTO_ENVS or put_away(kept, alias):
+        if (drive["env"] not in AUTO_ENVS and alias not in also) or put_away(kept, alias):
             continue
         sign = identity(root, alias)
         if not sign.get("account") or not sign.get("password"):
@@ -275,6 +374,8 @@ def connect_many(root: Path, where: str, aliases: Optional[List[str]] = None, ne
         server = (server_of(drive["share"]), sign["account"].lower())
         if refused(root, alias) or server in stopped:
             out[alias] = "skipped"
+            if where == "host" and not refused(root, alias):
+                record(root, where, alias, "failed", say("drives.why.twin"))
             continue
         said = connect(root, alias, where, net, seconds, letters)
         out[alias] = said
@@ -301,6 +402,7 @@ def disconnect(root: Path, letter: str, share: str, net: Any = None) -> str:
     for alias, drive in saved(root).items():
         if drive["key"] == norm(share) and not refused(root, alias):  # a refused password stays noted: it is not tried by itself either
             record(root, "board", alias, "off")
+            _unask(root, [alias])
     return "ok"
 
 
@@ -325,6 +427,8 @@ def autoconnect(root: Path) -> Optional[threading.Thread]:
 
     def run() -> None:
         try:
+            here = _asked_here(root)
+            _unask(root, [alias for alias in records(root).get("asked") or {} if (saved(root).get(alias) or {}).get("env") not in AUTO_ENVS and alias not in here])  # a new sign-in to Windows: QAT and PROD wait for the person again
             connect_many(root, "board")
         except Exception:  # noqa: BLE001 - a helper: the board goes on
             pass
@@ -334,44 +438,49 @@ def autoconnect(root: Path) -> Optional[threading.Thread]:
     return thread
 
 
-def attach(root: Path, where: str, only: Optional[List[str]] = None, account: str = "", limit: float = 30.0) -> Dict[str, str]:
-    """In the session this process runs in (the board's host, a `harness as` command): connect the saved DEV and IST drives, only those of `only` (letters) and `account` when given. Ends within
-    `limit` seconds whatever Windows does. Notes which letters the session has after it (`note_seen`)."""
+def attach(root: Path, where: str, only: Optional[List[str]] = None, account: str = "", limit: float = 30.0, also: Sequence[str] = ()) -> Dict[str, str]:
+    """In the session this process runs in (the board's host, a `harness as` command): connect the saved DEV and IST drives, only those of `only` (letters) and `account` when given, and the drives
+    named in `also`. Ends within `limit` seconds whatever Windows does. Notes which letters the session has after it (`note_seen`)."""
     net = winnet.backend()
     if net is None:
         return {}
+    if where == "host":
+        note_start(root, where)
     wanted = None
     if only or account:
         wanted = [alias for alias, drive in saved(root).items() if (not only or drive["letter"] in [winnet.letter_of(one) for one in only])
                   and (not account or identity(root, alias).get("account", "").lower() == account.lower())]
     started = time.monotonic()
-    out = connect_many(root, where, wanted, net, max(1.0, min(CONNECT_SECONDS, limit / max(1, len(wanted if wanted is not None else saved(root))))))
+    out = connect_many(root, where, wanted, net, max(1.0, min(CONNECT_SECONDS, limit / max(1, len(wanted if wanted is not None else saved(root))))), also)
     if time.monotonic() - started < limit:
         try:
-            note_seen(root, where, list(net.letters()))
+            letters = net.letters()
+            note_seen(root, where, list(letters), [norm(item.get("remote", "")) for item in letters.values() if item.get("connected")])
         except Exception:  # noqa: BLE001
             pass
     return out
 
 
-def helper_line(root: Path, where: str, letters: Optional[List[str]] = None, account: str = "") -> str:
+def helper_line(root: Path, where: str, letters: Optional[List[str]] = None, account: str = "", also: Sequence[str] = ()) -> str:
     """The command that runs `attach` in a new logon session (cmd syntax). No password in it: the helper reads `.harness/.env` itself."""
     words = [sys.executable, str(root / ".harness" / "engine" / "cli.py"), "drives", "attach", "--session", where]
     for letter in letters or []:
         words += ["--letter", letter]
     if account:
         words += ["--account", account]
+    for alias in also:
+        words += ["--also", alias]
     return subprocess.list2cmdline(words)
 
 
 def host_line(root: Path) -> str:
-    """What the board's agent host runs before itself, in its own session, when it is started with a Windows account (`netonly`): the helper for the saved DEV and IST drives. "" when there is none,
-    or the pack is off: the host then starts as before."""
+    """What the board's agent host runs before itself, in its own session, when it is started with a Windows account (`netonly`): the helper for the saved DEV and IST drives and the
+    QAT and PROD ones the person connected (`_asked_here`). It also notes what that session has, so it runs when any drive has a sign-in. "" when none has, or the pack is off: the host then starts as before."""
     if not active(root):
         return ""
-    if not any(drive["env"] in AUTO_ENVS and identity(root, alias).get("password") for alias, drive in saved(root).items()):
+    if not any(identity(root, alias).get("password") for alias in saved(root)):
         return ""
-    return helper_line(root, "host")
+    return helper_line(root, "host", also=_asked_here(root))
 
 
 def named_letters(root: Path, line: str) -> List[str]:
@@ -595,10 +704,10 @@ def signins(root: Path) -> List[Dict[str, str]]:
 
 def _ready(root: Path, alias: str, drive: Dict[str, Any], used: str, chats: str) -> Tuple[str, str, str]:
     """`_state` of a drive that is connected. `used`: the account Windows reads for it; `chats`: `apart`. Said only when the board's chats have a session of their own: there a drive needs a saved
-    sign-in, and QAT and PROD drives are never connected."""
+    sign-in (what they do not have yet is said by `host_lacks` before); a QAT or PROD drive with none is not asked for."""
     sign = identity(root, alias)
     mine = used or sign.get("account", "")
-    if chats and drive["env"] not in AUTO_ENVS:
+    if chats and drive["env"] not in AUTO_ENVS and not sign.get("password"):  # with no sign-in saved the chats never get a QAT or PROD drive, and need not: nothing to ask for
         return "working", say("drives.st.ready.nochats", account=mine or "-"), ""
     if chats and not sign.get("password"):
         return "waits", say("drives.st.nosignin.chats", alias=chats), "signin"
@@ -617,10 +726,15 @@ def _state(root: Path, alias: str, drive: Dict[str, Any], letters: Dict[str, Dic
     if refused(root, alias):
         return "failed", say("drives.st.denied"), "signin"
     if letter and connected:
-        if host.get("state") in ("other-account", "denied", "noaccess"):
+        lack = host_lacks(root, kept, alias, drive)  # the board's chats have a sign-in session of their own: what they reach, as the helper of their host found
+        if lack == "away":
             return "failed", say("drives.st.away", server=server_of(drive["share"])), "signin"
-        if host.get("state") in ("down", "failed", "taken"):
-            return "paused", say("drives.st.hostfail", why=host.get("why") or host.get("state")), ""
+        if lack == "hostfail":
+            return "paused", say("drives.st.hostfail", why=host.get("why") or host.get("state")), "connect"
+        if lack == "wait":
+            return "paused", say("drives.st.hostwait"), ""
+        if lack == "press":
+            return "paused", say("drives.st.hostpress"), "connect"
         return _ready(root, alias, drive, used, chats)
     held = letters.get(drive["letter"])
     if not identity(root, alias).get("password") and not (held and norm(held.get("remote", "")) != drive["key"]):
@@ -655,6 +769,8 @@ def view(root: Path) -> Dict[str, Any]:
         letter, connected = letter_now(drive, letters)
         if letter and connected and put_away(kept, alias):  # the person connected it again in Windows
             forget_refusal(root, alias)
+            if drive["env"] in AUTO_ENVS:
+                ask_host(root, alias)  # the host's session was not given it while it was put away
             kept = records(root)
         dot, tip, button = _state(root, alias, drive, letters, kept, _user(net, letter) if letter and connected else "", chats)
         if drive["env"] not in ENVS:
@@ -727,7 +843,7 @@ def example(drive: Dict[str, Any], letter: str) -> str:
     return say("drives.example", letter=(letter or drive["letter"] or "?:"), folder=folder, server=server_of(drive["share"]))
 
 
-_NOW = "drives.now."  # + connected, notconn, nosignin, denied, other, away, hostfail (and .both)
+_NOW = "drives.now."  # + connected, notconn, nosignin, denied, other, away, hostfail, wait, press (and .both)
 BOARD_VAR = "HARNESS_BOARD_HOST"  # set in the board's own agent host (`agenthost.BOARD_VAR`): a process with it runs in the board's chats
 
 
@@ -752,13 +868,14 @@ def status(root: Path, alias: str, drive: Dict[str, Any], letters: Dict[str, Dic
     if "other-account" in states and not connected:
         return letter, "other"
     if letter and connected:
-        host = ((kept.get("host") or {}).get(alias) or {}).get("state")
-        if host in ("other-account", "denied", "noaccess", "down", "failed", "taken"):  # the board's chats cannot reach it, as the page says
-            away = "away" if host in ("other-account", "denied", "noaccess") else "hostfail"
+        away = host_lacks(root, kept, alias, drive)
+        if away:  # the board's chats cannot reach it, as the page says
             return letter, away if procenv.environ().get(BOARD_VAR) else away + ".both"  # in the board's chat: that answer; elsewhere both, in one sentence
         if drive["env"] in AUTO_ENVS and not identity(root, alias).get("password") and not procenv.environ().get(BOARD_VAR) and apart(root):
             return letter, "nosignin.both"
         return letter, "connected"
+    if procenv.environ().get(BOARD_VAR) and host_lacks(root, kept, alias, drive) == "wait":  # a command in the board's chat sees the letters of that session: the drive comes with the host's next start
+        return letter, "wait"
     return letter, "notconn" if identity(root, alias).get("password") else "nosignin"
 
 

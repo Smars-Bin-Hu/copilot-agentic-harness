@@ -196,16 +196,16 @@ def skills_item(root: Path, folder: Optional[Path]) -> Dict[str, Any]:
 
 
 def files_item(key: str, folder: Optional[Path], has_kb: bool) -> Dict[str, Any]:
-    """Instructions and code standards. Instructions: every file named `<name>.instructions.md` counts, the engine copies each for the agent (1.7.38). Code standards: only the one the standards skill reads
-    (`standards.COMPANY_FILE`). The others are told in the hover and by a short mark, because nothing reads them."""
-    used_names = (Path(standards.COMPANY_FILE).name,)
+    """Instructions and code standards. Instructions: every file named `<name>.instructions.md` counts, the engine copies each for the agent (1.7.38). Standards: the rules files the standards skill reads
+    (`standards.rule_files`). The others are told in the hover and by a short mark, because nothing reads them."""
+    used_names = [path.name for path in standards.rule_files(folder)] if folder is not None and key == "standards" else []
     try:
         names = sorted(path.name for path in folder.iterdir() if path.is_file() and path.suffix == ".md" and path.name not in README) if folder is not None and folder.is_dir() else []
     except OSError:
         names = []
     used = [name for name in names if name.endswith(company.INSTRUCTION_SUFFIX) and not name.startswith(".")] if key == "instructions" else [name for name in names if name in used_names]
     unused = [name for name in names if name not in used]
-    tip = say("ready.tip.instr", names=names_text(unused)) if unused and key == "instructions" else say("ready.tip.stds", names=names_text(unused), used=used_names[0]) if unused else ""
+    tip = say("ready.tip.instr", names=names_text(unused)) if unused and key == "instructions" else say("ready.tip.stds", names=names_text(unused)) if unused else ""
     if names and not used and key == "instructions":
         fix = fix_kb("company", say("ready.fix.show"))
         return item(key, "yellow", say("ready.instr.main"), fix, problems=[{"key": key, "text": say("ready.p.instr"), "why": say("ready.p.instr.why"), "short": "", "fix": fix}], tip=tip)

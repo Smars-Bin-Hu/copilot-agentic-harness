@@ -177,9 +177,21 @@ No knowledge base yet, or a repository nobody has learned: the agent builds one 
 
 ## Code standards
 
-Write your company's code standards in `<knowledge base>/company/standards/code-standards.md`, or, with no such file, in `.harness/standards/code-standards.md`, which ships without a rule. The first keeps your copy of the harness clean (see [Company content](#company-content)). Write one rule under each `###` heading, with `Applies to`, `Rule`, `Check`, `Fix` and `Severity`; the file explains each field and shows an example. Group the rules under a heading per language.
+Your company's standards are rules in `<knowledge base>/company/standards/`, one file per area: `code-standards.md`, `sql.md`, `python.md`, `repository.md` (where files go), `testing.md`, `deployment.md`. Every `.md` file directly in that folder that holds a rule is read; the names other than `code-standards.md` are yours to choose. Templates and examples go in a subfolder. With no rule there, `.harness/standards/code-standards.md` is used, which ships without one.
 
-After that, when a task that changed code is about to go to `task diff`, the agent asks you whether to run the skill `generic-code-standards`. On a yes it checks the files of the task against your rules (running the `Check` command of a rule, or reading the code), writes `STANDARDS-CHECK.md`, and fixes the lines that break a rule. It fixes only the lines the task changed, and only by your rules. `doctor` shows how many rules are plugged in and warns about a rule that lacks a field. The agent never changes this file.
+**To add a rule, say it in your own words**: "a new .sql file must be listed in the project file, add this to our standards". The skill `generic-build-company-standards` writes it in a knowledge base task, and you approve the words. Do the same each time an agent makes a mistake you want checked. To write one by hand: one `###` heading per rule, with `Applies to`, `Rule`, `Check`, `Fix` and `Severity`; `.harness/standards/code-standards.md` explains each field and shows an example.
+
+**Keep the list short, and review it regularly.** Every rule is checked before every promote. Ask for "a review of our standards": the skill lists rules that repeat, contradict each other or no longer hold, and you decide. Each file says when it was last reviewed.
+
+After that, the skill `generic-code-standards` runs before every promote of a development or fix task, without asking you:
+
+- It goes through your rules one by one, by running the `Check` command of a rule or by reading the code. A rule may be about a file the task did not change, such as "a new `.sql` file has a line in its project file".
+- It fixes what breaks a rule, only by your rules and inside the approved plan, and asks you about what needs a decision.
+- It writes `STANDARDS-CHECK.md` in the task folder: pass, fail or not applicable for every rule, with the file and line.
+
+The promote plan is not made while a rule has no verdict, or when the code changed after the verdicts; in autorun too. A rule that still fails does not stop the promote: the agent tells you which and why, and you decide. Without independent checks, the agent that wrote the code checks it. With them, the reviewer also judges every rule itself.
+
+`doctor` shows how many rules are plugged in and warns about a rule that lacks a field or an id used twice. Your rules change only through a knowledge base task you approve.
 
 ## Company content
 
@@ -190,7 +202,7 @@ knowledge-base/
   domains/...
   company/
     company.json                                    { "skill_prefix": "<word>" }
-    standards/code-standards.md                     read where it is
+    standards/*.md                                  read where they are
     skills/<word>-<name>/                           read where they lie
     instructions/<name>.instructions.md             any number; copied to .github/instructions/<word>-<name>.instructions.md
     instructions/knowledgebase.instructions.md      the one that keeps its name: copied to .github/instructions/ as it is

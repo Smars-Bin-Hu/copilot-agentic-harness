@@ -1,21 +1,25 @@
 # Code standards check: <task name>
 
-- Date: <date> · Standards: `<the file read>` (<n> rules, <n> apply to this task)
+- Date: <date>
+- Standards: `<each file read>` (<n> rules in all)
+- Checked by: the author (self-check)
 - Files in scope: <list>
 
-## Findings
+## Every rule
 
-| Rule | File:line | What is wrong | Fix (auto/manual) | Status (fixed / left / existing) |
-| --- | --- | --- | --- | --- |
+<one row per rule; result: pass, fail or not applicable>
 
-## Left, and why
+| Rule | Result | Evidence (file:line; for a fail, why it stays) |
+| --- | --- | --- |
 
-<what was not fixed: needs a decision, goes beyond the plan, existing code, tool missing>
+## Fixed
+
+<rule, file:line, what was changed>
+
+## Existing, not touched
+
+<breaks in lines the task did not change>
 
 ## Suggestions (mine, not in the standards)
 
-<only if any; marked as suggestions>
-
-## Next
-
-<`task diff` again before the dry run; with independent checks on, the dry run opens a new check>
+<only if any>

@@ -668,6 +668,10 @@ def package_text(root: Path, task: str, data: Dict[str, Any], entry: Dict[str, A
     left = open_steps(root, task) if entry.get("whole") else []
     if left:  # opened at the completion point: what is still open by design (the promote itself) is for the reviewer to judge, not a reason for no check
         lines += ["", say("review.package.open_steps"), ""] + [f"- {step['n']}. {step['text'][:STEP_SHOWN]}" for step in left]
+    if is_last(scope):  # a middle checkpoint judges its own steps only
+        from . import standardscheck  # it needs task.py, which needs this module
+
+        lines += standardscheck.package_lines(root, task, data)
     if diff_file:
         lines += ["", say("review.package.diff", path=diff_file)]
         from . import completion  # it needs this module

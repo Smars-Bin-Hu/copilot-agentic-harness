@@ -16,6 +16,7 @@ from . import config, launchenv, procenv, procrun, registry, updatestate
 from .paths import utc_now
 
 RELEASE = re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}$")
+CHECK_SECONDS = 120.0  # (the person, 2026-12-17) the wait for `git ls-remote`: 8 s timed out at every board start on a slow work computer, and the upgrade button never showed
 MAX_OUTPUT = 4_000_000  # a list of tags is small; anything beyond this is not read
 
 
@@ -85,7 +86,7 @@ def _ask(root: Path, repo: str, have: str, timeout: float) -> Dict[str, Any]:
     return _part("new", have, version) if version else _part("current", have)
 
 
-def check(root: Path, timeout: float = 8.0) -> Dict[str, Any]:
+def check(root: Path, timeout: float = CHECK_SECONDS) -> Dict[str, Any]:
     """Ask the source, write the `check` part of the state file and return it. Never raises."""
     root = Path(root)
     have = ""

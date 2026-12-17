@@ -12,8 +12,8 @@ from typing import Any, Dict, List, Tuple
 
 from support import HarnessTestCase, payload
 
-from core import logs
-from modules.task import perfreview
+from core import logs, render
+from modules.task import perfreview, perfroll
 
 SUBJECT_SESSION = "11111111-aaaa-4bbb-8ccc-000000000001"
 REVIEW_SESSION = "22222222-aaaa-4bbb-8ccc-000000000002"
@@ -547,6 +547,42 @@ class RollupTests(ReviewCase):
         self.assertEqual(set(reviewed["waste_by_owner"]), {"harness", "model"})
         self.assertEqual({item["title"]: item["aiu"] for item in reviewed["findings"]}, {"The skill named no subcommand": 1.5, "Guessed": 1.5}, "c1..c2 is 3 Credits, split")
         self.assertEqual([(row["file"], row["times"], row["tasks"], row["priority"]) for row in reviewed["suggestions"]], [(".github/skills/demo/SKILL.md", 2, 1, "high")])
+
+
+    def test_all_counts_every_stop_by_kind_and_shows_them_first_at_a_terminal(self) -> None:
+        """`--all` stops: a card held for the person, a question by ask_user, a turn that ended on a question and the person's answer, next to the failures, refusals,
+        retries, compactions and the person stepping in of the usual task; every kind has a row, zeros kept, and a person at a terminal sees the table first."""
+        self.prompt(1, "Deploy the view to DEV.", sent="create")
+        self.turn(2, NANO, [("h1", "rm -r old", False, "Denied by preToolUse hook: waits for the user", "denied")])
+        self.hooks.append({"event": "PreToolUse", "at": self.at(2.7).isoformat(), "tool_name": "Bash", "decision": "deny", "kind": "terminal-approval", "by": ["gate"]})
+        self.turn(5, NANO, [("q1", "Which database on DEV?", True, "the first one", "")], tool="ask_user")
+        self.turn(8, NANO, said="The view is ready. Shall I deploy it to DEV now?")
+        self.checkpoint(9)
+        self.prompt(20, "Yes, deploy it.", sent="answer")
+        self.turn(21, NANO, [("d1", "sqlcmd -i view.sql", True, "done", "")], said="Deployed.")
+        self.checkpoint(23)
+        self.write()
+        found = self.cli_json("task", "performance", "--all")["free"]
+        stops = {row["kind"]: row for row in found["stops"]}
+        self.assertEqual([row["kind"] for row in found["stops"]], list(perfroll.STOPS), "one row per kind, in a fixed order")
+        self.assertEqual({kind: row["times"] for kind, row in stops.items()},
+                         {"failed": 0, "refused": 0, "held": 1, "asked": 1, "stopped": 1, "retry": 0, "compaction": 0, "intervention": 0}, json.dumps(found["stops"])[:600])
+        self.assertIn("c1 bash: waits for the user", stops["held"]["example"], "the call by its id in the evidence")
+        self.assertIn("Which database", stops["asked"]["example"])
+        self.assertIn("Yes, deploy it.", stops["stopped"]["example"], "the person's answer to the question the turn ended on")
+        self.assertEqual(stops["failed"]["example"], "", "a zero has no example")
+        shown = perfroll.text({"days": None, "free": found, "reviewed": {}})
+        table = shown.split("\n\n")[1].splitlines()
+        self.assertTrue(shown.startswith("Stops across 1 tasks"), shown[:200])
+        self.assertEqual(len(table), 1 + len(perfroll.STOPS), "a header and a row a kind: one photo")
+        self.assertTrue(table[3].startswith("held ") and " 1 " in table[3], table[3])
+        self.assertNotIn("'stops'", shown, "the table is not printed twice")
+        self.assertEqual(perfroll.text({"x": 1}).strip(), render.render({"x": 1}).strip(), "any other result: the usual text")
+
+    def test_all_counts_the_failures_retries_compaction_and_intervention_of_a_task(self) -> None:
+        self.a_task()
+        stops = {row["kind"]: row["times"] for row in self.cli_json("task", "performance", "--all")["free"]["stops"]}
+        self.assertEqual(stops, {"failed": 2, "refused": 1, "held": 0, "asked": 0, "stopped": 0, "retry": 1, "compaction": 1, "intervention": 1})
 
 
 class PageTests(ReviewCase):

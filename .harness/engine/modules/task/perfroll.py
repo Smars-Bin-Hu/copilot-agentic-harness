@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from core import tasks
+from core import copilot_events, tasks
 
 from . import common, perfdata, perfreview
 
@@ -59,7 +59,26 @@ def ranked(rows: Dict[str, Dict[str, Any]], by: str = "aiu") -> List[Dict[str, A
     return found[:TOP]
 
 
+STOPS = ("failed", "refused", "held", "asked", "stopped", "retry", "compaction", "intervention")  # every time the agent did not go on by itself, in this order on the table
+# failed: a call that failed · refused: the gate refused it · held: a card waited for the person · asked: the agent asked the person (ask_user) · stopped: it ended its turn on a
+# question (a guess from its last words) · retry: the same call again after a failure · compaction: the chat was summed up · intervention: the person stepped in unasked
+
+
+def stop_rows(found: Dict[str, Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The stops table: one row per kind, zeros kept (a zero is a fact too)."""
+    return [{"kind": kind, "times": found.get(kind, {}).get("times", 0), "tasks": len(found.get(kind, {}).get("tasks", ())), "example": found.get(kind, {}).get("example", "")}
+            for kind in STOPS]
+
+
+def stop(found: Dict[str, Dict[str, Any]], kind: str, task: str, example: str) -> None:
+    item = found.setdefault(kind, {"times": 0, "tasks": set(), "example": ""})
+    item["times"] += 1
+    item["tasks"].add(task)
+    item["example"] = item["example"] or perfdata.clip(f"{task.rsplit('/', 1)[-1]}: {example}", 120)
+
+
 def free_layer(root: Path, names: List[str]) -> Dict[str, Any]:
+    stops: Dict[str, Dict[str, Any]] = {}
     refused: Dict[str, Dict[str, Any]] = {}
     failed: Dict[str, Dict[str, Any]] = {}
     tried: Dict[str, Dict[str, Any]] = {}
@@ -80,6 +99,10 @@ def free_layer(root: Path, names: List[str]) -> Dict[str, Any]:
         aiu += evidence["totals"].get("aiu") or 0.0
         calls = {call["id"]: call for call in evidence["calls"]}
         for call in evidence["calls"]:
+            if call["outcome"] in ("failed", "refused", "held"):
+                stop(stops, call["outcome"], name, f"{call['id']} {call['tool']}: {shape(call['error']) or shape(call['args'])}")
+            elif call.get("person") and call["tool"].lower() in copilot_events.HUMAN_TOOLS:
+                stop(stops, "asked", name, f"{call['id']} {shape(call['args'])}")
             if call["outcome"] == "refused":
                 gate = call.get("gate") or {}
                 where = " · ".join(item for item in (gate.get("system"), gate.get("env")) if item)
@@ -87,7 +110,12 @@ def free_layer(root: Path, names: List[str]) -> Dict[str, Any]:
                 group(refused, key, name, call, call.get("aiu") or 0.0)
             elif call["outcome"] == "failed":
                 group(failed, f"{call['tool']}: {shape(call['error'])}", name, call, call.get("aiu") or 0.0)
+        for prompt in evidence["prompts"]:
+            if prompt.get("asked_in_text"):
+                stop(stops, "stopped", name, f"p{prompt['n']} {perfdata.flat(prompt.get('words') or '')}")
         for fact in evidence["facts"]:
+            if fact["fact"] in ("retry", "compaction", "intervention"):
+                stop(stops, fact["fact"], name, f"{fact['id']} {fact.get('note') or ''}")
             if fact["fact"] in ("retry", "repeat"):
                 first = calls.get(fact["calls"][0], {})
                 group(tried, f"{fact['fact']} · {first.get('tool', '?')}", name, first, sum(calls.get(ident, {}).get("aiu") or 0.0 for ident in fact["calls"][1:]))
@@ -105,7 +133,7 @@ def free_layer(root: Path, names: List[str]) -> Dict[str, Any]:
     context = [{"part": row["part"], "owner": row["owner"], "tasks": row["tasks"], "per_call": sorted(row["per_call"])[len(row["per_call"]) // 2],
                 "aiu": round(row["aiu"], 2), "share": round(row["aiu"] / paid, 3) if paid else 0.0} for row in parts.values()]
     return {
-        "tasks": counted, "no_record": skipped, "aiu": round(aiu, 2),
+        "tasks": counted, "no_record": skipped, "aiu": round(aiu, 2), "stops": stop_rows(stops),
         "refused": ranked(refused), "failed": ranked(failed), "tried_again": ranked(tried),
         "cold": ranked(cold)[0] if cold else None,
         "context": sorted(context, key=lambda row: -row["aiu"]), "tool_groups": dict(sorted(servers.items(), key=lambda pair: -pair[1])),
@@ -175,3 +203,20 @@ def run(root: Path, days: int = 0) -> Dict[str, Any]:
             continue
         (reviews if data.get("reviews") else work).append(name)
     return {"days": days or None, "free": free_layer(root, work), "reviewed": reviewed_layer(root, reviews)}
+
+
+def text(result: Dict[str, Any]) -> str:
+    """`--all` at a terminal: the stops table first (one screen, for a photo), then the rest as usual. Any other result of the command: the usual text."""
+    from core import render
+
+    free = result.get("free") if isinstance(result, dict) else None
+    if not isinstance(free, dict) or "stops" not in free:
+        return render.render(result)
+    days = f", last {result['days']} days" if result.get("days") else ""
+    head = f"Stops across {free['tasks']} tasks{days} ({free['no_record']} with no record on this computer)"
+    rows = [("kind", "times", "tasks", "example")] + [(row["kind"], str(row["times"]), str(row["tasks"]), row["example"] or "-") for row in free["stops"]]
+    wide = [max(len(row[col]) for row in rows) for col in range(3)]
+    lines = [head, ""] + ["  ".join(row[col].ljust(wide[col]) if col < 3 else row[col] for col in range(4)).rstrip() for row in rows]
+    rest = dict(result, free={key: value for key, value in free.items() if key != "stops"})
+    return "\n".join(lines) + "\n\n" + render.render(rest)
+

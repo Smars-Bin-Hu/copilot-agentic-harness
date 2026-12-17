@@ -554,7 +554,8 @@ def interventions(out: Dict[str, Any]) -> None:
         said_before = [item["at"] for item in out["prompts"] if item["n"] < prompt["n"] and item["origin"] in ("create", "person", "editor")]
         since = said_before[-1] if said_before else 0.0
         waited = any(call["outcome"] == "held" and since <= call["at"] < prompt["at"] for call in out["calls"] if not call["agent"])  # a call held for the person since their last words: these words answer it
-        prompt["answers"] = (bool(last) and asked(last[-1]["text"])) or waited
+        prompt["asked_in_text"] = bool(last) and asked(last[-1]["text"])  # the agent ended its turn on a question (a guess from its last words): it stopped for the person
+        prompt["answers"] = prompt["asked_in_text"] or waited
         prompt["intervention"] = not prompt["answers"]
         if prompt["intervention"]:  # the span to look at: from the person's last words before it (or the opening) to it
             said_before = [item["n"] for item in out["prompts"] if item["n"] < prompt["n"] and item["origin"] in ("create", "person", "editor")]

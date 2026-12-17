@@ -34,7 +34,7 @@ All are needed before switching on. `cannot_turn_on` of `harness task autorun st
 
 - The session holds a task at the full tier (it has a `TODO.md`).
 - `PLAN.md` is approved by the user and has not changed since.
-- `TODO.md` has open steps, written as in [the preparation list](references/prepare.md).
+- `TODO.md` has open steps, written as in [todo-steps.md](../harness-my-task/references/todo-steps.md) (the same for every plan).
 - Independent checks may be on or off. Off, the checkpoints are self-checks.
 
 ## Step-by-Step Workflows
@@ -47,7 +47,7 @@ All are needed before switching on. `cannot_turn_on` of `harness task autorun st
 
 1. Run `harness task autorun status` and look at `cannot_turn_on`.
 2. **Ask the questions first, with the skill `generic-grill-me`, before you plan.** Ask until no doubt is left: nobody can be asked while it runs, and every open point costs a parked step later.
-3. Write `REQ.md`, `PLAN.md` and `TODO.md` as in [prepare.md](references/prepare.md). Give the hard steps a `(model: x)`.
+3. Write `REQ.md`, `PLAN.md` and `TODO.md` as in [prepare.md](references/prepare.md); a plan that is approved already keeps `PLAN.md`, and only its steps are checked.
 4. Show the user `TODO.md`. The plan must be approved by the person, and autorun switched on by the person, before you go on.
 5. Tell them what they come back to: one list of questions (asked once, answered all at once), then the whole diff to approve. Then stop and wait.
 

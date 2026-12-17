@@ -490,7 +490,7 @@ _NOT_FLAT = re.compile(r"[(){}\[\]`]|\|\||[-+*/]=|\+\+|(?<=\w)--(?![\w-])|--(?=\
 
 
 def _drive_spot(path: str, base: str = "") -> str:
-    """(smars-beta) The path as a file on a network drive (`gate.drives.spot`), or "" (also when that cannot be told: then it is looked at as before)."""
+    """The path as a file on a network drive (`gate.drives.spot`), or "" (also when that cannot be told: then it is looked at as before)."""
     try:
         from . import drives as drivegate
 
@@ -512,7 +512,7 @@ def _file_state(path: str, names: List[str], ctx: _Ctx, folders: Optional[List[s
     bases = list(folders or []) + [os.path.join(ctx.cwd or ".", item) for item in reversed(ctx.dirs)] + [ctx.cwd or "", root or "."]
     for base in bases:
         on_drive = _drive_spot(path, base)
-        if on_drive:  # (smars-beta) a file on a network drive: read once, with a time limit, never looked at here (a server that does not answer must not hang the hook)
+        if on_drive:  # a file on a network drive: read once, with a time limit, never looked at here (a server that does not answer must not hang the hook)
             from . import drives as drivegate
 
             read, unread = drivegate.tree(on_drive)
@@ -709,7 +709,7 @@ def _identities(name: str, ctx: "_Ctx") -> set:
     out: set = set()
     bases = pinfiles.bases(Path(str(ctx.root)), Path(str(ctx.folder)) if ctx.folder else Path(str(ctx.root)), ctx.cwd, ctx.line) if ctx.root is not None else [Path(ctx.cwd or ".")]
     shaped = procenv.expanduser(name.replace("\\", "/") if os.sep == "/" and not re.match(r"^[A-Za-z]:", name) else name)
-    if _drive_spot(name):  # (smars-beta) a file on a network drive is compared by its name: nothing is asked of the server
+    if _drive_spot(name):  # a file on a network drive is compared by its name: nothing is asked of the server
         return {name.replace("\\", "/").lower()}
     for base in bases:
         if _drive_spot(name, str(base)):
@@ -810,7 +810,7 @@ def _output_bases(ctx: "_Ctx") -> List[str]:
     folders = [ctx.cwd or str(ctx.root or ".")]
     for target in ctx.dirs:
         full = procenv.expanduser(target)
-        if not _SPECIAL.search(target) and "$" not in target and _drive_spot(target):  # (smars-beta) a folder on a network drive is not looked at: the line goes there
+        if not _SPECIAL.search(target) and "$" not in target and _drive_spot(target):  # a folder on a network drive is not looked at: the line goes there
             folders = [target]
         elif not _SPECIAL.search(target) and "$" not in target and os.path.isabs(full) and os.path.isdir(procenv.anchored(full)):
             folders = [full]

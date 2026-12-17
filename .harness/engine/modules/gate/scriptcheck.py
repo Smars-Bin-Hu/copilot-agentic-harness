@@ -414,7 +414,7 @@ def _read(path: str, ctx: "external._Ctx") -> Optional[str]:
             on_drive = drivegate.spot(path, base)
         except Exception:  # noqa: BLE001 - help only: looked at as before
             on_drive = ""
-        if on_drive:  # (smars-beta) a file on a network drive: read once, with a time limit, never looked at here
+        if on_drive:  # a file on a network drive: read once, with a time limit, never looked at here
             return drivegate.body(on_drive)
         full = os.path.normpath(os.path.join(base or ".", procenv.expanduser(path.replace("\\", "/") if os.sep == "/" and not re.match(r"^[A-Za-z]:", path) else path)))
         if not os.path.isfile(procenv.anchored(full)):  # a relative name is read from the folder the hook's process was in

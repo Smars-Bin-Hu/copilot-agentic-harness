@@ -1037,7 +1037,7 @@ def set_allow(root: Path, raw_task: str, name: str, on: bool, interactive: Optio
     task = task_ops.resolve(root, raw_task)
     from core import netdrives
 
-    drive = netdrives.may_open(root, name) if not isinstance(system, dict) else None  # (smars-beta) a network drive of the Windows server pack opens like a connection, DEV and IST only
+    drive = netdrives.may_open(root, name) if not isinstance(system, dict) else None  # a network drive of the Windows server pack opens like a connection, DEV and IST only
     if drive is not None:
         if on and drive:
             raise CommandError(drive)
@@ -1080,7 +1080,7 @@ def set_allow_set(root: Path, raw_task: str, names: List[str], interactive: Opti
     already = set(kept.get(ALLOW_KEY) or {}) if isinstance(kept.get(ALLOW_KEY), dict) else set()
     for name in [one for one in wanted if one not in already]:  # only what is newly ticked is checked: one opened before may stay as it is
         system = systems.get(name)
-        drive = netdrives.may_open(root, name) if not isinstance(system, dict) else None  # (smars-beta) a network drive: DEV and IST open, QAT and PROD do not
+        drive = netdrives.may_open(root, name) if not isinstance(system, dict) else None  # a network drive: DEV and IST open, QAT and PROD do not
         if drive is not None:
             if drive:
                 raise CommandError(drive)

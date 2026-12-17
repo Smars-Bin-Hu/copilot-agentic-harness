@@ -221,7 +221,7 @@ def _find_lines(found: Dict[str, Any], how_of: Optional[Dict[str, str]] = None) 
         about = one["about"] or one["label"]
         how = how_of.get(one["alias"]) or one.get("how") or ""  # 1.7.38 (C13 FR 6): how to call it, one line, so the agent does not have to find the server anywhere else
         drive = one.get("drive") or {}
-        if drive:  # (smars-beta) a network drive: its letter, the folder on the server, the server
+        if drive:  # a network drive: its letter, the folder on the server, the server
             about = one["about"]
             lines.append(f"{one['alias']}  ({one['type_label']}{where})  " + say("drives.find.line", letter=drive.get("letter") or "-", folder=drive.get("folder") or drive.get("share") or "-", server=drive.get("server") or "-") + (f" ({about})" if about else ""))
             if drive.get("state"):

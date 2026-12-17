@@ -9,6 +9,20 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.49 (2026-12-17)
+
+The gate's files changed: accept the guardrail files again after the upgrade.
+
+### Added
+
+- **Windows servers and network drives** (tool pack `winserver` 0.2.0, off until the knowledge base turns it on; Windows only). **Settings → Connections → Network drives** lists the drives this computer has, with the server and the shared folder each points to. You say which system and environment a drive is; the agent then works with its files. Reads run; a write or a script waits for you unless the task opened the drive; QAT and PROD are read only. The password stays on this computer. Nothing runs on the server itself. See [Configure](03-configure.md#network-drives-of-a-windows-server).
+- **+ Add and Disconnect.** The board connects a new shared folder to a letter and sets it up in one go, and takes a drive off this computer again. A drive you disconnected stays off until you press **Connect**.
+
+### Fixed
+
+- The list of a drop-down was white in the dark theme.
+- When a connection could not be deleted, the reason in the window did not look like an error.
+
 ## 1.9.48 (2026-12-17)
 
 The gate's files changed: accept the guardrail files again after the upgrade.

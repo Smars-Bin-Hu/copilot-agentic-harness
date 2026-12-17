@@ -45,7 +45,7 @@ IDENTITY_FIELDS = ("account", "password", "keyfile", "token")
 OWN_FIELDS = ("type", "env", "auth", "label", "about", "access")  # what a server of the person's own has besides the kind's fields (1.7.38: `about`, one line the agent finds it by; 1.8.51: `access`, `read-only` when its account only reads)
 TEST_SECONDS = 15
 TOOL_TEST_SECONDS = 60  # a program that keeps its own sign-in (`az`) is slow to start; a type may set `test.timeout` itself (1.7.19)
-VIAS = ("cli", "mcp", "drive")  # how a connection of the type is reached: a program in the terminal, or an MCP server VS Code runs (1.7.17); `drive` (smars-beta, winserver pack): a network drive, reached with any command through its letter
+VIAS = ("cli", "mcp", "drive")  # how a connection of the type is reached: a program in the terminal, or an MCP server VS Code runs (1.7.17); `drive` (winserver pack): a network drive, reached with any command through its letter
 ENVS = ("dev", "ist", "qat", "prod", "none")  # none (1.7.13): a ticket board or a pipeline service, which has no environments
 
 
@@ -746,7 +746,7 @@ def calls(root: Path, every: bool = False) -> List[Dict[str, Any]]:
         kind = known.get(str(server.get("type")))
         if not kind or kind.get("via") == "mcp" or type_problems(kind) or server.get("env") not in ENVS:
             continue
-        if kind.get("via") == "drive":  # (smars-beta) a network drive is told of only where the pack is on and the computer has drive letters
+        if kind.get("via") == "drive":  # a network drive is told of only where the pack is on and the computer has drive letters
             if drives is None:
                 from . import netdrives
 
@@ -815,7 +815,7 @@ def describe(root: Path, alias: str, servers: Optional[Dict[str, Dict[str, Any]]
     """What `find` knows of one connection: `{alias, type, type_label, env, label, about, repos, domains}` (the fields the company wrote for finding it; no secret, no sign-in)."""
     server = (listed(root) if servers is None else servers).get(alias) or {}
     kind = (types(root) if kinds is None else kinds).get(str(server.get("type"))) or {}
-    if kind.get("via") == "drive":  # (smars-beta) a network drive: its letter, server and folder; no command line
+    if kind.get("via") == "drive":  # a network drive: its letter, server and folder; no command line
         from . import netdrives
 
         drive = netdrives.saved(root).get(alias) or {}
@@ -951,7 +951,7 @@ def test(root: Path, alias: str, given: Dict[str, str], server: Optional[Dict[st
     identity = given_identity(kind, server, given)
     if saved and not identity:
         identity = identity_of(read_env(root), alias, kind, server)
-    if kind.get("via") == "drive":  # (smars-beta) a network drive: Windows connects to its folder with the account, no command line
+    if kind.get("via") == "drive":  # a network drive: Windows connects to its folder with the account, no command line
         from . import netdrives
 
         return netdrives.test(root, str(server.get("share") or ""), identity)
@@ -1206,7 +1206,7 @@ def share(root: Path, aliases: List[str]) -> Dict[str, Any]:
     added, packs_added = [], []
     for alias in aliases:
         entry = here.get(alias)
-        if not entry or not entry.get("own") or entry.get("type") == "netdrive":  # (smars-beta) a network drive stays on this computer
+        if not entry or not entry.get("own") or entry.get("type") == "netdrive":  # a network drive stays on this computer
             raise ValueError(say("connections.share.notown", alias=alias))
         if alias in listed_now:
             raise ValueError(say("connections.share.taken", alias=alias))
@@ -1226,7 +1226,7 @@ def export(root: Path, names: Optional[List[str]] = None) -> Dict[str, Any]:
     """The person's own connections in the form of `connections.json` (contracts/toolpack/connections.md), to put in the company pack or a file. Never an
     account, a password or a key file."""
     picked = {alias: {key: value for key, value in entry.items() if key not in ("own", "alias") + IDENTITY_FIELDS}
-              for alias, entry in listed(root).items() if entry.get("own") and (not names or alias in names) and entry.get("type") != "netdrive"}  # (smars-beta) a network drive stays on this computer
+              for alias, entry in listed(root).items() if entry.get("own") and (not names or alias in names) and entry.get("type") != "netdrive"}  # a network drive stays on this computer
     return {"connections": picked}
 
 
@@ -1440,7 +1440,7 @@ def host_identities(root: Path) -> Dict[str, Any]:
         if identity.get("account") and identity.get("password"):
             account = (str(identity["account"]), str(identity["password"]))
     drives = ""
-    if account:  # (smars-beta) a host with a Windows account runs in a logon session of its own: the person's drives are not there, so the helper connects the saved DEV and IST ones in it
+    if account:  # a host with a Windows account runs in a logon session of its own: the person's drives are not there, so the helper connects the saved DEV and IST ones in it
         try:
             from . import netdrives
 
@@ -1484,7 +1484,7 @@ def run_as(root: Path, alias: str, argv: List[str], classify: Callable[[str], Li
         line = subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
     if delivery(kind, server)["identity"] != "netonly":  # the output streams to the terminal as it comes
         return subprocess.run(line, shell=True, env={**os.environ, **variables(kind, server, identity)}).returncode, ""  # noqa: S602 - the agent's own command, judged by the gate
-    try:  # (smars-beta) a drive of the same account that the command names is connected in its new logon session first
+    try:  # a drive of the same account that the command names is connected in its new logon session first
         from . import netdrives
 
         line = netdrives.as_prefix(root, line, str(identity.get("account") or "")) + line

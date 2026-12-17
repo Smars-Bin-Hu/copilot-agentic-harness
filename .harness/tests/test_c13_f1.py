@@ -863,7 +863,7 @@ class WordsOfTheBoardTests(unittest.TestCase):
         connection of one's own is for good, so it asks first in a window of the page (no browser confirm), with the focus on Cancel."""
         text = (WEB / "servers.js").read_text(encoding="utf-8")
         self.assertNotIn("window.confirm(", text)
-        self.assertEqual(text.count("undoLine(") - 1, 4, "one Undo for: an edit or an add, a delete, Forget my (or the program's) sign-in, a sign-in left over")
+        self.assertEqual(text.count("undoLine(") - 1, 6, "one Undo for: an edit or an add, a delete, Forget my (or the program's) sign-in, a sign-in left over, a network drive whose setup was cleared; and the same line says when an Undo left a drive connected")
         ask = text[text.index("function deleteAsk(row, names, env)"):]
         ask = ask[:ask.index("\n  }\n")]
         self.assertIn("quietly(() => no.focus());", ask)

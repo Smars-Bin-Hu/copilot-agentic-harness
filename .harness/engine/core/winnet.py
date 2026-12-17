@@ -1,10 +1,12 @@
-"""The Windows calls for network drives, in one place (smars-beta, Windows server pack). Python's own ctypes on mpr.dll, no package, no `net use`.
+"""The Windows calls for network drives, in one place (Windows server pack). Python's own ctypes on mpr.dll, no package, no `net use`.
 
   letters()   every drive letter of this logon session that names a shared folder (`WNetGetConnectionW`): `{"Y:": {"remote", "connected"}}`. Local calls only.
   user(name)  the account a connection uses (`WNetGetUserW`).
   connect()   connect a letter (or no letter: a test) to a shared folder with an account and a password (`WNetAddConnection2W`), in a thread with a time limit:
               a server that does not answer never holds the caller. The password goes to Windows and nowhere else.
-  cancel()    take a connection away again (`WNetCancelConnection2W`).
+  cancel()    take a connection away again (`WNetCancelConnection2W`); never by force: with a file open on it Windows refuses. `forget`: Windows does not bring it back at the next sign-in.
+  look()      open a connected folder once, as a look into it does, with a time limit: an account may be let in and still not see the folder.
+  free()      the letters nothing uses on this computer.
 
 Windows keeps drive letters per logon session. One server takes one account per session (error 1219). A drive may point below a share (`\\\\srv\\e$\\Feeds`).
 
@@ -45,14 +47,19 @@ PASSWORD_EXPIRED = 1330
 ACCOUNT_DISABLED = 1331
 ACCOUNT_LOCKED = 1909
 NOT_CONNECTED = 2250
+OPEN_FILES = 2401
+DEVICE_IN_USE = 2404
 
 REFUSED = frozenset((INVALID_PASSWORD, LOGON_FAILURE, ACCOUNT_RESTRICTION, PASSWORD_EXPIRED, ACCOUNT_DISABLED, ACCOUNT_LOCKED))  # the account or its password was refused: never tried again by itself
 DOWN = frozenset((TIMEOUT, BAD_NETPATH, BAD_NET_NAME, SEM_TIMEOUT, NO_NET_OR_BAD_PATH, NO_NETWORK, CONNECTION_REFUSED, NETWORK_UNREACHABLE, 59, 64))
 TAKEN = frozenset((ALREADY_ASSIGNED, ALREADY_REMEMBERED))
 
 
+LETTERS = tuple(chr(code) + ":" for code in range(ord("Z"), ord("C"), -1))  # offered for a new drive, from Z: down; never A:, B:, C:
+
+
 def word(code: int) -> str:
-    """One word for an answer: ok, denied, other-account, taken, down, noaccess, failed."""
+    """One word for an answer: ok, denied, other-account, taken, down, noaccess, busy, failed."""
     if code == OK:
         return "ok"
     if code in REFUSED:
@@ -65,6 +72,8 @@ def word(code: int) -> str:
         return "down"
     if code == ACCESS_DENIED:
         return "noaccess"
+    if code in (OPEN_FILES, DEVICE_IN_USE):
+        return "busy"
     return "failed"
 
 
@@ -110,6 +119,7 @@ class WinNet:
     """mpr.dll through ctypes. Windows only."""
 
     RESOURCETYPE_DISK = 1
+    CONNECT_UPDATE_PROFILE = 1
     CONNECT_TEMPORARY = 4
 
     def __init__(self) -> None:
@@ -165,8 +175,23 @@ class WinNet:
             return int(self.mpr.WNetAddConnection2W(self.ctypes.byref(resource), password or None, account or None, self.CONNECT_TEMPORARY))
         return _with_limit(run, seconds)
 
-    def cancel(self, name: str) -> int:
-        return _with_limit(lambda: int(self.mpr.WNetCancelConnection2W(letter_of(name) or name, 0, False)), 5.0)
+    def cancel(self, name: str, forget: bool = False) -> int:
+        return _with_limit(lambda: int(self.mpr.WNetCancelConnection2W(letter_of(name) or name, self.CONNECT_UPDATE_PROFILE if forget else 0, False)), 5.0)
+
+    def look(self, remote: str, seconds: float) -> int:
+        def run() -> int:
+            try:
+                with os.scandir(remote.rstrip("\\") + "\\") as found:
+                    next(found, None)
+                return OK
+            except OSError as error:
+                return int(getattr(error, "winerror", 0) or (ACCESS_DENIED if isinstance(error, PermissionError) else -2))
+        return _with_limit(run, seconds)
+
+    def free(self) -> List[str]:
+        bits = int(self.ctypes.windll.kernel32.GetLogicalDrives())  # type: ignore[attr-defined]
+        held = self.letters()  # a remembered drive that is not connected has no bit, and its letter is not free
+        return [letter for letter in LETTERS if not bits >> (ord(letter[0]) - 65) & 1 and letter not in held]
 
     def address(self, server: str, seconds: float = 2.0) -> Tuple[str, List[str]]:
         """The full name and the addresses of a server (DNS), within a time limit: ("", []) when it does not answer."""
@@ -204,8 +229,8 @@ def _dns(server: str, seconds: float) -> Tuple[str, List[str]]:
 
 class FakeNet:
     """Drives and servers from a JSON file, as Windows would answer:
-    `{"drives": {"Y:": {"remote", "account", "connected"}}, "servers": {"app-dev-01": {"accounts": {"testcorp\\\\dev-user": "<password>"}, "down": false, "hang": 0, "full": "...", "addresses": ["10.0.0.5"], "also": []}},
-      "deviceless": [{"remote", "account"}], "calls": [...]}`. Every connect is logged in `calls` without its password (the tests read it)."""
+    `{"drives": {"Y:": {"remote", "account", "connected"}}, "servers": {"app-dev-01": {"accounts": {"testcorp\\\\dev-user": "<password>"}, "down": false, "hang": 0, "walls": ["\\\\app-dev-01\\e$"], "full": "...", "addresses": ["10.0.0.5"], "also": []}},
+      "deviceless": [{"remote", "account"}], "disks": ["D:"], "calls": [...]}`. `walls`: folders no account may open; a drive with `busy` has a file open; `hang_look`: seconds a look takes. Every connect is logged in `calls` without its password (the tests read it)."""
 
     _lock = threading.Lock()
 
@@ -272,18 +297,39 @@ class FakeNet:
             return ACCOUNT_LOCKED
         if (server.get("accounts") or {}).get(account.lower()) != password:
             return INVALID_PASSWORD
+        if FakeNet._walled(server, remote) and server.get("wall_at") != "look":
+            return ACCESS_DENIED
         others = [item for item in list(data["drives"].values()) + data["deviceless"] if server_of(item.get("remote", "")) == server_of(remote) and item.get("connected", True) is not False]
         if any(str(item.get("account") or "").lower() != account.lower() for item in others):
             return CREDENTIAL_CONFLICT
         return OK
 
-    def cancel(self, name: str) -> int:
+    @staticmethod
+    def _walled(server: Dict[str, Any], remote: str) -> bool:
+        return unc(remote).lower() in [unc(one).lower() for one in server.get("walls") or []]
+
+    def look(self, remote: str, seconds: float) -> int:
+        data = self._read()
+        server = data["servers"].get(server_of(remote)) or {}
+
+        def run() -> int:
+            time.sleep(float(server.get("hang_look") or 0))
+            return ACCESS_DENIED if self._walled(server, remote) else OK
+        return _with_limit(run, seconds)
+
+    def free(self) -> List[str]:
+        data = self._read()
+        return [letter for letter in LETTERS if letter not in data["drives"] and letter not in (data.get("disks") or [])]
+
+    def cancel(self, name: str, forget: bool = False) -> int:
         with self._lock:
             data = self._read()
             letter = letter_of(name)
             if letter:
                 if letter not in data["drives"]:
                     return NOT_CONNECTED
+                if data["drives"][letter].get("busy"):
+                    return OPEN_FILES
                 data["drives"].pop(letter)
             else:
                 before = len(data["deviceless"])

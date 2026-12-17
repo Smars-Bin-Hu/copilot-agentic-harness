@@ -71,7 +71,7 @@ from core.paths import cli_command
 
 WEB = Path(__file__).resolve().parent / "web"
 MARKS = re.compile("|".join(re.escape(mark) for mark in ("<!--REFRESH-->", "<!--ICON-->", "<!--TITLE-->", "<!--NOSCRIPT-->", "/*THEME*/", "/*CSS*/", "<!--DATA-->", "/*JS*/")))
-TEXT_PREFIXES = ("settings.", "report.", "board.", "insight.", "unit.", "task.kind.", "task.tier.", "task.waiting.", "desk.", "stage.", "setup.", "wizard.", "acct.", "menu.", "dock.", "term.", "connections.", "machine.", "tools.", "super.", "waits.", "send.refused.", "acts.", "serve.refused.request", "ui.", "br.", "create.refused.", "ts.", "task.name.")  # ui., br. (front-end rework 2026-12), create.refused. (forms: a refusal of Create is put under its field): the shared parts and the board list; waits. (1.8.5): starting, error, being created, display name, on every page
+TEXT_PREFIXES = ("settings.", "report.", "board.", "insight.", "unit.", "task.kind.", "task.tier.", "task.waiting.", "desk.", "stage.", "setup.", "wizard.", "acct.", "menu.", "dock.", "term.", "connections.", "machine.", "tools.", "super.", "waits.", "send.refused.", "acts.", "serve.refused.request", "ui.", "br.", "create.refused.", "ts.", "task.name.", "drives.")  # drives.: the Network drives block of Connections; ui., br. (front-end rework 2026-12), create.refused. (forms: a refusal of Create is put under its field): the shared parts and the board list; waits. (1.8.5): starting, error, being created, display name, on every page
 
 
 def say(key: str, /, **values: Any) -> str:

@@ -376,7 +376,7 @@ class Host:
                     return self.status()
                 popen_now = netonly.popen(account, password, str(held.get("drives") or ""))
             else:
-                popen_now = self.netonly_popen(account, password, **({"before": str(held["drives"])} if held.get("drives") else {}))  # (smars-beta) the drives' helper, started before the host in its session
+                popen_now = self.netonly_popen(account, password, **({"before": str(held["drives"])} if held.get("drives") else {}))  # the drives' helper, started before the host in its session
         arguments = [code, "agent", "host", "--new-instance", "--foreground", "--user-data-dir", str(home / "user"), "--server-data-dir", str(home / "server"),
                      "--connection-token-file", str(target), "--idle-timeout", str(IDLE_TIMEOUT)]
         popen: Dict[str, Any] = {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "stdin": subprocess.DEVNULL, "env": env}

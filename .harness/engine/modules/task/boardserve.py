@@ -418,14 +418,14 @@ def servers_view(root: Path, vscode_open: bool) -> Dict[str, Any]:
                      "untested": bool(saved) and reached == reach.UNKNOWN and (seen.get(f"{alias}:{server.get('env', '')}") or {}).get("why") in (conn_core.UNTESTED, conn_core.UNTESTED_SLOW),
                      "untested_why": "no-answer" if bool(saved) and reached == reach.UNKNOWN and (seen.get(f"{alias}:{server.get('env', '')}") or {}).get("why") == conn_core.UNTESTED_SLOW else ""})  # 1.7.38: `who` is the name a passed test answered with (a token has no account of its own to show); `untested`: kept, and no test has reached the system since
     kinds_out = {name: {"label": kind.get("label", name), "env": kind.get("env") or "", "fields": kind.get("fields") or {}, "auth": {mode: {"label": (spec or {}).get("label", mode), "identity": (spec or {}).get("identity", ""), "login": (spec or {}).get("login", "")} for mode, spec in (kind.get("auth") or {}).items()}}
-                 for name, kind in known.items() if not conn_core.type_problems(kind) and kind.get("via") != "drive"}  # (smars-beta) a network drive is not added here: the harness finds it (`net use`, then Network drives)
+                 for name, kind in known.items() if not conn_core.type_problems(kind) and kind.get("via") != "drive"}  # a network drive is not added here: the harness finds it (`net use`, then Network drives)
     try:
         broken = conn_core.faults(root)
     except Exception:  # noqa: BLE001 - a note must not break the window
         broken = []
     fault = {"file": broken[0]["file"], "problem": str(broken[0]["problem"])[:240], "text": say("connections.list_fault", file=broken[0]["file"], problem=str(broken[0]["problem"])[:240])} if broken else None  # 1.7.38 (C13 FR 3): the list cannot be read: the window says so, and does not call a saved sign-in left over
     try:
-        drives = netdrives.view(root)  # (smars-beta) the Network drives block; `on` false: the pack is off or this is not Windows, and the page draws nothing
+        drives = netdrives.view(root)  # the Network drives block; `on` false: the pack is off or this is not Windows, and the page draws nothing
     except Exception as error:  # noqa: BLE001 - a fault of the drives block never takes the other connections away
         sys.stderr.write("drives block: %s\n" % (str(error)[:300],))  # for the log; the page gets plain words
         drives = {"on": True, "rows": [], "fault": say("drives.fault")}
@@ -470,6 +470,7 @@ class Board:
         self.setup_job.on_done = lambda: self.bundle_job.kick(True)
         self.tested: Dict[str, Any] = {}  # alias -> (the values that passed a test, when): Servers saves only those (1.7.10)
         self.conn_undo: Dict[str, Tuple[float, Dict[str, Optional[str]]]] = {}  # (front-end rework 2026-12) code -> (when, the .env keys a change of the Connections page wrote, as they were): Undo, memory only
+        self.drive_undo: Dict[str, Tuple[str, str]] = {}  # the code of an Undo -> the letter and folder of a network drive the same press added
         self.short_kept: Optional[Dict[str, Any]] = None
         self.short_at = 0.0
         self.kb_view = kbview.View(root)
@@ -2849,7 +2850,7 @@ class Board:
                 raise ValueError(say("connections.alias.bad", alias=alias))
             if own.get("env") not in ("dev", "ist", "qat", "prod", "none"):  # prod too (1.8.40): the gate lets only reads run there, whatever the account may do
                 raise ValueError(say("connections.own.env.none"))
-            if own.get("type") == netdrives.TYPE:  # (smars-beta) a network drive is not added by hand: the harness finds it (`net use`, then Settings, Connections, Network drives)
+            if own.get("type") == netdrives.TYPE:  # a network drive is not added by hand: the harness finds it (`net use`, then Settings, Connections, Network drives)
                 raise ValueError(say("drives.add.no"))
         stamp = hashlib.sha256(json.dumps([alias, given, own], sort_keys=True).encode("utf-8")).hexdigest()
         if step.startswith("drive-"):
@@ -2904,7 +2905,9 @@ class Board:
             if not kept or time.time() - kept[0] > UNDO_SECONDS:
                 raise ValueError(say("connections.undo.late"))
             conn_core.restore(self.root, kept[1])
-            return {"undone": True}
+            added = self.drive_undo.pop(str(data.get("undo") or ""), None)  # a drive this page added: its letter goes too
+            cut = netdrives.disconnect(self.root, *added) if added else "ok"
+            return {"undone": True, "words": "" if cut == "ok" else say("drives.undo.left", letter=added[0])}
         if step == "forget-tool":  # the sign-in of a program shared by the connections of a type (1.7.37)
             before = conn_core.snapshot(self.root)
             conn_core.forget_tool(self.root, str(data.get("program") or ""))
@@ -2932,8 +2935,9 @@ class Board:
         raise ValueError(say("serve.refused.request"))
 
     def drive_step(self, step: str, data: Dict[str, Any]) -> Dict[str, Any]:
-        """(smars-beta, Windows server pack) The Network drives block: `drive-test` (the account and password typed, or the sign-in of another connection, `from`, read here and never sent back),
-        `drive-save` (only what passed a test in the last 15 minutes, the same values; name `<system>-<env>-files`), `drive-remove`, `drive-connect` (one saved drive on its letter now)."""
+        """(Windows server pack) The Network drives block: `drive-test` (the account and password typed, or the sign-in of another connection, `from`, read here and never sent back),
+        `drive-save` (only what passed a test in the last 15 minutes, the same values; name `<system>-<env>-files`), `drive-remove`, `drive-connect` (one saved drive on its letter now),
+        `drive-disconnect` (a letter of Windows goes, saved or not; `netdrives.disconnect`). `add`: a drive Windows does not have yet: Save also connects it, and Undo takes both back."""
         import hashlib
 
         if not netdrives.active(self.root):
@@ -2943,6 +2947,9 @@ class Board:
             said = netdrives.connect(self.root, alias, "board")
             key = "drives.word." + said  # ok, already, taken, denied, other-account, down, noaccess, failed, none
             return {"alias": alias, "result": said, "words": say(key) if key in messages.table("en") else said}
+        if step == "drive-disconnect":
+            said = netdrives.disconnect(self.root, str(data.get("letter") or ""), str(data.get("share") or ""))
+            return {"result": said, "words": "" if said == "ok" else say("drives.cut." + (said if said in ("busy", "moved", "down") else "failed"), letter=str(data.get("letter") or "-")[:8])}
         if step == "drive-remove":
             alias = str(data.get("alias") or "")
             if alias not in netdrives.saved(self.root):
@@ -2957,7 +2964,15 @@ class Board:
             raise ValueError(say("drives.f.system.max", max=netdrives.SYSTEM_MAX))
         if drive["env"] not in netdrives.ENVS or not re.fullmatch(r"[a-z][a-z0-9-]*", drive["system"]) or not netdrives.norm(drive["share"]):
             raise ValueError(say("drives.f.env.none") if drive["env"] not in netdrives.ENVS else say("drives.test.share") if not netdrives.norm(drive["share"]) else say("drives.f.system.bad"))
-        old = str(data.get("old") or "")
+        add = data.get("add") is True
+        if add:
+            drive["letter"] = netdrives.winnet.letter_of(drive["letter"])
+            held = netdrives.holder(self.root, drive["share"])
+            if held:
+                raise ValueError(say("drives.add.twin", holder=held))
+            if drive["letter"] not in netdrives.free_letters(self.root):
+                raise ValueError(say("drives.add.taken", letter=drive["letter"] or "-"))
+        old = "" if add else str(data.get("old") or "")
         old = old if old in netdrives.saved(self.root) else ""
         source = str(data.get("from") or "")
         typed = {key: str(data.get(key) or "") for key in ("account", "password")}
@@ -2989,7 +3004,12 @@ class Board:
             before = conn_core.snapshot(self.root)
             name = netdrives.save(self.root, netdrives.name_for(self.root, drive["system"], drive["env"], keep=old), own, given, old)
             self.tested.pop(key, None)
-            return {"saved": name, "undo": self.keep_undo(before)}
+            code = self.keep_undo(before)
+            if not add:
+                return {"saved": name, "undo": code}
+            said = netdrives.connect(self.root, name, "board")
+            self.drive_undo[code] = (drive["letter"], drive["share"])
+            return {"saved": name, "undo": code, "letter": drive["letter"], "result": said, "words": "" if said in ("ok", "already") else say("drives.word." + said)}
         raise ValueError(say("serve.refused.request"))
 
     def keep_undo(self, before: Dict[str, str]) -> str:
@@ -2998,6 +3018,7 @@ class Board:
         now = time.time()
         for code in [code for code, (at, _) in self.conn_undo.items() if now - at > UNDO_SECONDS]:
             self.conn_undo.pop(code, None)
+            self.drive_undo.pop(code, None)
         if not back:
             return ""
         code = secrets.token_hex(8)
@@ -5433,7 +5454,7 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
     sync_on_start(root)
     start_update(root)
     try:
-        netdrives.autoconnect(root)  # (smars-beta) the saved DEV and IST drives that are not connected: once, in the background, each with a time limit; nothing waits for it
+        netdrives.autoconnect(root)  # the saved DEV and IST drives that are not connected: once, in the background, each with a time limit; nothing waits for it
     except Exception:  # noqa: BLE001 - a helper: the board starts whatever it does
         pass
     link.start()  # the thread only; the board does not wait for VS Code

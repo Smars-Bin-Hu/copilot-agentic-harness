@@ -208,7 +208,7 @@ def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: d
     if verdict is None:
         return None
     permission, why = verdict
-    if permission == "ask" and any(env in ("PROD", "QAT") for _name, env in drivegate.named(ctx.root, event.command)):  # (smars-beta) on a network drive of QAT or PROD the agent only reads: what a rule holds there is refused
+    if permission == "ask" and any(env in ("PROD", "QAT") for _name, env in drivegate.named(ctx.root, event.command)):  # on a network drive of QAT or PROD the agent only reads: what a rule holds there is refused
         return Decision(permission="deny", reason=rules.terminal_denied(why, event.command), facts={"kind": "drive-refused"})
     if permission == "ask" and _open_task(ctx):
         return check_terminal_ask(event, ctx, policy, why, compiled)  # 1.9.4 (step 4): a command a rule holds is a card of the board; with no task open there is no page to draw it on, and the host asks as before
@@ -364,7 +364,7 @@ def check_terminal_ask(event: HookEvent, ctx: Context, policy: dict, why: str, c
     task = data["task"] if data else None
     cwd = event.cwd or ""
     extra = {"system": termcard.SYSTEM, "env": "", "verb": held_program(event.command, compiled, why) or "run", "target": "", "task": task or "", "cwd": cwd, "named": True, "holds": [], "why": why, "folder": termcard.folder_of(cwd)}
-    if offers and task:  # (smars-beta) a network drive the task has not opened: the card's Open button opens it
+    if offers and task:  # a network drive the task has not opened: the card's Open button opens it
         extra["offers"] = offers
     try:
         code = approvals.request(ctx.root, event.surface, event.session_id, event.command, minutes, file=approvals.ACTIONS, extra=extra, call_id=event.call_id)
@@ -919,7 +919,7 @@ def named_servers(event: HookEvent, ctx: Context) -> Optional[Decision]:
     except Exception:  # noqa: BLE001 - a reminder must not get in the way
         return None
     told = ctx.module_state(NAME).setdefault("told", [])
-    drive_text = drivegate.told(ctx.root, text, told, prompt=True)  # (smars-beta) a network drive the prompt names by its letter, server, folder or name
+    drive_text = drivegate.told(ctx.root, text, told, prompt=True)  # a network drive the prompt names by its letter, server, folder or name
     if not found:
         return Decision(context=drive_text) if drive_text else None
     told.extend(one["alias"] for one in found if one["alias"] not in told)  # the details are given: the first call to it needs not give them again
@@ -931,7 +931,7 @@ def first_reach(event: HookEvent, ctx: Context) -> Optional[Decision]:
     tool pack's skill and program, whether the sign-in is saved, and whether the person opened it for this task. A connection a prompt named has had them already. A call that was held did not
     run: the card and the hold message speak then, and the details come with the next call that does. Never in the way of anything."""
     try:
-        drive_text = drivegate.told(ctx.root, event.command or "", ctx.module_state(NAME).setdefault("told", []))  # (smars-beta) a network drive the command reached, once
+        drive_text = drivegate.told(ctx.root, event.command or "", ctx.module_state(NAME).setdefault("told", []))  # a network drive the command reached, once
     except Exception:  # noqa: BLE001
         drive_text = ""
     found = _first_reach(event, ctx)
@@ -1359,14 +1359,14 @@ def _judge_part(ctx: Context, part: Any, said: Dict[str, Any], cwd: str, line: s
     read = checker.read_for(part, ctx.root, cwd)
     task = ctx.state.get("active_task")
     systems = "\n".join(said["systems"])
-    text = checker.blob(own, read) + ("\n" + where if drivegate.remote(where) else "")  # (smars-beta) a part run in a folder of a network drive reaches that drive
+    text = checker.blob(own, read) + ("\n" + where if drivegate.remote(where) else "")  # a part run in a folder of a network drive reaches that drive
     envs = checker.environments(ctx.root, text + "\n" + systems)
     if "PROD" not in envs and checker.is_prod(checker.environments(ctx.root, before + "\n" + systems)):
         envs.append("PROD")
     line_envs = checker.environments(ctx.root, before + "\n" + systems)
     locked = checker.is_prod(envs) or "QAT" in envs
     floor = bool(scriptcheck.DB_WRITES.search(checker.blob(own, read)) or FLOOR_WRITES.search(checker.blob(own, read)))
-    floor = floor or bool(drivegate.WRITE_WORDS.search(text) and any(env in ("PROD", "QAT") for _name, env in drivegate.named(ctx.root, text)))  # (smars-beta) the same floor for a drive of PROD or QAT
+    floor = floor or bool(drivegate.WRITE_WORDS.search(text) and any(env in ("PROD", "QAT") for _name, env in drivegate.named(ctx.root, text)))  # the same floor for a drive of PROD or QAT
     if said["kind"] in ("read", "write") and scriptcheck.db_write(own, ctx.root, where, (ctx.root / str(task)) if task else None):  # the code found a database write the model did not: the code's word is the floor
         floor = True
         if not (said["kind"] == "read" and locked):  # (A10) on PROD and QAT a "read" stays a read: the floor below makes it a card, not a refusal
@@ -1544,7 +1544,7 @@ def _handle_call(event: HookEvent, ctx: Context, policy: dict, compiled: Compile
 
 
 def _drive_line(event: HookEvent, ctx: Context, policy: dict, compiled: Compiled, found: Optional[targets.Targets], unreadable: Optional[BaseException]) -> Optional[Decision]:
-    """(smars-beta) A line that names a saved network drive (`gate.drives`). The closed list decides it (the rules the table does not take still hold it first: a protected file,
+    """A line that names a saved network drive (`gate.drives`). The closed list decides it (the rules the table does not take still hold it first: a protected file,
     a refused program); a line the list does not hold goes on as any other (the checker reads it part by part). With no checker such a line is a card, refused when it names a drive
     of QAT or PROD and is no plain read. None: the line goes on as any other."""
     drivegate.begin()

@@ -3111,7 +3111,7 @@
       for (const file of item.files || []) lines.push(h("div", {class: "sub tr-file", title: file.path}, t("desk.trace.decision.file", {path: file.path, sha: file.sha})));
     } else if (item.what === "dismissed") {
       head = [h("b", null, t("desk.trace.decision.dismissed")), " ", code];
-      const why = item.reason ? t("desk.outbox.reason." + item.reason) : t("desk.outbox.reason.none");
+      const why = item.reason ? (Object.prototype.hasOwnProperty.call(TEXT, "desk.outbox.reason." + item.reason) ? t("desk.outbox.reason." + item.reason) : String(item.reason)) : t("desk.outbox.reason.none");  // a reason the page has no text for is shown as it is, never as a key
       mark = tag(why, "");
       if (item.note) lines.push(h("div", {class: "sub"}, item.note));
       if (item.text) lines.push(h("div", {class: "sub"}, item.text));

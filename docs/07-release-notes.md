@@ -26,6 +26,8 @@ The gate's files changed: accept the guardrail files again after the upgrade.
 - A `sqlcmd -i` file that does not exist is named as the reason; it was called a write.
 - An approval card, the one for a changed plan included, sometimes showed only after the page was loaded again.
 - A bare `git stash` was taken for a read.
+- The file after a lone `<>` in a command was taken for a word of the call, such as `--check`.
+- When a task was closed, a command still waiting for approval showed an internal name as its reason; it now says the task was closed.
 
 ## 1.9.47 (2026-12-16)
 

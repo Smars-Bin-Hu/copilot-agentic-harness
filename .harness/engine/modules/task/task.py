@@ -403,12 +403,14 @@ def finish_text(task: str, data: Dict[str, Any]) -> str:
 
 
 def step_of(root: Path, task: str, data: Dict[str, Any]) -> str:
-    """Which step `next_step` gives: handoff, test_agent, plan, approve_req, approve, promote_done or approved. The prompt's rules leave out of the task's fixed rules what this step already says."""
+    """Which step `next_step` gives: handoff, test_agent, test, plan, approve_req, approve, promote_done or approved. The prompt's rules leave out of the task's fixed rules what this step already says."""
     handed = data.get("handoff") if isinstance(data.get("handoff"), dict) else {}
     if handed.get("what"):  # handed to the person: their result comes before any next step
         return "handoff"
     if data.get("kind") == "test" and isinstance(data.get("test_runner"), dict) and any(value == "agent" for value in data["test_runner"].values()):
         return "test_agent"
+    if data.get("kind") == "test":  # a test task writes nothing back: it has no plan and no DEV/ (the board asks for none either, tasklife B65)
+        return "test"
     if not tasks.plan_digest(root, task):
         return "plan"
     if not tasks.plan_approved(root, task, data):
@@ -432,6 +434,8 @@ def _next_step(root: Path, task: str, data: Dict[str, Any]) -> str:
     if step == "test_agent":
         mine = ", ".join(sorted(env for env, value in data["test_runner"].items() if value == "agent"))
         return say("task.step.test_agent", envs=mine, task=task)
+    if step == "test":
+        return say("task.step.test", task=task) + page
     if step == "plan":
         return say("task.step.plan", plan=plan, dev=dev, task=task, finish=finish) + page
     if step == "approve_req":

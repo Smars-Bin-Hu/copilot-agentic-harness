@@ -72,7 +72,7 @@ flowchart LR
     J --> K([Committed and pushed to a branch; nothing merged.<br/>You press Accept: the board closes the task, the report is written])
 ```
 
-A task of another kind has fewer steps: a root cause analysis or a design ends in a document (`RCA.md`, `DESIGN.md`), with no plan and no write-back. A test task has a guide and a step for each environment: you run it, bring the results back, and the agent judges them. These tasks end when the agent hands in a short summary and the task shows **to accept**: you press **Accept and close**, or **Not yet** and say what is missing. The agent never asks "close the task?": closing is your acceptance. A question or a chore on a ticket ends the same way.
+A task of another kind has fewer steps: a root cause analysis or a design ends in a document (`RCA.md`, `DESIGN.md`), with no plan and no write-back. A test task has a guide and a step for each environment: you run it, bring the results back, and the agent judges them. It has no plan: a script it runs in an environment is kept in `TEST/scripts/`, and each run still goes through the gate. These tasks end when the agent hands in a short summary and the task shows **to accept**: you press **Accept and close**, or **Not yet** and say what is missing. The agent never asks "close the task?": closing is your acceptance. A question or a chore on a ticket ends the same way.
 
 You can put any task aside (pause), take it up again (resume), or let the agent work down `TODO.md` without stopping to ask (autorun, beta: a scheduler and a worker for each step, checkpoints, one spend limit, questions asked once at the end). A closed task can be opened again, or archived out of the repository.
 

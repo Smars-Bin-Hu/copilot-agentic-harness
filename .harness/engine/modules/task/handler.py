@@ -110,7 +110,7 @@ def keep_review(ctx: Context, data: Dict[str, Any], number: Optional[int]) -> Di
 
 # Once the plan is approved, the step text beside the fixed rule says where code, notes and checks go, word for word: the fixed rule leaves that part out then.
 # In every other step the fixed rule is whole: "DEV/ after the plan is approved" stays in the rule while the plan is not approved (a command prints the step text alone, so that text keeps it all).
-WHERE = {"approved": "task.inject.where.approved"}
+WHERE = {"approved": "task.inject.where.approved", "test": "task.inject.where.test"}  # a test task has no plan: its rule names TEST/scripts/, not DEV/
 
 
 def task_text(ctx: Context, data: Dict[str, Any]) -> str:

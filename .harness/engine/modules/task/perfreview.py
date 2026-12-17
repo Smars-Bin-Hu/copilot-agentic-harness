@@ -101,10 +101,11 @@ def credits_lines(evidence: Dict[str, Any]) -> List[str]:
     total, reread = found["total"], found["reread"]
     lines = [f"{credits_text(total)} Credits in all" + (f"; {found['unpriced_calls']} calls have no price and are in none of the lines below" if found.get("unpriced_calls") else ""),
              "by cause: " + cause_line(found["cause"], total)]
-    sub = reread["total"] - reread["main"]
+    checker = reread.get("checker") or 0.0
+    sub = reread["total"] - reread["main"] - checker
     lines.append(f"re-reading in all {credits_text(reread['total'])} ({pct(reread['share'])}) = cache read + written again after the cache ran out + rewritten while the cache was alive; the main agent's {credits_text(reread['main'])}"
-                 + (f", the subagents' {credits_text(sub)}" if credits_text(sub) != "0.00" else ""))
-    who = [(found["who"][key], word) for key, word in (("main", "main agent"), ("subagents", "subagents"), ("small", "Copilot's small calls"), ("compaction", "compaction")) if credits_text(found["who"][key]) != "0.00"]
+                 + (f", the subagents' {credits_text(sub)}" if credits_text(sub) != "0.00" else "") + (f", the gate checker's {credits_text(checker)}" if credits_text(checker) != "0.00" else ""))
+    who = [(found["who"].get(key, 0.0), word) for key, word in (("main", "main agent"), ("subagents", "subagents"), ("checker", "the harness's own gate checker"), ("small", "Copilot's small calls"), ("compaction", "compaction")) if credits_text(found["who"].get(key, 0.0)) != "0.00"]
     lines.append("by who: " + ", ".join(f"{word} {credits_text(value)} ({pct(value / total if total else 0.0)})" for value, word in sorted(who, reverse=True)))
     if len(found["models"]) > 1:
         lines.append("by model: " + ", ".join(f"{item['model'] or '?'} {credits_text(item['total'])} ({pct(item['total'] / total if total else 0.0)})" for item in found["models"]))

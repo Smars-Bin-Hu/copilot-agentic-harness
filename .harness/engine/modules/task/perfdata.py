@@ -29,7 +29,7 @@ import pickle
 import re
 import threading
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from core import copilot_events, messages, redact, render, tasks
 from core.logs import read_session
@@ -47,6 +47,7 @@ RESULT_CHARS = 400  # the result kept on a call; the whole of it (up to CONTEXT_
 THOUGHT_CHARS = 2000
 PROMPT_CHARS = 4000
 CONTEXT_CHARS = 20000  # one piece of context
+CHECKER_NAME = "gate checker"  # the `agent` of a model call of the harness's own checker: it is in the Credits, and it is no subagent
 PLATFORM_CHARS = 200000  # Copilot's system prompt: long, once per session
 SIMILAR = 0.6  # word overlap of two commands that are the same try
 RETRY_WITHIN = 3  # calls after a failure looked at for the same try
@@ -215,6 +216,7 @@ def read_rows(path: Path, session: str, out: Dict[str, Any]) -> bool:
     model_of: Dict[str, str] = {}  # toolCallId -> the model call whose message asked for it
     thought_of: Dict[str, str] = {}
     last_usage: Dict[str, Dict[str, Any]] = {}  # per agent: the latest model call, not yet tied to its message
+    checkers: Set[str] = set()  # the `agentId`s of the harness's own checks
     last_hook: Dict[Tuple[str, str], str] = {}  # (agent session, hook type) -> the text last added: the same text again is not kept
     compacting: Dict[str, Any] = {}
     any_row = False
@@ -247,9 +249,14 @@ def read_rows(path: Path, session: str, out: Dict[str, Any]) -> bool:
             if kind == "subagent.started" and agent_id:
                 out["agents"][agent_id] = {"id": agent_id, "name": str(data.get("agentDisplayName") or data.get("agentName") or "subagent"), "at": at, "by": str(data.get("toolCallId") or ""), "main": session}
                 continue
-            if agent_id and agent_id not in out["agents"]:
+            if copilot_events.is_checker(kind, data):  # the harness's own checker: no subagent, and what it was given and said is not the agent's work. Its model calls count (`who` checker)
+                out["agents"].pop(agent_id, None)
+                checkers.add(agent_id)
+            if agent_id in checkers and kind != "session.usage_record":
+                continue
+            if agent_id and agent_id not in out["agents"] and agent_id not in checkers:
                 out["agents"][agent_id] = {"id": agent_id, "name": "subagent", "at": at, "by": "", "main": session}
-            agent = out["agents"][agent_id]["name"] if agent_id else ""
+            agent = CHECKER_NAME if agent_id in checkers else out["agents"][agent_id]["name"] if agent_id else ""
             where = agent_id or session
             if kind == "user.message":
                 if agent_id:

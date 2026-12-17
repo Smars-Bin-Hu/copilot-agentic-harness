@@ -422,7 +422,8 @@ def log_section(root: Path, data: Dict[str, Any]) -> List[str]:
     lines = ["", say("log.section.title", session_id=session_id), ""]
     if not rows:
         return lines + [say("log.section.none")]
-    children = child_sessions(root, surface, session_id, data["created_at"])
+    checkers = {row["agent_type"] for row in rows if row.get("checker_agent") and row.get("agent_type")}  # the harness's own checks: their sessions are none of the agent's subagents
+    children = [child for child in child_sessions(root, surface, session_id, data["created_at"]) if child["rows"][0].get("agent_type") not in checkers]
     every = rows + [row for child in children for row in child["rows"]]
     since = data["created_at"]
     window = [row for row in every if row.get("at", "") >= since]
@@ -432,7 +433,7 @@ def log_section(root: Path, data: Dict[str, Any]) -> List[str]:
         "held": sum(1 for row in window if is_held(row)),
         "ask": sum(1 for row in window if row.get("decision") == "ask"),
         "block": sum(1 for row in window if row.get("decision") == "block"),
-        "subagent": sum(1 for row in window if row.get("event") == "SubagentStart"),
+        "subagent": sum(1 for row in window if row.get("event") == "SubagentStart" and not row.get("checker_agent")),
     }
     items = [say("log.count.item", name=say(f"log.count.{name}"), number=number) for name, number in counted.items()]
     lines.append(say("log.count.line", counts=say("list.comma.wide").join(items)))

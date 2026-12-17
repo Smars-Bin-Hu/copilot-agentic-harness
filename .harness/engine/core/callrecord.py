@@ -65,6 +65,8 @@ def build(
         "modules": ran,
         "decision": outcome,
     }
+    if event.checker:
+        record["checker_agent"] = True  # the harness's own checker, not a subagent of the agent: the counts of subagents leave it out
     if event.tool_kind:
         record["tool_kind"] = event.tool_kind
     if event.call_id:

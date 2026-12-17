@@ -10,7 +10,7 @@ Where each figure comes from (all of it exists already; only the sum by date is 
                                and counts on the days it ran (a prompt on Monday that the person answers on Thursday waited on each of the days between). The report and this window give the same figures; a wait that is still running is not in them.
   tasks                        tasks with a prompt in the period, closed ones too; `delivered` of them were closed in it (an event `close` of the task's own record).
   split.super                  the super agent's own spend of the days (`Brain.history` for the days that ended, today's record for today).
-  split.subagents              what the subagents of the tasks spent on those days: the `session.usage_record` rows of the Copilot events file that carry an `agentId`, summed by the day of their time. The rest of the credits is the tasks'.
+  split.subagents              what the subagents of the tasks spent on those days: the `session.usage_record` rows of the Copilot events file that carry an `agentId`, summed by the day of their time, the harness's own checker left out. The rest of the credits is the tasks'.
   top                          up to TOP tasks with the most credits in the period, with the model of their prompts that cost most.
 
 Cost: a task is looked at only when it may have a prompt in the period (open, or touched since the period began). Its prompts are kept by the task's record and events files, so a second look is a dictionary read; a task that moved is
@@ -22,7 +22,7 @@ from __future__ import annotations
 import threading
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from core import copilot_events, tasks
 
@@ -34,7 +34,7 @@ KEEP = 400  # tasks the cache holds
 
 _lock = threading.Lock()
 _kept: Dict[Tuple[str, str], Tuple[Any, Dict[str, Any]]] = {}  # (root, task) -> (the signature of what it was made from, its figures)
-_scanned: Dict[str, Tuple[int, int, Dict[str, float]]] = {}  # events file -> (position, size, nano by local day of the subagents' usage rows)
+_scanned: Dict[str, Tuple[int, int, Dict[str, float], Set[str]]] = {}  # events file -> (position, size, Credits by local day of the subagents' usage rows, the ids of the harness's own checks)
 
 
 def day_of(moment: Optional[float]) -> str:
@@ -61,22 +61,24 @@ def subagent_days(path: Path) -> Dict[str, float]:
     except OSError:
         return {}
     with _lock:
-        pos, seen, days = _scanned.get(key, (0, -1, {}))
+        pos, seen, days, checkers = _scanned.get(key, (0, -1, {}, set()))
     if size == seen:
         return days
     got = autorun_spend.lines_of(path, pos if size >= seen else 0)
     if got is None:
         return days
     rows, end = got
-    days = dict(days) if size >= seen else {}
+    days, checkers = (dict(days), set(checkers)) if size >= seen else ({}, set())
     for row in rows:
-        if row.get("type") != "session.usage_record" or not row.get("agentId"):
+        if copilot_events.is_checker(str(row.get("type") or ""), row["data"] if isinstance(row.get("data"), dict) else {}):
+            checkers.add(str(row.get("agentId") or ""))
+        if row.get("type") != "session.usage_record" or not row.get("agentId") or str(row["agentId"]) in checkers:
             continue
         at = copilot_events.seconds(row.get("timestamp"))
         if at is not None:
             days[day_of(at)] = days.get(day_of(at), 0.0) + autorun_spend.nano_of(row) / copilot_events.NANO
     with _lock:
-        _scanned[key] = (end, size, days)
+        _scanned[key] = (end, size, days, checkers)
     return days
 
 

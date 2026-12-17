@@ -249,7 +249,7 @@ def subagents(root: Path, session: str, since: float, limit: int = MAX_SUBAGENTS
                 lines = handle.read().splitlines()
             out: Dict[str, Tuple[str, str, float]] = {}
             for line in lines[1:] if stat.st_size > EVENTS_TAIL else lines:
-                if b'"subagent.started"' not in line:
+                if b'"subagent.started"' not in line and b'"subagent.selected"' not in line:
                     continue
                 try:
                     row = json.loads(line)
@@ -258,7 +258,9 @@ def subagents(root: Path, session: str, since: float, limit: int = MAX_SUBAGENTS
                 data = row.get("data") if isinstance(row, dict) and isinstance(row.get("data"), dict) else {}
                 at = copilot_events.seconds(row.get("timestamp")) if isinstance(row, dict) else None
                 agent = str(row.get("agentId") or "") if isinstance(row, dict) else ""
-                if agent and at is not None:
+                if copilot_events.is_checker(str(row.get("type") or ""), data):
+                    out.pop(agent, None)  # the harness's own checker: its checks are on the calls they were made for
+                elif agent and at is not None and row.get("type") == "subagent.started":
                     out[agent] = (agent, _clip(data.get("agentName") or data.get("agentType") or "subagent")[:40], at)
             if len(_found) >= 50:
                 _found.clear()

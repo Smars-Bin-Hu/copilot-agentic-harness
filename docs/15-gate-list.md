@@ -157,7 +157,7 @@ A `cd` earlier in the line is followed: `cd <task> && rm DEV/x.md` is the same d
 
 ### Deleting a folder or a pattern in `DEV/`
 
-The checker reads these first too, and they wait for you when it is off. Any other delete that it reads (outside `DEV/`, or a file of the task itself such as `REQ.md`) waits for you.
+The checker reads these first too, and they wait for you when it is off. So does a delete in code run with `-c` or `-e` (`python3 -c "import shutil; shutil.rmtree(...)"`, 2026-12-17; before, it always waited). Any other delete that it reads (outside `DEV/`, or a file of the task itself such as `REQ.md`) waits for you.
 
 | Command | Shell | Why |
 |---|---|---|

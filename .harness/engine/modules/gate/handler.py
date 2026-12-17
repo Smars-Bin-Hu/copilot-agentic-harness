@@ -313,7 +313,8 @@ def lists_verdict(event: HookEvent, ctx: Context, compiled: Compiled, protect: A
     if deleted:
         if deleted[0] == "deny":
             return "deny", deleted[1], rules.terminal_denied(deleted[1], command)
-        keep(("ask", deleted[1], ""))
+        if not compiled.handing:  # (2026-12-17) with the checker on it reads the code like `rm`: a delete in the task's DEV/ passes, any other waits; the root or a system folder stays refused above
+            keep(("ask", deleted[1], ""))
     if readings.failed(command):  # 1.9.4 review (10): a reading that raised is not skipped: pass is strict
         keep(("ask", messages.text("gate.list.unreadable"), ""))
     lines, unreadable = listrules.hidden_lines(command)

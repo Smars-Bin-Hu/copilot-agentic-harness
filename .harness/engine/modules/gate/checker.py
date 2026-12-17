@@ -258,7 +258,7 @@ def _item(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 def answer_of(raw: Any, command: str, cwd: str, ids: Any) -> Optional[Dict[str, Any]]:
     """The checker's answer the extension put in the payload, for the parts `ids` of this command: `{unavailable, ms, model, parts: {id: answer}}`; None for none (or the mark that
     it can ask). Strict: an answer for another command, or with no list of parts (an old extension), is an error for every part; a part with no item, two items, or an item that
-    is malformed gets an error, which is a card and never a pass. An item for an id that was not asked counts for nothing."""
+    is malformed gets an error, which is a card and never a pass. An item for an id that was not asked counts for nothing; `[2]` is the part 2 (the request prints the ids in brackets, and the model sometimes copies them)."""
     if not isinstance(raw, dict) or "id" not in raw:
         return None
     ids = [str(item) for item in ids]
@@ -277,6 +277,7 @@ def answer_of(raw: Any, command: str, cwd: str, ids: Any) -> Optional[Dict[str, 
     twice = set()
     for raw_item in items:
         key = raw_item.get("id") if isinstance(raw_item, dict) else None
+        key = key[1:-1] if isinstance(key, str) and key not in ids and key[:1] == "[" and key[-1:] == "]" else key
         if not isinstance(key, str) or key not in ids:
             continue
         if key in found:

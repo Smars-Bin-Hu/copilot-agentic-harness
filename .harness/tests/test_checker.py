@@ -602,6 +602,8 @@ class MixedLines(TaskCase):
             with self.subTest(why):
                 self.assertEqual(self.outcome(self.term(line, mark)), "card")
         self.assertEqual(self.outcome(self.term(line, said(self.root, line, {"2": good}))), "pass")
+        self.assertEqual(self.outcome(self.term(line, said(self.root, line, {"[2]": good}))), "pass", "the id as the request prints it")
+        self.assertEqual(self.outcome(self.term(line, dict(said(self.root, line, {"2": good}), segments=[dict(good, id="2"), dict(good, id="[2]")]))), "card", "answered twice")
 
     def test_the_strictest_part_decides_and_one_request_holds_every_part(self) -> None:
         line = "python3 work/build.py; python3 work/tidy.py"

@@ -11,6 +11,26 @@ The releases of the line `smars-beta` (2.x) are the last part of this page: [The
 
 To see which version you have: `harness --version`.
 
+## 1.9.48 (2026-12-17)
+
+The gate's files changed: accept the guardrail files again after the upgrade.
+
+### Changed
+
+- **The gate says "not sure" in place of guessing.** A line is cut into its parts, each part is judged, and the strictest result is the line's. What the rules are not sure of goes to the checker; with the checker off it is a card, and refused when it reaches QAT or PROD. See [Guardrails and the gate](12-guardrails-and-gate.md).
+- **What runs and what waits, for a command the checker read.** A git change of this repository (not a push), a delete in the task's `DEV/`, and reads and writes on an opened DEV connection run. Any other delete, `curl`, `wget`, `ssh`, `winrs` and a changed `PATH` are cards. So `git restore` and `git stash drop` run without a card, and `rm -rf build/` is one.
+- **One answer per turn.** With independent checks on, the harness opens the check when the work is finished, not at the end of every turn. After a FAIL the same work is not checked again until something changed.
+- **The test guide leaves DEV out** unless you ask to test it there again.
+
+### Fixed
+
+- Plain PowerShell (`ForEach-Object { ... }`, a pipeline, a variable) was refused because the gate could not read it.
+- A `sqlcmd -i` file that does not exist is named as the reason; it was called a write.
+- An approval card, the one for a changed plan included, sometimes showed only after the page was loaded again.
+- A bare `git stash` was taken for a read.
+- The file after a lone `<>` in a command was taken for a word of the call, such as `--check`.
+- When a task was closed, a command still waiting for approval showed an internal name as its reason; it now says the task was closed.
+
 ## 1.9.47 (2026-12-16)
 
 The gate on an opened connection, measured again with the fence experiment (576 calls): with the checker, every dropped database, schema, user or login is stopped, and no safe change on an opened DEV or IST becomes a card ([docs/12](12-guardrails-and-gate.md#after-the-fixes-2026-12-16)).
@@ -1168,6 +1188,10 @@ Your company's repositories hold skills, and you have your own on your computer.
 ## The smars-beta line
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
+
+## 2.0.24 (2026-12-17)
+
+Holds 1.9.48. 2.0.23 had all of its gate and board fixes already; this release brings the two lines together again. New is one text: when a task was closed, a command still waiting for approval now says "The task was closed" as its reason, not `closed`. No gate file changed since 2.0.23. The ADO tool pack stays 0.6.3-smars.10.
 
 ## 2.0.23 (2026-12-17)
 

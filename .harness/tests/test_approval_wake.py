@@ -468,7 +468,7 @@ class PageTests(WakeCase):
                 self.assertIn(f"desk.outbox.reason.{reason}", table, lang)
                 self.assertIn(f"outbox.reason.{reason}", table, lang)
                 self.assertIn(f"wait.approval.follow.{reason}", table, lang)
-            for key in ("desk.outbox.reason.none", "desk.outbox.reason.title", "desk.outbox.reason.line.ph", "desk.outbox.reason.go", "desk.outbox.agent.wait", "desk.outbox.agent.ended", "desk.outbox.told.wait", "desk.outbox.told.steer", "desk.outbox.told.message", "desk.outbox.telling", "desk.outbox.tell.failed", "desk.outbox.tell.left", "wait.approval.follow.none"):
+            for key in ("desk.outbox.reason.none", f"desk.outbox.reason.{outbox.CLOSED}", "desk.outbox.reason.title", "desk.outbox.reason.line.ph", "desk.outbox.reason.go", "desk.outbox.agent.wait", "desk.outbox.agent.ended", "desk.outbox.told.wait", "desk.outbox.told.steer", "desk.outbox.told.message", "desk.outbox.telling", "desk.outbox.tell.failed", "desk.outbox.tell.left", "wait.approval.follow.none"):
                 self.assertIn(key, table, (lang, key))
         self.assertIn('reason, note: note || ""', desk)
         self.assertIn("data-reason", desk)

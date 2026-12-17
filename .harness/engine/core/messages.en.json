@@ -6004,6 +6004,7 @@
   "desk.outbox.reason.connection": "Wrong connection or environment",
   "desk.outbox.reason.later": "Not now",
   "desk.outbox.reason.other_way": "Do it another way",
+  "desk.outbox.reason.closed": "The task was closed",
   "desk.outbox.reason.none": "No reason",
   "desk.outbox.reason.line.ph": "What should change? (optional)",
   "desk.outbox.reason.go": "Do not approve, with this",

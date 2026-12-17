@@ -6004,6 +6004,7 @@
   "desk.outbox.reason.connection": "连接或环境选错了",
   "desk.outbox.reason.later": "现在不做",
   "desk.outbox.reason.other_way": "换个做法",
+  "desk.outbox.reason.closed": "任务已关闭",
   "desk.outbox.reason.none": "不说原因",
   "desk.outbox.reason.line.ph": "要改什么？（可不填）",
   "desk.outbox.reason.go": "带着这句，不同意",

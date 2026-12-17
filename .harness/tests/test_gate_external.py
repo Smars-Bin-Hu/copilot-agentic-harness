@@ -119,6 +119,10 @@ class PowerAssignmentTests(unittest.TestCase):
     def judged(self, command: str, power: bool = True) -> List[tuple]:
         return [(item.system, item.verb, item.unseen, decision) for item, decision in external.classify(command, SYSTEMS, unseen=True, power=power)]
 
+    def test_the_file_after_a_lone_read_write_redirection_is_no_word_of_the_call(self) -> None:
+        for line in (["q", "<>", "--check"], ["q", "2<>", "--check"], ["q", "<>--check"], ["q", "<", "--check"]):
+            self.assertEqual(external._without_redirects(line), ["q"], line)
+
     def test_a_literal_assignment_is_no_call_in_powershell_and_stays_held_elsewhere(self) -> None:
         self.assertEqual(self.judged(self.LINE), [])
         self.assertEqual(self.judged("$e='a b'; cloudctl --sub dev list"), [("cloud", READ, False, ALLOW)])

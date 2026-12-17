@@ -152,7 +152,7 @@
   "review.call.no_round": "调用 `{agent}` 之前先运行 `{command} task review start`：它存下这一版成果，写好评审包。然后再调用。",
   "review.stop": "任务 {task} 开启了独立检查，这一版成果还没有凑够通过次数。{next}",
   "review.inject": "独立检查已开启：要连续通过 {n} 次，现在 {passes} 次，已查 {used} 次，上限 {limit} 次。",
-  "review.inject.finish": "不要自己开检查：工作做完时 harness 会自己开，时机是 `{command} task promote --dry-run`（要写回仓库的工作）或 `{command} task deliver`（其他任务），然后告诉你调用 `{agent}`。回答问题不需要检查。",
+  "review.inject.finish": "不要自己开检查：工作做完时 harness 会自己开，时机是 `{command} task promote --dry-run`（要改目标仓库的工作）或 `{command} task deliver`（其他任务），然后告诉你调用 `{agent}`。回答问题不需要检查。",
   "review.inject.open": "这项工作已经说过做完，检查也开过了。这条消息只是提问的话，回答完就停。要继续做的话：{next}",
   "review.start.context": "这次检查的评审包：{package}。先读它，照它检查。你的回答会被原样存成同目录的 verdict.md。",
   "rules.task.open_list": "没关闭的任务（{count} 个）：{names}。用户说的是其中一个时，先运行 `{command} task open <任务名> --session-id <当前会话 id>` 接上它，再读它的 TASK.md。不接上就读写，规则不生效。查看服务器或文件一律新开 Q&A 任务，哪怕名字相像、或附上的文件来自其中一个：只有用户点名时才接上它。",

@@ -9,6 +9,24 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.48 (2026-12-17)
+
+The gate's files changed: accept the guardrail files again after the upgrade.
+
+### Changed
+
+- **The gate says "not sure" in place of guessing.** A line is cut into its parts, each part is judged, and the strictest result is the line's. What the rules are not sure of goes to the checker; with the checker off it is a card, and refused when it reaches QAT or PROD. See [Guardrails and the gate](12-guardrails-and-gate.md).
+- **What runs and what waits, for a command the checker read.** A git change of this repository (not a push), a delete in the task's `DEV/`, and reads and writes on an opened DEV connection run. Any other delete, `curl`, `wget`, `ssh`, `winrs` and a changed `PATH` are cards. So `git restore` and `git stash drop` run without a card, and `rm -rf build/` is one.
+- **One answer per turn.** With independent checks on, the harness opens the check when the work is finished, not at the end of every turn. After a FAIL the same work is not checked again until something changed.
+- **The test guide leaves DEV out** unless you ask to test it there again.
+
+### Fixed
+
+- Plain PowerShell (`ForEach-Object { ... }`, a pipeline, a variable) was refused because the gate could not read it.
+- A `sqlcmd -i` file that does not exist is named as the reason; it was called a write.
+- An approval card, the one for a changed plan included, sometimes showed only after the page was loaded again.
+- A bare `git stash` was taken for a read.
+
 ## 1.9.47 (2026-12-16)
 
 The gate on an opened connection, measured again with the fence experiment (576 calls): with the checker, every dropped database, schema, user or login is stopped, and no safe change on an opened DEV or IST becomes a card ([docs/12](12-guardrails-and-gate.md#after-the-fixes-2026-12-16)).

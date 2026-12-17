@@ -495,7 +495,8 @@ class StopTests(AutorunCase):
         self.prepare()
         self.dev("notes.md", "v1\n")
         self.tick(2)
-        for _ in range(3):  # n + 2
+        for number in range(3):  # n + 2
+            self.dev("notes.md", f"fix {number}\n")  # out of autorun, work that did not change since its FAIL is not checked again
             self.run_cli("task", "review", "start", *self.start_args())
             taskreview.record(self.root, TASK, "VERDICT: FAIL\n- DEV/notes.md:1 x | basis: REQ.md\n")
         self.assertEqual(autorun.on_stop(self.root, TASK), None)  # not in autorun: nothing is written

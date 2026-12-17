@@ -1,6 +1,6 @@
 # TASK: {name}
 
-> The handover file. A new session reads this file first, then what it points to. Keep it within one screen. Update it every time before you stop.
+> The handover file. A new session reads this file first, then what it points to. Keep it within one screen. Update it every time before you stop: rewrite the old lines, do not append, and delete what no longer holds.
 
 - **Kind**: {kind}
 - **Tier**: {tier}

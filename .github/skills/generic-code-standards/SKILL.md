@@ -34,7 +34,7 @@ The company writes its standards once, in one file. This skill checks the code a
 4. **Write `STANDARDS-CHECK.md`** at the root of the task folder from [standards-check.md](./templates/standards-check.md): per finding the rule, the file and line, what is wrong, and whether the fix is `auto` or `manual`.
 5. **Fix.** Apply `auto` fixes. For `manual` ones, fix those where the answer is clear and stays inside the approved plan; list the rest and ask the user. Change the lines that break a rule and nothing else.
 6. **Run the checks again** on the changed files. Up to two rounds. List what is left and why.
-7. **Tell the user** the counts (found, fixed, left), and what changed. If independent checks are on, the work changed, so `task review start` has to run again; and `task diff` again before the dry run.
+7. **Tell the user** the counts (found, fixed, left), and what changed. If independent checks are on, the work changed, so an earlier pass no longer counts: the dry run opens a new check. Run `task diff` again before the dry run.
 
 ## Gotchas
 

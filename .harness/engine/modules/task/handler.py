@@ -14,8 +14,8 @@
   PostToolUse                      a write inside the task is remembered; a write of its REQ.md or PLAN.md is noted with its time (once a prompt
                                    each, for the stages of the report); the reviewer's answer closes the open check
   Stop                             a task in autorun: the next open step, until a fact says stop (autorun.py);
-                                   once per prompt: the result has not passed its checks; task files were written and
-                                   TASK.md was not; the files written in this prompt have a problem the person would be
+                                   once per prompt: files of the task changed and TASK.md did not;
+                                   the files written in this prompt have a problem the person would be
                                    refused for (filesstop.py); once per session: the knowledge base is not built yet, offer the
                                    next step (kb_offer). A Stop that goes through leaves a mark in the task for the board:
                                    the agent stopped, the person is next. The next prompt takes the mark away
@@ -132,7 +132,7 @@ def task_text(ctx: Context, data: Dict[str, Any]) -> str:
         lines.append(say("task.inject.req", task=name))
     if taskreview.state_of(data)["n"]:  # the count needs the digest of every result file: only when checks are on
         info = taskreview.summary(ctx.root, name, data)
-        lines.append(say("review.inject", n=info["n"], passes=info["passes"], used=info["checks_used"], limit=info["checks_limit"], agent=taskreview.AGENT))
+        lines.append(say("review.inject", n=info["n"], passes=info["passes"], used=info["checks_used"], limit=info["checks_limit"]) + taskreview.prompt_text(ctx.root, name, data))
         if info["changed"]:  # a pass the work changed after: the count alone reads as if it never passed (1.8.59)
             lines.append(taskreview.changed_text(info["changed"]))
     elif taskreview.state_of(data).get("set"):  # the person set it to 0 on the task page: an agent that was told n before is told it is off
@@ -379,6 +379,11 @@ def on_user_prompt(event: HookEvent, ctx: Context) -> Optional[Decision]:
         except Exception:  # noqa: BLE001 - a mark for a list; never in the way of the prompt
             pass
     loose = ticks_before(ctx, data, state["prompt"]) if data is not None else []
+    delivered = ""
+    if data is not None and was_delivered(data):  # read before the mark below takes the delivery aside
+        from . import tasklife
+
+        delivered = "task.delivered.before" if tasklife.delivery_stands(ctx.root, data["task"], data) else "task.delivered.changed"
     if data is not None and (data.get("waiting") or data.get("deliver")):
         mark_waiting(ctx, data, False)  # the person answered (and what was delivered is not, any more)
     if data is not None:
@@ -391,6 +396,8 @@ def on_user_prompt(event: HookEvent, ctx: Context) -> Optional[Decision]:
             pass
     context = prompt_text(ctx, asked)
     if data is not None:
+        if delivered:  # said before it acts, not by a Stop after it answered
+            context = (context + "\n\n" if context else "") + say(delivered)
         news = watched_news(ctx, data, "prompt", "job.prompt.note", "job.prompt.note.lost")  # 1.9: a watched job ended and the person writes first: the result comes with the message
         if news:
             context = (context + "\n\n" if context else "") + news
@@ -626,34 +633,54 @@ def on_review_done(event: HookEvent, ctx: Context) -> Optional[Decision]:
     return Decision(facts={"judge": "reviewer", "verdict": info["verdict"], "kind": "task-review"})
 
 
-def delivered_then_taken(data: Dict[str, Any]) -> bool:
-    """The task was delivered in this round and the person has spoken since (that took the delivery away): what follows is question and answer, not the work."""
-    if isinstance(data.get("deliver"), dict):
+def was_delivered(data: Dict[str, Any]) -> bool:
+    """The agent delivered the work in this round and it is not written back: what the person writes now is a question about it, or a "not yet"."""
+    from . import autorun
+
+    if autorun.is_live(data) or (data.get("promote") or {}).get("state") == "done":
         return False
     last = next((item for item in reversed(data.get("events") or []) if item.get("what") == "deliver"), None)
     return last is not None and last.get("round") == data.get("round")
 
 
-def review_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
-    """The result has not passed its checks: say so once per prompt. Past the limit the agent is to stop and ask the person.
-    Not in the turns after a delivery (1.9.6): the person asks, the agent answers; a question that makes it touch a result file is not a reason for a paid check round."""
-    from . import taskreview
+# A field of TASK.md that still holds the template's text: `- **Status**: <...>` (\uff1a: the full-width colon of the Chinese template). The template has TASK_FILE_FIELDS of them
+_FIELD_UNWRITTEN = re.compile(r"^- \*\*[^*\n]+\*\*[ \t]*[:\uff1a][ \t]*<[^>\n]+>[ \t]*$", re.MULTILINE)
+TASK_FILE_FIELDS = 4  # updated, status, doing now, next step
+MADE_SECONDS = 2.0  # `task new` writes the files of a task one after the other: what is this close to a TASK.md nobody wrote yet came with it
 
-    name = data["task"]
-    if taskreview.state_of(data)["n"] == 0 or data.get("handoff"):
-        return None  # off, or the person's run is not back: a check cannot start yet
-    if delivered_then_taken(data):
-        return None
-    info = taskreview.summary(ctx.root, name, data)
-    if info["waived"] or info["passes"] >= info["n"] or not taskreview.has_something(ctx.root, name, data):
-        return None
-    if not info["pending_round"] and info["checks_used"] >= info["checks_limit"]:
-        return None
-    state = relay(ctx)
-    if state.get("review_reminded"):
-        return None
-    state["review_reminded"] = True
-    return Decision(block=True, reason=say("review.stop", task=name, next=taskreview.next_text(ctx.root, name, data)), facts={"kind": "task_review_missing"})
+
+def task_file_behind(ctx: Context, data: Dict[str, Any], state: Dict[str, Any]) -> bool:
+    """Work was written in this prompt and TASK.md was not. The files are looked at, not only the tool (2026-12-16): a shell command gives the hook no path, so a TASK.md written by one was asked for again,
+    and work written by one was never asked about. Work is a result file (`tasksnap.is_result`), TODO.md or LOG.md: not the person's folders, nor what the harness or a tool leaves there. With an autorun, not TODO.md: the run parks and reopens its steps itself."""
+    task = data["task"]
+    if state["task_file"]:
+        return False
+    since = float(state.get("at") or 0)
+    if not since:  # no prompt of the person was seen in this session: only what the tools said
+        return bool(state["wrote"])
+    from . import tasksnap
+
+    path = tasks.task_file(ctx.root, task)
+    try:
+        written = path.stat().st_mtime
+        made = len(_FIELD_UNWRITTEN.findall(path.read_text(encoding="utf-8-sig", errors="replace"))) >= TASK_FILE_FIELDS
+    except OSError:
+        return bool(state["wrote"])
+    if written >= since and not made:
+        return False
+    if state["wrote"]:
+        return True
+    if made:
+        since = max(since, written + MADE_SECONDS)
+    folder = tasks.task_dir(ctx.root, task)
+    kept = [tasks.LOG_FILE] if isinstance(data.get("autorun"), dict) else [tasks.TODO_FILE, tasks.LOG_FILE]
+    for found in [folder / name for name in kept] + [item for _relative, item in tasksnap.result_files(ctx.root, task)]:
+        try:
+            if found.stat().st_mtime >= since:
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def task_file_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
@@ -665,10 +692,10 @@ def task_file_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
     if isinstance(data.get("deliver"), dict):
         return None  # `task deliver` wrote the Status line of TASK.md itself; the person's next message takes the delivery away (C12 RB-N4)
     state = relay(ctx)
-    if not state["wrote"] or state["task_file"] or state["reminded"]:
+    if state["reminded"] or not task_file_behind(ctx, data, state):
         return None
     state["reminded"] = True
-    return Decision(block=True, reason=say("task.relay.reminder", task=data["task"]), facts={"kind": "task_file_not_updated"})
+    return Decision(block=True, reason=say("task.relay.update", task=data["task"]), facts={"kind": "task_file_not_updated"})
 
 
 def files_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
@@ -688,26 +715,6 @@ def files_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
         return None
     state["files_reminded"] = True
     return Decision(block=True, reason="\n".join(found), facts={"kind": "task_files_problem"})
-
-
-def redeliver_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
-    """The task was delivered, the person went on talking (that took the delivery away), and the agent stops without delivering again: the task would show no "to accept" any more.
-    Said once in a prompt. Not for a development task with a target (its promote is the acceptance), not in autorun, not while the agent waits for an answer or the person's run."""
-    if isinstance(data.get("deliver"), dict) or autorun_running(data) or data.get("handoff"):
-        return None
-    if data.get("kind") in tasks.WRITES_BACK and data.get("target_mode"):
-        return None
-    if (data.get("waiting") or {}).get("why") == "asking":
-        return None
-    if not delivered_then_taken(data):
-        return None
-    state = relay(ctx)
-    if state.get("redelivered"):
-        return None
-    state["redelivered"] = True
-    from . import task as task_ops
-
-    return Decision(block=True, reason=say("task.redeliver", task=data["task"], name=task_ops.name_of(data["task"])), facts={"kind": "task_redeliver"})
 
 
 def write_back_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
@@ -1012,7 +1019,7 @@ def on_stop(event: HookEvent, ctx: Context) -> Optional[Decision]:
     if event.stop_hook_active:
         mark_waiting(ctx, data, True)  # the second Stop of a block: this time the agent does stop
         return None
-    blocks: List[Decision] = [item for item in (wait_stop(ctx, data), review_stop(ctx, data), task_file_stop(ctx, data), files_stop(ctx, data), write_back_stop(ctx, data), redeliver_stop(ctx, data), watch_stop(ctx, data)) if item is not None]
+    blocks: List[Decision] = [item for item in (wait_stop(ctx, data), task_file_stop(ctx, data), files_stop(ctx, data), write_back_stop(ctx, data), watch_stop(ctx, data)) if item is not None]
     if not blocks:  # an offer waits until nothing else is asked of the agent
         blocks = [item for item in (kb_offer_stop(ctx, data),) if item is not None]
     if not blocks:

@@ -57,6 +57,9 @@ class AcceptCase(TaskCase):
     def deliver(self, *extra: str, ok: bool = True) -> Any:
         return self.run_cli("task", "deliver", "--task", NAME, *extra, ok=ok)
 
+    def result(self, name: str, text: str) -> None:
+        (self.root / TASK / name).write_text(text + "\n", encoding="utf-8")
+
     def board(self) -> boardserve.Board:
         board = boardserve.Board(self.root, False, 8796, ["accept", "close", "pause", "resume"])
         board.link = FakeLink()
@@ -140,8 +143,9 @@ class WaitTests(AcceptCase):
         data = self.data()
         self.assertNotIn("deliver", data)
         self.assertFalse(data.get("waiting"))
+        self.result("RCA.md", "v2")
         self.stop()
-        self.assertEqual(self.data()["waiting"]["why"], "stopped", "it stopped again with nothing delivered")
+        self.assertEqual(self.data()["waiting"]["why"], "stopped", "it changed the work and stopped without delivering it")
 
     def test_a_delivery_the_agent_did_not_stop_after_is_taken_away_by_the_next_message_too(self) -> None:
         self.new(kind="rca")
@@ -176,34 +180,13 @@ class WaitTests(AcceptCase):
 
 
 class RedeliverTests(AcceptCase):
-    def blocked(self, result: Dict[str, Any]) -> bool:
-        return result.get("decision") == "block" or result.get("permissionDecision") == "deny"
-
-    def test_after_a_follow_up_the_agent_that_stops_without_delivering_is_told_once_to_deliver_again(self) -> None:
+    def test_after_a_follow_up_that_changed_nothing_the_delivery_stands_and_the_agent_is_not_stopped(self) -> None:
         self.new(kind="rca")
         self.deliver("--summary", SUMMARY)
         self.stop()
         self.prompt("one more question about the second finding")
-        first = self.hook(payload("Stop", SESSION))
-        self.assertTrue(self.blocked(first), "the delivery was taken away and nothing delivers again")
-        self.assertIn("task deliver", json.dumps(first))
-        self.deliver("--summary", SUMMARY)
-        self.stop()
-        self.assertEqual(self.data()["waiting"]["why"], "accept")
-
-    def test_no_reminder_without_an_earlier_delivery_or_when_it_delivered_again(self) -> None:
-        self.new(kind="rca")
-        self.assertFalse(self.blocked(self.hook(payload("Stop", SESSION))), "never delivered: no reminder")
-        self.deliver("--summary", SUMMARY)
-        self.assertFalse(self.blocked(self.hook(payload("Stop", SESSION))), "delivered in this prompt: no reminder")
-
-    def test_the_reminder_is_said_once_in_a_prompt(self) -> None:
-        self.new(kind="rca")
-        self.deliver("--summary", SUMMARY)
-        self.stop()
-        self.prompt("and one more")
-        self.assertTrue(self.blocked(self.hook(payload("Stop", SESSION))))
-        self.assertFalse(self.blocked(self.hook(payload("Stop", SESSION))), "the second Stop of the same prompt stops")
+        self.assertEqual(self.hook(payload("Stop", SESSION)), {})
+        self.assertEqual((self.data()["waiting"]["why"], self.data()["deliver"]["summary"]), ("accept", SUMMARY))
 
 
 class DeliveredWithAnOpenRequirementTests(AcceptCase):

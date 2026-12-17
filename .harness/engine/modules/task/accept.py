@@ -7,7 +7,8 @@
                                           talking in the same task; after it is closed, a new question opens a new task
 
 The mark: `deliver` saves the summary in `task.json`; the Stop hook turns it into the waiting mark `accept` once the agent really stopped; the person's next message takes both away
-(`tasklife.set_waiting`). A test where the person skipped an environment says so in `--skipped`, with the reason: it is shown on the card.
+(`tasklife.set_waiting`). The delivery follows the work, not the chat (2026-12-16): when the agent stops again and the result files are as they were, the delivery is back by itself; changed work is delivered
+again. With independent checks on, the delivery opens the check (`completion.after_deliver`) and the task shows "to accept" once it passed. A test where the person skipped an environment says so in `--skipped`, with the reason: it is shown on the card.
 """
 
 from __future__ import annotations
@@ -67,11 +68,14 @@ def deliver(root: Path, raw_task: str = "", summary: str = "", skipped: Optional
             "at": utc_now(), "summary": text, "skipped": [one_line(line, SKIPPED_CHARS) for line in (skipped or []) if one_line(line, SKIPPED_CHARS)][:SKIPPED_MAX],
             **({"todo_open": one_line(todo_open, 300)} if left else {}),
         }
+        data.pop(tasklife.TAKEN, None)
         task_ops.note(data, "deliver", one_line(text, 100))
         links = tasklife.links_hint(root, data, still_open=True)  # a ticket the task names: the agent may offer to update it in its summary
     mark_done(root, task, "accept.status.delivered")  # the Status line says it now, so the Stop hook has no TASK.md to ask the agent for: that was one more turn for every delivery (C12 RB-N4)
     outbox.agent_left(root, task)  # a call it held and never waited on is left behind now: the task shows "to accept", not "waits for your approval" (1.7.38, C12 TB-03)
-    return {"task": task, "delivered": True, "next": say("accept.delivered") + (" " + links if links else "")}
+    from . import completion  # it needs the task modules
+
+    return {"task": task, "delivered": True, "next": (completion.after_deliver(root, task) or say("accept.delivered")) + (" " + links if links else "")}
 
 
 def view(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:

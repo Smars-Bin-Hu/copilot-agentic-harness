@@ -41,8 +41,9 @@ LANGUAGES = ("en", "zh")
 # say in a call, the call message is the quoted part holding `{package}` (its source is the agent's).
 MESSAGE_KEYS: Dict[str, Dict[str, Any]] = {
     # the Stop hook's block reasons (handler.py): Copilot feeds the reason back as a user message
-    "review.stop": {"source": BOARD},
-    "task.relay.reminder": {"source": BOARD},
+    "review.stop": {"source": BOARD},  # this and `task.redeliver` are said no more (2026-12-16): kept, because chats of before hold them
+    "task.relay.reminder": {"source": BOARD},  # until 2026-12-16; chats of before hold it
+    "task.relay.update": {"source": BOARD},
     "task.redeliver": {"source": BOARD},
     "task.done.todo": {"source": BOARD},
     "task.done.commit": {"source": BOARD},

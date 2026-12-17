@@ -19,13 +19,13 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from core import calls, outbox, tasks
 from core.paths import utc_now
 
-from . import accept, autorun, callrecord, chatstream, commitmsg, common, evidence, health, task as task_ops, taskdesk, taskfiles, taskpropose, taskreopen, taskreview, taskstages, tasktrace
+from . import accept, autorun, callrecord, chatstream, commitmsg, common, evidence, health, task as task_ops, taskdesk, taskfiles, taskpropose, taskreopen, taskreview, taskstages, testmd, tasktrace
 from .statehub import TIME_FIELDS
 
 CORE = "core"
 PARTS = (CORE, "access", "docs", "changes", "files", "scripts", "runs", "review", "trace", "tree", "test", "intake", "rounds")
 KEYS: Dict[str, Tuple[str, ...]] = {  # the desk keys of each part but `core` (which has all the others)
-    "access": ("allow", "links", "link_types"), "docs": ("docs",), "changes": ("changes", "commit"), "files": ("files",), "scripts": ("scripts",), "runs": ("evidence", "calls"),
+    "access": ("allow", "links", "link_types"), "docs": ("docs",), "changes": ("changes", "commit"), "files": ("files",), "scripts": ("scripts",), "runs": ("evidence", "calls", "checks"),
     "review": ("review",), "trace": ("trace",), "tree": ("tree",), "test": ("test",), "intake": ("intake",), "rounds": ("rounds",),
 }
 NEW_KEYS = ("docs_core", "hints", "parts")  # keys of `core` that the desk has not
@@ -122,6 +122,8 @@ def hints(root: Path, row: Dict[str, Any], task: str, data: Dict[str, Any]) -> D
         found["changes"] = True
     if kind == "test":
         found["test"] = True
+    if kind in testmd.KINDS:
+        found["checks"] = True
     if is_open and (folder / tasks.REQ_FILE).is_file():
         found["intake"] = True
     if data.get("session_id") and tasktrace.reading_path(root, str(data.get("surface") or "vscode"), str(data["session_id"])).is_file():
@@ -176,7 +178,7 @@ def placeholders() -> Dict[str, Any]:
     return {
         "allow": {"open": [], "links": None, "can": [], "any": False, "never": [], "all": []}, "links": [], "link_types": [],
         "docs": [], "changes": {"files": [], "unchanged": 0, "unchanged_files": [], "deletes": [], "diff": {"lines": [], "cut": False}, "promote_plan": {"lines": [], "cut": False}}, "commit": None,
-        "files": [], "scripts": None, "evidence": [], "calls": [],
+        "files": [], "scripts": None, "evidence": [], "calls": [], "checks": None,
         "review": {"n": 0, "passes": 0, "used": 0, "limit": 0, "pending": None, "waived": False, "changed": None, "rounds": [], "after": None},
         "trace": {"entries": [], "cut": 0, "tree": None}, "test": None, "intake": None, "rounds": [],
     }
@@ -207,7 +209,7 @@ def part_value(root: Path, name: str, part: str, served: Any = (), row: Optional
         return {"scripts": taskdesk.scripts_view(root, task, data)}
     if part == "runs":
         saved_runs = evidence.listing(root, task)
-        return {"evidence": saved_runs, "calls": [item for item in callrecord.listing(root, task, saved_runs) if item["listed"]]}
+        return {"evidence": saved_runs, "calls": [item for item in callrecord.listing(root, task, saved_runs) if item["listed"]], "checks": testmd.view(root, task, data, saved_runs)}
     if part == "review":
         return {"review": taskdesk.reviews(root, task, data)}
     if part == "trace":

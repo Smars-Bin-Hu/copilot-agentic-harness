@@ -71,7 +71,7 @@ class NewTests(LifeCase):
         expected = {
             "light": {"TASK.md", ".task"},
             "medium": {"TASK.md", "REQ.md", "REQ", "REF", "LOG.md", ".task"},
-            "full": {"TASK.md", "REQ.md", "REQ", "REF", "LOG.md", "TODO.md", "DEV", "TEST", ".task"},
+            "full": {"TASK.md", "REQ.md", "REQ", "REF", "LOG.md", "TODO.md", "DEV", "TEST", "TEST.md", ".task"},  # TEST.md: a dev or fix task only
         }
         for tier, names in expected.items():
             with self.subTest(tier):
@@ -1460,11 +1460,13 @@ class MessageTests(unittest.TestCase):
             "board.ask.auth.reason.",  # 1.8.x B5: chat.js builds the key from why a tool waits for a sign-in (required, expired, insufficientScope)
             "acct.plan.", "acct.sw.", "menu.copilot.",  # 1.8.38, 1.8.39 (topmenu.js: the state of the Copilot check): acct.js builds the key from the plan and the switch's name (copilotacct.SWITCHES)
             "desk.calls.filter.", "desk.calls.why.", "desk.calls.outcome.", "desk.calls.verb.", "desk.scripts.last.",  # callrows.js builds the key from a filter, why no output was kept, how a call ended, its verb
+            "desk.gate.pill.", "desk.gate.all", "desk.gate.refused", "desk.gate.card", "desk.gate.model", "desk.gate.end.", "desk.checks.not.", "desk.checks.note.", "desk.checks.good", "desk.checks.again", "desk.checks.bad", "desk.checks.old", "desk.checks.skip", "desk.checks.ist", "desk.checks.unknown",  # gatelist.js and checks.js build the key from a filter, how a call ended, a state of a check, why a PASS is not proven, a note about TEST.md
             "super.day.act.",  # 1.9.2 (U15): superday.js builds the key from the action's name (spaces as hyphens); an unknown name is `super.day.act.other`
             "br.num.p.", "br.num.top.",  # 1.9.2 (U6): board.js builds the key of the window from the period (today, week, month, open)
             "wizard.c.way.by.", "wizard.c.way.why.",  # 1.9.22: wizard.js builds the key from where the proxy was found and from why the way to GitHub is closed (core/netway.py)
             "update.why.",  # self-update: ready.py builds the key from the failure code of the upgrade (network, timeout, git, badzip, version, write, mixed, busy)
             "waits.what.",  # 1.8.5: common.js startingTip builds the key from what the board sent (`starting.what`)
+            "drives.word.", "drives.why.", "drives.now.",  # smars-beta (Windows server pack): boardserve and servers.js build the key from how connecting a network drive ended (core/winnet.word)
             "waits.step.",  # 1.9.5 (start steps B): common.js stepsNode builds the short label from the step's name
             "desk.faces.go.",  # W9-12: common.js goWords builds the key from the kind of a go-on message the board sent (req, plan, promote, recover, review)
             "waits.intent.",  # 1.9.x step 51: intent.js builds the key from the in-progress word of the action table (actions.js `TABLE`: pausing, resuming ...)

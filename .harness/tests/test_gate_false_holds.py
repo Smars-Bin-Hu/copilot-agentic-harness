@@ -6,7 +6,7 @@
     D  W8-01, W9-17          the card's "what" was the first word of the line (`cd`, `cat`), not the program that was held (`curl`).
     E  W9-16                 `cd <task> && rm DEV/x.md` waited although `rm <task>/DEV/x.md` passes: the delete rule did not follow the `cd`.
 
-The two lists of A are also rows of `gate_security/pass.tsv` and `stop.tsv` (the real hook)."""
+The two lists of A are also cases of `gate_fence/cases/` (the real hook)."""
 
 from __future__ import annotations
 

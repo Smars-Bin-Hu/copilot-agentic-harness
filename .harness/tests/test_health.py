@@ -368,7 +368,10 @@ class TraceTests(Logs):
         with mock.patch.object(tasktrace.taskinsight, "of_task", return_value=self.tree_info()):
             found = tasktrace.tree(self.root, "t", self.data)
         self.assertEqual((found["stats"]["blocked"], found["stats"]["failed"], found["stats"]["turns"]), (1, 1, 3))
-        self.assertEqual([(item["tool"], item["prompt"]) for item in found["problems"]], [("Read", 1), ("Bash", 1)])  # a question to the person is no problem
+        self.assertEqual([(item["tool"], item["prompt"]) for item in found["problems"]], [("Read", 1)])  # a question to the person is no problem; what the gate refused is in `gate`, not in the pinned block (D2)
+        self.assertEqual(found["gate"]["counts"], {"all": 2, "refused": 1, "card": 1, "model": 0})
+        self.assertEqual((found["stats"]["blocked"], found["stats"]["checked"]), (found["gate"]["counts"]["refused"], found["gate"]["counts"]["model"]))  # the tiles say the numbers of the list
+        self.assertEqual([(row["tool"], row["end"]["state"]) for row in found["gate"]["rows"]], [("Edit", "waits"), ("Bash", "refused")])
         self.assertEqual((found["prompts"][0]["blocked"], found["prompts"][0]["failed"]), (1, 1))
 
     def test_a_long_task_sends_the_newest_lines_and_counts_the_rest(self) -> None:

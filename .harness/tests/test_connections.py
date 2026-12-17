@@ -219,6 +219,8 @@ class GateTests(ConnectionsCase):
         self.assertEqual(self.term("fakedb --host db1:5000 get orders"), {})  # a read of the server
         self.assertNotEqual(self.term("env FOO=1 fakedb --host db1:5000 get x").get("permissionDecision"), "deny")
         self.assertEqual(self.term('fakedb --host db1:5000 --token "$FAKEDB_PASS" get x'), {})  # the server's own call may name its variable
+        for spelled in ('--comment "$FAKEDB_PASS"', '--token "$FAKEDB_PASS" --comment "it is $FAKEDB_PASS"'):  # 1.9.48: as a sign-in, not as a text that is sent
+            self.assertEqual(self.term(f"fakedb --host db1:5000 {spelled} get x").get("permissionDecision"), "deny", spelled)
         self.assertEqual(self.term('fakedb --host elsewhere:1 --token "$FAKEDB_PASS" get x').get("permissionDecision"), "deny")  # not a listed server
         self.assertEqual(self.term('fakedb --host db1:5000 get x; echo $FAKEDB_PASS').get("permissionDecision"), "deny")  # another command beside it
 

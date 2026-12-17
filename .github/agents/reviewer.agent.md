@@ -48,7 +48,7 @@ When the plan has several checkpoints, the package says which checkpoint this is
 - The requirement is not met, or met wrongly.
 - A change goes beyond the approved plan (`PLAN.md`).
 - `PLAN.md` has a line `Self-test on DEV:` that names runs, and `RUNS/DEV/` has no record of them. A line that says `skipped, because …` is not a finding.
-- A conclusion has no evidence, or the evidence does not match the conclusion.
+- A conclusion has no evidence, or the evidence does not match the conclusion. `TEST.md` is a reference: check the runs it links (`[E<n>]`) against `Self-test on DEV:`, not its Result lines.
 - A rule written in the knowledge base or the project rules is broken.
 
 When the items of "Done when" in `REQ.md` are numbered, the review package says which you judge and how: follow it, and name the item in the basis of each finding. A script drops a finding whose `file:line` does not exist.

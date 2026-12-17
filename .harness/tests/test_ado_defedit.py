@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from support import HarnessTestCase, use_packs
 
-from core import approvals
+from core import approvals, writepass
 from taskcase import TaskCase
 
 STEP = {"taskId": "py-1", "version": "0.*", "name": "Run load sql", "refName": "runload", "enabled": True, "definitionType": "task", "inputs": {"scriptPath": "run.py"}}
@@ -114,6 +114,7 @@ class AdoDefEdit(HarnessTestCase):
         self.mine = {"HARNESS_CONNECTION_T1_ORG": "acme", "HARNESS_CONNECTION_T1_PROJECT": "demo", "HARNESS_CONNECTION_T1_URL": self.fake.url, "HARNESS_CONNECTION_T1_TOKEN": "tok", "HARNESS_CONNECTION_T1_AUTH": "token"}
 
     def ado(self, *arguments: str) -> subprocess.CompletedProcess:
+        writepass.leave(self.root, "ado", ["--conn", "t1", *arguments], "approved")  # what the gate leaves when it lets the write through: these tests are about the program after it
         base = {key: value for key, value in os.environ.items() if not key.startswith(("HARNESS_CONNECTION_", "ADO_"))}
         return subprocess.run([sys.executable, str(self.program), "--conn", "t1", *arguments], cwd=str(self.root), capture_output=True, text=True, check=False, env={**base, "HARNESS_ROOT": str(self.root), **self.mine})
 

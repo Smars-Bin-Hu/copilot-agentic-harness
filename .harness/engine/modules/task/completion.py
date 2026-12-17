@@ -19,7 +19,7 @@ from typing import Any, Dict, List
 from core import messages, tasks
 from core.paths import cli_command
 
-from . import common, reviewcheck, task as task_ops, taskreview
+from . import reviewcheck, task as task_ops, taskreview, testmd
 from .common import CommandError
 
 ENV = "DEV"
@@ -35,7 +35,9 @@ def say(key: str, /, **values: Any) -> str:
 
 
 def skipped(root: Path, task: str) -> bool:
-    """The plan says, with its reason, that nothing is run on DEV."""
+    """Nothing is run on DEV: the plan says so, with its reason, or the person skipped every check of TEST.md that DEV could show."""
+    if testmd.all_skipped(root, task):
+        return True
     try:
         text = tasks.plan_file(root, task).read_text(encoding="utf-8-sig", errors="replace")
     except OSError:
@@ -54,14 +56,7 @@ def self_test(root: Path, task: str, data: Dict[str, Any]) -> Dict[str, Any]:
               for path in folder.rglob("*") if path.is_file() and not path.is_symlink()]
     if not stamps:
         return {"state": "none", "files": []}
-    base, newest = tasks.base_dir(root, task), max(stamps)
-    later: List[str] = []
-    for key, path in task_ops.dev_files(root, task):
-        if path.stat().st_mtime <= newest:
-            continue
-        if (base / key).is_file() and common.sha256_file(base / key) == common.sha256_file(path):
-            continue  # as fetched: not the task's work
-        later.append(f"{tasks.DEV_NAME}/{key}")
+    later = testmd.newer_code(root, task, max(stamps))
     return {"state": "old" if later else "ok", "files": later}
 
 

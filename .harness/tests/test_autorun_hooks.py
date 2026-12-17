@@ -858,7 +858,7 @@ class WriteLimitTests(HookCase):
         self.on()
         for name in ("TODO.md", "TASK.md", "LOG.md", "QUESTIONS.md"):
             self.assertEqual(self.write(name), {}, name)
-        for name in ("DEV/a.sql", "notes.md", "work/x.md"):
+        for name in ("DEV/a.sql", "notes.md", "work/x.md", "TEST.md"):  # TEST.md is the worker's: the self-test step of TODO.md writes it
             out = self.write(name)
             self.assertEqual(self.decision(out), "deny", name)
             self.assertIn("worker", self.reason(out))
@@ -884,7 +884,7 @@ class WriteLimitTests(HookCase):
         self.prepare()
         self.on()
         self.child()
-        for name in ("DEV/a.sql", "notes.md"):
+        for name in ("DEV/a.sql", "notes.md", "TEST.md"):
             self.assertEqual(self.write(name, session=CHILD), {}, name)
         for name in ("TODO.md", "TASK.md", "LOG.md", "QUESTIONS.md"):
             out = self.write(name, session=CHILD)

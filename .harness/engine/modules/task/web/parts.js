@@ -14,11 +14,11 @@
 
 const PARTS = (function () {
   const ORDER = ["access", "trace", "review", "changes", "files", "runs", "scripts", "docs", "test", "intake", "rounds"];  // the order of the rest (tree is asked only for an open Trace tab, and again only after it came)
-  const NEEDS = {live: ["trace"], intake: ["intake"], changes: ["changes"], scripts: ["scripts", "files"], test: ["test"], rca: ["docs"], design: ["docs"], log: ["docs"], docs: ["docs"], evidence: ["runs"], review: ["review"], trace: ["trace", "tree"], files: ["files", "changes"]};  // the others (overview, req, plan, todo, history) read the core only
-  const STRIP = {changes: ["changes"], scripts: ["scripts"], test: ["test"], evidence: ["runs"], review: ["review"], trace: ["trace"], docs: ["docs"], log: ["docs"], design: ["docs"], rca: ["docs"], files: ["files"], intake: ["intake"]};  // what the tab strip reads: a count, or whether the tab is there at all
-  const HINTED = ["intake", "scripts", "test", "rca", "design", "log", "evidence", "review", "files", "trace", "docs"];  // tabs that are there only when their part says so: until it comes, `hints` decides (changes is there by the kind of the task)
+  const NEEDS = {live: ["trace"], intake: ["intake"], changes: ["changes"], scripts: ["scripts", "files"], test: ["test"], checks: ["runs"], rca: ["docs"], design: ["docs"], log: ["docs"], docs: ["docs"], evidence: ["runs"], review: ["review"], trace: ["trace", "tree"], files: ["files", "changes"]};  // the others (overview, req, plan, todo, history) read the core only
+  const STRIP = {changes: ["changes"], scripts: ["scripts"], test: ["test"], checks: ["runs"], evidence: ["runs"], review: ["review"], trace: ["trace"], docs: ["docs"], log: ["docs"], design: ["docs"], rca: ["docs"], files: ["files"], intake: ["intake"]};  // what the tab strip reads: a count, or whether the tab is there at all
+  const HINTED = ["intake", "scripts", "test", "checks", "rca", "design", "log", "evidence", "review", "files", "trace", "docs"];  // tabs that are there only when their part says so: until it comes, `hints` decides (changes is there by the kind of the task)
   const MARKDOWN = ["overview", "req", "plan", "todo", "log", "design", "rca", "docs", "review"];  // tabs that draw documents or review answers: evidence chips read `runs`, place links read `changes` and `files`
-  const OWN = {access: ["allow", "links", "link_types"], docs: ["docs"], changes: ["changes", "commit"], files: ["files"], scripts: ["scripts"], runs: ["evidence", "calls"], review: ["review"], trace: ["trace"], test: ["test"], intake: ["intake"], rounds: ["rounds"]};
+  const OWN = {access: ["allow", "links", "link_types"], docs: ["docs"], changes: ["changes", "commit"], files: ["files"], scripts: ["scripts"], runs: ["evidence", "calls", "checks"], review: ["review"], trace: ["trace"], test: ["test"], intake: ["intake"], rounds: ["rounds"]};
   const OWNED = new Set([].concat(...Object.values(OWN)));
   const EVERY = 30000;
   const STREAM = ["scripts", "runs", "tree", "trace"];  // the parts that read `.task/stream.jsonl` (taskparts.STREAM_PARTS), which changes with no mark

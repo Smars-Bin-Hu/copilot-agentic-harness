@@ -24,6 +24,7 @@ The worker starts every step with an empty head. A step must carry what it needs
 - Order at the end of the line: `(PLAN §x)`, then `(model: <id>)`, then `(files: ...)`, then `[check]` where the step has a checkpoint. For a hard step, add `(model: <id>)` of a stronger model; a model below Sonnet is not taken (workers run on Sonnet at medium thinking at least). `<id>` has no space and no bracket. Leave it out for the rest: they use the default model. (`(needs: N)` is written later, by the agent in the run, and goes last.)
 - Order by what depends on what.
 - Put `[check]` on the steps after which the work should be checked, by the size of the work: after a risky step, or after a group of steps that make one result. About one per 3 to 5 steps. The last step always has a checkpoint, so leave it out there. A checkpoint is a barrier: no step after it starts before it has passed. Each checkpoint is checked by the independent reviewer when checks are on, and by a self-check when they are off.
+- The self-test on DEV is a step (or a few) at the end of `TODO.md`, after the development steps (timing: [harness-my-task](../../harness-my-task/SKILL.md)). Its worker runs the checks, records the runs and writes their sections in `TEST.md`: list `TEST.md` in its `(files: ...)` so two workers never write it together. A failed check is fixed and run again before the step is ticked. What only the person can run becomes a question in `QUESTIONS.md`.
 - Do not write the check or the promote as steps. The loop does the checks at the checkpoints and the promote after the last one.
 - No step like "check with the user": nobody is there. A point that needs a person goes into `QUESTIONS.md` during the run, or is asked now.
 - About 5 to 15 steps.
@@ -45,6 +46,7 @@ Bad:
 ## What to ask the user before switching on
 
 - Is anything in the plan "to be decided later"? Decide it now.
+- Is the DEV connection open for the task? If not, the writes of the self-test are held and become questions.
 - Is there a step they want to do themselves? Take it out of `TODO.md`.
 - How long will they be away, and how many workers at once, and what Credits limit? The run has no time or step limit: the Credits limit is the only brake. More workers only help when steps touch different files: steps with the same file wait for each other. The limit is the task's (`harness task subagents set --credits N`); the workers number is `harness task subagents set --workers 2`.
 - Independent checks on or off? Off, each checkpoint is a self-check by the agent. The person sets it on the task page.

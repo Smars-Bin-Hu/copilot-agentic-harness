@@ -669,9 +669,9 @@ class TextRunnerTests(ListedCase):
     SQL = "sqlcmd -S localhost,14332 -C -d AcmeDW"
 
     def refused_runner(self, command: str) -> None:
-        reason = self.refused(command)
+        reason = self.stopped(command, drop_seen=False)  # 1.9.48: the gate does not read what another program runs: a card (or the checker)
         if not command.startswith("less "):  # less is no runner: it is no reader any more once it is given a `+` command, and the line is refused by the rule of the words of the line
-            self.assertTrue("会运行文本" in reason or "会运行文件" in reason, command)  # the tests run in Chinese: it runs text, or (FR2 2) a file it reads
+            self.assertTrue("会运行文本" in reason or "会运行文件" in reason or "会怎么跑" in reason, command)  # the tests run in Chinese: it runs text, or (FR2 2) a file it reads
         self.assertIn("sqlcmd", reason, command)
 
     def test_the_forms_rb_found_are_refused(self) -> None:
@@ -691,7 +691,7 @@ class TextRunnerTests(ListedCase):
     def test_the_code_of_a_one_liner_that_runs_a_file_is_read_through_the_file(self) -> None:
         self.put("x.py", "import os\nos.system('sqlcmd -S x -Q \"DROP TABLE t\"')\n")
         for command in ("python3 -c \"exec(open('x.py').read())\"", "python3 -c \"import runpy; runpy.run_path('x.py')\"", "node -e \"eval(require('fs').readFileSync('x.py', 'utf8'))\""):
-            reason = self.refused(command)
+            reason = self.stopped(command, drop_seen=False)
             self.assertIn("sqlcmd", reason, command)
 
     def test_the_neighbours_run(self) -> None:
@@ -826,14 +826,14 @@ class CallLineAndAsTests(ListedCase):
         self.runs('harness as acmedw-prod -- sqlcmd -S localhost,14339 -C -Q "SELECT 1"')
         other = self.refused('harness as acmedw-dev -- sqlcmd -S localhost,14339 -C -Q "SELECT 1"')
         self.assertIn("acmedw-dev", other)
-        none = self.refused('harness as acmedw-dev -- sqlcmd -d AcmeDW -i x.sql')
+        none = self.stopped('harness as acmedw-dev -- sqlcmd -d AcmeDW -i x.sql')
         self.assertIn("harness connections find acmedw-dev", none, "the way is named")
         self.assertIn("acmedw-dev", none)
-        again = self.refused('harness as acmedw-dev -- sqlcmd -C -d AcmeDW -Q "SELECT 1"')
+        again = self.stopped('harness as acmedw-dev -- sqlcmd -C -d AcmeDW -Q "SELECT 1"')
         self.assertIn("harness connections find acmedw-dev", again)
 
     def test_a_call_with_no_server_and_no_prefix_names_the_way_through_find(self) -> None:
-        reason = self.refused("sqlcmd -d AcmeDW -Q \"SELECT 1\"")
+        reason = self.stopped("sqlcmd -d AcmeDW -Q \"SELECT 1\"")
         self.assertIn("harness connections find", reason)
         self.assertNotIn("harness as", reason)
 

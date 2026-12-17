@@ -1169,6 +1169,29 @@ Your company's repositories hold skills, and you have your own on your computer.
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
 
+## 2.0.23 (2026-12-17)
+
+Holds 1.9.47, and the work on main since then that has no 1.x release yet: one answer per turn (the check opens when the work is finished), and a test guide that leaves DEV out unless you ask for it. The ADO tool pack stays 0.6.3-smars.10. The gate's files changed: accept the guardrail files again after the upgrade.
+
+### Added
+
+- **Windows servers and network drives** (tool pack `winserver`, off until you turn it on). The board finds the drives this computer has mapped; you say which server and environment each one is. The agent then reads, writes and runs files on a drive of a connection you opened. The account and the password stay on this computer. It tries to connect the saved drives when the board starts. It cannot run commands on the server itself; the skill `winserver-drives` lists what it cannot do.
+- **Long jobs are remembered.** When a watched job ran longer than the limit, its longest runs are kept for each connection, environment and job, so the agent knows beforehand to watch it.
+- **The test page shows `TEST.md`**, and you or the agent on your word can mark a step of the DEV self-test as skipped.
+- **Gate decisions**, a block at the top of Agent Actions: every command the gate did not let through at once, and every one the checker judged.
+
+### Changed
+
+- **The gate says "not sure" in place of guessing.** A line is cut into its parts, each part is judged, and the strictest result is the line's. What the rules are not sure of goes to the checker; with the checker off it is a card, and refused when it reaches QAT or PROD. See [Guardrails and the gate](12-guardrails-and-gate.md).
+- **What runs and what waits, for a command the checker read.** A git change of this repository (not a push), a delete in the task's `DEV/`, and reads and writes on an opened DEV connection run. Any other delete, `curl`, `wget`, `ssh`, `winrs` and a changed `PATH` are cards. So `git restore` and `git stash drop` run without a card, and `rm -rf build/` is one.
+
+### Fixed
+
+- Plain PowerShell (`ForEach-Object { ... }`, a pipeline, a variable) was refused because the gate could not read it.
+- A `sqlcmd -i` file that does not exist is named as the reason; it was called a write.
+- An approval card, the one for a changed plan included, sometimes showed only after the page was loaded again.
+- A bare `git stash` was taken for a read.
+
 ## 2.0.22 (2026-12-16)
 
 Holds 1.9.47: on an opened connection a dropped database, schema, user or login (and SQL run from a variable) is still a card for you, while a dropped table passes; a script that writes to a database goes to the checker and passes only on connections opened for the task; the checker no longer takes a shared database name or "read-only" as PROD; Quick (light) in New task. Nothing else is new. The ADO tool pack stays 0.6.3-smars.10.

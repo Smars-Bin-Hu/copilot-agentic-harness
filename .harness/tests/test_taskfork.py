@@ -40,7 +40,7 @@ class ForkTests(LifeCase):
         found = self.fork()
         here = self.folder("test1") / "REF" / "from-dev1"
         copied = sorted(path.relative_to(here).as_posix() for path in here.rglob("*") if path.is_file())
-        self.assertEqual(copied, sorted(["CHANGES.diff", "COMMIT-MESSAGE.md", "FORK.md", "LOG.md", "PLAN.md", "RCA.md", "REQ.md", "REQ/brd.txt", "RUNS/DEV/counts.txt", "TEST/notes.md"]))
+        self.assertEqual(copied, sorted(["CHANGES.diff", "COMMIT-MESSAGE.md", "FORK.md", "LOG.md", "PLAN.md", "RCA.md", "REQ.md", "REQ/brd.txt", "RUNS/DEV/counts.txt", "TEST.md", "TEST/notes.md"]))
         for name in ("TASK.md", "TODO.md", "PLAN_r1.md", "PROMOTE-PLAN.diff"):
             self.assertFalse((here / name).exists(), name)
         self.assertFalse((here / "DEV").exists())

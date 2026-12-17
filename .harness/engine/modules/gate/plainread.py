@@ -12,7 +12,7 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
-from typing import Any, List
+from typing import Any, List, Optional
 
 from . import harnesscmd, shellwords
 from .gitcmd import join_lines, split_segments
@@ -22,7 +22,8 @@ READS = frozenset(
     """ls cat head tail grep egrep fgrep rg wc echo printf pwd cd pushd popd jq sort uniq cut tr diff cmp od hexdump file stat du df which type basename
     dirname realpath readlink tree column nl true false test [ sleep whoami id uname printenv md5 md5sum shasum sha1sum sha256sum date find sed awk gawk
     get-content gc get-childitem gci dir select-string sls get-item gi test-path get-location gl write-output write-host measure-object measure
-    select-object select sort-object format-table ft format-list fl out-string convertfrom-json convertto-json get-date where-object where foreach-object""".split()
+    select-object select sort-object format-table ft format-list fl out-string convertfrom-json convertto-json get-date where-object where foreach-object
+    get-itemproperty gp get-filehash get-acl resolve-path rvpa import-csv ipcsv compare-object compare findstr""".split()
 )
 GIT_READS = frozenset("status log diff show rev-parse ls-files blame grep shortlog describe cat-file ls-tree reflog".split())
 _UNSAFE_TEXT = ("$(", "<(", ">(", "<<", "`")
@@ -46,10 +47,11 @@ def _unquoted(text: str) -> str:
     return "".join(out)
 
 
-def _redirects_ok(text: str) -> bool:
+def _redirects_ok(text: str, root: Any = None, cwd: str = "") -> bool:
+    """No output into a file; with `root`, a plain file inside the workspace is allowed too."""
     for found in _REDIRECT.finditer(_unquoted(text)):
         target = found.group(3)
-        if target not in ("/dev/null", "&1", "&2", "$null", "nul", "NUL") and not (found.group(1) == "&" and target.startswith("/dev/null")):
+        if target not in ("/dev/null", "&1", "&2", "$null", "nul", "NUL") and not (found.group(1) == "&" and target.startswith("/dev/null")) and not (root is not None and _inside(target, root, cwd)):
             return False
     return True
 
@@ -78,9 +80,11 @@ def _git(words: List[str]) -> bool:
         return all(arg in ("-a", "-r", "-v", "-vv", "--list", "--show-current", "--all", "--remotes", "--no-color") for arg in args)
     if sub == "remote":
         return all(arg in ("-v", "--verbose", "get-url", "show") or not arg.startswith("-") for arg in args) and (not args or args[0] in ("-v", "--verbose", "get-url", "show"))
+    if sub in ("fetch", "merge-base"):  # (A10) the remote-tracking refs, a read: names only, no refspec (`+a:b`), no option that runs a program (`--upload-pack=`)
+        return all(arg in ("--is-ancestor", "--all") and sub == "merge-base" or re.match(r"^[\w./@^~][\w./@^~-]*$", arg) for arg in args)
     if sub in ("tag", "stash", "worktree", "config"):
         allowed = {"tag": ("-l", "--list"), "stash": ("list", "show"), "worktree": ("list",), "config": ("--get", "--list", "-l", "--get-all", "--show-origin")}[sub]
-        return (not args and sub in ("tag", "stash", "worktree")) or (bool(args) and args[0] in allowed)
+        return (not args and sub in ("tag", "worktree")) or (bool(args) and args[0] in allowed)
     return False
 
 
@@ -105,6 +109,8 @@ def _command(words: List[str], root: Path, cwd: str) -> bool:
     if program == "mkdir":
         paths = [arg for arg in args if not arg.startswith("-")]
         return bool(paths) and all(arg in ("-p", "--parents", "-v") for arg in args if arg.startswith("-")) and all(_inside(path, root, cwd) for path in paths)
+    if program == "gh":  # (A10) `gh issue list`: a read of the issues, unless it opens a browser
+        return args[:2] == ["issue", "list"] and not any(arg in ("-w", "--web") for arg in args)
     if program == "command":
         return args[:1] == ["-v"]
     if program not in READS:
@@ -114,9 +120,13 @@ def _command(words: List[str], root: Path, cwd: str) -> bool:
     if program == "sed":
         return not any(arg.startswith("-i") or arg.startswith("--in-place") for arg in args) and not any(_SED_WRITES.search(arg) for arg in args if not arg.startswith("-"))
     if program in ("awk", "gawk"):
-        return not any(mark in " ".join(args) for mark in ("system", "|", ">", "getline"))
+        return not any(mark in " ".join(args) for mark in ("system", "|", ">", "getline")) and not any(re.match(r"-[fiE]|--(?:file|include|exec|load)", arg) for arg in args)  # (A10) `-f prog`, `-i inplace`
     if program == "sort":
-        return not any(arg == "-o" or arg.startswith("--output") for arg in args)
+        return not any(arg == "-o" or arg.startswith(("--output", "--compress-program")) for arg in args)
+    if program == "uniq":  # (A10) `uniq in out` writes out
+        return len([arg for arg in args if not arg.startswith("-")]) <= 1
+    if program == "tree":  # (A10) `tree -o out` writes out
+        return not any(arg.startswith(("-o", "--output")) for arg in args)
     if program == "rg":
         return not any(arg.startswith("--pre") for arg in args)
     if program == "date":
@@ -126,8 +136,27 @@ def _command(words: List[str], root: Path, cwd: str) -> bool:
     return True
 
 
+# (A10) the only script blocks the read list knows, whole: `Where-Object { $_.<Name> -<comparison> <literal> }` and `ForEach-Object { $_.<Name> }`. Any other block is not read
+_BLOCKS = re.compile(r"(?<![\w-])(where-object|where|foreach-object)\s*\{\s*\$_\.\w+\s*(?:-(?:eq|ne|gt|ge|lt|le|like|notlike|match|notmatch|ceq|cne|clike|cmatch)\s+(?:-?\d+(?:\.\d+)?|'[^'$`{}]*'|\$true|\$false|\$null)\s*)?\}", re.IGNORECASE)
+
+
+def _block_ok(found: "re.Match[str]") -> bool:
+    return (found.group(1).lower() == "foreach-object") != bool(re.search(r"\s-\w", found.group(0)))  # a filter compares, a ForEach only names
+
+
+def unblocked(command: str) -> Optional[str]:
+    """The line with the two known blocks taken out, or None when it holds any other script block, group or brace."""
+    if any(not _block_ok(found) for found in _BLOCKS.finditer(command)):
+        return None
+    command = _BLOCKS.sub(lambda found: found.group(1), command)
+    return None if re.search(r"[{}]", _unquoted(command)) else command
+
+
 def plain(command: Any, root: Any, cwd: str = "") -> bool:
     if not isinstance(command, str) or not command.strip() or len(command) > 4000:
+        return False
+    command = unblocked(command)
+    if command is None:
         return False
     text = join_lines(command)
     if any(mark in text for mark in _UNSAFE_TEXT) or not _redirects_ok(text):

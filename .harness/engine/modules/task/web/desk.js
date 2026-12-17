@@ -46,7 +46,20 @@
   let poller = null;  // pollEvery's handle: it says when its poll has stopped for good
   let owed = false, wake = false, pulledAt = 0;  // 1.9.x told: a pull that was put off (the person typed, a call ran, nobody looked) and is still due; the page was shown again; when the last pull began
   let checking = false, checkedAt = "", waitedAt = Date.now(), late = null, routeWait = false, wantRound = 0, wantTab = "";  // wantRound, wantTab: the earlier round (and tab) the page waits to show while `rounds` has not come; checking: the footer says "checking" (the page was shown again); checkedAt: the last answer for the core; late: a drawing put off while the person types
-  const typingNow = () => document.activeElement && ["TEXTAREA", "INPUT"].includes(document.activeElement.tagName);
+  // The person types in a field of this window: a drawing waits. Not when the window has no focus (an input keeps `activeElement` after the person went to another window: a card that needs them was not drawn
+  // until a reload), and not for longer than TYPING_CAP, except while a word is being composed (an input method). The drawing keeps what was typed (`draw`).
+  const TYPING_CAP = 20000;
+  let typingSince = 0, composing = false;
+  if (typeof document.addEventListener === "function") { document.addEventListener("compositionstart", () => { composing = true; }); document.addEventListener("compositionend", () => { composing = false; }); }
+  const typingNow = () => {
+    const field = document.activeElement;
+    if (!field || !["TEXTAREA", "INPUT"].includes(field.tagName) || (typeof document.hasFocus === "function" && !document.hasFocus())) { typingSince = 0; return false; }
+    if (composing) return true;
+    if (!typingSince) typingSince = Date.now();
+    if (Date.now() - typingSince < TYPING_CAP) return true;
+    typingSince = Date.now();  // drawn now; the next drawing may wait again
+    return false;
+  };
   const notLoaded = (part) => Boolean(loader) && !desk.past && !loader.loaded(part);
   // A tab whose part has not come: it is there when `hints` says so (the strip shows it with a spinner where the count will be). undefined: no waiting, the page decides as before.
   const hubWait = (tab) => (loader && !desk.past && PARTS.hinted(tab) && !loader.ready(PARTS.strip(tab)) ? Boolean((full.hints || {})[tab]) : undefined);
@@ -124,7 +137,7 @@
   const GROUPS = [
     {id: "live", tabs: ["live"]},
     {id: "overview", tabs: ["overview", "req", "intake", "plan", "todo"]},
-    {id: "deliver", tabs: ["changes", "scripts", "test", "rca", "design", "evidence", "review"]},  // what came out: the product of the kind first (a diff, a test, a conclusion), then the proof and the check (1.7.9)
+    {id: "deliver", tabs: ["changes", "scripts", "test", "checks", "rca", "design", "evidence", "review"]},  // what came out: the product of the kind first (a diff, a test, a conclusion), then the proof and the check (1.7.9)
     {id: "records", tabs: ["log", "history", "trace"]},
     {id: "files", tabs: ["docs", "files"]},
   ];
@@ -157,7 +170,7 @@
     return Object.assign({}, task, {
       past: found, round: number, status: "closed", state: "", waiting: "", waiting_why: "", waited_s: null, paused_since: "", handoff: null, held: false, autorun: false, active: false,
       branch: found.branch, docs: found.docs, files: found.files, changes: found.changes, review: found.review, history: found.history, stages,
-      commit: null, test: null, intake: null, actions: [], todo: {done: 0, total: 0}, todo_left: 0, req_placeholders: 0, req_sections: [], link_types: [], needs_req: false, req_unconfirmed: false, req_changed: false, report: "",
+      commit: null, test: null, checks: null, intake: null, actions: [], todo: {done: 0, total: 0}, todo_left: 0, req_placeholders: 0, req_sections: [], link_types: [], needs_req: false, req_unconfirmed: false, req_changed: false, report: "",
     });
   }
   const hashOf = (tab) => "#" + (desk.past ? "r" + desk.past.round + "/" : "") + tab;
@@ -190,6 +203,7 @@
     if (tab === "todo" || tab === "log" || tab === "req") return Boolean(doc(FILES[tab]));
     if (tab === "scripts") return Boolean(desk.scripts);  // the scripts run on a server and the check scripts (1.8.9)
     if (tab === "test") return Boolean(desk.test);
+    if (tab === "checks") return Boolean(desk.checks);  // the Test page of a dev or fix task (testmd.py): there even before the agent has written TEST.md
     if (tab === "evidence") return Boolean((desk.evidence && desk.evidence.length) || (desk.calls && desk.calls.length));  // Runs: the saved runs of the task (1.7.3) and the calls to outside systems that wrote or ran (callrecord.py)
     if (tab === "review") return desk.review.n > 0 || desk.review.rounds.length > 0 || Boolean(desk.review.after && !desk.past);
     if (tab === "files") return desk.files.length > 0;
@@ -2077,6 +2091,7 @@
     if (tab === "changes") return {name, count: desk.changes.files.length ? String(desk.changes.files.length) : "", bang: Boolean(desk.commit && !desk.commit.written) || (mine && desk.waiting_why === "promote")};
     if (tab === "scripts") return {name, count: String(desk.scripts.dev.length + desk.scripts.test.length)};
     if (tab === "test") return {name, count: desk.test.passed + "/" + desk.test.total};
+    if (tab === "checks") return {name, count: CHECKS.count(desk.checks)};
     if (tab === "evidence") return {name, count: String(desk.evidence.length + (desk.calls || []).length)};
     if (tab === "review") {
       const r = desk.review, later = !desk.past && r.after;
@@ -2094,7 +2109,7 @@
   function tabTip(tab) {
     if (tab === "live") return [t("desk.live.hint"), t("desk.live.sub"), desk.status === "closed" ? t("desk.actions.closed") : ""].filter(Boolean).join("\n");
     if (tab === "overview") return t("desk.overview.hint") + (doc("REQ.md") ? " " + t("desk.overview.req") : "");
-    const keys = {req: "desk.req.hint", design: "desk.design.hint", rca: "desk.rca.hint", plan: "desk.plan.hint", log: "desk.log.hint", history: "desk.history.hint", review: "desk.review.hint", test: "desk.test.hint", intake: "desk.intake.hint"};
+    const keys = {req: "desk.req.hint", design: "desk.design.hint", rca: "desk.rca.hint", plan: "desk.plan.hint", log: "desk.log.hint", history: "desk.history.hint", review: "desk.review.hint", test: "desk.test.hint", checks: "desk.checks.hint", intake: "desk.intake.hint"};
     if (keys[tab]) return t(keys[tab]);
     if (tab === "trace") return t("desk.trace.hint") + "\n" + t("desk.trace.hint.tree");
     if (tab === "files") return t(changeable() ? "desk.files.hint.edit" : "desk.files.hint");
@@ -3098,7 +3113,7 @@
       for (const file of item.files || []) lines.push(h("div", {class: "sub tr-file", title: file.path}, t("desk.trace.decision.file", {path: file.path, sha: file.sha})));
     } else if (item.what === "dismissed") {
       head = [h("b", null, t("desk.trace.decision.dismissed")), " ", code];
-      const why = item.reason ? t("desk.outbox.reason." + item.reason) : t("desk.outbox.reason.none");
+      const why = item.reason ? (Object.prototype.hasOwnProperty.call(TEXT, "desk.outbox.reason." + item.reason) ? t("desk.outbox.reason." + item.reason) : String(item.reason)) : t("desk.outbox.reason.none");  // a reason the page has no text for is shown as it is, never as a key
       mark = tag(why, "");
       if (item.note) lines.push(h("div", {class: "sub"}, item.note));
       if (item.text) lines.push(h("div", {class: "sub"}, item.text));
@@ -3225,13 +3240,20 @@
   function goPrompt(number) {
     traceOpen.set(number, true);
     draw(true);
-    const node = document.getElementById("tr-p-" + number);
-    if (node) node.scrollIntoView({block: "start", behavior: "smooth"});
+    const show = (tries) => {  // the page may be drawn a moment later: look again a few times; the prompt is marked for a moment
+      const node = document.getElementById("tr-p-" + number);
+      if (!node) { if (tries) setTimeout(() => show(tries - 1), 80); return; }
+      node.open = true;
+      node.scrollIntoView({block: "start", behavior: "smooth"});
+      node.classList.add("tr-flash");
+      setTimeout(() => node.classList.remove("tr-flash"), 2200);
+    };
+    show(6);
   }
 
   function traceProblems(found) {
     if (!found.problems.length) return null;
-    return h("section", {class: "tr-problems"}, h("h3", null, t("desk.trace.problems", {n: found.stats.blocked + found.stats.failed})),
+    return h("section", {class: "tr-problems"}, h("h3", null, t("desk.trace.problems", {n: found.stats.failed})),
       h("ol", {class: "timeline trace"}, found.problems.map((item) => {
         const row = traceRow(item), jump = h("button", {type: "button", class: "chip tr-jump", title: t("desk.trace.jump", {n: item.prompt})}, "#" + item.prompt);
         jump.addEventListener("click", () => goPrompt(item.prompt));
@@ -3290,7 +3312,7 @@
       const only = h("button", {type: "button", class: "act tr-only" + (onlyOutside ? " on" : ""), title: t(onlyOutside ? "desk.trace.only.off" : "desk.trace.only.tip"), "aria-pressed": onlyOutside ? "true" : "false"}, "\u21c4");
       only.addEventListener("click", () => { onlyOutside = !onlyOutside; draw(true); });
       const shown = onlyOutside ? tree.prompts.map((node) => ({...node, rows: node.rows.filter(outsideRow), cut: 0})).filter((node) => node.rows.length) : tree.prompts;
-      return [h("div", {class: "tr-bar"}, only), notes, traceStats(tree.stats), traceProblems(tree),
+      return [h("div", {class: "tr-bar"}, only), notes, traceStats(tree.stats), traceProblems(tree), GATELIST.section(tree.gate, {goPrompt, rule: ruleWords, redraw: () => draw(true)}),
         shown.length ? h("div", {class: "tr-tree"}, shown.map((node, index) => promptNode(node, index === 0))) : h("p", {class: "sub"}, t("desk.trace.only.none"))];
     }
     return [notes, h("ol", {class: "timeline trace"}, found.entries.slice().reverse().map(traceRow)), found.cut ? h("p", {class: "sub"}, t("desk.trace.cut", {count: found.cut})) : null];
@@ -3355,6 +3377,7 @@
     if (current === "changes") return changes();
     if (current === "review") return review();
     if (current === "test" && desk.test) return testing();
+    if (current === "checks" && desk.checks) return CHECKS.page(desk.checks, {name: desk.name, served: served(), evChip, openFile: (name) => { fileOpen = name; if (!fileEdit.path) fileEdit.error = ""; goTab("files"); draw(true); }, redraw: () => draw(true)});
     if (current === "evidence") return evidenceTab();
     if (current === "scripts") return scriptsTab();
     if (current === "files") return filesTab();
@@ -3373,6 +3396,15 @@
   // A redraw changes the parts of the page that depend on the data: the header is changed in place (paintHead), the card of waits, the tabs and the open tab are made again. A list or a code window that
   // scrolls by itself (marked `data-keep`) is put back where it was, and so is the focus on a tab. A text box marked `data-keep` that the person is typing in gets its focus and its caret back too
   // (1.6.107: a picture pasted into the results made the box start again at its top, with no focus).
+  const FIELDS = "input[type=text],input:not([type]),input[type=search],textarea";
+  const fieldSign = (node) => [node.tagName, node.className, node.getAttribute("placeholder") || "", node.getAttribute("aria-label") || ""].join("|");
+  function fieldPlace(node) {  // the kind of a field and its number among the fields of that kind
+    const sign = fieldSign(node);
+    return {sign, index: [...app.querySelectorAll(FIELDS)].filter((one) => fieldSign(one) === sign).indexOf(node)};
+  }
+  function fieldAt(place) {
+    return place && place.index >= 0 ? [...app.querySelectorAll(FIELDS)].filter((one) => fieldSign(one) === place.sign)[place.index] || null : null;
+  }
   function draw(keepScroll, chromeOnly) {
     if (loader) loader.focus(current, Boolean(desk.past) || routeWait);  // 1.9.x parts: the parts of the open tab come first
     docOutputs = 0;  // the same block keeps the same id from one drawing to the next
@@ -3383,8 +3415,8 @@
     const focused = document.activeElement && document.activeElement.closest ? document.activeElement.closest("[data-key]") : null;
     const focusKey = focused && ui.tabs.contains(focused) ? focused.dataset.key : "";
     const field = document.activeElement;
-    const typing = field && app.contains(field) && field.dataset && field.dataset.keep && typeof field.selectionStart === "number"
-      ? {key: field.dataset.keep, start: field.selectionStart, end: field.selectionEnd, way: field.selectionDirection || "none"} : null;
+    const typing = field && app.contains(field) && typeof field.selectionStart === "number"  // a field with no `data-keep` is found again by its place among fields like it; its text is put back
+      ? {key: (field.dataset && field.dataset.keep) || "", place: fieldPlace(field), value: field.value, start: field.selectionStart, end: field.selectionEnd, way: field.selectionDirection || "none"} : null;
     paintHead();
     paintLive();
     if (typeof AUTORUN !== "undefined") AUTORUN.watch({task: desk.name, run: served() && !saved && !desk.past && Boolean(desk.autorun || desk.autorun_run), on: Boolean(desk.autorun), onTrace: traceAt});
@@ -3398,8 +3430,9 @@
       h("footer", {title: footTip(checkedAt) || null}, footText(checkedAt), copyright())]);  // a null would be drawn as the word "null"
     if (focusKey) { const again = ui.tabs.querySelector('[data-key="' + focusKey + '"]'); if (again) again.focus({preventScroll: true}); }
     if (typing) {
-      const again = [...app.querySelectorAll("[data-keep]")].find((node) => node.dataset.keep === typing.key);
+      const again = typing.key ? [...app.querySelectorAll("[data-keep]")].find((node) => node.dataset.keep === typing.key) : fieldAt(typing.place);
       if (again && again !== field && typeof again.setSelectionRange === "function") {
+        if (again.value !== typing.value) { again.value = typing.value; again.dispatchEvent(new Event("input", {bubbles: true})); }  // the text the person typed, also where the page keeps no copy of it
         again.focus({preventScroll: true});
         try { again.setSelectionRange(typing.start, typing.end, typing.way); } catch (error) { /* a field that takes no range */ }
       }
@@ -3486,7 +3519,7 @@
       document.addEventListener("visibilitychange", () => { if (!document.hidden) loader.look(); });  // 1.9.x: the person came back: the first poll is built, not answered from the memo
     }
     // 1.9.x parts: end
-    const typing = () => document.activeElement && ["TEXTAREA", "INPUT"].includes(document.activeElement.tagName);  // a redraw would take the focus from what the person is typing
+    const typing = typingNow;  // a redraw would take the focus from what the person is typing
     if (typeof LIVE !== "undefined") {  // the stream is asked every second, the page every few: when the chat starts or stops waiting the rest follows at once, or the two say different things for a moment
       let chat = "";
       LIVE.onChange(() => {

@@ -349,7 +349,7 @@ class BuildToolTests(lists.ListedCase):
         path.write_text(text, encoding="utf-8")
 
     def refused_runner(self, command: str, program: str = "sqlcmd") -> str:
-        reason = self.refused(command)
+        reason = self.stopped(command, drop_seen=False)  # 1.9.48: a card (or the checker), no refusal
         self.assertIn("会运行", reason, command)  # the tests run in Chinese: `X` runs ...
         self.assertIn(program, reason, command)
         return reason

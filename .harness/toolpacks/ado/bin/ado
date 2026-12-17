@@ -2482,11 +2482,12 @@ def unknown_option(words):
 
 
 WRITES = frozenset("comment update create link unlink attach release-set queue cancel retry deploy release-create".split())  # the writes and runs; the gate's `verbs` of the type say the same (a test holds them together)
+EDITS = frozenset("step-add step-set step-move step-remove stage-add var-set def-clone".split())  # (smars-beta) changes of a pipeline; with --check they only read
 PR_READS = frozenset("list show defaults reviewers".split())
 
 
 def is_write(args) -> bool:
-    return args.command in WRITES or (args.command == "pr" and args.pr_command not in PR_READS)
+    return args.command in WRITES or (args.command in EDITS and not getattr(args, "check", False)) or (args.command == "pr" and args.pr_command not in PR_READS)
 
 
 def check_pass(given: list) -> None:

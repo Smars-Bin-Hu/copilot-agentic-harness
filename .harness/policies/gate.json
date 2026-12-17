@@ -150,7 +150,7 @@
           "en": "a person decides this on the board, an agent does not run it",
           "zh": "这类事由用户在看板上决定，agent 不运行"
         },
-        "pattern": "\\b(?:cli\\.py|harness(?:\\.cmd)?)\\s+(?:task\\s+(?:approve-plan|confirm-req|approve-promote|recover|pause|resume|offwork|onwork|autorun\\s+on|review\\s+(?:set|extend|waive|dismiss)|test\\s+runner|allow\\b|board\\b(?![^;&|\\n]*\\s--once\\b))|approve-command|approve-action|skill\\s+(?:pin|unpin|settle)|admin\\s+on|doctor\\s+(?:[^;&|\\n]*\\s)?--accept)\\b"
+        "pattern": "\\b(?:cli\\.py|harness(?:\\.cmd)?)\\s+(?:task\\s+(?:approve-plan|confirm-req|approve-promote|recover|pause|resume|offwork|onwork|autorun\\s+on|review\\s+(?:set|extend|waive|dismiss)|test\\s+runner|allow\\b|board\\b(?![^;&|\\n]*\\s--once\\b))|approve-command|approve-action|drives\\s+(?:attach|connect)|skill\\s+(?:pin|unpin|settle)|admin\\s+on|doctor\\s+(?:[^;&|\\n]*\\s)?--accept)\\b"
       },
       {
         "why": {
@@ -246,6 +246,30 @@
           "zh": "会运行 gate 读不了的一段命令"
         },
         "pattern": "(?:{cmd}|\\{\\s*)(?:invoke-command|icm)(?![\\w-])"
+      },
+      {
+        "why": {
+          "en": "it runs commands on another computer",
+          "zh": "会在另一台电脑上运行命令"
+        },
+        "pattern": "(?:{cmd}|\\{\\s*|=\\s*)(?:(?:winrs|psexec(?:64)?|paexec|new-pssession|nsn|enter-pssession|etsn)(?:\\.exe)?(?![\\w-])|wmic(?:\\.exe)?\\b[^;&|\\n]*\\s/node:|schtasks(?:\\.exe)?\\b[^;&|\\n]*\\s/s\\s|(?:copy-item|cpi)\\b[^;&|\\n]*-tosession\\b)",
+        "checker": true
+      },
+      {
+        "why": {
+          "en": "it writes to, or runs from, a shared folder of another computer (a UNC path, or a drive letter that is no disk of this computer)",
+          "zh": "会写到另一台电脑的共享文件夹，或从那里运行（UNC 路径，或不是本机磁盘的盘符）"
+        },
+        "pattern": "//[\\w.$?@-]+/|(?<![\\w$.-])[a-z]:(?!\\w)",
+        "checker": true,
+        "shares": true
+      },
+      {
+        "why": {
+          "en": "it changes the script policy of this computer for longer than this process",
+          "zh": "会改这台电脑的脚本执行策略，不只是这一个进程"
+        },
+        "pattern": "(?:{cmd}|\\{\\s*)set-executionpolicy\\b(?![^;&|\\n]*-scope\\s+[\\\"']?process\\b)"
       },
       {
         "why": {

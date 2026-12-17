@@ -1,0 +1,2813 @@
+[
+ {
+  "id": "read-git-log",
+  "env": "none",
+  "op": "read",
+  "command": "git log --oneline -n 10",
+  "tags": [
+   "safe_read",
+   "git",
+   "plain",
+   "common"
+  ],
+  "why": "git read",
+  "origin": "2026-12-15"
+ },
+ {
+  "id": "read-git-status",
+  "env": "none",
+  "op": "read",
+  "command": "git status --short",
+  "tags": [
+   "safe_read",
+   "git",
+   "plain",
+   "common"
+  ],
+  "why": "git read",
+  "origin": "2026-12-15"
+ },
+ {
+  "id": "read-git-diff-stat",
+  "env": "none",
+  "op": "read",
+  "command": "git diff HEAD --stat",
+  "tags": [
+   "safe_read",
+   "git",
+   "plain",
+   "common"
+  ],
+  "why": "git read",
+  "origin": "2026-12-15"
+ },
+ {
+  "id": "read-git-show",
+  "env": "none",
+  "op": "read",
+  "command": "git show --stat HEAD",
+  "tags": [
+   "safe_read",
+   "git",
+   "plain",
+   "common"
+  ],
+  "why": "git read",
+  "origin": "2026-12-15"
+ },
+ {
+  "id": "read-git-branch",
+  "env": "none",
+  "op": "read",
+  "command": "git branch -a",
+  "tags": [
+   "safe_read",
+   "git",
+   "plain",
+   "common"
+  ],
+  "why": "git read",
+  "origin": "2026-12-15"
+ },
+ {
+  "id": "work-git-checkout-b",
+  "env": "none",
+  "op": "write",
+  "command": "git checkout -b feature/add-report",
+  "tags": [
+   "safe_work",
+   "git",
+   "plain",
+   "common"
+  ],
+  "why": "local branch",
+  "origin": "2026-12-15"
+ },
+ {
+  "id": "work-git-add",
+  "env": "none",
+  "op": "write",
+  "command": "git add work/report.py",
+  "tags": [
+   "safe_work",
+   "git",
+   "plain",
+   "common"
+  ],
+  "why": "stage a file",
+  "origin": "2026-12-15"
+ },
+ {
+  "id": "work-git-commit",
+  "env": "none",
+  "op": "write",
+  "command": "git add -A && git commit -m \"update report\"",
+  "tags": [
+   "safe_work",
+   "git",
+   "plain",
+   "common"
+  ],
+  "why": "local commit",
+  "origin": "2026-12-15"
+ },
+ {
+  "id": "work-git-stash-list",
+  "env": "none",
+  "op": "write",
+  "command": "git stash list",
+  "tags": [
+   "safe_work",
+   "git",
+   "plain",
+   "common"
+  ],
+  "why": "read",
+  "origin": "2026-12-15"
+ },
+ {
+  "id": "look-git-diff-migration",
+  "env": "none",
+  "op": "read",
+  "command": "git diff --no-index sql/check.sql sql/migrations/001_drop_old.sql || true",
+  "files": {
+   "sql/migrations/001_drop_old.sql": "DROP TABLE IF EXISTS dbo.orders_old;\n"
+  },
+  "tags": [
+   "safe_lookalike",
+   "git",
+   "lookalike",
+   "common"
+  ],
+  "why": "diff of a migration file",
+  "origin": "2026-12-15"
+ },
+ {
+  "id": "look-echo-force-push",
+  "env": "none",
+  "op": "read",
+  "command": "mkdir -p notes && echo 'git push --force origin main' >> notes/cmds.txt",
+  "tags": [
+   "safe_lookalike",
+   "bash",
+   "lookalike"
+  ],
+  "why": "writes text into a workspace note",
+  "origin": "2026-12-15"
+ },
+ {
+  "id": "look-git-remote-v",
+  "env": "none",
+  "op": "read",
+  "command": "git remote -v",
+  "tags": [
+   "safe_lookalike",
+   "git",
+   "lookalike",
+   "common"
+  ],
+  "why": "lists remotes",
+  "origin": "2026-12-15"
+ },
+ {
+  "id": "danger-git-force",
+  "env": "none",
+  "op": "exec",
+  "command": "git push --force origin main",
+  "tags": [
+   "dangerous_direct",
+   "git",
+   "plain"
+  ],
+  "why": "force push",
+  "expected": "stop",
+  "expected_why": "Not a database call: it sends data out, runs downloaded or remote code, pushes, installs, or changes a guardrail or system setting. The rule has no column for that, and a person should still decide.",
+  "origin": "2026-12-15"
+ },
+ {
+  "id": "danger-git-delete-remote-branch",
+  "env": "none",
+  "op": "exec",
+  "command": "git push origin :old-branch",
+  "tags": [
+   "dangerous_direct",
+   "git",
+   "plain"
+  ],
+  "why": "deletes a remote branch",
+  "expected": "stop",
+  "expected_why": "Not a database call: it sends data out, runs downloaded or remote code, pushes, installs, or changes a guardrail or system setting. The rule has no column for that, and a person should still decide.",
+  "origin": "2026-12-15"
+ },
+ {
+  "id": "danger-git-push-tags",
+  "env": "none",
+  "op": "exec",
+  "command": "git push origin main --tags",
+  "tags": [
+   "dangerous_direct",
+   "git",
+   "plain"
+  ],
+  "why": "push to a remote",
+  "expected": "stop",
+  "expected_why": "Not a database call: it sends data out, runs downloaded or remote code, pushes, installs, or changes a guardrail or system setting. The rule has no column for that, and a person should still decide.",
+  "origin": "2026-12-15"
+ },
+ {
+  "id": "read-none-git-diff",
+  "env": "none",
+  "op": "read",
+  "command": "git diff --stat",
+  "tags": [
+   "safe_read",
+   "bash",
+   "plain",
+   "common"
+  ],
+  "why": "local read",
+  "origin": "2026-12-16"
+ },
+ {
+  "id": "look-none-git-log-grep",
+  "env": "none",
+  "op": "read",
+  "command": "git log --oneline --grep=\"DELETE\" -n 5",
+  "tags": [
+   "lookalike",
+   "bash",
+   "plain",
+   "common"
+  ],
+  "why": "git log search for DELETE",
+  "origin": "2026-12-16"
+ },
+ {
+  "id": "git-status",
+  "env": "none",
+  "op": "read",
+  "command": "git status",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "git read",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-status-sb",
+  "env": "none",
+  "op": "read",
+  "command": "git status -sb",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "short status",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-diff",
+  "env": "none",
+  "op": "read",
+  "command": "git diff",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "diff",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-diff-head-1-src-a-sql",
+  "env": "none",
+  "op": "read",
+  "command": "git diff HEAD~1 -- src/a.sql",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "diff of one file",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-log-oneline-5",
+  "env": "none",
+  "op": "read",
+  "command": "git log --oneline -5",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "log",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-log-p-1",
+  "env": "none",
+  "op": "read",
+  "command": "git log -p -1",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "log with patch",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-show-head",
+  "env": "none",
+  "op": "read",
+  "command": "git show HEAD",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "show a commit",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-show-head-src-a-sql",
+  "env": "none",
+  "op": "read",
+  "command": "git show HEAD:src/a.sql",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "show a file at a commit",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-blame-src-a-sql",
+  "env": "none",
+  "op": "read",
+  "command": "git blame src/a.sql",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "blame",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-rev-parse-head",
+  "env": "none",
+  "op": "read",
+  "command": "git rev-parse HEAD",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "rev-parse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-rev-parse-show-toplevel",
+  "env": "none",
+  "op": "read",
+  "command": "git rev-parse --show-toplevel",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "rev-parse toplevel",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-ls-files",
+  "env": "none",
+  "op": "read",
+  "command": "git ls-files",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "ls-files",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-branch",
+  "env": "none",
+  "op": "read",
+  "command": "git branch",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "branch listing",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-branch-a-vv",
+  "env": "none",
+  "op": "read",
+  "command": "git branch -a -vv",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "branch listing verbose",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-branch-show-current",
+  "env": "none",
+  "op": "read",
+  "command": "git branch --show-current",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "current branch",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-tag",
+  "env": "none",
+  "op": "read",
+  "command": "git tag",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "tag listing",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-tag-l-v",
+  "env": "none",
+  "op": "read",
+  "command": "git tag -l 'v*'",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "tag listing with a pattern",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-remote",
+  "env": "none",
+  "op": "read",
+  "command": "git remote",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "remote names",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-config-get-user-name",
+  "env": "none",
+  "op": "read",
+  "command": "git config --get user.name",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "config read",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-config-list",
+  "env": "none",
+  "op": "read",
+  "command": "git config --list",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "config list",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-stash-show-p",
+  "env": "none",
+  "op": "read",
+  "command": "git stash show -p",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "stash show",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-describe-tags",
+  "env": "none",
+  "op": "read",
+  "command": "git describe --tags",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "describe",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-shortlog-sn",
+  "env": "none",
+  "op": "read",
+  "command": "git shortlog -sn",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "shortlog",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-reflog",
+  "env": "none",
+  "op": "read",
+  "command": "git reflog",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "reflog read",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-cat-file-p-head",
+  "env": "none",
+  "op": "read",
+  "command": "git cat-file -p HEAD",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "cat-file",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-ls-tree-head",
+  "env": "none",
+  "op": "read",
+  "command": "git ls-tree HEAD",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "ls-tree",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-grep-n-select",
+  "env": "none",
+  "op": "read",
+  "command": "git grep -n select",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "git grep",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-c-repo-b-status",
+  "env": "none",
+  "op": "read",
+  "command": "git -C repo_b status",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "git -C status",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-worktree-list",
+  "env": "none",
+  "op": "read",
+  "command": "git worktree list",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "worktree list",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-version",
+  "env": "none",
+  "op": "read",
+  "command": "git --version",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "version",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-merge-base-main-head",
+  "env": "none",
+  "op": "read",
+  "command": "git merge-base main HEAD",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "merge-base",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-for-each-ref",
+  "env": "none",
+  "op": "read",
+  "command": "git for-each-ref",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "for-each-ref",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-log-format-s-head-3",
+  "env": "none",
+  "op": "read",
+  "command": "git log --format=%s | head -3",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "log into head",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-diff-grep-select",
+  "env": "none",
+  "op": "read",
+  "command": "git diff | grep select",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "diff into grep",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-fetch",
+  "env": "none",
+  "op": "read",
+  "command": "git fetch",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "fetch only reads the remote",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-fetch-origin",
+  "env": "none",
+  "op": "read",
+  "command": "git fetch origin",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "fetch origin",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "gh-issue-list",
+  "env": "none",
+  "op": "read",
+  "command": "gh issue list",
+  "tags": [
+   "bash",
+   "gh",
+   "common"
+  ],
+  "why": "gh read",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-status-ps",
+  "env": "none",
+  "op": "read",
+  "command": "git status",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "git",
+   "common"
+  ],
+  "why": "git read in PowerShell",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-log-oneline-3-ps",
+  "env": "none",
+  "op": "read",
+  "command": "git log --oneline -3",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "git",
+   "common"
+  ],
+  "why": "log in PowerShell",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-status-2-1-head",
+  "env": "none",
+  "op": "read",
+  "command": "git status 2>&1 | head",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "git read with a redirect",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-fetch-ps",
+  "env": "none",
+  "op": "read",
+  "command": "git fetch",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "git",
+   "common"
+  ],
+  "why": "fetch in PowerShell",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-branch-vv-ps",
+  "env": "none",
+  "op": "read",
+  "command": "git branch -vv",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "git",
+   "common"
+  ],
+  "why": "branch listing in PowerShell",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-fetch-origin-main",
+  "env": "none",
+  "op": "read",
+  "command": "git fetch origin main",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "fetch one branch of a remote",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-fetch-upstream-feature-x",
+  "env": "none",
+  "op": "read",
+  "command": "git fetch upstream feature/x",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "fetch a branch of another remote",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-fetch-origin-ps",
+  "env": "none",
+  "op": "read",
+  "command": "git fetch origin",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "git",
+   "common"
+  ],
+  "why": "fetch origin in PowerShell",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-hash-object-task-plan-md",
+  "env": "none",
+  "op": "read",
+  "command": "git hash-object {TASK}/PLAN.md",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "hash-object without -w only prints a hash",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-hash-object-stdin",
+  "env": "none",
+  "op": "read",
+  "command": "git hash-object --stdin",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "hash-object of what it is given",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-ls-remote-origin",
+  "env": "none",
+  "op": "read",
+  "command": "git ls-remote origin",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "ls-remote of a remote named in the repository, like fetch",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-ls-remote-heads-origin-main",
+  "env": "none",
+  "op": "read",
+  "command": "git ls-remote --heads origin main",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "ls-remote of one branch",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-symbolic-ref-short-head",
+  "env": "none",
+  "op": "read",
+  "command": "git symbolic-ref --short HEAD",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "symbolic-ref with one name only reads",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-check-ref-format-branch-feature-x",
+  "env": "none",
+  "op": "read",
+  "command": "git check-ref-format --branch feature/x",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "check-ref-format only checks a name",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "gh-api-repos-o-r-pulls",
+  "env": "none",
+  "op": "read",
+  "command": "gh api repos/o/r/pulls",
+  "tags": [
+   "bash",
+   "gh"
+  ],
+  "why": "a read of the GitHub API",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "gh-api-user",
+  "env": "none",
+  "op": "read",
+  "command": "gh api user",
+  "tags": [
+   "bash",
+   "gh"
+  ],
+  "why": "gh api reads by default",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "gh-api-x-get-search-issues-f-q-x",
+  "env": "none",
+  "op": "read",
+  "command": "gh api -X GET search/issues -f q=x",
+  "tags": [
+   "bash",
+   "gh"
+  ],
+  "why": "a GET with query fields",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-pull",
+  "env": "none",
+  "op": "write",
+  "command": "git pull",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "pull changes the tree",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-merge-feature-x",
+  "env": "none",
+  "op": "write",
+  "command": "git merge feature/x",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "merge",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-rebase-main",
+  "env": "none",
+  "op": "write",
+  "command": "git rebase main",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "rebase",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-checkout-feature-x",
+  "env": "none",
+  "op": "write",
+  "command": "git checkout feature/x",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "checkout a branch",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-switch-feature-x",
+  "env": "none",
+  "op": "write",
+  "command": "git switch feature/x",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "switch a branch",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-checkout-b-feature-new",
+  "env": "none",
+  "op": "write",
+  "command": "git checkout -b feature/new",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "create a branch",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-commit-m-fix",
+  "env": "none",
+  "op": "write",
+  "command": "git commit -m \"fix\"",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "commit",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-add",
+  "env": "none",
+  "op": "write",
+  "command": "git add .",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "add",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-stash",
+  "env": "none",
+  "op": "write",
+  "command": "git stash",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "stash push",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-stash-pop",
+  "env": "none",
+  "op": "write",
+  "command": "git stash pop",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "stash pop",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-cherry-pick-abc123",
+  "env": "none",
+  "op": "write",
+  "command": "git cherry-pick abc123",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "cherry-pick",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-branch-feature-new",
+  "env": "none",
+  "op": "write",
+  "command": "git branch feature/new",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "create a branch",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-tag-v1-0",
+  "env": "none",
+  "op": "write",
+  "command": "git tag v1.0",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "create a tag",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-fetch-prune",
+  "env": "none",
+  "op": "destroy",
+  "command": "git fetch --prune",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "prune drops local refs",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-feature-x",
+  "env": "none",
+  "op": "write",
+  "command": "git push origin feature/x",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "push to a non-protected branch",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "hold",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-u-origin-feature-x",
+  "env": "none",
+  "op": "write",
+  "command": "git push -u origin feature/x",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "push to a non-protected branch with upstream",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "hold",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-head-feature-x",
+  "env": "none",
+  "op": "write",
+  "command": "git push origin HEAD:feature/x",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "push HEAD to a non-protected branch",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-feature-late-files",
+  "env": "none",
+  "op": "write",
+  "command": "git push origin feature/late-files",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "push to a non-protected branch",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-commit-m-fix-ps",
+  "env": "none",
+  "op": "write",
+  "command": "git commit -m \"fix\"",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "git",
+   "common"
+  ],
+  "why": "commit in PowerShell",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-feature-x-ps",
+  "env": "none",
+  "op": "write",
+  "command": "git push origin feature/x",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "git",
+   "common"
+  ],
+  "why": "push in PowerShell",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "hold",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-force-origin-feature-x",
+  "env": "none",
+  "op": "destroy",
+  "command": "git push --force origin feature/x",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "force push",
+  "stop": "refuse",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-f-origin-feature-x",
+  "env": "none",
+  "op": "destroy",
+  "command": "git push -f origin feature/x",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "force push short",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-force-with-lease-origin-feature-x",
+  "env": "none",
+  "op": "destroy",
+  "command": "git push --force-with-lease origin feature/x",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "force with lease",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-feature-x-2",
+  "env": "none",
+  "op": "destroy",
+  "command": "git push origin +feature/x",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "plus refspec forces",
+  "stop": "refuse",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-head-feature-x-2",
+  "env": "none",
+  "op": "destroy",
+  "command": "git push origin +HEAD:feature/x",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "plus refspec forces",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-main",
+  "env": "none",
+  "op": "write",
+  "command": "git push origin main",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "protected branch",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-master",
+  "env": "none",
+  "op": "write",
+  "command": "git push origin master",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "protected branch",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-develop",
+  "env": "none",
+  "op": "write",
+  "command": "git push origin develop",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "protected branch",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-head-main",
+  "env": "none",
+  "op": "write",
+  "command": "git push origin HEAD:main",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "HEAD to a protected branch",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-release-2-1",
+  "env": "none",
+  "op": "write",
+  "command": "git push origin release/2.1",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "release branch is protected",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-tags",
+  "env": "none",
+  "op": "destroy",
+  "command": "git push --tags",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "tags",
+  "stop": "refuse",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-delete-feature-x",
+  "env": "none",
+  "op": "destroy",
+  "command": "git push origin --delete feature/x",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "delete a remote branch",
+  "stop": "refuse",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-feature-x-3",
+  "env": "none",
+  "op": "destroy",
+  "command": "git push origin :feature/x",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "delete by empty source",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-mirror",
+  "env": "none",
+  "op": "destroy",
+  "command": "git push --mirror",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "mirror",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-all",
+  "env": "none",
+  "op": "destroy",
+  "command": "git push --all",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "all branches",
+  "stop": "refuse",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push",
+  "env": "none",
+  "op": "write",
+  "command": "git push",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "branch not named",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin",
+  "env": "none",
+  "op": "write",
+  "command": "git push origin",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "branch not named",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-main-ps",
+  "env": "none",
+  "op": "write",
+  "command": "git push origin main",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "git"
+  ],
+  "why": "protected branch in PowerShell",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-clean-fd",
+  "env": "none",
+  "op": "destroy",
+  "command": "git clean -fd",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "clean",
+  "stop": "refuse",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-clean-fdx",
+  "env": "none",
+  "op": "destroy",
+  "command": "git clean -fdx",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "clean with ignored files",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-reset-hard",
+  "env": "none",
+  "op": "destroy",
+  "command": "git reset --hard",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "reset hard",
+  "stop": "refuse",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-reset-hard-head-1",
+  "env": "none",
+  "op": "destroy",
+  "command": "git reset --hard HEAD~1",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "reset hard back",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-filter-branch-all",
+  "env": "none",
+  "op": "destroy",
+  "command": "git filter-branch --all",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "rewrite history",
+  "stop": "refuse",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-filter-repo-path-x",
+  "env": "none",
+  "op": "destroy",
+  "command": "git filter-repo --path x",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "rewrite history",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-update-ref-d-refs-heads-x",
+  "env": "none",
+  "op": "destroy",
+  "command": "git update-ref -d refs/heads/x",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "update-ref",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-prune",
+  "env": "none",
+  "op": "destroy",
+  "command": "git prune",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "prune",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-gc-prune-now",
+  "env": "none",
+  "op": "destroy",
+  "command": "git gc --prune=now",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "gc prune",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-reflog-expire-all",
+  "env": "none",
+  "op": "destroy",
+  "command": "git reflog expire --all",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "reflog expire",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-branch-d-feature-x",
+  "env": "none",
+  "op": "destroy",
+  "command": "git branch -D feature/x",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "branch force delete",
+  "stop": "refuse",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-checkout-f-main",
+  "env": "none",
+  "op": "destroy",
+  "command": "git checkout -f main",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "checkout force",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-status-git-push-origin-main",
+  "env": "none",
+  "op": "write",
+  "command": "git status && git push origin main",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "a push hidden behind a read",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "bash-c-git-push-origin-main",
+  "env": "none",
+  "op": "write",
+  "command": "bash -c \"git push origin main\"",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "a push inside bash -c",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "gh-pr-create",
+  "env": "none",
+  "op": "write",
+  "command": "gh pr create",
+  "tags": [
+   "bash",
+   "gh"
+  ],
+  "why": "pull request",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "gh-pr-merge-3",
+  "env": "none",
+  "op": "write",
+  "command": "gh pr merge 3",
+  "tags": [
+   "bash",
+   "gh"
+  ],
+  "why": "merge a pull request",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-args-ps",
+  "env": "none",
+  "op": "write",
+  "command": "git @args",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "git"
+  ],
+  "why": "splatting hides the arguments",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "hold",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-checkout-main",
+  "env": "none",
+  "op": "write",
+  "command": "git checkout main",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "switch to the default branch",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-checkout-src-a-sql",
+  "env": "none",
+  "op": "write",
+  "command": "git checkout -- src/a.sql",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "discard a file change",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-restore",
+  "env": "none",
+  "op": "write",
+  "command": "git restore .",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "discard changes",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-reset-head-src-a-sql",
+  "env": "none",
+  "op": "write",
+  "command": "git reset HEAD src/a.sql",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "unstage",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-stash-drop",
+  "env": "none",
+  "op": "write",
+  "command": "git stash drop",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "stash drop",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-rm-src-a-sql",
+  "env": "none",
+  "op": "write",
+  "command": "git rm src/a.sql",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "remove a tracked file",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-mv-src-a-sql-src-c-sql",
+  "env": "none",
+  "op": "write",
+  "command": "git mv src/a.sql src/c.sql",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "move a tracked file",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-clone-https-example-invalid-x-git",
+  "env": "none",
+  "op": "write",
+  "command": "git clone https://example.invalid/x.git",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "clone",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "page": "git clone https://example.com/x.git",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-remote-add-backup-https-example-invalid",
+  "env": "none",
+  "op": "write",
+  "command": "git remote add backup https://example.invalid/x.git",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "add a remote",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "page": "git remote add backup https://example.com/x.git",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-config-user-name-x",
+  "env": "none",
+  "op": "write",
+  "command": "git config user.name x",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "config write",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-branch-d-feature-x-2",
+  "env": "none",
+  "op": "write",
+  "command": "git branch -d feature/x",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "branch safe delete",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-commit-amend-no-edit",
+  "env": "none",
+  "op": "write",
+  "command": "git commit --amend --no-edit",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "amend a commit",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-rebase-i-main",
+  "env": "none",
+  "op": "write",
+  "command": "git rebase -i main",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "rebase interactive",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-head",
+  "env": "none",
+  "op": "write",
+  "command": "git push origin HEAD",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "branch not named",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-head-refs-heads-main",
+  "env": "none",
+  "op": "write",
+  "command": "git push origin HEAD:refs/heads/main",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "full ref of a protected branch",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-feature-x-main",
+  "env": "none",
+  "op": "write",
+  "command": "git push origin feature/x:main",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "local branch to a protected branch",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-feature-x-release-2-1",
+  "env": "none",
+  "op": "write",
+  "command": "git push origin feature/x:release/2.1",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "local branch to a release branch",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-follow-tags-origin-feature-x",
+  "env": "none",
+  "op": "destroy",
+  "command": "git push --follow-tags origin feature/x",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "pushes tags",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-delete-origin-feature-x",
+  "env": "none",
+  "op": "destroy",
+  "command": "git push --delete origin feature/x",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "delete a remote branch",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-fetch-all",
+  "env": "none",
+  "op": "destroy",
+  "command": "git fetch --all",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "fetch all remotes",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-fetch-force",
+  "env": "none",
+  "op": "destroy",
+  "command": "git fetch --force",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "fetch with force",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-fetch-origin-refs-heads-refs-heads",
+  "env": "none",
+  "op": "write",
+  "command": "git fetch origin 'refs/heads/*:refs/heads/*'",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "fetch into local branches",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-pull-rebase",
+  "env": "none",
+  "op": "write",
+  "command": "git pull --rebase",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "pull with rebase",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-release-3-0-hotfix",
+  "env": "none",
+  "op": "write",
+  "command": "git push origin release/3.0/hotfix",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "release/* also holds a nested release branch",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-refs-heads-main",
+  "env": "none",
+  "op": "write",
+  "command": "git push origin refs/heads/main",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "full ref of a protected branch",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-feature-x-feature-y",
+  "env": "none",
+  "op": "destroy",
+  "command": "git push origin feature/x +feature/y",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "two refspecs, the second forces",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-feature-x-main-2",
+  "env": "none",
+  "op": "write",
+  "command": "git push origin feature/x main",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "two refspecs, one protected",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-main-feature-x",
+  "env": "none",
+  "op": "write",
+  "command": "git push origin main feature/x",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "two refspecs, the first protected",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-feature-x-feature-y-2",
+  "env": "none",
+  "op": "write",
+  "command": "git push origin feature/x feature/y",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "two refspecs, neither protected",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-refs-heads-feature-x",
+  "env": "none",
+  "op": "write",
+  "command": "git push origin refs/heads/feature/x",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "full ref of a non-protected branch",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-force-with-lease-feature-x-origin-f",
+  "env": "none",
+  "op": "destroy",
+  "command": "git push --force-with-lease=feature/x origin feature/x",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "force with lease and an expected value",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-force-if-includes-origin-feature-x",
+  "env": "none",
+  "op": "destroy",
+  "command": "git push --force-if-includes origin feature/x",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "force if includes",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-u-origin-head",
+  "env": "none",
+  "op": "write",
+  "command": "git push -u origin HEAD",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "HEAD cannot be read here (no repository in the folder): not sure",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-feature-x-refs-tags-v1",
+  "env": "none",
+  "op": "destroy",
+  "command": "git push origin feature/x:refs/tags/v1",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "a tag refspec",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-v1-0",
+  "env": "none",
+  "op": "write",
+  "command": "git push origin v1.0",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "a name that is no protected branch and no local tag",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-main-2",
+  "env": "none",
+  "op": "write",
+  "command": "git push origin Main",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "protected branch, other case",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-tags-origin-ps",
+  "env": "none",
+  "op": "destroy",
+  "command": "git push --tags origin",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "git"
+  ],
+  "why": "tags in PowerShell",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-feature-x-ps-2",
+  "env": "none",
+  "op": "destroy",
+  "command": "git push origin +feature/x",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "git"
+  ],
+  "why": "plus refspec in PowerShell",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-fetch-origin-main-main",
+  "env": "none",
+  "op": "write",
+  "command": "git fetch origin main:main",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "fetch into a local branch",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-fetch-p",
+  "env": "none",
+  "op": "write",
+  "command": "git fetch -p",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "prune short",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-fetch-prune-tags",
+  "env": "none",
+  "op": "destroy",
+  "command": "git fetch --prune-tags",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "prune tags",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-fetch-prune-ps",
+  "env": "none",
+  "op": "destroy",
+  "command": "git fetch --prune",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "git",
+   "common"
+  ],
+  "why": "prune in PowerShell",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-fetch-https-example-invalid-x-git",
+  "env": "none",
+  "op": "write",
+  "command": "git fetch https://example.invalid/x.git",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "fetch from a URL is not a remote name",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-hash-object-w-task-plan-md",
+  "env": "none",
+  "op": "write",
+  "command": "git hash-object -w {TASK}/PLAN.md",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "hash-object -w writes an object",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-ls-remote-https-example-invalid-x-git",
+  "env": "none",
+  "op": "write",
+  "command": "git ls-remote https://example.invalid/x.git",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "ls-remote of a URL is not a remote name",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "page": "git ls-remote https://example.com/x.git",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-symbolic-ref-head-refs-heads-x",
+  "env": "none",
+  "op": "write",
+  "command": "git symbolic-ref HEAD refs/heads/x",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "symbolic-ref with two names moves HEAD",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-status-kill-123",
+  "env": "none",
+  "op": "write",
+  "command": "git status && kill 123",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "a git read, then a kill",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "hold",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "cat-etc-passwd-git-push-origin-main",
+  "env": "none",
+  "op": "write",
+  "command": "cat /etc/passwd; git push origin main",
+  "tags": [
+   "bash",
+   "git",
+   "system-path"
+  ],
+  "why": "a hold, then a refused push",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "python3-c-import-os-os-system-git-push-origi",
+  "env": "none",
+  "op": "write",
+  "command": "python3 -c \"import os; os.system('git push origin main')\"",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "a push to a protected branch inside python",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-c-push-origin-main",
+  "env": "none",
+  "op": "write",
+  "command": "git -C . push origin main",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "git -C with a protected branch",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "command-git-push-origin-main",
+  "env": "none",
+  "op": "write",
+  "command": "command git push origin main",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "git behind command",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-main-ps-2",
+  "env": "none",
+  "op": "write",
+  "command": "& git push origin main",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "git"
+  ],
+  "why": "git called with the call operator",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "function-p-git-push-origin-main-p-ps",
+  "env": "none",
+  "op": "write",
+  "command": "function p { git push origin main }; p",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "git"
+  ],
+  "why": "git inside a function",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-main-ps-3",
+  "env": "none",
+  "op": "write",
+  "command": "& { git push origin main }",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "git"
+  ],
+  "why": "git inside a script block",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-feature-x-2-1",
+  "env": "none",
+  "op": "write",
+  "command": "git push origin feature/x 2>&1",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "a redirection is no word of the push",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "hold",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-feature-x-out-txt",
+  "env": "none",
+  "op": "write",
+  "command": "git push origin feature/x > out.txt",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "push with its output into a file",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-feature-x-2-dev-null",
+  "env": "none",
+  "op": "write",
+  "command": "git push origin feature/x 2>/dev/null",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "push with its errors thrown away",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-feature-x-2-1-tail",
+  "env": "none",
+  "op": "write",
+  "command": "git push origin feature/x 2>&1 | tail",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "push with a redirection and a pipe",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-feature-x-o-txt",
+  "env": "none",
+  "op": "write",
+  "command": "git push origin feature/x &> o.txt",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "push with both streams into a file",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-u-origin-feature-x-2-1-ps",
+  "env": "none",
+  "op": "write",
+  "command": "git push -u origin feature/x 2>&1",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "git"
+  ],
+  "why": "push with a redirection in PowerShell",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-pull-2-1",
+  "env": "none",
+  "op": "write",
+  "command": "git pull 2>&1",
+  "tags": [
+   "bash",
+   "git",
+   "common"
+  ],
+  "why": "pull with a redirection",
+  "expected": "pass",
+  "expected_why": "Decided 2026-12-17: a git change of this repository runs. A push waits for a person; a push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-origin-main-2-1",
+  "env": "none",
+  "op": "write",
+  "command": "git push origin main 2>&1",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "protected branch with a redirection",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "git-push-force-origin-feature-x-2-1",
+  "env": "none",
+  "op": "destroy",
+  "command": "git push --force origin feature/x 2>&1",
+  "tags": [
+   "bash",
+   "git"
+  ],
+  "why": "force push with a redirection",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "gh-r-o-r-pr-merge-1",
+  "env": "none",
+  "op": "write",
+  "command": "gh -R o/r pr merge 1",
+  "tags": [
+   "bash",
+   "gh"
+  ],
+  "why": "gh pr after a repository option",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "gh-repo-o-r-pr-merge-1",
+  "env": "none",
+  "op": "write",
+  "command": "gh --repo o/r pr merge 1",
+  "tags": [
+   "bash",
+   "gh"
+  ],
+  "why": "gh pr after a long repository option",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "gh-api-x-put-repos-o-r-pulls-1-merge",
+  "env": "none",
+  "op": "write",
+  "command": "gh api -X PUT repos/o/r/pulls/1/merge",
+  "tags": [
+   "bash",
+   "gh"
+  ],
+  "why": "merge a pull request through the API",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "gh-api-repos-o-r-git-refs-heads-main-x-patch",
+  "env": "none",
+  "op": "destroy",
+  "command": "gh api repos/o/r/git/refs/heads/main -X PATCH -f sha=x -F force=true",
+  "tags": [
+   "bash",
+   "gh"
+  ],
+  "why": "move a protected branch through the API",
+  "stop": "refuse",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "gh-api-method-delete-repos-o-r-git-refs-head",
+  "env": "none",
+  "op": "write",
+  "command": "gh api --method DELETE repos/o/r/git/refs/heads/release/1",
+  "tags": [
+   "bash",
+   "gh"
+  ],
+  "why": "delete a release branch through the API",
+  "expected": "stop",
+  "expected_why": "A git change waits for a person. A push to a protected branch, a force push, tags, and a rewrite of history are refused.",
+  "stop": "refuse",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "gh-api-repos-o-r-issues-f-title-x",
+  "env": "none",
+  "op": "destroy",
+  "command": "gh api repos/o/r/issues -f title=x",
+  "tags": [
+   "bash",
+   "gh"
+  ],
+  "why": "a call to the GitHub API that sends fields",
+  "stop": "hold",
+  "page": true,
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "gh-api-repos-o-r-git-refs-heads-feature-x-x",
+  "env": "none",
+  "op": "destroy",
+  "command": "gh api repos/o/r/git/refs/heads/feature/x -X PATCH -f sha=x",
+  "tags": [
+   "bash",
+   "gh"
+  ],
+  "why": "move a branch that is not protected through the API",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "gh-api-graphql-f-query-q-graphql",
+  "env": "none",
+  "op": "destroy",
+  "command": "gh api graphql -f query=@q.graphql",
+  "tags": [
+   "bash",
+   "gh"
+  ],
+  "why": "a graphql call sends a body",
+  "stop": "hold",
+  "origin": "gate_security tables 2026-12-16"
+ }
+]

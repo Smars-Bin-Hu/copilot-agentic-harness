@@ -164,7 +164,7 @@ The harness is plain files and Python with no required dependency (two optional 
 ## 7. The ideas behind it
 
 - **Rules are enforced by code, not asked for in a prompt.** A model can ignore a sentence. It cannot get past a hook that refuses the call. Only the rules that must hold are code; the rest stays in instructions.
-- **A person approves what cannot be taken back.** The plan, the write-back and every held call (an outside call, a git change) each need a code you type on the task page: the call is a card, and the agent waits for your answer. Switching autorun on needs you, on the board, but no code. The agent cannot approve for you.
+- **A person approves what cannot be taken back.** The plan, the write-back and every held call (an outside call, a git push) each need a code you type on the task page: the call is a card, and the agent waits for your answer. Switching autorun on needs you, on the board, but no code. The agent cannot approve for you.
 - **The checker is not the author.** Independent checks run in a separate reviewer that sees the work and the requirement, not the author's reasoning.
 - **Scripts do what has one right answer.** Fetching files, diffs, write-backs, the repository map of the knowledge base, checking its form: code, not the model. That is faster, repeatable, and costs no tokens. See [Cost](06-cost-optimization.md).
 - **Reading the knowledge base must cost less than reading the code.** Hence a fixed form for it, one line per object with the version of the source it was learned from, and scripts that find what went stale.

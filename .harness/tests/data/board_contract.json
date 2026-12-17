@@ -45,6 +45,7 @@
    "/api/think": 3,
    "/api/undo": 1
   },
+  "checks.js": {},
   "cliway.js": {},
   "common.js": {
    "/api/compact": 1
@@ -85,6 +86,7 @@
    "/api/update": 3
   },
   "framemeter.js": {},
+  "gatelist.js": {},
   "help.js": {
    "/api/skill": 1
   },
@@ -675,6 +677,7 @@
    },
    "/file/": {
     "callers": [
+     "checks.js",
      "desk.js"
     ]
    },
@@ -1299,6 +1302,7 @@
     "reason": "the 5 s poll while the panel is open (chat.js:200) now skips a hidden page (step 40) (rows: chat.panel.preview)"
    }
   },
+  "checks.js": {},
   "cliway.js": {},
   "common.js": {
    "inFront": {
@@ -1340,6 +1344,7 @@
    }
   },
   "framemeter.js": {},
+  "gatelist.js": {},
   "help.js": {
    "inFront": {
     "count": 2,

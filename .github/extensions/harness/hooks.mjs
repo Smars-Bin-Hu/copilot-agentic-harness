@@ -330,13 +330,16 @@ export function decide(event, result) {
 }
 
 // (1.9.43) one answer of the checker: `{id, kind, systems, reason, ms, model}`; a checker that throws or answers nothing usable is `error` (the harness then makes a card),
-// one that Copilot does not allow here (an error marked `unavailable`) is `unavailable` (the harness then does what it does with the checker off)
+// one that Copilot does not allow here (an error marked `unavailable`) is `unavailable` (the harness then does what it does with the checker off).
+// (A9) The answer for each part of the line is `segments` (a list of `{id, kind, grave, systems, reason}`), carried as it came: the harness checks every item. An answer with
+// no kind of its own is `segments`, which an older harness reads as no answer (a card).
 export async function checkOnce(check, wanted) {
     const t0 = Date.now();
     try {
         const got = await check(wanted);
-        const kind = got && typeof got === "object" && typeof got.kind === "string" ? got.kind : "error";
-        return { id: wanted.id, kind, systems: Array.isArray(got && got.systems) ? got.systems : [], reason: String((got && got.reason) || ""), ms: Date.now() - t0, model: String((got && got.model) || "") };
+        const parts = got && typeof got === "object" && Array.isArray(got.segments) ? got.segments.slice(0, 50) : undefined;
+        const kind = got && typeof got === "object" && typeof got.kind === "string" ? got.kind : parts ? "segments" : "error";
+        return { id: wanted.id, kind, ...(parts ? { segments: parts } : {}), systems: Array.isArray(got && got.systems) ? got.systems : [], reason: String((got && got.reason) || ""), ms: Date.now() - t0, model: String((got && got.model) || "") };
     } catch (error) {
         return { id: wanted.id, kind: error && error.unavailable === true ? "unavailable" : "error", systems: [], reason: String((error && error.message) || error).slice(0, 300), ms: Date.now() - t0, model: "" };
     }

@@ -781,6 +781,8 @@ class LinkedItems(TaskCase):
 
     def test_variables_set_in_the_line_are_put_in_and_what_cannot_be_read_is_held(self) -> None:
         self.open_links()
+        for line in ("N=hi; tracker --org demo comment 42 $N", "A=1; tracker --org demo comment 42 hi"):
+            self.assertEqual(self.term(line), {}, line)
         self.assertEqual(self.term("A=tracker; $A --org demo comment 42 hi"), {})
         self.assertIn("task link add trk:7", self.term("export A=tracker; $A --org demo comment 7 hi")["permissionDecisionReason"])
         unknown = self.term("$A --org demo comment 42 hi")

@@ -193,11 +193,6 @@ def _span(text: str, at: int) -> Tuple[int, int]:
     return left, min(rights) if rights else len(text)
 
 
-def _segment(text: str, at: int) -> str:
-    left, right = _span(text, at)
-    return text[left:right]
-
-
 _NET_PROGRAM = re.compile(r"[\w.-]+$")
 JUDGEABLE = frozenset(("curl", "curl.exe", "wget", "wget.exe", "invoke-webrequest", "iwr", "invoke-restmethod", "irm"))  # 1.7.38 (D1-7): the web programs a system the gate knows may judge by the address they name
 
@@ -235,6 +230,34 @@ def _exempt_after_cd(text: str, right: int, exempt: Callable[[str], bool]) -> bo
     return len(parts) == len(plain) and index < len(parts) and exempt(parts[index])
 
 
+# --- (1.9.48, A10) a shared folder: a UNC path, or a drive letter that is no disk of this computer (`GetDriveTypeW` not 2, 3 or 6; -1 when it cannot be read; 3 off Windows).
+# Layer 1 knows one form: a line of plain reads with plain words (`plainread`). Any other line that names one is not sure: a card, or the checker. `\\?\UNC\srv\x` is `\\srv\x`.
+_SHARE = re.compile(r"(?<!\w)(//[\w.$@-]+/)|(?<![\w$.{}/-])([a-z]):", re.IGNORECASE)
+_URL = re.compile(r"(?<![-\w])[a-z][\w+.-]*://\S*", re.IGNORECASE)
+
+
+def drive_type(letter: str) -> int:
+    try:
+        import ctypes, os  # noqa: E401 - only for a line that names a lettered path and is no plain read
+
+        if os.name != "nt":
+            from core import winnet  # (smars-beta) the lab's fake drives (tests, the lab board); 3 when none is set
+
+            return winnet.lab_drive_type(letter)
+        return int(ctypes.windll.kernel32.GetDriveTypeW(f"{letter.upper()}:\\"))  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001 - a type that cannot be read is held
+        return -1
+
+
+def shared_held(text: str) -> bool:
+    from . import plainread
+
+    text = _URL.sub("", re.sub(r"//[?.]/(?=[a-z]:)", "", re.sub(r"//[?.]/unc/", "//", text, flags=re.IGNORECASE), flags=re.IGNORECASE))
+    names = {(unc or letter).lower() for unc, letter in _SHARE.findall(text)}
+    plain = not names or (not re.search(r"\$(?!/)|[@`(){}\[\]]", text) and plainread.plain(text, ".", ""))
+    return not plain and any(name.startswith("//") or drive_type(name) not in (2, 3, 6) for name in names)
+
+
 def _check(command: str, compiled: Compiled, judged: Optional[Callable[[str], bool]] = None, exempt: Optional[Callable[[str], bool]] = None) -> Optional[Verdict]:
     """`("deny", why)`, `("ask", why)` or None. Deny rules come first.
 
@@ -248,6 +271,10 @@ def _check(command: str, compiled: Compiled, judged: Optional[Callable[[str], bo
         if regex.search(text) or (plain != text and regex.search(plain)):
             return "deny", why
     for regex, why in compiled.ask:
+        if why in getattr(compiled, "shares", ()):
+            if shared_held(command.replace("\\", "/")):  # (1.9.48) the pattern is the cheap look, the code decides, on the line as written (`normalize` blanks a `$(` inside quotes)
+                return "ask", why
+            continue
         for found in regex.finditer(text):
             program = _NET_PROGRAM.search(found.group(0).strip())
             at = found.start()

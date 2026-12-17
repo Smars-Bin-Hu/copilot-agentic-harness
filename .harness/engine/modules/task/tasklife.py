@@ -43,7 +43,7 @@ TEMPLATES = Path(".harness") / "contracts" / "templates" / "task"
 TIER_FILES = {
     "light": (tasks.TASK_FILE,),
     "medium": (tasks.REQ_FILE, "REQ/", "REF/", tasks.LOG_FILE),
-    "full": (tasks.TODO_FILE, tasks.DEV_NAME + "/", "TEST/"),
+    "full": (tasks.TODO_FILE, tasks.DEV_NAME + "/", "TEST/", "TEST.md"),
 }
 FALLBACK = "# {name}\n"
 
@@ -121,7 +121,7 @@ def add_files(root: Path, task: str, tier: str, kind: str) -> List[str]:
     made = []
     for name in files_of(tier):
         path = folder / name.rstrip("/")
-        if path.exists() or (name == tasks.REQ_FILE and kind in tasks.NO_REQ_KINDS):  # a fix has no REQ.md: the plan names the defect (2026-12-14)
+        if path.exists() or (name == tasks.REQ_FILE and kind in tasks.NO_REQ_KINDS) or (name == "TEST.md" and kind not in ("dev", "fix")):  # a fix has no REQ.md: the plan names the defect (2026-12-14); only dev and fix tasks have a Test page
             continue
         if name.endswith("/"):
             path.mkdir(parents=True)
@@ -1035,7 +1035,14 @@ def set_allow(root: Path, raw_task: str, name: str, on: bool, interactive: Optio
 
     system = (config.policy_or_empty(root, "tools").get("systems") or {}).get(name)
     task = task_ops.resolve(root, raw_task)
-    if on:
+    from core import netdrives
+
+    drive = netdrives.may_open(root, name) if not isinstance(system, dict) else None  # (smars-beta) a network drive of the Windows server pack opens like a connection, DEV and IST only
+    if drive is not None:
+        if on and drive:
+            raise CommandError(drive)
+        system = {"env": (netdrives.saved(root).get(name) or {}).get("env", "")}
+    if on and drive is None:
         if not isinstance(system, dict):
             raise CommandError(say("task.allow.retired" if name in RETIRED_ENVS else "task.allow.unknown", name=name or "-", open=say("desk.outbox.open", name="...")))  # the label of the card's button, as the page draws it
         why = outside.may_open_any(system)  # 1.8.51: a connection opens whole (every call passes); QAT and PROD only when declared read-only
@@ -1064,6 +1071,8 @@ def set_allow_set(root: Path, raw_task: str, names: List[str], interactive: Opti
     task_ops.person("task allow", interactive, typed=False)
     from core import config, systems as outside
 
+    from core import netdrives
+
     wanted = sorted({" ".join(str(name or "").split()).lower() for name in names or [] if str(name or "").strip()} - {LINKS})
     systems = config.policy_or_empty(root, "tools").get("systems") or {}
     task = task_ops.resolve(root, raw_task)
@@ -1071,6 +1080,11 @@ def set_allow_set(root: Path, raw_task: str, names: List[str], interactive: Opti
     already = set(kept.get(ALLOW_KEY) or {}) if isinstance(kept.get(ALLOW_KEY), dict) else set()
     for name in [one for one in wanted if one not in already]:  # only what is newly ticked is checked: one opened before may stay as it is
         system = systems.get(name)
+        drive = netdrives.may_open(root, name) if not isinstance(system, dict) else None  # (smars-beta) a network drive: DEV and IST open, QAT and PROD do not
+        if drive is not None:
+            if drive:
+                raise CommandError(drive)
+            continue
         if not isinstance(system, dict):
             raise CommandError(say("task.allow.unknown", name=name, open=say("desk.outbox.open", name="...")))
         why = outside.may_open_any(system)
@@ -1086,7 +1100,7 @@ def set_allow_set(root: Path, raw_task: str, names: List[str], interactive: Opti
             held.pop(name, None)
             task_ops.note(data, "allow-env", f"{name}{f' ({where})' if where and where != 'none' else ''}: off", name=name, env=where if where != "none" else "")
         for name in added:
-            where = str((systems.get(name) or {}).get("env") or "").lower()
+            where = str((systems.get(name) or {}).get("env") or (netdrives.saved(root).get(name) or {}).get("env") or "").lower()
             held[name] = {"at": utc_now(), "env": where}
             task_ops.note(data, "allow-env", f"{name}{f' ({where})' if where and where != 'none' else ''}: on", name=name, env=where if where != "none" else "")
         data[ALLOW_KEY] = held

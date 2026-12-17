@@ -281,7 +281,7 @@ class ReferenceCoverageTests(unittest.TestCase):
     def test_every_task_template_is_listed(self) -> None:
         reference = section(text(REFERENCE), "Templates (contracts)")
         templates = sorted(path.name for path in (REPO / ".harness" / "contracts" / "templates" / "task" / "en").glob("*.md"))
-        self.assertEqual(templates, ["INTAKE.md", "LOG.md", "REQ.md", "TASK.md", "TODO.md"])
+        self.assertEqual(templates, ["INTAKE.md", "LOG.md", "REQ.md", "TASK.md", "TEST.md", "TODO.md"])
         for name in templates:
             self.assertIn(f"`{name}`", reference)
 

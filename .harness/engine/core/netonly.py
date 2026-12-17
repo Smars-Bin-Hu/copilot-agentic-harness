@@ -175,11 +175,11 @@ class Process:
     """A program (the board's agent host) started with these network credentials, kept like a `subprocess.Popen` (H5b): `pid`, `stdout`, `poll`, `wait`, `kill`.
     Every process it starts reaches other computers with the account. Windows only."""
 
-    def __init__(self, account: str, password: str, argv: List[str], cwd: Path, env: Dict[str, str]) -> None:
+    def __init__(self, account: str, password: str, argv: List[str], cwd: Path, env: Dict[str, str], before: str = "") -> None:
         handle, name = tempfile.mkstemp(prefix="harness-host-", suffix=".txt")
         os.close(handle)
         out = Path(name)
-        line = f'cmd.exe /d /s /c "{subprocess.list2cmdline(argv)} > "{out}" 2>&1"'
+        line = f'cmd.exe /d /s /c "{host_line(argv, out, before)}"'
         info = _create(account, password, line, cwd, {}, CREATE_NO_WINDOW, env)
         self.kernel = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
         self.kernel.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
@@ -209,8 +209,15 @@ class Process:
         subprocess.run(["taskkill", "/T", "/F", "/PID", str(self.pid)], capture_output=True, timeout=15, creationflags=CREATE_NO_WINDOW)
 
 
-def popen(account: str, password: str) -> "Callable[..., Any]":
-    """A `popen` for `agenthost.Host` that starts the host with these network credentials (the options of subprocess.Popen it is given are not used: the environment and the folder are)."""
+def host_line(argv: List[str], out: Path, before: str = "") -> str:
+    """(smars-beta) What the started shell runs: the host, its output to `out`. `before`: a command started first in the same logon session, with no window and no output (`start "" /b`), so the host does
+    not wait for it and starts as before whether it works, fails or hangs (the network drives of the Windows server pack: `netdrives.host_line`)."""
+    host = f'{subprocess.list2cmdline(argv)} > "{out}" 2>&1'
+    return f'start "" /b {before} >nul 2>&1 & {host}' if before.strip() else host
+
+
+def popen(account: str, password: str, before: str = "") -> "Callable[..., Any]":
+    """A `popen` for `agenthost.Host` that starts the host with these network credentials (the options of subprocess.Popen it is given are not used: the environment and the folder are). `before`: see `host_line`."""
     def start(argv: List[str], **options: Any) -> Process:
-        return Process(account, password, list(argv), Path(options.get("cwd") or os.getcwd()), dict(options.get("env") or os.environ))
+        return Process(account, password, list(argv), Path(options.get("cwd") or os.getcwd()), dict(options.get("env") or os.environ), before)
     return start

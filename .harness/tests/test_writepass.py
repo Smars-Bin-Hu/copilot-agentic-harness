@@ -108,6 +108,18 @@ class WritePass(TaskCase):
         self.assertIn("not written", done.stderr)
         self.assertEqual(self.writes(), [])
 
+    def test_a_line_with_a_part_the_gate_cannot_read_leaves_the_pass_once_the_person_approves_it(self) -> None:
+        """1.9.48: `$c.Open(); ado ...` in PowerShell waits on one card for the whole line; approved, the line runs and `ado` finds its pass."""
+        line = "$c.Open(); ado " + " ".join(UPDATE)
+        data = pre_tool(SESSION, "powershell", {"command": line})
+        data["cwd"] = str(self.root)
+        self.assertIn("--approval W-", self.hook(data)["permissionDecisionReason"])
+        self.approve_held()
+        self.assertEqual(self.hook(data), {}, "the approved line goes through")
+        done = self.ado(*UPDATE)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(len(self.writes()), 1)
+
     # 4 and 5
     def test_a_write_the_gate_never_let_through_is_not_written(self) -> None:
         done = self.ado(*UPDATE)  # a script, a loop, another program, or a model that approved it in the gate's place: the gate left no pass
@@ -185,6 +197,20 @@ class WritesAgree(unittest.TestCase):
             gate = external.verb_named(kind, line)
             mine = program.is_write(type("A", (), {"command": name, "pr_command": sub})())
             self.assertEqual(mine, gate in (external.WRITE, external.EXEC, external.DESTROY), f"{line}: program {mine}, gate {gate}")
+
+    def test_an_edit_of_a_pipeline_with_check_is_a_read_in_both(self) -> None:
+        import importlib.machinery
+        import importlib.util
+
+        loader = importlib.machinery.SourceFileLoader("ado_program", str(REPO / ".harness/toolpacks/ado/bin/ado"))
+        program = importlib.util.module_from_spec(importlib.util.spec_from_loader("ado_program", loader))
+        loader.exec_module(program)
+        from modules.gate import external
+
+        kind = json.loads((REPO / ".harness/toolpacks/ado/types/azure-devops.json").read_text(encoding="utf-8"))
+        for name in sorted(program.EDITS):
+            self.assertFalse(program.is_write(type("A", (), {"command": name, "check": True})()), name)
+            self.assertNotIn(external.verb_named(kind, f"{name} 1 --check"), (external.WRITE, external.EXEC, external.DESTROY), name)
 
 
 if __name__ == "__main__":

@@ -23,10 +23,11 @@ Read `TASK.md`, the named section of `PLAN.md`, and the files the step names. No
 2. Write only where the gate allows: inside the task folder, and `DEV/` because the plan is approved. Write no file that is in a target repository.
    Do not write files from the terminal.
    Follow the SOP the step or the plan names. For knowledge base learning that is the skill `generic-kb-learn-batch`: read sources with `harness task fetch --read`, never read a target repository with the shell, and never copy source files into `DEV/<repo>/`, because a promote writes back what is under `DEV/<repo>/`.
-3. When the step's SOP (a skill or a section of the plan) names a check, run it before you hand back, and report its result. A step with a failed check is not done.
-4. You cannot ask the user. When you cannot settle something, pick the safe way and go on, or stop if there is none: say which in the output.
-5. When a tool call is refused, do not try it again and do not go round it. Report it with a `REFUSED:` line in the output.
-6. You may run with or without autorun, and other workers may run at the same time, each on its own step. If a write is refused because another worker holds the file, do not go round it (no other path, no terminal): report it with a `REFUSED:` line.
+3. A step that tests on DEV also records its runs (`task run record --run-by agent`) and writes its sections in `TEST.md`; the default agent cannot write it in autorun.
+4. When the step's SOP (a skill or a section of the plan) names a check, run it before you hand back, and report its result. A step with a failed check is not done.
+5. You cannot ask the user. When you cannot settle something, pick the safe way and go on, or stop if there is none: say which in the output.
+6. When a tool call is refused, do not try it again and do not go round it. Report it with a `REFUSED:` line in the output.
+7. You may run with or without autorun, and other workers may run at the same time, each on its own step. If a write is refused because another worker holds the file, do not go round it (no other path, no terminal): report it with a `REFUSED:` line.
 
 ## Tools
 

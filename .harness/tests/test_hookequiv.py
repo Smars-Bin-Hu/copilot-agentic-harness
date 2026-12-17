@@ -50,12 +50,13 @@ HOOK_TESTS = (
     "test_gate", "test_gate_lists", "test_gate_external", "test_gate_git", "test_gate_approval", "test_gate_ask", "test_gate_super", "test_gate_redteam", "test_keyguard", "test_open_pick",
     "test_breaker", "test_observe", "test_admin", "test_outbox", "test_language", "test_accept", "test_c13_d5", "test_skillinject",
     "test_autorun_hooks", "test_taskrules", "test_connections", "test_connection_find",
+    "test_gate_unseen", "test_gate_ssis", "test_longjobs", "test_netdrives", "test_testmd",
     "test_readers", "test_taskagents", "test_rewind", "test_health", "test_wait", "test_evidence", "test_taskfork", "test_evalcheck", "test_kbstatus", "test_c12_fc", "test_autorun_spend", "test_subagents", "test_testdefects", "test_taskinbox",
     "test_jobwatch", "test_ado_pr", "test_ado_pipelines", "test_writepass", "test_assisted", "test_checker", "test_ado_steps", "test_ado_defview", "test_ado_defhistory", "test_ado_defedit", "test_ado_why", "test_git_card", "test_terminal_card", "test_approvedrun", "test_fixkind", "test_waitforeground", "test_wrongcode", "test_page_contradictions", "test_promote_push",
 )
 # Not run by default, and why. `HOOKEQUIV_FILES=all` runs the routed ones of these too (about two hours with 5 at once).
 EXCLUDED: Dict[str, str] = {
-    "test_gate_security": "1.9.4: 400+ calls (both security tables); run it with HOOKEQUIV_FILES=test_gate_security when the gate changes",
+    "test_gate_security": "the whole case set of the gate (`gate_fence/cases`, 1,500 calls); run it with HOOKEQUIV_FILES=test_gate_security when the gate changes",
     "test_v197_be": "1.9.7: a held call after a Stop, the stop's file name, spend by model and the review header; it inherits the accept test class, but no hook judgement is tested",
     "test_autorun_gate": "1.9.6 (step 2): the relay and the Start order with a fake link and a fake guard; it inherits the autorun test class, but no hook judgement is tested",
     "test_barrier": "1.9.6 (step 1): the order of a compaction and the messages behind it on a fake link; no hook judgement is tested",

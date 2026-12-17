@@ -165,7 +165,7 @@ _JSON = r'''
      "en": "a person decides this on the board, an agent does not run it",
      "zh": "\u8fd9\u7c7b\u4e8b\u7531\u7528\u6237\u5728\u770b\u677f\u4e0a\u51b3\u5b9a\uff0cagent \u4e0d\u8fd0\u884c"
     },
-    "pattern": "\\b(?:cli\\.py|harness(?:\\.cmd)?)\\s+(?:task\\s+(?:approve-plan|confirm-req|approve-promote|recover|pause|resume|offwork|onwork|autorun\\s+on|review\\s+(?:set|extend|waive|dismiss)|test\\s+runner|allow\\b|board\\b(?![^;&|\\n]*\\s--once\\b))|approve-command|approve-action|skill\\s+(?:pin|unpin|settle)|admin\\s+on|doctor\\s+(?:[^;&|\\n]*\\s)?--accept)\\b"
+    "pattern": "\\b(?:cli\\.py|harness(?:\\.cmd)?)\\s+(?:task\\s+(?:approve-plan|confirm-req|approve-promote|recover|pause|resume|offwork|onwork|autorun\\s+on|review\\s+(?:set|extend|waive|dismiss)|test\\s+runner|allow\\b|board\\b(?![^;&|\\n]*\\s--once\\b))|approve-command|approve-action|drives\\s+(?:attach|connect)|skill\\s+(?:pin|unpin|settle)|admin\\s+on|doctor\\s+(?:[^;&|\\n]*\\s)?--accept)\\b"
    },
    {
     "why": {
@@ -261,6 +261,30 @@ _JSON = r'''
      "zh": "\u4f1a\u8fd0\u884c gate \u8bfb\u4e0d\u4e86\u7684\u4e00\u6bb5\u547d\u4ee4"
     },
     "pattern": "(?:{cmd}|\\{\\s*)(?:invoke-command|icm)(?![\\w-])"
+   },
+   {
+    "why": {
+     "en": "it runs commands on another computer",
+     "zh": "\u4f1a\u5728\u53e6\u4e00\u53f0\u7535\u8111\u4e0a\u8fd0\u884c\u547d\u4ee4"
+    },
+    "pattern": "(?:{cmd}|\\{\\s*|=\\s*)(?:(?:winrs|psexec(?:64)?|paexec|new-pssession|nsn|enter-pssession|etsn)(?:\\.exe)?(?![\\w-])|wmic(?:\\.exe)?\\b[^;&|\\n]*\\s/node:|schtasks(?:\\.exe)?\\b[^;&|\\n]*\\s/s\\s|(?:copy-item|cpi)\\b[^;&|\\n]*-tosession\\b)",
+    "checker": true
+   },
+   {
+    "why": {
+     "en": "it writes to, or runs from, a shared folder of another computer (a UNC path, or a drive letter that is no disk of this computer)",
+     "zh": "\u4f1a\u5199\u5230\u53e6\u4e00\u53f0\u7535\u8111\u7684\u5171\u4eab\u6587\u4ef6\u5939\uff0c\u6216\u4ece\u90a3\u91cc\u8fd0\u884c\uff08UNC \u8def\u5f84\uff0c\u6216\u4e0d\u662f\u672c\u673a\u78c1\u76d8\u7684\u76d8\u7b26\uff09"
+    },
+    "pattern": "//[\\w.$?@-]+/|(?<![\\w$.-])[a-z]:(?!\\w)",
+    "checker": true,
+    "shares": true
+   },
+   {
+    "why": {
+     "en": "it changes the script policy of this computer for longer than this process",
+     "zh": "\u4f1a\u6539\u8fd9\u53f0\u7535\u8111\u7684\u811a\u672c\u6267\u884c\u7b56\u7565\uff0c\u4e0d\u53ea\u662f\u8fd9\u4e00\u4e2a\u8fdb\u7a0b"
+    },
+    "pattern": "(?:{cmd}|\\{\\s*)set-executionpolicy\\b(?![^;&|\\n]*-scope\\s+[\\\"']?process\\b)"
    },
    {
     "why": {

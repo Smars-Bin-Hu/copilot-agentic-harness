@@ -63,6 +63,12 @@ class SsisCase(TaskCase):
         self.assertEqual(self.pending(), before, f"refused, nothing to approve: {command}")
         return out["permissionDecisionReason"]
 
+    def stopped(self, command: str) -> str:
+        """Not let through: refused or (1.9.48, the gate is not sure) a card."""
+        out = self.term(command)
+        self.assertEqual(out.get("permissionDecision"), "deny", command)
+        return out["permissionDecisionReason"]
+
     def open(self, alias: str, code: str) -> None:
         with mock.patch.object(boardserve.Board, "idle", return_value=False):
             self.board.act("task allow", NAME, "act", code=code, env_name=alias, who="on")
@@ -129,7 +135,7 @@ class DeployTests(SsisCase):
     def test_a_server_that_is_no_connection_or_none_is_refused_with_the_way(self) -> None:
         for command in (deploy("db.example.com,1433"), deploy("127.0.0.1,14332"), f"ssis deploy --project {PROJECT} --to {TO}",
                         deploy("localhost,14332") + " --server localhost,14333", "ssis deploy --server $SRV --project x.dtproj --to /SSISDB/a/b"):
-            self.assertIn("harness connections find", self.refused(command), command)
+            self.assertIn("harness connections find", self.stopped(command), command)
 
     def test_help_needs_no_server_and_an_unknown_command_is_refused(self) -> None:
         self.runs("ssis --help")
@@ -140,7 +146,7 @@ class DeployTests(SsisCase):
                         '"C:\\Program Files\\Microsoft SQL Server\\160\\DTS\\Binn\\ISDeploymentWizard.exe" /S /SP:x.ispac',
                         "isdeploymentwizard /Silent", "dtutil /FILE x.dtsx /COPY SQL;x", "devenv.com Etl.sln /Deploy Development", "devenv Etl.sln /deploy", "SSISDeploy.exe -s:Etl.ispac -d:catalog;/SSISDB/Sales;prodbox",
                         '"C:\\VS\\Common7\\IDE\\devenv.exe" Etl.dtproj /Build Development'):
-            self.assertIn("ssis deploy", self.refused(command), command)
+            self.assertIn("ssis deploy", self.stopped(command), command)
 
 
 class NoConnectionTests(TaskCase):

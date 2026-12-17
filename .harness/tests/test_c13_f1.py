@@ -106,7 +106,7 @@ class UnreadablePackTests(English, ListedCase):
         (self.root / ".harness" / "policies" / "connections.company.json").write_text(json.dumps({"connections": {}}), encoding="utf-8")
         self.spoil()
         self.assertEqual([one["pack"] for one in toolpacks.faults(self.root)], [])
-        reason = self.refused('sqlcmd -S elsewhere -Q "SELECT 1"')  # merged with C13 F2: a program a type declares with no connection of its type is refused (no card, no hold); it is not held for the faulty file
+        reason = self.stopped('sqlcmd -S elsewhere -Q "SELECT 1"')  # merged with C13 F2: a program a type declares with no connection of its type; it is not held for the faulty file
         self.assertNotIn("toolpack.json", reason)
         self.runs("ls")
 
@@ -863,7 +863,7 @@ class WordsOfTheBoardTests(unittest.TestCase):
         connection of one's own is for good, so it asks first in a window of the page (no browser confirm), with the focus on Cancel."""
         text = (WEB / "servers.js").read_text(encoding="utf-8")
         self.assertNotIn("window.confirm(", text)
-        self.assertEqual(text.count("undoLine(") - 1, 4, "one Undo for: an edit or an add, a delete, Forget my (or the program's) sign-in, a sign-in left over")
+        self.assertEqual(text.count("undoLine(") - 1, 5, "one Undo for: an edit or an add, a delete, Forget my (or the program's) sign-in, a sign-in left over, a network drive taken off the list")
         ask = text[text.index("function deleteAsk(row, names, env)"):]
         ask = ask[:ask.index("\n  }\n")]
         self.assertIn("quietly(() => no.focus());", ask)

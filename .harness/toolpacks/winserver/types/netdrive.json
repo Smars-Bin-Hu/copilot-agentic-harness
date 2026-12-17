@@ -1,0 +1,15 @@
+{
+  "type": "netdrive",
+  "label": "Network drive",
+  "via": "drive",
+  "description": "A shared folder of a Windows server on a drive letter of this computer, added with net use. The harness finds it; the person names its system and environment. Kept on this computer only. The test connects to the folder with the account and the password, through Windows (no command line).",
+  "fields": {
+    "system": {"label": "System", "placeholder": "sales"},
+    "share": {"label": "Shared folder", "placeholder": "\\\\app-dev-01\\e$\\Feeds"},
+    "letter": {"label": "Drive", "placeholder": "Y:"},
+    "folder": {"label": "Folder on the server", "placeholder": "E:\\Feeds"}
+  },
+  "auth": {
+    "windows": {"label": "Windows account (DOMAIN\\id)", "identity": "env"}
+  }
+}

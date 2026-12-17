@@ -27,7 +27,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from core import calls, config, copilot_events, gitcard, postmatch, redact, termcard
 from core.logs import read_tail, reading_path
 
-from . import callmatch, common, taskinsight
+from . import callmatch, common, gatedecisions, taskinsight
 
 TAIL_BYTES = 768 * 1024
 SHOWN = 300  # the newest entries; `cut` says how many older ones are left out
@@ -96,10 +96,12 @@ def build(rows: List[Dict[str, Any]], shown: int = SHOWN, source: str = "") -> D
             entries.append({
                 "at": at, "kind": "gate", "tool": name, "tool_kind": str(row.get("tool_kind") or ""), "decision": "held" if common.is_held(row) else row["decision"],  # a call that waits for the person is held, not blocked (C12 RC-4)
                 "rule": str(row.get("kind") or "") or ".".join(str(item) for item in (row.get("by") or [])), "reason": _clip(row.get("reason"), REASON_CHARS),
-                "paths": [_path(item) for item in target.get("paths") or []], "command": _clip(target.get("command")),
-                **_checked(row),
-                "call_id": str(row.get("call_id") or ""),
+                "paths": [_path(item) for item in target.get("paths") or []], "command": _clip(target.get("command")), **_checked(row),
+                "call_id": str(row.get("call_id") or ""), "system": str(_call_of(row).get("system") or ""),
             })
+            whole = _clip(target.get("command"), COMMAND_CHARS)  # the whole command, for Gate decisions: only where the row's own is cut
+            if len(whole) > len(entries[-1]["command"]):
+                entries[-1]["whole"] = whole
         elif event == "PreToolUse" and name:
             item = {"at": at, "kind": "tool", "tool": name, "tool_kind": str(row.get("tool_kind") or ""), "paths": [], "seconds": None, "ok": None, **_checked(row)}
             if row.get("kind") == "plain-read":
@@ -419,9 +421,10 @@ def tree(root: Path, task: str, data: Dict[str, Any]) -> Dict[str, Any]:
         for row in node["rows"]:
             if row["kind"] in ("gate", "tool") and problem(row):
                 node["blocked" if row["kind"] == "gate" else "failed"] += 1
-                problems.append(dict(row, prompt=node["n"]))
-    judged = [row["checker"] for node in nodes for row in node["rows"] if isinstance(row.get("checker"), dict)]  # (1.9.43) before the rows are cut: the number is the task's
-    checked = (len(judged), sum(float(item.get("ms") or 0) for item in judged))
+                if row["kind"] == "tool":  # the pinned block keeps the failed calls; what the gate refused is in `gate` (D2)
+                    problems.append(dict(row, prompt=node["n"]))
+    gate = gatedecisions.of(nodes)  # before the rows are cut: the counts are the task's, and the tiles say the same numbers
+    checked = (gate["counts"]["model"], gate["checked_ms"])
     kept, per = (RUN_ROWS_KEPT, RUN_ROWS_PER_PROMPT) if has_run(data) else (ROWS_KEPT, ROWS_PER_PROMPT)
     left = kept
     for node in reversed(nodes):
@@ -432,7 +435,7 @@ def tree(root: Path, task: str, data: Dict[str, Any]) -> Dict[str, Any]:
     totals = info["totals"]
     problems.sort(key=lambda row: copilot_events.seconds(row["at"]) or 0.0, reverse=True)
     return {
-        "prompts": nodes[::-1], "problems": problems[:PROBLEMS_KEPT], "problems_cut": max(0, len(problems) - PROBLEMS_KEPT),
+        "prompts": nodes[::-1], "gate": {key: gate[key] for key in ("rows", "counts", "cut")}, "problems": problems[:PROBLEMS_KEPT], "problems_cut": max(0, len(problems) - PROBLEMS_KEPT),
         "stats": {
             "prompts": totals["prompts"], "active_s": totals["active_s"], "model_s": totals["model_s"], "tool_s": totals["tool_s"], "subagent_s": totals["subagent_s"], "tool_calls": totals["tool_calls"],
             "turns": sum(item.get("turns", 0) for item in info["prompts"]), "subagents": len(info.get("subagents") or []), "asked": totals["asked"],

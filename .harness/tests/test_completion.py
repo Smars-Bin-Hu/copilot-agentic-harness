@@ -398,6 +398,17 @@ class SelfTestFirstTests(DryRunCase):
         self.work(PLAN + SKIPPED, record=False)
         self.assertEqual(self.dry()["round"], 1)
 
+    def test_every_check_the_person_skipped_in_test_md_needs_no_record(self) -> None:
+        self.work(record=False)
+        check = "## Row count\n\nExpected: 2\nResult: {}\n\n## Load on IST\n\nResult: IST, the job runs there only\n"
+        for result in ("SKIPPED, no time", "PASS"):  # the agent's own skip, or a pass with no run behind it
+            (self.task / "TEST.md").write_text(check.format(result), encoding="utf-8")
+            self.assertIn("RUNS/DEV", self.dry(ok=False)["stderr"], result)
+        (self.task / "TEST.md").write_text("## Load on IST\n\nResult: IST, the job runs there only\n", encoding="utf-8")
+        self.assertIn("RUNS/DEV", self.dry(ok=False)["stderr"], "left for IST by the agent alone")
+        (self.task / "TEST.md").write_text(check.format("SKIPPED, the user said so"), encoding="utf-8")
+        self.assertEqual(self.dry()["round"], 1)
+
     def test_a_fix_after_a_fail_is_the_reviewers_to_judge_and_the_package_says_the_record_is_older(self) -> None:
         self.work()
         self.dry()

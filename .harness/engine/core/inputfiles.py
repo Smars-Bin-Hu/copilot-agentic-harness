@@ -28,7 +28,8 @@ ORDER = ("read", "write", "exec", "destroy")  # from the loosest to the strictes
 class Found:
     verb: Optional[str] = None  # the strictest verb of what the files say (a type with no `reads`); None when no rule matched in any of them
     file: str = ""  # the file that made it a destroy (a type with no `reads`), or else the first file that could not be judged
-    state: str = ""  # "": the files were judged; "unread" (missing, too big, not text, too many) and "twice" (the line names the file again): the call asks the person
+    state: str = ""  # "": the files were judged; "big" (over MAX_BYTES), "binary" (not text), "unread" (too many, too deep, cannot be read) and "twice" (the line names the file again): the call asks the person; "missing" (1.9.48: no such file): refused at once, `near` is the closest name
+    near: str = ""  # (1.9.48) state "missing": the closest name of a file there is, as the command would write it
     rest: str = ""  # the words of the call without the options, the files and the text, to be judged as always
     items: List[statements.Statement] = field(default_factory=list)  # the statements of the text and of every file, in order (a sqlcmd line of `include` that was followed is not one)
     files: Dict[str, str] = field(default_factory=dict)  # the file each statement came from (by its text): to name it in a refusal
@@ -105,19 +106,79 @@ def verb_of_text(system: Dict[str, Any], text: str) -> Optional[str]:
     return strictest(found)
 
 
-def _text(path: Path) -> Optional[str]:
-    """The text of a file, or None when it is too big, cannot be read, or is no text (a binary). A UTF-16 file with its mark (SQL tools save one) is text."""
+def _text(path: Path) -> Tuple[Optional[str], str]:
+    """The text of a file and "", or None and why not: "big" (over MAX_BYTES), "binary" (no text), "unread" (cannot be read). A UTF-16 file with its mark (SQL tools save one) is text."""
     try:
         if path.stat().st_size > MAX_BYTES:
-            return None
+            return None, "big"
         data = path.read_bytes()
     except OSError:
-        return None
+        return None, "unread"
     if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
-        return data.decode("utf-16", errors="replace")
+        return data.decode("utf-16", errors="replace"), ""
     if b"\0" in data[:8000]:
-        return None
-    return data.decode("utf-8-sig", errors="replace")
+        return None, "binary"
+    return data.decode("utf-8-sig", errors="replace"), ""
+
+
+_PLAIN_NAME = re.compile(r"^[^$%`*?<>|\"']+$")  # a name the shell leaves as it is: no variable, no pattern
+MAX_LISTED = 2000  # the entries of one folder looked at for the closest name
+
+
+def _typos(one: str, other: str) -> int:
+    """How many letters to change, add, drop or swap to go from one name to the other (a swap of two letters side by side is one). Stops early past 2."""
+    if abs(len(one) - len(other)) > 2:
+        return 3
+    before, row = None, list(range(len(other) + 1))
+    for i, a in enumerate(one, 1):
+        now = [i] + [0] * len(other)
+        for j, b in enumerate(other, 1):
+            now[j] = min(row[j] + 1, now[j - 1] + 1, row[j - 1] + (a != b))
+            if before is not None and i > 1 and j > 1 and a == other[j - 2] and one[i - 2] == b:
+                now[j] = min(now[j], before[j - 2] + 1)
+        if min(now) > 2:
+            return 3
+        before, row = row, now
+    return row[-1]
+
+
+def closest(value: str, root: Path, folder: Optional[Path], cwd: str, command: str) -> str:
+    """(1.9.48) For a file that is not there, a name the agent likely meant, as the command would write it; "" for none. Only two kinds: a typo of the name in the folder it names
+    (one letter wrong, added, dropped or two swapped; two for a name longer than 6), or the same name in a folder below where the command looks (`DEV/x.sql` for `DEV/_manual/x.sql`)."""
+    import os
+
+    name = value.replace("\\", "/")
+    head, _, base = name.rpartition("/")
+    starts = [None] if Path(name).is_absolute() else pinfiles.bases(root, folder, cwd, command)
+    seen: List[str] = []
+    for start in starts:
+        place = Path(head or "/") if start is None else (start / head if head else start)
+        try:
+            for index, entry in enumerate(place.iterdir()):
+                if index >= MAX_LISTED:
+                    break
+                if entry.is_file() and entry.name not in seen:
+                    seen.append(entry.name)
+        except OSError:
+            continue
+    allowed = 1 if len(base) <= 6 else 2
+    near = sorted((_typos(base.lower(), one.lower()), one) for one in seen)
+    if near and near[0][0] <= allowed:
+        return value[: len(value) - len(base)] + near[0][1]
+    for start in starts:  # the same name in a folder below the one the command names (at most 3 deep, at most MAX_LISTED entries)
+        place = Path(head or "/") if start is None else (start / head if head else start)
+        listed = 0
+        for top, dirs, files in os.walk(place):
+            depth = len(Path(top).relative_to(place).parts)
+            dirs[:] = sorted(one for one in dirs if not one.startswith(".")) if depth < 3 else []
+            listed += len(files) + len(dirs)
+            found = next((one for one in files if one.lower() == base.lower()), None)
+            if found and depth:
+                below = Path(top).relative_to(place).as_posix()
+                return value[: len(value) - len(base)] + below + "/" + found
+            if listed > MAX_LISTED:
+                break
+    return ""
 
 
 def _names(value: str, root: Path, folder: Optional[Path], cwd: str, command: str) -> List[str]:
@@ -128,6 +189,17 @@ def _names(value: str, root: Path, folder: Optional[Path], cwd: str, command: st
 
 
 _SHELL = re.compile(r"\$[A-Za-z_{(]|`")  # the shell fills these in before the program sees the text: the gate sees the words, not what they become
+
+
+def _drive_text(name: str, cwd: str) -> Any:
+    """(smars-beta) The text of a file on a network drive (`gate.drives.body`, None when it could not be read in time), or False when the name is no file on a drive."""
+    try:
+        from modules.gate import drives  # noqa: PLC0415 - late: the gate reads core
+
+        spot = drives.spot(name, cwd)
+        return drives.body(spot) if spot else False
+    except Exception:  # noqa: BLE001 - looked for as any file
+        return False
 
 
 def read(system: Dict[str, Any], args: List[str], root: Optional[Path], folder: Optional[Path], cwd: str, command: str) -> Optional[Found]:
@@ -155,6 +227,8 @@ def read(system: Dict[str, Any], args: List[str], root: Optional[Path], folder: 
     verbs: List[Optional[str]] = []
 
     def unread(name: str, state: str = "unread") -> None:
+        if state == "missing" and not found.state and root is not None:
+            found.near = closest(name, root, folder, cwd, command)
         found.state = found.state or state
         found.file = found.file or name
 
@@ -166,15 +240,20 @@ def read(system: Dict[str, Any], args: List[str], root: Optional[Path], folder: 
     def visit(name: str, depth: int) -> None:
         if name not in found.named:
             found.named.append(name)  # a file a script includes counts as a file the call reads
-        path = pinfiles.locate(name, root, folder, cwd, command) if root is not None else None
+        drive = _drive_text(name, cwd)  # (smars-beta) a file on a network drive: read within the hook call's time limit, never looked for here
+        path = (Path(name) if isinstance(drive, str) else None) if drive is not False else pinfiles.locate(name, root, folder, cwd, command) if root is not None else None
+        if path is None and drive is not False:
+            return unread(name)
+        if path is None and root is not None and depth <= MAX_DEPTH and len(seen) < MAX_FILES and _PLAIN_NAME.match(name):  # (1.9.48) no such file: a typo is told at once; a file the line writes first is "twice"
+            return unread(name, "twice" if depth == 0 and command.count(Path(name.replace("\\", "/")).name) > 1 else "missing")
         if path is None or depth > MAX_DEPTH or len(seen) >= MAX_FILES:
             return unread(name)
         if path in seen:
             return
         seen.append(path)
-        text = _text(path)
+        text, why = (drive, "") if isinstance(drive, str) else _text(path)
         if text is None:
-            return unread(name)
+            return unread(name, why)
         if command.count(Path(name.replace("\\", "/")).name) > 1 and depth == 0:  # the line names the file in another place too (`echo ... > x.sql; sqlcmd -i x.sql`): it may be changed before it runs
             unread(name, "twice")
         followed = [hit for hit in (include.finditer(text) if include is not None else [])]

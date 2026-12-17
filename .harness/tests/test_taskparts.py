@@ -576,6 +576,8 @@ def own_tabs(desk: Dict[str, Any]) -> List[str]:
         found.add("scripts")
     if desk["test"]:
         found.add("test")
+    if desk["checks"]:
+        found.add("checks")
     if desk["evidence"] or desk["calls"]:
         found.add("evidence")
     review = desk["review"]

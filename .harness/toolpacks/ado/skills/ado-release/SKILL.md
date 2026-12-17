@@ -31,6 +31,7 @@ Find the connection first: `harness connections find <words>` (system and enviro
    - Change one release before a stage is deployed: `ado release-set <release> [--env <stage>] --var NAME=VALUE`, or `--description "..."`. Without `--env` it changes the release's own variables. A stage that is deploying cannot be changed.
    - Deploy a stage: `ado deploy <release> --env <name> [--var NAME=VALUE]` (`--var` sets a variable for this deployment only).
    `ado` lists the stage, artifact and variable names when yours is wrong.
+7. **A long one**: a release you start, a stage you deploy, or one that already runs, that may take long, goes to the job watch, never to a loop of your own: `harness job watch --label "<short name>" --probe "ado release <id>" --done "<words of the end>" --fail "<words of failure>" --expect 30m --job "<release definition name>"`. Run the read once first and see which words it prints for this release's state (`succeeded`, `rejected`, `canceled`); it must name **this** release and print while it runs. `--job` is the fixed name of the release definition, never the release number: the harness then remembers how long it runs and tells you next time (without it nothing is kept). For one a person already started, read the id and the start time first (`ado release <id>`), and give how long it has run so far with `--ran 25m`. The answer says whether to wait or to end your turn; the board wakes you once, with the result.
 
 ## Gotchas
 

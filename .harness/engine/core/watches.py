@@ -31,7 +31,10 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import config, meter, redact, tasks
+from .lazywork import LazyModule
 from .state import atomic_write, state_lock
+
+longjobs = LazyModule("core.longjobs")  # loaded when a watch starts or ends, not by every command
 
 FILE = Path(".task") / "watches.json"
 LOGS = Path(".task") / "watches"
@@ -354,7 +357,7 @@ def every_default(expect: int, limits: Dict[str, int]) -> int:
 
 
 def register(root: Path, task: str, label: str, probe: str, done: str, fail: str, expect: int, give_up: Optional[int] = None, every: Optional[int] = None,
-             then: str = "", system: str = "", env: str = "", now: Optional[float] = None, limits: Optional[Dict[str, int]] = None) -> Dict[str, Any]:
+             then: str = "", system: str = "", env: str = "", now: Optional[float] = None, limits: Optional[Dict[str, int]] = None, job: str = "", ran: int = 0) -> Dict[str, Any]:
     """A new record, `watching`. The same read in the same task replaces the old record (not two looks at one job). Over `max_jobs` watched in all tasks: a `WatchError`."""
     now = time.time() if now is None else now
     limits = limits or settings_of(root)
@@ -376,6 +379,7 @@ def register(root: Path, task: str, label: str, probe: str, done: str, fail: str
         "expect": int(expect), "give_up": int(give_up), "every": int(every or every_default(expect, limits)), "then": str(then or "")[:500],
         "system": system, "env": env, "created": now, "state": WATCHING, "next_at": now, "looks": 0, "errors": 0, "errors_all": 0,
         "last_at": None, "last_code": None, "last_tail": "", "ended": None, "why": "", "told": "", "told_at": None, "first": True, "warm_used": 0,
+        "job": longjobs.clean_name(job), "ran": max(0, int(ran or 0)),  # the job's fixed name and how long it had run when it was handed over: for core.longjobs
     }
 
     def change(items: List[Dict[str, Any]]) -> None:
@@ -478,7 +482,22 @@ def _settle(root: Path, task: str, watch_id: str, now: float, said: str, why: st
     result = update(root, task, change)
     if result is not None:
         _log(root, task, result, {"at": now, "code": code, "said": said, "state": result.get("state"), "why": why})
+        if result.get("state") in (DONE, TIMEOUT):
+            _remember(root, result, limits)
     return result
+
+
+def _remember(root: Path, record: Dict[str, Any], limits: Dict[str, int]) -> None:
+    """A watched job ended well (its time), or was watched until give-up and still ran ("at least"): keep the run when it was handed over with `--job` and its whole time (the time it had run
+    when handed over, and the time watched) reached `warm_minutes`. A job that failed, was stopped or could not be seen is not kept. Never in the way of the watch."""
+    try:
+        if not record.get("job"):
+            return
+        whole = int(record.get("ran") or 0) + int(max(0, float(record.get("ended") or 0) - float(record.get("created") or 0)))
+        longjobs.note(root, str(record.get("system") or ""), str(record.get("env") or ""), str(record["job"]), whole, record.get("state") == TIMEOUT, warm_seconds(limits),
+                      at=float(record.get("ended") or time.time()), run_id=str(record.get("id") or ""))
+    except Exception:  # noqa: BLE001
+        return
 
 
 def look_failed(root: Path, task: str, watch_id: str, now: Optional[float] = None) -> Optional[Dict[str, Any]]:

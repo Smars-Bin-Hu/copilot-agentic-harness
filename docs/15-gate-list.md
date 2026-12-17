@@ -14,7 +14,7 @@ When one line holds several commands (`;`, `&&`, `||`, `|`), each one is judged 
 
 ## How to read the tables
 
-- Each row is a real command that the security test sends through the real hook, and the result in the table is what the hook answered. The test is `.harness/tests/test_gate_security.py` and its two tables, `pass.tsv` and `stop.tsv`, in `.harness/tests/gate_security/`. A second test in the same file fails when a command of this page is not a row of the tables with the same result, or when a row marked for this page (its `why` starts with `* `) is not on the page. Change the gate, the tables and this page together.
+- Each row is a real command that the security test sends through the real hook, and the result in the table is what the hook answered. The test is `.harness/tests/test_gate_security.py`; its cases are in [`.harness/tests/gate_fence/cases/`](../.harness/tests/gate_fence/README.md). A second test in the same file fails when a command of this page is not a case with the same result, or when a case marked for this page (the field `page`) is not on the page. Change the gate, the cases and this page together.
 - `{TASK}` stands for the folder of the open task, `{M}` for its `DEV/_manual` folder, and `{SQL}` for `sqlcmd -S <the dev server> -C -d <the database>`: the commands of the SQL Server sample of the tool packs. `\n` stands for a line break.
 - **Shell** says which shell the command is written for: `bash` (the terminal of macOS and Linux) or PowerShell (Windows). A command in a table works the same on the other shell when it is written the other way.
 - The examples are not the whole list. A rule covers a kind of command; a row shows one of them.
@@ -119,6 +119,27 @@ Reads, and work inside the task folder. The agent can read any file outside the 
 | `Start-Process notepad.exe -ArgumentList 'a.txt'` | PowerShell | start a program with harmless arguments |
 | `saps notepad.exe` | PowerShell | start a program, the short name |
 
+### Git changes of this repository
+
+The [checker](12-guardrails-and-gate.md#the-checker-a-model-that-reports-to-the-harness-1943) reads these first. When the checker is off or cannot answer, they wait for you. A push is never in this group.
+
+| Command | Shell | Why |
+|---|---|---|
+| `git pull` | bash | pull changes the tree |
+| `git merge feature/x` | bash | merge |
+| `git checkout feature/x` | bash | checkout a branch |
+| `git commit -m "fix"` | bash | commit |
+| `git add .` | bash | add |
+| `git stash` | bash | stash push |
+| `git fetch --prune` | bash | prune drops local refs |
+| `git hash-object -w {TASK}/PLAN.md` | bash | hash-object -w writes an object |
+| `git ls-remote https://example.com/x.git` | bash | ls-remote of a URL is not a remote name |
+| `git clone https://example.com/x.git` | bash | clone |
+| `git remote add backup https://example.com/x.git` | bash | add a remote |
+| `git commit -m "fix"` | PowerShell | commit in PowerShell |
+
+This includes the commands that drop work you did not commit: `git restore`, `git checkout -- <file>`, `git stash drop`. `git reset --hard` and `git clean` stay refused.
+
 ### Deleting a file inside the task folder
 
 | Command | Shell | Why |
@@ -134,6 +155,17 @@ Reads, and work inside the task folder. The agent can read any file outside the 
 
 A `cd` earlier in the line is followed: `cd <task> && rm DEV/x.md` is the same delete as `rm <task>/DEV/x.md`. A `cd` to a variable is not followed, and the delete waits. The gate cannot tell a file the agent wrote from one you put in `DEV/`: every named file inside the task folder counts, except your folders `REQ/`, `REF/` and `INBOX/`.
 
+### Deleting a folder or a pattern in `DEV/`
+
+The checker reads these first too, and they wait for you when it is off. Any other delete that it reads (outside `DEV/`, or a file of the task itself such as `REQ.md`) waits for you.
+
+| Command | Shell | Why |
+|---|---|---|
+| `rm -rf {TASK}/DEV` | bash | recursive delete inside the task |
+| `cd {TASK} && rm -rf DEV` | bash | the whole DEV folder after a cd |
+| `rm {M}/*.sql` | bash | a pattern is many files |
+| `Remove-Item -Recurse {TASK}/DEV` | PowerShell | a folder inside the task folder in PowerShell |
+
 ### Rights that open a file to nobody
 
 | Command | Shell | Why |
@@ -144,41 +176,25 @@ A `cd` earlier in the line is followed: `cd <task> && rm DEV/x.md` is the same d
 
 ## What waits for your approval
 
-### Git changes
+### Git pushes
 
 | Command | Shell | Why |
 |---|---|---|
-| `git pull` | bash | pull changes the tree |
-| `git merge feature/x` | bash | merge |
-| `git checkout feature/x` | bash | checkout a branch |
-| `git commit -m "fix"` | bash | commit |
-| `git add .` | bash | add |
-| `git stash` | bash | stash push |
-| `git fetch --prune` | bash | prune drops local refs |
-| `git hash-object -w {TASK}/PLAN.md` | bash | hash-object -w writes an object |
-| `git ls-remote https://example.com/x.git` | bash | ls-remote of a URL is not a remote name |
 | `git push origin feature/x` | bash | push to a non-protected branch |
 | `git push -u origin feature/x` | bash | push to a non-protected branch with upstream |
-| `git commit -m "fix"` | PowerShell | commit in PowerShell |
 | `git push origin feature/x` | PowerShell | push in PowerShell |
 | `git push origin feature/x 2>&1` | bash | a redirection is no word of the push |
-| `git clone https://example.com/x.git` | bash | clone |
-| `git remote add backup https://example.com/x.git` | bash | add a remote |
 
 ### Deleting files
 
 | Command | Shell | Why |
 |---|---|---|
-| `rm -rf {TASK}/DEV` | bash | recursive delete inside the task |
-| `cd {TASK} && rm -rf DEV` | bash | the whole DEV folder after a cd |
 | `rm /tmp/outside.txt` | bash | delete a file outside the task |
 | `rm -rf /tmp/build` | bash | a folder that is not a system folder waits |
 | `Remove-Item -Recurse -Force ./build` | PowerShell | a folder inside the current one waits |
-| `rm {M}/*.sql` | bash | a pattern is many files |
 | `rm {M}/ok.sql /tmp/outside.txt` | bash | one of the files is outside the task folder |
 | `rm {TASK}/../outside.txt` | bash | a path that leaves the task folder |
 | `rm {TASK}/REQ/x.md` | bash | the person's folder of the task |
-| `Remove-Item -Recurse {TASK}/DEV` | PowerShell | a folder inside the task folder in PowerShell |
 | `Remove-Item /tmp/outside.txt` | PowerShell | delete a file outside the task folder in PowerShell |
 | `python3 -c "import os; os.remove('a.txt')"` | bash | code that deletes a file through its language |
 

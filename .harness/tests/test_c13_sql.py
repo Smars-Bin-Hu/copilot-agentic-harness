@@ -56,7 +56,10 @@ class OpenedPassesTests(ShippedCase):
                     "BEGIN TRAN; UPDATE dbo.t SET a = 1 WHERE b = 2; COMMIT", "SELECT a INTO #t FROM dbo.t", "EXEC load_orders", "EXEC dbo.load_orders @day = 3",
                     "IF OBJECT_ID('tempdb..#t') IS NOT NULL DROP TABLE #t"):
             self.runs(self.q(SERVER, sql))
-        self.runs(f"{SERVER} -i {self.script(PROC, 'proc.sql')}")
+        self.held(f"{SERVER} -i {self.script(PROC, 'proc.sql')}")  # SQL run from a variable (`EXEC(@sql)`, `sp_executesql @sql`) waits even when opened (0b618e5a)
+        plain = PROC.replace("  DECLARE @sql nvarchar(max) = N'SELECT 1';\n  EXEC(@sql);\n  EXEC sp_executesql @sql;\n", "")
+        self.assertNotIn("@sql", plain)
+        self.runs(f"{SERVER} -i {self.script(plain, 'plain.sql')}")  # the same procedure without it passes
 
     def test_what_the_gate_cannot_see_waits_when_closed_and_passes_when_opened(self) -> None:
         body = "CREATE PROCEDURE dbo.p AS\nBEGIN\n  EXEC master..xp_cmdshell 'dir';\nEND\n"

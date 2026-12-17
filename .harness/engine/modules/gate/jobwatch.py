@@ -19,6 +19,7 @@ from core.paths import cli_command
 from .commands import CommandError
 
 POLL_SECONDS = 1.0
+RAN_MAX = 7 * 86400  # `--ran` is cut at a week
 AGAIN_SECONDS = 5.0  # the board is told of a new job again this often until it has looked: a notice is one small request nobody answers, and it may be lost
 
 
@@ -58,7 +59,7 @@ def _facts(root: Path, task: str, record: Dict[str, Any]) -> Dict[str, Any]:
 
 def watch(root: Path, label: str, probe: str, done: str, fail: str, expect: str, give_up: str = "", every: str = "", then: str = "", task: str = "",
           runner: Optional[Callable[[str], Any]] = None, board: Optional[bool] = None, clock: Callable[[], float] = time.monotonic,
-          sleep: Callable[[float], None] = time.sleep) -> Dict[str, Any]:
+          sleep: Callable[[float], None] = time.sleep, job: str = "", ran: str = "") -> Dict[str, Any]:
     name = _task(root, task)
     limits = watches.settings_of(root)
     try:
@@ -66,13 +67,15 @@ def watch(root: Path, label: str, probe: str, done: str, fail: str, expect: str,
         give_up_s = watches.seconds_of(give_up) if give_up else None
         every_s = watches.seconds_of(every) if every else None
         watches.check_patterns(done, fail)
+        ran_s = min(watches.seconds_of(ran), RAN_MAX) if str(ran or "").strip() else 0
     except watches.WatchError as error:
         raise _error(error) from None
+    job = watches.longjobs.clean_name(job)
     ok, system, env, why = watches.judge(root, probe, watches.folder_of(root, name))
     if not ok:
         raise CommandError(say(why, system=system or "-"))
     try:
-        record = watches.register(root, name, label, probe, done, fail, expect_s, give_up_s, every_s, then, system, env, limits=limits)
+        record = watches.register(root, name, label, probe, done, fail, expect_s, give_up_s, every_s, then, system, env, limits=limits, job=job, ran=ran_s)
     except watches.WatchError as error:
         raise _error(error) from None
     notify.changed(root, name, "watch")
@@ -98,6 +101,7 @@ def watch(root: Path, label: str, probe: str, done: str, fail: str, expect: str,
     notify.changed(root, name, "wait")
     facts = _facts(root, name, looked)
     state = looked.get("state")
+    nojob = "" if job else " " + say("longjob.nojob")  # no `--job`: nothing is kept of this run, and the answer says so
     if state == watches.STOPPED and looked.get("why") == "job.done_at_once":
         return {**facts, "exit_code": 1, "next": say("job.next.at_once", id=record["id"])}
     if state == watches.STOPPED and looked.get("why") == "job.first_failed":
@@ -108,10 +112,10 @@ def watch(root: Path, label: str, probe: str, done: str, fail: str, expect: str,
     warm = watches.warm_seconds(limits)
     first = say("job.first.retry" if looked.get("errors") else "job.first.empty" if looked.get("empty") else "job.first.board" if by == "board" else "job.first.here", line=watches.last_line(str(looked.get("last_tail") or "")))
     if not board:
-        return {**facts, "looked_by": by, "next": first + " " + say("job.next.no_board", id=record["id"], minutes=warm // 60)}
+        return {**facts, "looked_by": by, "next": first + " " + say("job.next.no_board", id=record["id"], minutes=warm // 60) + nojob}
     if expect_s > warm:
-        return {**facts, "looked_by": by, "next": first + " " + say("job.next.leave", id=record["id"], minutes=warm // 60)}
-    return {**facts, "looked_by": by, "next": first + " " + say("job.next.warm", id=record["id"], minutes=warm // 60)}
+        return {**facts, "looked_by": by, "next": first + " " + say("job.next.leave", id=record["id"], minutes=warm // 60) + nojob}
+    return {**facts, "looked_by": by, "next": first + " " + say("job.next.warm", id=record["id"], minutes=warm // 60) + nojob}
 
 
 def wait(root: Path, watch_id: str, runner: Optional[Callable[[str], Any]] = None, board: Optional[bool] = None, clock: Callable[[], float] = time.monotonic,
@@ -194,8 +198,10 @@ def register(subparsers: Any, repo_root: Callable[[], Path]) -> None:
     watching.add_argument("--give-up", default="", help="stop looking after this long (default 6h; 24h when --expect is 6h or more; at most 24h)")
     watching.add_argument("--every", default="", help="time between looks (default: --expect / 15, at least 20s for a job of up to 15m, 2m to 15m for a longer one; not under 1m when you give it)")
     watching.add_argument("--then", default="", help="one sentence: what you will do first when it ends (it comes back in the message that wakes you)")
+    watching.add_argument("--job", default="", help="the job's fixed name (the SQL Agent job, the ADO release or pipeline definition; never the number of this run): the harness remembers how long it runs, and tells you next time. Without it nothing is kept")
+    watching.add_argument("--ran", default="", help="for a job somebody else started: how long it had run when you handed it over (20m, 2h), read from the system; the time kept is that plus the time watched")
     watching.add_argument("--task", default="", help="the task (its name); left out, the one open task")
-    watching.set_defaults(handler=lambda a: watch(repo_root(), a.label, a.probe, a.done, a.fail, a.expect, a.give_up, a.every, a.then, a.task))
+    watching.set_defaults(handler=lambda a: watch(repo_root(), a.label, a.probe, a.done, a.fail, a.expect, a.give_up, a.every, a.then, a.task, job=a.job, ran=a.ran))
     waiting = inner.add_parser("wait", help="wait warm for a watched job in this turn: one lap (4 minutes), at most 15 minutes over all waits on it")
     waiting.add_argument("id")
     waiting.set_defaults(handler=lambda a: wait(repo_root(), a.id))

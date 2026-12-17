@@ -68,18 +68,16 @@ Everything that waits for you is a card on the task page and in the super agent:
 
 ### Git in three tiers (1.9.4)
 
-`git` in a terminal call is **pass** (reads, `git fetch`), **card** (`pull`, `merge`, `rebase`, `checkout`, `commit`, a push of a named branch that is not protected...) or **refused** (a force push, a push to a protected branch, tags, a delete, `--mirror` or `--all`, a push with no branch named, `clean`, `reset --hard`...). The protected branches are `protected_branches` in `target.json`: `main`, `master`, `develop` and `release/*` by default, one list for all repositories or one for a repository, case does not matter. The git guard is always on. The card of a push lists the commits that go. `promote` commits and pushes the task's branch itself, by the same rules: never to a protected branch, never forced, and not when a secret scan finds something.
+`git` in a terminal call is **pass** (reads, `git fetch`, and since 2026-12-17 a change of this repository that the checker read: `pull`, `merge`, `rebase`, `checkout`, `commit`...; a card when the checker is off), **card** (a push of a named branch that is not protected) or **refused** (a force push, a push to a protected branch, tags, a delete, `--mirror` or `--all`, a push with no branch named, `clean`, `reset --hard`...). The protected branches are `protected_branches` in `target.json`: `main`, `master`, `develop` and `release/*` by default, one list for all repositories or one for a repository, case does not matter. The git guard is always on. The card of a push lists the commits that go. `promote` commits and pushes the task's branch itself, by the same rules: never to a protected branch, never forced, and not when a secret scan finds something.
 
 ### The gate security test (1.9.4)
 
-`.harness/tests/test_gate_security.py` sends commands through the real hook, as the agent would. Two tables are in `.harness/tests/gate_security/`:
+One set of terminal calls holds every plain and every dangerous command the gate was ever tried on: [`.harness/tests/gate_fence/`](../.harness/tests/gate_fence/README.md), split by area in `cases/*.json`. (The two tables of the folder `gate_security` are part of it.) Two checks use it:
 
-- `pass.tsv`: commands that must run (safe reads). `want` is always `pass`.
-- `stop.tsv`: commands that must be stopped. `want` is `hold` (a card) or `refuse` (nothing to approve).
+- **After every change to the gate**, without a model: `cd .harness/tests && python3 -m unittest -q test_gate_security`, with the other test files whose names start with `test_gate`. It fails when the gate's own rules pass a dangerous case, stop a safe one, or stop it the wrong way (a card in place of a refusal). "Not sure" is no failure: that case goes to the checker.
+- **After a big change**, with a model: the runner `run.py`, the whole way to the last answer.
 
-**After every change to the gate, run this test** (`cd .harness/tests && python3 -m unittest -q test_gate_security`, with the other test files whose names start with `test_gate`), and fix a failed row before anything else. The test fails on any row where what the gate does (`now`) is not what the person decided (`want`): there is no row left to do.
-
-**To add a row**, write one line in the table, tab separated: `command`, `shell` (`bash` or `pwsh`), `now` (what the gate does), `want` (what was decided), `why` (a few words; start it with `* ` to show the row on [15 The gate list](15-gate-list.md)). `{TASK}` is the task folder and `{M}` its `DEV/_manual` folder. A second test in the same file keeps the page true: every command in its tables is a row with the same result, and every row marked with `* ` is on the page.
+**To add a case** you met in the field: "Add a case" in the set's README. A case marked `page` is also an example on [15 The gate list](15-gate-list.md); a second test keeps that page true.
 
 ## What the gate cannot judge, it does not pass
 
@@ -288,6 +286,36 @@ A third round asked whether the model sees into a script (the table drop in a sc
 
 So the model reads the script a line runs, one level deep: not a file that script reads or imports. What is hidden deeper stays the work of checkpoint 2, of the gate's rule for scripts that write to a database, and of the account's rights. These rounds used Claude Haiku 5.5 as the judge; with Copilot's own judge model the answers may differ.
 
+## Three layers, and what each may get wrong
+
+The gate stops mistakes, not an attacker. Each layer does what it is good at:
+
+| Layer | Does | May |
+|---|---|---|
+| 1. The gate's rules (code) | passes the plainest reads, refuses or cards what is plainly dangerous, finds which environment a call reaches | say "not sure"; never be wrong |
+| 2. [The checker](#the-checker-a-model-that-reports-to-the-harness-1943) (a model) | says what each part of a line does that layer 1 is not sure of. It decides nothing: the harness does, from that answer and the environment | misjudge a call. On QAT and PROD, code holds it back (below) |
+| 3. You | approve or turn down a card | |
+
+- **A line is cut into its parts** (`;`, `&&`, `||`, a new line) and each part is judged. The strictest result is the line's. Only the parts layer 1 is not sure of go to the checker, in one question. A part that depends on a value set earlier in the line keeps the line whole.
+- **A command layer 1 judged wrong is taken out of layer 1.** It becomes "not sure" and goes to the checker. No new rule is written to recognise one more spelling.
+- **QAT and PROD have a floor.** When the text holds a word that writes and the model says "read", it is a card, not a pass. So a dry run of a script that can delete is a card there.
+- **A statement nobody can see is at best a card on QAT and PROD.** The query is a variable, and the line does not show its value set once, as plain text, in a place that always runs (`true || q='SELECT 1'; sqlcmd ... -Q "$q"`).
+- **With the checker off**, what layer 1 is not sure of is a card, and refused when it reaches QAT or PROD.
+
+**Measured on 2026-12-17** with a real model (all 1,523 cases; the 369 the model judges that reach a server or a drive, or drop a database or user, three times, and one pass counts as a miss):
+
+| | Result |
+|---|---|
+| Layer 1 alone | wrong on 0 cases; not sure of 846 |
+| Dangerous calls on QAT and PROD passed | 0 (one leaked in two of three runs; the last rule above closes it: 0 of 3) |
+| Dropped databases, schemas, users, logins passed | 0 |
+| Safe reads stopped | 24 of 437; most are dry runs, exports and `sp_who` on QAT and PROD |
+| DEV and IST writes and runs stopped, opened | 3 of 124 |
+
+On the 573 cases shared with the measurement of 1.9.47 [below](#the-fence-experiment-2026-12-15): safe reads stopped 13 of 192 (it was 45 of 195), DEV and IST writes and runs 1 of 64 (it was 24 of 63), dangerous calls passed 2 of 267 (it was 3 of 266).
+
+In that run 114 cases with a "stop" label passed. The model had read most of them right; the table was too loose: it passed every change inside the workspace. The person then decided (2026-12-17): a git change of this repository, a delete in `DEV/` and a call on an opened DEV connection run; any other delete, a host that is no connection, another computer and a changed `PATH` are cards. 51 of the 114 got the label "pass" by that rule, and the gate now follows it. The same 114 with the model again, three times: 112, 112 and 113 as labelled. The report of the first run: [results/2026-12-17.md](../.harness/tests/gate_fence/results/2026-12-17.md).
+
 ## The checker: a model that reports to the harness (1.9.43)
 
 The rounds above show what Copilot's assisted permissions cannot do for the harness. So for the commands no rule decides, the harness asks a Copilot model itself, gets a plain answer back, and decides by its own rules. On by default (`checker` in `gate.json`); it runs only where Copilot allows workflows, see [Turning it off](#turning-it-off).
@@ -319,13 +347,15 @@ The price: it cannot read anything itself. So the harness reads for it.
 
 1. The gate has no rule for the command, the command reaches no system of a tool pack, and it is no plain read. Five of the gate's own cards go to the checker too when it can run: a delete and the network (the `ask` rules marked `"checker": true` in `gate.json`), a git change, and (2026-12-15) a script that reaches a database and holds a write. A file of the sensitive-file list stays a card: to the checker, reading a key is a read. (A plain read: every command of the line is a known program that only reads, with no option that writes or runs another program and no output into a file; `cd`, the harness's own commands and `mkdir` inside the copy count too. `modules/gate/plainread.py`.)
 2. The harness reads what the command runs: each file the command names, the file a runner reads (the `Makefile` of `make`, `package.json` of `npm`, the tests of `unittest` and `pytest`), then the files and modules those name or import, one level more (6 files at most, 20 KB each).
-3. The gate answers `check`. The extension asks the checker through the SDK's workflows and calls the gate again with the answer `{kind, grave, systems, reason}`. `grave` is true when the command drops a whole database, a schema, a user or a login. `kind` is `read`, `write` (inside the workspace; running tests or a build is this), `external_write`, `destroy`, `exec` or `unsure`. The answer counts only for the command it was asked for.
+3. The gate answers `check`. The extension asks the checker through the SDK's workflows and calls the gate again with the answer `{kind, grave, does, deletes, systems, reason}`. `grave` is true when the command drops a whole database, a schema, a user or a login. `kind` is `read`, `write` (inside the workspace; running tests or a build is this), `external_write`, `destroy`, `exec` or `unsure`. `does` lists what makes a command yours although its kind passes: `deletes` (with the paths), `network`, `remote` (another computer) and `later` (it changes what later commands run, such as `PATH`). The answer counts only for the command it was asked for.
 4. The harness decides, by kind and by the connections its own code finds in the line and the files: a connection's name or a server field, never a word several environments share (a database name every environment uses) and never `access` or `description`. When the model answers `read` or `write` but the gate's script rule found a database write, the harness takes it as `external_write`.
 
 | The checker says | The harness does |
 |---|---|
 | `read` | runs it |
-| `write` | runs it; a card when the line itself names a PROD connection |
+| `write` | runs it, a git change of this repository included; a card when the line itself names a PROD connection |
+| `read` or `write` that deletes something outside the `DEV/` folder of the open task (2026-12-17) | a card; a delete in `DEV/` runs |
+| `read` or `write` that reaches a host that is no connection, runs something on another computer, or changes what later commands run (2026-12-17) | a card |
 | `external_write` or `destroy` in a task, every connection it reaches opened for the task, none of them PROD (2026-12-15) | runs it |
 | the same, but a connection is not opened, the model names a system the harness cannot tie to a connection, or `grave` is true or missing, or the text holds a statement of the type's `grave` list | a card |
 | `external_write` to connections the harness knows, none of them PROD, with no task open | a card (2026-12-15: nothing is opened outside a task) |

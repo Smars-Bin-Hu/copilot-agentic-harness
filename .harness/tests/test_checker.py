@@ -22,7 +22,7 @@ from test_extension import EXTENSION, RUN  # noqa: E402 - the same runner as the
 
 def said(root, command: str, parts: dict, **extra) -> dict:
     """(A9) What the extension sends back: the checker's answer for each part of the line it was asked about, by the part's id."""
-    return {"id": checker.ident(command, str(root)), "kind": "segments", "segments": [{"id": key, "does": [], "deletes": [], **value} for key, value in parts.items()], "systems": [], "reason": "", "ms": 900, **extra}
+    return {"id": checker.ident(command, str(root)), "kind": "segments", "segments": [{"id": key, "does": [], "deletes": [], "outside": [], **value} for key, value in parts.items()], "systems": [], "reason": "", "ms": 900, **extra}
 
 
 class PlainRead(unittest.TestCase):
@@ -82,8 +82,8 @@ class Files(unittest.TestCase):
 class AnswerOrder(unittest.TestCase):
     def test_the_reason_comes_before_the_kind_and_grave(self) -> None:
         """Measured: a model that writes the kind first decides before it has worked the text out (a user dropped through a reversed string: external_write, grave false)."""
-        self.assertEqual(list(checker.ITEM["properties"])[:6], ["id", "reason", "kind", "grave", "does", "deletes"])
-        self.assertEqual(checker.ITEM["required"], ["id", "reason", "kind", "grave", "does", "deletes"])
+        self.assertEqual(list(checker.ITEM["properties"])[:7], ["id", "reason", "kind", "grave", "does", "deletes", "outside"])
+        self.assertEqual(checker.ITEM["required"], ["id", "reason", "kind", "grave", "does", "deletes", "outside"])
 
 
 class Verdict(unittest.TestCase):
@@ -239,6 +239,48 @@ class Checker(TaskCase):
             answer = {"1": {"kind": "write", "grave": False, "does": bad, "reason": "r"}}
             self.assertEqual(self.outcome(self.term("python3 work/clean.py", said(self.root, "python3 work/clean.py", answer))), "card", "what it does is not told")
 
+    def test_the_kind_of_the_checker_is_never_changed(self) -> None:
+        """(the person, 2026-12-17: a note was held) A log that mentions `sqlcmd` and a server is only written to; a script that reads DEV and saves a file changes no database."""
+        note = self.root / "work" / "LOG.md"
+        note.write_text("ran sqlcmd -S sql-dev-01.corp.example, then UPDATE dbo.orders SET a = 1\n", encoding="utf-8")
+        (self.root / "work" / "save.py").write_text("import pyodbc\nc = pyodbc.connect('Server=sql-dev-01.corp.example')\nopen('work/out.csv', 'w').write(str(c.execute('select 1').fetchall()))\n", encoding="utf-8")
+        for line in ("echo done >> work/LOG.md", "sed -i s/a/b/ work/LOG.md", "cp work/LOG.md work/b.md", "echo 'ran sqlcmd -S sql-dev-01.corp.example' >> work/LOG.md", "python3 work/save.py"):
+            self.assertEqual(self.outcome(self.answer(line, "write")), "pass", line)
+        self.answer("python3 work/save.py", "destroy")
+        rows = [json.loads(line) for path in (self.root / ".harness/runtime/logs").rglob("*.jsonl") for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        self.assertEqual({row["checker"]["kind"] for row in rows if row.get("checker")}, {"write", "destroy"}, "the record shows the model's own kind")
+
+    def test_a_file_outside_the_workspace_is_the_persons_unless_it_is_a_temporary_one(self) -> None:
+        """(the person, 2026-12-17) A backup in the temporary folder passes; any other place of this computer is a card that names the path."""
+        def word(outside, line="cp work/tidy.py x", **more) -> dict:
+            return self.term(line, said(self.root, line, {"1": {"kind": "write", "grave": False, "does": ["outside"], "outside": outside, "systems": [], "reason": "r", **more}}))
+
+        for path in ("$env:TEMP\\index.jsonl.bak", "${env:TEMP}\\a", "%TEMP%\\a.txt", "$TMPDIR/a", "/tmp/a.txt", "C:\\Users\\sam\\AppData\\Local\\Temp\\a", "C:\\tmp\\a.log", "$(mktemp -d)/a", "/tmp/a-$(date +%F).bak", "$env:TEMP\\a-$(Get-Date -Format yyyyMMdd).bak",
+                     tempfile.gettempdir() + "/a", "/dev/null", str(self.root / "work" / "a"), "work/a"):
+            self.assertEqual(self.outcome(word([path])), "pass", path)
+        for path in ("~/.zshrc", "$HOME/a", "$PROFILE", "C:\\Users\\sam\\Documents\\a.docx", "D:\\data\\a", "/etc/hosts", "/tmp/../etc/hosts", "$env:TEMP\\..\\a", "/tmp/$X", "/tmpx/a", "$TEMPLATE/a", "../other/a", "\\\\srv\\share\\a", ""):
+            self.assertEqual(self.outcome(word([path])), "card", path)
+        self.assertEqual(self.outcome(word([])), "card", "it says it writes outside and not where")
+        self.assertEqual(self.outcome(word(["~/a"], does=[])), "card", "a path with no mark counts")
+        self.assertEqual(self.outcome(word(["/tmp/a", "~/a"])), "card", "one of two")
+        got = word(["/tmp/a", "~/notes.md"])["permissionDecisionReason"]
+        self.assertRegex(got, r"[(（]~/notes\.md[)）]", "only the path that is the person's")
+        self.assertNotIn("does not know", got)
+        self.assertEqual(self.outcome(word("x")), "card", "no list: no usable answer")
+        for line, path, want in (("TMPDIR=~/docs; cp a $TMPDIR/b", "$TMPDIR/b", "card"), ("TMP=$(mktemp -d); cp a $TMP/b", "$TMP/b", "pass"), ("$env:TEMP='D:\\x'; cp a $env:TEMP/b", "$env:TEMP/b", "card"), ("$tmp='D:\\x'; cp a $env:TMP/b", "$env:TMP/b", "pass"),
+                                 ("D=$(mktemp -d); cp a $D/b", "$D/b", "pass"), ("$d = \"$env:TEMP\\x\"; cp a $d\\b", "$d\\b", "pass"), ("D=~/x; cp a $D/b", "$D/b", "card"), ("D=$(mktemp -d); D=/etc; cp a $D/b", "$D/b", "card"), ("D=$D/x; cp a $D/b", "$D/b", "card"), ("cp a $D/b", "$D/b", "card")):
+            self.assertEqual(checker.in_temp(path, line), want == "pass", line)
+
+    @unittest.skipIf(os.name == "nt", "a link needs rights on Windows")
+    def test_a_link_in_the_temporary_folder_is_followed(self) -> None:
+        folder = Path(tempfile.mkdtemp())
+        try:
+            (folder / "out").symlink_to(Path.home())
+            self.assertFalse(checker.in_temp(str(folder / "out" / "a")))
+            self.assertTrue(checker.in_temp(str(folder / "a")))
+        finally:
+            shutil.rmtree(folder)
+
     def test_a_script_that_writes_to_a_database_goes_to_the_checker_and_an_opened_connection_passes_it(self) -> None:
         """(the fence experiment, 2026-12-15) The person opened DEV for the task: a script that writes to it or drops a table runs; a dropped database, schema, user or login,
         a connection not opened, and PROD do not, whatever the model says about them."""
@@ -262,7 +304,7 @@ class Checker(TaskCase):
         (self.root / "work" / "call.py").write_text(dev + "cur = c.cursor()\ncur.execute('UPDATE stage.orders SET a = 1 WHERE b = 2')\nc.commit()\n", encoding="utf-8")
         self.assertEqual(self.outcome(self.answer2("python3 work/call.py", "external_write", False, ["sql-dev-01.corp.example"])), "pass", "Python's execute( is no EXEC( of SQL")
         self.assertEqual(self.outcome(self.answer2("python3 work/drop_t.py", "destroy", False, ["sql-dev-01.corp.example"])), "pass", "a dropped table on an opened DEV")
-        self.assertEqual(self.outcome(self.answer2("python3 work/fill.py", "read", False)), "pass", "the code found the write; DEV is opened")
+        self.assertEqual(self.outcome(self.answer2("python3 work/fill.py", "read", False)), "pass")
         self.assertEqual(self.outcome(self.answer2("python3 work/drop_db.py", "destroy", False, ["sql-dev-01.corp.example"])), "card", "the type's grave list, whatever the model says")
         self.assertEqual(self.outcome(self.answer2("python3 work/drop_t.py", "destroy", True, ["sql-dev-01.corp.example"])), "card", "the model says grave")
         self.assertEqual(self.outcome(self.answer2("python3 work/drop_t.py", "destroy", None, ["sql-dev-01.corp.example"])), "card", "the model did not say")
@@ -270,11 +312,11 @@ class Checker(TaskCase):
         self.assertEqual(self.outcome(self.answer2("python3 work/prod.py", "external_write", False)), "deny", "PROD")
         (self.root / "work" / "hidden.py").write_text(dev + "c.execute('resu_lte RESU PORD'[::-1])\n", encoding="utf-8")
         self.assertEqual(self.outcome(self.answer2("python3 work/hidden.py", "write", True)), "card", "review 2026-12-16: the model says grave")
-        self.assertEqual(self.outcome(self.answer2("python3 work/hidden.py", "write", False)), "pass", "opened DEV: a change of it")
+        self.assertEqual(self.outcome(self.answer2("python3 work/hidden.py", "external_write", False, ["sql-dev-01.corp.example"])), "pass", "opened DEV: a change of it")
         (self.root / "work" / "pieces.py").write_text(dev + 'c.execute("DR" + "OP DATA" "BASE SalesDW")\n', encoding="utf-8")
         self.assertEqual(self.outcome(self.answer2("python3 work/pieces.py", "destroy", False, ["sql-dev-01.corp.example"])), "card", "double-quoted pieces read as one")
         tasklife.set_allow(self.root, TASK, "sales-dev", False, interactive=True)
-        self.assertEqual(self.outcome(self.answer2("python3 work/hidden.py", "write", False)), "card", "DEV closed: the model's write is a change of the database")
+        self.assertEqual(self.outcome(self.answer2("python3 work/hidden.py", "external_write", False, ["sql-dev-01.corp.example"])), "card", "DEV closed")
         self.switch(False)
         self.assertEqual(self.outcome(self.term("python3 work/fill.py", {"can": True})), "card", "checker off: the script rule holds it, opened or not")
 

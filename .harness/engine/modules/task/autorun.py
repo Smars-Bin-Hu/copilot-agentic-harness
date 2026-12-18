@@ -239,6 +239,13 @@ def model_for_step(root: Path, task: str, step: Optional[Dict[str, Any]]) -> str
     return named if named and (not allowed or named in allowed) else default
 
 
+def model_for_first_step(root: Path, task: str) -> str:
+    """The model the worker of the first open step has to name (`model_for_step`), or "": the line of every prompt of a run names it, so the first call of a turn the person started
+    (before any push) passes it too. 2026-12-18: that call came before any push in five real runs, and three named no model."""
+    found = open_steps_of(steps_of(root, task))
+    return model_for_step(root, task, found[0]) if found else ""
+
+
 def model_for_reviewer(root: Path, task: str, data: Dict[str, Any]) -> str:
     """The model a reviewer call has to run on at least while the routing's picks hold (`subpick.reviewer`), or "" (the person picked the models, or nothing was picked)."""
     made = config_of(root, task)
@@ -252,9 +259,10 @@ def with_model(text: str, model: str, key: str) -> str:
     return text + say(key, model=model) if model else text
 
 
-def reviewer_refusal(root: Path, task: str, data: Dict[str, Any], given: Dict[str, Any]) -> Optional[str]:
+def reviewer_refusal(root: Path, task: str, data: Dict[str, Any], given: Dict[str, Any], filled: Dict[str, Any]) -> Optional[str]:
     """A reviewer is called: it names the strong model (`subpick.REVIEWER_TIER`) or a stronger one, and at least the model of every worker of the run (`subpick.reviewer`). 1.9.6 (Q10): this holds
-    with autorun off too, and routing never lowers it (the person's own models, mode `me`, are not looked at). None: let it through."""
+    with autorun off too, and routing never lowers it (the person's own models, mode `me`, are not looked at). None: let it through. A call that names no model is let through with the model it
+    has to run on put in `filled["model"]`: the hook fills it in (`modifiedArgs`), so the agent is never refused for leaving it out (before, three real runs of five were refused once at their first call)."""
     if is_on(data):
         made = config_of(root, task)
         picked = made.get("picked")
@@ -270,7 +278,7 @@ def reviewer_refusal(root: Path, task: str, data: Dict[str, Any], given: Dict[st
     wanted = subpick.reviewer(picked, workers_ran(root, task, data) if is_on(data) else [], held)
     model = str((given or {}).get("model") or "")
     if wanted["model"] and not model:
-        return say("autorun.deny.model_default", default=wanted["model"])
+        filled["model"] = model = wanted["model"]
     if not subpick.fits(model, wanted, held, True):
         return say("autorun.deny.reviewer_model", model=model, wanted=wanted["model"])
     return None
@@ -987,7 +995,7 @@ def release(run: Dict[str, Any], numbers: List[Any]) -> None:
 
 def on_subagent_call(root: Path, task: str, tool_input: Dict[str, Any], tool_use_id: str = "", placed: Optional[Dict[str, Any]] = None) -> Optional[str]:
     """A worker is called. Five checks in order; the text of the first that fails is returned (a refusal), None lets the call pass, and counts it (it opens a call: `calls[<tool_use_id>]`).
-    `placed` (an empty dict) is filled with the `key` and the number `n` of the call that was opened. A call that was open too long (`stale_minutes`) is taken as lost: it gets its `end` line here, so it holds nobody back."""
+    `placed` (an empty dict) is filled with the `key` and the number `n` of the call that was opened, and with the `model` put in when the call named none (the caller gives it to Copilot as the call's model). A call that was open too long (`stale_minutes`) is taken as lost: it gets its `end` line here, so it holds nobody back."""
     lost: List[Dict[str, Any]] = []
     try:
         return admit(root, task, tool_input, tool_use_id, placed, lost)
@@ -1021,10 +1029,10 @@ def deny_off(data: Optional[Dict[str, Any]]) -> str:
 PICK_WHY = {"level": "workers.pick.why.level", "step": "workers.pick.why.step", "worker_floor": "workers.pick.why.worker_floor"}  # the reasons of `subpick.for_step` that have words
 
 
-def live_refusal(root: Path, task: str, data: Dict[str, Any], tool_input: Dict[str, Any]) -> Optional[str]:
+def live_refusal(root: Path, task: str, data: Dict[str, Any], tool_input: Dict[str, Any], filled: Dict[str, Any]) -> Optional[str]:
     """1.9.6 (step 6, Q10): the model a worker call must name when the routing picks (mode `harness`), worked out now from the task's brain level, its kind and the host's list the board saved
-    (`thinkfacts.live_picks`): no model, or another model than the pick, is refused with the pick and the reason in the words. None: let it through (mode `me`, no list known, no pick, or the model is the pick).
-    A step's own `(model: x)` wins (`subpick.for_step`). The worker is never capped by the model of the main chat."""
+    (`thinkfacts.live_picks`): another model than the pick is refused with the pick and the reason in the words; a call with no model gets the pick in `filled["model"]` (the hook fills it in).
+    None: let it through (mode `me`, no list known, no pick, or the model is the pick). A step's own `(model: x)` wins (`subpick.for_step`). The worker is never capped by the model of the main chat."""
     from . import thinkfacts  # it needs this module
 
     picks = thinkfacts.live_picks(root, data)
@@ -1035,9 +1043,10 @@ def live_refusal(root: Path, task: str, data: Dict[str, Any], tool_input: Dict[s
     if not wanted.get("model"):
         return None
     model = str((tool_input or {}).get("model") or "")
-    why = say(PICK_WHY[wanted["reason"]]) if wanted.get("reason") in PICK_WHY else ""
     if not model:
-        return say("workers.deny.model_default", model=wanted["model"], why=why)
+        filled["model"] = wanted["model"]
+        return None
+    why = say(PICK_WHY[wanted["reason"]]) if wanted.get("reason") in PICK_WHY else ""
     if not subpick.fits(model, wanted, held, False):
         return say("workers.deny.model", model=model, wanted=wanted["model"], why=why)
     return None
@@ -1061,6 +1070,8 @@ def admit(root: Path, task: str, tool_input: Dict[str, Any], tool_use_id: str, p
         if gone:
             data["autorun"] = run
         info = taskreview.summary(root, task, data) if on else {}
+        live: Dict[str, Any] = {}  # the model the routing picks now, for a call that names none (`live_refusal`)
+        filled = ""  # the model put in for a call that names none: the hook gives it to Copilot as `modifiedArgs` (`placed["model"]`), so leaving it out is never a refusal
         if on:  # these checks are about a run: with autorun off a call has only what the gate decides
             why = fact_reason(root, task, data, info)
             if why:
@@ -1078,22 +1089,23 @@ def admit(root: Path, task: str, tool_input: Dict[str, Any], tool_use_id: str, p
             if default == AUTO and isinstance(picked, dict):  # `auto`: the model the routing picked for this kind of step (`subpick.for_step`)
                 wanted = subpick.for_step(picked, step_for(root, task, str((tool_input or {}).get("prompt") or "")), subpick_rules(root))
                 if wanted["model"] and not model:
-                    return say("autorun.deny.model_default", default=wanted["model"])
+                    model = filled = wanted["model"]
                 if not subpick.fits(model, wanted, subpick_rules(root), False):
                     return say("autorun.deny.model", model=model, allowed=wanted["model"])
             if default != AUTO:
+                if not model:  # the step's own `(model: x)`, else the person's worker default ("" when none is known: the call stays as it is)
+                    model = filled = model_for_step(root, task, step_for(root, task, str((tool_input or {}).get("prompt") or "")))
                 if model and allowed and model not in allowed:
                     return say("autorun.deny.model", model=model, allowed=", ".join(allowed))
-                if default and not model:
-                    return say("autorun.deny.model_default", default=default)
             elif not isinstance(picked, dict):  # `auto` with nothing stored (a run started from the terminal): the routing's pick for the task as it is now (1.9.6, Q10)
-                refused = live_refusal(root, task, data, tool_input)
+                refused = live_refusal(root, task, data, tool_input, live)
                 if refused:
                     return refused
         else:  # 1.9.6 (Q10): workers on, autorun off: the routing's pick reaches this call too
-            refused = live_refusal(root, task, data, tool_input)
+            refused = live_refusal(root, task, data, tool_input, live)
             if refused:
                 return refused
+        filled = filled or str(live.get("model") or "")
         running = subcalls.open_calls(calls, WORKER, limits["stale_minutes"])
         reading = readers.open_count(data)  # 1.9.10: readers (mappers) and workers share the one limit
         if len(running) + reading >= cap:  # the workers that run now, counted from the calls that are open; only the end of a worker lets the next one in (the main chat's Stop and the return of a background call do not)
@@ -1123,10 +1135,10 @@ def admit(root: Path, task: str, tool_input: Dict[str, Any], tool_use_id: str, p
             run["calls_since_tick"] = int(run.get("calls_since_tick", 0)) + 1
         run["worker_calls"] = int(run.get("worker_calls", 0)) + 1
         key = subcalls.register(calls, WORKER, tool_use_id, prompt, run["worker_calls"])  # set here, under the lock, so a second call made at the same moment is counted after this one, before any ledger line is written
-        calls[key].update(step=step["n"] if step else None, text=step["text"][:STEP_SHOWN] if step else "", files=scope, model=str((tool_input or {}).get("model") or ""))
+        calls[key].update(step=step["n"] if step else None, text=step["text"][:STEP_SHOWN] if step else "", files=scope, model=filled or str((tool_input or {}).get("model") or ""))
         hold(run, run["worker_calls"], scope)
         if placed is not None:
-            placed.update(key=key, n=run["worker_calls"])
+            placed.update(key=key, n=run["worker_calls"], **({"model": filled} if filled else {}))
         data["autorun"] = run
         return None
 

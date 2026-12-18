@@ -123,6 +123,40 @@ class WorkerCallTests(HookCase):
         self.assertEqual(self.call(prompt="改 a.sql 再看一遍"), {})
         self.assertEqual(self.ledger()[0]["step"], 1)
 
+    def test_a_call_with_no_model_runs_on_the_model_the_run_wants(self) -> None:
+        """2026-12-18 (five real runs on Copilot CLI): the first worker call of a run came before any push, and three named no model and were refused once. Now the hook puts in the
+        model the old refusal named (the step's own `(model: x)` first, else the person's default) and Copilot runs the call on it (`modifiedArgs`); the ledger keeps that model."""
+        self.prepare(todo="# TODO\n\n- [ ] 改 a.sql\n- [ ] 写测试说明 (model: m-big)\n")
+        self.on(options={"worker": {"default": "m-mid"}})
+        self.assertEqual(self.call(), {"modifiedArgs": dict(WORKER, model="m-mid")}, "every argument the agent sent stays, the model is added")
+        self.assertEqual(self.ledger()[0]["model"], "m-mid")
+        busy = self.call()
+        self.assertEqual(self.decision(busy), "deny")
+        self.assertNotIn("modifiedArgs", busy, "a refused call gets no new arguments")
+        self.end()
+        second = dict(WORKER, prompt="写测试说明: 第 2 步")
+        self.assertEqual(self.call(prompt=second["prompt"]), {"modifiedArgs": dict(second, model="m-big")}, "the step's own model wins")
+        self.assertEqual([row["model"] for row in self.ledger() if row["event"] == "start"], ["m-mid", "m-big"])
+        self.end()
+        self.assertEqual(self.call(prompt=second["prompt"], model="m-big"), {}, "a call that names the model is left as it is")
+
+    def test_the_line_of_each_prompt_names_the_model_of_the_first_open_step(self) -> None:
+        self.prepare(todo="# TODO\n\n- [ ] 改 a.sql\n- [ ] 写测试说明 (model: m-big)\n")
+        self.on(options={"worker": {"default": "m-mid"}})
+        text = self.context(self.hook(payload("UserPromptSubmit", SESSION, prompt="/harness-autorun")))
+        self.assertIn(autorun.say("autorun.inject.model", model="m-mid"), text)
+        (self.task / "TODO.md").write_text("# TODO\n\n- [x] 改 a.sql\n- [ ] 写测试说明 (model: m-big)\n", encoding="utf-8")
+        text = self.context(self.hook(payload("UserPromptSubmit", SESSION, prompt="go on")))
+        self.assertIn(autorun.say("autorun.inject.model", model="m-big"), text)
+        self.assertNotIn("m-mid", text)
+        autorun.turn_off(self.root, TASK, interactive=True)
+        self.prepare()
+        self.cost_optimization(True)
+        self.on()  # `auto` and no picks (a run started from the terminal): no model is known before the call, and the hook puts the routing's pick in then
+        text = self.context(self.hook(payload("UserPromptSubmit", SESSION, prompt="/harness-autorun")))
+        self.assertIn(autorun.say("autorun.inject", step=0, task=TASK).split(" (")[0], text)
+        self.assertNotIn(autorun.say("autorun.inject.model", model="").split('"')[0], text)
+
     def test_a_step_not_in_the_prompt_is_null(self) -> None:
         self.prepare()
         self.on()
@@ -132,9 +166,10 @@ class WorkerCallTests(HookCase):
     def test_a_refusal_is_a_deny_with_the_text_and_does_not_end_the_run(self) -> None:
         self.prepare()
         self.on(options={"worker": {"default": "m-mid"}})
-        out = self.call()
+        out = self.call(model="m-other")
         self.assertEqual(self.decision(out), "deny")
         self.assertIn("m-mid", self.reason(out))
+        self.assertNotIn("modifiedArgs", out, "a refused call gets no new arguments")
         self.assertEqual(self.ledger(), [])
         self.assertEqual(self.run_state()["state"], "on")
         row = [item for item in self.session_log(SESSION) if item.get("tool_name") == "Agent"][-1]

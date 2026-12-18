@@ -152,7 +152,10 @@ def task_text(ctx: Context, data: Dict[str, Any]) -> str:
         lines.append(hint)
     run = data.get("autorun") if isinstance(data.get("autorun"), dict) else {}
     if run.get("state") == "on":
-        lines.append(say("autorun.inject", step=run.get("steps", 0), task=name))
+        from . import autorun
+
+        model = autorun.model_for_first_step(ctx.root, name)
+        lines.append(say("autorun.inject", step=run.get("steps", 0), task=name) + (say("autorun.inject.model", model=model) if model else ""))
     from . import subagents
 
     workers = subagents.workers_of(data)
@@ -452,10 +455,12 @@ def on_subagent_call(event: HookEvent, ctx: Context) -> Optional[Decision]:
         return Decision(permission="deny", reason=say("review.call.no_round", agent=taskreview.AGENT), facts={"kind": "task-subagent"})
     from . import autorun
 
-    weaker = autorun.reviewer_refusal(ctx.root, data["task"], data, tool_input_of(event))  # a run whose models the routing picked: never below the workers it checks
+    given = tool_input_of(event)
+    filled: Dict[str, Any] = {}
+    weaker = autorun.reviewer_refusal(ctx.root, data["task"], data, given, filled)  # a run whose models the routing picked: never below the workers it checks
     if weaker:
         return Decision(permission="deny", reason=weaker, facts={"kind": "autorun-call"})
-    return None
+    return Decision(args=dict(given, model=filled["model"])) if filled.get("model") else None  # a call with no model runs on the one it has to: Copilot gets it as the call's model
 
 
 WORKER = "worker"  # autorun.WORKER; the name is needed before autorun.py is imported
@@ -514,8 +519,10 @@ def worker_call(event: HookEvent, ctx: Context, data: Dict[str, Any]) -> Optiona
     text = autorun.on_subagent_call(ctx.root, data["task"], given, subcalls.tool_use_id_of(event.raw), placed)
     if text:
         return Decision(permission="deny", reason=text, facts={"kind": "autorun-call"})
+    if placed.get("model"):  # the call named no model: it runs on the one the run wants (`autorun.admit`), and the ledger keeps that one (a reviewer's floor reads it)
+        given = dict(given, model=placed["model"])
     autorun.ledger_start(ctx.root, data["task"], given, event.session_id, placed.get("n"), str(placed.get("key") or ""))
-    return None
+    return Decision(args=given) if placed.get("model") else None
 
 
 def on_subagent_start(event: HookEvent, ctx: Context) -> Optional[Decision]:

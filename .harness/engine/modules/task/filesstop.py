@@ -5,7 +5,7 @@ the person is sent to) and the person is refused a step; the agent only learns i
 once per prompt, at Stop, in one block with one line per problem: the file, what is wrong, how to fix it.
 
 Only files written in this prompt are judged: the edit tools record them (`relay["docs"]`, see `doc_of`); a file written by a shell command is found by its time
-(not before the prompt began, `relay["at"]`). The five checks:
+(not before the prompt began, `relay["at"]`). The six checks:
 
   1. REQ.md holds template text (`tasks.req_unfilled_sections`), in every tier.
   2. PLAN.md was written after its approval, or REQ.md after the person confirmed it: the approval lapsed. Not after a delivery.
@@ -13,6 +13,8 @@ Only files written in this prompt are judged: the edit tools record them (`relay
   4. DEV/ or COMMIT-MESSAGE.md changed after the promote dry run: its plan no longer holds. Looked at by time first; only a file newer than the dry run makes the
      plan again (`task.make_plan` runs git).
   5. "Autorun after the plan is approved" is set and PLAN.md or TODO.md was written, but the run could not start for what the agent can write.
+  6. A test task: what a run gave was saved (`TEST/steps-<ENV>.md`, `TEST/given.txt`, `TEST/ran.txt`) and no results file of that environment is newer, so
+     `task test record` did not run and the Test tab shows nothing of it. The rule is in the skill, but a long run loses it when the chat is compacted (2026-12-17).
 
 Nothing is said for a delivered task, a run that is on, a turn that asks the person a question, or with `files_reminder` off (`policy.py`).
 """
@@ -180,8 +182,36 @@ def autorun_need(root: Path, task: str, data: Dict[str, Any], docs: set) -> List
     return [say("files.autorun.need", missing="; ".join(missing))] if missing else []
 
 
+def test_unrecorded(root: Path, task: str, data: Dict[str, Any], since: float) -> List[str]:
+    """A test task saved what a run gave in this prompt and recorded no run of that environment after it. A steps file names its environment (`steps-IST.md`); given.txt and
+    ran.txt name none: theirs is the one handed over to the person, else the first that has not passed. One stat for each file first: the guide is read only when one is new."""
+    if data.get("kind") != "test" or not since:
+        return []
+    folder = tasks.task_dir(root, task) / "TEST"
+    steps = [path for path in sorted(folder.glob("steps-*.md")) if _stamp(path) >= since] if folder.is_dir() else []
+    given = [path for path in (folder / "given.txt", folder / "ran.txt") if _stamp(path) >= since]
+    if not steps and not given:
+        return []
+    _guide, envs, found = taskstages.test_results(root, task)
+    results = taskstages.env_files(root, task, envs)
+    newest = lambda env: max((_stamp(path) for path in results.get(env, [])), default=0.0)  # noqa: E731
+    guide = f"{task}/{taskstages.GUIDE}"
+    out: List[str] = []
+    for path in steps:
+        env = taskstages.env_of("results-" + path.stem[len("steps-"):], envs)
+        if env and newest(env) < _stamp(path):
+            out.append(say("files.test.steps", file=f"{task}/TEST/{path.name}", env=env, guide=guide))
+    if given:
+        handed = data.get("handoff") if isinstance(data.get("handoff"), dict) else {}
+        env = str(handed.get("env") or "").upper() or next((name.upper() for name in envs if (found.get(name.upper()) or ("",))[0] != "PASS"), "")
+        if env and newest(env) < max(_stamp(path) for path in given):
+            out.append(say("files.test.given", files=", ".join(f"{task}/TEST/{path.name}" for path in given), env=env, guide=guide,
+                           given=f"{task}/TEST/given.txt", ran=f" --ran-file {task}/TEST/ran.txt" if (folder / "ran.txt").is_file() else ""))  # no ran.txt: the record refuses a file that is not there
+    return out
+
+
 def problems(root: Path, task: str, data: Dict[str, Any], state: Dict[str, Any]) -> List[str]:
-    """One line for each problem of the files written in this prompt, in the order of the five checks."""
+    """One line for each problem of the files written in this prompt, in the order of the six checks."""
     docs = written(root, task, state)
     since = float(state.get("at") or 0)
     out: List[str] = []
@@ -191,4 +221,5 @@ def problems(root: Path, task: str, data: Dict[str, Any], state: Dict[str, Any])
     out += guide_part(root, task, data, docs, since)
     out += promote_stale(root, task, data, docs, since)
     out += autorun_need(root, task, data, docs)
+    out += test_unrecorded(root, task, data, since)
     return out

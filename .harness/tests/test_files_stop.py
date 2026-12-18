@@ -408,6 +408,77 @@ class AutorunTests(FilesCase):
         self.assertEqual(self.stop(), {})
 
 
+class TestRunTests(FilesCase):
+    """A test task: what a run gave was saved and `task test record` did not run, so the Test tab shows nothing of it (2026-12-17: a long run lost the rule when its chat was compacted)."""
+
+    STEPS = "## Row count\n\nShows the load wrote rows.\n\n```command\nsqlcmd -Q \"select count(*) from t\"\n```\n\n```output\n2310\n```\n"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.new(name=NAME, kind="test")
+        (self.task / GUIDE).write_text("# guide\n\n## IST\n\nRunner: agent\n\nRun the load: 2310 rows.\n", encoding="utf-8")
+        (self.task / "TEST").mkdir(exist_ok=True)
+
+    def save(self, name: str, text: str) -> Path:
+        path = self.task / "TEST" / name
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_steps_saved_and_not_recorded_are_pushed_with_the_command(self) -> None:
+        self.next_prompt()
+        self.save("steps-IST.md", self.STEPS)
+        pushed = self.stop()
+        self.assertEqual(pushed["decision"], "block")
+        self.assertIn(f"--env IST --steps-file {TASK}/TEST/steps-IST.md --run-by agent", pushed["reason"])
+        self.assertEqual(self.stop(), {}, "said once for this prompt")
+
+    def test_a_recorded_run_is_left_alone_and_a_step_saved_after_it_is_pushed_again(self) -> None:
+        from modules.task import testrecord
+
+        testrecord.set_runner(self.root, NAME, "IST", True, interactive=True)
+        self.next_prompt()
+        steps = self.save("steps-IST.md", self.STEPS)
+        testrecord.record(self.root, NAME, "IST", "", ["rows::2310::PASS"], run_by="agent", steps_file=str(steps))
+        self.bump(self.task / "TEST" / "results-IST.md")
+        self.assertEqual(self.stop(), {})
+        self.next_prompt()
+        self.save("steps-IST.md", self.STEPS + "\n## Again\n\n```command\nls\n```\n")
+        self.bump(steps, 20)
+        self.assertEqual(self.stop()["decision"], "block", "a new run was started after the record")
+
+    def test_results_the_person_gave_and_not_recorded_name_the_environment_handed_over(self) -> None:
+        self.set_data(handoff={"what": "tests", "env": "IST", "since": utc_now()})
+        self.next_prompt()
+        self.save("given.txt", "2310 rows\n")
+        pushed = self.stop()
+        self.assertEqual(pushed["decision"], "block")
+        self.assertIn(f"--env IST --given-file {TASK}/TEST/given.txt --row", pushed["reason"], "no ran.txt: no --ran-file the record would refuse")
+        self.next_prompt()
+        self.save("given.txt", "2310 rows\n")
+        self.save("ran.txt", "run the load\n")
+        self.assertIn(f"--given-file {TASK}/TEST/given.txt --ran-file {TASK}/TEST/ran.txt --row", self.stop()["reason"])
+
+    def test_files_of_an_earlier_prompt_are_not_judged(self) -> None:
+        self.save("steps-IST.md", self.STEPS)
+        self.save("given.txt", "2310 rows\n")
+        self.next_prompt()
+        self.assertEqual(self.stop(), {})
+
+    def test_a_steps_file_of_no_environment_of_the_guide_is_left_alone(self) -> None:
+        self.next_prompt()
+        self.save("steps-NOTES.md", self.STEPS)
+        self.assertEqual(self.stop(), {})
+
+    def test_another_kind_of_task_is_left_alone(self) -> None:
+        self.new(name="dev-one", kind="dev")
+        self.run_cli("task", "open", "dev-one", "--session-id", SESSION)
+        self.next_prompt()
+        folder = self.root / tasks.TASKS_DIR / "dev-one" / "TEST"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "steps-IST.md").write_text(self.STEPS, encoding="utf-8")
+        self.assertEqual(filesstop.test_unrecorded(self.root, f"{tasks.TASKS_DIR}/dev-one", self.data(f"{tasks.TASKS_DIR}/dev-one"), time.time() - 60), [])
+
+
 class OneBlockTests(FilesCase):
     def test_several_problems_are_one_block_with_a_line_each(self) -> None:
         self.new()

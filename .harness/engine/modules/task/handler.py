@@ -700,7 +700,7 @@ def task_file_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
 
 def files_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
     """The files the agent wrote in this prompt have problems the person would be refused for (REQ.md still the template's, an approval that lapsed, a guide with no part for the environment, a promote plan
-    that moved, an autorun that cannot start): said once per prompt, one line for each (`filesstop.py`). Not for a delivered task, a run that is on, a question to the person."""
+    that moved, an autorun that cannot start, a test run saved and not recorded): said once per prompt, one line for each (`filesstop.py`). Not for a delivered task, a run that is on, a question to the person."""
     if isinstance(data.get("deliver"), dict) or autorun_running(data) or (data.get("waiting") or {}).get("why") == "asking":
         return None
     policy = ctx.policy(POLICY_NAME)

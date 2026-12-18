@@ -1231,6 +1231,26 @@ Your company's repositories hold skills, and you have your own on your computer.
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
 
+## 2.0.27 (2026-12-18)
+
+Holds 1.9.50, and the work on main since then that has no 1.x release yet: the autorun fence. The ADO tool pack is 0.6.3-smars.11. The gate's files changed: accept the guardrail files again after the upgrade.
+
+### Added
+
+- **Notes on the ticket for people.** When you open a task's linked items, the agent writes a short note in English on the ticket at each milestone: the plan is approved (what it will change, the design in a few sentences, how it will be tested), the promote is done (the files changed, what ran on DEV, the test results), a test environment is recorded (`# Testing on <system - env>`: the verdict, what passed, what failed), and an RCA or a design is delivered (a short summary, the document attached). When the same step comes again (a test run again, a second delivery), it edits that note instead of posting another. Nothing is written while a task waits for someone. The agent is told at the end of its turn and in the message that wakes it after an approval, with the command to run, so a long chat that was compacted does not forget. It is a reminder only: nothing is refused for a note not written. With the linked items closed, nothing is written and nothing is said. Editing a comment has not been tried on a real Azure DevOps yet.
+- `ado note <id> --note <name> --task <task>` prints the draft of a note with the facts filled in and sends it with `--text-file`; `ado comment <id> --update <comment id>` edits a comment. A tool pack offers notes with `provides.ticket_note` ([the contract](../.harness/contracts/toolpack/README.md#ticket-notes)); `harness task facts` gives it the facts of one milestone.
+- **Autorun waits for the plan's connections.** A line `Connections: a, b` in PLAN.md names the connections the steps use. Autorun does not start while one of them is not open for the task, and the Subagents window names them, with a button to open them for this task.
+- **Approve plan can switch autorun on**, beside Don't wake the agent; the task's Subagents window then opens with Autorun on.
+
+### Changed
+
+- **A subagent's command that only you could approve is refused at once, with no card.** Its approval would belong to a call that has already ended, and the card stood on the board waiting for nothing. In autorun the step is parked with the gate's reason, once the worker's call ends without finishing it. When only such steps are left, the run ends `blocked`: the run card lists the steps and the agent tells you each command and why, to run it in the chat when you say so. With autorun off, the agent runs a worker's refused command itself, so the card is its own.
+- When a task names a ticket and its linked items are open, the closing words no longer say "do not update it unasked": the notes are the agent's to write; any other change to the ticket still waits for you to ask.
+
+### Fixed
+
+- `harness task list` loaded one engine module more than its limit since the autorun connections; it matters on a computer where each module is slow to load.
+
 ## 2.0.26 (2026-12-17)
 
 Holds 1.9.50. smars-beta had its gate fix already; this release brings the two lines together again. The ADO tool pack stays 0.6.3-smars.10. The gate's files changed: accept the guardrail files again after the upgrade.

@@ -665,6 +665,9 @@ def package_text(root: Path, task: str, data: Dict[str, Any], entry: Dict[str, A
         lines += ["", say("review.package.items", req=f"{task}/{tasks.REQ_FILE}", runs=f"{task}/{reviewcheck.RUNS_DIR}/",
                           after=", ".join(items["A"]) or "-")]
     lines += scope_lines(root, task, data, scope, files)
+    parked = [step for step in steps_of(root, task) if step["parked"] and (scope is None or step["n"] <= scope[0])]
+    if parked:  # (autorun fence) a reviewer that judged a parked step failed the check for what nobody but the person can give
+        lines += ["", say("review.package.parked"), ""] + [f"- {step['n']}. {step['text'][:STEP_SHOWN]}" for step in parked]
     left = open_steps(root, task) if entry.get("whole") else []
     if left:  # opened at the completion point: what is still open by design (the promote itself) is for the reviewer to judge, not a reason for no check
         lines += ["", say("review.package.open_steps"), ""] + [f"- {step['n']}. {step['text'][:STEP_SHOWN]}" for step in left]

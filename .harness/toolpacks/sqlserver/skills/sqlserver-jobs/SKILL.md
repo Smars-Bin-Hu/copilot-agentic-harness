@@ -24,6 +24,14 @@ A sample skill of the `sqlserver` tool pack (made-up names). In your copy of the
 **A job:**
 
 1. **Name the job and the environment.** DEV by default; IST only when the user said so for this task; QAT and PROD are the user's (hand them over with `harness task handoff run`). The job names are in the knowledge base (`harness kb show <part of the name>`), as the code names them; UNKNOWN is not a name. The connection of each environment, and its command, is in `harness connections` (`call`).
+
+   **Then read how long it ran before, from the server, and the server's time**, in one read before you start it: that is your `--expect` in step 3, a number the server measured instead of a guess. A SQL Agent job keeps its runs in `msdb` (`step_id = 0` is the whole job; `run_duration` is HHMMSS):
+
+   ```
+   sqlcmd -S sql-dev.example.local,1433 -b -W -Q "SET NOCOUNT ON; SELECT SYSDATETIME() AS now; SELECT TOP 5 h.run_date, h.run_status, h.run_duration / 10000 * 60 + h.run_duration / 100 - h.run_duration / 10000 * 100 AS minutes FROM msdb.dbo.sysjobhistory h JOIN msdb.dbo.sysjobs j ON j.job_id = h.job_id WHERE j.name = N'<job name>' AND h.step_id = 0 ORDER BY h.instance_id DESC"
+   ```
+
+   A job started with `usp_job_start` is read from its log table the same way (`DATEDIFF(MINUTE, started_at, ended_at)` of its last ended runs). Take the longest run that ended well (`run_status` 1), rounded up, for `--expect`. No rows (a new job, history cleared) or no read rights on `msdb`: do not repair that; give your own guess and go on. This read is the only look before the start.
 2. **Start it.** A procedure is an `exec`: the gate holds it for the user (the outbox) unless the user opened that connection for this task (the button on the card of the held call). Run (with the connection's own sign-in options, as above):
 
    ```
@@ -31,7 +39,7 @@ A sample skill of the `sqlserver` tool pack (made-up names). In your copy of the
    ```
 
    Held: do as the hold says (wait for the answer, and run it again when it is approved).
-3. **Hand the wait to the harness: `harness job watch` is your very next command after the start**, for every job, a 30-second one too. `usp_job_start` (or `msdb.dbo.sp_start_job`) returns at once; the job runs on the server. Do not look at the job yourself first, and never wait with a loop of your own (`sleep`, `for ... sqlcmd ...`, `WAITFOR`): the board then does not know the job, nobody is woken, and a long job holds your terminal call until the editor cuts it. Note the time you started it (or the run id it returned), then:
+3. **Hand the wait to the harness: `harness job watch` is your very next command after the start**, for every job, a 30-second one too. `usp_job_start` (or `msdb.dbo.sp_start_job`) returns at once; the job runs on the server. Do not look at the job yourself first, and never wait with a loop of your own (`sleep`, `for ... sqlcmd ...`, `WAITFOR`): the board then does not know the job, nobody is woken, and a long job holds your terminal call until the editor cuts it. Note the time you started it (or the run id it returned), and give `--expect` the time step 1 read (60m below is only an example), then:
 
    ```
    harness job watch --label "DEV <job name>" --probe "sqlcmd -S sql-dev.example.local,1433 -b -h -1 -W -Q \"SET NOCOUNT ON; SELECT TOP 1 status FROM dbo.job_log WHERE job_name = N'<job name>' AND started_at >= '<start time>' ORDER BY started_at DESC\"" --done "SUCCEEDED" --fail "FAILED" --expect 60m --then "check the row counts"

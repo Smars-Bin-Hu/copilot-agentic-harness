@@ -1502,7 +1502,7 @@ def park_worker_call(event: HookEvent, ctx: Context, decided: Decision) -> None:
             autorunfiles.tally_add(ctx.root, task, "denied", call=call)
             return
         summary = event.command or ", ".join(event.paths) or event.tool_name
-        worker_held = kind == "worker-held"  # (autorun fence) a call only the person could approve: the step is parked at once, with the gate's reason
+        worker_held = kind == "worker-held"  # (autorun fence) a call only the person could approve: the call is marked, and its step is parked when it ends with no `DONE:`
         parks = worker_held and autorunfiles.child_type(ctx.root, event.surface, ctx.state) in ("", "worker")  # a reviewer's or a reader's refusal parks no step
         autorunfiles.park_held_call(ctx.root, task, event.tool_name, summary, denied=not held, call=call, why=str(decided.facts.get("why") or "") if worker_held else "", park=parks)
     except Exception:  # noqa: BLE001

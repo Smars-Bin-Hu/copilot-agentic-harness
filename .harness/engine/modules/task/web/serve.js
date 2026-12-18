@@ -541,9 +541,10 @@ const SERVE = (function () {
     const no = h("button", {class: "act", type: "button"}, t("board.serve.cancel"));
     const said = h("div", {class: "bad"}, ...(why ? reasons(why) : []));
     const wrong = h("p", {class: "fm-ferr fm-keep", hidden: ""}, t("ui.form.code.wrong"));  // W14-04: its line is kept while hidden, so shown on leaving the box it moves no button
-    const quiet = item.action === "approve-plan" ? h("input", {type: "checkbox"}) : null;  // 1.8: approve, but do not wake the agent: autorun comes next
+    const quiet = WAKES.includes(item.action) ? h("input", {type: "checkbox"}) : null;  // 1.8: approve, but do not wake the agent (the plan: autorun comes next; any of the three: the person does something else first)
     if (quiet && nowake) quiet.checked = true;
-    const quietRow = quiet ? h("label", {class: "fm-check", title: t("board.plan.nowake") + "\n" + t("board.plan.nowake.tip")}, quiet, h("span", null, t("ui.form.code.nowake"))) : null;
+    const quietTip = item.action === "approve-plan" ? t("board.plan.nowake") + "\n" + t("board.plan.nowake.tip") : t("board.nowake") + "\n" + t("board.nowake.tip");
+    const quietRow = quiet ? h("label", {class: "fm-check", title: quietTip}, quiet, h("span", null, t("ui.form.code.nowake"))) : null;
     const pick = WAKES.includes(item.action) && row.chat && row.chat.bound && typeof CHAT !== "undefined" ? CHAT.modelPick(row.name, {button: true, act: true, think: row.think}) : null;  // with Harness cost optimization on, the brain slider stands here instead of this button; its level goes with the approval (API §3)
     const screen = (data.result.screen || []).filter((line) => line.trim());
     const read = READ[item.action];

@@ -956,6 +956,17 @@ class ScopeTests(ReviewCase):
         self.assertNotIn("write the note", text, "a step of a later segment is not listed")
         self.assertIn("`RCA.md`", text)
         self.assertIn("`Later:`", text)
+        self.assertNotIn(taskreview.say("review.package.parked"), text, "no parked step: no such block")
+
+    def test_the_package_says_a_parked_step_is_no_finding(self) -> None:  # (autorun fence) a check that judged a parked step failed it for what only the person can give
+        self.job(1)
+        self.plan(self.PLAN3.replace("- [x] clean them", "- [?] clean them").replace("[ ]", "[x]").replace("- [x] sum it up", "- [?] sum it up"))
+        self.check(PASS, 1)
+        self.check(PASS, 2)
+        text = self.package(self.start(4))
+        self.assertIn(taskreview.say("review.package.parked"), text)
+        self.assertIn("- 2. clean them", text)
+        self.assertIn("- 4. sum it up", text)
 
     def test_the_second_checkpoint_lists_the_steps_after_the_first(self) -> None:
         self.job(1)

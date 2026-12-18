@@ -843,6 +843,12 @@ def to_questions(data: Dict[str, Any]) -> None:
     task_ops.note(data, "autorun-questions", say("autorun.note.questions"))
 
 
+def skip_parked(steps: List[Dict[str, Any]], after: int) -> str:
+    """(autorun fence) The words that keep a checkpoint's check off its parked steps, "" when it has none: a check that judged a parked step failed it, sent a worker back to it and used up the checks (a real run, 2026-12-18)."""
+    parked = [str(step["n"]) for step in steps if step["parked"] and step["n"] <= after]
+    return say("autorun.next.skip_parked", steps=", ".join(parked)) + " " if parked else ""
+
+
 def next_text(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any]) -> str:
     """What the agent is pushed on to do, or "" when there is nothing left: the run is done.
     Order: an open step, the check, a `[?]` whose questions are answered, the promote plan. Open questions are no push: the caller looks at `waiting` first (the run goes to `questions` and the agent is not asked in the chat)."""
@@ -851,7 +857,7 @@ def next_text(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any])
     cps = taskreview.checkpoints(root, task, data, info.get("digest") or None, walk=bool(info.get("digest")))
     here = taskreview.current(cps)
     if here is not None and here is not cps[-1] and (not open_steps or open_steps[0]["n"] > here["after"]):
-        text = say("autorun.next.checkpoint", after=here["after"], task=task, next=taskreview.checkpoint_next(root, task, data, here))  # a checkpoint is a barrier: before any step after it
+        text = say("autorun.next.checkpoint", after=here["after"], task=task, next=skip_parked(steps, here["after"]) + taskreview.checkpoint_next(root, task, data, here))  # a checkpoint is a barrier: before any step after it
         return with_model(text, model_for_reviewer(root, task, data) if here["kind"] == "review" else "", "autorun.next.reviewer_model")
     if open_steps:
         text = say("autorun.next.step", step=open_steps[0]["text"][:STEP_SHOWN], left=len(open_steps), task=task)
@@ -861,7 +867,7 @@ def next_text(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any])
         return with_model(text, model_for_step(root, task, open_steps[0]), "autorun.next.model")
     if here is not None:  # the last checkpoint: today's final check (the reviewer), or a self-check when the checks are off. A question never holds the check back
         again = taskreview.next_text(root, task, data) if here["kind"] == "review" else taskreview.checkpoint_next(root, task, data, here)
-        text = say("autorun.next.review_parked" if any(step["parked"] for step in steps) else "autorun.next.review", next=again, after=here["after"])  # parked steps: say what is true, never "every step is ticked"
+        text = say("autorun.next.review_parked" if any(step["parked"] for step in steps) else "autorun.next.review", next=skip_parked(steps, here["after"]) + again, after=here["after"])  # parked steps: say what is true, never "every step is ticked"
         return with_model(text, model_for_reviewer(root, task, data) if here["kind"] == "review" else "", "autorun.next.reviewer_model")
     parked = [step for step in steps if step["parked"]]
     if parked:
@@ -1104,6 +1110,8 @@ def admit(root: Path, task: str, tool_input: Dict[str, Any], tool_use_id: str, p
             return say("autorun.deny.busy") if cap == 1 else say("autorun.deny.busy_parallel", open=len(running) + reading, max=cap)
         prompt = str((tool_input or {}).get("prompt") or "")
         step = step_for(root, task, prompt)
+        if on and step and step["parked"]:  # (autorun fence) a parked step waits for the person: a worker sent back to it meets the same refusal and wastes a round
+            return say("autorun.deny.parked", step=step["n"])
         if on and step:  # a checkpoint is a barrier: no step after a checkpoint that has not passed (or is not parked) is handed out
             cps = taskreview.checkpoints(root, task, data, info.get("digest") or None, walk=bool(info.get("digest")))
             here = taskreview.current(cps)

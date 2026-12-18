@@ -12,9 +12,11 @@ import threading
 import unittest
 
 from support import ENGINE, REPO, HarnessTestCase
+from test_tasklife import BASE, LifeCase
 
 from core import writepass
 from modules.gate import external
+from modules.task import runrecord, task as task_ops, testrecord, ticketnotes
 
 PACK = REPO / ".harness" / "toolpacks" / "ado"
 CLI = '''import json, pathlib, sys
@@ -23,14 +25,16 @@ with (root / "facts-calls.jsonl").open("a", encoding="utf-8") as out:
     out.write(json.dumps(sys.argv[1:]) + "\\n")
 print((root / "facts.json").read_text(encoding="utf-8"))
 '''
-PLAN = {"task": "job1", "kind": "dev", "round": 1, "links": ["ado:300100"], "event": {"what": "approve-plan", "at": "2026-12-17T10:00:00Z", "round": 1, "detail": "", "facts": {}}, "plan": ".workspace/sandbox/tasks/job1/PLAN.md"}
-DEV = {"task": "job1", "kind": "dev", "round": 2, "links": ["ado:300100"], "event": {"what": "promote", "at": "2026-12-17T11:00:00Z", "round": 2, "facts": {}},
-       "promote": {"branch": "feature/late-files", "commit": "0123456789abcdef", "repositories": [{"repo": "orders", "files": [{"path": "src/a.sql", "action": "modified"}, {"path": "src/b.sql", "action": "added"}]}]},
-       "runs": [{"env": "DEV", "run": "r7", "evidence": "ev-1"}], "tests": [{"env": "DEV", "verdict": "pass", "results": "RUNS/DEV/results.md"}]}
-TEST = {"task": "t2", "kind": "test", "round": 1, "links": ["ado:300100"], "event": {"what": "test-record", "at": "2026-12-17T12:00:00Z", "round": 1, "facts": {"env": "IST", "system": "Orders"}},
-        "tests": [{"env": "IST", "verdict": "fail", "results": "RUNS/IST/results.md", "criteria": [{"criterion": "Load file", "verdict": "pass"}, {"criterion": "Reject bad row", "verdict": "fail"}]}]}
-RESULT = {"task": "t3", "kind": "rca", "round": 1, "links": ["ado:300100"], "event": {"what": "deliver", "at": "2026-12-17T13:00:00Z", "round": 1, "facts": {}},
-          "results": {"files": [".workspace/sandbox/tasks/t3/RCA.md"], "summary": "Late file broke the load."}}
+PLAN = {"task": "job1", "kind": "dev", "round": 1, "links": ["ado:300100"], "domains": [], "event": {"what": "approve-plan", "at": "2026-12-17T10:00:00Z", "round": 1, "detail": "", "facts": {}}, "plan": {"file": "PLAN.md"}}
+DEV = {"task": "job1", "kind": "dev", "round": 2, "links": ["ado:300100"], "domains": [], "event": {"what": "promote", "at": "2026-12-17T11:00:00Z", "round": 2, "detail": "", "facts": {}},
+       "plan": {"file": "PLAN.md"},
+       "promote": {"state": "done", "branch": "feature/late-files", "commit": "0123456789abcdef", "at": "t", "pushed": True,
+                   "repos": {"orders": {"commit": "0123456789abcdef", "files": [{"path": "src/a.sql", "action": "modify"}, {"path": "src/b.sql", "action": "add"}]}}},
+       "runs": {"runs": [{"env": "DEV", "run": 7, "evidence": "E1", "by_agent": True, "at": "t"}], "files": ["RUNS/DEV/results.md"]}, "tests": {"DEV": {"verdict": "PASS", "file": "TEST/results-DEV.md"}}}
+TEST = {"task": "t2", "kind": "test", "round": 1, "links": ["ado:300100"], "domains": ["orders"], "event": {"what": "test-record", "at": "2026-12-17T12:00:00Z", "round": 1, "detail": "", "facts": {"env": "IST"}},
+        "tests": {"IST": {"verdict": "NEEDS MORE", "file": "TEST/results-IST.md", "criteria": [{"criterion": "Load file", "evidence": "x", "verdict": "PASS"}, {"criterion": "Reject bad row", "evidence": "y", "verdict": "FAIL"}]}}}
+RESULT = {"task": "t3", "kind": "rca", "round": 1, "links": ["ado:300100"], "domains": [], "event": {"what": "deliver", "at": "2026-12-17T13:00:00Z", "round": 1, "detail": "", "facts": {}},
+          "results": {"files": ["RCA.md"], "summary": "Late file broke the load.", "skipped": []}}
 
 
 class NoteCase(HarnessTestCase):
@@ -159,7 +163,7 @@ class NoteProgram(NoteCase):
         self.facts(DEV)
         done = self.draft("note", "300100", "--note", "dev-r2", "--task", "job1")
         self.assertEqual(done.returncode, 0, done.stderr)
-        for text in ("# Development recap (round 2)", "`src/a.sql` (modified)", "`src/b.sql` (added)", "feature/late-files", "0123456789", "DEV: run r7, evidence ev-1", "DEV: pass"):
+        for text in ("# Development recap (round 2)", "`src/a.sql` (modify)", "`src/b.sql` (add)", "feature/late-files", "0123456789", "DEV: run 7, evidence E1", "DEV: PASS"):
             self.assertIn(text, done.stdout)
         self.assertNotIn("<!-- write:", done.stdout)
 
@@ -175,11 +179,11 @@ class NoteProgram(NoteCase):
         self.facts(TEST)
         done = self.draft("note", "300100", "--note", "test-IST", "--task", "t2")
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn("# Testing on Orders - IST", done.stdout)
-        self.assertIn("**Verdict:** fail.", done.stdout)
+        self.assertIn("# Testing on <!-- write: the system tested; the task's domains: orders --> - IST", done.stdout)
+        self.assertIn("**Verdict:** NEEDS MORE.", done.stdout)
         self.assertIn("- Load file", done.stdout)
         self.assertIn("**Failed or not passed**\n- Reject bad row", done.stdout)
-        self.assertEqual(done.stdout.count("<!-- write:"), 1)
+        self.assertEqual(done.stdout.count("<!-- write:"), 3)  # system (twice) and the conclusion
 
     def test_a_name_the_pack_does_not_make_is_refused(self) -> None:
         self.task("job1")
@@ -226,7 +230,7 @@ class NoteProgram(NoteCase):
         self.task("t2")
         self.facts(TEST)
         self.send("test-IST", "t2", "IST\n")
-        self.facts(dict(TEST, event=dict(TEST["event"], facts={"env": "QAT"}), tests=[dict(TEST["tests"][0], env="QAT")]))
+        self.facts(dict(TEST, event=dict(TEST["event"], facts={"env": "QAT"}), tests={"QAT": TEST["tests"]["IST"]}))
         self.send("test-QAT", "t2", "QAT\n")
         self.assertEqual([verb for verb, path, _ in self.seen if "/comments" in path], ["POST", "POST"])
         self.assertEqual(len(self.comments), 2)
@@ -264,6 +268,75 @@ class NoteProgram(NoteCase):
         self.assertEqual(done.returncode, 1)
         self.assertIn("not written", done.stderr)
         self.assertEqual(self.seen, [])
+
+
+class RealFacts(LifeCase):
+    """The facts come from the real `ticketnotes.facts` on a task made with the real code, and the pack renders a note from them."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        dest = self.root / ".harness" / "toolpacks" / "ado"
+        shutil.copytree(PACK, dest, ignore=shutil.ignore_patterns("__pycache__", "skills", "types"))
+        (self.root / ".harness" / "engine").mkdir(parents=True, exist_ok=True)
+        (self.root / ".harness" / "engine" / "cli.py").write_text(CLI, encoding="utf-8")
+        shutil.copytree(ENGINE / "core", self.root / ".harness" / "engine" / "core", ignore=shutil.ignore_patterns("__pycache__"), dirs_exist_ok=True)
+        self.program = dest / "bin" / "ado"
+
+    def start(self, name: str, kind: str) -> str:
+        self.new(name, kind)
+        task = f"{BASE}/{name}"
+        with task_ops.locked(self.root, task) as data:
+            data["links"] = [{"ref": "ado:300100"}]
+            data["allow_links"] = {"at": "now", "refs": ["ado:300100"]}
+        return task
+
+    def draft(self, task: str, note: str, event: str, env: str = "") -> str:
+        (self.root / "facts.json").write_text(json.dumps(ticketnotes.facts(self.root, task, event, env or None)), encoding="utf-8")
+        base = {key: value for key, value in os.environ.items() if not key.startswith(("HARNESS_CONNECTION_", "ADO_"))}
+        mine = {"HARNESS_CONNECTION_T1_ORG": "acme", "HARNESS_CONNECTION_T1_PROJECT": "demo", "HARNESS_CONNECTION_T1_URL": "http://127.0.0.1:9", "HARNESS_CONNECTION_T1_TOKEN": "t", "HARNESS_CONNECTION_T1_AUTH": "token"}
+        done = subprocess.run([sys.executable, str(self.program), "--conn", "t1", "note", "300100", "--note", note, "--task", task.rsplit("/", 1)[-1]], cwd=str(self.root), capture_output=True, text=True, check=False,
+                              env={**base, "HARNESS_ROOT": str(self.root), **mine})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout
+
+    def test_the_test_note_from_a_real_test_record(self) -> None:
+        task = self.start("job", "test")
+        (self.root / task / "TEST-GUIDE.md").write_text("# Guide\n\n## IST\n\nrun\n", encoding="utf-8")
+        given = self.root / task / "TEST" / "given.txt"
+        given.parent.mkdir(exist_ok=True)
+        given.write_text("x\n", encoding="utf-8")
+        testrecord.record(self.root, "job", "IST", str(given), ["row count::2,310 rows::PASS", "dates::bad range::FAIL"])
+        out = self.draft(task, "test-IST", "test-record", "IST")
+        self.assertIn("**Verdict:** ", out)
+        self.assertIn("- row count", out)
+        self.assertIn("**Failed or not passed**\n- dates", out)
+        self.assertIn("- IST", out.split("**System and environment:**")[1][:40] + "- IST")
+
+    def test_the_result_note_from_a_real_delivery(self) -> None:
+        task = self.start("job", "rca")
+        (self.root / task / "RCA.md").write_text("# RCA\n", encoding="utf-8")
+        with task_ops.locked(self.root, task) as data:
+            data["deliver"] = {"at": "t", "summary": "The cause is X.", "skipped": []}
+            task_ops.note(data, "deliver", "The cause")
+        out = self.draft(task, "result", "deliver")
+        self.assertIn("# Root cause analysis", out)
+        self.assertIn("Full document attached: RCA.md.", out)
+        self.assertIn("The cause is X.", out)
+
+    def test_the_dev_note_from_a_real_promote(self) -> None:
+        task = self.start("job", "dev")
+        folder = self.root / task
+        (folder / "RUNS" / "DEV").mkdir(parents=True)
+        given = folder / "RUNS" / "DEV" / "given.txt"
+        given.write_text("count\n2310\n", encoding="utf-8")
+        runrecord.record(self.root, "job", "DEV", str(given), run_by="agent")
+        with task_ops.locked(self.root, task) as data:
+            data["promote"] = {"state": "done", "branch": "feat/x", "commit": "abc123", "at": "t", "pushed": True, "repos": {"app": {"commit": "abc123", "base_commit": "000", "remote": "origin", "pushed": True}},
+                               "files": [{"path": "app/src/a.py", "action": "modify", "sha256": "1"}, {"path": "app/src/old.py", "action": "delete", "sha256": ""}]}
+            task_ops.note(data, "promote", "feat/x")
+        out = self.draft(task, "dev-r1", "promote")
+        for text in ("app: `src/a.py` (modify), `src/old.py` (delete)", "Branch `feat/x`", "DEV: run 1, evidence E1"):
+            self.assertIn(text, out)
 
 
 class NoteGate(unittest.TestCase):

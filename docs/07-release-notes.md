@@ -9,6 +9,34 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.50 (2026-12-17)
+
+The gate's files changed: accept the guardrail files again after the upgrade.
+
+### Added
+
+- **Company standards in several files.** Every rule file directly in `<knowledge base>/company/standards/` is read (code, one per language, where files go, testing, deployment), and `doctor` counts the rules of all of them. The new skill `generic-build-company-standards` turns a convention, or a mistake an agent made, into a rule that can be checked.
+- **The standards are checked before every promote.** For a dev or fix task, `task promote --dry-run` makes no plan until `STANDARDS-CHECK.md` has a verdict for every rule, also for a file the task did not change. It runs without asking, in autorun and with the checks off too. With no rules nothing changes.
+- **Don't wake the agent** is also offered when you confirm the requirement and when you approve the promote.
+- **The checker's Credits and time** have a line of their own in the task report; they are no longer counted with the agent's subagents.
+
+### Changed
+
+- **The gate no longer changes the kind the checker gave.** A note added to a task file was held as a database write when the note named `sqlcmd` and a connection.
+- **Writes on this computer outside the workspace**, with the checker on: a write in a temporary folder (`$env:TEMP`, `/tmp`, `C:\temp`) runs; a write anywhere else (your documents, `~/.zshrc`, another disk) waits on a card that names the path. With the checker off both run, as before.
+- **The agent changes and deletes files in `DEV/` itself** once the plan is approved, also from `python -c` or `node -e` (that delete always waited before). Any other delete waits for you; the root or a system folder is refused.
+- **A test task has no plan and no `DEV/`.** What it runs in an environment, writes too, goes in `TEST/scripts/`, and the gate judges each run.
+- **More time for a slow work computer:** the update check waits 120 s, a Copilot extension's beat 30 s, a pack's check of a company file 120 s, one `gh` run 120 s.
+
+### Fixed
+
+- On a slow work computer the update check timed out at every start of the board, so the upgrade button never showed.
+- The new-task window showed no models when the host took long to start the first time.
+- A step marked `<- now` in `TODO.md` lost its files and its model.
+- A test run saved in a test task but not recorded showed nothing on the Test tab; the harness now says so at the end of the turn, with the command that records it.
+- Settings → Connections: a network drive Windows has already connected is saved with no Test; a Test with another account than the one Windows uses for that server no longer drops the drive (not yet tried on a real Windows).
+- What the agent says hid the folder of a held call whose connection name holds two underscores (`sales-ist__ssis`).
+
 ## 1.9.49 (2026-12-17)
 
 The gate's files changed: accept the guardrail files again after the upgrade.

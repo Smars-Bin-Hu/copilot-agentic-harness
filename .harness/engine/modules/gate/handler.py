@@ -313,7 +313,8 @@ def lists_verdict(event: HookEvent, ctx: Context, compiled: Compiled, protect: A
     if deleted:
         if deleted[0] == "deny":
             return "deny", deleted[1], rules.terminal_denied(deleted[1], command)
-        keep(("ask", deleted[1], ""))
+        if not compiled.handing:  # (2026-12-17) with the checker on it reads the code like `rm`: a delete in the task's DEV/ passes, any other waits; the root or a system folder stays refused above
+            keep(("ask", deleted[1], ""))
     if readings.failed(command):  # 1.9.4 review (10): a reading that raised is not skipped: pass is strict
         keep(("ask", messages.text("gate.list.unreadable"), ""))
     lines, unreadable = listrules.hidden_lines(command)
@@ -1246,6 +1247,7 @@ CHECKER_WHY = {  # (1.9.43) the reason the harness gives for what it made of the
     "prod_write": "gate.checker.why.prod_write",
     "cut": "gate.checker.why.cut",
     "deletes": "gate.checker.why.deletes",
+    "outside": "gate.checker.why.outside",
     "network": "gate.checker.why.network",
     "remote": "gate.checker.why.remote",
     "later": "gate.checker.why.later",
@@ -1362,7 +1364,7 @@ def check_with_model(event: HookEvent, ctx: Context, policy: dict, decided: Opti
     noted = {**known, **checker.facts(worst, judged, answer["ms"], answer["model"], event.command), "kind": "checker-" + outcome}
     if outcome == "pass":
         return Decision(facts=noted)
-    said = rules.say("gate.checker.why_error", why=rules.say(CHECKER_WHY[worst["why"]])) if worst["kind"] == "error" else rules.say("gate.checker.why", kind=worst["kind"], why=rules.say(CHECKER_WHY[worst["why"]]), reason=worst["reason"] or "-")  # an answer that cannot be used: no raw kind, no English reason
+    said = rules.say("gate.checker.why_error", why=rules.say(CHECKER_WHY[worst["why"]])) if worst["kind"] == "error" else rules.say("gate.checker.why", kind=worst["kind"], why=rules.say(CHECKER_WHY[worst["why"]], paths=", ".join(worst["strays"][:3]) or "-"), reason=worst["reason"] or "-")  # an answer that cannot be used: no raw kind, no English reason
     if len(parts) > 1:  # the card and the refusal are for the whole line, which is what runs: they say which part decided it
         said = rules.say("gate.checker.part", id=worst["id"], count=len(parts), text=" ".join(worst["text"].split())[:200]) + " " + said
     if outcome == "deny":
@@ -1379,14 +1381,14 @@ FLOOR_WRITES = re.compile(r"\btruncate\s+(?!table\b)[\w\[\].]+|\bbcp\b[^\n]*\s(?
 
 def _judge_part(ctx: Context, part: Any, said: Dict[str, Any], cwd: str, line: str = "") -> Dict[str, Any]:
     """(A9) One part, from the checker's answer for it and what the code finds. The environments are found in the part, the sets before it that it names, its files and the
-    systems the model named (`own`), so a local delete does not borrow the opened DEV of another part; a PROD server set anywhere before the part counts too (`before`)."""
+    systems the model named (`own`), so a local delete does not borrow the opened DEV of another part; a PROD server set anywhere before the part counts too (`before`).
+    The kind is the model's, never changed here: a file it only names or writes to (a log that mentions `sqlcmd` and a server) is no evidence of what it does (2026-12-17)."""
     from . import checker
 
     where = part.cwd or cwd
     own = "\n".join(tuple(part.own) + (part.text,))
     before = "\n".join(tuple(part.before) + (part.text,))
     read = checker.read_for(part, ctx.root, cwd)
-    task = ctx.state.get("active_task")
     systems = "\n".join(said["systems"])
     text = checker.blob(own, read) + ("\n" + where if drivegate.remote(where) else "")  # a part run in a folder of a network drive reaches that drive
     envs = checker.environments(ctx.root, text + "\n" + systems)
@@ -1396,26 +1398,18 @@ def _judge_part(ctx: Context, part: Any, said: Dict[str, Any], cwd: str, line: s
     locked = checker.is_prod(envs) or "QAT" in envs
     floor = bool(scriptcheck.DB_WRITES.search(checker.blob(own, read)) or FLOOR_WRITES.search(checker.blob(own, read)))
     floor = floor or bool(drivegate.WRITE_WORDS.search(text) and any(env in ("PROD", "QAT") for _name, env in drivegate.named(ctx.root, text)))  # the same floor for a drive of PROD or QAT
-    if said["kind"] in ("read", "write") and scriptcheck.db_write(own, ctx.root, where, (ctx.root / str(task)) if task else None):  # the code found a database write the model did not: the code's word is the floor
-        floor = True
-        if not (said["kind"] == "read" and locked):  # (A10) on PROD and QAT a "read" stays a read: the floor below makes it a card, not a refusal
-            said = {**said, "kind": "external_write"}
-    elif said["kind"] == "write" and scriptcheck.DB_WAYS.search(checker.blob(own, read)):  # (review 2026-12-16) "inside the workspace", yet the code reaches a database of a connection
-        reach = checker.reached(ctx.root, checker.blob(own, read))  # (not PROD or QAT: an export there stays as before, its account only reads)
-        if reach and not any(env in ("PROD", "QAT") for _name, env in reach):
-            said = {**said, "kind": "external_write"}  # a statement built at run time: judged as a change of that database
     outcome, why = checker.verdict(said, envs, line_envs, _checker_opened(ctx, text, said))
     if outcome == "pass" and said["kind"] == "read" and not envs and scriptcheck.DB_WAYS.search(checker.blob(own, read)) and checker.unplaced(ctx.root, [one for one in said["systems"] if one.lower() != "this computer"]):
         outcome, why = "card", "unknown_system"  # (A10) a read of a database server no connection has: its environment is unknown, it may be PROD
     if outcome == "pass" and said["kind"] == "read" and locked and (floor or checker.unseen_statement(line or part.text, part.text)):  # (A10) the floor: PROD or QAT and a write the code finds, and the model says it reads
         outcome, why = "card", "prod_write"
     if outcome == "pass":  # (2026-12-17) its kind passes; a delete outside DEV/, another host, another computer or a changed PATH is still the person's
-        kept = checker.held(ctx.root, said, _open_task_dir(ctx))
+        kept = checker.held(ctx.root, said, _open_task_dir(ctx), before + "\n" + text)
         if kept:
             outcome, why = "card", kept
     if len(part.text) > checker.MAX_COMMAND and outcome != "deny":  # (A10) the checker saw the part cut: at best a card, refused on PROD and QAT
         outcome, why = ("deny", "prod" if checker.is_prod(envs) else "locked") if locked else ("card", "cut")
-    return {"id": part.id, "text": part.text, **said, "envs": envs, "files": [item["name"] for item in read], "outcome": outcome, "why": why}
+    return {"id": part.id, "text": part.text, **said, "envs": envs, "files": [item["name"] for item in read], "strays": checker.strays(ctx.root, said, before + "\n" + text) if why == "outside" else [], "outcome": outcome, "why": why}
 
 
 def _checker_opened(ctx: Context, text: str, answer: Dict[str, Any]) -> bool:

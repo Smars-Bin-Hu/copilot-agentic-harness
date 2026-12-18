@@ -41,7 +41,7 @@ from core.autorunfiles import (  # noqa: F401 - the file-level helpers live in c
 from core.paths import cli_command, utc_now
 from core.state import atomic_write
 
-from . import autorun_spend, planconns, readers, subagents, subcalls, subpick, task as task_ops, taskreview, tasksnap
+from . import autorun_spend, readers, subagents, subcalls, subpick, task as task_ops, taskreview, tasksnap
 from .common import CommandError, StateRefused
 
 RELAY_DEFAULTS = {"grace_seconds": 15, "backoff": [60, 300, 900], "max_errors": 3}
@@ -143,6 +143,8 @@ def needs(root: Path, task: str, data: Dict[str, Any]) -> List[str]:
         found.append("todo")
     if (data.get("promote") or {}).get("state") in ("done", "partial"):
         found.append("round")
+    from . import planconns  # noqa: PLC0415 - only a task that asks whether autorun can start reads its plan's connections (`task list` loads this module and stays light)
+
     if "plan" not in found and planconns.closed(root, task, data):  # (smars-beta) a connection the plan's `Connections:` line names is not open
         found.append("conn")
     return found
@@ -151,6 +153,8 @@ def needs(root: Path, task: str, data: Dict[str, Any]) -> List[str]:
 def requirements(root: Path, task: str, data: Dict[str, Any], page: bool = False) -> List[str]:
     """Why autorun cannot be turned on now. Empty when it can. `page` (1.9.2, F4): the words for the board, which names no command (the agent writes the plan; the person approves it on the page); without it the
     words of the terminal, which do."""
+    from . import planconns  # noqa: PLC0415 - see needs()
+
     name = task_ops.name_of(task)
     conns = ", ".join(planconns.closed(root, task, data))
     return [say(NEED_WORDS[code][1 if page else 0], name=name, task=task, conns=conns) for code in needs(root, task, data)]

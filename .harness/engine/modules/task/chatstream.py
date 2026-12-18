@@ -14,7 +14,7 @@ The file is one JSON object per line, and each line starts with the key `k` (so 
 The rule of the file: a later record with the same `(chat, turn, i)` replaces an earlier one. So writing a part twice is always safe; not writing it never is.
 
 `take` and `backfill` are pure and cheap (they run for every action while the link's lock is held); `append`, `known` and `read` do the file work and are called after the lock is let go.
-Everything stored goes through `redact.text`. A reader treats the file as untrusted bytes: one pass, a bound on the size, a line it cannot use is skipped and counted.
+Everything stored has the home folder name replaced (`redact.home`); nothing else is masked, so the person reads their own words back as they were. A reader treats the file as untrusted bytes: one pass, a bound on the size, a line it cannot use is skipped and counted.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ SOFT_BYTES = 32 * 1024 * 1024  # over this size the parts are stored as skeleton
 HARD_BYTES = 64 * 1024 * 1024  # over this size nothing more is written; a reader reads no more than this
 LINE_MAX = 4 * TEXT_MAX + 8192  # bytes of one line a reader accepts (the longest record, in UTF-8)
 OPEN_MARGIN = 10  # a part that is not final is written when it is within this many parts of falling out of the board's memory
-DEPTH = 12  # levels of a part the redaction walks
+DEPTH = 12  # levels of a part the copy walks
 USAGE_KEYS = ("inputTokens", "outputTokens", "cacheReadTokens")
 ENDS = {"chat/turnComplete": "complete", "chat/turnCancelled": "cancelled", "chat/error": "error"}
 STATES = ("complete", "cancelled", "error")
@@ -58,22 +58,22 @@ def wants(action: Any) -> bool:
 
 # --- what a record holds -----------------------------------------------------------------------------------------
 
-PLAIN = frozenset(["kind", "id", "type", "status", "toolCallId", "toolName", "confirmed", "reason", "startedAt"])  # fields that are names and ids, never free text: a long id must not be masked as a key (records are matched by it)
+PLAIN = frozenset(["kind", "id", "type", "status", "toolCallId", "toolName", "confirmed", "reason", "startedAt"])  # fields that are names and ids, never free text: they are copied as they are (records are matched by them)
 PLAIN_MAX = 200  # characters; a longer value of such a field is treated as text after all
 
 
 def _clean(value: Any, depth: int = 0) -> Any:
-    """`value` copied, with each string masked by `redact.text` (keys stay; the short names and ids of `PLAIN` stay as they are). The copy also keeps the record from changing when the chat's
+    """`value` copied, with the home folder replaced in each string (`redact.home`) (keys stay; the short names and ids of `PLAIN` stay as they are). The copy also keeps the record from changing when the chat's
     state does. Deeper than `DEPTH` levels is cut."""
     if isinstance(value, str):
-        return redact.text(value)
+        return redact.home(value)
     if depth >= DEPTH:
         return None
     if isinstance(value, dict):
         return {key: item if key in PLAIN and isinstance(item, str) and len(item) <= PLAIN_MAX else _clean(item, depth + 1) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
         return [_clean(item, depth + 1) for item in value]
-    return value if value is None or isinstance(value, (bool, int, float)) else redact.text(value)
+    return value if value is None or isinstance(value, (bool, int, float)) else redact.home(value)
 
 
 def _size(record: Dict[str, Any]) -> int:
@@ -141,12 +141,12 @@ def _fit(record: Dict[str, Any]) -> Dict[str, Any]:
 
 def _turn_record(chat: str, turn: Dict[str, Any], sub: Optional[Dict[str, str]]) -> Dict[str, Any]:
     message = turn.get("message") if isinstance(turn.get("message"), dict) else {}
-    record: Dict[str, Any] = {"k": "turn", "chat": chat, "turn": str(turn.get("id") or ""), "at": turn.get("startedAt"), "text": redact.text(str(message.get("text") or "")[:TEXT_MAX])}
+    record: Dict[str, Any] = {"k": "turn", "chat": chat, "turn": str(turn.get("id") or ""), "at": turn.get("startedAt"), "text": redact.home(str(message.get("text") or "")[:TEXT_MAX])}
     labels = []
     for item in message.get("attachments") if isinstance(message.get("attachments"), list) else []:
         label = (item.get("label") or item.get("name") or item.get("uri")) if isinstance(item, dict) else None
         if isinstance(label, str) and label:
-            labels.append(redact.text(label[:500]))
+            labels.append(redact.home(label[:500]))
     if labels:
         record["files"] = labels
     if sub:

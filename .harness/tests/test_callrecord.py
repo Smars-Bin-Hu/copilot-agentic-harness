@@ -218,12 +218,12 @@ class ListingTests(RecordCase):
         callrecord.forget()
         self.assertEqual([row["floor"] for row in self.rows()], [True, None])
 
-    def test_a_secret_in_an_output_is_masked(self) -> None:
+    def test_an_output_is_shown_as_it_is(self) -> None:
         self.note(5, "run a")
         self.turn("t1", 0)
         self.ran("t1", 4, "run a", "password=Sup3rSecretValue99 done")
         self.flush()
-        self.assertNotIn("Sup3rSecretValue99", callrecord.detail(self.root, TASK, self.rows()[0]["id"])["output"])
+        self.assertIn("Sup3rSecretValue99", callrecord.detail(self.root, TASK, self.rows()[0]["id"])["output"])
 
     def test_a_long_output_is_cut(self) -> None:
         self.note(5, "run a")

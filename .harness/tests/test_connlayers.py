@@ -90,10 +90,10 @@ class LayersOfATest(ConnectionsCase):
         self.assertEqual((weird["broken"], weird["key"]), ("", "error"))
         self.assertIn("something odd", weird["text"])
         silent = connlayers.classify(KIND, {"host": "db1"}, "db-dev", "failed", "", "tool", {}, code=1, line="az account show --token Bearer abcdefghijklmnopqrstuvwxyz0123456789")
-        self.assertEqual((silent["broken"], silent["key"]), ("", "silent"))  # (Windows) printed nothing: the command and its exit code, a secret hidden
+        self.assertEqual((silent["broken"], silent["key"]), ("", "silent"))  # (Windows) printed nothing: the command and its exit code, shown as it is
         self.assertIn("az account show", silent["text"])
         self.assertIn("1", silent["text"])
-        self.assertNotIn("abcdefghijklmnopqrstuvwxyz0123456789", silent["text"])
+        self.assertIn("abcdefghijklmnopqrstuvwxyz0123456789", silent["text"])
 
     def test_a_windows_account_is_typed_first_and_nothing_is_run_without_it(self) -> None:
         self.company({"db-win": {"type": "fakedb", "env": "dev", "auth": "win", "host": "db1", "port": "5000"}})

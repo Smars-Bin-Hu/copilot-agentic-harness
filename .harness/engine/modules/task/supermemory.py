@@ -24,7 +24,7 @@ Ids: rules `R<n>`, facts `fact-<4 digits>`, skills `<name>/<SKILL.md|template.md
   due_reviews, keep        the rules and facts whose review date has come; `keep` pushes it 90 days (`supercontext.learned` routes the op).
 
 The free zone only: `INSTRUCTIONS.md`, `memory/fact-*.md`, `skills/<name>/SKILL.md`, `skills/<name>/template.md`. Anything else (`names.json`, `loops.json`, the journal, `steps.json`, `settings.json`, `home.json`, `orders.md`) is dropped (`path`).
-Every text goes through `core/redact.py`. The comment under a rule and the header of a fact are written by code. Limits: a rule 200 characters (40 rules, 2000 characters together), a fact 200 (40), a skill 1500, a template 3000 (20 new skills);
+Every text has the home folder name replaced (`redact.home`). The comment under a rule and the header of a fact are written by code. Limits: a rule 200 characters (40 rules, 2000 characters together), a fact 200 (40), a skill 1500, a template 3000 (20 new skills);
 each item keeps its last 5 versions for 90 days; the last 200 changes are kept.
 """
 
@@ -526,7 +526,7 @@ def judge(op: Any, work: Work, seen: List[str], who: Dict[str, str], lang: str) 
     if name != "drop" and (name == "add" or "text" in op or shelf != "rule"):
         if not isinstance(op.get("text"), str):
             return None, "empty", item
-        text = redact.text(clean_page(op["text"]) if shelf == "skill" else clean_line(op["text"]))
+        text = redact.home(clean_page(op["text"]) if shelf == "skill" else clean_line(op["text"]))
         if shelf != "skill":
             text = clean_line(text)
         if not text:
@@ -589,11 +589,11 @@ def counts_of(ops: List[Dict[str, Any]]) -> Dict[str, int]:
 
 
 def words_of(text: Any) -> str:
-    """The person's words for the record: without the `/redo` that began them, redacted, cut to MAX_WORDS."""
+    """The person's words for the record: without the `/redo` that began them, home folder replaced, cut to MAX_WORDS."""
     flat = clean_line(text)
     if flat.startswith("/redo"):
         flat = flat[5:].strip()
-    return redact.text(flat)[:MAX_WORDS]
+    return redact.home(flat)[:MAX_WORDS]
 
 
 def line_of(ops: List[Dict[str, Any]], skipped: List[Dict[str, str]]) -> Tuple[str, str]:
@@ -663,7 +663,7 @@ def _commit(root: Path, ops: List[Any], say_in: str, from_: str, turn: Any, word
                     applied.append(done)
                 else:
                     skipped.append({"op": str(op.get("op")) if isinstance(op, dict) and isinstance(op.get("op"), str) else "?", "id": item, "code": code})
-            say = short_say(redact.text(say_in))
+            say = short_say(redact.home(say_in))
             for one in applied:  # the old version of each item is kept before anything is written
                 if one["before"] is not None:
                     keep_version(root, one["id"], one["before"], day.replace("-", ""))

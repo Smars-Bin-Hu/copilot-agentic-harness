@@ -407,7 +407,7 @@ def note_direct(root: Path, kind: Any, text: Any, day: str = "") -> Optional[Dic
     """A direct message of the person to a task of `kind` was sent. Counts it; the SENTENCE_TIMES-th time of the same sentence to tasks of one kind it becomes a house rule (no model call).
     Gives the line for the chat (`{kind: learn, from: counted, change, ...}`) when a rule was made, else None. Never raises."""
     try:
-        words = " ".join(redact.text(str(text or "")).split())
+        words = " ".join(redact.home(str(text or "")).split())
         kind = str(kind) if str(kind) in superact.TASK_KINDS else "other"
         key = normalize(words)
         if not key or len(words) > SENTENCE_MAX:

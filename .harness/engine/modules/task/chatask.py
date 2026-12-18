@@ -8,7 +8,7 @@
 
 The item comes from the session state of the host (`inputNeeded[]`, kept by `vslink`). A page only shows it and says which item the person answered (`id`, the call or request id, and the
 `digest` of what was shown): the thread reads the item again before it acts, and refuses when the item is gone or is not what the page showed. Python makes every action; a page never does.
-What is shown of a command is redacted (`core/redact.py`) and cut. A question of a kind the board does not know gets a text box (`kind: other`): the words go as a text answer.
+What is shown of a command is cut, the home folder name replaced (`redact.home`). A question of a kind the board does not know gets a text box (`kind: other`): the words go as a text answer.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ MAX_COMMAND = 400  # characters of a command shown on the page and kept in the h
 MAX_LINE = 200  # a question, an option, a line of history
 MAX_TEXT = 8000  # characters of what the agent says with its questions, whole on the page with its line breaks (1.6.102: it was cut to one line of 200)
 MAX_ANSWER = 2000  # characters of a typed answer
-MAX_SOURCE = 20000  # how much of a tool input is read before it is redacted
+MAX_SOURCE = 20000  # how much of a tool input is read before it is shown
 MAX_RESULT = 4000  # characters of a result shown for the person to check: the end of it, as a command's output is read
 MAX_RESULT_LINES = 40
 MAX_RAW = 2000  # characters of a question of a kind the board does not know, as JSON, for the Details of its card
@@ -48,7 +48,7 @@ class AnswerError(ValueError):
 
 def clip(text: Any, limit: int) -> str:
     """Redacted and cut: the only way a command or an answer reaches a page or the history."""
-    flat = redact.text(str(text or "")[:MAX_SOURCE]).strip()
+    flat = redact.home(str(text or "")[:MAX_SOURCE]).strip()
     return flat if len(flat) <= limit else flat[:limit - 1].rstrip() + "…"
 
 
@@ -57,7 +57,7 @@ def one_line(text: Any, limit: int) -> str:
 
 
 def command_of(call: Dict[str, Any]) -> str:
-    """The command a tool wants to run (`toolInput` is a JSON string; a terminal tool has `command`). Whole, not yet redacted or cut."""
+    """The command a tool wants to run (`toolInput` is a JSON string; a terminal tool has `command`). Whole, not yet cut."""
     raw = call.get("toolInput")
     if isinstance(raw, str):
         try:
@@ -82,7 +82,7 @@ def options_of(question: Dict[str, Any]) -> List[Dict[str, str]]:
 
 def question_view(question: Any) -> Optional[Dict[str, Any]]:
     """One question as the page draws it, or None when it has no id (no answer can name it). A kind the board does not know, or a list with no option, is `other`: a text box, and the question as
-    it came (`raw`, redacted and cut) for the Details of the card."""
+    it came (`raw`, cut) for the Details of the card."""
     if not isinstance(question, dict) or question.get("id") in (None, ""):
         return None
     options = options_of(question)
@@ -129,7 +129,7 @@ def sub_item(chat: str, agent: str, state: Any) -> Optional[Dict[str, Any]]:
 
 def result_of(call: Dict[str, Any]) -> Tuple[str, bool]:
     """What a tool call gave, for the person to check before the model reads it: the output of a command or the texts of the result, else the error; the last `MAX_RESULT_LINES` lines and
-    `MAX_RESULT` characters, redacted. `(text, cut)`."""
+    `MAX_RESULT` characters, home folder replaced. `(text, cut)`."""
     texts: List[str] = []
     for item in call.get("content") or []:
         if not isinstance(item, dict):
@@ -141,7 +141,7 @@ def result_of(call: Dict[str, Any]) -> Tuple[str, bool]:
             texts.append(item["text"])
     if not texts and isinstance(call.get("error"), dict):
         texts.append(str(call["error"].get("message") or ""))
-    whole = redact.text("\n".join(texts)[-MAX_SOURCE:]).rstrip()
+    whole = redact.home("\n".join(texts)[-MAX_SOURCE:]).rstrip()
     lines = whole.split("\n")
     text = "\n".join(lines[-MAX_RESULT_LINES:])
     cut = len(lines) > MAX_RESULT_LINES or len(text) > MAX_RESULT

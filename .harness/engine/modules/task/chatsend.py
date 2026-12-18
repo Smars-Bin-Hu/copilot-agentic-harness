@@ -235,6 +235,10 @@ def prepare(root: Path, task: str, kind: str, why: str, lang: str, body: str, no
         head = template(why)
         if not head:
             raise ValueError("kind")
+        from . import ticketnotes  # noqa: PLC0415 - (smars-beta) the notes an approval made due go with the go-on itself, before the agent starts on the next step
+        due = ticketnotes.reminder(root, task, tasks.read(root, task) or {})
+        if due:
+            head += "\n\n" + due
     elif kind == "answer":
         head = str(body or "").strip()
         if not head:

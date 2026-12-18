@@ -194,3 +194,14 @@ def facts(root: Path, task: str, event_what: str, env: Optional[str] = None) -> 
         if data.get("promote", {}).get("state") == "done":
             out["promote"] = _promote_part(data, data.get("round"))
     return out
+
+
+def reminder(root: Path, task: str, data: Dict[str, Any]) -> str:
+    """The lines that tell the agent which notes the task owes, each with its whole command: said at Stop and in the message that wakes the agent after an approval.
+    The command is in the line itself, so the agent needs no skill in its context to act on it (a long chat loses skills when it is compacted). Empty when nothing is owed."""
+    found = owed(root, task, data)
+    if not found:
+        return ""
+    lines = [messages.text("ticket.notes.head")]
+    lines += [messages.text("ticket.notes.line", ref=item["ref"], note=item["note"], command=item["command"]) for item in found]
+    return "\n".join(lines)

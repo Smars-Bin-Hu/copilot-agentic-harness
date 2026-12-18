@@ -9,10 +9,12 @@ import time
 import unittest
 from pathlib import Path
 
+from test_files_stop import FilesCase
+from taskcase import NAME, TASK
 from test_tasklife import BASE, LifeCase
 
 from core import toolpacks
-from modules.task import runrecord, task as task_ops, testrecord, ticketnotes
+from modules.task import chatsend, runrecord, task as task_ops, testrecord, ticketnotes
 from modules.task.common import CommandError
 
 SKILL = "---\nname: {name}\ndescription: 'Write a note on a ticket for people to read. Use when a task is linked to a ticket.'\ntype: workflow\nspecificTo: generic\n---\n\n# Note\n\nWrite it.\n"
@@ -210,3 +212,57 @@ class Declared(NoteCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Reminded(FilesCase):
+    """The reminder at Stop and in the go-on message: once per prompt, with the whole command, also for a delivered task, and never when nothing is owed."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        toolpacks.add(self.root, str(make_pack(Path(holder.name) / "notepack", SPEC)))
+
+    def owe(self, open_links: bool = True, delivered: bool = True) -> None:
+        self.new(kind="rca")
+        self.next_prompt()
+        with task_ops.locked(self.root, TASK) as data:
+            data["links"] = [{"ref": "tkt:42"}]
+            if open_links:
+                data["allow_links"] = {"at": "now", "refs": ["tkt:42"]}
+            if delivered:
+                data["deliver"] = {"at": "now", "summary": "The cause is found.", "skipped": []}
+            task_ops.note(data, "deliver", "The cause is found.")
+
+    def reason(self, result) -> str:
+        return str((result or {}).get("reason") or "")
+
+    def test_a_delivered_task_is_told_once_per_prompt_with_the_whole_command(self) -> None:
+        self.owe()
+        first = self.stop()
+        self.assertIn("tkt note 42 --note result --task " + NAME, self.reason(first))
+        self.assertEqual(first.get("decision"), "block")
+        self.assertNotIn("tkt note", self.reason(self.stop(active=True)), "the second Stop of a block lets the agent stop")
+        self.assertNotIn("tkt note", self.reason(self.stop()), "once per prompt")
+        self.next_prompt()
+        self.assertIn("tkt note 42", self.reason(self.stop()), "a new prompt (a compacted chat too) is told again")
+
+    def test_nothing_is_said_when_the_items_are_not_open_or_the_note_is_written(self) -> None:
+        self.owe(open_links=False)
+        self.assertNotIn("tkt note", self.reason(self.stop()))
+        with task_ops.locked(self.root, TASK) as data:
+            data["allow_links"] = {"at": "now", "refs": ["tkt:42"]}
+        path = self.root / TASK / "OUT" / "tkt" / "42" / "result.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("sent", encoding="utf-8")
+        stamp = time.time() + 60
+        os.utime(path, (stamp, stamp))
+        self.next_prompt()
+        self.assertNotIn("tkt note", self.reason(self.stop()))
+
+    def test_the_go_on_message_carries_the_owed_notes(self) -> None:
+        self.owe(delivered=False)
+        why = sorted(chatsend.GO)[0]
+        text = chatsend.prepare(self.root, TASK, "go", why, "en", "", "", with_drafts=False)["text"]
+        self.assertIn("tkt note 42 --note result --task " + NAME, text)
+

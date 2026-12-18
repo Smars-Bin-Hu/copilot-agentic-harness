@@ -8280,5 +8280,7 @@
   "desk.trace.rule.autorun-call": "autorun 的调用",
   "desk.trace.rule.autorun-claim": "autorun 的认领",
   "desk.trace.rule.autorun-plan": "autorun 的计划",
-  "desk.trace.rule.autorun-write": "autorun 的写入"
+  "desk.trace.rule.autorun-write": "autorun 的写入",
+  "ticket.notes.head": "关联条目上有给人看的 note 该写了（用英文写，简短，不写工作过程；先出草稿，再用 --text-file 发出）：",
+  "ticket.notes.line": "- {ref}，note `{note}`：`{command}`"
 }

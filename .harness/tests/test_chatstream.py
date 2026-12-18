@@ -171,13 +171,14 @@ class TakeTests(StreamCase):
         end = self.records[-1]
         self.assertEqual(end, {"k": "end", "chat": CHAT, "turn": "t1", "state": "error", "duration": 5, "usage": {"inputTokens": 10, "outputTokens": 2, "cacheReadTokens": 4}})
 
-    def test_a_secret_in_the_output_of_a_command_is_masked_on_disk(self) -> None:
-        text = "connect with password=swordfish99 now"
-        self.assertNotIn("swordfish99", redact.text(text))
+    def test_the_output_of_a_command_is_kept_as_it_was_only_the_home_folder_replaced(self) -> None:
+        name = "ORDERS_EXPORT_20261218_143022_REGION_EU_BATCH_0042.txt"  # a long file name the secret rules took for a key (`***.txt`)
+        text = f"wrote {name} with password=swordfish99 to /Users/someone/out"
         self.push(started("t1", "use " + text), call_start("t1", "c1"), call_done("t1", "c1", text), finished("t1"))
-        raw = chatstream.stream_file(self.root, TASK).read_text(encoding="utf-8")
-        self.assertNotIn("swordfish99", raw)
-        self.assertIn("password=" + redact.MASK, self.read()["turns"][0]["parts"][0]["toolCall"]["content"][0]["text"])
+        turn = self.read()["turns"][0]
+        self.assertEqual(turn["text"], "use " + text.replace("/Users/someone", "~"))
+        self.assertEqual(turn["parts"][0]["toolCall"]["content"][0]["text"], text.replace("/Users/someone", "~"))
+        self.assertNotIn(redact.MASK, chatstream.stream_file(self.root, TASK).read_text(encoding="utf-8"))
 
     def test_a_record_over_the_limit_is_reduced_to_the_first_text_and_a_short_input(self) -> None:
         self.push(started("t1"), call_start("t1", "c1"))
@@ -204,12 +205,12 @@ class TakeTests(StreamCase):
         self.assertLessEqual(len(json.dumps(text)), chatstream.RECORD_MAX)
         self.assertTrue(text["part"]["cut"])
 
-    def test_the_redaction_walks_a_part_to_a_limit_and_leaves_the_keys(self) -> None:
-        deep: Any = "password=swordfish99"
+    def test_the_copy_walks_a_part_to_a_limit_and_leaves_the_keys(self) -> None:
+        deep: Any = "/Users/someone/deep"
         for _ in range(chatstream.DEPTH + 5):
             deep = {"k": deep}
-        self.assertNotIn("swordfish99", json.dumps(chatstream._clean(deep)))
-        self.assertEqual(chatstream._clean({"password": "x", "list": ["token=abcdef123456", 3, None, True]}), {"password": "x", "list": ["token=" + redact.MASK, 3, None, True]})
+        self.assertNotIn("deep", json.dumps(chatstream._clean(deep)))  # deeper than DEPTH is cut
+        self.assertEqual(chatstream._clean({"password": "x", "list": ["token=abcdef123456 in /Users/someone/x", 3, None, True]}), {"password": "x", "list": ["token=abcdef123456 in ~/x", 3, None, True]})
 
     def test_truncated_gives_a_cut_record_and_the_reader_drops_the_turns_after_it(self) -> None:
         for turn in ("t1", "t2", "t3"):
@@ -336,12 +337,12 @@ class FileTests(StreamCase):
         self.assertEqual(read[199]["toolCall"]["content"], [{"type": "text", "text": "r199"}])
         self.assertTrue(all("structuredContent" not in part["toolCall"] and "resultMetadata" not in part["toolCall"] for part in read))
 
-    def test_a_long_id_is_not_masked_as_a_key_but_a_key_in_the_text_is(self) -> None:
+    def test_a_long_id_and_the_text_are_kept_as_they_are(self) -> None:
         ident = "call_" + "Ab3dEf9hIj2kLm5nOp8qRs1tUv4wXy7z" * 2  # 69 characters with no space: a key by the look of it
         self.push(started("t1"), call_start("t1", ident), call_done("t1", ident, "the key is ghp_" + "a1B2" * 9), finished("t1"))
         call = self.read()["turns"][0]["parts"][0]["toolCall"]
         self.assertEqual((call["toolCallId"], call["status"]), (ident, "completed"))
-        self.assertEqual(call["content"][0]["text"], "the key is " + redact.MASK)
+        self.assertEqual(call["content"][0]["text"], "the key is ghp_" + "a1B2" * 9)  # the stream keeps the text as it was
 
     def test_backfill_writes_only_the_finished_turns_that_are_not_on_disk(self) -> None:
         def turn(ident: str) -> Dict[str, Any]:

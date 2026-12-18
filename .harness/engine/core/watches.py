@@ -423,7 +423,7 @@ def look(root: Path, task: str, watch_id: str, runner: Optional[Callable[[str], 
     if not ok:
         return _settle(root, task, watch_id, now_at, BLIND, why=why, code=None, text="", limits=limits)
     code, text = (runner or identity_runner(root, folder, _system) or default_runner(root, folder))(record["probe"])
-    text = redact.text(str(text or "")[-OUTPUT_CAP:])
+    text = redact.home(str(text or "")[-OUTPUT_CAP:])
     try:
         target = out_file(root, task, record)
         target.parent.mkdir(parents=True, exist_ok=True)

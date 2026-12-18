@@ -4,7 +4,7 @@ Kinds: `turn` (one turn), `did` (what it pressed: a line at the start and one at
 `home` (it changed its home), `chat` (1.9.20, `superspare`: a switch to another chat, a standby made, a compaction, each with its seconds), `over` (written by this module: the day got too big). Only code writes here.
 
 Limits: a line is 2 KB; the words of a person (`said`, `you`, `words`) are cut to 300 characters; a `did` line may carry the text it sent (`text`) up to 12 KB on top.
-After 5 MB in a day no more lines are written; the last line says how many were left out (`{"kind": "over", "n": 3}`). Every text goes through `core/redact.py` before it is written.
+After 5 MB in a day no more lines are written; the last line says how many were left out (`{"kind": "over", "n": 3}`). Every text has the home folder name replaced (`redact.home`) before it is written; nothing else is masked.
 Appends go through the lock of the home (`superhome.lock`). Reading is one pass: a line that is not JSON, or has no `kind`, is that one line bad.
 Days older than 30 are merged into `journal/<yyyy-mm>.jsonl` (`merge_old`); the caller runs it (the board at its start).
 """
@@ -30,7 +30,7 @@ DAY_BYTES = 5 * 1024 * 1024
 MERGE_DAYS = 30
 READ_BYTES = DAY_BYTES + 1024 * 1024  # a day file is read up to this; a month is merged from many days, so it is read to a larger cap
 KEY = re.compile(r"^\d{4}-\d{2}(?:-\d{2})?$")
-PROTECTED = ("at", "kind", "text")
+PROTECTED = ("at", "kind")  # the `text` of a `did` line is kept apart and cut to TEXT_BYTES; a `text` of any other line is cut like any field (a long one passed whole while long runs were masked)
 
 
 def _plain(value: Any) -> Any:
@@ -38,11 +38,11 @@ def _plain(value: Any) -> Any:
     if value is None or isinstance(value, (bool, int, float)):
         return value
     if isinstance(value, str):
-        return redact.text(value)
+        return redact.home(value)
     try:
-        return redact.text(json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str))
+        return redact.home(json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str))
     except (TypeError, ValueError, RecursionError):
-        return redact.text(str(value))
+        return redact.home(str(value))
 
 
 def _cut_chars(text: str, size: int) -> str:

@@ -51,13 +51,13 @@ REASON_CHARS = 1600  # (1.7.38, C13 FR 11) what the gate told the agent, kept wh
 
 
 def _clip(text: Any, limit: int = TEXT_CHARS) -> str:
-    text = redact.text(str(text or "")).strip()
+    text = redact.home(str(text or "")).strip()
     return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
 
 
 def _path(text: Any) -> str:
-    """A path, which `redact.text` would take for a key: a long path is one long run with no space."""
-    text = redact.path(str(text or "")).strip()
+    """A path, the home folder name replaced."""
+    text = redact.home(str(text or "")).strip()
     return text if len(text) <= TEXT_CHARS else text[:TEXT_CHARS - 1].rstrip() + "…"
 
 
@@ -376,7 +376,7 @@ def with_stream(root: Path, task: str, nodes: List[Dict[str, Any]]) -> None:
             said = [part for part in turn["parts"] if part.get("kind") == "markdown" and str(part.get("content") or "").strip()]
             if said:
                 text = str(said[-1]["content"])
-                node["reply"] = redact.text(text[:REPLY_CHARS])
+                node["reply"] = redact.home(text[:REPLY_CHARS])
                 node["reply_cut"] = len(text) > REPLY_CHARS
             parts = [part for part in turn["parts"] if part.get("kind") == "toolCall" and isinstance(part.get("toolCall"), dict)]
             rows = [row for row in node["rows"] if row.get("kind") == "tool" and not row.get("source")]

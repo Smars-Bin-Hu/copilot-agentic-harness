@@ -88,7 +88,7 @@ def classify(kind: Dict[str, Any], server: Dict[str, Any], alias: str, state: st
     if not first and line:  # (Windows, 1.7.39) the command printed nothing: name it and its exit code, so the person can run it in a terminal and see
         from . import redact
 
-        return _out(_layers(program=OK, signin=UNKNOWN, access=UNKNOWN, address=UNKNOWN), "", "silent", {"command": clip.words(redact.text(line), 160), "code": "-" if code is None else code}, None)
+        return _out(_layers(program=OK, signin=UNKNOWN, access=UNKNOWN, address=UNKNOWN), "", "silent", {"command": clip.words(redact.home(line), 160), "code": "-" if code is None else code}, None)
     return _out(_layers(program=OK, signin=UNKNOWN, access=UNKNOWN, address=UNKNOWN), "", "error", {"first": first or say("connections.layer.nothing")}, None)
 
 

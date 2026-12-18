@@ -1,7 +1,7 @@
 """The facts the super agent view needs and the board rows do not hold (1.8.4): held calls, the question the agent asks, the delivery, and whether the agent's chat has failed or is stuck.
 
 `put(root, rows)` reads a little from the task folders and the session logs and puts `row["super"]` on each open row that needs it; `superview.build` (a pure function of the rows) turns it into items. Only what the item of the row's wait needs is read:
-  outbox  `calls`: `[{code, command, system, env, verb, title, draft}]`, the held calls of the task, oldest first. `command` is one line, with the values of passwords and tokens replaced (`core/redact.py`), cut to `COMMAND_CHARS`; the page of the task shows the whole command, and so does `/api/super/preview` `kind: call`.
+  outbox  `calls`: `[{code, command, system, env, verb, title, draft}]`, the held calls of the task, oldest first. `command` is one line, the home folder name replaced (`redact.home`), cut to `COMMAND_CHARS`; the page of the task shows the whole command, and so does `/api/super/preview` `kind: call`.
   asking  `question`: `{message, options}`, from the `asking` mark the hook left (`handler.ask_mark`); a mark of an older version has none.
   accept  `deliver`: `{summary, at, todo_open}` from the delivery, the summary cut to `SUMMARY_CHARS`.
   proposals  `[{id, name, kind, from, text, why, at, waited_s}]` (1.9.10): the open proposals of the task (`task propose`); `superview.build` makes one item of the kind `propose` of each.
@@ -54,8 +54,8 @@ def calls_of(root: Path, task: str) -> List[Dict[str, Any]]:
         except Exception:  # noqa: BLE001 - the words are help
             said = ""
         draft = outbox.draft_of(item)
-        out.append({"code": str(item["code"]), "command": one_line(redact.text(str(item["command"])), COMMAND_CHARS), "system": str(item.get("system", "")), "env": str(item.get("env", "")), "verb": str(item.get("verb", "")),
-                    "title": said or one_line(redact.text(str(item["command"])), 80), "draft": draft.split("/", 4)[-1] if draft else ""})
+        out.append({"code": str(item["code"]), "command": one_line(redact.home(str(item["command"])), COMMAND_CHARS), "system": str(item.get("system", "")), "env": str(item.get("env", "")), "verb": str(item.get("verb", "")),
+                    "title": said or one_line(redact.home(str(item["command"])), 80), "draft": draft.split("/", 4)[-1] if draft else ""})
     return out
 
 

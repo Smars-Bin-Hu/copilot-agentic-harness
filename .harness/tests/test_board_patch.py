@@ -519,7 +519,7 @@ class WalkThroughTests(unittest.TestCase):
 
     def test_a_call_that_went_through_shows_its_command_and_a_call_to_an_outside_system_its_mark(self) -> None:
         """1.8.22: the harness's log keeps no command of a call that went through; Copilot's record does. Each tool row gets the command that started with it (the same tool first),
-        and a call the gate noted for an outside system (`calls.jsonl`) gets {system, env, verb, how, code}. A secret in a command is masked."""
+        and a call the gate noted for an outside system (`calls.jsonl`) gets {system, env, verb, how, code}. A command is shown as it is."""
         stamp = lambda second: f"2026-11-01T09:41:{second:02d}+00:00"  # noqa: E731
         sql = 'sqlcmd -S db1,5150 -E -C -d SSISDB -Q "SELECT name\nFROM catalog.folders"'
         node = {"rows": [{"kind": "tool", "at": stamp(2), "tool": "bash", "ok": True}, {"kind": "tool", "at": stamp(30), "tool": "bash", "ok": True},
@@ -536,7 +536,7 @@ class WalkThroughTests(unittest.TestCase):
         self.assertEqual(query["call"], {"system": "db-dev", "env": "dev", "verb": "read", "how": "allow", "code": ""})
         self.assertNotIn("command", view)
         self.assertEqual(held["command"], "ado comment 1")  # a refused or held call keeps what the gate saw
-        self.assertNotIn("abcdefghijklmnopqrstuvwx", curl["command"])
+        self.assertIn("abcdefghijklmnopqrstuvwx", curl["command"])
         self.assertEqual(outside, [])
         self.assertEqual(copilot_events.command_of({"command": "ls"}), "ls")
         self.assertEqual(copilot_events.command_of({"filePath": "a.md"}), "")
@@ -544,10 +544,10 @@ class WalkThroughTests(unittest.TestCase):
         for needle in ("function callMark(call)", 'h("span", {class: "tr-cmdline"}', "cmdOpen.has(key)", "onlyOutside ? tree.prompts.map", 'class: "act tr-only"'):
             self.assertIn(needle, code)
 
-    def test_a_long_path_in_the_trace_is_a_path_and_a_key_in_it_is_still_masked(self) -> None:
+    def test_a_long_path_in_the_trace_is_shown_whole(self) -> None:
         path = "/work/company/repositories/sales-repo/src/orders/daily/load.sql"
         row = {"at": "2026-11-01T08:00:00+00:00", "event": "PreToolUse", "tool_name": "Write", "decision": "deny", "target": {"paths": [path, "/a/" + "k" * 60 + "/b.sql"]}}
-        self.assertEqual(tasktrace.build([row])["entries"][0]["paths"], [path, "/a/***/b.sql"])
+        self.assertEqual(tasktrace.build([row])["entries"][0]["paths"], [path, "/a/" + "k" * 60 + "/b.sql"])
 
     def test_the_same_words_are_not_shown_twice_on_a_line_of_the_live_tab(self) -> None:
         item = chatlive.tool_item({"toolName": "ask_user", "displayName": "Ask User", "intention": "Waiting for response", "status": "running"}, "i", True, None)

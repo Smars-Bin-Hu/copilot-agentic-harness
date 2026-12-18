@@ -413,7 +413,7 @@ class RoundThreeTests(HoldCase):
 
     def test_after_a_restart_a_redo_with_a_text_the_journal_changed_is_refused_and_has_no_redo_button(self) -> None:
         self.board.table = [open_row(A, chat={"bound": True})]
-        text = "use password=Hunter2xyz and token ghp_abcdefghijklmnopqrstuvwxyz0123456789 to log in"
+        text = "read /Users/someone/work/load.sql and run it"  # the journal writes the home folder as ~
         cid = self.go("tell", [{"kind": "send", "task": A, "text": text}])[0]["cid"]
         self.run_.undo(TOKEN, cid, "undo")
         self.forget()
@@ -431,7 +431,7 @@ class RoundThreeTests(HoldCase):
         self.assertEqual(next(iter(self.run_.holds.values()))["job"]["text"], "please rerun the load")
 
     def test_a_rename_is_undone_to_the_exact_old_title_and_after_a_restart_only_when_the_journal_has_it_whole(self) -> None:
-        old = "Fix load for bob@example.com ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+        old = "Fix load in /Users/bob/work"  # the journal writes the home folder as ~
         self.board.table = [open_row(A, title=old)]
         cid = self.go("rename", [{"kind": "action", "task": A, "action": "rename", "title": "New name"}])[0]["cid"]
         self.assertEqual(self.run_.undo(TOKEN, cid, "undo")["ok"], True)

@@ -976,8 +976,14 @@ class HeldCallTests(HookCase):
         autorun.answer(self.root, NAME, [{"id": asked["id"], "text": "UTC"}], interactive=True)
         self.assertEqual(self.run_state()["state"], "on", "answered: the run goes on; the blocked step stays parked")
         self.assertTrue(autorun.steps_of(self.root, TASK)[1]["parked"])
-        self.stop()
+        told = self.stop()
         self.assertEqual((self.run_state()["state"], self.run_state()["stopped"]["why"]), ("off", "blocked"))
+        self.assertEqual(told.get("decision"), "block", "one last short turn: the agent tells the person what is left")
+        text = json.dumps(told, ensure_ascii=False)
+        self.assertIn("rm -r build", text)
+        self.assertIn("第 2 步", text)
+        after = self.stop()
+        self.assertNotIn("blocked", json.dumps(after, ensure_ascii=False), after)
         from modules.task import autorun_board
 
         card = autorun_board.card(self.root, TASK)

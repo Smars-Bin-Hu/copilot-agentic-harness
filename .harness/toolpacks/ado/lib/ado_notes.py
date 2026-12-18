@@ -118,62 +118,40 @@ def template(name: str) -> str:
         raise m.Stop(f"the template templates/notes/{name}.md of this pack is missing") from None
 
 
-def first(row, *keys, default=""):
-    if isinstance(row, dict):
-        for key in keys:
-            if row.get(key) not in (None, "", [], {}):
-                return row[key]
-    return default
-
-
 def lines(rows: list, none: str) -> str:
     return "\n".join(rows) if rows else none
 
 
 def changed_lines(facts: dict) -> list:
+    """`promote`: {branch, commit, repos: {name: {files: [{path, action}]}}}"""
     promote = facts.get("promote") or {}
     out = []
-    for repo in first(promote, "repositories", "repos", default=[]):
-        files = []
-        for one in repo.get("files") or [] if isinstance(repo, dict) else []:
-            path, action = (one, "") if isinstance(one, str) else (str(first(one, "path", "file")), str(first(one, "action", "status")))
-            files.append(f"`{path}`" + (f" ({action})" if action else ""))
-        name = first(repo, "repo", "name", "repository", default="repository")
+    for name, repo in (promote.get("repos") or {}).items():
+        files = [f"`{one['path']}`" + (f" ({one['action']})" if one.get("action") else "") for one in repo.get("files") or []]
         shown = ", ".join(files[:LIMIT]) + (f" and {len(files) - LIMIT} more" if len(files) > LIMIT else "")
         out.append(f"- {name}: {shown or 'no file listed'}")
-    if out and first(promote, "branch") and first(promote, "commit"):
+    if out and promote.get("branch") and promote.get("commit"):
         out.append(f"- Branch `{promote['branch']}`, commit `{str(promote['commit'])[:10]}`")
     return out
 
 
 def run_lines(facts: dict) -> list:
-    return [f"- {first(row, 'env', default='DEV')}: run {first(row, 'run', default='?')}" + (f", evidence {first(row, 'evidence', 'evidence_id')}" if first(row, "evidence", "evidence_id") else "")
-            for row in facts.get("runs") or [] if isinstance(row, dict)]
-
-
-def verdict_of(value) -> str:
-    return str(value).strip().lower()
+    """`runs`: {runs: [{env, run, evidence}]}"""
+    return [f"- {row['env']}: run {row['run']}" + (f", evidence {row['evidence']}" if row.get("evidence") else "") for row in (facts.get("runs") or {}).get("runs") or []]
 
 
 def test_lines(facts: dict) -> list:
-    return [f"- {first(row, 'env', default='?')}: {first(row, 'verdict', 'status', default='no verdict')}" for row in facts.get("tests") or [] if isinstance(row, dict)]
+    """`tests`: {ENV: {verdict, file}}"""
+    return [f"- {env}: {row.get('verdict') or 'no verdict'}" for env, row in (facts.get("tests") or {}).items()]
 
 
-def criteria_of(facts: dict, env: str) -> list:
-    rows = [row for row in facts.get("tests") or [] if isinstance(row, dict)]
-    mine = [row for row in rows if str(first(row, "env")) == env] or (rows if len(rows) == 1 else [])
-    return list(first(mine[0], "criteria", default=[])) if mine else []
-
-
-def system_of(facts: dict, env: str) -> str:
-    rows = [row for row in facts.get("tests") or [] if isinstance(row, dict) and str(first(row, "env")) == env]
-    found = first((facts.get("event") or {}).get("facts"), "system") or first(facts, "system") or (first(rows[0], "system") if rows else "")
-    return str(found)
+def test_row(facts: dict, env: str) -> dict:
+    return next((row for name, row in (facts.get("tests") or {}).items() if name.upper() == env.upper()), {})
 
 
 def render(entry: dict, note: str, round_no, env: str, facts: dict, edit: bool, today: str) -> str:
     event = entry.get("event")
-    values = {"round": round_no if round_no is not None else (facts.get("event") or {}).get("round", "")}
+    values = {"round": round_no if round_no is not None else facts.get("round", "")}
     if event == "approve-plan":
         values.update(scope=hole("the files this task will change, one line"), design=hole("the design in 2-4 sentences"), testing=hole("how it will be tested, where"))
         return fill(template("plan"), values).strip() + "\n"
@@ -181,48 +159,30 @@ def render(entry: dict, note: str, round_no, env: str, facts: dict, edit: bool, 
         values.update(changed=lines(changed_lines(facts), "- none recorded"), runs=lines(run_lines(facts), "- none recorded"), tests=lines(test_lines(facts), "- none recorded"), extra="")
         return fill(template("dev"), values).strip() + "\n"
     if event == "test-record":
+        row = test_row(facts, env)
         passed, failed = [], []
-        for row in criteria_of(facts, env):
-            name = str(first(row, "criterion", "name", "text", "id", default=row if isinstance(row, str) else "?"))
-            (passed if verdict_of(first(row, "verdict", "status", "result")) in PASSED else failed).append(f"- {name}")
-        verdict = ""
-        for row in facts.get("tests") or []:
-            if isinstance(row, dict) and str(first(row, "env")) == env:
-                verdict = str(first(row, "verdict", "status"))
-        values.update(system=system_of(facts, env) or hole("the system tested"), env=env or hole("the environment"), verdict=verdict or "unknown", conclusion=hole("one sentence: what the run shows"),
+        for one in row.get("criteria") or []:
+            (passed if str(one.get("verdict", "")).strip().lower() in PASSED else failed).append(f"- {one.get('criterion', '?')}")
+        domains = ", ".join(str(one) for one in facts.get("domains") or [])
+        values.update(system=hole("the system tested" + (f"; the task's domains: {domains}" if domains else "")), env=env, verdict=row.get("verdict") or "unknown", conclusion=hole("one sentence: what the run shows"),
                       passed=lines(passed, "- none recorded"), failed=("\n**Failed or not passed**\n" + "\n".join(failed)) if failed else "")
         return fill(template("test"), values).strip() + "\n"
-    results = attachments_of(facts)
-    title = TITLES.get(results[0].name, "Result") if results else "Result"
-    summary = first(facts.get("results") if isinstance(facts.get("results"), dict) else {}, "summary", "delivery", default="")
-    values.update(title=title, summary=hole("3-5 lines for people: what was found or decided, and what follows" + (f" (the delivery said: {str(summary)[:200]})" if summary else "")),
-                  files=", ".join(path.name for path in results) or "none", updated=f"Updated {today}" if edit else "")
+    results = facts.get("results") or {}
+    names = [str(one) for one in results.get("files") or []]
+    title = TITLES.get(names[0], "Result") if names else "Result"
+    summary = str(results.get("summary") or "")
+    values.update(title=title, summary=hole("3-5 lines for people: what was found or decided, and what follows" + (f" (the delivery said: {summary[:200]})" if summary else "")),
+                  files=", ".join(names) or "none", updated=f"Updated {today}" if edit else "")
     return fill(template("result"), values).strip() + "\n"
 
 
 def attachments_of(facts: dict) -> list:
-    """RCA.md / DESIGN.md of the facts' `results`, where the file exists (a path from the task folder or the repository root)."""
-    found, seen = [], set()
-
-    def walk(value) -> None:
-        if isinstance(value, dict):
-            for item in value.values():
-                walk(item)
-        elif isinstance(value, list):
-            for item in value:
-                walk(item)
-        elif isinstance(value, str) and Path(value).name in TITLES and value not in seen:
-            seen.add(value)
-            found.append(Path(value))
-    walk(facts.get("results"))
-    return found
+    """RCA.md / DESIGN.md of `results.files`: names in the task folder."""
+    return [Path(str(one)) for one in (facts.get("results") or {}).get("files") or []]
 
 
 def locate(root: Path, folder: Path, path: Path) -> Path:
-    for base in (root, folder):
-        if (base / path).is_file():
-            return base / path
-    return path
+    return folder / path
 
 
 # --- the files of a note --------------------------------------------------------------------------------------------------------------------------------
@@ -260,15 +220,15 @@ def note(ado, args) -> str:
     edit = bool(before.get("comment"))
     today = date.today().isoformat()
     facts = facts_of(root, args.task, str(entry.get("event")), env)
-    if round_no is not None and str((facts.get("event") or {}).get("round", round_no)) != str(round_no):
-        raise m.Stop(f"{args.note} is for round {round_no}, but the harness gives round {(facts.get('event') or {}).get('round')} for {entry.get('event')}: take the note name from the newest reminder")
+    if round_no is not None and str(facts.get("round", round_no)) != str(round_no):
+        raise m.Stop(f"{args.note} is for round {round_no}, but the harness gives round {facts.get('round')} for {entry.get('event')}: take the note name from the newest reminder")
     if not args.text_file:
         draft = render(entry, args.note, round_no, env, facts, edit, today)
         if args.json:
             return json.dumps({"note": args.note, "item": args.id, "mode": "update" if edit else "new", "comment": before.get("comment", ""), "text": draft, "to_write": len(MARK.findall(draft))}, indent=2)
         where = target.with_name(f"{args.note}.draft.md")
         todo = len(MARK.findall(draft))
-        ask = (f"Write the {todo} marked part{'s' if todo != 1 else ''} (the HTML comments that start with write) in your own English words, short, for people, no working notes, " if todo else "Nothing is left to write. ") \
+        ask = (f"Write the {todo} marked part{'s' if todo != 1 else ''} (the HTML comments that start with write) in your own English words, short, for people, no working notes; " if todo else "Nothing is left to write; ") \
             + f"save the text to {where.as_posix()} and run:\n  ado note {args.id} --note {args.note} --task {args.task} --text-file {where.as_posix()}"
         return f"Draft of note {args.note} for #{args.id} ({'edits comment ' + before['comment'] if edit else 'a new comment'}):\n\n{draft}\n{ask}"
     text = m.read_text(types.SimpleNamespace(file=args.text_file, text=""))

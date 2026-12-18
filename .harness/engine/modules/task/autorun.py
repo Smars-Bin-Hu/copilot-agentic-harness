@@ -36,17 +36,17 @@ from core import approval, config, messages, tasks
 from core.autorunfiles import (  # noqa: F401 - the file-level helpers live in core (the gate uses them too); kept here under the same names
     HELD_SHOWN, LEDGER_FILE, MODEL, PLACEHOLDER, QUESTION, QUESTIONS_FILE, STEP, STEP_SHOWN, TALLY_FILE,
     ANSWERED_KEY, answered_ids, append_question, call_row, counts_answered, drop_needs, ledger_append, ledger_read, loose_ticks, one_line, open_call, open_steps_of, park_held_call, park_step, questions_of, reopen_step, set_answers, state_dir, steps_of, tally_add, tally_name,
-    tally_of, worker_call_of,
+    tally_of, worker_call_of, asks_person, blocked_of,
 )
 from core.paths import cli_command, utc_now
 from core.state import atomic_write
 
-from . import autorun_spend, readers, subagents, subcalls, subpick, task as task_ops, taskreview, tasksnap
+from . import autorun_spend, planconns, readers, subagents, subcalls, subpick, task as task_ops, taskreview, tasksnap
 from .common import CommandError, StateRefused
 
 RELAY_DEFAULTS = {"grace_seconds": 15, "backoff": [60, 300, 900], "max_errors": 3}
 DEFAULTS: Dict[str, Any] = {"max_stalls": 3, "stop_cap": 8, "compact_percent": 70, "stale_minutes": subcalls.STALE_MINUTES, "relay": RELAY_DEFAULTS}
-STOPS = ("done", "budget", "integrity", "person", "agent", "error")  # the only reasons a run stops for now
+STOPS = ("done", "budget", "integrity", "person", "agent", "error", "blocked")  # `blocked` (autorun fence): nothing can move and the steps left wait for calls only the person could approve  # the only reasons a run stops for now
 OLD_REASONS = ("plan", "review", "handoff", "stalled", "time", "steps")  # old records only
 REASONS = STOPS + OLD_REASONS
 CONFIG_FILE = "autorun.json"
@@ -128,6 +128,7 @@ def credits_spent(root: Path, task: str, data: Dict[str, Any]) -> Optional[float
 NEED_WORDS = {  # the words of a need: the terminal's, the board's (no command; the round's has none in either)
     "plan": ("autorun.need.plan", "autorun.page.need.plan"), "approval": ("autorun.need.approval", "autorun.page.need.approval"),
     "todo": ("autorun.need.todo", "autorun.page.need.todo"), "round": ("autorun.need.round", "autorun.need.round"),
+    "conn": ("autorun.need.conn", "autorun.page.need.conn"),
 }
 
 
@@ -142,6 +143,8 @@ def needs(root: Path, task: str, data: Dict[str, Any]) -> List[str]:
         found.append("todo")
     if (data.get("promote") or {}).get("state") in ("done", "partial"):
         found.append("round")
+    if "plan" not in found and planconns.closed(root, task, data):  # (smars-beta) a connection the plan's `Connections:` line names is not open
+        found.append("conn")
     return found
 
 
@@ -149,7 +152,8 @@ def requirements(root: Path, task: str, data: Dict[str, Any], page: bool = False
     """Why autorun cannot be turned on now. Empty when it can. `page` (1.9.2, F4): the words for the board, which names no command (the agent writes the plan; the person approves it on the page); without it the
     words of the terminal, which do."""
     name = task_ops.name_of(task)
-    return [say(NEED_WORDS[code][1 if page else 0], name=name, task=task) for code in needs(root, task, data)]
+    conns = ", ".join(planconns.closed(root, task, data))
+    return [say(NEED_WORDS[code][1 if page else 0], name=name, task=task, conns=conns) for code in needs(root, task, data)]
 
 
 def refusal_of(root: Path, task: str, data: Dict[str, Any], page: bool = False) -> Optional[CommandError]:
@@ -432,7 +436,7 @@ def reopen_answered(root: Path, task: str, data: Optional[Dict[str, Any]] = None
     asked = questions_of(root, task, data)
     opened: List[int] = []
     for step in steps_of(root, task):
-        own = [item for item in asked if item["step"] == step["n"] and item["checkpoint"] is None]
+        own = [item for item in asked if item["step"] == step["n"] and item["checkpoint"] is None and not item["held"]]  # (autorun fence) a `[held: ...]` line is no question: alone it keeps the step parked (blocked)
         if step["parked"] and own and not any(item["open"] for item in own) and reopen_step(root, task, step["n"]):
             opened.append(step["n"])
     return opened
@@ -497,7 +501,7 @@ def record_answered(root: Path, task: str, data: Dict[str, Any], names: List[str
     data[ANSWERED_KEY] = sorted({*known, *answered_now}, key=lambda name: (len(name), name))
     asked_now = questions_of(root, task, data)
     unparked = [item["checkpoint"] for item in asked_now if item["id"] in answered_now and item["checkpoint"] is not None and taskreview.unpark(root, data, item["checkpoint"])]  # a `(check N)` answer: that checkpoint is checked again
-    left = [item["id"] for item in asked_now if item["open"]]
+    left = [item["id"] for item in asked_now if asks_person(item)]  # a `[held: ...]` line is no question to answer (autorun fence)
     reopened: List[int] = []
     if not left:
         reopened = reopen_answered(root, task, data)
@@ -604,7 +608,7 @@ def status(root: Path, raw_task: str = "") -> Dict[str, Any]:
         notes.append(say("autorun.credits.unreadable"))  # a limit is set but the spend cannot be read: the limit stops nothing
     result: Dict[str, Any] = {
         "task": task, "autorun": run_word(data), "picks": picks_shown(data, root), "picked": picked_of(root, task, data), "steps_done": len([step for step in steps if step["done"]]), "steps_total": len(steps),
-        "parked": len([step for step in steps if step["parked"]]), "questions_open": len([item for item in questions_of(root, task, data) if item["open"]]),
+        "parked": len([step for step in steps if step["parked"]]), "questions_open": len([item for item in questions_of(root, task, data) if asks_person(item)]),
         "pushed": run.get("steps", 0), "stopped": run.get("stopped"),
         "spent_credits": spent, "budget": budget, "task_credits": subagents.credits_of(data), "pits": run.get("pits", 0), "relay": run.get("relay"), "warnings": warnings_of(run),
         "cost_readable": spent is not None, "notes": notes, "parallel": workers_for(data), "running": len(open_workers(data)),
@@ -809,7 +813,19 @@ def can_move(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any]) 
 
 def waiting(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any]) -> bool:
     """Does the run wait for the person? No step can move and a question is open."""
-    return not can_move(root, task, data, info) and any(item["open"] for item in questions_of(root, task, data))
+    return not can_move(root, task, data, info) and any(asks_person(item) for item in questions_of(root, task, data))
+
+
+def blocked_text(root: Path, task: str, data: Dict[str, Any]) -> str:
+    """(autorun fence) What the agent is told when the run ends `blocked`: the steps, each with its command (cut) and reason, and how to say them to the person."""
+    lines = [say("autorun.blocked.step", n=item["step"], line=item["command"][:160], why=item["why"] or "-") for item in blocked_of(root, task, data)]
+    return say("autorun.blocked.tell", steps="\n".join(lines))
+
+
+def ends_blocked(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any]) -> bool:
+    """(autorun fence) Nothing can move, no question waits for the person, and a step is blocked (`blocked_of`): the run ends with `blocked` instead of waiting. The person comes back to a short list and goes on
+    with the agent by hand, where the gate's cards are theirs to approve."""
+    return not can_move(root, task, data, info) and not waiting(root, task, data, info) and bool(blocked_of(root, task, data))
 
 
 def to_questions(data: Dict[str, Any]) -> None:
@@ -904,6 +920,9 @@ def on_stop(root: Path, task: str, stop_hook_active: bool = False) -> Optional[s
         if waiting(root, task, data, info):
             to_questions(data)  # nothing can move and questions are open: the run waits for the answers (nothing is pushed, nothing is asked in the chat)
             return None
+        if ends_blocked(root, task, data, info):
+            stop_in(data, "blocked")
+            return blocked_text(root, task, data)  # one last short turn: the agent tells the person what is left in the right words (a `[held:]` line is no question and has no card)
         text = next_text(root, task, data, info)
         if not text:
             stop_in(data, "done")
@@ -1265,6 +1284,7 @@ FAILED_STOPS = ("error", "failed", "failure", "aborted", "cancelled", "canceled"
 REPLY_DONE = re.compile(r"^\s*DONE:\s*(.*)$", re.MULTILINE)
 SUMMARY_SHOWN = 300
 REPLY_QUESTION = re.compile(r"^\s*QUESTION:\s*(.*)$", re.MULTILINE)
+REPLY_REFUSED = re.compile(r"^\s*REFUSED:\s*(.*)$", re.MULTILINE)
 NO_WAY = re.compile(r"^(?:none)?\s*(?:[.;,:!]|$)", re.IGNORECASE)  # `took: none`, also `took: none. I changed no files`; not `took: none of the columns`
 ASK_WAIT_MAX = 24 * 3600  # a wait longer than this is not a person answering: it is a stale mark
 
@@ -1315,7 +1335,7 @@ def reply_result(message: str, stop_reason: str = "") -> str:
         return "failed"
     found = REPLY_QUESTION.search(str(message or ""))
     if not found:
-        return "done"
+        return "parked" if REPLY_REFUSED.search(str(message or "")) and not REPLY_DONE.search(str(message or "")) else "done"  # (autorun fence) `REFUSED:` with no `DONE:`: the step was not done
     _asked, sep, took = found.group(1).rpartition("| took:")
     return "parked" if not sep or NO_WAY.match(took.strip()) else "done"
 

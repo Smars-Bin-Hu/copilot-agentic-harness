@@ -1223,6 +1223,7 @@
   // Apply runs each change as the old pills did (task allow, review set, task link), one after the other, and the window closes when all went through.
   // 1.9.2 (N2): the window's parts are drawn by tasksettings.js (TASKSET), which New task's sliders icon draws too: the shell, the Environments block in the U2 look, the linked tickets. What Apply does is here.
   let settingsOpen = null;
+  window.OPEN_TASK_SETTINGS = () => openTaskSettings();  // (smars-beta) the Subagents window opens This task when the plan's connections are not open
   function openTaskSettings() {
     if (settingsOpen) return;
     const info = full.settings, allow = desk.allow || {}, every = Array.isArray(allow.all) ? allow.all : [], links = allow.links;

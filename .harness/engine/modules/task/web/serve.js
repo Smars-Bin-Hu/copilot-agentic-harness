@@ -533,7 +533,12 @@ const SERVE = (function () {
     const found = String(ask || "").match(/\b[A-Z0-9]{4,10}\b/g);
     return found ? found[found.length - 1] : "";
   }
-  function codeWindow(button, row, item, body, data, typed, nowake, why) {
+  // (autorun fence) When the approval has really run (a held one after its Undo time), open the task's Subagents window with Autorun ticked. The call is given back as it was: `placed` still reads its `held`.
+  function ranThen(wanted, call, row) {
+    if (wanted && call && typeof call.then === "function") call.then((answer) => { if (answer !== undefined && typeof SUBAGENTS !== "undefined") SUBAGENTS.openRow(row, {autorun: true}); }, () => {});
+    return call;
+  }
+  function codeWindow(button, row, item, body, data, typed, nowake, why, run) {
     const asked = codeOf(data.result.ask);  // the code the server asks for
     const input = h("input", {type: "text", class: "code fm-code", autocomplete: "off", spellcheck: "false", maxlength: 20, value: typed, "aria-label": asked ? t("ui.form.code.type", {code: asked}) : t("board.serve.code")});  // no hover of the terminal question: its "anything else cancels" is not true here
     const label = button.dataset.label || button.textContent || "";
@@ -541,10 +546,18 @@ const SERVE = (function () {
     const no = h("button", {class: "act", type: "button"}, t("board.serve.cancel"));
     const said = h("div", {class: "bad"}, ...(why ? reasons(why) : []));
     const wrong = h("p", {class: "fm-ferr fm-keep", hidden: ""}, t("ui.form.code.wrong"));  // W14-04: its line is kept while hidden, so shown on leaving the box it moves no button
-    const quiet = WAKES.includes(item.action) ? h("input", {type: "checkbox"}) : null;  // 1.8: approve, but do not wake the agent (the plan: autorun comes next; any of the three: the person does something else first)
+    const quiet = WAKES.includes(item.action) ? h("input", {type: "checkbox"}) : null;  // 1.8: approve, but do not wake the agent (the person does something else first); the same words in all three windows
     if (quiet && nowake) quiet.checked = true;
-    const quietTip = item.action === "approve-plan" ? t("board.plan.nowake") + "\n" + t("board.plan.nowake.tip") : t("board.nowake") + "\n" + t("board.nowake.tip");
-    const quietRow = quiet ? h("label", {class: "fm-check", title: quietTip}, quiet, h("span", null, t("ui.form.code.nowake"))) : null;
+    const quietRow = quiet ? h("label", {class: "fm-check", title: t("board.nowake") + "\n" + t("board.nowake.tip")}, quiet, h("span", null, t("ui.form.code.nowake"))) : null;
+    // (autorun fence) Approve the plan, then the task's Subagents window with Autorun ticked (the Start of the run card): the agent is not woken, or its turn would refuse the switch.
+    const runBox = item.action === "approve-plan" && quiet && typeof SUBAGENTS !== "undefined" ? h("input", {type: "checkbox"}) : null;
+    const runRow = runBox ? h("label", {class: "fm-check", title: t("ui.form.code.autorun.tip")}, runBox, h("span", null, t("ui.form.code.autorun"))) : null;
+    if (runBox && run) { runBox.checked = true; quiet.checked = true; quiet.disabled = true; }  // a window that comes back after a late refusal keeps the tick
+    let quietBefore = Boolean(quiet && quiet.checked);
+    if (runBox) runBox.addEventListener("change", () => {
+      if (runBox.checked) { quietBefore = quiet.checked; quiet.checked = true; quiet.disabled = true; } else { quiet.disabled = false; quiet.checked = quietBefore; }
+      sync();
+    });
     const pick = WAKES.includes(item.action) && row.chat && row.chat.bound && typeof CHAT !== "undefined" ? CHAT.modelPick(row.name, {button: true, act: true, think: row.think}) : null;  // with Harness cost optimization on, the brain slider stands here instead of this button; its level goes with the approval (API §3)
     const screen = (data.result.screen || []).filter((line) => line.trim());
     const read = READ[item.action];
@@ -579,7 +592,7 @@ const SERVE = (function () {
       stepList,
       read ? h("p", {class: "fm-readline"}, readLink(t(read[1]), row.name, read[0], screen.join("\n"), () => view)) : screen.length ? [disclose(t("ui.form.code.what"), list), list] : null,
       h("label", {class: "fm-field"}, h("span", {class: "fm-label"}, asked ? t("ui.form.code.type", {code: asked}) : data.result.ask || t("board.serve.code")), input, wrong),
-      promoteRows, pick ? pick.node : null, quietRow, foot(said, [no, yes])], false, {cls: "fm mid", focus: input, guard: WAIT_OF[item.action] ? {task: row.name, why: (now) => (now.waiting_why === WAIT_OF[item.action] ? "" : t("board.dialog.moved.approve"))} : undefined});  // 1.9.2 (U17): decided in another tab, or the state moved on: the window says so
+      promoteRows, pick ? pick.node : null, quietRow, runRow, foot(said, [no, yes])], false, {cls: "fm mid", focus: input, guard: WAIT_OF[item.action] ? {task: row.name, why: (now) => (now.waiting_why === WAIT_OF[item.action] ? "" : t("board.dialog.moved.approve"))} : undefined});  // 1.9.2 (U17): decided in another tab, or the state moved on: the window says so
     const right = () => !asked || input.value.trim().toUpperCase() === asked.toUpperCase();
     const sync = () => {
       const ok = Boolean(input.value.trim()) && right();
@@ -602,10 +615,11 @@ const SERVE = (function () {
       const code = input.value.trim(), asleep = Boolean(quiet && quiet.checked);
       // The model is kept for the task first (only when it changed; a brain level instead goes with the approval itself, API §3); then the approval. The server may be slow (git): the window stays 700 ms, then the action goes on behind the page.
       const first = pick && !asleep ? pick.apply() : Promise.resolve();
-      const request = first.then((extra) => ACTIONS.placed(ACTIONS.call("/api/act", {...body, step: "act", code, ...(asleep ? {no_wake: true} : {}), ...(opts ? {push: pushBox.checked, pr: prBox.checked} : {}), ...(extra && typeof extra.think === "number" ? {think: extra.think} : {})}, {act: item.action}), lateFailure));  // 1.9.2 (N5): held; the window closes when the board has placed it  // 1.9.x: worked out behind (actions.js); the window still shows a refusal in itself
+      const thenRun = Boolean(runBox && runBox.checked);
+      const request = first.then((extra) => ACTIONS.placed(ranThen(thenRun, ACTIONS.call("/api/act", {...body, step: "act", code, ...(asleep ? {no_wake: true} : {}), ...(opts ? {push: pushBox.checked, pr: prBox.checked} : {}), ...(extra && typeof extra.think === "number" ? {think: extra.think} : {})}, {act: item.action}), row), lateFailure));  // 1.9.2 (N5): held; the window closes when the board has placed it  // 1.9.x: worked out behind (actions.js); the window still shows a refusal in itself
       settle(view, request, row.name, item.action, button, {
         stay: (error) => { said.replaceChildren(...reasons(error.message)); back(); no.disabled = false; sync(); },
-        again: (error) => codeWindow(button, row, item, body, data, code, asleep, error.message)});
+        again: (error) => codeWindow(button, row, item, body, data, code, asleep, error.message, thenRun)});
     };
     yes.addEventListener("click", send);
     input.addEventListener("keydown", (event) => { if (isEnter(event)) send(); });

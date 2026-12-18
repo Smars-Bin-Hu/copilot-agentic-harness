@@ -357,6 +357,20 @@ const AUTORUN = (function () {
     return out;
   }
 
+  // (autorun fence) The steps left for the person: a call only they could approve was refused to the worker. One closed line; open, one short line a step, the rest on hover.
+  const BLOCKED_SHOWN = 28;
+  function blockedNode(card) {
+    const list = Array.isArray(card.blocked) ? card.blocked : [];
+    if (!list.length) return null;
+    return h("details", {class: "ar-blocked"}, h("summary", null, t("desk.autorun.blocked", {n: list.length})),
+      list.map((item) => {
+        const command = String(item.command || "");
+        const shown = command.length > BLOCKED_SHOWN ? command.slice(0, BLOCKED_SHOWN - 1) + "\u2026" : command;
+        const tip = [command, item.why ? t("desk.autorun.blocked.why", {why: item.why}) : "", t("desk.autorun.blocked.next")].filter(Boolean).join("\n");
+        return h("div", {class: "ar-blocked-row", tabindex: "0", title: tip}, t("desk.autorun.blocked.step", {n: item.step}), " \u00b7 ", h("code", null, shown));
+      }));
+  }
+
   function cardNodes(card) {
     const on = card.autorun === "on";
     const timeTip = [t("desk.autorun.relay.tip") + t("board.colon") + t("desk.autorun.relay", {n: card.relay || 0}), t("desk.autorun.pushed.tip.n", {n: card.pushed || 0}), t("desk.autorun.pits.tip") + t("board.colon") + t("desk.autorun.pits", {n: card.pits || 0})].join("\n");
@@ -374,6 +388,7 @@ const AUTORUN = (function () {
     }
     for (const note of card.notes || []) out.push(h("p", {class: "ar-warn"}, plainWords(note)));
     if (!on && card.stopped) out.push(h("p", {class: "ar-why"}, h("b", null, t("desk.autorun.why", {why: plainWords(card.stopped.text)})), card.stopped.detail ? h("span", {class: "sub"}, " · " + card.stopped.detail) : null));
+    if (!on) { const blocked = blockedNode(card); if (blocked) out.push(blocked); }
     out.push(...questionsNode(card));
     if (card.questions_total && !(Array.isArray(card.questions) && card.questions.length)) out.push(h("p", {class: "ar-q sub"}, h("a", {href: "#files", title: t("desk.autorun.questions", {n: card.questions_open}) + "\n" + (card.questions_file || ""), class: "ar-qlink"}, t("desk.autorun.questions.file"))));  // the count is the head's mark (RULES 6); here the way to the file
     out.push(stepsNode(card));

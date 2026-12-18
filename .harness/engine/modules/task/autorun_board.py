@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from core import ahp, messages
-from core.autorunfiles import STEP_SHOWN, ledger_read, open_steps_of, question_row, questions_of, step_row, steps_of
+from core.autorunfiles import STEP_SHOWN, blocked_of, ledger_read, open_steps_of, question_row, questions_of, step_row, steps_of
 
 from . import autorun, autorun_spend, task as task_ops, taskreview
 from .common import CommandError
@@ -191,7 +191,9 @@ def card(root: Path, task: str) -> Dict[str, Any]:
     open_call = running[0] if running else None  # the first one that is open (`current`); `running` lists them all
     open_left = open_steps_of(steps)
     pick = next((step for step in steps if open_call and step["n"] == open_call["step"]), None) or (open_left[0] if open_left else None)
-    questions = questions_of(root, task)
+    asked = questions_of(root, task)
+    questions = [item for item in asked if not item["held"]]  # (autorun fence) a `[held: ...]` line is no question to answer: the blocked steps are listed on their own
+    blocked = blocked_of(root, task, data)
     stopped = copy.deepcopy(run.get("stopped")) if isinstance(run.get("stopped"), dict) else None
     if stopped:
         stopped["text"] = say(f"autorun.why.{stopped.get('why') or 'done'}")
@@ -214,5 +216,5 @@ def card(root: Path, task: str) -> Dict[str, Any]:
         "warnings": [str(item) for item in found["warnings"]], "start": run.get("start") if isinstance(run.get("start"), dict) else None, "notes": found["notes"],
         "steps": [dict(step_row(step, calls.get(step["n"]) if on else None), text=step["text"][:TEXT_SHOWN]) for step in steps], "questions": [question_row(item) for item in questions],
         "checkpoint": checkpoint, "questions_open": found["questions_open"], "questions_total": len(questions), "questions_file": "QUESTIONS.md" if questions else "",
-        "stopped": stopped, "rows": rows[-ROWS_SHOWN:], "rows_cut": max(0, len(rows) - ROWS_SHOWN), "as_of": now.isoformat(),
+        "stopped": stopped, "blocked": blocked, "rows": rows[-ROWS_SHOWN:], "rows_cut": max(0, len(rows) - ROWS_SHOWN), "as_of": now.isoformat(),
     }

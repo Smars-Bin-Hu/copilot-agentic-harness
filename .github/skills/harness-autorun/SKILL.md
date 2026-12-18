@@ -72,7 +72,7 @@ Four hard rules:
 
 - **A failed call is retried once.** A worker call that fails is called again. A reply with `REFUSED:` and no `DONE:` is not a failed call: see the table in Parallel workers. If it fails again, mark the step `[?]`, write the reason into `QUESTIONS.md` with `took: none`, and go on.
 - **`QUESTION:` goes into the file.** A reply `QUESTION: <q> | took: <x or none>` is written into `QUESTIONS.md` as the next `Qn`. `took: none`: mark the step `[?]` and go on. Otherwise tick the step and keep the question for the end.
-- **A call the gate refuses or holds is a question, never a stop.** A hook writes a `[held: ...]` line in `QUESTIONS.md` (`took: held`). If the worker finished the step another way, tick it. If it reports `took: none`, the step is parked. Go on either way.
+- **A command only the user could approve is refused to the worker, never a stop.** The worker gets no card. A hook writes a `[held: ...]` line in `QUESTIONS.md` with the reason (`took: held`) and parks the step. If the worker finished the step another way, tick it. If it replies `REFUSED: <command> | <why>` with no `DONE:` and the step already shows `[?]`, write nothing: the step stays parked for the user (a `REFUSED:` for a file another worker holds is the claimed row of the table below, not this). A `[held: ...]` line is not a question to answer: never call it a question or name its `Q` number to the user. When only such steps are left, the run ends by itself (`blocked`) and the user goes on with you by hand: tell them, for each such step, the command and why it needs them, and that you run it when they say so, the gate then showing them a card.
 - **You never fix a finding.** Reviewer findings go to the worker as its next call. You do not change `DEV/` yourself.
 
 Also:
@@ -80,7 +80,7 @@ Also:
 - Do not ask the user, do not wait, do not promote (`promote --dry-run` only makes the plan and is allowed at the end). Do not change the confirmation line of `REQ.md`.
 - **A refused call: do what the refusal says.** Park the step (`[?]`) only when the refusal says so, or when the same refusal comes again with nothing else running (not for busy, overlap, claimed or unbound). Do not go round a refusal. The table in [Parallel workers](#parallel-workers) lists the refusals and what to do. The exception: a refusal that says workers and autorun are off. Stop at once, do not park the remaining steps, and tell the user.
 - **When no step can move and questions are open**: do not ask in the chat. Make sure each question is a line in `QUESTIONS.md`, then stop. The run goes to the state `questions`; the person answers all of them at once (on the board, or `harness task autorun answer Q3 "<answer>"`). The harness writes the answers into `QUESTIONS.md`, changes `[?]` back to `[ ]` for each step whose questions are all answered, and wakes you. Do not edit those `[?]` yourself. Read each answer, and do those steps. When the person gives you answers in the chat instead, write them in that same turn: `harness task autorun answer Q3 "<answer>"`, or tick the line `[x]` with ` | answer: <their words>`. A tick counts only in a turn the person's own message started, and only while the run waits for answers or is off; any other tick answers nothing. Never tick a question the person did not answer. A `[?]` that has no open question is not opened by the harness: you change it back to `[ ]` if the step can go on, or write its question into `QUESTIONS.md` if not (the push says so too).
-- **When every step is ticked and no question is open** (a question with `took:` other than `none` is open until answered, and holds the promote: do not run `promote --dry-run` then, just stop and the run goes to `questions`): the last checkpoint is the final check. When it has passed, run `harness task promote --dry-run`, and stop. When `DEV/` holds only `DEV/_server/`, there is no promote: run the scripts on DEV where a tool pack's skill says so and record what they printed (`RUNS/DEV/`); where only the user may run them, `harness task handoff run` parks that step with a question; then go on.
+- **When every step is ticked and no question is open** (a question with `took:` other than `none` or `held` is open until answered, and holds the promote: do not run `promote --dry-run` then, just stop and the run goes to `questions`): the last checkpoint is the final check. When it has passed, run `harness task promote --dry-run`, and stop. When `DEV/` holds only `DEV/_server/`, there is no promote: run the scripts on DEV where a tool pack's skill says so and record what they printed (`RUNS/DEV/`); where only the user may run them, `harness task handoff run` parks that step with a question; then go on.
 
 ### Parallel workers
 
@@ -107,6 +107,7 @@ Only when the task's workers switch is 2 or more (the person sets it: `harness t
 | pit (end this turn) | End the turn; the run goes on after a short stop |
 | model (not allowed) | Call again with the model the refusal names, as the `model` of the call |
 | reviewer model (the work was done on a stronger one) | Call the reviewer again with the model the refusal names, or a stronger one |
+| a command only the user could approve (`REFUSED: <command> \| <why>` from the worker) | In autorun: the hook parked the step (`[?]`); write nothing, go on. Autorun off: run that same command yourself, once: the card is then yours and the user approves it. Never call a worker again for it |
 | off, ended | Stop; do not park the other steps; tell the user |
 | Credits limit reached | Stop calling; do not park the open steps; tell the user in one line; the run ends with `budget` |
 
@@ -132,6 +133,7 @@ The code, not you, stops the run, and only for these:
 | `person` | The user switched it off or pressed stop |
 | `agent` | You ran `autorun off` because going on would do harm |
 | `error` | The board's relay failed three times in a row |
+| `blocked` | No step can move, no question waits, and the steps left wait for a command only the user could approve |
 
 There is no time limit and no step limit. Run `harness task autorun off --reason "<why>"` **only when going on would do harm**: see [when-to-park.md](references/when-to-park.md). The board shows the reason.
 

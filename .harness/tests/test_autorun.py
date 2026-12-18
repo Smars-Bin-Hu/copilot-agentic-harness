@@ -195,6 +195,48 @@ class TurnOnTests(AutorunCase):
         self.assertEqual(autorun.status(self.root, NAME)["autorun"], "off")
 
 
+class PlanConnectionsTests(AutorunCase):
+    """(smars-beta, autorun fence) Autorun does not start while a connection the plan's `Connections:` line names is not open to the agent for the task."""
+
+    def plan_with(self, line: str) -> None:
+        from taskcase import PLAN
+
+        self.new()
+        self.write_plan(PLAN + "\n" + line + "\n")
+        self.approve_plan()
+        self.commit_message()
+        (self.task / "TODO.md").write_text(TODO, encoding="utf-8")
+
+    def test_the_line_is_read_and_none_or_no_line_is_none(self) -> None:
+        from modules.task import planconns
+
+        self.plan_with("- **Connections:** `Orders-Dev`, files-ist；orders-dev")
+        self.assertEqual(planconns.listed(self.root, TASK), ["orders-dev", "files-ist"])
+        for line in ("Connections: none", "Connections:", ""):
+            self.write_plan(__import__("taskcase").PLAN + "\n" + line + "\n")
+            self.assertEqual(planconns.listed(self.root, TASK), [], line)
+
+    def test_a_closed_connection_stops_the_switch_and_an_open_one_lets_it_start(self) -> None:
+        from core import tasks as core_tasks
+        from modules.task import tasklife
+
+        self.plan_with("Connections: orders-dev")
+        with self.assertRaises(CommandError) as caught:
+            self.on()
+        self.assertIn("orders-dev", str(caught.exception))
+        self.assertEqual(autorun.needs(self.root, TASK, self.data()), ["conn"])
+        self.assertIn("orders-dev", " ".join(autorun.requirements(self.root, TASK, self.data(), page=True)))
+        self.assertEqual(autorun.ask_text(["conn"]), "", "the agent cannot open a connection: no button for it")
+        with task_ops.locked(self.root, TASK) as data:  # as the person's switch in This task writes it
+            data[tasklife.ALLOW_KEY] = {"orders-dev": {"at": "2026-12-17T00:00:00+00:00", "env": "dev"}}
+        self.assertEqual(autorun.needs(self.root, TASK, core_tasks.read(self.root, TASK)), [])
+        self.assertEqual(self.on()["autorun"], "on")
+
+    def test_a_plan_with_no_line_starts_as_before(self) -> None:
+        self.plan_with("")
+        self.assertEqual(self.on()["autorun"], "on")
+
+
 class PushTests(AutorunCase):
     def test_a_stop_is_pushed_on_to_the_next_open_step_again_and_again(self) -> None:
         self.prepare()
@@ -706,7 +748,7 @@ class BudgetTests(AutorunCase):
             for language in ("en", "zh"):
                 self.assertIn(f"autorun.why.{why}", messages.table(language))
         self.assertNotIn("autorun.why.denied", messages.table("en"))
-        self.assertEqual(autorun.STOPS, ("done", "budget", "integrity", "person", "agent", "error"))
+        self.assertEqual(autorun.STOPS, ("done", "budget", "integrity", "person", "agent", "error", "blocked"))
         for old in ("denied", *autorun.OLD_REASONS):  # a new stop may use none of them
             with self.assertRaises(ValueError):
                 autorun.stop_in({"autorun": {}, "events": [], "round": 1}, old)

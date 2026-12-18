@@ -402,7 +402,7 @@ class NoBoardHowToForTheAgent(unittest.TestCase):
             "task.promote.partial.first", "task.promote.partial.open", "promote.partial.before", "promote.partial.recover", "wait.approval.timeout", "wait.approval.spent",
             "gate.action.terminal_only", "gate.person.button", "gate.approvals.too_many",
             "files.req.template", "files.lapsed.req", "files.lapsed.req.plan", "files.lapsed.plan", "files.guide.part", "files.promote.stale", "files.autorun.need", "files.autorun.plan",
-            "files.autorun.todo", "task.handoff.no_part")
+            "files.autorun.todo", "files.todo.empty", "task.step.plan.todo", "task.handoff.no_part")
 
     def test_no_button_name_and_no_task_page_in_the_agent_texts(self) -> None:
         for lang in ("en", "zh"):

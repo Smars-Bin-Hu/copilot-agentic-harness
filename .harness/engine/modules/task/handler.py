@@ -162,7 +162,7 @@ def task_text(ctx: Context, data: Dict[str, Any]) -> str:
     if run.get("state") == "on" and workers >= 2:
         lines.append(say("autorun.inject.workers", n=workers, skill_file=".github/skills/harness-autorun/SKILL.md"))
     if workers >= 2:
-        lines.append(say("subagents.inject", n=workers))
+        lines.append(say(subagents.inject_key(ctx.root, name, data), n=workers))
 
     from . import taskpropose
 

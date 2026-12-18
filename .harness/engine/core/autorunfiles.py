@@ -220,6 +220,18 @@ def question_row(item: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def blocked_of(root: Path, task: str, data: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+    """(autorun fence) The steps that wait for the person because a call only they could approve was refused: a parked step with an open `[held: ...]` line. `{step, command, why}`, one per step (its last such line).
+    The run card lists them, closed by default, when the run has ended with `blocked`."""
+    parked = {step["n"] for step in steps_of(root, task) if step["parked"]}
+    found: Dict[int, Dict[str, Any]] = {}
+    for item in questions_of(root, task, data):
+        if item["held"] and item["open"] and item["step"] in parked and item["checkpoint"] is None:
+            text = re.sub(r"^\[held:[^\]]*\]\s*", "", str(item["text"]))
+            found[item["step"]] = {"step": item["step"], "command": text, "why": str(item.get("why") or "")}
+    return [found[number] for number in sorted(found)]
+
+
 def ledger_append(root: Path, task: str, row: Dict[str, Any]) -> None:
     """Never raises: a missing line must not stop a run."""
     try:
@@ -347,6 +359,12 @@ def child_type(root: Path, surface: str, state: Dict[str, Any]) -> str:
     return ""
 
 
+def asks_person(item: Dict[str, Any]) -> bool:
+    """(autorun fence) Is this line of QUESTIONS.md open and a question for the person? A `[held: ...]` line is not: it records a call the person was not given; its step, when it could not be done, is
+    blocked, and a run that has only blocked steps left ends (`blocked`) instead of waiting for answers."""
+    return bool(item.get("open")) and not item.get("held")
+
+
 def has_open_calls(data: Optional[Dict[str, Any]]) -> bool:
     """Does the task hold a worker call (`autorun.calls`)? Reads only."""
     run = data.get("autorun") if isinstance(data, dict) else None
@@ -373,11 +391,12 @@ def field_safe(text: str, limit: int = HELD_SHOWN) -> str:
     return one_line(text, limit).replace(" | ", " / ")
 
 
-def park_held_call(root: Path, task: str, tool: str, summary: str, denied: bool = False, call: Any = None) -> None:
+def park_held_call(root: Path, task: str, tool: str, summary: str, denied: bool = False, call: Any = None, why: str = "", park: bool = False) -> None:
     """A call of the worker was held (or refused): a line in QUESTIONS.md for the person, `took: held`. The next number, the running step (else the first open one).
     `took: held`, not `none`: a held call is an open question for the end, never the park of a step
     (the worker may have found another way and finished it). Only the worker's own `took: none` parks. The same call twice in a row is one line. Counts it in the tally of worker call `call`
-    (the step of that call; when it is not known, the call that is open now). Never raises."""
+    (the step of that call; when it is not known, the call that is open now). `why`: the gate's reason, kept as the line's `why` (the run card's closing list shows it). `park` (autorun fence: a call that
+    only the person could approve, which a subagent is never given): the step is parked too, at once; the worker may still finish it another way, and the agent then ticks it (`[?]` to `[x]`). Never raises."""
     try:
         tally_add(root, task, "denied" if denied else "held", call=call)
         what = f"[held: {field_safe(tool, 60)}] {field_safe(summary)}"
@@ -401,7 +420,10 @@ def park_held_call(root: Path, task: str, tool: str, summary: str, denied: bool 
             head = existing if existing.strip() else "# Open questions\n\n"
             if not head.endswith("\n"):
                 head += "\n"
-            path.write_bytes(f"{head}- [ ] Q{number} (step {step}) {what} | took: held\n".encode("utf-8"))  # the text as written: Windows must not turn \n into \r\n
+            reason = f" | why: {field_safe(why)}" if str(why or "").strip() else ""
+            path.write_bytes(f"{head}- [ ] Q{number} (step {step}) {what}{reason} | took: held\n".encode("utf-8"))  # the text as written: Windows must not turn \n into \r\n
+        if park and isinstance(step, int) and step > 0:
+            park_step(root, task, step)
     except Exception:  # noqa: BLE001
         pass
 

@@ -14,6 +14,7 @@ from support import GIT, pre_tool, run_git
 from taskcase import SESSION, TASK, TaskCase
 
 from core import calls, messages, outbox, tasks, termcard
+from core.state import update_state
 from modules.gate import approvals, wait
 from modules.task import common, superfacts, taskdesk, tasklife
 
@@ -245,3 +246,66 @@ class MessageTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+WORKER = "session-worker-1"
+
+
+class WorkerNoCardTests(TerminalCardCase):
+    """(autorun fence) A subagent's call is never a card: its approval would be bound to a session that ends with its call, and the card would stand as a wait for nothing."""
+
+    def worker(self) -> str:
+        self.hook(pre_tool(WORKER, "read_file", {"filePath": "x"}))
+        update_state(self.root, "vscode", WORKER, lambda state: state.update(parent_session_id=SESSION, active_task=self.session_state(SESSION)["active_task"]))
+        return WORKER
+
+    def test_a_workers_held_command_is_refused_with_no_card_and_no_wait(self) -> None:
+        session = self.worker()
+        refused = self.term("rm -r build", session=session)
+        self.assertEqual(refused["permissionDecision"], "deny")
+        reason = refused["permissionDecisionReason"]
+        self.assertIn("rm -r build", reason)
+        self.assertNotIn("wait --approval", reason)
+        self.assertIsNone(re.search(r"\bW-[0-9A-F]{8}\b", reason), "no handle: there is no card to wait on")
+        self.assertIn("REFUSED: rm -r build", reason)
+        self.assertEqual(self.entries(), [])
+        row = [one for one in self.session_log(session) if one.get("event") == "PreToolUse"][-1]
+        self.assertEqual(row.get("kind"), "worker-held")
+        self.assertNotEqual(tasklife.waiting(self.root, TASK, tasks.read(self.root, TASK)).get("why"), "outbox")
+
+    def test_the_third_refusal_in_a_workers_call_tells_it_to_stop_the_step(self) -> None:
+        session = self.worker()
+        from core import autorunfiles
+
+        reasons = []
+        for command in ("rm -r build", "curl https://example.com/x", "pip install requests"):
+            reasons.append(self.term(command, session=session)["permissionDecisionReason"])
+            autorunfiles.tally_add(self.root, TASK, "held")  # what park_worker_call counts for the call that is open (this test has no ledger: the old single tally)
+        stop = messages.text("gate.worker.held.stop", why="WHY", command_line="CMD", count=3).split("\n")[1].split("`")[0]  # the words before the first placeholder of its second line
+        self.assertEqual([stop in one for one in reasons], [False, False, True])
+
+    def test_the_main_agent_still_gets_its_card(self) -> None:
+        self.worker()
+        handle_of(self.term("rm -r build")["permissionDecisionReason"])
+        self.assertEqual(len(self.entries()), 1)
+
+
+class EveryCardPassesTheWorkerGuardTests(unittest.TestCase):
+    """(autorun fence) A check that runs by itself: a function of the gate that makes a card for a person (`approvals.request`) refuses a subagent first, so a new card path cannot forget it."""
+
+    def test_every_function_that_makes_a_card_refuses_a_subagent_first(self) -> None:
+        import ast
+        from pathlib import Path
+
+        from modules.gate import handler
+
+        source = Path(handler.__file__).read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        makers = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef):
+                text = ast.get_source_segment(source, node) or ""
+                if "approvals.request(" in text:
+                    makers.append(node.name)
+                    self.assertTrue("worker_no_card(" in text or 'judged.get("subagent")' in text, f"{node.name} makes a card without refusing a subagent first")
+        self.assertEqual(sorted(makers), ["check_external", "check_git", "check_terminal_ask"])

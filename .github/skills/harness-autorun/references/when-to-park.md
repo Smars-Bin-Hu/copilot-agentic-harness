@@ -10,7 +10,7 @@ A step you cannot settle is **parked**: mark it `[?]`, write the question into `
 | Information is missing, and a guess may be wrong | The knowledge base has no definition of this metric |
 | A step cannot be done | The file to change does not exist in the target repository |
 | The worker reports `took: none` | Park the step |
-| The gate refuses or holds a call | It is a question, not a stop. A hook writes `[held: ...]` (`took: held`). The worker finished the step another way: tick it. It reports `took: none`: park the step. Go on either way |
+| The gate refuses a command only the user could approve | Not a stop and not a question. A hook writes `[held: ...]` with the reason and parks the step. The worker finished the step another way: tick it. It replies `REFUSED:` only: write nothing, the step stays parked for the user. Go on |
 | A worker call is refused because autorun is off | Do not park: stop at once and tell the user |
 | A worker call fails twice | Mark `[?]` with the error as the question |
 | The checks of a checkpoint are used up | The harness parks it and writes the question `(check N)`. Go on; do not check it again. The person's answer gives it more checks |

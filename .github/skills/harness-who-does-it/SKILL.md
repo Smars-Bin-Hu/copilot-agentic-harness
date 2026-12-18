@@ -62,6 +62,8 @@ When the switch is off (N is 1) and autorun is off, you may not call a mapper or
 
 Follow [Parallel workers](../harness-autorun/SKILL.md#parallel-workers) of the skill `harness-autorun` (its bullets hold with autorun off too) and [agents.instructions.md](../../instructions/agents.instructions.md): each call starts with the step's whole line from `TODO.md`, steps whose `(files: ...)` overlap never run together, and you tick the step and write the `LOG.md` line when its worker replies. Pass the worker's model as the `model` of the call: the step's own `(model: x)`, else the one the refusal of a call without it names (the board picks it from the task's brain level; the model of this chat does not limit it).
 
+With autorun off, a worker's reply with `REFUSED: <command> | <why>` for a command that needs the user's approval: run that same command yourself, once. A worker is never given a card, so the card is then yours and the user can approve it; do not call a worker again for it.
+
 ### D. Propose a new task
 
 1. Choose a short name and the kind (`dev`, `fix`, `test`, `design`, `rca`, `kb`, `other`): a small defect of something that exists is `fix`; new behaviour is `dev`; a cause to find is `rca`.

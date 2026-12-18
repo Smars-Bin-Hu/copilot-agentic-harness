@@ -13,6 +13,8 @@ from typing import Any, Dict, List
 from support import GIT, pre_tool, run_git
 from taskcase import SESSION, TASK, TaskCase
 
+from core.state import update_state
+
 from core import calls, gitcard, messages, outbox
 from modules.gate import approvals, commands, wait
 from modules.task import common, superfacts, taskdesk
@@ -242,3 +244,15 @@ class MessageTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WorkerNoCardTests(GitCardCase):
+    def test_a_workers_git_change_is_refused_with_no_card(self) -> None:  # (autorun fence) a subagent's approval could never be used: no card, the worker is told to go another way
+        worker = "session-worker-1"
+        self.hook(pre_tool(worker, "read_file", {"filePath": "x"}))
+        update_state(self.root, "vscode", worker, lambda state: state.update(parent_session_id=SESSION, active_task=self.session_state(SESSION)["active_task"]))
+        refused = self.term("git pull origin main", session=worker)
+        self.assertEqual(refused["permissionDecision"], "deny")
+        self.assertIn("REFUSED: git pull origin main", refused["permissionDecisionReason"])
+        self.assertNotIn("wait --approval", refused["permissionDecisionReason"])
+        self.assertEqual(self.entries(), [])

@@ -332,6 +332,8 @@ def decide(root: Path, task: str, data: Dict[str, Any], state: Dict[str, Any], s
         run["pit"] = None
         autorun.to_questions(data)  # no step can move and questions are open: the run waits for the answers, the agent is not woken
         return {"did": "questions"}
+    if not why and autorun.ends_blocked(root, task, data, info):
+        why = "blocked"  # (autorun fence) only steps that wait for calls the person was not given are left
     if not why and not autorun.next_text(root, task, data, info):
         why = "done"
     if why:

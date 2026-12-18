@@ -354,9 +354,37 @@ def held_program(command: str, compiled: Optional[Compiled], why: str) -> str:
     return termcard.program_of(command)
 
 
+WORKER_REFUSALS = 3  # (autorun fence) refusals in one worker call after which it is told to stop the step and say so
+
+
+def worker_no_card(event: HookEvent, ctx: Context, why: str) -> Optional[Decision]:
+    """(autorun fence) A subagent's call that a rule gives to the person is never a card: the approval would be bound to the subagent's session, which ends with its call, so nobody could use it,
+    and the card would stand on the board as a wait for nothing. The call is refused and the subagent is told to find another way; from the `WORKER_REFUSALS`th refusal of its call on, to stop the
+    step with a `took: none` question (autorun parks it) and a `REFUSED:` line that names the command (the main agent reads the reply and, with no autorun, runs it itself: then its card is the main
+    agent's and the person can approve it). The main agent's calls are not touched (None). Every card the gate makes for a person passes here first: `check_terminal_ask`, `check_git`; an outside call
+    of a subagent is refused before (`external-subagent`)."""
+    if not ctx.state.get("parent_session_id"):
+        return None
+    count = 1
+    try:
+        data = _open_task(ctx)
+        if data:
+            call = autorunfiles.worker_call_of(data, event.session_id)
+            tally = autorunfiles.tally_of(ctx.root, data["task"], call)
+            count += int(tally.get("held") or 0) + int(tally.get("denied") or 0)
+    except Exception:  # noqa: BLE001 - not known: counted as the first
+        count = 1
+    command = approvals.exact(event.command or "")
+    key = "gate.worker.held.stop" if count >= WORKER_REFUSALS else "gate.worker.held"
+    return Decision(permission="deny", reason=rules.say(key, why=why, command_line=command, count=count), facts={"kind": "worker-held", "refusals": count, "why": why})
+
+
 def check_terminal_ask(event: HookEvent, ctx: Context, policy: dict, why: str, compiled: Optional[Compiled] = None, offers: Optional[List[Dict[str, Any]]] = None) -> Decision:
     """A terminal command that a rule of `gate.json` holds (a delete, the network, an install) waits for a person (1.9.4, step 4): the same card as a git change. An entry of the action approvals with `system: "terminal"`
     (`core.termcard`); the agent is told the handle only, runs `harness wait --approval <handle>` and, once the person approved on the board, the same command once more (`kind: terminal-approved`, noted by `note_held_run`)."""
+    refused = worker_no_card(event, ctx, why)
+    if refused is not None:
+        return refused
     minutes = approvals.minutes(policy)
     used = approvals.consume(ctx.root, event.session_id, event.command, minutes, file=approvals.ACTIONS)
     if used:
@@ -379,6 +407,9 @@ def check_git(event: HookEvent, ctx: Context, policy: dict, found: Optional[targ
     """A git command that changes a repository waits for a person (1.9.4, step 3): the same card as an outside call. The call is an entry of the action approvals with `system: "git"` (`core.gitcard`); the agent is told the handle only,
     runs `harness wait --approval <handle>` and, once the person approved on the board, the same command once more. An approval that is there is used up and the call goes through (`kind: git-approved`: the run is noted at the end of the
     judgement, `note_git_run`). A call that the target policy being unreadable would refuse is refused here, before anything is stored (a request for a call that ends refused would be a card nobody can answer)."""
+    refused = worker_no_card(event, ctx, getattr(git, "why", "") or "")
+    if refused is not None:
+        return refused
     minutes = approvals.minutes(policy)
     used = approvals.consume(ctx.root, event.session_id, event.command, minutes, file=approvals.ACTIONS)
     if used:
@@ -407,7 +438,7 @@ def target_refusal(event: HookEvent, ctx: Context, policy: dict, unreadable: Bas
     return targetfault.check(event, ctx, policy, WRITE_KINDS, file, problem)
 
 
-HELD_KINDS = ("git-approval", "terminal-approval")  # the gate's `kind` of a call it holds as a card of its own (not an outside call)
+HELD_KINDS = ("git-approval", "terminal-approval", "worker-held")  # the gate's `kind` of a call it holds as a card of its own (not an outside call)
 
 
 def note_git_run(event: HookEvent, ctx: Context, decided: Optional[Decision]) -> None:
@@ -1471,7 +1502,9 @@ def park_worker_call(event: HookEvent, ctx: Context, decided: Decision) -> None:
             autorunfiles.tally_add(ctx.root, task, "denied", call=call)
             return
         summary = event.command or ", ".join(event.paths) or event.tool_name
-        autorunfiles.park_held_call(ctx.root, task, event.tool_name, summary, denied=not held, call=call)
+        worker_held = kind == "worker-held"  # (autorun fence) a call only the person could approve: the step is parked at once, with the gate's reason
+        parks = worker_held and autorunfiles.child_type(ctx.root, event.surface, ctx.state) in ("", "worker")  # a reviewer's or a reader's refusal parks no step
+        autorunfiles.park_held_call(ctx.root, task, event.tool_name, summary, denied=not held, call=call, why=str(decided.facts.get("why") or "") if worker_held else "", park=parks)
     except Exception:  # noqa: BLE001
         pass
 

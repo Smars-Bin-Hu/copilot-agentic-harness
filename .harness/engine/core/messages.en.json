@@ -3378,8 +3378,6 @@
   "plan.req.unconfirmed": "The requirement ({req}) is not confirmed, or changed since you confirmed it: a plan cannot be approved on it. Read it and confirm it first (\"{@board.action.confirm-req}\" on the task page), then approve the plan.",
   "plan.req.unwritten": "The requirement ({req}) is not written yet: a plan cannot be approved before it is. Ask the agent to write it.",
   "task.waiting.req": "the requirement waits for your confirmation",
-  "board.plan.nowake": "I will switch autorun on next: do not wake the agent",
-  "board.plan.nowake.tip": "The plan is approved, but the board sends the agent no message. Use this when you start the task with autorun on.",
   "board.nowake": "Do not wake the agent: I will tell it myself",
   "board.nowake.tip": "The decision is made, but the board sends the agent no message. The card \"tell the agent to go on\" stays: press it when you are ready.",
   "task.step.approve_req": "The user has not confirmed the requirement yet, so the plan cannot be approved. Give the user the links [REQ.md]({req}) and [PLAN.md]({plan}); the person confirms the requirement and approves the plan on the board; the person does not run a command for it. {dev} cannot be written before that; meanwhile write only notes, RCA, design and read-only queries, at the root of {task}/.",
@@ -8275,5 +8273,14 @@
   "desk.trace.rule.autorun-call": "autorun call",
   "desk.trace.rule.autorun-claim": "autorun claim",
   "desk.trace.rule.autorun-plan": "autorun plan",
-  "desk.trace.rule.autorun-write": "autorun write"
+  "desk.trace.rule.autorun-write": "autorun write",
+  "gate.worker.held": "This command needs the user's approval ({why}), and a subagent's call is never given to the user: refused. Command: {command_line}\nDo not run it again and do not reach the same result another way (another program, a script, a different spelling). If the step can be done another way that needs no approval, do it and reply as usual. If not, stop and end your reply with the line `REFUSED: {command_line} | {why}`: the step waits for the user, and the run goes on.",
+  "gate.worker.held.stop": "This command needs the user's approval ({why}), and a subagent's call is never given to the user: refused. Command: {command_line}\nThis is refusal {count} in this step: stop now and try nothing else. End your reply with the line `REFUSED: {command_line} | {why}`: the step waits for the user, and the run goes on.",
+  "autorun.why.blocked": "the steps left need a command only you can approve",
+  "desk.autorun.blocked": "{n} step(s) blocked",
+  "desk.autorun.blocked.step": "Step {n}",
+  "desk.autorun.blocked.why": "Refused: {why}",
+  "desk.autorun.blocked.next": "Ask the agent in the chat to do this step: the gate gives you its card to approve",
+  "ui.form.code.autorun": "Switch autorun on",
+  "ui.form.code.autorun.tip": "After the approval, the task's Subagents window opens with Autorun ticked; you check the picks and press Start. The agent is not woken."
 }

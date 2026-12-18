@@ -3378,8 +3378,6 @@
   "plan.req.unconfirmed": "需求（{req}）还没有确认，或者确认后又改了：计划不能建立在它上面批准。先读需求并确认（任务页上的“{@board.action.confirm-req}”），再批准计划。",
   "plan.req.unwritten": "需求（{req}）还没有写：写好之前不能批准计划。让 agent 先写需求。",
   "task.waiting.req": "等你确认需求",
-  "board.plan.nowake": "接下来我会开 autorun：不要唤醒 agent",
-  "board.plan.nowake.tip": "批准计划，但 board 不给 agent 发消息。准备用 autorun on 启动任务时勾选。",
   "board.nowake": "不要唤醒 agent：我自己告诉它",
   "board.nowake.tip": "决定生效，但 board 不给 agent 发消息。“让 agent 继续”的卡片会留着，准备好了再点它。",
   "task.step.approve_req": "用户还没有确认需求，所以计划还不能批准。给用户 [REQ.md]({req}) 和 [PLAN.md]({plan}) 两个链接；由用户在看板上确认需求、批准计划；不要让用户为这件事运行命令。在那之前 {dev} 不能写；这期间只写笔记、RCA、设计和只读查询，放在 {task}/ 根目录。",
@@ -8275,5 +8273,14 @@
   "desk.trace.rule.autorun-call": "autorun 的调用",
   "desk.trace.rule.autorun-claim": "autorun 的认领",
   "desk.trace.rule.autorun-plan": "autorun 的计划",
-  "desk.trace.rule.autorun-write": "autorun 的写入"
+  "desk.trace.rule.autorun-write": "autorun 的写入",
+  "gate.worker.held": "这条命令需要用户批准（{why}），而 subagent 的调用不会交给用户批：已拒绝。命令：{command_line}\n不要再跑它，也不要换个办法达到同样结果（换程序、写脚本、换写法）。如果这一步有不需要批准的做法，就照做并照常回复。没有的话，停下，回复末尾写一行 `REFUSED: {command_line} | {why}`：这一步留给用户，run 继续。",
+  "gate.worker.held.stop": "这条命令需要用户批准（{why}），而 subagent 的调用不会交给用户批：已拒绝。命令：{command_line}\n这一步已经被拒 {count} 次：现在停下，不要再试别的办法。回复末尾写一行 `REFUSED: {command_line} | {why}`：这一步留给用户，run 继续。",
+  "autorun.why.blocked": "剩下的步骤要跑只有你能批的命令",
+  "desk.autorun.blocked": "{n} 步卡住",
+  "desk.autorun.blocked.step": "第 {n} 步",
+  "desk.autorun.blocked.why": "被拒：{why}",
+  "desk.autorun.blocked.next": "在聊天里让 agent 做这一步，门会出卡给你批",
+  "ui.form.code.autorun": "开启 autorun",
+  "ui.form.code.autorun.tip": "批准后打开这个任务的 Subagents 窗口，Autorun 已勾上；你看一下选项再按开始。不唤醒 agent。"
 }

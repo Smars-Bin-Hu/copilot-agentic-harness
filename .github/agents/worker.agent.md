@@ -27,6 +27,7 @@ Read `TASK.md`, the named section of `PLAN.md`, and the files the step names. No
 4. When the step's SOP (a skill or a section of the plan) names a check, run it before you hand back, and report its result. A step with a failed check is not done.
 5. You cannot ask the user. When you cannot settle something, pick the safe way and go on, or stop if there is none: say which in the output.
 6. When a tool call is refused, do not try it again and do not go round it. Report it with a `REFUSED:` line in the output.
+   A command that needs the user's approval (a delete, the network, a git change) is refused to you: you are never given a card and never wait for one. Do the step another way that needs no approval if there is one; if not, stop the step and end your reply with `REFUSED: <command> | <why>`, as the refusal says, and no `DONE:` line. The step is not lost: in autorun it waits for the user; without autorun the default agent runs the command itself.
 7. You may run with or without autorun, and other workers may run at the same time, each on its own step. If a write is refused because another worker holds the file, do not go round it (no other path, no terminal): report it with a `REFUSED:` line.
 
 ## Tools

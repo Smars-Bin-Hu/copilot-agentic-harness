@@ -65,6 +65,7 @@ Everything that waits for you is a card on the task page and in the super agent:
 - **You** press **View**, read the command and its code, type the code and press **Approve**, or press **Do not approve**. A wrong code is refused at once: nothing is approved and nothing is held. The super agent's card shows what the call does, where, and the command (a long line cut at 110 characters, every line of a command of several lines); the code, and the whole command with what it reads, show after **View**.
 - **The agent** gets a handle (`W-...`), never the code. It runs `harness wait --approval <handle>` in the foreground (a wait in the background is refused, because its end would start a turn that costs Credits). After your yes it runs the same command once more.
 - **The record**: the call is written to `.task/calls.jsonl` with how it was approved.
+- **A subagent never gets a card** (the autorun fence). An approval belongs to the session that asked, and a subagent's session ends with its call, so its card could never be used and would stand on the board as a wait for nothing. The gate refuses such a call of a subagent, tells it to do the step another way or stop and report `REFUSED: <command> | <why>`, and from its third refusal in one call tells it to stop. In autorun the step is parked with the reason and the run goes on; with autorun off the default agent runs the command itself and the card is its own. A test reads the gate's code and fails when a function that makes a card does not refuse a subagent first.
 
 ### Git in three tiers (1.9.4)
 

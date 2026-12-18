@@ -317,4 +317,4 @@ def view(root: Path, task: str) -> Dict[str, Any]:
         call.setdefault("files_hook_only", False)
     running = {row.get("step"): row.get("call") for row in calls if row.get("result") == "running"}
     steps = [step_row(step, running.get(step["n"])) for step in steps_of(root, task)]
-    return {"steps": steps, "checkpoints": taskreview.checkpoints(root, task, data), "questions": [question_row(item) for item in questions_of(root, task)], "calls": calls, "status": status_of(data, running=autorun.open_workers(data), root=root, task=task)}
+    return {"steps": steps, "checkpoints": taskreview.checkpoints(root, task, data), "questions": [question_row(item) for item in questions_of(root, task) if not item["held"]], "calls": calls, "status": status_of(data, running=autorun.open_workers(data), root=root, task=task)}

@@ -706,7 +706,7 @@ class BudgetTests(AutorunCase):
             for language in ("en", "zh"):
                 self.assertIn(f"autorun.why.{why}", messages.table(language))
         self.assertNotIn("autorun.why.denied", messages.table("en"))
-        self.assertEqual(autorun.STOPS, ("done", "budget", "integrity", "person", "agent", "error"))
+        self.assertEqual(autorun.STOPS, ("done", "budget", "integrity", "person", "agent", "error", "blocked"))
         for old in ("denied", *autorun.OLD_REASONS):  # a new stop may use none of them
             with self.assertRaises(ValueError):
                 autorun.stop_in({"autorun": {}, "events": [], "round": 1}, old)

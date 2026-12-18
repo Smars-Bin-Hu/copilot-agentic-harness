@@ -946,6 +946,68 @@ class HeldCallTests(HookCase):
         self.write("TODO.md", session=CHILD)
         self.assertEqual(self.questions(), [])
 
+    def test_a_workers_command_only_the_person_could_approve_parks_its_step_with_the_reason(self) -> None:  # autorun fence
+        self.prepare()
+        self.on()
+        self.call()
+        self.child()
+        data = pre_tool(CHILD, "run_in_terminal", {"command": "rm -r build", "explanation": "t", "isBackground": False})
+        data["cwd"] = str(self.repo_b)
+        out = self.hook(data)
+        self.assertEqual(self.decision(out), "deny")
+        self.assertIn("REFUSED: rm -r build", self.reason(out))
+        (item,) = self.questions()
+        self.assertEqual((item["step"], item["held"], item["took"]), (1, True, "held"))
+        self.assertTrue(item["why"], "the gate's reason is kept for the closing list")
+        self.assertTrue(autorun.steps_of(self.root, TASK)[0]["parked"], "the step is parked at once; the agent ticks it if the worker finds another way")
+        self.assertEqual(autorun.blocked_of(self.root, TASK), [{"step": 1, "command": "rm -r build", "why": item["why"]}])
+        self.assertEqual(autorun.status(self.root, TASK)["questions_open"], 0, "a held line is no question for the person")
+
+    def test_a_run_left_with_only_blocked_steps_ends_blocked_and_a_real_question_is_asked_first(self) -> None:  # autorun fence
+        self.prepare(review=False)
+        self.on()
+        (self.task / "TODO.md").write_text("# TODO\n\n- [x] 改 a.sql\n- [ ] 写测试说明\n", encoding="utf-8")
+        autorun.park_held_call(self.root, TASK, "bash", "rm -r build", why="删除文件", park=True)
+        autorun.append_question(self.root, TASK, 1, "哪个时区？", took="UTC")  # a real question of a done step: open until answered
+        self.run_cli("task", "review", "self", "--verdict", "PASS", "--note", "ok")
+        self.stop()
+        self.assertEqual(self.run_state()["state"], "questions", "a question for the person is asked first")
+        (asked,) = [item for item in self.questions() if not item["held"]]
+        autorun.answer(self.root, NAME, [{"id": asked["id"], "text": "UTC"}], interactive=True)
+        self.assertEqual(self.run_state()["state"], "on", "answered: the run goes on; the blocked step stays parked")
+        self.assertTrue(autorun.steps_of(self.root, TASK)[1]["parked"])
+        self.stop()
+        self.assertEqual((self.run_state()["state"], self.run_state()["stopped"]["why"]), ("off", "blocked"))
+        from modules.task import autorun_board
+
+        card = autorun_board.card(self.root, TASK)
+        self.assertEqual(card["blocked"], [{"step": 2, "command": "rm -r build", "why": "删除文件"}])
+        self.assertTrue(all(not item["text"].startswith("[held:") for item in card["questions"]), "the Answers window never shows a held line")
+
+    def test_an_answered_question_reopens_a_step_that_also_has_a_held_line_and_a_held_line_alone_keeps_it_parked(self) -> None:  # autorun fence, review round 1
+        self.prepare(review=False)
+        self.on()
+        autorun.park_held_call(self.root, TASK, "bash", "rm -r build", why="删除文件", park=True)  # step 1
+        self.assertEqual(autorun.reopen_answered(self.root, TASK), [], "a held line alone: the step stays blocked")
+        autorun.append_question(self.root, TASK, 1, "用哪个目录？", took="none")
+        (asked,) = [item for item in self.questions() if not item["held"]]
+        autorun.answer(self.root, NAME, [{"id": asked["id"], "text": "DEV/out"}], interactive=True)
+        self.assertFalse(autorun.steps_of(self.root, TASK)[0]["parked"], "the person answered its question: the step is tried again")
+
+    def test_a_reviewers_refusal_parks_no_step(self) -> None:  # autorun fence, review round 1: only a worker's step is parked
+        self.prepare()
+        self.on()
+        self.child()
+        update_state(self.root, "vscode", SESSION, lambda state: state.setdefault("subagents", {}).setdefault("active", []).append({"agent_id": "agent-reviewer-1", "at": "2026-12-17T00:00:00+00:00", "agent_type": "reviewer", "child_session_id": CHILD}))  # as the parent records a reviewer
+        data = pre_tool(CHILD, "run_in_terminal", {"command": "rm -r build", "explanation": "t", "isBackground": False})
+        data["cwd"] = str(self.repo_b)
+        self.assertEqual(self.decision(self.hook(data)), "deny")
+        self.assertFalse(any(step["parked"] for step in autorun.steps_of(self.root, TASK)))
+
+    def test_a_reply_with_refused_and_no_done_is_not_done_in_the_ledger(self) -> None:
+        self.assertEqual(autorun.reply_result("REFUSED: rm -r build | 删除文件"), "parked")
+        self.assertEqual(autorun.reply_result("DONE: x | files: a | check: none\nREFUSED: DEV/b.sql | held"), "done")
+
     def test_park_held_call_unit(self) -> None:
         self.prepare()
         self.on()

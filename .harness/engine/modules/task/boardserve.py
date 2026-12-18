@@ -2303,7 +2303,7 @@ class Board:
                 raise refusal from None
 
     def act(self, action: str, task: str, step: str, code: str = "", n: Any = None, env_name: str = "", who: str = "", reason: str = "", note: str = "", seen: Any = None, void: bool = False, voids: Any = None, no_wake: bool = False, words: str = "", think: Any = None, only: Any = None, push: Any = None, pr: Any = None) -> Dict[str, Any]:
-        """Run one action. `no_wake` (approve-plan only, 1.8): the person will switch autorun on next, so the board sends the agent nothing. `words` and `think` (1.9, an approval that wakes the agent): what the person
+        """Run one action. `no_wake` (an approval of `WAKING`; 1.8 for the plan, then the requirement and the promote too): the board sends the agent nothing; the "go on" card stays for the person. `words` and `think` (1.9, an approval that wakes the agent): what the person
         adds for the agent, sent with the go-on message, and the thinking level to keep on the task from now. Both are checked before the approval is made, and neither is used with `no_wake`. `step`: `preview` or `act` for an approval; pause and resume act at once. `env_name` and `who` (agent or person) are for `test runner` only; `reason` and `note` for `dismiss action`;
         `seen` for `approve-action` only: what the person saw when they pressed View (`outbox.approve_action`)."""
         if step == "act" and not no_wake and (words or think is not None):
@@ -2433,10 +2433,10 @@ class Board:
         armed = step == "act" and action == "approve-plan" and not no_wake and self.autorun_armed(str(result.get("task") or task))  # 1.9.2 (N2): "Autorun after the plan is approved" was chosen in New task
         if armed:
             no_wake = True  # the agent is not woken as for a plain approval: autorun starts it with its own order (or, when autorun cannot start, `autorun_after_plan` wakes it as before)
-        if step == "act" and action == "approve-plan" and no_wake:  # 1.8: the plan is approved, the agent is not woken: the person starts autorun next. The task notes it; the "go on" mark stays
+        if step == "act" and action in WAKING and no_wake:  # 1.8: the plan is approved, the agent is not woken: the person starts autorun next, or does something else first (also for the requirement and the promote). The task notes it; the "go on" mark stays
             try:
                 with task_ops.locked(self.root, task_ops.resolve(self.root, str(result.get("task") or task))) as held:
-                    task_ops.note(held, "approve-plan-nowake", "no message sent to the agent")
+                    task_ops.note(held, action + "-nowake", "no message sent to the agent")
             except Exception:  # noqa: BLE001 - the plan is approved; a missing line must not undo it
                 pass
             result["agent"] = "none"

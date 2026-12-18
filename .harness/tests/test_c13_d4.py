@@ -516,6 +516,30 @@ class ApprovalsWakeTheAgentTests(AcceptCase):
         self.assertIn("approve-plan-nowake", [event["what"] for event in self.data()["events"]])
         self.assertEqual(self.waiting_why(), "go-plan", "the card still offers the button, for the person who changes their mind")
 
+    def test_confirming_the_requirement_with_no_wake_sends_nothing_and_the_task_notes_it(self) -> None:
+        self.write_req()
+        self.stopped()
+        code = hashlib.sha256((self.task / "REQ.md").read_text(encoding="utf-8").encode("utf-8")).hexdigest()[:6]
+        done = self.board.act("confirm-req", NAME, "act", code=code, no_wake=True)
+        self.assertEqual(done["agent"], "none")
+        self.assertIsNone(getattr(self.board, "woken", None))
+        self.assertEqual(self.link.sent, [])
+        self.assertIn("confirm-req-nowake", [event["what"] for event in self.data()["events"]])
+        self.assertEqual(self.waiting_why(), "go-req", "the card still offers the button")
+
+    def test_approving_the_promote_with_no_wake_sends_nothing_and_the_task_notes_it(self) -> None:
+        self.ready()
+        self.fetch("repo_b/src/a.sql")
+        self.dev("repo_b/src/a.sql", "select 1, 2;\n")
+        self.run_cli("task", "promote", "--dry-run")
+        self.stopped()
+        done = self.board.act("approve-promote", NAME, "act", code=self.data()["promote"]["plan_sha256"][:6], no_wake=True)
+        self.assertEqual(done["agent"], "none")
+        self.assertIsNone(getattr(self.board, "woken", None))
+        self.assertEqual(self.link.sent, [])
+        self.assertIn("approve-promote-nowake", [event["what"] for event in self.data()["events"]])
+        self.assertEqual(self.waiting_why(), "go-promote", "the card still offers the button")
+
     def test_approving_the_promote_wakes_the_agent(self) -> None:
         self.ready()
         self.fetch("repo_b/src/a.sql")

@@ -3940,7 +3940,7 @@ class Board:
             now = task_ops.read(self.root, task_ops.resolve(self.root, task)) or {}
             if not autorun.is_live(now):
                 needs = autorun.needs(self.root, task_ops.resolve(self.root, task), now)
-                found["status"]["autorun_needs"] = {"needs": needs, "words": autorun.requirements(self.root, task_ops.resolve(self.root, task), now, page=True), "ask": autorun.ask_text(needs)} if needs else None
+                found["status"]["autorun_needs"] = {"needs": needs, "words": autorun.requirements(self.root, task_ops.resolve(self.root, task), now, page=True), "ask": autorun.ask_text(needs), "conns": "conn" in needs} if needs else None
         except Exception:  # noqa: BLE001 - a helper: the window then learns it from the refusal of Apply
             pass
         return found

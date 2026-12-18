@@ -224,7 +224,10 @@ const SUBAGENTS = (function () {
         ACTIONS.call("/api/send", {task: ctx.task, kind: "answer", body: found.ask, lang: "", note: ""}, {act: "ask"}).then(() => { ask.textContent = t("desk.sa.ask.sent"); SERVE.done(); },
           (error) => { ask.disabled = false; ask.textContent = t("desk.sa.ask"); said.replaceChildren(...SERVE.reasons((error && error.message) || String(error))); });
       });
-      said.replaceChildren(line, found && found.ask ? ask : "");
+      const conns = found && (found.conns || (found.needs || []).includes("conn")) && typeof window.OPEN_TASK_SETTINGS === "function";  // (smars-beta) the plan's connections are not open: the This task window opens them
+      const open = conns ? h("button", {type: "button", class: "act sgd-ask", title: t("desk.sa.conn.open.tip")}, t("desk.sa.conn.open")) : "";
+      if (open) open.addEventListener("click", () => { win.close(); window.OPEN_TASK_SETTINGS(); });
+      said.replaceChildren(line, found && found.ask ? ask : "", open);
     }
     // the inputs
     swRv.addEventListener("change", () => { S.rv = swRv.checked ? Math.max(1, was.rv || 1) : 0; said.textContent = ""; draw(); });

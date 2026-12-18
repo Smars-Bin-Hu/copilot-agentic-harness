@@ -9,7 +9,7 @@ import argparse
 import json
 import unittest
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 from unittest import mock
 
 import support  # noqa: F401  (puts the engine on sys.path)
@@ -18,11 +18,12 @@ import test_autorun_board
 import test_boardacts
 from support import pre_tool
 from taskcase import NAME, SESSION, TASK
+from test_autorun import TODO
 from test_autorun_hooks import AGENTS
 from test_vslink import until
 from test_autorun_spend import Home
 
-from core import copilot_events
+from core import copilot_events, messages
 from core.autorunfiles import state_dir
 from core.paths import cli_command
 from modules.task import autorun, boardserve, commands, common, subagents, task as task_ops, taskagents
@@ -512,17 +513,62 @@ class AutorunTests(SubCase):
 
 
 class InjectTests(SubCase):
-    """Step 13: the default agent is told about the workers switch while workers is 2 or more."""
+    """Step 13: the default agent is told about the workers switch while workers is 2 or more. What it is told goes by what it can do now (2026-12-18): the steps first, then the choice, and under autorun the call format alone."""
+
+    KEYS = ("subagents.inject", "subagents.inject.plan", "subagents.inject.choice")
+
+    def told(self, n: int = 2) -> List[str]:
+        text = self.context(self.prompt("go on"))
+        return [key for key in self.KEYS if subagents.say(key, n=n) in text]
 
     def test_the_line_is_in_the_prompt_context_only_with_workers_of_two_or_more(self) -> None:
         self.prepare()
-        line = subagents.say("subagents.inject", n=2)
         self.set(workers=2)
-        self.assertIn(line, self.context(self.prompt("go on")))
+        self.assertEqual(self.told(), ["subagents.inject.choice"])
         self.set(workers=1)
-        self.assertNotIn(line[:30], self.context(self.prompt("go on")))
+        text = self.context(self.prompt("go on"))
+        for key in self.KEYS:
+            self.assertNotIn(subagents.say(key, n=2)[:12], text, key)
         self.set(workers=3)
-        self.assertIn(subagents.say("subagents.inject", n=3), self.context(self.prompt("go on")))
+        self.assertEqual(self.told(3), ["subagents.inject.choice"])
+
+    def test_before_a_step_can_go_to_a_worker_one_short_line_asks_for_steps_that_stand_alone(self) -> None:
+        self.new()
+        self.set(workers=2)
+        self.assertEqual(self.told(), ["subagents.inject.plan"], "no plan, the template's TODO.md")
+        (self.task / "TODO.md").write_text(TODO, encoding="utf-8")
+        self.assertEqual(self.told(), ["subagents.inject.plan"], "no plan yet, though TODO.md has an open step")
+        self.write_plan()
+        self.assertEqual(self.told(), ["subagents.inject.plan"], "the plan waits for its approval")
+        line = messages.table("en")["subagents.inject.plan"]
+        self.assertIn("(files: ...)", line)
+        self.assertLess(len(line.split()), 60)
+
+    def test_with_an_approved_plan_and_open_steps_the_choice_comes_first_then_the_call_format(self) -> None:
+        self.prepare()
+        self.set(workers=2)
+        self.assertEqual(self.told(), ["subagents.inject.choice"])
+        for lang in ("en", "zh"):
+            table = messages.table(lang)
+            head = table["subagents.inject.choice"].split("`Who does it:")[0]
+            self.assertNotIn("TODO.md", head, "the choice and the line in LOG.md are said before the call format")
+            self.assertIn("LOG.md", head)
+            self.assertIn("(files: ...)", table["subagents.inject.choice"])
+        english = messages.table("en")
+        self.assertLessEqual(len(english["subagents.inject.choice"].split()), len(english["subagents.inject"].split()), "no more words on a prompt than before")
+        chinese = messages.table("zh")
+        self.assertLessEqual(len(chinese["subagents.inject.choice"]), len(chinese["subagents.inject"]), "nor more characters in Chinese")
+        (self.task / "TODO.md").write_text("# TODO\n\n- [x] 改 a.sql\n", encoding="utf-8")
+        self.assertEqual(self.told(), ["subagents.inject.plan"], "every step is ticked: nothing can go to a worker")
+        for lang in ("en", "zh"):
+            for words in ("yet", "When you write", "after the plan", "写 TODO.md 时", "还不能"):
+                self.assertNotIn(words, messages.table(lang)["subagents.inject.plan"], "the short line also holds when the work is done: it does not say the plan or the steps are still to come")
+
+    def test_a_run_that_is_on_keeps_the_call_format_and_is_told_no_choice(self) -> None:
+        self.prepare()
+        self.set(workers=2)
+        self.on()
+        self.assertEqual(self.told(), ["subagents.inject"])
 
 
 class PolicyTests(unittest.TestCase):

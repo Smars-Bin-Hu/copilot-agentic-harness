@@ -195,9 +195,18 @@ class WhereRuleTests(TaskCase):
             if other != where:
                 self.assertNotIn(task_ops.say(other, task=TASK, req=task_ops.say("task.inject.where.req")), text, other)
 
+    def test_a_task_with_no_todo_file_is_not_told_to_write_its_steps(self) -> None:
+        self.new("--tier", "light")
+        self.assertFalse((self.task / "TODO.md").exists())
+        self.assertEqual(task_ops.plan_todo_text(self.root, TASK), "")
+        self.assertNotIn("TODO.md", self.told())
+
     def test_only_the_approved_step_shortens_the_rule_and_no_fact_is_lost(self) -> None:
         self.new()
-        self.check("task.inject.where", "task.step.plan", finish=task_ops.finish_text(TASK, self.data()))
+        todo = task_ops.plan_todo_text(self.root, TASK)
+        self.assertIn(f"{TASK}/TODO.md", todo)  # the steps are asked for with the plan, in the same sentence
+        self.assertIn("(files: ", todo)
+        self.check("task.inject.where", "task.step.plan", finish=task_ops.finish_text(TASK, self.data()), todo=todo)
         self.write_plan()
         self.write_req()
         self.check("task.inject.where", "task.step.approve_req")

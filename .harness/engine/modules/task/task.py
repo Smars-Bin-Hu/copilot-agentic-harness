@@ -422,6 +422,11 @@ def step_of(root: Path, task: str, data: Dict[str, Any]) -> str:
     return "approved"
 
 
+def plan_todo_text(root: Path, task: str) -> str:
+    """The part of the plan step about TODO.md: the steps are written with the plan, in the form a worker or a run takes them. Empty for a task that has no TODO.md (below the full tier)."""
+    return say("task.step.plan.todo", todo=f"{task}/{tasks.TODO_FILE}") if (tasks.task_dir(root, task) / tasks.TODO_FILE).is_file() else ""
+
+
 def _next_step(root: Path, task: str, data: Dict[str, Any]) -> str:
     plan, dev = f"{task}/{tasks.PLAN_NAME}", f"{task}/{tasks.DEV_NAME}"
     finish = finish_text(task, data)
@@ -437,7 +442,7 @@ def _next_step(root: Path, task: str, data: Dict[str, Any]) -> str:
     if step == "test":
         return say("task.step.test", task=task) + page
     if step == "plan":
-        return say("task.step.plan", plan=plan, dev=dev, task=task, finish=finish) + page
+        return say("task.step.plan", plan=plan, dev=dev, task=task, finish=finish, todo=plan_todo_text(root, task)) + page
     if step == "approve_req":
         return say("task.step.approve_req", plan=plan, req=f"{task}/{tasks.REQ_FILE}", dev=dev, task=task, name=name_of(task)) + page
     if step == "approve":

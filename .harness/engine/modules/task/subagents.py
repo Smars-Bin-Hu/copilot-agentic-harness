@@ -71,6 +71,17 @@ def workers_of(data: Dict[str, Any]) -> int:
     return state_of(data)["workers"]
 
 
+def inject_key(root: Path, task: str, data: Dict[str, Any]) -> str:
+    """What the main agent is told on a prompt while workers is 2 or more, by what it can do now (the fix task of 2026-12-18 was told the call format in every stage, never that the steps come first and that the choice is its own):
+    `subagents.inject`, the call format, while autorun is on (the main agent hands every step out: unchanged); `subagents.inject.plan`, one short line, while no step can go to a worker (no plan, a plan that waits for its approval, or no open step in TODO.md, also when every step is ticked:
+    the facts that keep autorun from starting, `autorun.needs`); `subagents.inject.choice` otherwise: who does a step is the agent's choice, then the call format."""
+    from . import autorun  # it needs this module
+
+    if autorun.is_on(data):
+        return "subagents.inject"
+    return "subagents.inject.plan" if {"plan", "approval", "todo"} & set(autorun.needs(root, task, data)) else "subagents.inject.choice"
+
+
 def credits_of(data: Dict[str, Any]) -> Optional[int]:
     return state_of(data)["credits"]
 

@@ -47,6 +47,10 @@ class FilesCase(TaskCase):
         self.hook(payload("UserPromptSubmit", SESSION, prompt=text))
         time.sleep(0.02)  # the files of this prompt are written after its start
 
+    def steps(self, text: str = "- [ ] change a.sql (files: DEV/repo_b/src/a.sql)\n") -> None:
+        """TODO.md with the plan's steps, as the plan step asks: the template alone is a problem of its own (`TodoStepsTests`)."""
+        (self.task / "TODO.md").write_text("# TODO\n\n" + text, encoding="utf-8")
+
     def req_text(self) -> str:
         return (self.task / "REQ.md").read_text(encoding="utf-8")
 
@@ -210,6 +214,7 @@ class LapseTests(FilesCase):
         self.new()
         self.fill_req()
         self.write_plan()
+        self.steps()
         self.approve_plan()
         self.next_prompt()
 
@@ -240,6 +245,7 @@ class LapseTests(FilesCase):
     def test_a_plan_not_approved_yet_is_no_lapse(self) -> None:
         self.new()
         self.fill_req()
+        self.steps()
         self.next_prompt()
         self.write_plan()
         self.wrote("PLAN.md")
@@ -402,9 +408,66 @@ class AutorunTests(FilesCase):
     def test_a_task_with_autorun_not_armed_is_left_alone(self) -> None:
         self.new()
         self.fill_req()
+        self.steps()
         self.next_prompt()
         self.write_plan()
         self.wrote("PLAN.md")
+        self.assertEqual(self.stop(), {})
+
+
+class TodoStepsTests(FilesCase):
+    """The plan is written and TODO.md is still the template: said once at Stop, so the steps are there before the person approves (a task built with an empty TODO.md gives a worker nothing to take)."""
+
+    def planned(self) -> None:
+        self.new()
+        self.fill_req()
+        self.next_prompt()
+        self.write_plan()
+        self.wrote("PLAN.md")
+
+    def test_a_plan_with_no_step_in_todo_is_said_in_one_line(self) -> None:
+        self.planned()
+        pushed = self.stop()
+        self.assertEqual(pushed["decision"], "block")
+        self.assertEqual(pushed["reason"], messages.text("files.todo.empty", plan=f"{TASK}/PLAN.md", todo=f"{TASK}/TODO.md"))
+        self.assertIn("(files: ", pushed["reason"])
+
+    def test_nothing_is_said_when_the_steps_are_there_ticked_or_not(self) -> None:
+        for steps in ("- [ ] add the column (files: DEV/repo_b/a.sql)\n- [ ] add the view\n", "- [x] add the column\n", "- [?] add the column\n"):
+            with self.subTest(steps=steps):
+                self.planned()
+                self.steps(steps)
+                self.assertEqual(self.stop(), {})
+                self.tearDown()
+                self.setUp()
+
+    def test_an_armed_autorun_says_it_once_in_its_own_line(self) -> None:
+        self.new()
+        self.fill_req()
+        self.set_data(**{tasklife.AUTORUN_PLAN_KEY: {"at": utc_now()}})
+        self.next_prompt()
+        self.write_plan()
+        self.wrote("PLAN.md")
+        pushed = self.stop()
+        self.assertEqual(pushed["reason"].count("TODO.md"), 1, pushed["reason"])
+        self.assertNotIn("\n", pushed["reason"])
+        self.assertNotIn(messages.text("files.todo.empty", plan=f"{TASK}/PLAN.md", todo=f"{TASK}/TODO.md"), pushed["reason"])
+
+    def test_a_task_with_no_todo_file_and_a_prompt_that_wrote_no_plan_get_nothing(self) -> None:
+        self.new("--tier", "medium")
+        self.fill_req()
+        self.next_prompt()
+        self.write_plan()
+        self.wrote("PLAN.md")
+        self.assertFalse((self.task / "TODO.md").exists())
+        self.assertEqual(self.stop(), {})
+        self.tearDown()
+        self.setUp()
+        self.new()
+        self.fill_req()
+        self.write_plan()
+        self.bump(self.task / "PLAN.md", -60)  # written before this prompt
+        self.next_prompt()
         self.assertEqual(self.stop(), {})
 
 

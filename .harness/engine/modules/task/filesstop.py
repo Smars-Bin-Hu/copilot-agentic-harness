@@ -5,7 +5,7 @@ the person is sent to) and the person is refused a step; the agent only learns i
 once per prompt, at Stop, in one block with one line per problem: the file, what is wrong, how to fix it.
 
 Only files written in this prompt are judged: the edit tools record them (`relay["docs"]`, see `doc_of`); a file written by a shell command is found by its time
-(not before the prompt began, `relay["at"]`). The six checks:
+(not before the prompt began, `relay["at"]`). The seven checks:
 
   1. REQ.md holds template text (`tasks.req_unfilled_sections`), in every tier.
   2. PLAN.md was written after its approval, or REQ.md after the person confirmed it: the approval lapsed. Not after a delivery.
@@ -13,7 +13,9 @@ Only files written in this prompt are judged: the edit tools record them (`relay
   4. DEV/ or COMMIT-MESSAGE.md changed after the promote dry run: its plan no longer holds. Looked at by time first; only a file newer than the dry run makes the
      plan again (`task.make_plan` runs git).
   5. "Autorun after the plan is approved" is set and PLAN.md or TODO.md was written, but the run could not start for what the agent can write.
-  6. A test task: what a run gave was saved (`TEST/steps-<ENV>.md`, `TEST/given.txt`, `TEST/ran.txt`) and no results file of that environment is newer, so
+  6. PLAN.md was written and TODO.md holds no step: the plan step asks for both, and with no step a worker has nothing to take and a new session nothing to go on with (a fix task
+     on a work PC was approved and built with TODO.md still the template, 2026-12-18). Check 5 says it instead while "Autorun after the plan is approved" is set.
+  7. A test task: what a run gave was saved (`TEST/steps-<ENV>.md`, `TEST/given.txt`, `TEST/ran.txt`) and no results file of that environment is newer, so
      `task test record` did not run and the Test tab shows nothing of it. The rule is in the skill, but a long run loses it when the chat is compacted (2026-12-17).
 
 Nothing is said for a delivered task, a run that is on, a turn that asks the person a question, or with `files_reminder` off (`policy.py`).
@@ -182,6 +184,19 @@ def autorun_need(root: Path, task: str, data: Dict[str, Any], docs: set) -> List
     return [say("files.autorun.need", missing="; ".join(missing))] if missing else []
 
 
+def todo_no_steps(root: Path, task: str, data: Dict[str, Any], docs: set) -> List[str]:
+    """The plan was written in this prompt and TODO.md has no step line (the template's `<step 1>` is none). Not for a task with no TODO.md, not for a test task (it writes nothing back: its plan is not asked for),
+    and not while autorun is armed: `autorun_need` says it there."""
+    from core import autorunfiles
+    from . import tasklife
+
+    if "plan" not in docs or data.get("kind") == "test" or data.get(tasklife.AUTORUN_PLAN_KEY) or not (tasks.task_dir(root, task) / tasks.TODO_FILE).is_file():
+        return []
+    if not tasks.plan_digest(root, task) or autorunfiles.steps_of(root, task):
+        return []
+    return [say("files.todo.empty", plan=f"{task}/{tasks.PLAN_NAME}", todo=f"{task}/{tasks.TODO_FILE}")]
+
+
 def test_unrecorded(root: Path, task: str, data: Dict[str, Any], since: float) -> List[str]:
     """A test task saved what a run gave in this prompt and recorded no run of that environment after it. A steps file names its environment (`steps-IST.md`); given.txt and
     ran.txt name none: theirs is the one handed over to the person, else the first that has not passed. One stat for each file first: the guide is read only when one is new."""
@@ -211,7 +226,7 @@ def test_unrecorded(root: Path, task: str, data: Dict[str, Any], since: float) -
 
 
 def problems(root: Path, task: str, data: Dict[str, Any], state: Dict[str, Any]) -> List[str]:
-    """One line for each problem of the files written in this prompt, in the order of the six checks."""
+    """One line for each problem of the files written in this prompt, in the order of the seven checks."""
     docs = written(root, task, state)
     since = float(state.get("at") or 0)
     out: List[str] = []
@@ -221,5 +236,6 @@ def problems(root: Path, task: str, data: Dict[str, Any], state: Dict[str, Any])
     out += guide_part(root, task, data, docs, since)
     out += promote_stale(root, task, data, docs, since)
     out += autorun_need(root, task, data, docs)
+    out += todo_no_steps(root, task, data, docs)
     out += test_unrecorded(root, task, data, since)
     return out

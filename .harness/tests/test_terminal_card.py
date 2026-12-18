@@ -273,16 +273,14 @@ class WorkerNoCardTests(TerminalCardCase):
         self.assertEqual(row.get("kind"), "worker-held")
         self.assertNotEqual(tasklife.waiting(self.root, TASK, tasks.read(self.root, TASK)).get("why"), "outbox")
 
-    def test_the_third_refusal_in_a_workers_call_tells_it_to_stop_the_step(self) -> None:
+    def test_the_third_refusal_in_a_row_tells_it_to_stop_and_a_call_that_passes_starts_the_count_again(self) -> None:
         session = self.worker()
-        from core import autorunfiles
-
-        reasons = []
-        for command in ("rm -r build", "curl https://example.com/x", "pip install requests"):
-            reasons.append(self.term(command, session=session)["permissionDecisionReason"])
-            autorunfiles.tally_add(self.root, TASK, "held")  # what park_worker_call counts for the call that is open (this test has no ledger: the old single tally)
         stop = messages.text("gate.worker.held.stop", why="WHY", command_line="CMD", count=3).split("\n")[1].split("`")[0]  # the words before the first placeholder of its second line
-        self.assertEqual([stop in one for one in reasons], [False, False, True])
+        said = []
+        for command in ("rm -r build", "curl https://example.com/x", "ls", "pip install requests", "rm -r out", "curl https://example.com/y"):
+            out = self.term(command, session=session)
+            said.append((out.get("permissionDecision", "allow"), stop in out.get("permissionDecisionReason", "")))
+        self.assertEqual(said, [("deny", False), ("deny", False), ("allow", False), ("deny", False), ("deny", False), ("deny", True)], "ls passed: the two before it are not counted")
 
     def test_the_main_agent_still_gets_its_card(self) -> None:
         self.worker()

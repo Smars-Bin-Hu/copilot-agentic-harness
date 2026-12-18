@@ -61,11 +61,11 @@ class AppendTests(JournalCase):
         read = superjournal.read(self.root, superhome.local_day(MOMENT))
         self.assertEqual((len(read["lines"]), read["bad"]), (150, 0))
 
-    def test_secrets_are_taken_out_before_the_line_is_written_the_persons_words_too(self) -> None:
+    def test_the_persons_words_are_written_as_they_are_only_the_home_folder_replaced(self) -> None:
         self.put("home", said="my password=hunter22xyz and token=abcDEF123456", note="see /Users/someone/work/x")
         text = self.day_file().read_text(encoding="utf-8")
-        self.assertNotIn("hunter22xyz", text)
-        self.assertNotIn("abcDEF123456", text)
+        self.assertIn("hunter22xyz", text)
+        self.assertIn("abcDEF123456", text)
         self.assertNotIn("/Users/someone", text)
 
     def test_the_words_of_a_person_are_cut_to_300_characters(self) -> None:

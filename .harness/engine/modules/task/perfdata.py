@@ -68,7 +68,7 @@ def say(key: str, /, **values: Any) -> str:
 
 
 def clip(value: Any, limit: int) -> str:
-    text = redact.text(value)
+    text = redact.home(value)
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
@@ -86,7 +86,7 @@ def args_of(tool: str, arguments: Any) -> str:
     for key in ("path", "filePath", "file_path", "file"):
         if isinstance(arguments.get(key), str):
             extra = f" {arguments['view_range']}" if arguments.get("view_range") else ""
-            return redact.path(arguments[key]) + extra
+            return redact.home(arguments[key]) + extra
     if tool == "skill" and arguments.get("skill"):
         return f"skill {arguments['skill']}"
     return clip(json.dumps(arguments, ensure_ascii=False, sort_keys=True), ARGS_CHARS)

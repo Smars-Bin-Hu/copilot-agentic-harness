@@ -69,7 +69,7 @@ class WaitKindsTests(unittest.TestCase):
         self.assertLessEqual(len(long["result"]), chatask.MAX_RESULT)
         self.assertIn("row 499", long["result"])  # the end of it
         self.assertNotIn("row 400 ", long["result"])
-        self.assertNotIn("abcdefghijklmnop", long["result"])
+        self.assertIn("abcdefghijklmnop", long["result"])
         errored = dict(result_item(), toolCall=dict(result_item()["toolCall"], content=[], error={"message": "timed out"}))
         self.assertEqual(chatask.shown(errored)["result"], "timed out")
 
@@ -128,10 +128,10 @@ class ShownTests(unittest.TestCase):
         self.assertEqual(chatask.first_for([other], CHAT), (None, 0))
         self.assertEqual(chatask.first_for([confirm_item()], "ahp-chat:/other"), (None, 0))
 
-    def test_a_command_is_redacted_and_cut_before_it_is_shown(self) -> None:
+    def test_a_command_is_cut_before_it_is_shown_and_not_masked(self) -> None:
         shown = chatask.shown(confirm_item(command="curl -H 'Authorization: Bearer abcdefghijklmnop' --password hunter2hunter2 https://x"))
-        self.assertNotIn("abcdefghijklmnop", shown["command"])
-        self.assertNotIn("hunter2hunter2", shown["command"])
+        self.assertIn("abcdefghijklmnop", shown["command"])
+        self.assertIn("hunter2hunter2", shown["command"])
         long = chatask.shown(confirm_item(command="echo " + "word " * 500))
         self.assertLessEqual(len(long["command"]), chatask.MAX_COMMAND)
         self.assertTrue(long["command"].endswith("…"))
@@ -149,7 +149,7 @@ class ShownTests(unittest.TestCase):
         one = view["questions"][0]
         self.assertEqual((one["kind"], one["was"], one["title"], one["required"], one["options"]), ("other", "date", "Date", True, []))
         self.assertIn('"kind": "date"', one["raw"])  # the question as it came, for the Details of the card
-        self.assertNotIn("abcdefghijklmnop", one["raw"])  # redacted
+        self.assertIn("abcdefghijklmnop", one["raw"])  # shown as it is
         actions, line = chatask.answer_actions(odd, {"d": "next Monday"})
         self.assertEqual(actions[0], {"type": "chat/inputAnswerChanged", "requestId": "req-1", "questionId": "d", "answer": {"state": "submitted", "value": {"kind": "text", "value": "next Monday"}}})
         self.assertEqual(line, "Date: next Monday")
@@ -251,10 +251,10 @@ class ActionShapeTests(unittest.TestCase):
                     chatask.answer_actions(item, given)
                 self.assertEqual(caught.exception.code, code)
 
-    def test_the_line_for_the_history_is_redacted_and_cut(self) -> None:
+    def test_the_line_for_the_history_is_cut_and_not_masked(self) -> None:
         item = question_item(questions=[{"id": "t", "title": "Key", "kind": "text"}])
         _actions, line = chatask.answer_actions(item, {"t": "token=abcdefghijklmnop " + "y" * 600})
-        self.assertNotIn("abcdefghijklmnop", line)
+        self.assertIn("abcdefghijklmnop", line)
         self.assertLessEqual(len(line), chatask.MAX_LINE)
 
 
@@ -499,10 +499,10 @@ class ConfirmTests(AskCase):
         events = [event for event in self.data()["events"] if event["what"] == "confirm"]
         self.assertEqual(len(events), 1)
         self.assertTrue(events[0]["detail"].startswith("allow: bash python3 -c"))
-        self.assertNotIn("abcdefghijklmnop", events[0]["detail"])  # redacted
+        self.assertIn("abcdefghijklmnop", events[0]["detail"])  # shown as it is
         line = json.loads((self.root / TASK / ".task" / "sent.jsonl").read_text(encoding="utf-8").splitlines()[-1])
         self.assertEqual((line["kind"], line["decision"], line["tool_call_id"]), ("confirm", "allow", "call-1"))
-        self.assertNotIn("abcdefghijklmnop", json.dumps(line))
+        self.assertIn("abcdefghijklmnop", json.dumps(line))
         self.assertIsNone(self.vs.ask_of(TASK))  # it does not come back on the next page
 
     def test_a_result_is_sent_or_kept_with_the_result_action_and_the_history_says_which(self) -> None:
@@ -625,14 +625,14 @@ class AnswerTests(AskCase):
         self.assertIn("Colour: Blue", events[0]["detail"])
         self.assertIsNone(self.vs.ask_of(TASK))
 
-    def test_a_typed_answer_and_the_history_is_redacted(self) -> None:
+    def test_a_typed_answer_goes_whole_and_the_history_keeps_it(self) -> None:
         item = question_item(questions=[{"id": "t", "title": "Key", "kind": "text", "required": True}], message="What key?")
         self.wait_for(item)
         status, data, _ = self.asked("/api/answer", item, answers={"t": "token=abcdefghijklmnop"})
         self.assertEqual(status, 200, data)
         self.assertEqual(self.dispatched()[-1]["action"]["answers"]["t"]["value"], {"kind": "text", "value": "token=abcdefghijklmnop"})  # the host gets what the person typed
-        self.assertNotIn("abcdefghijklmnop", json.dumps(self.data()["events"]))  # the history does not keep it
-        self.assertNotIn("abcdefghijklmnop", (self.root / TASK / ".task" / "sent.jsonl").read_text(encoding="utf-8"))
+        self.assertIn("abcdefghijklmnop", json.dumps(self.data()["events"]))  # the history keeps it as it was
+        self.assertIn("abcdefghijklmnop", (self.root / TASK / ".task" / "sent.jsonl").read_text(encoding="utf-8"))
 
     def test_an_answer_that_does_not_fit_is_refused_and_nothing_is_sent(self) -> None:
         item = question_item(questions=[{"id": "q", "title": "Which", "kind": "single-select", "required": True, "options": [{"id": "a", "label": "A"}]}])

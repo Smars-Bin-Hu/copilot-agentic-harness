@@ -1,9 +1,9 @@
-"""What the Live tab shows of a chat (1.6, B88): the whole last turn that the cached state holds, redacted. Nothing here reads a file or the whole conversation (`items_of` can be given a turn the
+"""What the Live tab shows of a chat (1.6, B88): the whole last turn that the cached state holds, as it is (only the home folder name replaced, `redact.home`). Nothing here reads a file or the whole conversation (`items_of` can be given a turn the
 caller read from the stream file: the older steps and the earlier rounds).
 
 `build(state, marks, root, memo, have, rev)` gives the items of the last turn (see its docstring for `before`, the memo and the stubs); `latest` the newest few of the last turns (the steps of a subagent). Items, oldest first: agent text (`text`), tool calls (`tool`) and thinking (`think`). Every field of a tool call may be missing (the host does not always send
 `displayName`, `invocationMessage`, `pastTenseMessage`, `intention`, `toolInput` or `success`); a missing one is left out, never made up. The text of a `think` item is there only when the host sent some
-(it often sends none). Every shown text goes through `core/redact.py` first and is cut after, at a guard far above any real text; a cut is marked (`cut: true`), so the page can say so.
+(it often sends none). Every shown text has the home folder name replaced (`redact.home`; nothing else is masked: a long file name taken for a key made the person's own words unreadable) and is cut after, at a guard far above any real text; a cut is marked (`cut: true`), so the page can say so.
 
 `stamp` notes when each part was first seen, from the actions of the host (the host sends no times): a tool's run time and the length of a thought are counted from that. A part that was already there
 when the board subscribed has no time, and the page shows none.
@@ -88,10 +88,10 @@ def stamp(cached: Dict[str, Any], action: Dict[str, Any], now: int) -> None:
 
 
 def cut(value: Any, cap: int, path: bool = False) -> Tuple[str, bool]:
-    """Redacted, then cut at `cap` characters. (text, was it cut). Only twice the cap is read: a text of 20,000 characters is not run through the redaction whole, once a second."""
+    """Home folder replaced, then cut at `cap` characters. (text, was it cut). Only twice the cap is read: a text of 20,000 characters is not read whole, once a second."""
     raw = str(value or "")
     source = raw[:cap * 2 + 200]
-    text = (redact.path(source.strip()) if path else redact.text(source)).strip()
+    text = (redact.home(source.strip()) if path else redact.home(source)).strip()
     return (text[:cap].rstrip(), True) if len(text) > cap or len(raw) > len(source) else (text, False)
 
 
@@ -105,7 +105,7 @@ def words(value: Any) -> str:
 
 
 def target_of(call: Dict[str, Any], root: Optional[Path] = None) -> Tuple[str, bool]:
-    """Where a tool call works: its path or address; else its command, query or pattern (shown redacted and cut); else the words Copilot gave for it. (text, cut)"""
+    """Where a tool call works: its path or address; else its command, query or pattern (shown cut); else the words Copilot gave for it. (text, cut)"""
     try:
         given = json.loads(call.get("toolInput") or "{}") if isinstance(call.get("toolInput"), str) else call.get("toolInput") or {}
     except (ValueError, TypeError):
@@ -120,7 +120,7 @@ def target_of(call: Dict[str, Any], root: Optional[Path] = None) -> Tuple[str, b
                     if is_path and root is not None:
                         flat = value.strip().replace("\\", "/")
                         plain = str(root).replace("\\", "/").rstrip("/") + "/"
-                        for folder in (plain, redact.path(plain.rstrip("/")) + "/"):  # the second: a path read back from the task's stream has its home folder masked already
+                        for folder in (plain, redact.home(plain.rstrip("/")) + "/"):  # the second: a path read back from the task's stream has its home folder masked already
                             if flat.startswith(folder):
                                 flat = flat[len(folder):]
                                 break
@@ -224,7 +224,7 @@ def _relative(value: str, root: Optional[Path]) -> str:
     flat = value.strip().replace("\\", "/")
     if root is not None:
         plain = str(root).replace("\\", "/").rstrip("/") + "/"
-        for folder in (plain, redact.path(plain.rstrip("/")) + "/"):
+        for folder in (plain, redact.home(plain.rstrip("/")) + "/"):
             if flat.startswith(folder) and len(flat) > len(folder):
                 return flat[len(folder):]
     return flat
@@ -379,10 +379,10 @@ def parse_diff(text: str, root: Optional[Path] = None, keep: int = 0) -> Tuple[L
 
 
 def _clip(value: Any, cap: int, keep_indent: bool = False) -> Tuple[str, int]:
-    """`value` redacted and cut at `cap` characters: (text, how many characters were left out). Blank lines at both ends and spaces at the end are taken off; the spaces in front of the first line stay when `keep_indent`."""
+    """`value` with the home folder replaced, cut at `cap` characters: (text, how many characters were left out). Blank lines at both ends and spaces at the end are taken off; the spaces in front of the first line stay when `keep_indent`."""
     raw = value if isinstance(value, str) else str(value or "")
     source = raw[:cap * 2 + 200]
-    text = redact.text(source)
+    text = redact.home(source)
     text = text.strip("\n") if keep_indent else text.strip()
     left = max(0, len(raw) - len(source))
     if len(text) > cap:
@@ -494,7 +494,7 @@ def _file_part(text: str, root: Optional[Path]) -> Optional[Dict[str, Any]]:
 
 
 def detail(call: Dict[str, Any], root: Optional[Path] = None) -> Dict[str, Any]:
-    """What an opened tool call shows (1.8.x): its kind, program, the whole command, the words the agent gave, its input, and its result in order (`parts`), every string redacted and bounded;
+    """What an opened tool call shows (1.8.x): its kind, program, the whole command, the words the agent gave, its input, and its result in order (`parts`), every string bounded (home folder replaced);
     `cut: true` when anything was left out. `call`: the `toolCall` of a part, from the board's memory or the stream file. A shape not expected gives less; `{}` for a call that is not a dict."""
     try:
         return _detail(call, root) if isinstance(call, dict) else {}
@@ -512,7 +512,7 @@ def _detail(call: Dict[str, Any], root: Optional[Path]) -> Dict[str, Any]:
     over = False
     diff_texts = _diff_texts(items) if kind in ("edit", "create") else []
     if diff_texts:
-        safe, left = _clip("\n".join(diff_texts), DIFF_TEXT, True)  # redacted first: the lines of the diff are shown
+        safe, left = _clip("\n".join(diff_texts), DIFF_TEXT, True)  # home folder replaced first: the lines of the diff are shown
         files, over = parse_diff(safe, root, DIFF_LINES)
         over = over or bool(left)
         kind = "create" if files and all(one["new"] for one in files) else kind
@@ -1176,7 +1176,7 @@ def facets(items: List[Dict[str, Any]]) -> Dict[str, int]:
 
 def _fields(part: Dict[str, Any], item: Dict[str, Any], root: Optional[Path]) -> List[Tuple[str, str]]:
     """The texts of one item a search looks in, each with where it is: `text` (a reply), `think`, `ask`, `note`, and for a call `line` (its target and the agent's words), `command`, `input`,
-    `output` and `diff`. Every text redacted (the item's own, and `detail`)."""
+    `output` and `diff`. Every text with the home folder replaced (the item's own, and `detail`)."""
     kind = item.get("k")
     if kind in ("text", "think", "note", "err"):
         return [("think" if kind == "think" else "text" if kind != "note" else "note", str(item.get("text") or ""))]
@@ -1210,7 +1210,7 @@ def _fields(part: Dict[str, Any], item: Dict[str, Any], root: Optional[Path]) ->
 def search(turn: Dict[str, Any], query: Any, root: Optional[Path] = None) -> Dict[str, Any]:
     """Every place of one turn where `query` is (B20), case not minded: `{hits, more}`. A hit: `{id, where, snip: [before, found, after], line, lines}`, `id` the Live item's id, `line` the line
     of the text it is on (1 for the first) and `lines` how many the text has. The person's words, replies, thoughts, questions, notes and every call: its line, command, input, output and diff
-    (redacted, as an opened call shows them). At most FIND_HITS hits, in the order of the turn; `more` when there were others. An empty or too long query: no hit."""
+    (as an opened call shows them). At most FIND_HITS hits, in the order of the turn; `more` when there were others. An empty or too long query: no hit."""
     needle = str(query or "").strip().lower()
     if not needle or len(needle) > FIND_QUERY:
         return {"hits": [], "more": False}

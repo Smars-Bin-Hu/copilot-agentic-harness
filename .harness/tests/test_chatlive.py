@@ -73,12 +73,12 @@ class ItemTests(unittest.TestCase):
         running = chatlive.build(state([tool("c1", "running", displayName="Run command", invocationMessage={"markdown": "Running [`tests`](http://x/y)"}, pastTenseMessage="Ran")]), {})["items"][0]
         self.assertEqual(running["say"], "Running tests")  # a call that runs is not given its past tense
 
-    def test_the_target_is_a_path_made_relative_else_the_command_redacted_and_cut(self) -> None:
+    def test_the_target_is_a_path_made_relative_else_the_command_cut_and_shown_as_it_is(self) -> None:
         path = tool("c1", toolInput=json.dumps({"path": str(ROOT / "repo_b" / "src" / "a.sql"), "command": "no"}))
         self.assertEqual(chatlive.build(state([path]), {}, ROOT)["items"][0]["target"], "repo_b/src/a.sql")
         secret = tool("c2", toolInput=json.dumps({"command": "psql --password=Hunter2xyz -c 'select 1'"}))
         shown = chatlive.build(state([secret]), {})["items"][0]["target"]
-        self.assertNotIn("Hunter2xyz", shown)
+        self.assertIn("Hunter2xyz", shown)
         long = tool("c3", toolInput=json.dumps({"command": "echo " + "x " * 2000}))
         item = chatlive.build(state([long]), {})["items"][0]
         self.assertLessEqual(len(item["target"]), chatlive.TARGET_CAP)
@@ -93,18 +93,18 @@ class ItemTests(unittest.TestCase):
         self.assertIn("***", redact.path("a/" + "k" * 60 + "/b"))
         self.assertEqual(redact.path("has a space; token=abcdef123456"), redact.text("has a space; token=abcdef123456"))
 
-    def test_a_reply_of_20000_characters_is_whole_a_reply_over_the_guard_is_cut_and_says_so_and_a_secret_in_it_is_masked(self) -> None:
+    def test_a_reply_of_20000_characters_is_whole_a_reply_over_the_guard_is_cut_and_says_so_and_nothing_in_it_is_masked(self) -> None:
         # was: a reply of 20,000 characters was cut at 4,000. 1.8.x: the cap is a guard (200,000), so 20,000 is whole; the cut still works over the guard
         reply = "你好 " + "word " * 4000 + " password=Hunter2xyz"
         item = chatlive.build(state([text("m", reply)]), {})["items"][0]
         self.assertNotIn("cut", item)
-        self.assertNotIn("Hunter2xyz", item["text"])
+        self.assertIn("Hunter2xyz", item["text"])
         self.assertGreater(len(item["text"]), 19000)
         huge = chatlive.build(state([text("m", "word " * (chatlive.TEXT_CAP // 4))]), {})["items"][0]
         self.assertTrue(huge["cut"])
         self.assertLessEqual(len(huge["text"]), chatlive.TEXT_CAP)
         whole = chatlive.build(state([text("m", "短 ```sql\nselect 1;\n``` 后 password=Hunter2xyz")]), {})["items"][0]
-        self.assertNotIn("Hunter2xyz", whole["text"])
+        self.assertIn("Hunter2xyz", whole["text"])
         self.assertIn("```sql\nselect 1;\n```", whole["text"])  # Chinese and code are kept as written
         self.assertNotIn("cut", whole)
 
@@ -113,7 +113,7 @@ class ItemTests(unittest.TestCase):
         self.assertEqual(empty, {"id": "r", "k": "think", "run": True})
         said = chatlive.build(state([{"kind": "reasoning", "id": "r", "content": "token=abcdef123456 hm"}, text("m", "x")]), {})["items"]
         self.assertFalse(said[0]["run"])  # not the last part: over
-        self.assertNotIn("abcdef123456", said[0]["text"])
+        self.assertIn("abcdef123456", said[0]["text"])
         self.assertEqual(chatlive.build(state([{"kind": "reasoning", "id": "r"}], active=False), {})["items"][0]["run"], False)
 
     def test_a_thought_carries_its_markdown_and_the_hosts_own_duration(self) -> None:
@@ -202,7 +202,7 @@ class ItemTests(unittest.TestCase):
         chatlive.attach_subs(items, [({"call": "c2", "chat": "x", "title": "lineage"}, {"state": state([], active=False)})], None, main)
         said = items[0]["sub"]["said"]
         self.assertTrue(said.startswith("the lineage tool timed out"))
-        self.assertNotIn("abcdef123456", said)
+        self.assertIn("abcdef123456", said)
 
     def test_a_part_with_no_id_gets_one_that_is_the_same_next_time_and_an_unknown_kind_is_skipped(self) -> None:
         parts = [{"kind": "markdown", "content": "a"}, {"kind": "resource", "uri": "x"}, {"kind": "toolCall", "toolCall": {"toolName": "x"}}]
@@ -376,7 +376,7 @@ class ToolFactsTests(unittest.TestCase):
         self.assertEqual((plain["word"], "target" in plain), ("make", False))
         secret = chatlive.tool_item({"toolCallId": "c", "toolName": "bash", "status": "running", "toolInput": json.dumps({"command": "psql --password=Hunter2xyz -c 'x'"})}, "c", True, None)
         self.assertEqual(secret["word"], "psql")
-        self.assertNotIn("Hunter2xyz", secret["target"])
+        self.assertIn("Hunter2xyz", secret["target"])
         self.assertNotIn("exit", secret)  # no result yet
 
     def test_the_kind_of_a_call_with_no_meta_comes_from_its_names(self) -> None:
@@ -415,7 +415,7 @@ class ToolFactsTests(unittest.TestCase):
         self.assertEqual(chatlive.detail({"toolCallId": "c", "toolName": "mcp_x", "content": [{"type": "resource"}, {"type": "more", "count": 3}]}, None)["parts"], [{"k": "other", "type": "resource"}, {"k": "other", "type": "more"}])
         self.assertTrue(chatlive.detail({"toolCallId": "c", "toolName": "mcp_x", "content": [{"type": "more", "count": 3}]}, None)["cut"])
 
-    def test_a_diff_of_10000_lines_is_cut_at_4000_and_a_secret_in_the_output_is_masked(self) -> None:
+    def test_a_diff_of_10000_lines_is_cut_at_4000_and_the_output_is_shown_as_it_is(self) -> None:
         big = {"toolCallId": "c", "toolName": "edit", "status": "completed", "content": [{"type": "text", "text": diff_of("/work/lab/a.py", 6000) + "\n\n\n" + diff_of("/work/lab/b.py", 4000)}]}
         found = chatlive.detail(big, LAB)
         diff = found["parts"][0]
@@ -428,7 +428,7 @@ class ToolFactsTests(unittest.TestCase):
         loud = {"toolCallId": "c", "toolName": "bash", "status": "completed", "toolInput": json.dumps({"command": "echo x --password=Hunter2xyz"}),
                 "content": [{"type": "terminal", "result": {"exitCode": 1, "preview": "login with password=Hunter2xyz failed", "truncated": True}}, {"type": "text", "text": "login with password=Hunter2xyz failed\n<shellId: 1 completed with exit code 1>"}]}
         shown = json.dumps(chatlive.detail(loud, LAB))
-        self.assertNotIn("Hunter2xyz", shown)
+        self.assertIn("Hunter2xyz", shown)
         found = chatlive.detail(loud, LAB)
         self.assertEqual([(part["k"], part["exit"], part["truncated"]) for part in found["parts"]], [("term", 1, True)])
         self.assertEqual(chatlive.tool_item(loud, "c", False, None)["exit"], 1)
@@ -628,13 +628,13 @@ class SearchTests(unittest.TestCase):
         snip = chatlive.search(long, "needle")["hits"][0]["snip"]
         self.assertEqual((len(snip[0]), snip[0][0], len(snip[2]), snip[2][-1]), (chatlive.FIND_SIDE + 1, "…", chatlive.FIND_SIDE + 1, "…"))
 
-    def test_a_search_redacts_what_it_shows(self) -> None:
+    def test_a_search_shows_what_it_finds_as_it_is(self) -> None:
         secret = "ghp_" + "A" * 36
         turn = {"id": "t", "responseParts": [tool("c1", toolInput={"command": f"echo {secret} token here"})]}
         found = chatlive.search(turn, "token here")
         self.assertTrue(found["hits"])
-        self.assertNotIn(secret, json.dumps(found))
-        self.assertEqual(chatlive.search(turn, secret)["hits"], [])
+        self.assertIn(secret, json.dumps(found))
+        self.assertTrue(chatlive.search(turn, secret)["hits"])  # nothing is masked: the text can be found
 
     def test_facets_count_the_steps_of_each_filter_and_never_what_is_said(self) -> None:
         items = chatlive.items_of(self.turn(), False, {}) + [{"id": "q", "k": "ask", "st": "wait"}, {"id": "w", "k": "tool", "st": "wait", "kind": "run"}]
@@ -1145,6 +1145,11 @@ class NoteTests(unittest.TestCase):
                          {"id": "c", "k": "note", "kind": "compact", "text": "", "count": 2, "before": 9000, "after": 3000})
         turn = {"id": "t9", "message": {"text": "Background agent 'x' completed", "origin": {"kind": "systemNotification"}}, "responseParts": []}
         self.assertEqual(chatlive.said_item(turn), {"id": "t9.me", "k": "note", "text": "Background agent 'x' completed", "starts": True})
+
+    def test_the_persons_pasted_words_are_shown_whole_only_the_home_folder_replaced(self) -> None:
+        pasted = "id  file\n17  ORDERS_EXPORT_20261218_143022_REGION_EU_BATCH_0042.txt\n18  3f2a9c1e-77b4-4d1a-9e0b-55c2a1f0d9e3_orders_extract.txt\nsee /Users/someone/x.txt"  # rows copied from a database
+        shown = chatlive.said_item({"id": "t1", "message": {"text": pasted, "origin": {"kind": "user"}}, "responseParts": []})["text"]
+        self.assertEqual(shown, pasted.replace("/Users/someone", "~"))  # long file names were `***.txt` while the secret rules ran on the board
 
 
 class ReceiptTests(unittest.TestCase):

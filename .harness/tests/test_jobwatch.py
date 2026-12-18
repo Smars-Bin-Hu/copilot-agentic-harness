@@ -139,12 +139,12 @@ class JobWatchTests(HarnessTestCase):
 
     # -- watch: the first look and what to do next ----------------------------------------------------------------
 
-    def test_a_short_job_is_waited_for_warm_and_its_output_kept_redacted(self) -> None:
+    def test_a_short_job_is_waited_for_warm_and_its_output_kept_as_it_is(self) -> None:
         found = self.watch([(0, "RUNNING password=Secret123xyz")])
         self.assertEqual((found["state"], found["looked_by"], found["system"], found["env"]), ("watching", "here", "cloud", "dev"))
         self.assertIn("job wait " + found["id"], found["next"])
         kept = (watches.folder_of(self.root, TASK) / found["out"]).read_text(encoding="utf-8")
-        self.assertNotIn("Secret123xyz", kept)
+        self.assertIn("Secret123xyz", kept)
         self.assertEqual(found["out"], "RUNS/dev/job-%s.txt" % found["id"])
 
     def test_a_long_job_is_left_to_the_board_at_once(self) -> None:
@@ -803,7 +803,7 @@ class JobWatchCommandTests(HarnessTestCase):
         self.assertEqual((found["state"], found["looked_by"]), ("watching", "here"))
         kept = (watches.folder_of(self.root, TASK) / found["out"]).read_text(encoding="utf-8")
         self.assertIn("RUNNING", kept)
-        self.assertNotIn("abcdef0123456789abcdef0123456789", kept)
+        self.assertIn("abcdef0123456789abcdef0123456789", kept)
         self.state.write_text("SUCCEEDED", encoding="utf-8")
         ended = self.cli_json("job", "wait", found["id"], "--json")
         self.assertEqual(ended["state"], "done")

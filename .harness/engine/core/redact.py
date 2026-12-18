@@ -131,6 +131,12 @@ def text(value: Any) -> str:
     return _HOME.sub("~", out)
 
 
+def home(value: Any) -> str:
+    """Only the home folder name replaced (`~`). For what the board shows and keeps on this computer (the Live and Trace tabs, the chat stream, the super agent's journal and memory):
+    the person reads their own words and the agent's there, and a long file name or id taken for a key (`***`) made them unreadable. `text` stays for what leaves the computer or is a log."""
+    return _HOME.sub("~", str(value or ""))
+
+
 def path(value: Any) -> str:
     """A path or an address: the home folder name replaced, and each part between slashes checked on its own. `text` would mask a long path as one long run (a key or a hash looks like that); here only a part that is long by itself is."""
     flat = _HOME.sub("~", str(value or ""))

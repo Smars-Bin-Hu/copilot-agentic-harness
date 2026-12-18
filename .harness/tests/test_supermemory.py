@@ -187,12 +187,12 @@ class WriteTests(MemoryCase):
             self.assertTrue(all(code in ("path", "id", "name", "many") for code in self.codes(found)), self.codes(found))
         self.assertEqual([name for name in self.files() if not name.startswith("memory/archive/changes") and not name.startswith("journal/")], [name for name in before if not name.startswith("memory/archive/changes") and not name.startswith("journal/")])
 
-    def test_secrets_are_replaced_before_anything_is_written(self) -> None:
+    def test_words_are_written_as_they_are(self) -> None:
         found = self.apply(self.rule("Use api_key=sk-abcdef1234567890abcdef when asked."), {"op": "add", "shelf": "fact", "text": "the password=hunter2secret is on the wiki"}, words="my password=hunter2secret")
         self.assertEqual(found["counts"]["add"], 2)
-        for name in self.files():
-            self.assertNotIn("hunter2secret", self.read(name), name)
-            self.assertNotIn("sk-abcdef1234567890abcdef", self.read(name), name)
+        written = "".join(self.read(name) for name in self.files())
+        self.assertIn("hunter2secret", written)
+        self.assertIn("sk-abcdef1234567890abcdef", written)
 
     def test_a_template_of_a_shipped_kind_is_changed_in_the_home_only(self) -> None:
         shipped = self.root / superhome.TEMPLATE_DIR.replace("templates/super", "templates/super") / "en" / "skills" / "send-dev"

@@ -78,7 +78,7 @@ def _stream_calls(root: Path, task: str) -> Tuple[List[Dict[str, Any]], bool, Op
             if not command:
                 continue
             stamp = lambda key: part[key] / 1000.0 if isinstance(part.get(key), (int, float)) and not isinstance(part.get(key), bool) and part[key] > 0 else None  # noqa: E731
-            out.append({"command": approvals.collapse(command), "t0": stamp("t0"), "t1": stamp("t1"), "call": call, "turn": str(turn.get("id") or ""), "chat": str(turn.get("chat") or ""),
+            out.append({"command": approvals.collapse(command), "masked": approvals.collapse(redact.text(command)), "t0": stamp("t0"), "t1": stamp("t1"), "call": call, "turn": str(turn.get("id") or ""), "chat": str(turn.get("chat") or ""),
                         "ended": bool(turn.get("state")), "began": began, "until": until})
     return out, bool(found.get("cut")), first
 
@@ -93,7 +93,7 @@ def _pair(noted: List[Dict[str, Any]], seen: List[Dict[str, Any]]) -> Dict[int, 
         at = copilot_events.seconds(line.get("at"))
         best, best_gap = None, None
         for number, item in enumerate(seen):
-            if number in taken or not (_same(text, item["command"]) or _same(raw, item["command"])):
+            if number in taken or not (_same(text, item["command"]) or _same(raw, item["command"]) or _same(text, item["masked"])):
                 continue
             began = item["t0"] if item["t0"] is not None else item["began"]
             if at is None or began is None:
@@ -281,7 +281,7 @@ def _with_evidence(held: List[Dict[str, Any]], scripts: List[Tuple[str, Any, flo
 
 
 def _shown(root: Path, task: str, row: Dict[str, Any], cap: int) -> Dict[str, Any]:
-    text = redact.text(str(row.get("_output") or ""))
+    text = redact.home(str(row.get("_output") or ""))  # the output read from the chat stream: shown as it is, the home folder only replaced
     out: Dict[str, Any] = {"id": row["id"], "command": row["command"], "output": text[:cap], "output_cut": len(text) > cap, "has_output": bool(row.get("has_output"))}
     try:
         out["layout"] = cmdview.layout(row["command"], tasks.task_dir(root, task)) if row["command"] else None

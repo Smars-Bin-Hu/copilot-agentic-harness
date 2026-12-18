@@ -863,6 +863,28 @@ class CheckpointBarrierTests(AutorunCase):
         self.pass_review()
         self.assertIsNone(autorun.on_subagent_call(self.root, TASK, {"model": "m-mid", "prompt": "clean the rows: do step 2"}))
 
+    def test_the_last_self_check_with_a_parked_step_says_to_leave_it_out(self) -> None:  # (autorun fence) a real run judged the parked step, failed it and used up the checks
+        self.prepare(review=False, todo=self.TODO)
+        self.on()
+        self.todo("x", "x", "?")
+        self.run_cli("task", "review", "self", "--verdict", "PASS", "--note", "the rows load")
+        text = self.text()
+        self.assertIn("review self", text)
+        self.assertIn(autorun.say("autorun.next.skip_parked", steps="3"), text)
+        self.assertIn("已做完", text, "the self-check reads the done steps, not every step up to the checkpoint")
+        self.todo("x", "x", "x")
+        self.assertNotIn(autorun.say("autorun.next.skip_parked", steps="3"), self.text(), "no parked step: no such words")
+
+    def test_a_worker_call_for_a_parked_step_is_refused(self) -> None:  # (autorun fence) the worker sent back to a parked step met the same refusal again
+        self.prepare(todo=self.TODO)
+        self.on(options={"worker": {"default": "m-mid"}})
+        self.todo("?", " ", " ")
+        refused = autorun.on_subagent_call(self.root, TASK, {"model": "m-mid", "prompt": "- [?] load the rows [check]"})
+        self.assertEqual(refused, autorun.say("autorun.deny.parked", step=1))
+        self.assertEqual(self.run_state().get("worker_calls", 0), 0, "a refused call is not counted")
+        self.todo(" ", " ", " ")
+        self.assertIsNone(autorun.on_subagent_call(self.root, TASK, {"model": "m-mid", "prompt": "load the rows [check]"}), "opened again, it is called as before")
+
     def test_an_earlier_checkpoint_with_its_checks_used_up_is_no_stop_and_no_barrier(self) -> None:
         """`review` is not a stop reason any more: `fact_reason` says nothing, the checkpoint is parked (`park_checkpoints`) and the steps after it are handed out."""
         self.prepare(todo=self.TODO)
@@ -1969,7 +1991,7 @@ class WaitingCheckpointTests(AutorunCase):
         self.assertEqual([(item["after"], item["verdict"], item.get("waiting", False)) for item in found], [(2, "pass", False), (4, "open", False)])
         output = self.stop()
         self.assertEqual(output.get("decision"), "block", output)
-        self.assertIn(autorun.say("autorun.next.review_parked", after=4, next=autorun.taskreview.checkpoint_next(self.root, TASK, self.data(), found[1])), output["reason"])
+        self.assertIn(autorun.say("autorun.next.review_parked", after=4, next=autorun.say("autorun.next.skip_parked", steps="2, 4") + " " + autorun.taskreview.checkpoint_next(self.root, TASK, self.data(), found[1])), output["reason"])
         self.assertIn("做完或停靠", output["reason"])
         self.assertNotIn(autorun.say("autorun.next.review", next="")[:20], output["reason"], "never `Every step is ticked` while a step is parked")
 

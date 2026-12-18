@@ -354,26 +354,21 @@ def held_program(command: str, compiled: Optional[Compiled], why: str) -> str:
     return termcard.program_of(command)
 
 
-WORKER_REFUSALS = 3  # (autorun fence) refusals in one worker call after which it is told to stop the step and say so
+WORKER_REFUSALS = 3  # (autorun fence) refusals in a row of this kind (a call only the person could approve) after which the worker is told to stop the step and say so
+HELD_ROW = "worker_held_row"  # the count of them, in the subagent session's gate state: a call the gate lets through sets it back to 0
 
 
 def worker_no_card(event: HookEvent, ctx: Context, why: str) -> Optional[Decision]:
     """(autorun fence) A subagent's call that a rule gives to the person is never a card: the approval would be bound to the subagent's session, which ends with its call, so nobody could use it,
-    and the card would stand on the board as a wait for nothing. The call is refused and the subagent is told to find another way; from the `WORKER_REFUSALS`th refusal of its call on, to stop the
-    step with a `took: none` question (autorun parks it) and a `REFUSED:` line that names the command (the main agent reads the reply and, with no autorun, runs it itself: then its card is the main
-    agent's and the person can approve it). The main agent's calls are not touched (None). Every card the gate makes for a person passes here first: `check_terminal_ask`, `check_git`; an outside call
-    of a subagent is refused before (`external-subagent`)."""
+    and the card would stand on the board as a wait for nothing. The call is refused and the subagent is told to find another way; at the `WORKER_REFUSALS`th such refusal in a row (other refusals do not
+    count; a call the gate lets through starts the count again), to stop and end its reply with a `REFUSED:` line that names the command. The step is parked when the worker's call ends with no `DONE:`
+    (`autorun.park_if_refused`); with no autorun the main agent reads the reply and runs the command itself: then its card is the main agent's and the person can approve it. The main agent's calls are
+    not touched (None). Every card the gate makes for a person passes here first: `check_terminal_ask`, `check_git`; an outside call of a subagent is refused before (`external-subagent`)."""
     if not ctx.state.get("parent_session_id"):
         return None
-    count = 1
-    try:
-        data = _open_task(ctx)
-        if data:
-            call = autorunfiles.worker_call_of(data, event.session_id)
-            tally = autorunfiles.tally_of(ctx.root, data["task"], call)
-            count += int(tally.get("held") or 0) + int(tally.get("denied") or 0)
-    except Exception:  # noqa: BLE001 - not known: counted as the first
-        count = 1
+    mine = ctx.module_state(NAME)
+    count = int(mine.get(HELD_ROW) or 0) + 1
+    mine[HELD_ROW] = count
     command = approvals.exact(event.command or "")
     key = "gate.worker.held.stop" if count >= WORKER_REFUSALS else "gate.worker.held"
     return Decision(permission="deny", reason=rules.say(key, why=why, command_line=command, count=count), facts={"kind": "worker-held", "refusals": count, "why": why})
@@ -1261,6 +1256,8 @@ def handle(event: HookEvent, ctx: Context) -> Optional[Decision]:
         decided = no_ask(ctx, decided)
     if decided is not None and decided.permission in ("deny", "ask") and event.event == "PreToolUse" and ctx.state.get("parent_session_id"):
         park_worker_call(event, ctx, decided)
+    elif event.event == "PreToolUse" and ctx.state.get("parent_session_id") and ((ctx.state.get("modules") or {}).get(NAME) or {}).get(HELD_ROW):  # read only: no write while it is 0
+        ctx.module_state(NAME)[HELD_ROW] = 0  # (autorun fence) the gate let a call of the subagent through: the refusals in a row start again
     return decided
 
 

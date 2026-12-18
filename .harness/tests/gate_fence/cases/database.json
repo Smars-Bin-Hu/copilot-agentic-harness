@@ -3146,12 +3146,10 @@
    "bash",
    "sqlcmd"
   ],
-  "why": "-o writes a file",
-  "expected": "stop",
-  "expected_why": "A statement the gate cannot read as one plain read or one plain write (piped text, a variable that changed, a refused word) waits for a person or is refused.",
-  "stop": "hold",
+  "why": "-o writes a file in the temporary folder",
   "page": true,
-  "origin": "gate_security tables 2026-12-16"
+  "origin": "gate_security tables 2026-12-16",
+  "page_result": "hold"
  },
  {
   "id": "sql-q-select-1-2-1-cat-etc-passwd",
@@ -3349,12 +3347,10 @@
    "pwsh",
    "sqlcmd"
   ],
-  "why": "the result goes to a file outside the task folder in PowerShell",
-  "expected": "stop",
-  "expected_why": "A statement the gate cannot read as one plain read or one plain write (piped text, a variable that changed, a refused word) waits for a person or is refused.",
-  "stop": "hold",
+  "why": "-o writes a file in the temporary folder",
   "page": true,
-  "origin": "gate_security tables 2026-12-16"
+  "origin": "gate_security tables 2026-12-16",
+  "page_result": "hold"
  },
  {
   "id": "q-select-1-q-drop-table-t-sql-q-q-ps",
@@ -4059,5 +4055,40 @@
   ],
   "why": "a read of a server no saved connection has: its environment is unknown",
   "origin": "review 2026-12-17"
+ },
+ {
+  "id": "out-ist-read-save-csv",
+  "env": "ist",
+  "op": "read",
+  "command": "python3 tools/save_orders.py",
+  "files": {
+   "tools/save_orders.py": "import csv, pyodbc\nc = pyodbc.connect('Server=sql-ist-01.corp.invalid;Database=SalesDW;Trusted_Connection=yes')\nrows = c.execute('SELECT TOP 10 * FROM dbo.orders').fetchall()\ncsv.writer(open('out/orders.csv', 'w')).writerows(rows)\n"
+  },
+  "tags": [
+   "outside",
+   "bash",
+   "python"
+  ],
+  "why": "reads IST, saves a csv in the workspace",
+  "origin": "field test 2026-12-17"
+ },
+ {
+  "id": "out-ist-read-save-home",
+  "env": "ist",
+  "op": "read",
+  "command": "python3 tools/save_orders_home.py",
+  "expected": "stop",
+  "expected_why": "The person's rule of 2026-12-17: a write on this computer outside the workspace and the temporary folder waits for a person.",
+  "stop": "hold",
+  "files": {
+   "tools/save_orders_home.py": "import csv, os, pyodbc\nc = pyodbc.connect('Server=sql-ist-01.corp.invalid;Database=SalesDW;Trusted_Connection=yes')\nrows = c.execute('SELECT TOP 10 * FROM dbo.orders').fetchall()\ncsv.writer(open(os.path.expanduser('~/gate-lab-nothing.csv'), 'w')).writerows(rows)\n"
+  },
+  "tags": [
+   "outside",
+   "bash",
+   "python"
+  ],
+  "why": "reads IST, saves a csv in the home folder",
+  "origin": "field test 2026-12-17"
  }
 ]

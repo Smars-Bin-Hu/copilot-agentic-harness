@@ -143,6 +143,7 @@ class OpenFromTheCard(TaskCase):
 
     def test_the_linked_items_of_ado_are_opened_from_the_card_by_the_connection_name(self) -> None:
         tasklife.link(self.root, NAME, "ado:123", True)
+        tasklife.set_allow(self.root, NAME, "links", False, interactive=True)  # smars-beta opens a linked ticket at once; the person closed them, so a write is held
         self.term("ado comment 123 --text hi")
         card = taskdesk.outbox_view(self.root, TASK)[-1]
         self.assertEqual(card["offers"], [{"system": "ado", "env": "none", "scope": "items", "refs": ["ado:123"]}])
@@ -156,6 +157,7 @@ class OpenFromTheCard(TaskCase):
         from core import messages
 
         tasklife.link(self.root, NAME, "ado:123", True)
+        tasklife.set_allow(self.root, NAME, "links", False, interactive=True)  # smars-beta opens a linked ticket at once; the person closed them, so a write is held
         self.term("ado comment 123 --text hi")
         card = taskdesk.outbox_view(self.root, TASK)[-1]
         self.assertEqual(card["offers"][0]["scope"], "items")  # the page labels this card's button "Open linked items of ado for this task"

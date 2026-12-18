@@ -275,6 +275,21 @@ class Reminded(FilesCase):
         self.next_prompt()
         self.assertNotIn("tkt note", self.reason(self.stop()))
 
+    def test_a_ticket_the_agent_links_is_noted_with_no_switch_turned_on(self) -> None:
+        """smars-beta (2026-12-18, a fix task on a work PC): the person linked the ticket in New task (the agent ran `task link add`) and opened the whole connection,
+        never the linked items; no note was asked for. Linking opens the ticket now, so Stop names the note and the done hint says the notes are the agent's."""
+        from core import messages
+        from modules.task import tasklife
+
+        self.new(kind="fix")
+        self.next_prompt()
+        tasklife.link(self.root, NAME, "tkt:42", True)  # the agent's link, as the New task window has it run
+        self.assertEqual(self.data()["allow_links"]["refs"], ["tkt:42"])
+        with task_ops.locked(self.root, TASK) as data:
+            task_ops.note(data, "approve-plan", "abc")
+        self.assertIn("tkt note 42 --note plan-r1 --task " + NAME, self.reason(self.stop()))
+        self.assertEqual(tasklife.links_hint(self.root, self.data()), messages.text("task.link.notes", links="tkt:42"))
+
     def test_the_go_on_message_carries_the_owed_notes(self) -> None:
         self.owe(delivered=False)
         why = sorted(chatsend.GO)[0]

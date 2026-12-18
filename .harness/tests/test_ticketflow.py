@@ -83,6 +83,7 @@ class HeldCallCard(TaskCase):
         self.new(kind="qa")
         for ref in ("demo:7", "demo:9"):
             tasklife.link(self.root, "job1", ref, True)  # a write names an item the task is linked to
+        tasklife.set_allow(self.root, "job1", "links", False, interactive=True)  # smars-beta opens a linked ticket at once; the person closed them, so a write is held
         (self.task / "notes.md").write_text("Checked the load.\nAll good.\n", encoding="utf-8")
 
     def held(self, command: str) -> dict:

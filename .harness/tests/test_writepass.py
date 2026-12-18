@@ -65,6 +65,7 @@ class WritePass(TaskCase):
         from modules.task import tasklife
 
         tasklife.link(self.root, NAME, "ado:123", True)  # a write to an item the task is not linked to is refused before any card
+        tasklife.set_allow(self.root, NAME, "links", False, interactive=True)  # smars-beta opens a linked ticket at once; the person closed them, so a write is held
 
     def term(self, command: str) -> dict:
         data = pre_tool(SESSION, "run_in_terminal", {"command": command, "explanation": "t", "isBackground": False})

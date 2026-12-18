@@ -7,7 +7,7 @@ specificTo: generic
 
 # Notes on a work item with `ado note`
 
-Use this only when a Stop line or a wake-up message gives you a command like `ado note 123 --note plan-r1 --task job1`, or the user asks for a note. Never post a note on your own: the person opened the linked items so that you write these, nothing else.
+Use this only when a Stop line or a wake-up message gives you a command like `ado note 123 --note plan-r1 --task job1`, or the user asks for a note. Never post a note on your own. A ticket linked to the task is open to you for these notes; any other change to it (a state, a field, another comment) only when the user asks.
 
 ## Step-by-Step Workflows
 

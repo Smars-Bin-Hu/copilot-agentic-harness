@@ -1002,6 +1002,7 @@ RETIRED_KEY = "allow_env"
 RETIRED_ENVS = ("dev", "ist", "qat", "prod")  # the names an environment switch had; `task allow --env` says it is gone
 LINKS = "links"  # 1.7.18: not a connection: the items the task is linked to (a work item); the agent's writes to them go through, to no other item
 LINKS_KEY = "allow_links"
+LINKS_CLOSED_KEY = "links_closed"  # (smars-beta) the person closed the linked items: `{at}`. A ticket linked after that is not opened by itself, until the person opens them again
 AUTORUN_PLAN_KEY = "autorun_plan"  # 1.9.2 (N2): the person chose "Autorun after the plan is approved" in New task: `{at}`; the board starts autorun when the plan is approved, and takes the mark away
 
 
@@ -1116,11 +1117,13 @@ def _set_allow_links(root: Path, raw_task: str, on: bool) -> Dict[str, Any]:
         task_ops.require_open(data)
         before = bool(data.get(LINKS_KEY))
         if on:
-            # the items named now are the ones opened (1.7.21): an item the agent links later is not, and its writes wait for the person as before
+            # every item linked now is opened; a ticket linked later is opened when it is linked (`link`, smars-beta)
             data[LINKS_KEY] = {"at": utc_now(),
                                "refs": [str(item.get("ref")) for item in (data.get("links") or []) if isinstance(item, dict) and item.get("ref")]}
+            data.pop(LINKS_CLOSED_KEY, None)
         else:
             data.pop(LINKS_KEY, None)
+            data[LINKS_CLOSED_KEY] = {"at": utc_now()}  # the person's no stays: a ticket linked later is not opened by itself
         if before != on:
             task_ops.note(data, "allow-env", f"{LINKS}: {'on' if on else 'off'}")
         refs = [str(item.get("ref")) for item in (data.get("links") or []) if isinstance(item, dict)]
@@ -1142,8 +1145,8 @@ def check_link_type(root: Path, ref: str) -> None:
 
 
 def link(root: Path, raw_task: str, ref: str, on: bool, by_person: bool = False) -> Dict[str, Any]:
-    """A task names an item of an outside tool (`ado:12345`, 1.7.15): the board shows it, and once the work is done the agent may ask the person whether
-    to update it. The harness keeps only the type and the id; the tool pack of the type knows its address."""
+    """A task names an item of an outside tool (`ado:12345`, 1.7.15): the board shows it. (smars-beta) A linked item is opened to the agent at once (`allow_links`), whoever linked it,
+    unless the person closed the linked items of this task. The harness keeps only the type and the id; the tool pack of the type knows its address. `by_person` is kept for the board's call."""
     from core import toolpacks
 
     ref = str(ref or "").strip()
@@ -1157,8 +1160,10 @@ def link(root: Path, raw_task: str, ref: str, on: bool, by_person: bool = False)
         if on and not there:
             held.append({"ref": ref, "at": utc_now()})
             opened = data.get(LINKS_KEY)
-            if by_person and isinstance(opened, dict):  # the person added it on the board while the linked items are open: it is opened too; an agent's `task link add` is not (1.7.21)
+            if isinstance(opened, dict):  # (smars-beta) a ticket linked to a task is opened to the agent, whoever linked it (the New task window has the agent link the person's tickets)
                 opened["refs"] = sorted(set(opened.get("refs") or []) | {ref})
+            elif data.get("status") == "open" and not data.get(LINKS_CLOSED_KEY):  # the first link opens the linked items, unless the person closed them
+                data[LINKS_KEY] = {"at": utc_now(), "refs": [ref]}  # no `allow-env` line: the record would say the person opened them; the `link` line below is the trace
         elif not on:
             held = [item for item in held if toolpacks.normal_ref(item["ref"]) != ref]
             opened = data.get(LINKS_KEY)

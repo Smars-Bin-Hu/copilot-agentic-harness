@@ -45,6 +45,7 @@ class AdoPrGate(TaskCase):
         from modules.task import tasklife
 
         tasklife.link(self.root, NAME, "ado:123", True)
+        tasklife.set_allow(self.root, NAME, "links", False, interactive=True)  # smars-beta opens a linked ticket at once; the person closed them, so a write is held
         lines = ["ado pr create --repo orders --source feature/late-files --target main --title t --work-item 123 --required-reviewer ana.dev@acme.example", "ado pr update 12 --title t", "ado pr comment 12 --text hi",
                  "ado pr link 12 --work-item 123", "ado pr complete 12 --target main", "ado pr complete 12 --target main --merge-type squash --delete-source"]
         for line in lines:
@@ -89,6 +90,7 @@ class AdoPrGate(TaskCase):
             self.assertEqual(self.term(line)["permissionDecision"], "deny", line)
         self.assertEqual(self.held(), [], "no work item of the task: refused, no card")
         tasklife.link(self.root, NAME, "ado:123", True)
+        tasklife.set_allow(self.root, NAME, "links", False, interactive=True)  # smars-beta opens a linked ticket at once; the person closed them, so a write is held
         self.assertEqual(self.term("ado pr link 12 --work-item 123")["permissionDecision"], "deny")
         self.assertEqual(len(self.held()), 1, "linked: held for the person")
         self.term("ado pr create --repo orders --source a --target main --title t --work-item 123 --work-item 124")

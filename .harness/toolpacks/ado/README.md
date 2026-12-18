@@ -94,6 +94,17 @@ ado pr complete 12 --target main [--merge-type squash|merge|rebase|rebase-merge]
 
 Skills: `ado-workitem`, `ado-pr`, `ado-pipeline-triage`, `ado-release`, `ado-release-edit`, `ado-release-triage`, `ado-release-learn`, `ado-yaml-edit`. To name them with your company's skill prefix, rename the folders and their `name:` to `<prefix>-ado-...`.
 
+## Ticket notes (smars-beta)
+
+`ado comment <id> --update <commentId> --text|--file` replaces the text of a comment (`PATCH .../comments/{commentId}`, Markdown, the comment count stays).
+
+`ado note <id> --note <name> --task <task> [--text-file F]` is the pack's side of `provides.ticket_note`: the harness names a milestone in a line at Stop, or in the message that wakes the agent, and gives this command whole. Notes: `plan-r<round>` (Plan: Scope, Design, Testing), `dev-r<round>` (Development recap: files changed, runs on DEV, test results), `test-<env>` (`# Testing on <system - env>`), `result` (RCA / design: a short summary, the full document attached).
+
+- It gets the facts by running the harness CLI of the copy it is installed in: `python <root>/.harness/engine/cli.py task facts --task <task> --event <event> [--env E] --json`. The event and the environment come from the note's name through `notes` in toolpack.json.
+- Without `--text-file` it prints the draft from `templates/notes/<plan|dev|test|result>.md`, with `<!-- write: ... -->` where the agent must write; it sends nothing (the gate reads this form as a read). With `--text-file` it refuses while a mark is left, then sends: a new comment, or an edit of the comment in `<task>/OUT/ado/<id>/<note>.md` (front matter: `comment`, `sent`, `note`, `event`, `attached`). The same note again (a test run again, a second delivery) therefore edits the same comment. A result note edited again ends with `Updated <date>`, and attaches RCA.md or DESIGN.md again only when the file changed.
+- The gate holds `note --text-file` and `comment --update` like `comment`: a write, held for the person unless the task's linked items are open (the task's own item is then written without asking). Open linked items are also the switch of the whole feature: not open, no reminder and no note.
+- The real Azure DevOps was not asked for Update Comment with `format=markdown` yet: check once on the company PC (the fake accepts it).
+
 ## Notes
 
 - **`--out` (0.6.2).** The reads that keep a file (`attachments`, `why`, `log`, `release-why`, `release-log`) write it only below the folder `ado` runs in. Never into `.harness`, `.github`, `.git`, `.claude` or `.vscode`, and never over `README.md`, `AGENTS.md` or `CLAUDE.md`, and never a `package.json` or `requirements.txt` (0.6.3). Outside `.workspace` (the tasks' folder) the file must be a new `.txt`, `.log`, `.md`, `.json` or `.csv`, in no hidden folder. A refused `--out` asks Azure DevOps nothing. The gate lets these commands run as reads, so the program is what checks this.

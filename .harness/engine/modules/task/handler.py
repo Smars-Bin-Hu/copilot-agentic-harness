@@ -717,6 +717,26 @@ def files_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
     return Decision(block=True, reason="\n".join(found), facts={"kind": "task_files_problem"})
 
 
+def ticket_note_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
+    """(smars-beta) Notes for people that the task owes its linked items, by the events of `task.json` and the packs that give notes (`ticketnotes.py`): said once per prompt,
+    one line each with its whole command, so a chat that was compacted still knows. Also for a delivered task: a promote and a delivery are milestones. Never for a question to the person
+    or a run that is on (autorun pushes its own steps). A reminder only: the next Stop lets the agent stop."""
+    if autorun_running(data) or (data.get("waiting") or {}).get("why") == "asking":
+        return None
+    if not ((data.get("allow_links") or {}).get("refs") if isinstance(data.get("allow_links"), dict) else None):
+        return None  # no linked item open: nothing can be owed, and nothing more is loaded (the hook's imports stay as they were)
+    state = relay(ctx)
+    if state.get("notes_reminded"):
+        return None
+    from . import ticketnotes  # noqa: PLC0415 - only a task with open linked items loads it
+
+    text = ticketnotes.reminder(ctx.root, data["task"], data)
+    if not text:
+        return None
+    state["notes_reminded"] = True
+    return Decision(block=True, reason=text, facts={"kind": "ticket_note_owed"})
+
+
 def write_back_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
     """The write-back is done and the task still has loose ends the agent leaves behind: steps of TODO.md not ticked, no COMMIT-MESSAGE.md for the person to copy.
     Said once in a session (never in autorun, which pushes the steps itself). Only the facts of the files are looked at."""
@@ -1019,7 +1039,7 @@ def on_stop(event: HookEvent, ctx: Context) -> Optional[Decision]:
     if event.stop_hook_active:
         mark_waiting(ctx, data, True)  # the second Stop of a block: this time the agent does stop
         return None
-    blocks: List[Decision] = [item for item in (wait_stop(ctx, data), task_file_stop(ctx, data), files_stop(ctx, data), write_back_stop(ctx, data), watch_stop(ctx, data)) if item is not None]
+    blocks: List[Decision] = [item for item in (wait_stop(ctx, data), task_file_stop(ctx, data), files_stop(ctx, data), write_back_stop(ctx, data), ticket_note_stop(ctx, data), watch_stop(ctx, data)) if item is not None]
     if not blocks:  # an offer waits until nothing else is asked of the agent
         blocks = [item for item in (kb_offer_stop(ctx, data),) if item is not None]
     if not blocks:

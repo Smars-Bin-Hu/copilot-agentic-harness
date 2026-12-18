@@ -177,7 +177,7 @@ def problems(root: Path, folder: Path) -> List[str]:
 # `company/` it needs in `company_files`, and the harness puts their templates when the pack is turned on and reports their state (Get ready, doctor).
 
 ABILITY = re.compile(r"^[a-z][a-z_]{1,30}$")
-ABILITIES = {"pull_request": "remotes"}  # each ability the harness asks for, and the key its entries are matched by
+ABILITIES = {"pull_request": "remotes", "ticket_note": "links"}  # each ability the harness asks for, and the key its entries are matched by
 CHECK_TIMEOUT = 120  # seconds for a pack's check of one company file (the person, 2026-12-17: 15 s was too short for a fresh process on a slow work computer)
 _CHECKED: Dict[tuple, Tuple[str, str]] = {}  # (pack, file, mtime, size, check) -> (state, problem): a check runs again only when the file changed
 
@@ -211,6 +211,26 @@ def provides_problems(folder: Path, found: Dict[str, Any], name: str) -> List[st
         match = spec.get(key)
         if not isinstance(match, list) or not match or not all(isinstance(one, str) and one.strip() for one in match):
             out.append(say("toolpack.provides.match", ability=ability, key=key))
+        if str(ability) == "ticket_note":
+            out.extend(_ticket_note_problems(spec))
+    return out
+
+
+def _ticket_note_problems(spec: Dict[str, Any]) -> List[str]:
+    """What is wrong in the extra keys of `provides.ticket_note`: `command` (with `{id}`, `{note}`, `{task}`) and `notes` (a list of `{event, note, kinds?}`)."""
+    out: List[str] = []
+    command = spec.get("command")
+    if not isinstance(command, str) or not all(mark in command for mark in ("{id}", "{note}", "{task}")):
+        out.append(say("toolpack.provides.note.command"))
+    notes = spec.get("notes")
+    if not isinstance(notes, list) or not notes:
+        return out + [say("toolpack.provides.note.notes")]
+    for one in notes:
+        kinds = one.get("kinds") if isinstance(one, dict) else None
+        if not isinstance(one, dict) or not isinstance(one.get("event"), str) or not one["event"].strip() or not isinstance(one.get("note"), str) or not one["note"].strip() \
+                or (kinds is not None and (not isinstance(kinds, list) or not all(isinstance(kind, str) and kind for kind in kinds))):
+            out.append(say("toolpack.provides.note.entry"))
+            break
     return out
 
 
@@ -297,6 +317,22 @@ def provider(root: Path, ability: str, remote_url: str) -> Optional[Dict[str, st
             if skill:
                 return {"pack": name, "skill": skill}
     return None
+
+
+def ticket_notes(root: Path) -> Dict[str, Dict[str, Any]]:
+    """The `ticket_note` specs of the packs that are on, by link prefix: `{prefix: {"pack", "command", "notes"}}`. When two packs name a prefix, the one named first in `use` wins (as `provider` does)."""
+    packs = active(root)
+    order = [name for name in use_list(root) if name in packs] + [name for name in packs if name not in use_list(root)]
+    out: Dict[str, Dict[str, Any]] = {}
+    for name in order:
+        provides = packs[name]["manifest"].get("provides")
+        spec = provides.get("ticket_note") if isinstance(provides, dict) else None
+        if not isinstance(spec, dict) or _ticket_note_problems(spec) or not isinstance(spec.get("links"), list):
+            continue
+        for prefix in spec["links"]:
+            if isinstance(prefix, str) and prefix.strip() and prefix.strip() not in out:
+                out[prefix.strip()] = {"pack": name, "command": spec["command"], "notes": [one for one in spec["notes"] if isinstance(one, dict)]}
+    return out
 
 
 def _file_state(name: str, folder: Path, spec: Dict[str, Any], target: Path, root: Path) -> Tuple[str, str]:

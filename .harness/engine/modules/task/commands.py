@@ -26,8 +26,8 @@ from core.lazywork import LazyModule
 from core.paths import cli_command, repo_root
 
 
-accept, autorun, boardbg, boardserve, common, intake, kbsetup, perfreview, perfroll, taskarchive, refs, task, runrecord, subagents, task_report, taskboard, taskfork, taskpropose, tasklife, taskqueue, taskreview, tasksnap, testdefects, testrecord = (
-    LazyModule("." + name, __package__) for name in "accept autorun boardbg boardserve common intake kbsetup perfreview perfroll taskarchive refs task runrecord subagents task_report taskboard taskfork taskpropose tasklife taskqueue taskreview tasksnap testdefects testrecord".split()
+accept, autorun, boardbg, boardserve, common, intake, kbsetup, perfreview, perfroll, taskarchive, refs, task, runrecord, subagents, task_report, taskboard, taskfork, taskpropose, tasklife, taskqueue, taskreview, tasksnap, testdefects, testrecord, ticketnotes = (
+    LazyModule("." + name, __package__) for name in "accept autorun boardbg boardserve common intake kbsetup perfreview perfroll taskarchive refs task runrecord subagents task_report taskboard taskfork taskpropose tasklife taskqueue taskreview tasksnap testdefects testrecord ticketnotes".split()
 )
 approval, render, starticon, targets = (LazyModule(name, __package__) for name in "core.approval core.render core.starticon core.targets".split())
 # What the parser shows of some of them (same values as taskboard.DEFAULT_REFRESH, intake.PASTE_KINDS, taskpropose.KINDS and taskpropose.THIS; test_cli_imports and test_task_propose compare them)
@@ -189,6 +189,11 @@ def autorun_answer(args: argparse.Namespace) -> Dict[str, Any]:
     if args.ticked or not (args.id and args.text):
         raise common.CommandError(messages.text("autorun.answer.usage", command=cli_command()))
     return autorun.answer(repo_root(), args.task, [{"id": args.id, "text": args.text}])
+
+
+def cmd_facts(args: argparse.Namespace) -> Dict[str, Any]:
+    root = repo_root()
+    return ticketnotes.facts(root, task.resolve(root, args.task), args.event, args.env or None)
 
 
 def register_task(subparsers: Any) -> None:
@@ -493,6 +498,10 @@ def register_task(subparsers: Any) -> None:
     report = add("report", "write .workspace/reports/tasks/<name>/report.md (what was done) and report.html (where the time and usage went)", cmd_report)
     report.add_argument("--open", action="store_true", help="open the HTML page in the browser (a person at a terminal)")
     report.add_argument("--detail", action="store_true", help="add the slowest prompts, the tools and the checks to `insight` (more to read)")
+    facts = add("facts", "what a tool pack renders a ticket note from: the task and the newest event of that name, with the parts of the task it is about (JSON, for programs)", cmd_facts)
+    facts.add_argument("--event", required=True, help="the `what` of an event in the task's record, e.g. promote, test-record, deliver")
+    facts.add_argument("--env", default="", help="the environment of the event (test-record, run-record)")
+    facts.add_argument("--json", action="store_true", help="accepted for clarity: the answer is JSON anyway")
 
 
 def register(subparsers: Any) -> None:

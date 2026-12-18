@@ -1175,8 +1175,27 @@ def link(root: Path, raw_task: str, ref: str, on: bool, by_person: bool = False)
 def links_hint(root: Path, data: Dict[str, Any], still_open: bool = False) -> str:
     """One line for the agent when a task that names outside items is done: it may offer to update them, never update them unasked. `still_open`: the task is delivered and waits to be accepted (1.7.38), so it need not be opened again."""
     refs = [str(item.get("ref")) for item in (data.get("links") or []) if isinstance(item, dict) and item.get("ref")]
-    key = "task.link.suggest.open" if still_open else "task.link.suggest"
-    return say(key, links=", ".join(refs), name=str(data.get("name") or "")) if refs and data.get("kind") != "qa" else ""  # a look only reads: nothing to offer
+    if not refs or data.get("kind") == "qa":
+        return ""  # a look only reads: nothing to offer
+    noted = noted_refs(root, data)
+    rest = [ref for ref in refs if ref not in noted]
+    out = say("task.link.notes", links=", ".join(noted)) if noted else ""  # (smars-beta) their notes are told at Stop, with the command: "do not update unasked" would contradict that
+    if rest:
+        key = "task.link.suggest.open" if still_open else "task.link.suggest"
+        out = (out + " " if out else "") + say(key, links=", ".join(rest), name=str(data.get("name") or ""))
+    return out
+
+
+def noted_refs(root: Path, data: Dict[str, Any]) -> List[str]:
+    """(smars-beta) The linked items the person opened whose tool pack writes notes at the milestones (`provides.ticket_note`): the agent writes those notes when Stop names them."""
+    allowed = data.get(LINKS_KEY)
+    refs = [str(ref) for ref in (allowed.get("refs") if isinstance(allowed, dict) else None) or []]
+    if not refs:
+        return []
+    from core import toolpacks  # noqa: PLC0415 - only a task with open linked items asks
+
+    specs = toolpacks.ticket_notes(root)
+    return [ref for ref in refs if ref.partition(":")[0] in specs]
 
 
 def handoff_clear(root: Path, raw_task: str) -> Dict[str, Any]:

@@ -31,7 +31,7 @@ ado tags                  the tags in use
 
 **Before a write, ask for the allowed values** instead of guessing: `ado types`, `ado states --type "User Story"`, `ado fields --type Bug`, `ado areas`, `ado iterations --current`, `ado tags`.
 
-**Write.** A write the user asked for in this task goes straight to the command, with the words they asked for: do not ask in the chat first. The gate holds it, and the card on the task page shows the exact words; that card is the user's yes. A write the user did not ask for (a comment you think would help, a state you would change): ask in the chat first, and write only when they say yes.
+**Write.** A write the user asked for in this task goes straight to the command, with the words they asked for: do not ask in the chat first. The gate holds it, and the card on the task page shows the exact words; that card is the user's yes. A write the user did not ask for (a comment you think would help, a state you would change): ask in the chat first, and write only when they say yes. The one exception: a note that a Stop line or the go-on message names, with its `ado note` command (skill `ado-ticket-note`).
 
 1. Have a task, and link the item to it: no task yet (a small ticket job) → open a Q&A task first (skill `harness-my-task`); then `harness task link add --task <task> ado:<id>` (`--task` when several tasks are open). A write to an item the task is not linked to is refused.
 2. Run one of:

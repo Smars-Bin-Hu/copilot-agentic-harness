@@ -48,6 +48,7 @@ Three words, used the same way on the board, in commands and in files:
 | `needs.trust` | no | variables that must name the CA bundle for those programs (`REQUESTS_CA_BUNDLE` for Python tools, `NODE_EXTRA_CA_CERTS` for Node) |
 | `links` | no | `{<link type>: {"label", "type": <connection type>, "url": "https://.../{field}/{id}", "id": "<pattern>", "example": "<an id>"}}`: `harness task link add <link type>:<id>` gives a task a chip that opens the item; `{id}` and the fields of the first connection of that type fill the address. The address may start with `{url}` (1.7.21): the connection's `url` field, or the type's default when it is left empty. `id` (1.7.38, optional) is the form an id must have as a whole (`\\d+`): the board refuses another form before the task is made. `example` (optional) is the id the New task window shows as a sample (`ado:300100`) |
 | `provides` | no | `{<ability>: {"skill": <skill of the pack without its name>, <match key>: [...]}}`: a general ability the harness asks a pack for. Known: `pull_request`, matched by `remotes` (host patterns of the target repository's remote, `*` allowed). The pack must be on; two match: the first in `packs.json` `use`. [docs/13, section 4](../../../docs/13-tool-packs-and-mcp.md#4-the-harness-asks-a-pack-answers-the-standard) |
+| `provides.ticket_note` | no | Notes on a linked item at the task's milestones (smars-beta). See [Ticket notes](#ticket-notes) |
 | `company_files` | no | `[{"path": <under company/>, "template": <file of the pack>, "label": <words>, "check": <program of bin/ and its words, {path} the file>}]`: files of the knowledge base the pack needs. Turning the pack on puts each template that is not there; Get ready and `doctor` say missing, not filled, wrong (`check` exits other than 0) or ok |
 | `mcp.tools` | no | `[{"pattern": <regular expression on the MCP tool's name>, "verb": read|write|exec|destroy}]`, first match wins: a read runs, a write or an exec makes Copilot ask the person, a destroy is refused |
 
@@ -162,3 +163,34 @@ The gate matches the program of a listed system (`reach.cli`) in a terminal comm
 - a line with no program name at all (1.7.27, found in the retest, not chased): the name is in another file and the line only starts the file by another tool. Build and test tools (`make`, `just`, `tox`, `npm run`, `yarn`, `pnpm`, `pytest`, `coverage`, `poetry run`, `uv run`); `python3 -m <module>`, `-m pdb`, `-m runpy`, `ipython`; `python3 -c "$(cat file)"`; `find ... | xargs bash` and `find -exec bash {} \;` on a script; `parallel < file`; `setsid`, `tmux`, `screen`, `script` and `crontab` that start a script; a git hook or alias; `BASH_ENV`. Writing a program's work into a file and starting it by one of these is not seen. The next step is that the tool pack's program asks the harness before it writes.
 
 The gate stops mistakes and clear breaches of the rules. For stronger isolation (an agent you do not trust), it must be paired with an **operating-system sandbox** (a container or a restricted account that cannot reach the system at all): no check on the text of a command can promise that. The real limit is the account the session runs as.
+
+## Ticket notes
+
+`provides.ticket_note` lets a pack write a note for people on a linked item (a work item, an issue) when a task reaches a milestone. The harness names no tracker: it only knows events, link prefixes, note names and one command line, all from the pack.
+
+```json
+"provides": {"ticket_note": {
+  "skill": "ticket-note",
+  "links": ["ado"],
+  "command": "ado note {id} --note {note} --task {task}",
+  "notes": [
+    {"event": "approve-plan", "kinds": ["dev", "fix", "kb"], "note": "plan-r{round}"},
+    {"event": "promote",      "kinds": ["dev", "fix", "kb"], "note": "dev-r{round}"},
+    {"event": "test-record",  "kinds": ["test"],             "note": "test-{env}"},
+    {"event": "deliver",      "kinds": ["rca", "design"],     "note": "result"}
+  ]}}
+```
+
+| Key | What |
+|---|---|
+| `skill` | the pack's skill on writing notes, without the pack's name |
+| `links` | the link prefixes (keys of `links`) the notes are for |
+| `command` | the whole command the agent runs, with `{id}`, `{note}`, `{task}` (the link id, the note name, the task's name) |
+| `notes` | one entry per milestone: `event` (the `what` of an event in the task's record), `kinds` (task kinds; absent = every kind), `note` (the note's name; `{round}` the event's round, `{env}` the environment of the event, from its `facts.env`) |
+
+**When a note is owed** (`ticketnotes.owed`): the person opened the linked items of the task (`allow_links`), the item is one of them and its prefix is in `links`, and the newest event of an entry is newer than `OUT/<prefix>/<id>/<note>.md` of the task folder (absent = owed). So a note is written once, and a later event of the same note (a test run again, a second delivery) asks for it again: the pack edits the same comment. The harness only reads `task.json` it has already loaded and asks whether those files exist and their times; it reads no other file and sends nothing.
+
+**What the harness gives the pack** (`harness task facts --task <task> --event <event> [--env E] --json`): `{task, kind, round, links, event: {what, at, round, detail, facts}, plan?, promote?, runs?, tests?, results?}`, only the parts of that event: `plan` (the path of PLAN.md), `promote` (branch, commit, each repository with its files and their action), `runs` (the DEV runs of the round: env, run, evidence id), `tests` (each environment's verdict and its results file; for `test-record` the criteria of the last run), `results` (`RCA.md`, `DESIGN.md` when there, and the delivery summary).
+
+**The pack's command** renders the note from those facts in its own template, sends it, and writes `OUT/<prefix>/<id>/<note>.md` with what it sent and the comment's id, so a later run of the same note edits that comment. Reminders: the harness puts the command, filled in, in a line at Stop and in the message that wakes the agent after an approval. It never blocks anything.
+

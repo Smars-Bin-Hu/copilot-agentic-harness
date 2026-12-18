@@ -197,6 +197,19 @@ class BoardTests(CreateCase):
         self.assertEqual(self.press("start", ident)[0], 409)  # a second press is refused: one task
         self.assertEqual(len(self.made), 1)
 
+    def test_start_leaves_the_knowledge_base_open_so_the_new_agent_asks(self) -> None:
+        """2026-12-18: nobody picked a domain on the card: the first message says `not chosen`, never `none (do not ask)`."""
+        from test_chatnew import add_domains
+
+        add_domains(self.root, "Sales")
+        status, data = self.press("start", self.propose())
+        self.assertEqual(status, 200, data)
+        self.assertTrue(until(lambda: [item for item in self.dispatched() if item["channel"] == self.new_chat]))
+        text = [item for item in self.dispatched() if item["channel"] == self.new_chat][0]["action"]["message"]["text"]
+        self.assertIn("- Knowledge base domains: not chosen (once the task is open, ask the person which fit", text)
+        self.assertNotIn("do not ask which", text)
+        self.assertEqual(promptsource.source_of(text), promptsource.PERSON)
+
     def test_start_with_from_forks_from_the_proposing_task(self) -> None:
         ident = self.propose(source=NAME)
         status, data = self.press("start", ident)

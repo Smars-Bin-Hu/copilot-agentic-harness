@@ -4121,7 +4121,7 @@ class Board:
         task, found = self.target(data)
         with taskpropose.START_LOCK:
             entry = taskpropose.find_open(found, str(data.get("id", ""))[:40])
-            made = self.create({"step": "act", "name": entry["name"], "kind": entry["kind"], "text": entry["text"], "source": entry.get("from") or ""})
+            made = self.create({"step": "act", "name": entry["name"], "kind": entry["kind"], "text": entry["text"], "source": entry.get("from") or "", "domains_open": True})  # nobody picked a domain: the new task's agent asks (2026-12-18)
             taskpropose.mark(self.root, task, entry["id"], taskpropose.STARTED)
         return {"started": True, "name": entry["name"], "pending": bool(made.get("pending")), "warn": made.get("warn") or ""}
 

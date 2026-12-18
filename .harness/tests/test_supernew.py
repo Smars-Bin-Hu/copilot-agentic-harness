@@ -105,3 +105,16 @@ class OptionsLineTests(TaskCase):
         stable = supercontext.stable_text(self.root, set(), set(), set())
         self.assertIn("New task options:", stable)
         self.assertTrue(supercontext.fingerprint(stable))  # a change of the options makes the chat be told again
+
+
+class RuleTests(unittest.TestCase):
+    """2026-12-18: the person asked the super agent to fill the New task form as far as it can tell (the person checks it there), not only what they named."""
+
+    def test_the_agent_fills_domains_links_writes_and_lang_when_it_can_tell(self) -> None:
+        from pathlib import Path
+
+        text = (Path(__file__).resolve().parents[2] / ".github" / "agents" / "super.agent.md").read_text(encoding="utf-8")
+        self.assertIn("`domains`, `links`, `writes` and `lang` are filled whenever the person's words, the digest or the briefs point at a value", text)
+        self.assertIn("`\"lang\": \"en\" | \"zh\"`: the language the person writes to you in", text)
+        self.assertIn("When you cannot tell the domain, leave `domains` out: the form then leaves the knowledge base open and the new task's agent asks.", text)
+        self.assertNotIn("no `lang` because they wrote Chinese", text)

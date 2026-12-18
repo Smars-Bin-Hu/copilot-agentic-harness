@@ -1057,13 +1057,16 @@ class WorkerCallTests(AutorunCase):
         self.assertIn("结束这个回合", self.call(model="m-mid"))
         self.assertEqual(self.run_state()["state"], "on")
 
-    def test_4_the_model_must_be_allowed_and_must_be_passed(self) -> None:
+    def test_4_the_model_must_be_allowed_and_one_left_out_is_put_in(self) -> None:
         self.prepare()
         self.on(options=self.OPTIONS)
         self.assertIn("m-mid, m-big", self.call(model="m-other"))
-        self.assertIn("m-mid", self.call())
         self.assertIsNone(self.call(model="m-big"))
         self.assertEqual(self.run_state()["worker_calls"], 1)
+        placed: Dict[str, Any] = {}
+        autorun.ledger_end(self.root, TASK)
+        self.assertIsNone(autorun.on_subagent_call(self.root, TASK, {"prompt": "x"}, "", placed))
+        self.assertEqual(placed["model"], "m-mid", "no model named: the person's default is put in, never a refusal")
 
     def test_a_worker_pick_of_auto_lets_any_worker_model_through(self) -> None:
         self.prepare(todo="# TODO\n\n- [ ] a (model: m-big)\n- [ ] b\n")
@@ -1090,15 +1093,24 @@ class WorkerCallTests(AutorunCase):
 
     def test_with_picks_made_a_worker_runs_on_the_pick_for_its_step(self) -> None:
         self.picked_run()
-        placed: Dict[str, Any] = {}
-        self.assertIsNone(autorun.on_subagent_call(self.root, TASK, {"prompt": "改 a.sql"}, "", placed))
-        self.assertEqual(placed["model"], "claude-sonnet-5.5")  # no model named: the pick is put in (the hook gives it to Copilot), never a refusal (2026-12-18: three real runs of five were refused once)
         self.assertEqual(self.call(prompt="改 a.sql", model="claude-opus-5.5"), autorun.say("autorun.deny.model", model="claude-opus-5.5", allowed="claude-sonnet-5.5"))
         self.assertIsNone(self.call(prompt="改 a.sql", model="Claude Sonnet 5.5 (copilot)"))
         # 1.9.7 (the person's real task): a step with no `(files: ...)` is not taken for one that only reads; it runs on the worker pick, and the light model is refused
         self.assertEqual(self.call(prompt="读日志", model="claude-haiku-5.5"), autorun.say("autorun.deny.model", model="claude-haiku-5.5", allowed="claude-sonnet-5.5"))
         self.assertIsNone(self.call(prompt="读日志", model="claude-sonnet-5.5"))
         self.assertIsNone(self.call(prompt="难的一步", model="claude-opus-5.5"))  # the plan marked it hard, within the highest level
+
+    def test_with_picks_made_a_call_with_no_model_runs_on_the_pick_for_its_step(self) -> None:
+        """2026-12-18: three real runs of five named no model at their first worker call and were refused once. Now the pick is put in (the hook gives it to Copilot as `modifiedArgs`)."""
+        self.picked_run()
+        placed: Dict[str, Any] = {}
+        self.assertIsNone(autorun.on_subagent_call(self.root, TASK, {"prompt": "改 a.sql"}, "", placed))
+        self.assertEqual(placed["model"], "claude-sonnet-5.5")
+        self.assertEqual(autorun.calls_of(self.run_state())[placed["key"]]["model"], "claude-sonnet-5.5", "the run's record of the call has it too")
+        autorun.ledger_end(self.root, TASK)  # the call before has ended (one worker at a time)
+        placed = {}
+        self.assertIsNone(autorun.on_subagent_call(self.root, TASK, {"prompt": "难的一步"}, "", placed))
+        self.assertEqual(placed["model"], "claude-opus-5.5", "the step's own model, within the highest level")
 
     def test_a_reviewer_of_a_picked_run_is_never_below_its_workers(self) -> None:
         self.picked_run()

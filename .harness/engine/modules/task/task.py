@@ -440,7 +440,7 @@ def _next_step(root: Path, task: str, data: Dict[str, Any]) -> str:
         mine = ", ".join(sorted(env for env, value in data["test_runner"].items() if value == "agent"))
         return say("task.step.test_agent", envs=mine, task=task)
     if step == "test":
-        return say("task.step.test", task=task) + page
+        return say("task.step.test", task=task) + finish + " " + page  # the step never changes for a test task, so it also says how the task ends (deliver, `--skipped`)
     if step == "plan":
         return say("task.step.plan", plan=plan, dev=dev, task=task, finish=finish, todo=plan_todo_text(root, task)) + page
     if step == "approve_req":

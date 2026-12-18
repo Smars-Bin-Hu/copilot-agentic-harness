@@ -328,10 +328,14 @@ class TraceTests(Logs):
         found = tasktrace.build([dict(self.call(1), at=(ago(500) + timedelta(seconds=index)).isoformat()) for index in range(30)], shown=10)
         self.assertEqual((len(found["entries"]), found["cut"]), (10, 20))
 
-    def test_a_secret_in_a_denied_command_is_masked(self) -> None:
-        key = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3"
-        self.hook_rows([{"at": ago(1).isoformat(), "event": "PreToolUse", "tool_name": "Bash", "decision": "deny", "reason": "x", "target": {"paths": [], "command": f"curl -H 'Authorization: Bearer {key}'"}}])
-        self.assertNotIn(key, json.dumps(tasktrace.of_task(self.root, self.data)))
+    def test_a_denied_command_shows_as_the_log_has_it_only_the_home_folder_replaced(self) -> None:
+        """2026-12-18: the Trace tab stays on this computer and no longer runs the secret rules over its text (a long file name or id read as a key and showed as `***`). The hook log masks a secret when it
+        writes the row (test_observe), so the trace shows the row as it is; only the home folder name is replaced."""
+        name = "export_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8s9T0" + ".csv"
+        self.hook_rows([{"at": ago(1).isoformat(), "event": "PreToolUse", "tool_name": "Bash", "decision": "deny", "reason": "x",
+                         "target": {"paths": [], "command": f"curl -H 'Authorization: Bearer ***' -o /Users/someone/Downloads/{name}"}}])
+        gate = tasktrace.of_task(self.root, self.data)["entries"][0]
+        self.assertEqual(gate["command"], f"curl -H 'Authorization: Bearer ***' -o ~/Downloads/{name}")
 
     def test_a_missing_log_or_session_is_an_empty_trace(self) -> None:
         self.assertEqual(tasktrace.of_task(self.root, self.data), {"entries": [], "cut": 0})

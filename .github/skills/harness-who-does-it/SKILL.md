@@ -26,7 +26,7 @@ The person never has to name this skill. Not for small work: reading three to fi
 | --- | --- | --- |
 | **You yourself** (default) | The work is small; it needs the conversation so far; you must ask the person; the parts depend on each other | Nothing |
 | **`mapper`** (reader, read only) | Much reading, only a conclusion, no file changes; the work cuts into parts that do not need each other. Works before a plan is approved | The task's Parallel subagents switch is on (2 or 3), or autorun is on |
-| **`worker`** (can change files) | The plan is approved and `TODO.md` has independent steps that change different files | The switch is on (or autorun), a `TODO.md` step for each call, and a chat on a Claude model |
+| **`worker`** (can change files) | The plan is approved and `TODO.md` has independent steps that change different files. Your choice with the switch on; every step under autorun | The switch is on (or autorun), a `TODO.md` step for each call, and a chat on a Claude model |
 | **`reviewer`** | You finished and want the work checked | Checks are on and a round is open. Unchanged: see [agents.instructions.md](../../instructions/agents.instructions.md) |
 | **A proposed new task** | The work has its own requirement and needs its own approval, checks and report; or it belongs to another repository or environment; or it is the next thing after this task | The person presses Start on the card |
 
@@ -60,7 +60,9 @@ When the switch is off (N is 1) and autorun is off, you may not call a mapper or
 
 ### C. Workers
 
-Follow [Parallel workers](../harness-autorun/SKILL.md#parallel-workers) of the skill `harness-autorun` (its bullets hold with autorun off too) and [agents.instructions.md](../../instructions/agents.instructions.md): each call starts with the step's whole line from `TODO.md`, steps whose `(files: ...)` overlap never run together, and you tick the step and write the `LOG.md` line when its worker replies. Pass the step's own `(model: x)` as the `model` of the call; for a step with none, leave `model` out: the hook puts in the one the board picks from the task's brain level (the model of this chat does not limit it).
+With the switch on and autorun off, a step is yours to give or to keep. Give steps whose files and results do not depend on each other to workers, do a step yourself, or do your own step while workers run; never a step a worker has. The reasons to keep a step: it needs the conversation so far, it depends on another step, or it is too small to brief. Before the first step, write one line in `LOG.md`: `Who does it: <self | N workers | both>: <why>`. With autorun on you do no step yourself: skill `harness-autorun`.
+
+For the calls, follow [Parallel workers](../harness-autorun/SKILL.md#parallel-workers) of the skill `harness-autorun` (its bullets hold with autorun off too) and [agents.instructions.md](../../instructions/agents.instructions.md): each call starts with the step's whole line from `TODO.md`, steps whose `(files: ...)` overlap never run together, and you tick the step and write the `LOG.md` line when its worker replies. Pass the step's own `(model: x)` as the `model` of the call; for a step with none, leave `model` out: the hook puts in the one the board picks from the task's brain level (the model of this chat does not limit it).
 
 With autorun off, a worker's reply with `REFUSED: <command> | <why>` for a command that needs the user's approval: run that same command yourself, once. A worker is never given a card, so the card is then yours and the user can approve it; do not call a worker again for it.
 

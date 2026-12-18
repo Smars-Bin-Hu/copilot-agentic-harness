@@ -242,22 +242,32 @@ def note(ado, args) -> str:
     sent = m.send_comment(ado, args.id, text, before.get("comment", "") if edit else "")
     comment_id = str(sent.get("id") or before.get("comment", ""))
     kept = dict(item.split("=", 1) for item in before.get("attached", "").split(";") if "=" in item)
+    sent_at = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+    def record() -> None:
+        """The note file, written as soon as the comment is on the item and again after each file attached: a failure later in this run never makes the next run post a second comment."""
+        head = ["---", f"comment: {comment_id}", f"sent: {sent_at}", f"note: {args.note}", f"event: {entry.get('event')}", f"item: {args.id}"]
+        if kept:
+            head.append("attached: " + ";".join(f"{name}={mark}" for name, mark in sorted(kept.items())))
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("\n".join(head) + "\n---\n" + text, encoding="utf-8")
+        except OSError as error:
+            raise m.Stop(f"comment {comment_id} was sent to #{args.id} but {target} could not be written ({error}): a later run would post a new comment") from None
+
+    record()
     done = []
     for path in attach:
         mark = digest(path)
         if edit and kept.get(path.name) == mark:
             continue  # the same file is on the item already
-        m.attach(ado, types.SimpleNamespace(id=args.id, file=str(path), name=path.name, comment=f"Attached by note {args.note}"))
+        try:
+            m.attach(ado, types.SimpleNamespace(id=args.id, file=str(path), name=path.name, comment=f"Attached by note {args.note}"))
+        except Exception as error:  # noqa: BLE001 - any failure: the comment is on the item, so say how to finish without a second one
+            raise m.Stop(f"note {args.note} is on #{args.id} (comment {comment_id}) but {path.name} was not attached: {error}. Run the same command again: it edits that comment and attaches the file") from None
         kept[path.name] = mark
         done.append(path.name)
-    head = ["---", f"comment: {comment_id}", f"sent: {datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}", f"note: {args.note}", f"event: {entry.get('event')}", f"item: {args.id}"]
-    if kept:
-        head.append("attached: " + ";".join(f"{name}={mark}" for name, mark in sorted(kept.items())))
-    try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text("\n".join(head) + "\n---\n" + text, encoding="utf-8")
-    except OSError as error:
-        raise m.Stop(f"comment {comment_id} was sent to #{args.id} but {target} could not be written ({error}): a later run would post a new comment") from None
+        record()
     if args.json:
         return json.dumps({"note": args.note, "item": args.id, "mode": "update" if edit else "new", "comment": comment_id, "attached": done, "file": target.as_posix()}, indent=2)
     return f"note {args.note} {'updated comment' if edit else 'sent as comment'} {comment_id} on #{args.id}" + (f"; attached {', '.join(done)}" if done else (" (attachments unchanged)" if attach else "")) + f": {ado.web}/_workitems/edit/{args.id}"

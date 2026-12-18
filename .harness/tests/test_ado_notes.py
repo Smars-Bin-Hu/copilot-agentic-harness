@@ -44,6 +44,7 @@ class NoteCase(HarnessTestCase):
 
         seen: list = []
         comments: dict = {}
+        broken: list = []  # a test puts True here to make the next upload of a file fail
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def handle_any(self) -> None:
@@ -61,6 +62,9 @@ class NoteCase(HarnessTestCase):
                         return self.answer({"message": "no comment"}, 404)
                     comments[cid] = sent["text"]
                     self.answer({"id": cid, "text": sent["text"]})
+                elif path.endswith("/attachments") and broken:
+                    broken.clear()
+                    self.answer({"message": "upload failed"}, 500)
                 elif path.endswith("/attachments"):
                     self.answer({"id": "a1", "url": f"http://127.0.0.1/att/{len(seen)}"})
                 elif "/workitems/" in path.lower() and self.command == "PATCH":
@@ -81,7 +85,7 @@ class NoteCase(HarnessTestCase):
             def log_message(self, *args) -> None:  # noqa: D102
                 return
 
-        self.seen, self.comments = seen, comments
+        self.seen, self.comments, self.broken = seen, comments, broken
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
@@ -256,6 +260,20 @@ class NoteProgram(NoteCase):
         self.assertIn("attached RCA.md", done.stdout)
         self.assertEqual(len([1 for verb, path, _ in self.seen if verb == "POST" and path.split("?")[0].endswith("/attachments")]), 2)
         self.assertEqual(self.sent("PATCH")[1][1]["text"].count("Updated"), 1)
+
+    def test_a_failed_upload_keeps_the_comment_id_so_the_next_run_edits_it_and_attaches_the_file(self) -> None:
+        folder = self.task("t4")
+        (folder / "RCA.md").write_text("# RCA\none\n", encoding="utf-8")
+        self.facts(RESULT)
+        self.broken.append(True)
+        done = self.send("result", "t4", "# Root cause analysis\nLate file.\n\nFull document attached: RCA.md.\n")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("was not attached", done.stderr)
+        self.assertEqual(len(self.comments), 1)
+        done = self.send("result", "t4", "# Root cause analysis\nLate file.\n\nFull document attached: RCA.md.\n")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("attached RCA.md", done.stdout)
+        self.assertEqual(len(self.comments), 1, "the second run edits the comment of the first, it posts no second one")
 
     def test_a_write_without_the_gates_pass_is_not_sent(self) -> None:
         self.task("job1")

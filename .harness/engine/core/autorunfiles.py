@@ -16,7 +16,7 @@ STEP = re.compile(r"^\s*[-*]\s+\[( |x|X|\?)\]\s*(.*)$")
 MODEL = re.compile(r"\s*\(model:\s*([^\s()]+)\)\s*$")
 CHECK = re.compile(r"\s*\[check\]\s*", re.IGNORECASE)  # `[check]` anywhere in a step line: a checkpoint after this step (the last step always has one)
 FILES = re.compile(r"\s*\(files:\s*([^()]*)\)\s*$")  # `(files: a.sql, sub/b.md)`: the scope of the step, paths below the task folder; with `(model: x)`, in either order
-QUESTION = re.compile(r"^\s*[-*]\s+\[( |x|X)\]\s+Q(\d+)\s+\((step|check)\s+(\d+)\)\s*(.*)$")  # `(check N)`: a question of the checkpoint after step N (the checks there were used up)
+QUESTION = re.compile(r"^\s*[-*]\s+\[( |x|X)\]\s+([QH]\d+)\s+\((step|check)\s+(\d+)\)\s*(.*)$")  # `(check N)`: a question of the checkpoint after step N (the checks there were used up). `H<n>`: a held line, no question (autorun fence)
 NEEDS = re.compile(r"\s*\(needs:\s*(\d+(?:\s*,\s*\d+)*)\s*\)\s*$")  # `(needs: 3)` / `(needs: 3, 5)`: written by the agent, this step was done while step 3 was parked or not checked; cleared by the harness (`drop_needs`)
 NEEDS_NOTE = re.compile(r"\s*\(needs:\s*\d+(?:\s*,\s*\d+)*\s*\)")  # the same note anywhere in a line, to cut it out
 NOTE_SPLIT = re.compile(r"\s\|\s(?=(?:options|why):)")  # the parts of a question line before `took:` and `answer:`: the text, then `options: ...` and `why: ...` in either order
@@ -180,7 +180,7 @@ def questions_of(root: Path, task: str, data: Optional[Dict[str, Any]] = None) -
                 found[-1]["_more"] = False
             continue
         body, sep_answer, answer = match.group(5).partition(" | answer:")
-        done = counts_answered(match.group(1) != " ", bool(sep_answer), f"Q{match.group(2)}", data)
+        done = counts_answered(match.group(1) != " ", bool(sep_answer), match.group(2), data)
         asked, sep, took = body.rpartition(" | took:")
         if not sep:
             asked, took = body, ""
@@ -193,9 +193,9 @@ def questions_of(root: Path, task: str, data: Optional[Dict[str, Any]] = None) -
             else:
                 why = value.strip()
         found.append({
-            "id": f"Q{match.group(2)}", "n": int(match.group(2)), "step": int(match.group(4)), "checkpoint": int(match.group(4)) if match.group(3) == "check" else None, "text": asked,
+            "id": match.group(2), "n": int(match.group(2)[1:]), "step": int(match.group(4)), "checkpoint": int(match.group(4)) if match.group(3) == "check" else None, "text": asked,
             "options": [{"label": label} for label in options], "why": why, "leaning": [], "took": took.strip(), "answer": answer.strip(), "answered": done,
-            "open": not done, "held": asked.startswith("[held:"), "ticked": match.group(1) != " ", "_more": bool(sep_answer),
+            "open": not done, "held": asked.startswith("[held:") or match.group(2).startswith("H"), "ticked": match.group(1) != " ", "_more": bool(sep_answer),
         })
     for item in found:
         item.pop("_more", None)
@@ -424,7 +424,7 @@ def park_held_call(root: Path, task: str, tool: str, summary: str, denied: bool 
             if not head.endswith("\n"):
                 head += "\n"
             reason = f" | why: {field_safe(why)}" if str(why or "").strip() else ""
-            path.write_bytes(f"{head}- [ ] Q{number} (step {step}) {what}{reason} | took: held\n".encode("utf-8"))  # the text as written: Windows must not turn \n into \r\n
+            path.write_bytes(f"{head}- [ ] H{number} (step {step}) {what}{reason} | took: held\n".encode("utf-8"))  # `H`, not `Q`: an agent that read `Q1` told the person to answer it on the board (a real run, 2026-12-18)  # the text as written: Windows must not turn \n into \r\n
     except Exception:  # noqa: BLE001
         pass
 
@@ -502,8 +502,8 @@ def set_answers(root: Path, task: str, picked: List[Tuple[str, str]], data: Opti
             for index, line in enumerate(lines):
                 match = QUESTION.match(line.rstrip("\r\n"))
                 if match:
-                    rows[f"Q{match.group(2)}"] = index
-                    is_open[f"Q{match.group(2)}"] = not counts_answered(match.group(1) != " ", " | answer:" in line, f"Q{match.group(2)}", data)
+                    rows[match.group(2)] = index
+                    is_open[match.group(2)] = not counts_answered(match.group(1) != " ", " | answer:" in line, match.group(2), data)
             for name, _text in picked:
                 if name in rows:
                     result[name] = "ok" if is_open[name] else "answered"

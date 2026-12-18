@@ -325,7 +325,7 @@ def record(root: Path, raw_task: str, env: str, given_file: str, rows: List[str]
             cleared = True
         elif isinstance(handed, dict):
             warnings.append(say("task.test.other_handoff", handed=handed.get("env", ""), env=chosen))
-        task_ops.note(fresh, "test-record", f"{chosen} run {number} {verdict}" + (" by the agent" if by_agent else ""))
+        task_ops.note(fresh, "test-record", f"{chosen} run {number} {verdict}" + (" by the agent" if by_agent else ""), env=chosen)
     defects = testdefects.sync(root, task)
     warnings += defects["warnings"]
     _guide, _envs, after = taskstages.test_results(root, task)

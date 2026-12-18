@@ -590,7 +590,7 @@ const CHAT = (function () {
   // with a count of what is set; the first message is behind the eye. Every sentence of help is a hover card. Create is the one button; Cancel is the ✕ and Esc.
   function create(preset) {  // preset: {name, kind, domains, text, skill, note, thinking, back} for a skill; `back` opens the place the person came from; `text` is then only the words for the skill
     const HOST_FINAL = ["no-cli", "cli-failed", "off"];  // why the host will not come by itself (`board.vs.why.*`): the new-task window stops asking for its models
-    const state = {skill: "", lang: "en", busy: false, ready: false, pending: false, seq: 0, closed: false, touched: {model: false, thinking: false}, tries: 0, retry: null, timer: null, models: [], options: null, domainList: null, domains: new Set(), linkTypes: [], named: false, problem: "", blocked: "", plain: !preset, placing: false, saved: "", draftTimer: null};
+    const state = {skill: "", lang: "en", busy: false, ready: false, pending: false, seq: 0, closed: false, touched: {model: false, thinking: false}, tries: 0, retry: null, timer: null, models: [], options: null, domainList: null, domains: new Set(), kbOpen: false, linkTypes: [], named: false, problem: "", blocked: "", plain: !preset, placing: false, saved: "", draftTimer: null};
     const errLine = () => h("p", {class: "fm-ferr", hidden: ""});
     const field = (label, control, err, extra) => h("label", {class: "fm-field" + (extra && extra.cls ? " " + extra.cls : "")}, h("span", {class: "fm-label", title: extra && extra.tip ? extra.tip : null}, label, extra && extra.req ? h("span", {class: "fm-req", "aria-hidden": "true"}, "*") : null), control, err || null);  // 1.9.2 (U1): `req` marks the label with a red star (the hover of the label says it is required)
     const name = h("input", {type: "text", class: "send-body fm-in", autocomplete: "off", spellcheck: "false", placeholder: t("board.new.name.ph"), "aria-label": t("board.new.name")});
@@ -723,7 +723,7 @@ const CHAT = (function () {
     files.zone(view.box);
     // W5-08: the server is asked about the name the line under the box says it will use ("walk-w5" for "walk-w5-"), so the two never contradict
     const body = (step) => ({step, name: usedName(name.value), kind: kind.value, tier: tierOf(), source: source.value, text: grill.checked ? text.value.trimEnd() + "\n\nFirst use the skill generic-grill-me: ask me what is unclear." : text.value,
-      ...(harness() ? {think: slider.level()} : {model: model.value, thinking: thinking.value, context: sizes.chosen()}), lang: state.lang, domains: Array.from(state.domains), links: linksOf(), settings: settingsBody(), title: display.value.trim(), skill: state.skill,
+      ...(harness() ? {think: slider.level()} : {model: model.value, thinking: thinking.value, context: sizes.chosen()}), lang: state.lang, domains: Array.from(state.domains), ...(state.kbOpen && !state.domains.size ? {domains_open: true} : {}), links: linksOf(), settings: settingsBody(), title: display.value.trim(), skill: state.skill,
       super_files: files.refList().map((item) => item.path), file_names: files.names(), ...(preset && preset.card ? {card: preset.card} : {})});  // the Super card the form came from: that card then says "Task created"
     // The draft (1.9.2, N3): what is typed and chosen, in this browser, a moment after the last change and when the dialog closes; one draft, the line at the top says since when and has Clear. A form that a skill, Super or Retry filled
     // in is not the draft (it is neither read from nor written to it). The attachments are not kept.
@@ -754,7 +754,7 @@ const CHAT = (function () {
     const draftClear = h("button", {type: "button", class: "fm-link"}, t("ts.draft.clear"));
     draftClear.addEventListener("click", () => {  // the form is as empty as a new one, and nothing is kept
       draftStore.clear(); state.saved = ""; draftLine.hidden = true;
-      name.value = ""; state.named = false; display.value = ""; text.value = ""; kind.value = "dev"; light.checked = false; paintKinds(); source.value = ""; state.domains.clear(); drawKb(); pickLang("en"); grill.checked = false;
+      name.value = ""; state.named = false; display.value = ""; text.value = ""; kind.value = "dev"; light.checked = false; paintKinds(); source.value = ""; state.domains.clear(); state.kbOpen = false; drawKb(); pickLang("en"); grill.checked = false;
       panel.set(null); paintSettings(); clearErrs(); paintName(); paintMore(); refresh();
       text.focus();
     });
@@ -768,9 +768,11 @@ const CHAT = (function () {
         node.addEventListener("click", click);
         return node;
       };
-      const none = chip(t("board.new.kb.none"), !state.domains.size, () => { state.domains.clear(); drawKb(); paintMore(); refresh(); });
-      const ticks = list.map((item) => chip(item, state.domains.has(item), () => { state.domains.has(item) ? state.domains.delete(item) : state.domains.add(item); drawKb(); paintMore(); refresh(); }));
-      kbBox.replaceChildren(h("div", {class: "chips kb-list"}, none, ...ticks));
+      const none = chip(t("board.new.kb.none"), !state.domains.size && !state.kbOpen, () => { state.kbOpen = false; state.domains.clear(); drawKb(); paintMore(); refresh(); });
+      const ticks = list.map((item) => chip(item, state.domains.has(item), () => { state.kbOpen = false; state.domains.has(item) ? state.domains.delete(item) : state.domains.add(item); drawKb(); paintMore(); refresh(); }));
+      // A form the super agent filled without a domain leaves the knowledge base open (nothing ticked, not even None): the new task's agent asks. A press on a chip is the person's choice.
+      const open = state.kbOpen && !state.domains.size ? h("p", {class: "sub new-kb-open"}, t("board.new.kb.open")) : null;
+      kbBox.replaceChildren(h("div", {class: "chips kb-list"}, none, ...ticks), ...(open ? [open] : []));
     }
     // Create waits only for what the fields say now (F3): a name, a kind, words (or a skill). The server's preview adds its own reason (a name that exists, a host not linked) once its answer for these fields is in; the server checks everything again on Create.
     const local = () => Boolean(name.value.trim() && kind.value && (text.value.trim() || state.skill));
@@ -942,7 +944,7 @@ const CHAT = (function () {
     // the form again with it. An answer that fails turns the row red with the server's reason (ACTIONS.run); one that is ok changes nothing here: the server's `making` entry or the row takes the place.
     function place() {
       const sent = {...body("act"), attachments: files.list()};
-      const form = {files: files.refList(), name: usedName(name.value), display: display.value.trim(), settings: settingsBody(), kind: kind.value, tier: tierOf(), domains: Array.from(state.domains), text: text.value, skill: state.skill, thinking: thinking.value, source: source.value, links: linksOf(), lang: state.lang, grill: grill.checked, model: model.value, context: sizes.chosen(), ...(harness() ? {think: slider.level()} : {})};
+      const form = {files: files.refList(), name: usedName(name.value), display: display.value.trim(), settings: settingsBody(), kind: kind.value, tier: tierOf(), domains: Array.from(state.domains), kbOpen: state.kbOpen && !state.domains.size, text: text.value, skill: state.skill, thinking: thinking.value, source: source.value, links: linksOf(), lang: state.lang, grill: grill.checked, model: model.value, context: sizes.chosen(), ...(harness() ? {think: slider.level()} : {})};
       const at = new Date().toISOString();
       state.placing = true;  // 1.9.2 (N3): the form closes now and the draft stays until the board says the task was made; a refusal keeps it (and Retry opens the form from the row)
       justMade(form.name);
@@ -990,6 +992,7 @@ const CHAT = (function () {
             if (!same) state.domainList.push(domain);
             state.domains.add(same || domain);
           }
+          state.kbOpen = !stored && filled.kbOpen === true && !state.domains.size;  // the super agent's card (and Retry of its form) without a domain
           drawKb();
           text.value = filled.text || "";
           if (filled.source && [...source.options].some((option) => option.value === filled.source)) source.value = filled.source;  // 1.9.x: a form opened again by Retry

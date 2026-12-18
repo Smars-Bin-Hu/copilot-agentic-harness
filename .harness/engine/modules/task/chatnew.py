@@ -155,7 +155,7 @@ def validate(root: Any, data: Dict[str, Any], models: List[Dict[str, Any]], wait
         raise refusal("files.count", n=chatsend.MAX_FILES)
     start = dict(settings_of(root, data.get("settings")), **({"title": title} if title else {}), **({"files": attached} if attached else {}), **({"tier": tier} if tier else {}))  # what `task new` puts on the task (tasklife.stash_start)
     return {"name": name, "start": start, "title": title, "kind": kind, "tier": tier, "source": source, "text": text, "skill": skill, "skill_call": skillsend().call(root, skill) if skill and skillsend().call(root, skill) != "/" + skill else "", "then": then, "lang": lang, "permission": permission, "approve": PERMISSIONS[permission], "model": model,
-            "links": links_of(data, root), "domains": domains_of(root, data), "domain_choice": bool(intake.kb_domains(root)), "attached": attached,
+            "links": links_of(data, root), "domains": domains_of(root, data), "domain_choice": bool(intake.kb_domains(root)), "domains_open": data.get("domains_open") is True, "attached": attached,
             "new_domains": [item for item in domains_of(root, data) if not domainskills.find(domainskills.domains(root), item)]}
 
 
@@ -244,7 +244,7 @@ def preview(root: Any, data: Dict[str, Any], models: List[Dict[str, Any]], waiti
     plan = {"name": word("name")[:80] or "<task name>", "kind": word("kind") if word("kind") in tasks.KINDS else "<kind>", "tier": "light" if word("tier") == "light" else "", "source": word("source") if word("source") in known_names(root) else "",
             "text": word("text")[:MAX_TEXT] or "<what to do>", "links": [item for item in (links_text(data.get("links"))) if toolpacks.LINK.match(item)][:MAX_LINKS], "lang": word("lang") if word("lang") in chatsend.LANGS else "en",
             "domains": list(dict.fromkeys(found for found in (domainskills.find(known, item.strip()) or (item.strip() if word("kind") == "kb" and domainskills.NAME.match(item.strip()) else None) for item in wanted if isinstance(item, str)) if found))[:MAX_DOMAINS],
-            "domain_choice": bool(known), "new_domains": [item for item in wanted if isinstance(item, str) and not domainskills.find(known, item.strip())],
+            "domain_choice": bool(known), "domains_open": data.get("domains_open") is True, "new_domains": [item for item in wanted if isinstance(item, str) and not domainskills.find(known, item.strip())],
             "attached": attached_names(data)[:chatsend.MAX_FILES]}
     skill = word("skill")
     plan["skill"] = skill if skillsend().known(root, skill) else ""
@@ -327,11 +327,14 @@ def attached_names(data: Dict[str, Any]) -> List[str]:
 
 
 def domain_line(plan: Dict[str, Any]) -> str:
-    """The knowledge base line of the first message. Nothing when the knowledge base has no domain to choose from; `none` when it has and the person chose none (the agent then does not ask)."""
+    """The knowledge base line of the first message. Nothing when the knowledge base has no domain to choose from; `none` when it has and the person chose none (the agent then does not ask);
+    `not chosen` when the form left it open (`domains_open`: a form the super agent filled without a domain): the agent asks once the task is open."""
     if plan.get("new_domains"):  # `task set-domain` knows only the folders that exist: a new one goes with `task new`
         return f"\n- Knowledge base domains: {', '.join(plan['domains'])} (give each to harness task new with --domain; do not ask which)"
     if plan.get("domains"):
         return f"\n- Knowledge base domains: {', '.join(plan['domains'])} (set them with harness task set-domain once the task is open; do not ask which)"
+    if plan.get("domain_choice") and plan.get("domains_open"):
+        return "\n- Knowledge base domains: not chosen (once the task is open, ask the person which fit, then set them with harness task set-domain; none is a valid answer; under autorun set no domain and do not ask)"
     return "\n- Knowledge base domains: none (do not set a domain and do not ask which)" if plan.get("domain_choice") else ""
 
 

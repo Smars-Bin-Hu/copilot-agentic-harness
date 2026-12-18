@@ -965,7 +965,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
           (state.making = state.making || new Map()).set(at, true); actDraw(state); emit();
           Promise.resolve(run).then(null, (error) => { state.making.set(at, error || new Error("")); actDraw(state); emit(); });
         };
-        go.addEventListener("click", () => { state.pressed.set(at, stamp()); CHAT.create({...form, ...(Object.keys(form).length ? {note: t("super.act.preset.note")} : {}), ...(one.card ? {card: one.card} : {}), name: one.name, kind: one.task_kind, text: one.text, files: files.filter((item) => item.ok).map((item) => ({name: item.name, path: item.path})), placed}); });
+        go.addEventListener("click", () => { state.pressed.set(at, stamp()); CHAT.create({...form, kbOpen: !(form.domains || []).length, ...(Object.keys(form).length ? {note: t("super.act.preset.note")} : {}), ...(one.card ? {card: one.card} : {}), name: one.name, kind: one.task_kind, text: one.text, files: files.filter((item) => item.ok).map((item) => ({name: item.name, path: item.path})), placed}); });
         return h("div", {class: "sa-actrow"}, h("div", {class: "sa-acthead"}, h("span", {class: "sa-actwhat"}, actWhat(one)), h("span", {class: "sa-actkind"}, one.task_kind || "dev"), filesClip(files), go), h("div", {class: "sa-acttext"}, one.text), presetChips(one.presets), said);
       }
       if (one.kind === "send" || one.kind === "reopen") {  // a reopen card is a send card for a closed task: the same editable message and menu, its checks from the proposal, and the button says Reopen; the same options menu as the input; the receipt says how it went (sent, queued, said, new chat)

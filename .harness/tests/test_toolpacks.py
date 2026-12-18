@@ -686,9 +686,11 @@ class LinkedItems(TaskCase):
         self.assertEqual(refused["permissionDecision"], "deny")
         self.assertIn("harness task link add trk:42", refused["permissionDecisionReason"])
         tasklife.link(self.root, NAME, "trk:42", True)
+        self.assertEqual(self.term("tracker --org demo comment 42 hi"), {}, "smars-beta: a linked ticket is opened at once")
+        tasklife.set_allow(self.root, NAME, "links", False, interactive=True)  # the person closes the linked items
         held = self.term("tracker --org demo comment 42 hi")
         self.assertEqual(held["permissionDecision"], "deny")
-        self.assertNotIn("task link add", held["permissionDecisionReason"], "linked, not opened: held for approval as before")
+        self.assertNotIn("task link add", held["permissionDecisionReason"], "linked, closed: held for approval")
         with self.assertRaises(Exception):
             tasklife.set_allow(self.root, NAME, "links", True, interactive=False)  # the agent's terminal
         done = tasklife.set_allow(self.root, NAME, "links", True, interactive=True)
@@ -791,23 +793,28 @@ class LinkedItems(TaskCase):
         self.assertNotIn("write ?", unknown["permissionDecisionReason"])
         self.assertEqual(self.term("echo $HOME; ls"), {}, "a variable that is not a program is nothing")
 
-    def test_an_item_the_agent_links_while_the_items_are_open_is_not_opened(self) -> None:
-        """1.7.21 (T3#3): the refusal taught the agent to link the item itself, and the next write went through."""
+    def test_a_ticket_is_opened_when_it_is_linked_unless_the_person_closed_them(self) -> None:
+        """smars-beta (2026-12-18): a ticket linked to a task is opened at once, whoever linked it (the New task window has the agent link the person's tickets).
+        Once the person closes the linked items, a ticket linked later stays closed until they open them again."""
         from modules.task import tasklife
 
-        self.open_links()
-        tasklife.link(self.root, NAME, "trk:7", True)  # the agent's `harness task link add`
-        held = self.term("tracker --org demo comment 7 hi")
-        self.assertEqual(held["permissionDecision"], "deny")
-        self.assertNotIn("task link add", held["permissionDecisionReason"], "held for approval, not refused as unlinked")
-        self.assertEqual(self.term("tracker --org demo comment 42 hi"), {}, "the first one stays open")
+        tasklife.link(self.root, NAME, "trk:7", True)  # the agent's `harness task link add`, no item open before
+        self.assertEqual(self.term("tracker --org demo comment 7 hi"), {})
+        self.assertEqual(self.data()["allow_links"]["refs"], ["trk:7"])
         tasklife.link(self.root, NAME, "trk:8", True, by_person=True)  # the person on the board
         self.assertEqual(self.term("tracker --org demo comment 8 hi"), {})
         tasklife.link(self.root, NAME, "trk:8", False)
-        self.assertEqual(self.term("tracker --org demo comment 8 hi")["permissionDecision"], "deny")
-        tasklife.set_allow(self.root, NAME, "links", False, interactive=True)
-        tasklife.set_allow(self.root, NAME, "links", True, interactive=True)  # opened again: the items named now
-        self.assertEqual(self.term("tracker --org demo comment 7 hi"), {})
+        self.assertEqual(self.term("tracker --org demo comment 8 hi")["permissionDecision"], "deny", "unlinked: refused again")
+        tasklife.set_allow(self.root, NAME, "links", False, interactive=True)  # the person closes them
+        tasklife.link(self.root, NAME, "trk:9", True)
+        held = self.term("tracker --org demo comment 9 hi")
+        self.assertEqual(held["permissionDecision"], "deny")
+        self.assertNotIn("task link add", held["permissionDecisionReason"], "held for approval, not refused as unlinked")
+        self.assertNotIn("allow_links", self.data(), "the person's no stays")
+        tasklife.set_allow(self.root, NAME, "links", True, interactive=True)  # opened again: every linked ticket, and the next one too
+        self.assertEqual(self.term("tracker --org demo comment 9 hi"), {})
+        tasklife.link(self.root, NAME, "trk:10", True)
+        self.assertEqual(self.term("tracker --org demo comment 10 hi"), {})
 
     def test_the_refusal_says_what_to_do_in_the_state_it_is_in(self) -> None:
         from modules.task import tasklife
@@ -892,7 +899,9 @@ class LinkedItems(TaskCase):
         self.assertIsNone(taskdesk.allow_view(self.root, self.data())["links"])
         tasklife.link(self.root, NAME, "trk:42", True)
         row = taskdesk.allow_view(self.root, self.data())["links"]
-        self.assertEqual((row["open"], row["systems"], row["refs"]), (False, ["board"], ["trk:42"]))
+        self.assertEqual((row["open"], row["systems"], row["refs"]), (True, ["board"], ["trk:42"]), "smars-beta: opened when linked")
+        tasklife.set_allow(self.root, NAME, "links", False, interactive=True)
+        self.assertFalse(taskdesk.allow_view(self.root, self.data())["links"]["open"])
 
     # 1.7.25 (C8 R4): one rule instead of a patch for each way round the net
 
@@ -985,10 +994,8 @@ class LinkedItems(TaskCase):
         self.assertEqual(self.term("tracker --org demo link 42 --to 42"), {})
         refused = self.term("tracker --org demo link 7 --to 42")
         self.assertIn("task link add trk:7", refused["permissionDecisionReason"])
-        tasklife.link(self.root, NAME, "trk:7", True)  # the agent's link: named, not opened
-        held = self.term("tracker --org demo link 42 --to 7")
-        self.assertEqual(held["permissionDecision"], "deny")
-        self.assertNotIn("task link add", held["permissionDecisionReason"], "held for approval, not refused as unlinked")
+        tasklife.link(self.root, NAME, "trk:7", True)  # the agent's link: smars-beta opens it too
+        self.assertEqual(self.term("tracker --org demo link 42 --to 7"), {}, "both items linked and open")
         self.assertEqual(self.term("tracker --org demo comment 42 hi"), {})
 
     def test_an_encoded_powershell_command_is_held(self) -> None:
@@ -1768,6 +1775,7 @@ class OpenRulesOfTheTypes(TaskCase):
         self.term("ado comment 123 --text hi")  # not linked: refused, no card
         self.assertEqual(approvals.pending(self.root, 10, file=approvals.ACTIONS), [])
         tasklife.link(self.root, NAME, "ado:123", True)
+        tasklife.set_allow(self.root, NAME, "links", False, interactive=True)  # smars-beta opens a linked ticket; the person closed them
         self.assertEqual(self.term("ado comment 123 --text hi")["permissionDecision"], "deny")
         entry = approvals.pending(self.root, 10, file=approvals.ACTIONS)[-1]
         self.assertEqual(entry["offers"], [{"system": "ado", "env": "none", "scope": "items", "refs": ["ado:123"]}])

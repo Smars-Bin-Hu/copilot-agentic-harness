@@ -959,15 +959,50 @@ class HeldCallTests(HookCase):
         (item,) = self.questions()
         self.assertEqual((item["step"], item["held"], item["took"]), (1, True, "held"))
         self.assertTrue(item["why"], "the gate's reason is kept for the closing list")
-        self.assertTrue(autorun.steps_of(self.root, TASK)[0]["parked"], "the step is parked at once; the agent ticks it if the worker finds another way")
+        self.assertFalse(autorun.steps_of(self.root, TASK)[0]["parked"], "the worker is still at work: it may find another way")
+        self.assertEqual(autorun.blocked_of(self.root, TASK), [])
+        self.end("REFUSED: rm -r build | " + item["why"])
+        self.assertTrue(autorun.steps_of(self.root, TASK)[0]["parked"], "the call ended with no DONE: the step waits for the person")
+        self.assertEqual(self.ledger()[-1]["result"], "parked")
         self.assertEqual(autorun.blocked_of(self.root, TASK), [{"step": 1, "command": "rm -r build", "why": item["why"]}])
         self.assertEqual(autorun.status(self.root, TASK)["questions_open"], 0, "a held line is no question for the person")
+
+    def refused_once(self) -> None:
+        self.prepare()
+        self.on()
+        self.call()
+        self.child()
+        data = pre_tool(CHILD, "run_in_terminal", {"command": "rm -r build", "explanation": "t", "isBackground": False})
+        data["cwd"] = str(self.repo_b)
+        self.assertEqual(self.decision(self.hook(data)), "deny")
+
+    def test_a_refused_worker_that_finds_another_way_leaves_its_step_open(self) -> None:  # autorun fence, round 2
+        self.refused_once()
+        self.end("DONE: 改了 DEV/a.sql，没有删除 | files: DEV/a.sql | check: none")
+        self.assertFalse(autorun.steps_of(self.root, TASK)[0]["parked"], "done another way: the agent checks and ticks it")
+        self.assertEqual(autorun.blocked_of(self.root, TASK), [])
+
+    def test_an_end_with_no_reply_parks_and_a_late_done_opens_the_step_again(self) -> None:  # autorun fence, round 2: Copilot CLI ends the call at the worker's own Stop, the reply comes later
+        self.refused_once()
+        number = self.ledger()[-1]["call"]
+        autorun.write_end(self.root, TASK, {"n": number, "agent": "a-1"}, message="", reply=False)
+        self.assertTrue(autorun.steps_of(self.root, TASK)[0]["parked"], "no reply yet: parked")
+        autorun.late_reply(self.root, TASK, "DONE: 改了 DEV/a.sql | files: DEV/a.sql | check: none", agent="a-1")
+        self.assertFalse(autorun.steps_of(self.root, TASK)[0]["parked"], "the reply says DONE: open again, for the agent to check and tick")
+
+    def test_a_late_refused_reply_keeps_the_step_parked(self) -> None:
+        self.refused_once()
+        number = self.ledger()[-1]["call"]
+        autorun.write_end(self.root, TASK, {"n": number, "agent": "a-1"}, message="", reply=False)
+        autorun.late_reply(self.root, TASK, "REFUSED: rm -r build | 删除", agent="a-1")
+        self.assertTrue(autorun.steps_of(self.root, TASK)[0]["parked"])
 
     def test_a_run_left_with_only_blocked_steps_ends_blocked_and_a_real_question_is_asked_first(self) -> None:  # autorun fence
         self.prepare(review=False)
         self.on()
         (self.task / "TODO.md").write_text("# TODO\n\n- [x] 改 a.sql\n- [ ] 写测试说明\n", encoding="utf-8")
         autorun.park_held_call(self.root, TASK, "bash", "rm -r build", why="删除文件", park=True)
+        autorun.park_step(self.root, TASK, 2)  # as the end of the refused worker call does
         autorun.append_question(self.root, TASK, 1, "哪个时区？", took="UTC")  # a real question of a done step: open until answered
         self.run_cli("task", "review", "self", "--verdict", "PASS", "--note", "ok")
         self.stop()
@@ -994,6 +1029,7 @@ class HeldCallTests(HookCase):
         self.prepare(review=False)
         self.on()
         autorun.park_held_call(self.root, TASK, "bash", "rm -r build", why="删除文件", park=True)  # step 1
+        autorun.park_step(self.root, TASK, 1)  # as the end of the refused worker call does
         self.assertEqual(autorun.reopen_answered(self.root, TASK), [], "a held line alone: the step stays blocked")
         autorun.append_question(self.root, TASK, 1, "用哪个目录？", took="none")
         (asked,) = [item for item in self.questions() if not item["held"]]

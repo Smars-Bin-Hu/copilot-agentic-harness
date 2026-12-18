@@ -8282,5 +8282,6 @@
   "desk.trace.rule.autorun-plan": "autorun plan",
   "desk.trace.rule.autorun-write": "autorun write",
   "ticket.notes.head": "Notes for people on the linked items are due (write them in English, short, no working notes; a draft first, then send it with --text-file):",
-  "ticket.notes.line": "- {ref}, note `{note}`: `{command}`"
+  "ticket.notes.line": "- {ref}, note `{note}`: `{command}`",
+  "task.link.notes": "The notes for people on {links} are yours to write at the milestones: when Stop names one, it gives the command. Any other change to those items (a state, a field, another comment) only when the person asks."
 }

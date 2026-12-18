@@ -138,6 +138,21 @@ class Owed(NoteCase):
         self.assertEqual(ticketnotes.owed(self.root, f"{BASE}/none", {"events": [{"what": "deliver"}]}), [])
 
 
+class Hint(NoteCase):
+    def test_the_done_hint_does_not_forbid_the_notes_it_asks_for(self) -> None:
+        from core import messages
+        from modules.task import tasklife
+
+        task = self.start("hint1", "rca")
+        data = self.data("hint1")
+        text = tasklife.links_hint(self.root, data)
+        self.assertIn("tkt:42", text)
+        self.assertEqual(text, messages.text("task.link.notes", links="tkt:42"))
+        closed = self.start("hint2", "rca", open_links=False)
+        self.assertEqual(tasklife.links_hint(self.root, self.data("hint2")), messages.text("task.link.suggest", links="tkt:42", name=self.data("hint2").get("name") or ""))
+        del task, closed
+
+
 class Facts(NoteCase):
     def test_test_record_gives_the_criteria_of_the_last_run(self) -> None:
         task = self.start("job", "test")

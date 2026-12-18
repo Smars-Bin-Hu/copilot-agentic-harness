@@ -1370,8 +1370,9 @@ def write_end(root: Path, task: str, call: Dict[str, Any], message: str = "", st
         tally = tally_of(root, task, number)
         same = tally.get("call") == number
         result = str(call.get("result") or "done")
+        parked = same and park_if_refused(root, task, number, tally, message)
         row = {
-            "event": "end", "call": number, "at": utc_now(), "result": reply_result(message, stop_reason) if result == "done" else result, "credits": None,
+            "event": "end", "call": number, "at": utc_now(), "result": "parked" if parked else reply_result(message, stop_reason) if result == "done" else result, "credits": None,
             "files": changed_files(root, task, tally) if same else [], "denied": int(tally.get("denied", 0)) if same else 0, "held": int(tally.get("held", 0)) if same else 0,
             "summary": summary_of(message),
         }
@@ -1385,6 +1386,17 @@ def write_end(root: Path, task: str, call: Dict[str, Any], message: str = "", st
         ledger_append(root, task, row)
     except Exception:  # noqa: BLE001
         pass
+
+
+def park_if_refused(root: Path, task: str, number: Any, tally: Dict[str, Any], message: str) -> bool:
+    """(autorun fence) A worker call ends that was refused a call only the person could approve (`worker_held` in its tally) and whose reply has no `DONE:` (a `REFUSED:`, no reply, a lost call):
+    its step is parked, so the run goes on with other steps and ends `blocked` when only such steps are left. A worker that found another way and said `DONE:` leaves its step to the agent as usual.
+    Returns whether a step was parked."""
+    if not int(tally.get("worker_held", 0) or 0) or REPLY_DONE.search(str(message or "")):
+        return False
+    started = call_row(root, task, number) if number is not None else None
+    step = started.get("step") if started else None
+    return isinstance(step, int) and step > 0 and bool(park_step(root, task, step))
 
 
 def ledger_end(root: Path, task: str, message: str = "", stop_reason: str = "", agent_id: str = "") -> None:
@@ -1430,5 +1442,9 @@ def late_reply(root: Path, task: str, message: str, tool_use_id: str = "", agent
         if number is None or (not summary and reply_result(message, stop_reason) == "done"):
             return
         ledger_append(root, task, {"event": "reply", "call": number, "at": utc_now(), "summary": summary, "result": reply_result(message, stop_reason)})
+        if summary and state[number]["end"].get("result") == "parked":  # (autorun fence) the end came before the reply and parked the refused step; the worker found another way: the agent checks and ticks it
+            started = call_row(root, task, number)
+            if started and isinstance(started.get("step"), int):
+                reopen_step(root, task, started["step"])
     except Exception:  # noqa: BLE001
         pass

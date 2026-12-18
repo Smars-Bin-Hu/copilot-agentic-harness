@@ -396,9 +396,12 @@ def park_held_call(root: Path, task: str, tool: str, summary: str, denied: bool 
     `took: held`, not `none`: a held call is an open question for the end, never the park of a step
     (the worker may have found another way and finished it). Only the worker's own `took: none` parks. The same call twice in a row is one line. Counts it in the tally of worker call `call`
     (the step of that call; when it is not known, the call that is open now). `why`: the gate's reason, kept as the line's `why` (the run card's closing list shows it). `park` (autorun fence: a call that
-    only the person could approve, which a subagent is never given): the step is parked too, at once; the worker may still finish it another way, and the agent then ticks it (`[?]` to `[x]`). Never raises."""
+    only the person could approve, which a subagent is never given): the worker call is marked (`worker_held` in its tally); its step is parked when the call ends with no `DONE:` (`park_if_refused`), not
+    now: the worker may still finish the step another way. Never raises."""
     try:
         tally_add(root, task, "denied" if denied else "held", call=call)
+        if park:
+            tally_add(root, task, "worker_held", call=call)
         what = f"[held: {field_safe(tool, 60)}] {field_safe(summary)}"
         path = tasks.task_dir(root, task) / QUESTIONS_FILE
         if not path.parent.is_dir():
@@ -422,8 +425,6 @@ def park_held_call(root: Path, task: str, tool: str, summary: str, denied: bool 
                 head += "\n"
             reason = f" | why: {field_safe(why)}" if str(why or "").strip() else ""
             path.write_bytes(f"{head}- [ ] Q{number} (step {step}) {what}{reason} | took: held\n".encode("utf-8"))  # the text as written: Windows must not turn \n into \r\n
-        if park and isinstance(step, int) and step > 0:
-            park_step(root, task, step)
     except Exception:  # noqa: BLE001
         pass
 

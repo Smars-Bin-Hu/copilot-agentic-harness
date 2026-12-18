@@ -733,6 +733,10 @@ class WalkThroughTests(unittest.TestCase):
             self.assertEqual(redact.text("see " + path), "see " + path)
         for key in ("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "x/" + "f" * 40 + "/y", "a2V5a2V5a2V5a2V5a2V5/a2V5a2V5a2V5a2V5a2V5/a2V5"):
             self.assertEqual(redact.text(key), redact.MASK, key)
+        for handle in ("W-1A2B3C4D", "W-ABCDEF01", "W-12345678", "W-F0000000"):  # the folder of a held call: its handle, then the connection and the kind of work, joined by two `_`
+            for name in ("sales-ist__ssis", "sales-dev", "acme-sales-dev__ssis"):
+                path = f".workspace/sandbox/tasks/t-load-orders/OUTBOX/{handle}-{name}/plan.json"
+                self.assertEqual(redact.text("see " + path), "see " + path)
         # (1.8.32, 7c0a3328) a bare 40 or 64 hex digest (a certificate thumbprint, a commit) is shown: the agent's reply must be able to name it
         self.assertEqual(redact.text("abcdef0123456789abcdef0123456789abcdef01"), "abcdef0123456789abcdef0123456789abcdef01")
 

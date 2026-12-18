@@ -102,7 +102,7 @@ def collect(root: Path, session_id: str = "", surface: str = "", days: Optional[
                 bump(skills, row["skill"])
         elif event == "PostToolUseFailure":
             bump(failed, row.get("tool_name") or "unknown")
-        elif event == "SubagentStart":
+        elif event == "SubagentStart" and not row.get("checker_agent"):
             bump(subagents, row.get("agent_type") or "default")
         decision = row.get("decision")
         owners = ",".join(row.get("by") or []) or "unknown"

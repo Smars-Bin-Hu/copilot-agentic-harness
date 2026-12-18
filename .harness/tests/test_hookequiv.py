@@ -52,7 +52,7 @@ HOOK_TESTS = (
     "test_autorun_hooks", "test_taskrules", "test_connections", "test_connection_find",
     "test_gate_unseen", "test_netdrives",
     "test_readers", "test_taskagents", "test_rewind", "test_health", "test_wait", "test_evidence", "test_taskfork", "test_evalcheck", "test_kbstatus", "test_c12_fc", "test_autorun_spend", "test_subagents", "test_testdefects", "test_taskinbox",
-    "test_jobwatch", "test_ado_pr", "test_ado_pipelines", "test_writepass", "test_assisted", "test_checker", "test_git_card", "test_terminal_card", "test_approvedrun", "test_fixkind", "test_waitforeground", "test_wrongcode", "test_page_contradictions", "test_promote_push",
+    "test_jobwatch", "test_ado_pr", "test_ado_pipelines", "test_writepass", "test_assisted", "test_checker", "test_checker_credits", "test_git_card", "test_terminal_card", "test_approvedrun", "test_fixkind", "test_waitforeground", "test_wrongcode", "test_page_contradictions", "test_promote_push", "test_standardscheck",
 )
 # Not run by default, and why. `HOOKEQUIV_FILES=all` runs the routed ones of these too (about two hours with 5 at once).
 EXCLUDED: Dict[str, str] = {
@@ -204,15 +204,24 @@ def differences(one: Any, other: Any, where: str = "") -> List[List[str]]:
 
 
 def restore(root: Path, backup: Path) -> None:
-    for child in Path(root).iterdir():
-        shutil.rmtree(child) if child.is_dir() and not child.is_symlink() else child.unlink()
-    for child in Path(backup).iterdir():
-        if child.is_symlink():  # a link stays a link (test_gate's link into the super agent's home points at the root itself: followed, it is copied as a folder or fails half way, and the root loses its registry)
-            os.symlink(os.readlink(child), Path(root) / child.name)
-        elif child.is_dir():
-            shutil.copytree(child, Path(root) / child.name, symlinks=True)
-        else:
-            shutil.copy2(child, Path(root) / child.name)
+    """The root as it was before the hook call. A test with a board has a thread that may write a page (`.workspace/reports`) at any moment, also while the folders are taken away and put back: a folder that is
+    there again is filled, not an error, and a folder that got a file while it was being taken away is taken away again."""
+    for last in (False, False, False, False, True):
+        try:
+            for child in Path(root).iterdir():
+                shutil.rmtree(child) if child.is_dir() and not child.is_symlink() else child.unlink()
+            for child in Path(backup).iterdir():
+                if child.is_symlink():  # a link stays a link (test_gate's link into the super agent's home points at the root itself: followed, it is copied as a folder or fails half way, and the root loses its registry)
+                    os.symlink(os.readlink(child), Path(root) / child.name)
+                elif child.is_dir():
+                    shutil.copytree(child, Path(root) / child.name, symlinks=True, dirs_exist_ok=True)
+                else:
+                    shutil.copy2(child, Path(root) / child.name)
+            return
+        except OSError:  # shutil.Error is one too
+            if last:
+                raise
+            time.sleep(0.05)
 
 
 # --- which files send hook calls --------------------------------------------------------------------------------------------------------------------

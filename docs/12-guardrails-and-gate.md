@@ -313,6 +313,8 @@ The Copilot SDK, the same one the harness extension uses, has *Dynamic Workflows
 
 That is why it is cheap. Each check, measured: about 1,100–2,000 input tokens, of which about 730 are the same each time and cached; one model call; 1.1–2.7 seconds. A default subagent costs about 24,600 tokens before it starts.
 
+What it cost in a task is in the task report: the line **Gate checker** under Credits, by who, and in the time. The report, the board and the stats never count it as a subagent.
+
 The price: it cannot read anything itself. So the harness reads for it.
 
 ### The pattern

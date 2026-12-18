@@ -427,7 +427,7 @@ def track_before(state: Dict[str, Any], event: HookEvent) -> None:
     elif name == "SubagentStart":
         # The payload has no agent id. The subagent runs in a session of its own, which claims this entry.
         subagents["active"].append(
-            {"agent_id": f"{event.agent_type}@{now:.3f}", "agent_type": event.agent_type, "at": now, "awaiting_child": True}
+            {"agent_id": f"{event.agent_type}@{now:.3f}", "agent_type": event.agent_type, "at": now, "awaiting_child": True, **({"checker": True} if event.checker else {})}  # kept for the checker too: its session claims it
         )
     elif name == "SubagentStop":
         active = subagents["active"]

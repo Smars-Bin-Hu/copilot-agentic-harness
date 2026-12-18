@@ -21,9 +21,10 @@ import re
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import filecache, procenv
+from .events import CHECKER_AGENT
 
 FILE_NAME = "events.jsonl"
 HOME_ENV = "COPILOT_HOME"  # Copilot's own variable for its folder; ~/.copilot when it is not set
@@ -105,7 +106,7 @@ def new_prompt(at: float) -> Dict[str, Any]:
         "at": at, "end": at, "turns": 0, "model_s": 0.0, "turn_s": 0.0, "approval_s": 0.0, "hook_s": 0.0, "subagent_s": 0.0,
         "tools": [], "subagents": [], "skills": [], "models": [], "calls": [], "aiu": None, "premium_requests": None, "context_tokens": None,
         "input_tokens": None, "output_tokens": None, "queued": False, "text": "", "compactions": [], "cache_calls": [], "thinks": [],
-        "spends": [], "docs": [], "commands": [], "usage": [], "sub_tools": [], "hook_calls": 0, "running": 0,  # usage (report rebuild): every model call and compaction of this prompt, as `usage_call` makes them. commands: the terminal command of each call as it started, only when asked (1.8.22, the Agent actions tab). When the usage came (`at`, aiu, premium, input, output) and when REQ.md or PLAN.md of a task was written: a report splits a prompt by stage with them
+        "spends": [], "docs": [], "commands": [], "usage": [], "sub_tools": [], "checks": [], "hook_calls": 0, "running": 0,  # usage (report rebuild): every model call and compaction of this prompt, as `usage_call` makes them. commands: the terminal command of each call as it started, only when asked (1.8.22, the Agent actions tab). When the usage came (`at`, aiu, premium, input, output) and when REQ.md or PLAN.md of a task was written: a report splits a prompt by stage with them
     }
 
 
@@ -240,7 +241,13 @@ def context_tokens(data: Dict[str, Any]) -> Optional[int]:
 #   first one after a compaction have `old` = 0 (all new). A compaction's own cost is `compaction`. The five of a call add up to its Credits (`totalNanoAiu`).
 CAUSES = ("read", "expired", "warm", "new", "output")
 REWRITE_MIN = 2000  # a call in a warm cache that read this many tokens less than the call before had sent: the cache was alive and still the old content was written again
+CHECKER = "checker"  # `who` of a call of the harness's own checker (`modules/gate/checker.py`): Copilot records it as a subagent of the chat, and no page counts it as one
 SMALL = "small"  # `who` of a call that is not the main agent's own conversation (a title for the chat, a summary Copilot asks for itself)
+
+
+def is_checker(kind: str, data: Dict[str, Any]) -> bool:
+    """Does this row of the record say that its `agentId` is the harness's own checker? It comes right after `subagent.started`, before any model call of it."""
+    return kind == "subagent.selected" and data.get("agentName") == CHECKER_AGENT
 
 
 def bill_of(spent: Dict[str, Any]) -> Dict[str, Tuple[float, float]]:
@@ -432,6 +439,7 @@ def _read(path: Path, text_chars: int, commands: bool = False) -> Optional[Dict[
     version = ""
     sub_nano: Dict[str, float] = {}  # 1.9.8: each subagent's own credits, by its `agentId`
     tracker = UsageTracker()
+    checkers: Set[str] = set()  # the `agentId`s of the harness's own checks
     usage_calls: List[Dict[str, Any]] = []  # every model call of the file in order (a subagent's and Copilot's small ones too), and each compaction's own cost
     agents: Dict[str, Dict[str, Any]] = {}  # `agentId` -> {id, name, at, by}: the subagents the file names
     sub_call: Dict[str, str] = {}  # `agentId` -> the tool call of the main chat that started it (`subagent.started`)
@@ -457,6 +465,8 @@ def _read(path: Path, text_chars: int, commands: bool = False) -> Optional[Dict[
                 if kind == "subagent.started" and isinstance(data.get("toolCallId"), str):
                     sub_call[agent] = data["toolCallId"]
                     agents[agent].update(name=str(data.get("agentDisplayName") or data.get("agentName") or "subagent"), at=at, by=data["toolCallId"])
+                elif is_checker(kind, data):
+                    checkers.add(agent)
                 elif kind == "session.usage_record":
                     nano = call_nano(data)
                     if nano is not None:
@@ -467,6 +477,9 @@ def _read(path: Path, text_chars: int, commands: bool = False) -> Optional[Dict[
                 continue
             if kind == "subagent.completed" and current is not None:
                 spent = (number(data.get("durationMs")) or 0.0) / 1000
+                if agent in checkers:
+                    current["checks"].append({"id": agent, "seconds": spent, "tokens": number(data.get("totalTokens"))})
+                    continue
                 current["subagent_s"] += spent
                 current["subagents"].append({
                     "agent": str(data.get("agentName") or ""), "model": str(data.get("model") or ""), "at": at - spent, "seconds": spent,
@@ -477,6 +490,8 @@ def _read(path: Path, text_chars: int, commands: bool = False) -> Optional[Dict[
             made_call: Optional[Dict[str, Any]] = None
             if kind == "session.usage_record":
                 made_call = tracker.call(kind, data, at, agent if isinstance(agent, str) else "")
+                if agent in checkers:
+                    made_call["who"] = CHECKER
             elif added is not None and added[1] == "rest":
                 made_call = pseudo_call(kind, at, "", "", added[0])
             elif kind == "session.compaction_complete":

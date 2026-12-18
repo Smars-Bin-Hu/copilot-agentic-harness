@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, Optional
 
-from core.events import EVENT_NAMES, Decision, HookEvent
+from core.events import CHECKER_AGENT, EVENT_NAMES, Decision, HookEvent
 
 from . import common
 
@@ -102,6 +102,7 @@ def parse(payload: Dict[str, Any]) -> HookEvent:
     event.agent_id = common.text(payload.get("agent_id"))
     event.call_id = common.text(payload.get("tool_use_id") or payload.get("toolCallId"))[:200]
     event.agent_type = common.text(payload.get("agent_type") or payload.get("agentName"))
+    event.checker = event.event in ("SubagentStart", "SubagentStop") and CHECKER_AGENT in (payload.get("agentDisplayName"), payload.get("agent_display_name"))
     event.stop_hook_active = bool(payload.get("stop_hook_active"))
     event.transformed_prompt = common.text(payload.get("transformedPrompt") or payload.get("transformed_prompt"))
     return event

@@ -1439,15 +1439,16 @@ def host_identities(root: Path) -> Dict[str, Any]:
         identity = identity_of(env, planned["primary"], known[servers[planned["primary"]]["type"]])
         if identity.get("account") and identity.get("password"):
             account = (str(identity["account"]), str(identity["password"]))
-    drives = ""
-    if account:  # a host with a Windows account runs in a logon session of its own: the person's drives are not there, so the helper connects the saved DEV and IST ones in it
+    drives, asked = "", {}  # type: Tuple[str, Dict[str, str]]
+    if account:  # a host with a Windows account runs in a logon session of its own: the person's drives are not there, so the helper connects the saved DEV and IST ones in it, and those the person pressed Connect for
         try:
             from . import netdrives
 
             drives = netdrives.host_line(root)
+            asked = netdrives.host_mark(root) if drives else {}
         except Exception:  # noqa: BLE001 - the host starts as before
-            drives = ""
-    mark = json.dumps({"direct": planned["direct"], "primary": planned["primary"], "account": account[0] if account else "", "names": sorted(variables_out), "saved": saved_stamp(root), "drives": bool(drives)}, sort_keys=True)
+            drives, asked = "", {}
+    mark = json.dumps({"direct": planned["direct"], "primary": planned["primary"], "account": account[0] if account else "", "names": sorted(variables_out), "saved": saved_stamp(root), "drives": bool(drives), **({"asked": asked} if asked else {})}, sort_keys=True)
     return {"env": variables_out, "netonly": account, "mark": mark, "drives": drives}
 
 

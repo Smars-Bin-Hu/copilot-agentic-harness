@@ -831,7 +831,7 @@ def assemble(task: str, data: Dict[str, Any], items: List[Dict[str, Any]], revie
         "tool_calls": 0, "failed_tool_calls": 0, "denied": 0, "held": 0, "asked": 0, "stop_blocks": 0, "external_calls": 0, "external_denied": 0,
         "aiu": None, "premium_requests": None, "subagent_tokens": None, "context_tokens_first": None, "context_tokens_max": None, "compactions": 0,
         "cache_input_tokens": None, "cache_read_tokens": None, "cache_write_tokens": None, "cache_cold_calls": 0, "cache_cold_write_tokens": 0,
-        "rewrites": {"expired_calls": 0, "expired_tokens": 0, "warm_calls": 0, "warm_tokens": 0}, "running_calls": 0, "hook_s": None, "hook_calls": 0, "model_calls": {"main": 0, "subagents": 0, "small": 0}, "cache_warm_rewrite_calls": 0,
+        "rewrites": {"expired_calls": 0, "expired_tokens": 0, "warm_calls": 0, "warm_tokens": 0}, "running_calls": 0, "hook_s": None, "hook_calls": 0, "model_calls": {"main": 0, "subagents": 0, "checker": 0, "small": 0}, "cache_warm_rewrite_calls": 0,
     }
     peak: Optional[Tuple[int, int]] = None  # (tokens, prompt n) of the largest prompt the main agent sent
     cache_calls: List[Dict[str, Any]] = []
@@ -854,7 +854,7 @@ def assemble(task: str, data: Dict[str, Any], items: List[Dict[str, Any]], revie
             totals["hook_calls"] += prompt.get("hook_calls") or 0
         for call in prompt.get("usage") or []:  # contract: the context is the largest prompt the main agent sent (an `inputTokens`), not what a checkpoint says
             if call["who"] != "compaction":  # a compaction's own cost is a line of the Credits, not a model call of the agent
-                totals["model_calls"]["main" if call["who"] == "main" else "subagents" if call["who"] == "sub" else "small"] += 1
+                totals["model_calls"][MODEL_CALLS_OF.get(call["who"], "small")] += 1
             if call["who"] == "main" and call.get("input") is not None:
                 totals["context_tokens_first"] = totals["context_tokens_first"] if totals["context_tokens_first"] is not None else call["input"]
                 if peak is None or call["input"] > peak[0]:
@@ -912,6 +912,7 @@ def assemble(task: str, data: Dict[str, Any], items: List[Dict[str, Any]], revie
     result["totals"]["review_fails"] = len([item for item in reviews if item["verdict"] and item["verdict"] != "PASS"])
     result["ran"] = ran_of(prompts, peak)
     result["credits"] = credits_of([call for item in items for call in item["prompt"].get("usage") or []], result["ran"], totals["aiu"])
+    result["checker"] = checks_of([call for item in items for call in item["prompt"].get("usage") or []], [check for item in items for check in item["prompt"].get("checks") or []])
     add_ran_models(result["ran"], result["credits"])
     result["findings"] = findings(result)
     return result
@@ -981,6 +982,20 @@ def add_ran_models(ran: Dict[str, Any], credits: Optional[Dict[str, Any]]) -> No
         item["prompts"] = next((found["prompts"] for found in ran["models"] if found["model"] == item["model"]), 0)
 
 
+MODEL_CALLS_OF = {"main": "main", "sub": "subagents", copilot_events.CHECKER: "checker"}  # `who` of a call -> the figure of `totals.model_calls` it counts in; any other: `small`
+
+
+def checks_of(calls: List[Dict[str, Any]], checks: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """What the harness's own checker took: `{n, calls, unpriced, aiu, seconds, tokens, models}`; None when it was never asked. `n`: the checks. `aiu`: None when no call of it has a
+    price (not known, not 0); `unpriced`: its calls with none. `seconds`: how long the commands waited for it, inside the tool time. `tokens`: sent and answered."""
+    mine = [call for call in calls if call["who"] == copilot_events.CHECKER]
+    if not mine and not checks:
+        return None
+    priced = [call["aiu"] for call in mine if call.get("aiu") is not None]
+    return {"n": len({call["agent"] for call in mine} | {check["id"] for check in checks}), "calls": len(mine), "unpriced": len(mine) - len(priced), "aiu": round(sum(priced), 9) if priced else None, "seconds": round(sum(check["seconds"] for check in checks), 3),
+            "tokens": sum(int(call.get("input") or 0) + int(call.get("output") or 0) for call in mine), "models": sorted({call["model"] for call in mine})}
+
+
 def credits_of(calls: List[Dict[str, Any]], ran: Dict[str, Any], total: Optional[float]) -> Optional[Dict[str, Any]]:
     """The Credits of a report from its calls, by cause, by who and by model (the one place that adds them up; the evidence uses it too). None when no call has a price. Not rounded to
     less than a nano AIU, so every split adds up to the total. `makeup` is filled in by the evidence (`perfdata.makeup`)."""
@@ -988,7 +1003,7 @@ def credits_of(calls: List[Dict[str, Any]], ran: Dict[str, Any], total: Optional
     if not any(call.get("aiu") is not None for call in real):
         return None
     priced = [call for call in calls if call.get("aiu") is not None]
-    names = {"main": "main", "sub": "subagents", copilot_events.SMALL: "small", "compaction": "compaction"}
+    names = {"main": "main", "sub": "subagents", copilot_events.CHECKER: "checker", copilot_events.SMALL: "small", "compaction": "compaction"}
     cause = {key: 0.0 for key in CAUSE_KEYS + ("compaction",)}
     who = {name: 0.0 for name in names.values()}
     models: Dict[str, Dict[str, Any]] = {}
@@ -1001,7 +1016,11 @@ def credits_of(calls: List[Dict[str, Any]], ran: Dict[str, Any], total: Optional
         found[names[call["who"]]] += call["aiu"]
     for call in real:
         models.setdefault(call["model"], {"model": call["model"], "total": 0.0, **{name: 0.0 for name in names.values()}, "calls": 0, "prompts": 0})["calls"] += 1
+    for name, item in models.items():
+        own = [call for call in calls if call["model"] == name]
+        item["unknown"] = bool(own) and all(call.get("aiu") is None for call in own)
     reread = {key: cause[key] for key in ("read", "expired", "warm")}
+    again = lambda name: round(sum(sum((call.get("cause") or {}).get(key, 0.0) for key in reread) for call in priced if call["who"] == name), 9)  # noqa: E731
     whole = sum(call["aiu"] for call in priced)
     rows = sorted(models.values(), key=lambda item: (-item["total"], item["model"]))
     for item in rows:
@@ -1012,7 +1031,7 @@ def credits_of(calls: List[Dict[str, Any]], ran: Dict[str, Any], total: Optional
         "cause": {key: round(value, 9) for key, value in cause.items()}, "who": {key: round(value, 9) for key, value in who.items()}, "models": rows,
         "reread": {"warm_rewrite": round(sum((call.get("cause") or {}).get("warm", 0.0) for call in priced if call["who"] in ("main", "sub") and call.get("warm_rewrite")), 9),
                    "total": round(sum(reread.values()), 9), "share": round(sum(reread.values()) / whole, 6) if whole else 0.0, **{key: round(value, 9) for key, value in reread.items()},
-                   "main": round(sum(sum((call.get("cause") or {}).get(key, 0.0) for key in reread) for call in priced if call["who"] == "main"), 9)},
+                   "main": again("main"), "checker": again(copilot_events.CHECKER), "main_parts": {key: round(sum((call.get("cause") or {}).get(key, 0.0) for call in priced if call["who"] == "main"), 9) for key in reread}},
         "makeup": None,
     }
 

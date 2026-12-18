@@ -524,7 +524,7 @@ const SERVERS = (function () {
   const shortShare = (share) => { const parts = String(share || "").split("\\"); if (parts.length > 2 && !/^[\d.]+$/.test(parts[2])) parts[2] = parts[2].split(".")[0]; return parts.join("\\"); };  // the server's short name; an address stays whole
   // `focus`: where the focus goes after the next draw ({key, what}: what is a `data-f` of the row: main, more, undo, sys, env, folder, acc, pw, test, save, or "first" (the first field
   // that needs the person) or "row" (the row's own button)); a draw with none keeps the focus and the caret where they were (the list is drawn again by timers too).
-  const drives = {editing: "", form: null, undo: null, notes: new Map(), focus: null};
+  const drives = {editing: "", form: null, undo: null, notes: new Map(), fine: new Map(), focus: null};
   function driveIcon(size) { const svg = icon("dots", size); if (!svg) return null; svg.replaceChildren(...DRIVE_ICON.map((d) => { const path = document.createElementNS("http://www.w3.org/2000/svg", "path"); path.setAttribute("d", d); return path; })); return svg; }
   function driveName(view, row, system, env) {  // core.netdrives.name_for: `<system>-<env>-files`, then -2, -3; an edit keeps its own name when it still fits
     const base = (system + "-" + env + "-files").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
@@ -643,7 +643,7 @@ const SERVERS = (function () {
     });
     save.addEventListener("click", () => {
       save.disabled = true;
-      ask("drive-save", body()).then((answer) => { drives.undo = {key: answer.saved, back: row.key, words: t("drives.saved", {name: answer.saved}), code: answer.undo}; drives.editing = ""; drives.form = null; drives.focus = {key: answer.saved, what: "row"}; redraw(); },
+      ask("drive-save", body()).then((answer) => { drives.undo = {key: answer.saved, back: row.key, words: t("drives.saved", {name: answer.saved}), code: answer.undo}; drives.editing = ""; drives.form = null; drives.focus = {key: answer.saved, what: "row"}; driveHost(answer.saved, answer.agent_host, redraw); redraw(); },
         (error) => { form.bad = true; form.said = error.message; form.passed = false; done("test"); });
     });
     const shut = () => { drives.editing = ""; drives.form = null; done("row"); };
@@ -724,11 +724,19 @@ const SERVERS = (function () {
       },
     };
   }
+  // The answer of a Connect or a Save that gave a drive to the board's chats (`agent_host` of `apply_local`): their host restarted now, or waits for the chats that work.
+  // One line under the row, not red; the list is looked at again while the host starts, so the dot turns green once the chats have the drive.
+  function driveHost(key, host, redraw) {
+    if (!host || host.state === "same") return;
+    drives.fine.set(key, host.state === "restarted" ? t("drives.host.restarted") : t("drives.host.waiting", {names: (host.busy || []).join(", ")}));
+    if (host.state === "restarted") [4000, 12000, 30000].forEach((wait, n) => setTimeout(() => { if (n === 2) drives.fine.delete(key); redraw(); }, wait));
+  }
   function driveAdded(done) {  // the new row says what was done and takes it back for 10 s; a letter that did not connect after all says why
     const connected = ["ok", "already"].includes(done.result);
     if (!connected) drives.notes.set(done.saved, t("drives.failed", {why: done.words}));
     drives.editing = ""; drives.form = null;
     drives.undo = {key: done.saved, back: "+", words: connected ? t("drives.added", {letter: done.letter, name: done.saved}) : t("drives.saved", {name: done.saved}), code: done.undo};
+    if (connected) driveHost(done.saved, done.agent_host, () => {});
     drives.focus = {key: done.saved, what: "undo"};
   }
   // Disconnect from Windows: asked first, with what stays and what goes. Windows refuses while a file on the drive is open (it is never forced): the window stays open and says so.
@@ -769,7 +777,7 @@ const SERVERS = (function () {
         button.disabled = true; button.textContent = t("drives.connecting");
         drives.notes.delete(row.key);
         drives.focus = {key: row.key, what: "row"};
-        ask("drive-connect", {alias: row.alias}).then((answer) => { if (!["ok", "already"].includes(answer.result)) drives.notes.set(row.key, t("drives.failed", {why: answer.words})); else drives.notes.delete(row.key); redraw(); },
+        ask("drive-connect", {alias: row.alias}).then((answer) => { if (!["ok", "already"].includes(answer.result)) drives.notes.set(row.key, t("drives.failed", {why: answer.words})); else { drives.notes.delete(row.key); driveHost(row.key, answer.agent_host, redraw); } redraw(); },
           (error) => { drives.notes.set(row.key, error.message); redraw(); });
       });
     }
@@ -804,7 +812,8 @@ const SERVERS = (function () {
       if (go) go.addEventListener("click", () => ask("undo", {undo: undo.code}).then((answer) => { drives.undo = null; drives.focus = {key: undo.back || row.key, what: undo.back === "+" ? "plus" : "row"}; if (answer && answer.words) undoLine(answer.words); redraw(); }, (error) => { drives.notes.set(row.key, error.message); drives.undo = null; redraw(); }));
       back = h("div", {class: "nd-undo", role: "status"}, undo.words, go);
     }
-    const answer = note && !editing ? h("p", {class: "nd-answer bad", role: "status"}, note) : null;  // the answer to a press, seen without a hover (the dot keeps its words on hover)
+    const fine = row.dot === "working" ? (drives.fine.delete(row.key), "") : drives.fine.get(row.key);  // the chats have it: the line of the wait goes
+    const answer = note && !editing ? h("p", {class: "nd-answer bad", role: "status"}, note) : fine && !editing ? h("p", {class: "nd-answer", role: "status"}, fine) : null;  // the answer to a press, seen without a hover (the dot keeps its words on hover)
     return h("div", {class: "sv-item nd", "data-nd": row.key, "data-name": [row.letter, row.alias, row.system, row.server].join(" ").toLowerCase()}, line, answer, back, editing ? driveForm(view, row, redraw) : null);
   }
   function reloadButton() {

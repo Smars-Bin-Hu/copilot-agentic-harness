@@ -23,6 +23,10 @@ CONFIG_KEYS = {"UserPromptTransformed": "userPromptTransformed"}
 
 PERMISSION_RANK = {"leave": 0, "check": 0, "allow": 1, "ask": 2, "deny": 3}  # leave (1.9.43): the harness has no rule for the call; Copilot's own permissions judge it (gate.json `assisted`). check (1.9.43): the extension asks the checker first (gate.json `checker`)
 
+# The agent the extension runs the harness's own checker with (`modules/gate/checker.py`). Copilot records it as a subagent of the chat named `workflow-role:<hash>`;
+# the hook's `agentDisplayName` and the record's `subagent.selected` carry this name.
+CHECKER_AGENT = "harness-checker"
+
 
 @dataclass
 class HookEvent:
@@ -56,6 +60,7 @@ class HookEvent:
     transformed_prompt: str = ""
     # Set by core, not by the adapter: this UserPromptSubmit is a subagent call message, not the user.
     from_subagent: bool = False
+    checker: bool = False  # a SubagentStart or SubagentStop of the harness's own checker: Copilot runs it as a subagent of the chat, and nobody counts it as one
     # Set by core: this UserPromptSubmit is the engine feeding back the reason of a Stop block, not the user (SDK engine).
     continuation: bool = False
     raw: Dict[str, Any] = field(default_factory=dict)

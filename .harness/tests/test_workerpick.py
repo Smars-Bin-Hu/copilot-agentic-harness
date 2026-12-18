@@ -1,5 +1,5 @@
-"""1.9.6 (step 6, Q10): the routing's pick reaches every worker call, autorun on or off; a call with no model or another model is refused with the pick and the reason; a step's `(model: x)` wins; the worker is not
-capped by the main chat's model; the reviewer always runs on the strong model; the worker's agent file has the short tool list."""
+"""1.9.6 (step 6, Q10): the routing's pick reaches every worker call, autorun on or off; a call with another model is refused with the pick and the reason, a call with no model gets the pick put in
+(`modifiedArgs`); a step's `(model: x)` wins; the worker is not capped by the main chat's model; the reviewer always runs on the strong model; the worker's agent file has the short tool list."""
 
 from __future__ import annotations
 
@@ -63,13 +63,14 @@ class ModelListTests(PickCase):
 
 
 class WorkerCallTests(PickCase):
-    def test_a_call_with_no_model_is_refused_with_the_pick_and_the_reason_autorun_off(self) -> None:
+    def test_a_call_with_no_model_runs_on_the_pick_autorun_off(self) -> None:
+        """2026-12-18 (three real runs of five on Copilot CLI): the agent's first worker call named no model and was refused once. Now the hook puts the pick in and Copilot runs the call on it
+        (`modifiedArgs`, measured on Copilot CLI 1.0.128: the subagent ran on the model put in); the ledger keeps that model, as for a call that named it."""
         self.start()
         self.assertFalse(autorun.is_on(self.data()))
         out = self.call_tool(0)
-        self.assertTrue(self.denied(out))
-        self.assertEqual(self.reason(out), autorun.say("workers.deny.model_default", model="claude-sonnet-5.5", why=autorun.say("workers.pick.why.level")))
-        self.assertEqual(self.ledger(), [])  # nothing was registered
+        self.assertEqual(out, {"modifiedArgs": dict(hooks.WORKER, prompt=self.PROMPTS[0], model="claude-sonnet-5.5")}, "every argument the agent sent stays, the model is added")
+        self.assertEqual([row["model"] for row in self.ledger() if row["event"] == "start"], ["claude-sonnet-5.5"])
 
     def test_another_model_is_refused_and_the_pick_goes_through(self) -> None:
         self.start()
@@ -120,14 +121,33 @@ class ReviewerTests(PickCase):
         light = thinkfacts.collect(self.root, {"kind": "dev"}, None, MODELS[:2], 0.0, True, None, held, None)
         self.assertEqual(subpick.picks(0, light, held, 1, None, None)["reviewer"]["model"], "claude-sonnet-5.5")  # no strong model listed: the flow model, as before
 
-    def test_a_reviewer_called_with_autorun_off_must_name_the_strong_model(self) -> None:
+    def test_a_reviewer_called_with_autorun_off_runs_on_the_strong_model(self) -> None:
         self.start()
         data = self.data()
-        self.assertIn("claude-opus-5.5", autorun.reviewer_refusal(self.root, TASK, data, {}))
-        self.assertIn("claude-opus-5.5", autorun.reviewer_refusal(self.root, TASK, data, {"model": "claude-haiku-5.5"}))
-        self.assertIsNone(autorun.reviewer_refusal(self.root, TASK, data, {"model": "claude-opus-5.5"}))
+        filled: Dict[str, Any] = {}
+        self.assertIsNone(autorun.reviewer_refusal(self.root, TASK, data, {}, filled))
+        self.assertEqual(filled, {"model": "claude-opus-5.5"}, "no model named: the strong one is put in")
+        self.assertIn("claude-opus-5.5", autorun.reviewer_refusal(self.root, TASK, data, {"model": "claude-haiku-5.5"}, {}))
+        self.assertIsNone(autorun.reviewer_refusal(self.root, TASK, data, {"model": "claude-opus-5.5"}, {}))
         self.start("me")
-        self.assertIsNone(autorun.reviewer_refusal(self.root, TASK, self.data(), {"model": "claude-haiku-5.5"}))  # the person's own models are not looked at
+        filled = {}
+        self.assertIsNone(autorun.reviewer_refusal(self.root, TASK, self.data(), {"model": "claude-haiku-5.5"}, filled))  # the person's own models are not looked at
+        self.assertIsNone(autorun.reviewer_refusal(self.root, TASK, self.data(), {}, filled))
+        self.assertEqual(filled, {}, "and nothing is put in")
+
+    def test_a_reviewer_call_with_no_model_gets_the_strong_model_from_the_hook(self) -> None:
+        from modules.task import task as task_ops, taskreview
+
+        self.start()
+        with task_ops.locked(self.root, TASK) as data:
+            data["review"] = {"n": 1, "rounds": [], "extra": 0, "waived": None}
+        self.dev("notes.md", "v1\n")
+        taskreview.start(self.root, TASK, whole=True)  # a check is open: a reviewer may be called
+        given = {"agent_type": "reviewer", "prompt": "check the task"}
+        self.assertEqual(self.hook(hooks.pre_tool(SESSION, "Agent", given)), {"modifiedArgs": dict(given, model="claude-opus-5.5")})
+        out = self.hook(hooks.pre_tool(SESSION, "Agent", dict(given, model="claude-haiku-5.5")))
+        self.assertTrue(self.denied(out), "a weaker model named is still refused")
+        self.assertEqual(self.hook(hooks.pre_tool(SESSION, "Agent", dict(given, model="claude-opus-5.5"))), {})
 
 
 class AgentFileTests(PickCase):

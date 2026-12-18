@@ -408,6 +408,7 @@
         ".harness/tests/test_live_match.py",
         ".harness/tests/test_approvedrun.py",
         ".harness/tests/test_ado_out.py",
+        ".harness/tests/test_ado_notes.py",
         ".harness/tests/test_superfiles.py",
         ".harness/tests/test_supernew.py",
         ".harness/tests/test_rewind.py",

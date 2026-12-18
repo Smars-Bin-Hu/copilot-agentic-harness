@@ -13,6 +13,8 @@ Reads    me, item, items, comments, history, links, attachments, queries, query,
          pr list, pr show, pr defaults, pr reviewers
 Writes   comment, update, create, link, unlink, attach     (the gate holds them; a write to an item the task is not linked to is refused)
          pr create, pr update, pr comment, pr link, pr complete   (held the same way; `pr complete` has no option that skips the branch policies)
+Writes   note                                            (smars-beta, lib/ado_notes.py: a note for people at a task's milestone; a write only with --text-file, without it the draft is printed: a read)
+         comment --update <commentId>                    (changes the text of a comment instead of adding one)
 Writes   release-set                                     (one release's variables and description; held like a write)
          step-add, step-set, step-move, step-remove      (the steps of a release definition, of one release, of a classic build or of a task group: lib/ado_steps.py; held like a write, `--check` is a read)
          yaml-check                                      (a changed YAML file checked and expanded by Azure DevOps, no run: lib/ado_build.py, which also holds `pipeline --steps`; a read)
@@ -79,6 +81,11 @@ try:
     import ado_skeleton  # noqa: E402 - it needs ado_defview: without it, no release-skeleton
 except (ImportError, SyntaxError):
     ado_skeleton = None
+
+try:
+    import ado_notes  # noqa: E402 - notes on a work item at a task's milestones (smars-beta): without it, no `note`
+except (ImportError, SyntaxError):
+    ado_notes = None
 
 try:
     import ado_build  # noqa: E402 - it needs ado_steps and ado_defview: without it, no yaml-check and no `pipeline --steps`
@@ -659,11 +666,21 @@ def read_text(args) -> str:
         raise Stop(f"{args.file} is not a UTF-8 text file") from None
 
 
+def send_comment(ado: Ado, item: str, text: str, update: str = "") -> dict:
+    """A new comment (POST), or the text of comment `update` replaced (PATCH: Update Comment; the comment keeps its id and its place, the count stays)."""
+    body = {"text": text.replace("\r\n", "\n")}
+    if update:
+        return ado.call("PATCH", ado.api + f"wit/workItems/{item}/comments/{update}", {"format": "markdown", "api-version": COMMENTS}, body)
+    return ado.call("POST", ado.api + f"wit/workItems/{item}/comments", {"format": "markdown", "api-version": COMMENTS}, body)
+
+
 def comment(ado: Ado, args) -> str:
     text = read_text(args)
     if not text.strip():
         raise Stop("nothing to write: give --text \"…\" or --file <path>")
-    found = ado.call("POST", ado.api + f"wit/workItems/{args.id}/comments", {"format": "markdown", "api-version": COMMENTS}, {"text": text.replace("\r\n", "\n")})
+    found = send_comment(ado, args.id, text, args.update or "")
+    if args.update:
+        return json.dumps(found, indent=2) if args.json else f"comment {args.update} of #{args.id} changed: {ado.web}/_workitems/edit/{args.id}"
     return json.dumps(found, indent=2) if args.json else f"comment {found.get('id', '')} added to #{args.id}: {ado.web}/_workitems/edit/{args.id}"
 
 
@@ -2147,7 +2164,7 @@ def pr(ado: Ado, args) -> str:
 
 # --- the command line ----------------------------------------------------------------------------------------------------------------------------------------
 
-PACK_VERSION = "0.6.3-smars.10"  # the same as toolpack.json
+PACK_VERSION = "0.6.3-smars.11"  # the same as toolpack.json
 
 
 def parser() -> argparse.ArgumentParser:
@@ -2204,6 +2221,7 @@ def parser() -> argparse.ArgumentParser:
     one = add("comment", "add a comment (a write: the person approves it)", "id")
     one.add_argument("--text", default="", help="the words; each line stays a line; a literal \\n is a line break, \\\\ is one backslash, any other backslash stays; a Windows path or a regular expression goes in a file (--file)")
     one.add_argument("--file", default="", help="or a file that holds them")
+    one.add_argument("--update", default=None, type=number, metavar="COMMENT_ID", help="change the text of this comment of the item (its id: ado comments <id> --json) instead of adding one")
     for name, helptext in (("update", "change fields of a work item (a write)"), ("create", "a new work item (a write)")):
         change = add(name, helptext, *(["id"] if name == "update" else []))
         if name == "create":
@@ -2218,6 +2236,8 @@ def parser() -> argparse.ArgumentParser:
         change.add_argument("--field", action="append", help="NAME=VALUE, more than once (priority=2, \"Story Points=3\")")
         change.add_argument("--tag", action="append", help="add a tag, more than once")
         change.add_argument("--untag", action="append", help="take a tag away, more than once")
+    if ado_notes:
+        ado_notes.register(add)  # note (lib/ado_notes.py)
     one = add("link", "link a work item to another (a write)", "id")
     one.add_argument("--to", required=True, help="the other item's id")
     one.add_argument("--type", required=True, choices=sorted(RELATIONS), help="what --to is to this item: parent, child or related")
@@ -2412,12 +2432,14 @@ if ado_defedit:
     COMMANDS.update({"stage-add": lambda ado, args: ado_defedit.stage_add(ado, args), "var-set": lambda ado, args: ado_defedit.var_set(ado, args), "def-clone": lambda ado, args: ado_defedit.def_clone(ado, args)})
 if ado_why:
     COMMANDS.update({"why": lambda ado, args: ado_why.run_why(ado, args), "release-why": lambda ado, args: ado_why.release_why(ado, args), "release-diff": lambda ado, args: ado_why.release_diff(ado, args)})
+if ado_notes:
+    COMMANDS["note"] = lambda ado, args: ado_notes.note(ado, args)
 if ado_skeleton:
     COMMANDS["release-skeleton"] = lambda ado, args: ado_skeleton.release_skeleton(ado, args)
 
 KINDS = [  # `ado --help` and `ado help <kind>`: the commands by kind, so a reader takes only the kind it needs
     ("workitems", "work items: read, search, comment, change", ["me", "item", "items", "comments", "history", "links", "attachments", "queries", "query", "tags", "types", "states", "fields", "areas", "iterations",
-                                                               "comment", "update", "create", "link", "unlink", "attach"]),
+                                                               "comment", *(["note"] if ado_notes else []), "update", "create", "link", "unlink", "attach"]),
     ("pipelines", "build and YAML pipelines: runs, why a run failed, logs, tests, changes, approvals; check a changed YAML file; queue, cancel, retry; change the steps of a classic one", ["pipelines", "pipeline", "runs", "run", "why", "log", "artifacts", "tests", "changes", "approvals", *(["yaml-check"] if ado_build else []), "queue", "cancel", "retry", *(["step-add", "step-set", "step-move", "step-remove"] if ado_steps else [])]),
     ("releases", "classic releases: definitions and their steps, releases, why one failed, task logs, tests; create, change, deploy", ["release-defs", "release-def", *(["release-steps"] if ado_defview else []), *(["release-skeleton"] if ado_skeleton else []), "releases", "release", *(["release-history"] if ado_defhistory else []), "release-why", *(["release-diff"] if ado_why else []), "release-log", "release-tests",
                                                                                                                             "release-create", "release-set", *(["step-add", "step-set", "step-move", "step-remove"] if ado_steps else []), *(["stage-add", "var-set", "def-clone"] if ado_defedit else []), "deploy"]),
@@ -2487,7 +2509,7 @@ PR_READS = frozenset("list show defaults reviewers".split())
 
 
 def is_write(args) -> bool:
-    return args.command in WRITES or (args.command in EDITS and not getattr(args, "check", False)) or (args.command == "pr" and args.pr_command not in PR_READS)
+    return args.command in WRITES or (args.command == "note" and bool(getattr(args, "text_file", ""))) or (args.command in EDITS and not getattr(args, "check", False)) or (args.command == "pr" and args.pr_command not in PR_READS)
 
 
 def check_pass(given: list) -> None:
@@ -2566,6 +2588,8 @@ if ado_defedit:
     ado_defedit.bind(globals())
 if ado_why:
     ado_why.bind(globals())
+if ado_notes:
+    ado_notes.bind(globals())
 if ado_skeleton:
     ado_skeleton.bind(globals())
 if ado_build:

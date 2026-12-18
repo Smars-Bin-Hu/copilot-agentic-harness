@@ -82,7 +82,11 @@
       "verb": "read"
     },
     {
-      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*(?:comment|update|create|link|unlink|attach|release-set|step-add|step-set|step-move|step-remove|stage-add|var-set|def-clone)(?![\\w-])",
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*note(?![\\w-])(?!.*(?<![\\w-])--text)",
+      "verb": "read"
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*(?:comment|note|update|create|link|unlink|attach|release-set|step-add|step-set|step-move|step-remove|stage-add|var-set|def-clone)(?![\\w-])",
       "verb": "write"
     },
     {
@@ -95,7 +99,7 @@
     }
   ],
   "show": {
-    "item": "(?<![\\w-])(?<!pr )(?:item|comment|update|comments|history|links|attachments|link|unlink|attach)\\s+(?=(?:\"[^\"]*\"|'[^']*'|[^\"'])*$)(\\d+)",
+    "item": "(?<![\\w-])(?<!pr )(?:item|comment|note|update|comments|history|links|attachments|link|unlink|attach)\\s+(?=(?:\"[^\"]*\"|'[^']*'|[^\"'])*$)(\\d+)",
     "run": "\\b(?:run|why|log|artifacts|tests|changes|cancel|retry)\\s+(?=(?:\"[^\"]*\"|'[^']*'|[^\"'])*$)(\\d+)",
     "pipeline": "\\b(?:pipeline|queue)\\s+(?=(?:\"[^\"]*\"|'[^']*'|[^\"'])*$)(\\S+)",
     "release": "(?:\\b(?:release|deploy|release-set)\\s+(?=(?:\"[^\"]*\"|'[^']*'|[^\"'])*$)|(?<![\\w-])--release[\\s=]+[\"']?)(\\d+)",
@@ -150,7 +154,7 @@
   },
   "open": "items",
   "item": [
-    "\\bado(?:\\.cmd)?[\\\"\\']?\\s+(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*(?:comment|update|link|unlink|attach)\\s+(\\d+)",
+    "\\bado(?:\\.cmd)?[\\\"\\']?\\s+(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*(?:comment|note|update|link|unlink|attach)\\s+(\\d+)",
     "\\bado(?:\\.cmd)?[\\\"\\']?\\s+(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*(?:link|unlink)\\b.*?--to[\\s=]+[\\\"\\']?(\\d+)",
     "(?<![\\w-])--work-item[\\s=]+[\\\"']?(\\d+)"
   ],
@@ -246,6 +250,13 @@
       "text": {
         "en": "Add a comment to work item {1}",
         "zh": "给 work item {1} 加评论"
+      }
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*note\\s+(\\d+)",
+      "text": {
+        "en": "Write a note on work item {1} (a comment, or a change of the comment the note sent before)",
+        "zh": "给 work item {1} 写一条 note（新评论，或修改这条 note 之前发的评论）"
       }
     },
     {

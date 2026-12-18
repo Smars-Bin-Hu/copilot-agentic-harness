@@ -80,7 +80,7 @@ class ValidationTests(TaskCase):
 
     def test_the_mode_and_the_folder_cannot_be_asked_for(self) -> None:
         found = self.plan(mode="autopilot", isolation="worktree", provider="claude", workingDirectories=["file:///etc"])
-        self.assertEqual(sorted(found), ["approve", "attached", "domain_choice", "domains", "kind", "lang", "links", "model", "name", "new_domains", "permission", "skill", "skill_call", "source", "start", "text", "then", "tier", "title"])  # nothing of them is carried (`tier`: the Quick switch, "" here; `start`: what the form's settings panel chose, `title`: its display name, `attached`: the names of its files (1.9.11): all empty here)
+        self.assertEqual(sorted(found), ["approve", "attached", "domain_choice", "domains", "domains_open", "kind", "lang", "links", "model", "name", "new_domains", "permission", "skill", "skill_call", "source", "start", "text", "then", "tier", "title"])  # nothing of them is carried (`tier`: the Quick switch, "" here; `start`: what the form's settings panel chose, `title`: its display name, `attached`: the names of its files (1.9.11): all empty here)
 
     def test_the_name_follows_the_rules_of_task_new_and_is_not_taken(self) -> None:
         for name in ("", "  ", "a/b", "a\\b", ".hidden", "a b", "x" * 81, "..", "a;b", "$(x)", "-x"):
@@ -296,6 +296,20 @@ class DomainTests(TaskCase):
         add_domains(self.root, "Sales")
         for given in ({}, {"domains": []}, {"domains": None}):
             self.assertIn("- Knowledge base domains: none (do not set a domain and do not ask which)", self.made(**given))
+
+    def test_a_form_left_open_says_not_chosen_and_the_agent_asks(self) -> None:
+        """2026-12-18: a form the super agent filled without a domain sends `domains_open`; the agent then asks, where `none` would tell it not to."""
+        add_domains(self.root, "Sales")
+        line = "- Knowledge base domains: not chosen (once the task is open, ask the person which fit"
+        self.assertIn(line, self.made(domains_open=True))
+        self.assertIn(line, chatnew.preview(self.root, {**GOOD, "name": "", "domains_open": True}, MODELS)["text"])  # the placeholder preview too
+        self.assertIn("Sales (set them with harness task set-domain", self.made(domains=["Sales"], domains_open=True))  # a ticked domain wins
+        for odd in ("yes", 1, None):
+            with self.subTest(odd=odd):
+                self.assertIn("- Knowledge base domains: none (do not set", self.made(domains_open=odd))  # only `true` opens it
+
+    def test_an_open_form_with_no_knowledge_base_has_no_line(self) -> None:
+        self.assertNotIn("Knowledge base domains", self.made(domains_open=True))
 
     def test_the_knowledge_base_line_is_in_a_fork_message_too_and_before_the_text(self) -> None:
         add_domains(self.root, "Sales")

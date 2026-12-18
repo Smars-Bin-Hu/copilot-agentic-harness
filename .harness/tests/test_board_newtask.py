@@ -52,6 +52,20 @@ class DialogTests(unittest.TestCase):
         self.assertNotIn("go.disabled", draw)  # nothing about the knowledge base blocks the dialog
         self.assertIn("title: full || label", draw)  # a long name is cut by CSS and shown whole on hover
 
+    def test_a_super_card_without_a_domain_leaves_the_knowledge_base_open(self) -> None:
+        """2026-12-18: the super agent's card names no domain: no chip is ticked (not even None) and the body says `domains_open`; a press on a chip is the person's choice."""
+        create = source("chat.js").split("function create(preset)")[1].split("// \"Allow . deny\"")[0]
+        draw = create.split("function drawKb()")[1].split("const sync = ")[0]
+        self.assertIn("!state.domains.size && !state.kbOpen", draw)
+        self.assertEqual(draw.count("state.kbOpen = false;"), 2)  # None and every domain chip
+        self.assertIn("board.new.kb.open", draw)
+        self.assertIn("...(state.kbOpen && !state.domains.size ? {domains_open: true} : {})", create)
+        self.assertIn("state.kbOpen = !stored && filled.kbOpen === true && !state.domains.size;", create)
+        self.assertIn("kbOpen: state.kbOpen && !state.domains.size", create)  # Retry keeps it open
+        self.assertIn("CHAT.create({...form, kbOpen: !(form.domains || []).length,", source("super.js"))
+        for lang in ("en", "zh"):
+            self.assertIn("board.new.kb.open", json.loads((WEB.parents[2] / "core" / f"messages.{lang}.json").read_text(encoding="utf-8")))
+
     def test_the_preview_is_the_servers_text_and_is_not_a_field(self) -> None:
         create = source("chat.js").split("function create(preset)")[1].split("// \"Allow . deny\"")[0]
         self.assertIn('const preview = h("pre", {class: "send-preview fm-pre"}', create)  # a <pre>: read only

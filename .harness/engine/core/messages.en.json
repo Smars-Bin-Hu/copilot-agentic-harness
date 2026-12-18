@@ -8277,6 +8277,8 @@
   "gate.worker.held": "This command needs the user's approval ({why}), and a subagent's call is never given to the user: refused. Command: {command_line}\nDo not run it again and do not reach the same result another way (another program, a script, a different spelling). If the step can be done another way that needs no approval, do it and reply as usual. If not, stop and end your reply with the line `REFUSED: {command_line} | {why}`: the step waits for the user, and the run goes on.",
   "gate.worker.held.stop": "This command needs the user's approval ({why}), and a subagent's call is never given to the user: refused. Command: {command_line}\nThis is refusal {count} in this step: stop now and try nothing else. End your reply with the line `REFUSED: {command_line} | {why}`: the step waits for the user, and the run goes on.",
   "autorun.why.blocked": "the steps left need a command only you can approve",
+  "autorun.blocked.tell": "Autorun has ended by itself (blocked): the steps left need a command only the user can approve, and a worker is never given a card.\n{steps}\nTell the user this in a short reply: for each step, the command and why it needs them, and that you will run it here when they say so (the gate then shows them a card to approve). These are not questions: do not call them questions, name no `Q` number, and do not send the user to the board to approve or answer anything. Then stop.",
+  "autorun.blocked.step": "- Step {n}: `{line}` ({why})",
   "desk.autorun.blocked": "{n} step(s) blocked",
   "desk.autorun.blocked.step": "Step {n}",
   "desk.autorun.blocked.why": "Refused: {why}",

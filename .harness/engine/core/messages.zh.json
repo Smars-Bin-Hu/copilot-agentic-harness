@@ -8277,6 +8277,8 @@
   "gate.worker.held": "这条命令需要用户批准（{why}），而 subagent 的调用不会交给用户批：已拒绝。命令：{command_line}\n不要再跑它，也不要换个办法达到同样结果（换程序、写脚本、换写法）。如果这一步有不需要批准的做法，就照做并照常回复。没有的话，停下，回复末尾写一行 `REFUSED: {command_line} | {why}`：这一步留给用户，run 继续。",
   "gate.worker.held.stop": "这条命令需要用户批准（{why}），而 subagent 的调用不会交给用户批：已拒绝。命令：{command_line}\n这一步已经被拒 {count} 次：现在停下，不要再试别的办法。回复末尾写一行 `REFUSED: {command_line} | {why}`：这一步留给用户，run 继续。",
   "autorun.why.blocked": "剩下的步骤要跑只有你能批的命令",
+  "autorun.blocked.tell": "autorun 已自己停下（blocked）：剩下的步骤要跑只有用户能批的命令，而 worker 从来不会得到卡片。\n{steps}\n用一段简短的话告诉用户：每一步的命令、为什么要他批，以及他说一声你就在这里跑（门那时会给他出一张卡来批）。这些不是问题：不要叫它们问题，不要提 `Q` 编号，也不要让用户去看板上批准或回答什么。然后停下。",
+  "autorun.blocked.step": "- 第 {n} 步：`{line}`（{why}）",
   "desk.autorun.blocked": "{n} 步卡住",
   "desk.autorun.blocked.step": "第 {n} 步",
   "desk.autorun.blocked.why": "被拒：{why}",

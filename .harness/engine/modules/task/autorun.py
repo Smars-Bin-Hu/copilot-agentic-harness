@@ -812,6 +812,12 @@ def waiting(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any]) -
     return not can_move(root, task, data, info) and any(asks_person(item) for item in questions_of(root, task, data))
 
 
+def blocked_text(root: Path, task: str, data: Dict[str, Any]) -> str:
+    """(autorun fence) What the agent is told when the run ends `blocked`: the steps, each with its command (cut) and reason, and how to say them to the person."""
+    lines = [say("autorun.blocked.step", n=item["step"], line=item["command"][:160], why=item["why"] or "-") for item in blocked_of(root, task, data)]
+    return say("autorun.blocked.tell", steps="\n".join(lines))
+
+
 def ends_blocked(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any]) -> bool:
     """(autorun fence) Nothing can move, no question waits for the person, and a step is blocked (`blocked_of`): the run ends with `blocked` instead of waiting. The person comes back to a short list and goes on
     with the agent by hand, where the gate's cards are theirs to approve."""
@@ -912,7 +918,7 @@ def on_stop(root: Path, task: str, stop_hook_active: bool = False) -> Optional[s
             return None
         if ends_blocked(root, task, data, info):
             stop_in(data, "blocked")
-            return None
+            return blocked_text(root, task, data)  # one last short turn: the agent tells the person what is left in the right words (a `[held:]` line is no question and has no card)
         text = next_text(root, task, data, info)
         if not text:
             stop_in(data, "done")

@@ -89,6 +89,39 @@ console.log(JSON.stringify(links));
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(_json.loads(done.stdout.strip()), ["DEV/a.sql", "REQ/b.md", ".workspace/sandbox/tasks/t1/PLAN.md", "https://x.test"])  # docs/x.md stays words
 
+    def test_mdlite_gives_a_code_block_a_copy_button_and_keeps_dates_and_ticks(self) -> None:
+        import json
+        import shutil
+        import subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        common = (WEB / "common.js").read_text(encoding="utf-8")
+        script = """
+const h = (tag, attrs, ...kids) => ({tag, attrs: attrs || {}, on: {}, addEventListener(name, run) { this.on[name] = run; }, kids: kids.flat(Infinity).filter((k) => k !== null && k !== undefined && k !== "")});
+const t = (key) => key; const copied = []; const copyCommand = (button, text) => copied.push(text);
+%s
+const out = MDLITE.blocks([{t: "code", text: "harness task board"}]).flat(Infinity)[0];
+const text = (n) => (typeof n === "string" ? n : (n.kids || []).map(text).join(""));
+const kept = MDLITE.blocks([{t: "h", level: 2, date: "2026-11-16", time: "10:08", spans: [{t: "text", v: "Result"}]}, {t: "ul", items: [{check: true, spans: [{t: "text", v: "done"}], blocks: []}, {check: false, spans: [{t: "text", v: "open"}], blocks: []}, {check: null, date: "2026-11-16", spans: [{t: "text", v: "did it"}], blocks: []}]}]).flat(Infinity).map(text);
+const button = out.kids.find((kid) => kid.tag === "button");
+let stopped = 0; button.on.click({stopPropagation: () => { stopped += 1; }});
+console.log(JSON.stringify([out.attrs.class, button.attrs.class, out.kids.map((kid) => kid.tag), copied, stopped, kept]));
+""" % common[common.index("const MDLITE = "):]
+        done = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(done.stdout.strip()), ["md-code", "md-copy", ["button", "pre"], ["harness task board"], 1, ["2026-11-16 10:08Result", "\u2611done\u2610open2026-11-16did it"]])  # the date and the tick the parser took out of the words are drawn back  # the click stays in the button: a card under it does not fold
+        self.assertIn(".md-code .md-copy{", (WEB / "ui.css").read_text(encoding="utf-8"))
+
+    def test_the_super_view_draws_words_from_their_tree_in_every_place(self) -> None:
+        page = (WEB / "super.js").read_text(encoding="utf-8")
+        self.assertIn("MDLITE.blocks(blocks, mdPlace)", page)
+        for call in ("fill(h(\"div\", {class: \"sa-text\"}), message.text, message.blocks)", "item.answer_blocks", "entry.item.said_blocks", "say.say.blocks", "fill(h(\"div\", {class: \"cp-bub\"}), text, blocks)"):
+            self.assertIn(call, page)
+        hist = (WEB / "superhist.js").read_text(encoding="utf-8")
+        self.assertIn("linked(message.text, message.blocks)", hist)
+        self.assertIn("pop.words(one.text, one.blocks)", (WEB / "companion.js").read_text(encoding="utf-8"))
+
     def test_the_task_page_takes_files_routes_and_links_places_in_live(self) -> None:
         desk = (WEB / "desk.js").read_text(encoding="utf-8")
         self.assertIn("const routeFile = fileRoute(wanted0);", desk)

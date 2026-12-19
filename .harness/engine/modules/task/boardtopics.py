@@ -71,6 +71,7 @@ def super_view(board: Any) -> Dict[str, Any]:
             said = superroute.said_of(board.link, paths[item["task"]], superroute.MAX_SAY)  # the agent's last words, from what the link holds
             if said:
                 item["said"] = superroute.cut(said, superroute.MAX_SAID)  # the card's two lines
+                item["said_blocks"] = superroute.blocks_of(item["said"])  # a reply opened on its card is drawn from them
                 says.append({"id": item["id"], "task": item["task"], "why": item["why"], "text": said, "at": str(item.get("since") or "") or utc_now()})
     board.brain.note_waits([item for item in view["items"] if item["why"] in superadvice.WHYS])  # 1.9.20: a requirement, a plan, a write-back, a delivery or a held command that waits gets the super agent's reading (the card does not wait for it)
     board.brain.note_says(says)  # 1.8.43: the whole words go to the task's thread in the chat, once per wait

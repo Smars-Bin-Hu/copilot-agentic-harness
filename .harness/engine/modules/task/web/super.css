@@ -714,3 +714,13 @@ ul.sa-told-v{padding-left:16px}
 .sa-row.sa-quiet .sa-bub{opacity:.8}
 .sg-line.sa-twin{display:none}
 .sa-quick button.sa-pull[hidden]{display:none}
+/* the words drawn from their tree (super.js `fill`): the box keeps its own class (.sa-text, .sa-what, .sa-nwords, .cp-bub) and gets .sa-md */
+.sa-md{white-space:normal}.sa-md h5:first-child{margin-top:0}
+.sa-md .md-code{margin:.5em 0}.sa-md .md-code pre{margin:0}
+.sa-md pre{max-height:320px;overflow:auto}
+.sa-what.sa-reply4.sa-md{display:block;max-height:calc(4 * 1.55em);overflow:hidden}
+.sa-what.sa-reply4.sa-md.open{max-height:340px;overflow:auto}
+.sa-nwords.sa-md{color:inherit}
+.sa-what.sa-md:not(.sa-reply4){max-height:420px;overflow:auto;overscroll-behavior:contain}  /* a task's whole words opened on its card */
+.cp-bub.sa-md,.sa-what.sa-reply4.sa-md{white-space:normal}
+.sa-md table{overflow-wrap:normal;word-break:normal;width:max-content}.sa-md th{white-space:nowrap}.sa-md td{max-width:18em}  /* a wide table scrolls sideways: its words are never cut letter by letter */

@@ -346,7 +346,7 @@ console.log("ok");
         self.assertIn("ok", out)
         page = source("super.js")
         self.assertIn("said(entry.item).slice(0, MAX_REPLY)", page)  # the card cuts again: never more than the server's cut
-        self.assertIn("if (text && !entry.replyMode && entry.what.textContent !== text)", page)  # the poll does not draw the card's reply again in two lines
+        self.assertIn("if (text && !entry.replyMode && !entry.wholeSaid && entry.what.textContent !== text)", page)  # the poll does not draw the card's reply again in two lines
 
 
 class PageTextTests(unittest.TestCase):

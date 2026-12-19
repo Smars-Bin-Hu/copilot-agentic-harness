@@ -354,18 +354,19 @@ const reviewsText = (checks, fails) => t("report.kpi.reviews.value", {checks, fa
 
 // A click copies the command; the person pastes it in a terminal. Nothing runs from a page on disk.
 function copyCommand(button, command) {
+  const doc = button.ownerDocument || document, win = doc.defaultView || window;  // the button may sit in the pop window: that window has the focus, so its clipboard takes the text
   const done = () => {
     button.textContent = t("board.copied");
     setTimeout(() => { button.textContent = button.dataset.label; }, 1500);
   };
   const fallback = () => {
     const area = h("textarea", {style: "position:fixed;opacity:0"}, command);
-    document.body.append(area);
+    doc.body.append(area);
     area.select();
-    try { document.execCommand("copy"); done(); } catch (error) { window.prompt(t("board.copy.manual"), command); }
+    try { doc.execCommand("copy"); done(); } catch (error) { window.prompt(t("board.copy.manual"), command); }
     area.remove();
   };
-  if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(command).then(done, fallback);
+  if (win.navigator.clipboard && win.isSecureContext) win.navigator.clipboard.writeText(command).then(done, fallback);
   else fallback();
 }
 
@@ -946,7 +947,7 @@ function homeMark() {
 }
 
 // --- 1.9.8: the blocks of mdtree.py drawn plainly, for the board's own windows (Help, Super): links only to http(s) and mailto; a path is code, or a link to a file of the task when `place` says
-// so. `place(text, label)`: a node for a place in a task (a link), or null. The task page draws the same blocks with more (desk.js `blocks`: copy buttons, runs, evidence chips).
+// so. A code block has a Copy button (`.md-code`, ui.css). `place(text, label)`: a node for a place in a task (a link), or null. The task page draws the same blocks with more (desk.js `blocks`: copy buttons, runs, evidence chips).
 const MDLITE = (function () {
   const FILE_WORD = /[^\s,;，；。`'"()（）<>\[\]]+\.[A-Za-z0-9]{1,8}(?::\d+(?:-\d+)?)?/g;
   function words(text, place) {
@@ -979,19 +980,25 @@ const MDLITE = (function () {
       return span.v || "";
     });
   }
+  const stamp = (one) => (one.date ? h("span", {class: "md-date"}, one.date + (one.time ? " " + one.time : "")) : null);  // the parser takes a leading date out of the words: it is drawn back, as the task page does
   function blocks(list, place) {
     return (list || []).map((block) => {
-      if (block.t === "h") return h("h5", null, spans(block.spans, place));
+      if (block.t === "h") return h("h5", null, stamp(block), spans(block.spans, place));
       if (block.t === "p") return h("p", null, spans(block.spans, place));
       if (block.t === "hr") return h("hr");
-      if (block.t === "code") return h("pre", null, h("code", null, block.text));
+      if (block.t === "code") {  // a command or a query is pasted, not retyped: the button copies the block whole (as the task page's code blocks do)
+        const copy = h("button", {type: "button", class: "md-copy", "data-label": t("desk.code.copy")}, t("desk.code.copy"));
+        copy.addEventListener("click", (event) => { event.stopPropagation(); copyCommand(copy, block.text); });
+        return h("div", {class: "md-code"}, copy, h("pre", null, h("code", null, block.text)));
+      }
       if (block.t === "quote") return h("blockquote", null, blocks(block.blocks, place));
       if (block.t === "table") {
         const row = (tag, cells) => h("tr", null, cells.map((cell, at) => h(tag, {style: block.align && block.align[at] ? "text-align:" + block.align[at] : null}, spans(cell, place))));
         return h("div", {class: "hp-tw"}, h("table", null, h("thead", null, row("th", block.head || [])), h("tbody", null, (block.rows || []).map((cells) => row("td", cells)))));
       }
       if (block.t === "ul" || block.t === "ol") {
-        return h(block.t, {start: block.t === "ol" && block.start && block.start !== 1 ? block.start : null}, (block.items || []).map((item) => h("li", null,
+        return h(block.t, {start: block.t === "ol" && block.start && block.start !== 1 ? block.start : null}, (block.items || []).map((item) => h("li", {class: item.check === true || item.check === false ? "md-check" : null},
+          item.check === true || item.check === false ? h("span", {class: "md-box"}, item.check ? "\u2611" : "\u2610") : null, stamp(item),
           item.key ? [h("strong", null, item.key), ": ", spans(item.value, place)] : spans(item.spans, place), blocks(item.blocks, place))));
       }
       return "";

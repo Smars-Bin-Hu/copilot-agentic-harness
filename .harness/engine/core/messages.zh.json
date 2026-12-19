@@ -5787,6 +5787,7 @@
   "conns.cmd.unknown": "`{name}` 不是这份拷贝里的连接。现有的连接：{names}。用其中的名字，或用 `--none`。",
   "conns.cmd.items": "`{name}` 靠关联的工单打开：把工单挂到任务上就已经打开了。不要写进这一行。",
   "conns.cmd.noopen": "`{name}` 不会整条对 agent 打开（QAT、PROD 只有声明为只读才能打开）。不要写进这一行：那里的每次调用各自过 gate。",
+  "conns.cmd.rider": "`{name}` 跑在连接 `{base}` 上，跟着它一起打开。这一行写 `{base}`。",
   "conns.cmd.live": "{task} 的 autorun 开着：run 里没有人写 PLAN.md。把想要的改动作为问题写进 QUESTIONS.md，并把它涉及的步骤标成 `[?]`。",
   "conns.cmd.done": "已把 `{line}` 写进 PLAN.md。现在对这个任务的 agent 打开的情况：{state}。{again}",
   "conns.cmd.open": "已打开",

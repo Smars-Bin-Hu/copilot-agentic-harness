@@ -271,6 +271,23 @@ class PlanConnectionsTests(AutorunCase):
         self.assertIn("orders-prod", str(refused.exception))
         self.assertEqual(str(refused.exception), messages.text("conns.cmd.noopen", name="orders-prod"))
 
+    def test_a_system_that_runs_on_another_connection_is_not_named(self) -> None:
+        """The Open to the agent list does not show such a system (it opens with its connection): on the line it could never be opened."""
+        from unittest import mock
+
+        from modules.task import planconns
+        from taskcase import PLAN_BARE
+
+        self.plan_with("", approve=False)
+        real = planconns._systems(self.root)
+        with mock.patch.object(planconns, "_systems", return_value={**real, "orders-dev-jobs": {**real["orders-dev"], "base": "orders-dev"}}):
+            self.assertEqual(planconns.kind_of(self.root, "orders-dev-jobs"), "rider")
+            self.write_plan(PLAN_BARE + "\nConnections: orders-dev-jobs\n")
+            self.assertEqual(self.read(), {"state": "bad", "names": [], "bad": ["orders-dev-jobs"]})
+            with self.assertRaises(CommandError) as refused:
+                planconns.write(self.root, TASK, ["orders-dev-jobs"], False)
+            self.assertEqual(str(refused.exception), messages.text("conns.cmd.rider", name="orders-dev-jobs", base="orders-dev"))
+
     def test_the_markdown_the_old_reader_took_is_still_taken(self) -> None:
         from taskcase import PLAN_BARE
 

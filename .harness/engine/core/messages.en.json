@@ -5787,6 +5787,7 @@
   "conns.cmd.unknown": "`{name}` is not a connection of this copy. Connections that exist: {names}. Use one of these names, or `--none`.",
   "conns.cmd.items": "`{name}` opens by linked items: linking the item to the task opened it. Leave it out of the line.",
   "conns.cmd.noopen": "`{name}` is never opened whole to the agent for a task (QAT and PROD open only when declared read-only). Leave it out of the line: each call there goes through the gate on its own.",
+  "conns.cmd.rider": "`{name}` runs on the connection `{base}` and opens with it. Name `{base}` on the line instead.",
   "conns.cmd.live": "Autorun is on for {task}: nobody writes PLAN.md in a run. Write the change you want as a question in QUESTIONS.md and mark the steps it touches `[?]`.",
   "conns.cmd.done": "Wrote `{line}` into PLAN.md. Open to the agent for this task now: {state}.{again}",
   "conns.cmd.open": "open",

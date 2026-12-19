@@ -36,7 +36,7 @@ def known(root: Path) -> List[str]:
 
 
 def kind_of(root: Path, name: str) -> str:
-    """How a known connection opens for a task, by the rule `task allow` follows: `whole` (it can be named on the line), `items` (the task's linked item opens it: not named), `no` (it is never opened whole, QAT and
+    """How a known connection opens for a task, by the rule `task allow` follows: `whole` (it can be named on the line), `items` (the task's linked item opens it: not named), `rider` (it runs on another connection, which is named instead), `no` (it is never opened whole, QAT and
     PROD not declared read-only: not named, a call there asks the person each time)."""
     from core import netdrives, systems as outside
     from . import tasklife
@@ -44,6 +44,8 @@ def kind_of(root: Path, name: str) -> str:
     system = _systems(root).get(name)
     if not isinstance(system, dict):
         return "whole" if netdrives.may_open(root, name) == "" else "no"
+    if system.get("base"):
+        return "rider"  # it runs on another connection and opens with it: the Open to the agent list does not show it, so the line names its connection
     if tasklife.conn_scope(system) == outside.ITEMS:
         return "items"  # its type opens item by item: the link is the one way it is opened for a task, also where `task allow` could open it whole
     return "no" if outside.may_open_any(system) else "whole"
@@ -117,7 +119,7 @@ def write(root: Path, raw_task: str, names: List[str], none: bool) -> Dict[str, 
             raise CommandError(say("conns.cmd.unknown", name=name, names=", ".join(item for item in have if kind_of(root, item) == "whole") or "-"))  # only the names the line takes
         kind = kind_of(root, name)
         if kind != "whole":
-            raise CommandError(say("conns.cmd.items" if kind == "items" else "conns.cmd.noopen", name=name))
+            raise CommandError(say({"items": "conns.cmd.items", "rider": "conns.cmd.rider"}.get(kind, "conns.cmd.noopen"), name=name, base=str((_systems(root).get(name) or {}).get("base") or "")))
     if autorun.is_live(data):
         raise CommandError(say("conns.cmd.live", task=task))
     names = list(dict.fromkeys(names))

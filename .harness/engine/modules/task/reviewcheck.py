@@ -2,7 +2,7 @@
 
   done_items    the numbered items of "Done when" in REQ.md: `[T1]` shown by the task files, `[R1] DEV: ...` shown by a
                 run the person does before the write-back, `[A1]` shown after the write-back (not the reviewer's)
-  missing_runs  the environments of the R items with no file in `RUNS/<env>/` yet: `task review start` is refused
+  missing_runs  the environments of the R items with no file in `RUNS/<env>/` yet: the check of the whole result is refused
   check         the findings of a FAIL: one whose basis is only A items, or whose `file:line` does not exist, is
                 dropped; a FAIL with no finding left is invalid (the check is given back, up to a limit)
 
@@ -103,7 +103,7 @@ def split_later(answer: str) -> Tuple[str, List[str]]:
 
 
 def has_run(root: Path, task: str, env: str) -> bool:
-    """A file is under `RUNS/<env>/` (the folder in any case): the person's result of a run in that environment is saved."""
+    """A file is under `RUNS/<env>/` (the folder in any case): the result of a run in that environment is saved."""
     runs = tasks.task_dir(root, task) / RUNS_DIR
     for folder in runs.iterdir() if runs.is_dir() else []:
         if folder.is_dir() and folder.name.upper() == env.upper():

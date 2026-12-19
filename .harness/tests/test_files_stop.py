@@ -145,7 +145,7 @@ class TemplateTextTests(FilesCase):
     def test_the_other_checks_of_the_template_agree_with_it(self) -> None:
         from modules.task import superpreview
 
-        line = "- [R1] <ENV>: <what the user runs and what the result must show; the result is saved in RUNS/<ENV>/; write \"none\" if nothing>"
+        line = "- [R1] <ENV>: <what is run there and what the result must show; the result is saved in RUNS/<ENV>/; write \"none\" if nothing>"
         self.assertTrue(superpreview.UNWRITTEN_RUN.match(line))
         self.assertTrue(reviewcheck._PLACEHOLDER.search(line))
 

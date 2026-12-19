@@ -612,6 +612,8 @@ class Brain:
             uses = {item["turn"]: item["use"] for item in rec["exchanges"] if isinstance(item.get("use"), dict)}
             for message in messages:
                 if message["role"] == "agent":  # who gave it, and what it cost (None while not known)
+                    if superroute.blocks_of(message.get("text")):
+                        message["blocks"] = superroute.blocks_of(message["text"])  # drawn as the Live tab draws an agent's words
                     message.update(layer="super", credits=superaccounts.credits_of(rec["turn_nano"].get(message["id"][:-len(":agent")])))
                     if message["id"][:-len(":agent")] in uses:
                         message["use"] = uses[message["id"][:-len(":agent")]]  # 1.9.2 (N4): model, tokens in / out, cache: the hover of the credits line
@@ -621,7 +623,7 @@ class Brain:
             ready = bool(self.link.status().get("ready"))
             state = "asleep" if not ready else "thinking" if self.running(rec) else "tired" if spent >= limit else "idle"
             self.poke(rec)
-            out = {"state": state, "spent": round(spent, 3), "limit": limit, "base": base, "extra": extra, "acting": self.acting, "messages": messages, "asks": [superroute.public(item) for item in rec["asks"]], "says": list(rec["says"]), "accounts": superaccounts.totals(rec, 0)}
+            out = {"state": state, "spent": round(spent, 3), "limit": limit, "base": base, "extra": extra, "acting": self.acting, "messages": messages, "asks": [superroute.drawn(superroute.public(item), "answer", "answer_blocks") for item in rec["asks"]], "says": [superroute.drawn(item) for item in rec["says"]], "accounts": superaccounts.totals(rec, 0)}
             newest = self._newest_words(rec)
             out["back"] = bool(newest is not None and not newest.get("end"))  # 1.9.27: the person's newest words can still be taken back. `state` alone does not say it: with staff mode it is also "thinking" for a reading, after their words were answered
             out["power"] = self.power.view()  # 1.10: Super is closed, opens, is open or closes, with the steps of the change
@@ -834,7 +836,7 @@ class Brain:
             found = self.read_day(path) if path else None
             if not found:
                 return {"ok": False, "why": "missing"}
-            return {"ok": True, "day": day, "spent": found.get("spent") or 0, "archived": path.parent.name == "archived", "messages": self.shown(messages_of(found["exchanges"]), False), "asks": [superroute.public(item) for item in found["asks"]], "says": found["says"], **({"accounts": found["accounts"]} if isinstance(found.get("accounts"), dict) else {})}
+            return {"ok": True, "day": day, "spent": found.get("spent") or 0, "archived": path.parent.name == "archived", "messages": [superroute.drawn(message) if message.get("role") == "agent" else message for message in self.shown(messages_of(found["exchanges"]), False)], "asks": [superroute.public(item) for item in found["asks"]], "says": [superroute.drawn(item) for item in found["says"] if isinstance(item, dict)], **({"accounts": found["accounts"]} if isinstance(found.get("accounts"), dict) else {})}
 
     def history_act(self, day: Any, action: Any) -> Dict[str, Any]:
         """Archive an earlier day (hidden from the list), restore it, or delete it for good. `{ok: true}`, or `{ok: false, why: missing | today | action | error}`."""

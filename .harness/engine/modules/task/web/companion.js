@@ -137,19 +137,19 @@ const COMPANION = (function () {
     }
 
     // ---------- the chat ----------
-    // The agent's words are drawn as the view draws them (pop.rich); a link to a task opens it in the browser page, never here.
+    // The agent's words are drawn as the view draws them (pop.words: laid out when they came with their tree); a link to a task opens it in the browser page, never here.
     function bubble(one) {
       if (one.role === "you") return h("div", {class: "cp-row me"}, h("div", {class: "cp-bub me" + (one.pending ? " pending" : "")}, one.text));
       if (one.role === "ask") {
         return h("div", {class: "cp-ask"}, h("div", {class: "cp-row me"}, h("div", {class: "cp-bub me"}, h("code", {class: "cp-at"}, "@" + one.task), " " + one.text)),
           one.line ? h("div", {class: "cp-line" + (one.state === "failed" ? " bad" : "")}, one.line) : null,
-          one.answer ? h("div", {class: "cp-row"}, h("div", {class: "cp-bub"}, ...pop.rich(one.answer))) : null);
+          one.answer ? h("div", {class: "cp-row"}, pop.words(one.answer, one.answer_blocks)) : null);
       }
-      return h("div", {class: "cp-row"}, h("div", {class: "cp-bub"}, ...pop.rich(one.text)));
+      return h("div", {class: "cp-row"}, pop.words(one.text, one.blocks));
     }
     function drawChat(force) {
       const list = pop.chat(), thinking = Boolean(state.snap.thinking);
-      const sig = JSON.stringify([list, thinking]);
+      const sig = JSON.stringify([list, thinking], (key, value) => (key === "blocks" || key === "answer_blocks" ? undefined : value));  // the tree follows the text
       if (!force && sig === state.chatSig) return;
       state.chatSig = sig;
       const near = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 60, was = chat.scrollTop;

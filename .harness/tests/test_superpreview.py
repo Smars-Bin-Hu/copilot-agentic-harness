@@ -114,9 +114,9 @@ Keep the old names.
 - [T1] **a.sql** has the column
 - [T2] <checked by the reviewer in the task files>
 
-### Shown by a run the user does before the promote
+### Shown by a run in an environment before the promote
 
-- [R1] <ENV>: <what the user runs>
+- [R1] <ENV>: <what is run there>
 
 ```
 - inside a fence

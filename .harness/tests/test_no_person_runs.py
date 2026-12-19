@@ -53,7 +53,7 @@ EXCEPTIONS = {
     "company.pack.done": MAINTAINER,
     "promote.selftest.none": HANDOFF, "promote.selftest.old": HANDOFF,
     "drives.now.hostfail.both": OWN_TERMINAL, "drives.now.away.both": OWN_TERMINAL, "drives.now.wait.both": OWN_TERMINAL, "drives.now.press.both": OWN_TERMINAL, "drives.now.nosignin.both": OWN_TERMINAL,
-    "review.runs_missing": HANDOFF, "review.runs_marked": HANDOFF, "task.handoff.cleared.run": HANDOFF, "fetch.manual.next": HANDOFF, "promote.nothing.manual": HANDOFF,
+    "review.runs_missing": HANDOFF, "task.handoff.cleared.run": HANDOFF, "fetch.manual.next": HANDOFF, "promote.nothing.manual": HANDOFF,
 }
 # key -> step that owns it (listed, not failed)
 OTHER_STEPS = {"gate.git.never": 2, "gate.git.needs_approval": 3, "gate.external.outbox": 6}

@@ -711,13 +711,14 @@ def package_text(root: Path, task: str, data: Dict[str, Any], entry: Dict[str, A
     return "\n".join(lines)
 
 
-def not_ready(root: Path, task: str, data: Dict[str, Any]) -> str:
-    """Why the result cannot be checked yet, or "": the person's run (a handoff) is not back, or an R item of REQ.md has no result in RUNS/.
+def not_ready(root: Path, task: str, data: Dict[str, Any], runs: bool = True) -> str:
+    """Why the result cannot be checked yet, or "": a run the agent handed to the person is not back, or (`runs`) an R item of REQ.md has no result in RUNS/.
+    `runs` is for the check of the whole result only: at an earlier checkpoint the step that does the run may still be open. Who does the run is the agent's to judge; the words say both ways.
     Refused before a round is opened, so it costs no check."""
     handed = data.get("handoff")
     if isinstance(handed, dict) and handed.get("what"):
         return say("review.handoff_open", what=handed.get("what", ""), env=handed.get("env", ""), task=task)
-    missing = reviewcheck.missing_runs(root, task)
+    missing = reviewcheck.missing_runs(root, task) if runs else []
     if missing:
         return say("review.runs_missing", folders=", ".join(f"`{task}/{item}`" for item in missing), req=f"{task}/{tasks.REQ_FILE}", task=task)
     return ""
@@ -727,27 +728,6 @@ def why_text(item: Dict[str, Any]) -> str:
     """Why the script dropped a finding, in words."""
     keys = {"after": "review.dropped.after", "no_file": "review.dropped.no_file", "no_line": "review.dropped.no_line"}
     return say(keys.get(str(item.get("why")), "review.dropped.no_place"), items=", ".join(item.get("items") or []), file=item.get("file", ""), line=item.get("line", 0), lines=item.get("lines", 0))
-
-
-def mark_run(root: Path, task: str, data: Dict[str, Any]) -> str:
-    """`review start` was refused for a run that is not back: the harness hands the run to the person itself (1.5.34), so the
-    board says the task waits for it whether or not the agent runs `task handoff run`. The first environment that has no
-    result, with the words of its R items. Says what it marked, or "" (a handoff is open, or no item names an environment)."""
-    if data.get("handoff"):
-        return ""
-    items = reviewcheck.done_items(root, task)
-    envs = [folder.split("/")[1] for folder in reviewcheck.missing_runs(root, task, items) if folder.count("/") == 2]
-    if not envs:
-        return ""
-    env = envs[0]
-    lead = re.compile(rf"^{re.escape(env)}\s*[:：-]\s*", re.IGNORECASE)  # `[R1] DEV: ...`: the environment is said once, by the card (B63)
-    what = " ".join(" ".join(lead.sub("", items["text"].get(name, name).strip()) for name in items["R"] if items["envs"].get(name) == env).split())
-    from .tasklife import WHAT_LENGTH  # tasklife imports this module
-
-    what = what if len(what) <= WHAT_LENGTH else what[: WHAT_LENGTH - 1] + "…"
-    data["handoff"] = {"what": "run", "env": env, "since": utc_now(), "detail": what, "by": "harness"}
-    task_ops.note(data, "handoff", f"run {env}: {what}")
-    return say("review.runs_marked", env=env, what=what, folder=f"{task}/{reviewcheck.RUNS_DIR}/{env}/", req=f"{task}/{tasks.REQ_FILE}")
 
 
 def require_checkable(data: Dict[str, Any]) -> bool:
@@ -789,21 +769,13 @@ def raise_if_held(root: Path, task: str) -> None:
 def start(root: Path, raw_task: str = "", checkpoint: Optional[int] = None, whole: bool = False) -> Dict[str, Any]:
     """Open a check. `whole`: the completion point was reached (`completion.py` only): the whole result is checked though steps are open; the package names them."""
     task = task_ops.resolve(root, raw_task)
-    early = ""
-    with task_ops.locked(root, task) as data:  # what refuses before a round: no check is used; a run that is not back is handed to the person
+    with task_ops.locked(root, task) as data:  # what refuses before a round uses no check
         after = require_checkable(data)
         if not has_something(root, task, data):
             raise CommandError(say("review.nothing", task=task))
-        early = not_ready(root, task, data)
-        if early and not data.get("handoff") and not after:
-            early = mark_run(root, task, data) or early
-    if early:
-        raise CommandError(early)
-    with task_ops.locked(root, task) as data:
-        after = require_checkable(data)
         review = state_of(data)
         wanted = after_n(data) if after else review["n"]
-        early = not_ready(root, task, data)
+        early = not_ready(root, task, data, runs=False)
         if early:
             raise CommandError(early)
         digest = tasksnap.results_digest(root, task)
@@ -825,6 +797,9 @@ def start(root: Path, raw_task: str = "", checkpoint: Optional[int] = None, whol
             else:
                 found = current(checkpoints(root, task, data, digest))
                 scope = scope_of(root, task, found["after"] if found else None)
+        early = not_ready(root, task, data) if is_last(scope) else ""  # the runs of the R items: the whole result needs them, a checkpoint before the last does not
+        if early:
+            raise CommandError(early)
         if count_in(data, scope, digest, after) >= wanted:
             raise CommandError(say("review.after.enough" if after else "review.enough", n=wanted))
         if not after and waiting is None and is_last(scope):  # the whole check waits for every step to have a result

@@ -19,9 +19,9 @@
 
 - [T1] <checked by the reviewer in the task files; write "none" if nothing>
 
-### Shown by a run the user does before the promote
+### Shown by a run in an environment before the promote
 
-- [R1] <ENV>: <what the user runs and what the result must show; the result is saved in RUNS/<ENV>/; write "none" if nothing>
+- [R1] <ENV>: <what is run there and what the result must show; the result is saved in RUNS/<ENV>/; write "none" if nothing>
 
 ### Shown after the promote
 

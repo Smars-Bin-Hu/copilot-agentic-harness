@@ -30,7 +30,7 @@ Move the rules to INBOUND.
 
 - [T1] the patch has exactly the ledger cells
 
-### Shown by a run the user does before the promote
+### Shown by a run in an environment before the promote
 
 - [R1] DEV: before/after counts match PROD
 - [R2] `dev`: PSCM shows INBOUND
@@ -182,28 +182,33 @@ class GateTests(ReviewCase):
         self.job()
         self.assertIn("--what", self.refused("task", "handoff", "run", "--env", "DEV", "--what", " "))
 
-    def test_no_check_starts_before_the_run_items_have_a_result_and_the_run_is_handed_over(self) -> None:
+    def test_the_whole_check_waits_for_the_run_items_and_the_agent_judges_who_runs(self) -> None:
         self.job_with_runs()
         text = self.refused("task", "review", "start")
         self.assertIn("RUNS/DEV/", text)
+        self.assertIn("--run-by agent", text)  # it may run the environment itself
+        self.assertIn("task handoff run", text)  # or hand the run to the person: its judgment, the harness marks nothing by itself
         self.assertEqual(self.review_state()["rounds"], [])
-        handed = self.data()["handoff"]  # the harness marked it: the agent need not remember to
-        self.assertEqual((handed["what"], handed["env"], handed["by"]), ("run", "DEV", "harness"))
-        self.assertIn("before/after counts match PROD", handed["detail"])
-        self.assertIn("PSCM shows INBOUND", handed["detail"])
-        self.assertNotIn("[R1]", handed["detail"])
-        self.assertFalse(handed["detail"].upper().startswith("DEV"))  # the card names the environment once
+        self.assertFalse(self.data().get("handoff"))
         row = next(row for row in self.cli_json("task", "list")["tasks"] if row["task"] == JOB)
-        self.assertEqual(row["waiting_why"], "run")
-        self.assertIn("task run record", self.refused("task", "review", "start"))  # asked again: the open handoff says why
-        self.assertEqual(self.data()["handoff"]["since"], handed["since"])  # and it is not marked anew
+        self.assertNotEqual(row.get("waiting_why"), "run")
         self.result("before 162 after 162", "RUNS/DEV/counts.txt")
-        cleared = self.cli_json("task", "handoff", "clear")
-        self.assertIn("R", cleared["next"])
         self.check(PASS)
         package = (self.folder() / "REVIEW/round-001/package.md").read_text(encoding="utf-8")
         self.assertIn("A1", package)
         self.assertIn("RUNS/", package)
+
+    def test_a_checkpoint_before_the_last_does_not_wait_for_the_run_items(self) -> None:
+        """Walk 2 (2026-12-19): the check after step 3 was refused for a DEV run that the plan had as step 9, and the task was handed to the person."""
+        self.job_with_runs()
+        todo = self.folder() / "TODO.md"
+        todo.write_text("# TODO\n\n- [x] write the patch (files: RCA.md) [check]\n- [ ] run it on DEV\n- [ ] write the note\n", encoding="utf-8")
+        self.check(PASS, 1)  # no result in RUNS/DEV/ yet: the step that runs it is still open
+        self.assertFalse(self.data().get("handoff"))
+        todo.write_text(todo.read_text(encoding="utf-8").replace("- [ ]", "- [x]"), encoding="utf-8")
+        self.assertIn("RUNS/DEV/", self.refused("task", "review", "start", "--checkpoint", "3"))  # the last checkpoint is the whole result: it waits for the run
+        self.result("before 162 after 162", "RUNS/DEV/counts.txt")
+        self.check(PASS, 3)
 
     def test_an_invalid_fail_is_given_back_up_to_the_limit(self) -> None:
         self.job_with_runs()

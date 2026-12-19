@@ -224,7 +224,10 @@ const SUBAGENTS = (function () {
         ACTIONS.call("/api/send", {task: ctx.task, kind: "answer", body: found.ask, lang: "", note: ""}, {act: "ask"}).then(() => { ask.textContent = t("desk.sa.ask.sent"); SERVE.done(); },
           (error) => { ask.disabled = false; ask.textContent = t("desk.sa.ask"); said.replaceChildren(...SERVE.reasons((error && error.message) || String(error))); });
       });
-      said.replaceChildren(line, found && found.ask ? ask : "");
+      const conns = found && found.conns && typeof window.OPEN_TASK_SETTINGS === "function";  // the plan's connections are not open: the This task window opens them
+      const open = conns ? h("button", {type: "button", class: "act sgd-ask", title: t("desk.sa.conn.open.tip")}, t("desk.sa.conn.open")) : "";
+      if (open) open.addEventListener("click", () => { win.close(); window.OPEN_TASK_SETTINGS(); });
+      said.replaceChildren(line, found && found.ask ? ask : "", open);
     }
     // the inputs
     swRv.addEventListener("change", () => { S.rv = swRv.checked ? Math.max(1, was.rv || 1) : 0; said.textContent = ""; draw(); });
@@ -260,7 +263,7 @@ const SUBAGENTS = (function () {
         view.picks = "ok"; view.preview = data;
         if (typeof data.cost_optimization === "boolean" && data.cost_optimization !== ctx.harness) ctx.harness = data.cost_optimization;  // AUTORUN-API: the server says how it is now
         fillPicks(data.models, data.manager_models, data.compact_percent);
-        if ((data.problems || []).length) { S.ar = was.ar; showNeeds({words: data.problems, ask: view.team && view.team.autorun_needs ? view.team.autorun_needs.ask : ""}); }  // the board's words (F4): the switch goes back to off
+        if ((data.problems || []).length) { S.ar = was.ar; showNeeds({words: data.problems, ask: view.team && view.team.autorun_needs ? view.team.autorun_needs.ask : "", conns: Boolean(view.team && view.team.autorun_needs && view.team.autorun_needs.conns)}); }  // the board's words (F4): the switch goes back to off
         draw();
       }, (error) => { view.picks = null; said.replaceChildren(...SERVE.reasons(t("desk.sa.picks.fail", {why: (error && error.message) || String(error)}))); });
     }

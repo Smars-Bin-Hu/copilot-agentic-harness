@@ -197,6 +197,19 @@ def todo_no_steps(root: Path, task: str, data: Dict[str, Any], docs: set) -> Lis
     return [say("files.todo.empty", plan=f"{task}/{tasks.PLAN_NAME}", todo=f"{task}/{tasks.TODO_FILE}")]
 
 
+def plan_conns(root: Path, task: str, data: Dict[str, Any], docs: set) -> List[str]:
+    """The plan was written in this prompt and has no readable `Connections:` line (`planconns.read`): the line is written with `task conns`. Not for a test task (its plan is not asked for)."""
+    from . import planconns, task as task_ops
+
+    if "plan" not in docs or data.get("kind") == "test" or not tasks.plan_digest(root, task):
+        return []
+    found = planconns.read(root, task)
+    if found["state"] in ("ok", "none"):
+        return []
+    bad = "; ".join(f"`{part}`" for part in found["bad"])
+    return [say("files.plan.conns", task=task, name=task_ops.name_of(task), plan=f"{task}/{tasks.PLAN_NAME}", bad=say("files.plan.conns.bad", bad=bad) if bad else "")]
+
+
 def test_unrecorded(root: Path, task: str, data: Dict[str, Any], since: float) -> List[str]:
     """A test task saved what a run gave in this prompt and recorded no run of that environment after it. A steps file names its environment (`steps-IST.md`); given.txt and
     ran.txt name none: theirs is the one handed over to the person, else the first that has not passed. One stat for each file first: the guide is read only when one is new."""
@@ -237,5 +250,6 @@ def problems(root: Path, task: str, data: Dict[str, Any], state: Dict[str, Any])
     out += promote_stale(root, task, data, docs, since)
     out += autorun_need(root, task, data, docs)
     out += todo_no_steps(root, task, data, docs)
+    out += plan_conns(root, task, data, docs)
     out += test_unrecorded(root, task, data, since)
     return out

@@ -135,14 +135,14 @@ const AUTORUN = (function () {
   // The card on Live (F55, proto/team-run.html). Running: a step bar, credits used of the limit, the questions kept for the end, one row per running worker, the next checkpoint.
   // Ended: the questions, each with its options, and one Send answers. The fields of the new back end (autorun goal, and SUBAGENTS-API draft 1 through `merged`: `steps`, `workers`, `checkpoint`, `questions`, `limit`, `used`) are drawn
   // when present; without them the card is drawn from today's counts (done, parked, left, current, spent, budget_add, questions_open) and nothing is made up.
-  const STATES = {done: "ok", running: "go", parked: "park", not_verified: "nv", todo: ""};
+  const STATES = {done: "ok", running: "go", parked: "park", not_verified: "nv", dropped: "drop", todo: ""};
   // SUBAGENTS-API draft 1 (GET /api/subagents?task=, read beside /api/autorun while a run is shown): its steps carry `done` / `parked` / `running_call` (no state word yet:
   // not_verified and needs come with the autorun goal); its `status` has the task's `credits` and `spent`; today's card gets a `running` list of the open worker calls
   // (`since`: the seconds are counted here). Folded into the card the server gave, so one drawing reads both.
   function merged(card, team) {
     const out = Object.assign({}, card);
     const steps = team && Array.isArray(team.steps) ? team.steps : null;
-    if (!Array.isArray(out.steps) && steps && steps.length) out.steps = steps.map((step) => Object.assign({}, step, {state: step.state || (step.done ? "done" : step.parked ? "parked" : step.running_call ? "running" : "todo")}));
+    if (!Array.isArray(out.steps) && steps && steps.length) out.steps = steps.map((step) => Object.assign({}, step, {state: step.state || (step.done ? "done" : step.parked ? "parked" : step.dropped ? "dropped" : step.running_call ? "running" : "todo")}));
     const status = team && team.status;
     if (status && out.limit === undefined && "credits" in status) out.limit = status.credits;
     if (status && out.used === undefined && typeof status.spent === "number") out.used = status.spent;
@@ -165,6 +165,7 @@ const AUTORUN = (function () {
     const out = [];
     for (let i = 0; i < (card.done || 0); i++) out.push({state: "done"});
     for (let i = 0; i < (card.parked || 0); i++) out.push({state: "parked"});
+    for (let i = 0; i < (card.dropped || 0); i++) out.push({state: "dropped"});
     if (card.autorun === "on" && card.current) out.push({state: "running", n: card.current.n});
     while (out.length < (card.total || 0)) out.push({state: "todo"});
     return out;
@@ -172,8 +173,8 @@ const AUTORUN = (function () {
   function stepBar(card) {
     const segs = segments(card);
     const count = (state) => segs.filter((seg) => seg.state === state).length;
-    const words = ["done", "running", "parked", "not_verified", "todo"].filter((state) => count(state)).map((state) => t("desk.sa.run.seg." + state, {n: count(state)})).join(", ");
-    const tip = [t("desk.sa.run.bar", {n: segs.length, words}), Array.isArray(card.steps) ? card.steps.map((step) => t("desk.sa.run.step", {n: step.n, state: t("desk.sa.run.state." + (STATES[step.state] !== undefined ? step.state : "todo"))}) + (step.needs && step.needs.length ? " · " + t("desk.sa.run.needs", {n: step.needs.join(", ")}) : "")).join("\n") : "",
+    const words = ["done", "running", "parked", "not_verified", "dropped", "todo"].filter((state) => count(state)).map((state) => t("desk.sa.run.seg." + state, {n: count(state)})).join(", ");
+    const tip = [t("desk.sa.run.bar", {n: segs.length, words}), Array.isArray(card.steps) ? card.steps.map((step) => t("desk.sa.run.step", {n: step.n, state: step.state === "dropped" && step.reason ? t("desk.sa.run.state.dropped.why", {why: step.reason}) : t("desk.sa.run.state." + (STATES[step.state] !== undefined ? step.state : "todo"))}) + (step.needs && step.needs.length ? " · " + t("desk.sa.run.needs", {n: step.needs.join(", ")}) : "")).join("\n") : "",
       t("desk.autorun.n.done.tip") + t("board.colon") + (card.done || 0) + " / " + t("desk.autorun.n.parked.tip") + t("board.colon") + (card.parked || 0) + " / " + t("desk.autorun.n.left.tip") + t("board.colon") + (card.left || 0)].filter(Boolean).join("\n");
     const many = segs.length > 24;  // a long plan: one thin bar in parts, not a pill each
     return h("span", {class: "ar-segs" + (many ? " many" : ""), role: "img", tabindex: "0", "aria-label": t("desk.sa.run.bar", {n: segs.length, words}), title: tip}, segs.map((seg) => h("i", {class: STATES[seg.state] || null})));

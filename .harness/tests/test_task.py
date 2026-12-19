@@ -162,6 +162,23 @@ class PlanApprovalTests(TaskCase):
         self.assertNotIn("给 a.sql 加一列", screen.getvalue())
         self.assertEqual(self.data()["plan"]["approved_sha256"], tasks.plan_digest(self.root, TASK))
 
+    def test_a_plan_with_no_readable_connections_line_is_not_approved(self) -> None:
+        from taskcase import PLAN_BARE
+
+        self.new()
+        self.write_req()
+        self.confirm_req()
+        for line, bad in (("", ""), ("Connections:", ""), ("Connections: nowhere (a note)", "nowhere (a note)"), ("Connections: none (a note)", "none (a note)")):
+            self.write_plan(PLAN_BARE + ("\n" + line + "\n" if line else ""))
+            with self.assertRaises(CommandError, msg=line) as caught:
+                self.approve_plan(with_req=False, with_conns=False)
+            self.assertIn(f"task conns {NAME}", str(caught.exception), line)
+            if bad:
+                self.assertIn(f"`{bad}`", str(caught.exception), line)
+            self.assertEqual(self.data()["plan"], {}, line)
+        self.write_plan(PLAN_BARE + "\nConnections: none\n")
+        self.assertTrue(self.approve_plan(with_req=False)["approved"])
+
     def test_a_plan_changed_after_the_approval_closes_dev_again(self) -> None:
         self.ready()
         self.assertEqual(self.edit(f"{TASK}/DEV/a.sql"), {})

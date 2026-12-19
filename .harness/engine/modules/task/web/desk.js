@@ -1221,6 +1221,7 @@
   // --- This task (F8): one window for what was the row of pills at the head: Environments (a switch each), Checks (a stepper), Brain & tickets. Nothing changes until Apply;
   // Apply runs each change as the old pills did (task allow, review set, task link), one after the other, and the window closes when all went through.
   // 1.9.2 (N2): the window's parts are drawn by tasksettings.js (TASKSET), which New task's sliders icon draws too: the shell, the Environments block in the U2 look, the linked tickets. What Apply does is here.
+  window.OPEN_TASK_SETTINGS = () => openTaskSettings();  // the Subagents window opens This task when the plan's connections are not open
   let settingsOpen = null;
   function openTaskSettings() {
     if (settingsOpen) return;

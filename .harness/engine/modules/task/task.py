@@ -491,7 +491,7 @@ def todo_left(root: Path, task: str) -> List[str]:
     """The steps of TODO.md that are not ticked (a task without a TODO.md has none)."""
     from . import autorun  # it needs this module
 
-    return [step["text"] for step in autorun.steps_of(root, task) if not step["done"]]
+    return [step["text"] for step in autorun.steps_of(root, task) if not step["done"] and not step.get("dropped")]
 
 
 def close(root: Path, raw_task: str = "", reason: str = "", todo_open: str = "", check_todo: bool = True, todo_note: str = "", void_note: str = "") -> Dict[str, Any]:
@@ -576,6 +576,17 @@ def typed(question: str, digest: str, refusal: str, reader: Optional[Callable[[s
         raise CommandError(str(error)) from error
 
 
+def _require_conns(root: Path, task: str) -> None:
+    """A plan says which connections it uses: a readable `Connections:` line (`planconns.read`). The agent writes it with `task conns`."""
+    from . import planconns  # noqa: PLC0415 - only a plan being approved reads its connections line
+
+    found = planconns.read(root, task)
+    if found["state"] in ("ok", "none"):
+        return
+    key = "plan.conns.bad" if found["state"] == "bad" else "plan.conns.missing"
+    raise CommandError(say(key, plan=f"{task}/{tasks.PLAN_NAME}", task=name_of(task), bad="; ".join(f"`{part}`" for part in found["bad"])))
+
+
 def approve_plan(
     root: Path, raw_task: str = "", reader: Optional[Callable[[str], str]] = None, interactive: Optional[bool] = None, out: Any = None,
 ) -> Dict[str, Any]:
@@ -597,6 +608,7 @@ def approve_plan(
         raise CommandError(say("plan.req.unwritten", req=req))
     if state in ("open", "changed"):
         raise CommandError(say("plan.req.unconfirmed", req=req, task=name_of(task)))
+    _require_conns(root, task)
     approval.say(
         out,
         say("plan.screen.head", task=task, round=data["round"]),
@@ -610,6 +622,7 @@ def approve_plan(
             raise CommandError(say("plan.changed"))
         if req_state(root, task) in ("open", "changed"):
             raise CommandError(say("plan.req.unconfirmed", req=req, task=name_of(task)))
+        _require_conns(root, task)
         again["plan"] = {"approved_sha256": current, "approved_at": utc_now(), "req_sha256": tasks.req_digest(root, task)}  # for this requirement
         note(again, "approve-plan", current[:12])
         again["waiting"] = {"since": utc_now(), "why": "go-plan"}  # nobody told the agent: the board says so until the next prompt

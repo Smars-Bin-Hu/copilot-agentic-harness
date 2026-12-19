@@ -196,7 +196,7 @@ def todo_counts(root: Path, task: str) -> Optional[Dict[str, int]]:
     if kept and kept[0] == stamp:
         return kept[1]
     steps = autorun.steps_of(root, task)
-    found = {"done": sum(1 for step in steps if step["done"]), "total": len(steps)} if steps else None
+    found = {"done": sum(1 for step in steps if step["done"]), "total": len([step for step in steps if not step.get("dropped")])} if steps else None
     _todo[key] = (stamp, found)
     return found
 

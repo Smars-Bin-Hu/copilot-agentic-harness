@@ -119,6 +119,23 @@ class DeliverOpensTheCheckTests(CompletionCase):
         self.assertIn(taskreview.AGENT, done["next"])
         self.assertEqual((self.rounds(), self.status()["checks_used"]), (1, 0), "an open check costs nothing until it is answered")
 
+    def test_a_parked_step_or_a_needs_note_holds_the_whole_check_and_the_refusal_names_the_steps(self) -> None:
+        self.job(1)
+        self.todo("# TODO\n\n- [x] read the note\n- [?] find the cause\n- [x] write it down (needs: 2)\n")
+        done = self.deliver("--todo-open", "step 2 waits for the person")
+        self.assertTrue(done["delivered"], "a delivery is never refused for its checks")
+        self.assertEqual(self.rounds(), 0)
+        self.assertIn(taskreview.say("review.whole.parked", steps="2"), done["next"])
+        self.assertIn(taskreview.say("review.whole.needs", steps="3"), done["next"])
+        self.assertEqual((self.folder() / "TODO.md").read_text(encoding="utf-8").count("(needs: 2)"), 1, "the harness leaves the note")
+
+    def test_dropped_steps_do_not_hold_the_whole_check(self) -> None:
+        self.job(1)
+        self.todo("# TODO\n\n- [x] read the note\n- [-] find the cause (dropped: the person said it is not needed)\n- [x] write it down\n")
+        done = self.deliver()
+        self.assertIn("round-001/package.md", done["next"])
+        self.assertIn("- 2. find the cause (dropped: the person said it is not needed)", (self.root / taskreview.round_dir(JOB, 1) / "package.md").read_text(encoding="utf-8"))
+
     def test_after_the_pass_the_task_waits_for_the_accept_with_no_second_delivery(self) -> None:
         self.job(1)
         self.deliver()

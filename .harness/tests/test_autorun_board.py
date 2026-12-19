@@ -5,6 +5,7 @@ The server tests run the board with a link to a fake host (as test_chatsend does
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import unittest
@@ -20,7 +21,7 @@ from test_chatsend import HAIKU, ROOT_STATE, SendCase
 import test_chatsend
 from test_vslink import until
 
-from core import autorunfiles, logs
+from core import autorunfiles, logs, tasks
 from modules.task import autorun, autorun_board, autorun_start, task as task_ops, taskagents, taskreview, tasktrace, vslink
 
 TODO = "# TODO\n\n- [ ] edit a.sql (model: claude-sonnet-5.5)\n- [ ] write the test note\n"
@@ -160,6 +161,27 @@ class StartTests(BoardCase):
         status, data, _headers = self.post("/api/subagents", {"autorun": True, **self.body(), "workers": 2})
         self.assertEqual((status, data["result"]["refused"]["needs"], self.data()["subagents"]["workers"]), (200, ["plan"], 2))
         self.assertNotIn("approve-plan", data["result"]["refused"]["autorun"])
+
+    def test_the_plans_connections_say_what_the_window_offers(self) -> None:
+        """The plan's `Connections:` line: no readable line is for the agent to write (a button asks it); a name that is not open is for the person (the Open connections button). One need code for both."""
+        from taskcase import PLAN_BARE
+        from support import use_packs
+
+        use_packs(self.root, "sqlserver")
+        (self.root / ".harness/policies/connections.company.json").write_text(json.dumps({"connections": {"orders-dev": {"type": "sqlserver", "env": "dev", "host": "localhost", "port": "14332", "auth": "sql"}}}), encoding="utf-8")
+        plan = self.root / TASK / "PLAN.md"
+        for text, line_missing in (("", True), ("\nConnections: orders-dev\n", False)):
+            plan.write_text(PLAN_BARE + text, encoding="utf-8")
+            if text:
+                code = tasks.plan_digest(self.root, TASK)[:6]
+                task_ops.approve_plan(self.root, TASK, reader=lambda _asked: code, interactive=True, out=io.StringIO())
+            status, view, _headers = self.request("GET", "/api/subagents?task=" + TASK, cookie=self.cookie)
+            found = view["status"]["autorun_needs"]
+            self.assertIn("conn", found["needs"], text)
+            self.assertEqual((bool(found["ask"]), found["conns"]), (line_missing, not line_missing), text)
+            self.assertNotIn("task conns", " ".join(found["words"]), "the board's words name no command")
+            if not line_missing:
+                self.assertIn("orders-dev", " ".join(found["words"]))
 
     def test_a_plan_that_is_ready_has_no_needs_and_a_live_run_has_none_to_show(self) -> None:
         status, view, _headers = self.request("GET", "/api/subagents?task=" + TASK, cookie=self.cookie)

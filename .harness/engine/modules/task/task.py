@@ -491,7 +491,7 @@ def todo_left(root: Path, task: str) -> List[str]:
     """The steps of TODO.md that are not ticked (a task without a TODO.md has none)."""
     from . import autorun  # it needs this module
 
-    return [step["text"] for step in autorun.steps_of(root, task) if not step["done"]]
+    return [step["text"] for step in autorun.steps_of(root, task) if not step["done"] and not step.get("dropped")]
 
 
 def close(root: Path, raw_task: str = "", reason: str = "", todo_open: str = "", check_todo: bool = True, todo_note: str = "", void_note: str = "") -> Dict[str, Any]:

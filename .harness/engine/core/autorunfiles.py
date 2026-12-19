@@ -12,12 +12,12 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from . import tasks
 from .state import atomic_write, read_state, state_lock, state_path
 
-STEP = re.compile(r"^\s*[-*]\s+\[( |x|X|\?)\]\s*(.*)$")
+STEP = re.compile(r"^\s*[-*]\s+\[( |x|X|\?|-)\]\s*(.*)$")
 MODEL = re.compile(r"\s*\(model:\s*([^\s()]+)\)\s*$")
 CHECK = re.compile(r"\s*\[check\]\s*", re.IGNORECASE)  # `[check]` anywhere in a step line: a checkpoint after this step (the last step always has one)
 FILES = re.compile(r"\s*\(files:\s*([^()]*)\)\s*$")  # `(files: a.sql, sub/b.md)`: the scope of the step, paths below the task folder; with `(model: x)`, in either order
 QUESTION = re.compile(r"^\s*[-*]\s+\[( |x|X)\]\s+([QH]\d+)\s+\((step|check)\s+(\d+)\)\s*(.*)$")  # `(check N)`: a question of the checkpoint after step N (the checks there were used up). `H<n>`: a held line, no question (autorun fence)
-NEEDS = re.compile(r"\s*\(needs:\s*(\d+(?:\s*,\s*\d+)*)\s*\)\s*$")  # `(needs: 3)` / `(needs: 3, 5)`: written by the agent, this step was done while step 3 was parked or not checked; cleared by the harness (`drop_needs`)
+NEEDS = re.compile(r"\s*\(needs:\s*(\d+(?:\s*,\s*\d+)*)\s*\)\s*$")  # `(needs: 3)` / `(needs: 3, 5)`: written by the agent, this step was done while step 3 was parked or not checked; the agent removes it itself once it has checked the step against step 3's result
 NEEDS_NOTE = re.compile(r"\s*\(needs:\s*\d+(?:\s*,\s*\d+)*\s*\)")  # the same note anywhere in a line, to cut it out
 NOTE_SPLIT = re.compile(r"\s\|\s(?=(?:options|why):)")  # the parts of a question line before `took:` and `answer:`: the text, then `options: ...` and `why: ...` in either order
 ANSWER_MAX = 1000
@@ -78,7 +78,7 @@ def split_notes(body: str) -> Tuple[str, str, List[str], List[int]]:
 
 
 def steps_of(root: Path, task: str) -> List[Dict[str, Any]]:
-    """The steps of TODO.md: {done, parked, text, model, files, needs, check, n}. `[?]` is parked (`done` stays False); the trailing notes `(model: x)`, `(files: a, b)` and `(needs: 3)` (any order) are cut from the text;
+    """The steps of TODO.md: {done, parked, dropped, text, model, files, needs, check, n}. `[?]` is parked (`done` stays False); `[-]` is dropped (`- [-] text (dropped: why)`; `done` and `parked` are False); the trailing notes `(model: x)`, `(files: a, b)` and `(needs: 3)` (any order) are cut from the text;
     `files` is the scope of the step, [] when the step names none; `needs` the numbers of the steps it was done without (while they were parked or not checked), [] when none. `check`: the line holds `[check]` (cut from the text,
     wherever it stands): a checkpoint comes after this step; True for the last step too. A line that is not a checkbox is not a step."""
     try:
@@ -96,14 +96,16 @@ def steps_of(root: Path, task: str) -> List[Dict[str, Any]]:
             body = CHECK.sub(" ", body).strip()
         body, model, files, needs = split_notes(body)
         if body and not PLACEHOLDER.match(body):
-            found.append({"done": match.group(1) in ("x", "X"), "parked": match.group(1) == "?", "text": body, "model": model, "files": files, "needs": needs, "check": check, "n": len(found) + 1})
+            found.append({"done": match.group(1) in ("x", "X"), "parked": match.group(1) == "?", "dropped": match.group(1) == "-", "text": body, "model": model, "files": files, "needs": needs, "check": check, "n": len(found) + 1})
     if found:
         found[-1]["check"] = True  # the last step always has a checkpoint: an old plan with no `[check]` has one at the end
     return found
 
 
 def step_state(step: Dict[str, Any], running: bool = False) -> str:
-    """The state of a step (AUTORUN-API section 3), one rule for the plan view and the run card: `not_verified` (done, with `needs`), `done`, `parked`, `running` (a worker call is on it), else `todo`."""
+    """The state of a step (AUTORUN-API section 3), one rule for the plan view and the run card: `not_verified` (done, with `needs`), `done`, `parked`, `dropped`, `running` (a worker call is on it), else `todo`."""
+    if step.get("dropped"):
+        return "dropped"
     if step["done"] and step.get("needs"):
         return "not_verified"
     if step["done"]:
@@ -117,12 +119,26 @@ def step_row(step: Dict[str, Any], call: Any = None) -> Dict[str, Any]:
     """A step as the page reads it: `{n, text, files, state, needs, check, running_call}`, and the old booleans `done` and `parked` (kept one more draft). `call`: the number of the worker call that runs the step, or None."""
     return {
         "n": step["n"], "text": step["text"], "files": list(step.get("files") or []), "state": step_state(step, call is not None), "needs": list(step.get("needs") or []), "check": bool(step.get("check")),
-        "running_call": call, "done": step["done"], "parked": step["parked"],
+        "running_call": call, "done": step["done"], "parked": step["parked"], "dropped": bool(step.get("dropped")), "reason": dropped_reason(step),
     }
 
 
 def open_steps_of(steps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    return [step for step in steps if not step["done"] and not step["parked"]]
+    return [step for step in steps if not step["done"] and not step["parked"] and not step.get("dropped")]
+
+
+def whole_holds(steps: List[Dict[str, Any]]) -> Dict[str, List[int]]:
+    """What holds the whole check back (one rule, autorun on or off): `parked` the numbers of the `[?]` steps, `needs` the numbers of the done steps that still carry `(needs: ...)`. Both empty: the whole check may open."""
+    return {"parked": [step["n"] for step in steps if step["parked"]], "needs": [step["n"] for step in steps if step["done"] and step.get("needs")]}
+
+
+DROPPED_NOTE = re.compile(r"\(dropped:\s*(.*)\)\s*$")
+
+
+def dropped_reason(step: Dict[str, Any]) -> str:
+    """The reason of a dropped step: what `(dropped: why)` holds at the end of its text; "" for any other step."""
+    found = DROPPED_NOTE.search(str(step.get("text") or "")) if step.get("dropped") else None
+    return found.group(1).strip() if found else ""
 
 
 def option_labels(text: str) -> List[str]:
@@ -477,14 +493,6 @@ def park_step(root: Path, task: str, number: int) -> bool:
 def reopen_step(root: Path, task: str, number: int) -> bool:
     """Step `number` of TODO.md is open again: `[?]` becomes `[ ]`. True when it was changed (False: it was not parked). Never raises."""
     return edit_step(root, task, number, _remark("?", " "))
-
-
-def drop_needs(root: Path, task: str, number: int) -> bool:
-    """Cut the `(needs: ...)` note out of the line of step `number` (the harness does it once the steps it waited for are done and a checkpoint after them has passed). True when the note was there and is gone."""
-    def edit(line: str, match: "re.Match[str]") -> Optional[str]:
-        found = list(NEEDS_NOTE.finditer(line))
-        return line[: found[-1].start()] + line[found[-1].end():] if found else None
-    return edit_step(root, task, number, edit)
 
 
 def set_answers(root: Path, task: str, picked: List[Tuple[str, str]], data: Optional[Dict[str, Any]] = None) -> Dict[str, str]:

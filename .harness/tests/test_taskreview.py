@@ -10,7 +10,7 @@ import re
 import time
 import unittest
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from support import payload, post_tool, pre_tool, slash, subagent_start, subagent_stop
 from taskcase import TASK, TaskCase
@@ -963,11 +963,56 @@ class ScopeTests(ReviewCase):
         self.job(1)
         self.plan(self.PLAN3.replace("- [x] clean them", "- [?] clean them").replace("[ ]", "[x]").replace("- [x] sum it up", "- [?] sum it up"))
         self.check(PASS, 1)
-        self.check(PASS, 2)
-        text = self.package(self.start(4))
+        text = self.package(self.start(2))  # a stage check: the parked step is named and left out
         self.assertIn(taskreview.say("review.package.parked"), text)
         self.assertIn("- 2. clean them", text)
-        self.assertIn("- 4. sum it up", text)
+        self.assertNotIn("- 4. sum it up", text)
+
+    def checkpoints_now(self) -> List[Dict[str, Any]]:
+        return taskreview.checkpoints(self.root, JOB, task_ops.read(self.root, JOB))
+
+    def test_the_last_checkpoint_is_not_current_while_a_step_is_parked(self) -> None:
+        self.job(1)
+        self.plan()
+        self.check(PASS, 1)
+        self.result("v2")
+        self.check(PASS, 2)
+        self.plan(self.PLAN3.replace("[ ]", "[x]").replace("- [x] sum it up (files: SUM.md)", "- [?] sum it up (files: SUM.md)"))
+        self.assertTrue(self.checkpoints_now()[-1].get("waiting"))
+        self.assertIsNone(taskreview.current(self.checkpoints_now()), "a `[?]` step: no checkpoint is due")
+        refused = self.cli("task", "review", "start")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn(taskreview.say("review.whole.parked", steps="4"), refused.stderr + refused.stdout)
+
+    def test_the_whole_check_opens_when_every_step_is_done_or_dropped(self) -> None:
+        self.job(1)
+        self.plan()
+        self.check(PASS, 1)
+        self.result("v2")
+        self.check(PASS, 2)
+        self.plan(self.PLAN3.replace("[ ]", "[x]").replace("- [x] sum it up (files: SUM.md)", "- [-] sum it up (dropped: the person said it is not needed)"))
+        self.assertEqual(taskreview.current(self.checkpoints_now())["after"], 4)
+        text = self.package(self.start())
+        self.assertIn(taskreview.say("review.package.dropped_steps"), text)
+        self.assertIn("- 4. sum it up (dropped: the person said it is not needed)", text)
+        self.assertNotIn(taskreview.say("review.package.open_steps"), text)
+
+    def test_a_done_step_with_a_needs_note_holds_the_whole_check_and_the_harness_leaves_the_note(self) -> None:
+        self.job(1)
+        self.plan()
+        self.check(PASS, 1)
+        self.result("v2")
+        self.check(PASS, 2)
+        plan = self.PLAN3.replace("[ ]", "[x]").replace("- [x] sum it up (files: SUM.md)", "- [x] sum it up (files: SUM.md) (needs: 3)")
+        self.plan(plan)
+        self.assertTrue(self.checkpoints_now()[-1].get("waiting"))
+        self.assertIsNone(taskreview.current(self.checkpoints_now()))
+        refused = self.cli("task", "review", "start")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn(taskreview.say("review.whole.needs", steps="4"), refused.stderr + refused.stdout)
+        self.assertEqual((self.folder() / "TODO.md").read_text(encoding="utf-8"), plan, "the harness does not remove the note")
+        self.plan(plan.replace(" (needs: 3)", ""))
+        self.assertEqual(taskreview.current(self.checkpoints_now())["after"], 4)
 
     def test_the_second_checkpoint_lists_the_steps_after_the_first(self) -> None:
         self.job(1)

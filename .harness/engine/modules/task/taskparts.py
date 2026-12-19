@@ -68,7 +68,7 @@ def core(root: Path, name: str, served: Any = ()) -> Dict[str, Any]:
     `parts` is empty here: the board puts the versions in."""
     row, task, data = context(root, name)
     steps = autorun.steps_of(root, task)  # the same steps the engine counts: the template's `<step 1>` is not one (B63)
-    done, total = sum(1 for step in steps if step["done"]), len(steps)
+    done, total = sum(1 for step in steps if step["done"]), len([step for step in steps if not step.get("dropped")])
     report = common.task_report_file(root, name, common.REPORT_HTML)
     events = taskdesk.history(data)
     systems, is_open = taskdesk.tools_systems(root), row.get("status") == "open"

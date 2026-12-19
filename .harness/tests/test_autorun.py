@@ -550,7 +550,7 @@ class StopTests(AutorunCase):
         from core import messages
 
         for language in ("en", "zh"):
-            for key in ("autorun.next.review_parked", "autorun.next.checkpoint"):
+            for key in ("autorun.next.review", "autorun.next.checkpoint"):
                 text = messages.table(language)[key]
                 self.assertNotIn("after their answers", text, (language, key))
                 self.assertNotIn("等答复后再查", text, (language, key))
@@ -985,9 +985,7 @@ class NextTextOrderTests(AutorunCase):
         (self.task / "QUESTIONS.md").write_text("# Open questions\n\n- [ ] Q1 (step 2) which? | took: none\n- [ ] Q2 (step 1) sure? | took: yes\n", encoding="utf-8")
         self.assertIn("「c」", self.text())  # an open step comes first
         (self.task / "TODO.md").write_text("# TODO\n\n- [x] a\n- [?] b\n- [x] c\n", encoding="utf-8")
-        self.assertIn("做完或停靠", self.text())  # the check comes before the questions: a question never holds it back; the push says done or parked, not "every step is ticked"
-        self.assertNotIn("步骤都勾完了", self.text())
-        self.pass_review()
+        self.assertNotIn("review start", self.text(), "a parked step: the whole check waits")
         data = self.data()
         info = autorun.taskreview.summary(self.root, TASK, data)
         self.assertTrue(autorun.waiting(self.root, TASK, data, info), "nothing can move and questions are open: the run waits for the answers")
@@ -996,6 +994,8 @@ class NextTextOrderTests(AutorunCase):
         self.assertFalse(autorun.waiting(self.root, TASK, data, info))
         self.assertIn("[?]", self.text())  # parked, answered: back to `[ ]`
         (self.task / "TODO.md").write_text("# TODO\n\n- [x] a\n- [x] b\n- [x] c\n", encoding="utf-8")
+        self.assertTrue(self.text().startswith(autorun.say("autorun.next.review", next="", after=3)[:8]), "every step is done: the whole check is due")
+        self.pass_review()
         self.assertEqual(self.text(), "")
 
 
@@ -1075,17 +1075,16 @@ class CheckpointBarrierTests(AutorunCase):
         self.pass_review()
         self.assertIsNone(autorun.on_subagent_call(self.root, TASK, {"model": "m-mid", "prompt": "clean the rows: do step 2"}))
 
-    def test_the_last_self_check_with_a_parked_step_says_to_leave_it_out(self) -> None:  # (autorun fence) a real run judged the parked step, failed it and used up the checks
+    def test_the_whole_self_check_waits_while_a_step_is_parked(self) -> None:  # (autorun fence) a real run judged the parked step, failed it and used up the checks; now the whole check does not open
         self.prepare(review=False, todo=self.TODO)
         self.on()
         self.todo("x", "x", "?")
         self.run_cli("task", "review", "self", "--verdict", "PASS", "--note", "the rows load")
         text = self.text()
-        self.assertIn("review self", text)
-        self.assertIn(autorun.say("autorun.next.skip_parked", steps="3"), text)
-        self.assertIn("已做完", text, "the self-check reads the done steps, not every step up to the checkpoint")
+        self.assertNotIn("review self", text)
+        self.assertIn(autorun.say("autorun.next.parked", task=TASK, steps="3"), text)
         self.todo("x", "x", "x")
-        self.assertNotIn(autorun.say("autorun.next.skip_parked", steps="3"), self.text(), "no parked step: no such words")
+        self.assertIn("review self", self.text())
 
     def test_a_worker_call_for_a_parked_step_is_refused(self) -> None:  # (autorun fence) the worker sent back to a parked step met the same refusal again
         self.prepare(todo=self.TODO)
@@ -1470,6 +1469,10 @@ class WorkerCallTests(AutorunCase):
 
 
 class NeedsTests(AutorunCase):
+    def text(self) -> str:
+        data = self.data()
+        return autorun.next_text(self.root, TASK, data, autorun.taskreview.summary(self.root, TASK, data))
+
     """`(needs: 3)`: a step done while a step it depends on was parked or not checked (AUTORUN-API section 1). Parsed like `(model: ...)`; the harness clears it."""
 
     def steps(self) -> list:
@@ -1505,55 +1508,53 @@ class NeedsTests(AutorunCase):
         self.assertEqual(step_row(steps[3], 7)["state"], "running")
         self.assertEqual(step_row(steps[3], 7)["running_call"], 7)
 
-    def test_a_note_is_cleared_when_the_needed_step_is_done_and_a_checkpoint_after_both_passed(self) -> None:
+    def test_a_dropped_step_is_neither_open_nor_done_nor_parked(self) -> None:
+        from core.autorunfiles import open_steps_of, step_row, step_state
+        from modules.task import autorun_board, task as task_module
+
+        self.prepare(todo="# TODO\n\n- [x] one\n- [-] two (dropped: the person said the backfill is not needed)\n- [ ] three\n- [-] four (files: a.sql) (dropped: not needed)\n")
+        steps = self.steps()
+        self.assertEqual([(step["n"], step["done"], step["parked"], step["dropped"]) for step in steps], [(1, True, False, False), (2, False, False, True), (3, False, False, False), (4, False, False, True)])
+        self.assertEqual([step_state(step) for step in steps], ["done", "dropped", "todo", "dropped"])
+        self.assertEqual(step_state(steps[1], True), "dropped", "a call that is still listed does not undo it")
+        self.assertEqual([step["n"] for step in open_steps_of(steps)], [3])
+        self.assertEqual(step_row(steps[1])["reason"], "the person said the backfill is not needed")
+        self.assertEqual(step_row(steps[0])["reason"], "")
+        self.assertEqual(task_module.todo_left(self.root, TASK), ["three"])
+        card = autorun_board.card(self.root, TASK)
+        self.assertEqual((card["left"], card["dropped"], card["done"], card["total"]), (1, 2, 1, 4))
+        self.assertEqual([item["state"] for item in card["steps"]], ["done", "dropped", "todo", "dropped"])
+
+    def test_the_harness_never_removes_a_note_and_the_push_tells_the_agent_to_when_the_needed_step_has_a_result(self) -> None:
         self.prepare(todo="# TODO\n\n- [ ] load [check]\n- [ ] clean\n- [ ] write [check]\n")
         self.dev("notes.md", "v1\n")
         self.on()
-        (self.task / "TODO.md").write_text("# TODO\n\n- [x] load [check]\n- [?] clean\n- [x] write (needs: 2) [check]\n", encoding="utf-8")
+        parked = "# TODO\n\n- [x] load [check]\n- [?] clean\n- [x] write (needs: 2) [check]\n"
+        (self.task / "TODO.md").write_text(parked, encoding="utf-8")
         self.pass_review()  # checkpoint 1
-        self.pass_review()  # checkpoint 3: it passed, but step 2 is parked
         autorun.on_stop(self.root, TASK)
         self.assertEqual(self.steps()[2]["needs"], [2], "a needed step that is not done keeps the note")
-        (self.task / "TODO.md").write_text("# TODO\n\n- [x] load [check]\n- [x] clean\n- [x] write (needs: 2) [check]\n", encoding="utf-8")
-        with mock.patch.object(autorun, "drop_needs", wraps=autorun.drop_needs) as dropped:
-            autorun.on_stop(self.root, TASK)
-        self.assertEqual(self.steps()[2]["needs"], [])
-        self.assertEqual(dropped.call_count, 1)
-        self.assertEqual(self.todo_text(), "# TODO\n\n- [x] load [check]\n- [x] clean\n- [x] write [check]\n", "only the note is cut: the rest of the file is as it was")
-        self.assertIn("autorun-needs", [event["what"] for event in self.data()["events"]])
-
-    def test_a_note_stays_until_a_checkpoint_at_or_after_the_later_step_has_passed(self) -> None:
-        self.prepare(todo="# TODO\n\n- [ ] load [check]\n- [ ] clean\n- [ ] write [check]\n")
-        self.dev("notes.md", "v1\n")
-        self.on()
-        (self.task / "TODO.md").write_text("# TODO\n\n- [x] load [check]\n- [x] clean (needs: 1)\n- [x] write [check]\n", encoding="utf-8")
+        self.assertEqual(autorun.needs_ready(self.steps()), [])
+        done = "# TODO\n\n- [x] load [check]\n- [x] clean\n- [x] write (needs: 2) [check]\n"
+        (self.task / "TODO.md").write_text(done, encoding="utf-8")
         autorun.on_stop(self.root, TASK)
-        self.assertEqual(self.steps()[1]["needs"], [1], "no checkpoint has passed")
-        self.pass_review()  # checkpoint 1: after step 1, but not at or after step 2 (the later of the two)
-        autorun.on_stop(self.root, TASK)
-        self.assertEqual(self.steps()[1]["needs"], [1], "the checkpoint after step 1 is before step 2")
-        self.pass_review()  # the last one, after step 3
-        autorun.on_stop(self.root, TASK)
-        self.assertEqual(self.steps()[1]["needs"], [])
+        self.assertEqual(self.steps()[2]["needs"], [2], "the harness does not remove the note, whatever has passed")
+        self.assertEqual(self.todo_text(), done)
+        self.assertEqual(self.text(), autorun.say("autorun.next.needs", step=3, needs="2", task=TASK))
+        self.assertTrue(autorun.can_move(self.root, TASK, self.data(), autorun.taskreview.summary(self.root, TASK, self.data())), "a note to settle is something to do")
+        (self.task / "TODO.md").write_text("# TODO\n\n- [x] load [check]\n- [x] clean\n- [x] write [check]\n", encoding="utf-8")  # the agent checked the step and removed the note
+        self.assertTrue(self.text().startswith(autorun.say("autorun.next.review", next="", after=3)[:8]), "no note left: the whole check is due")
 
-    def clear(self) -> list:
-        """What a Stop hook does about the notes, without the rest of it (a run whose steps are all done would end `done` at the first Stop)."""
-        with task_ops.locked(self.root, TASK) as data:
-            return autorun.clear_needs(self.root, TASK, data, autorun.taskreview.summary(self.root, TASK, data))
-
-    def test_a_chain_clears_from_the_first_link_and_a_missing_step_never_clears(self) -> None:
+    def test_a_dropped_step_counts_as_a_result_for_a_note_and_a_missing_step_too(self) -> None:
         self.prepare(todo="# TODO\n\n- [ ] a [check]\n- [ ] b\n- [ ] c [check]\n")
         self.dev("notes.md", "v1\n")
         self.on()
         (self.task / "TODO.md").write_text("# TODO\n\n- [x] a [check]\n- [x] b (needs: 1)\n- [x] c (needs: 2, 9) [check]\n", encoding="utf-8")
-        self.pass_review()
-        self.pass_review()
-        self.assertEqual(self.clear(), [2])
-        self.assertEqual([step["needs"] for step in self.steps()], [[], [], [2, 9]], "step 9 is not in the plan: that note stays, the person sees it")
-        (self.task / "TODO.md").write_text("# TODO\n\n- [x] a [check]\n- [x] b (needs: 1)\n- [x] c (needs: 2) [check]\n", encoding="utf-8")
-        self.assertEqual(self.clear(), [2, 3], "b clears first, then c, in one pass")
-        self.assertEqual([step["needs"] for step in self.steps()], [[], [], []])
-        self.assertEqual(self.clear(), [])
+        self.assertEqual([step["n"] for step in autorun.needs_ready(self.steps())], [2, 3], "step 9 is not in the plan: nothing to wait for")
+        (self.task / "TODO.md").write_text("# TODO\n\n- [x] a [check]\n- [-] b (dropped: the person said so)\n- [x] c (needs: 2) [check]\n", encoding="utf-8")
+        self.assertEqual([step["n"] for step in autorun.needs_ready(self.steps())], [3], "a dropped step is a result")
+        (self.task / "TODO.md").write_text("# TODO\n\n- [x] a [check]\n- [ ] b\n- [x] c (needs: 2) [check]\n", encoding="utf-8")
+        self.assertEqual(autorun.needs_ready(self.steps()), [], "an open step is no result yet")
 
     def test_park_and_reopen_keep_the_needs_note_and_the_rest_of_the_line(self) -> None:
         from core.autorunfiles import reopen_step
@@ -1642,13 +1643,12 @@ class QuestionsStateTests(AutorunCase):
     IDLE = {"turns": [{"id": "t1", "state": "complete", "message": {"text": "go"}, "responseParts": []}], "activeTurn": None}
 
     def wait(self) -> None:
-        """The run is on; step 1 and 3 are done (3 `needs` 2), step 2 is parked with two questions, both checkpoints passed; then the Stop hook puts the run in the questions state."""
+        """The run is on; step 1 and 3 are done (3 `needs` 2), step 2 is parked with two questions, the first checkpoint passed and the whole check waits (a `[?]` step); then the Stop hook puts the run in the questions state."""
         self.prepare(todo=self.TODO)
         self.dev("notes.md", "v1\n")
         self.on(options={"manager_model": {"id": "m-big"}, "worker": {"default": "m-mid"}, "compact_percent": 60})
         (self.task / "TODO.md").write_text("# TODO\n\n- [x] load [check]\n- [?] clean\n- [x] write (needs: 2) [check]\n", encoding="utf-8")
         (self.task / "QUESTIONS.md").write_text(self.QUESTIONS, encoding="utf-8")
-        self.pass_review()
         self.pass_review()
         output = self.stop()
         self.assertNotEqual(output.get("decision"), "block", output)
@@ -1727,8 +1727,7 @@ class QuestionsStateTests(AutorunCase):
         self.on()
         (self.task / "TODO.md").write_text("# TODO\n\n- [x] load [check]\n- [?] clean\n- [x] write [check]\n", encoding="utf-8")
         (self.task / "QUESTIONS.md").write_text(self.QUESTIONS, encoding="utf-8")
-        self.pass_review()
-        self.pass_review()
+        self.pass_review()  # checkpoint 1; the whole check waits for the parked step
         sent: list = []
         start = datetime.now(timezone.utc)
         results = [autorun_relay.step(self.root, TASK, self.IDLE, "idle", {}, lambda text, model: sent.append(text), start + timedelta(seconds=after)) for after in (0, 3600)]
@@ -1798,14 +1797,19 @@ class AnswerTests(QuestionsStateTests):
             autorun_relay.step(self.root, TASK, self.IDLE, "idle", {}, lambda text, model: sent.append(text), start + timedelta(seconds=after))
         self.assertEqual(sent, [autorun.relay_text(self.root, TASK)])
 
-    def test_the_reopened_step_is_done_the_note_is_cleared_and_the_run_ends_done(self) -> None:
+    def test_the_reopened_step_is_done_the_agent_removes_the_note_and_the_run_ends_done(self) -> None:
         self.wait()
         self.answer([{"id": "Q1", "option": 0}, {"id": "Q2", "text": "x"}])
         (self.task / "TODO.md").write_text("# TODO\n\n- [x] load [check]\n- [x] clean\n- [x] write (needs: 2) [check]\n", encoding="utf-8")
+        output = self.stop()
+        self.assertEqual(output.get("decision"), "block", output)
+        self.assertIn(autorun.say("autorun.next.needs", step=3, needs="2", task=TASK), output["reason"])
+        self.assertEqual(autorun.steps_of(self.root, TASK)[2]["needs"], [2], "the harness does not remove the note")
+        (self.task / "TODO.md").write_text("# TODO\n\n- [x] load [check]\n- [x] clean\n- [x] write [check]\n", encoding="utf-8")  # the agent checked step 3 and removed the note
+        self.pass_review()  # the whole check, now due
         self.assertNotEqual(self.stop().get("decision"), "block")
         run = self.run_state()
         self.assertEqual((run["state"], run["stopped"]["why"]), ("off", "done"))
-        self.assertEqual(autorun.steps_of(self.root, TASK)[2]["needs"], [], "the checkpoints passed: the note is cleared")
 
     def test_a_question_of_a_checkpoint_reopens_no_step_and_the_run_goes_on_to_done(self) -> None:
         self.prepare(todo="# TODO\n\n- [ ] only step [check]\n")
@@ -2195,17 +2199,15 @@ class WaitingCheckpointTests(AutorunCase):
 
         self.assertEqual([item["verdict"] for item in subagents.view(self.root, TASK)["checkpoints"]], ["pass", "todo"], "the page sees `todo` for a waiting checkpoint")
 
-    def test_a_done_step_in_the_segment_makes_the_checkpoint_due_and_the_push_says_done_or_parked(self) -> None:
+    def test_the_last_checkpoint_waits_while_steps_are_parked_even_when_one_of_its_own_is_done(self) -> None:
         self.begin("x?x?")
         (self.task / "QUESTIONS.md").write_text("# Open questions\n\n- [ ] Q1 (step 2) Who owns it? | took: none\n- [ ] Q2 (step 4) Which terms? | took: none\n", encoding="utf-8")
         self.run_cli("task", "review", "self", "--verdict", "PASS", "--note", "step 1 read against REQ.md")
         found = self.checkpoints()
-        self.assertEqual([(item["after"], item["verdict"], item.get("waiting", False)) for item in found], [(2, "pass", False), (4, "open", False)])
+        self.assertEqual([(item["after"], item["verdict"], item.get("waiting", False)) for item in found], [(2, "pass", False), (4, "todo", True)], "the whole check waits for steps 2 and 4")
         output = self.stop()
-        self.assertEqual(output.get("decision"), "block", output)
-        self.assertIn(autorun.say("autorun.next.review_parked", after=4, next=autorun.say("autorun.next.skip_parked", steps="2, 4") + " " + autorun.taskreview.checkpoint_next(self.root, TASK, self.data(), found[1])), output["reason"])
-        self.assertIn("做完或停靠", output["reason"])
-        self.assertNotIn(autorun.say("autorun.next.review", next="")[:20], output["reason"], "never `Every step is ticked` while a step is parked")
+        self.assertNotEqual(output.get("decision"), "block", output)
+        self.assertEqual(self.run_state()["state"], "questions")
 
     def test_the_answers_reopen_the_steps_and_a_done_step_makes_the_waiting_checkpoint_due_again(self) -> None:
         self.begin("x???")
@@ -2216,7 +2218,11 @@ class WaitingCheckpointTests(AutorunCase):
         autorun.answer(self.root, NAME, [{"id": "Q1", "text": "Dana"}, {"id": "Q2", "text": "one line"}, {"id": "Q3", "text": "three"}], interactive=True)
         self.assertEqual(self.run_state()["state"], "on")
         self.assertEqual([item.get("waiting", False) for item in self.checkpoints()], [False, False], "open steps again: nothing waits")
-        self.ticks("xxxx")
+        self.ticks("xxxx")  # step 3 still carries `(needs: 2)`: the whole check waits for the agent to settle it
+        found = self.checkpoints()
+        self.assertEqual([(item["verdict"], item.get("waiting", False)) for item in found], [("pass", False), ("todo", True)])
+        self.assertIn(autorun.say("autorun.next.needs", step=3, needs="2", task=TASK), self.stop()["reason"])
+        (self.task / "TODO.md").write_text("# TODO\n\n- [x] orders\n- [x] owner [check]\n- [x] sign-off\n- [x] glossary [check]\n", encoding="utf-8")
         found = self.checkpoints()
         self.assertEqual([(item["verdict"], item.get("waiting", False)) for item in found], [("pass", False), ("open", False)])
         self.assertIn("review self", self.stop()["reason"])

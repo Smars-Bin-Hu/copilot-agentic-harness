@@ -17,8 +17,8 @@ Everything is told from facts, by code; nothing here asks a model, and nothing u
 There is no time limit and no step limit. What used to stop a run now parks and asks: `max_stalls` rounds in a row with nothing moved park the step the run is on, a checkpoint whose checks are used up is
 parked (`review.parked_at`), and a handoff parks the step it belongs to. Each writes a question in QUESTIONS.md and the run goes on. When no step can move and questions are open, the run is in the
 questions state (`to_questions`): the agent may stop, the board does not wake it, and `answer` (the board's `POST /api/autorun/answers`, `harness task autorun answer`) writes the answers, opens the parked steps again and
-puts the run back to `on` with the same picks. Steps that were done while a step they depend on was parked carry `(needs: N)` (`steps_of`); the harness clears the note once those steps are done and a checkpoint after them has
-passed (`clear_needs`). The old words `plan`, `review`, `handoff`, `stalled`, `time` and `steps` stay in `REASONS` only to read old records.
+puts the run back to `on` with the same picks. Steps that were done while a step they depend on was parked carry `(needs: N)` (`steps_of`); the harness never removes the note: once N is done or dropped, `next_text` tells the agent to check the step against N's
+result and remove the note itself (one line in LOG.md). A dropped step (`- [-] ... (dropped: why)`, written after the person said so) is neither open, nor done, nor parked. The whole check waits while a step is `[?]` or a done step still carries `(needs:)`. The old words `plan`, `review`, `handoff`, `stalled`, `time` and `steps` stay in `REASONS` only to read old records.
 
 Nothing is promoted on the way: at the end the agent makes the promote plan and stops; the person reads one diff and approves once.
 The state is in the task (`autorun`), so another session that picks the task up goes on with the same count.
@@ -35,7 +35,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from core import approval, config, messages, tasks
 from core.autorunfiles import (  # noqa: F401 - the file-level helpers live in core (the gate uses them too); kept here under the same names
     HELD_SHOWN, LEDGER_FILE, MODEL, PLACEHOLDER, QUESTION, QUESTIONS_FILE, STEP, STEP_SHOWN, TALLY_FILE,
-    ANSWERED_KEY, answered_ids, append_question, call_row, counts_answered, drop_needs, ledger_append, ledger_read, loose_ticks, one_line, open_call, open_steps_of, park_held_call, park_step, questions_of, reopen_step, set_answers, state_dir, steps_of, tally_add, tally_name,
+    ANSWERED_KEY, answered_ids, append_question, call_row, counts_answered, ledger_append, ledger_read, loose_ticks, one_line, open_call, open_steps_of, park_held_call, park_step, questions_of, reopen_step, set_answers, state_dir, steps_of, tally_add, tally_name,
     tally_of, worker_call_of, asks_person, blocked_of,
 )
 from core.paths import cli_command, utc_now
@@ -109,7 +109,7 @@ def wants_promote(root: Path, task: str, data: Dict[str, Any]) -> bool:
 def progress(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any]) -> List[Any]:
     """What must move for a push to count: steps ticked or parked, checks used, passes, the promote state, the rounds of every checkpoint (an earlier checkpoint's check moves nothing in `info`), the checkpoints parked."""
     steps = steps_of(root, task)
-    return [len([step for step in steps if step["done"]]), len([step for step in steps if step["parked"]]), info["checks_used"], info["passes"], (data.get("promote") or {}).get("state", "none"),
+    return [len([step for step in steps if step["done"]]), len([step for step in steps if step["parked"]]), len([step for step in steps if step.get("dropped")]), len([step for step in steps if step.get("needs")]), info["checks_used"], info["passes"], (data.get("promote") or {}).get("state", "none"),
             len(taskreview.state_of(data)["rounds"]), len(taskreview.parked_of(data))]
 
 
@@ -623,7 +623,7 @@ def status(root: Path, raw_task: str = "") -> Dict[str, Any]:
         notes.append(say("autorun.credits.unreadable"))  # a limit is set but the spend cannot be read: the limit stops nothing
     result: Dict[str, Any] = {
         "task": task, "autorun": run_word(data), "picks": picks_shown(data, root), "picked": picked_of(root, task, data), "steps_done": len([step for step in steps if step["done"]]), "steps_total": len(steps),
-        "parked": len([step for step in steps if step["parked"]]), "questions_open": len([item for item in questions_of(root, task, data) if asks_person(item)]),
+        "dropped": len([step for step in steps if step.get("dropped")]), "parked": len([step for step in steps if step["parked"]]), "questions_open": len([item for item in questions_of(root, task, data) if asks_person(item)]),
         "pushed": run.get("steps", 0), "stopped": run.get("stopped"),
         "spent_credits": spent, "budget": budget, "task_credits": subagents.credits_of(data), "pits": run.get("pits", 0), "relay": run.get("relay"), "warnings": warnings_of(run),
         "cost_readable": spent is not None, "notes": notes, "parallel": workers_for(data), "running": len(open_workers(data)),
@@ -698,7 +698,7 @@ def running_step(data: Dict[str, Any], steps: List[Dict[str, Any]]) -> int:
     """The step the run is on: the step of an open worker call, else the first open step; 0 when none is open."""
     for call in open_workers(data):
         found = call.get("step")
-        if any(step["n"] == found and not step["done"] and not step["parked"] for step in steps):
+        if any(step["n"] == found and not step["done"] and not step["parked"] and not step.get("dropped") for step in steps):
             return int(found)
     open_ones = open_steps_of(steps)
     return int(open_ones[0]["n"]) if open_ones else 0
@@ -788,40 +788,23 @@ def park_stalled(root: Path, task: str, data: Dict[str, Any], steps: List[Dict[s
     to_questions(data)
 
 
-def clear_needs(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any]) -> List[int]:
-    """A step that was done without the steps it `needs` (while they were parked or not checked) loses the note when every one of them is done (its own `needs` cleared first) and a checkpoint at or after the later of
-    the step and the steps it needed has the verdict `pass`. The `(needs: ...)` note is cut from the TODO.md line. Steps are looked at in order, so a chain clears from the first link. Returns the steps that were cleared.
-    Inside the task lock."""
-    steps = steps_of(root, task)
-    if not any(step["done"] and step["needs"] for step in steps):
-        return []
-    cps = taskreview.checkpoints(root, task, data, info.get("digest") or None, walk=bool(info.get("digest")))
-    cleared: List[int] = []
-    for step in steps:
-        if not (step["done"] and step["needs"]):
-            continue
-        needed = [next((item for item in steps if item["n"] == number), None) for number in step["needs"]]
-        if any(item is None or not item["done"] or (item["needs"] and item["n"] not in cleared) for item in needed):
-            continue  # a step that is not there (the plan changed) is no step that was done: the note stays, the person sees it
-        later = max([step["n"], *step["needs"]])
-        if any(item["after"] >= later and item["verdict"] == "pass" for item in cps) and drop_needs(root, task, step["n"]):
-            cleared.append(step["n"])
-    if cleared:
-        task_ops.note(data, "autorun-needs", say("autorun.note.needs", steps=", ".join(str(number) for number in cleared)))
-    return cleared
-
-
 def settle(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any]) -> None:
-    """The facts that used to stop a run and now park and ask: a handoff, a checkpoint with an open `(check N)` question or with its checks used up; and the `needs` notes that a passed checkpoint clears. Inside the task lock, at the Stop hook and at a worker call."""
+    """The facts that used to stop a run and now park and ask: a handoff, a checkpoint with an open `(check N)` question or with its checks used up. Inside the task lock, at the Stop hook and at a worker call."""
     park_handoff(root, task, data, steps_of(root, task))
     park_asked(root, task, data, info)
     park_checkpoints(root, task, data, info)
-    clear_needs(root, task, data, info)
+
+
+def needs_ready(steps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The done steps that carry `(needs: N)` and whose every N has a result now (done or dropped, or no longer in the plan): the agent checks each against it and removes the note itself. The harness does not."""
+    result = {step["n"]: step for step in steps}
+    return [step for step in steps if step["done"] and step["needs"] and all(number not in result or result[number]["done"] or result[number].get("dropped") for number in step["needs"])]
 
 
 def can_move(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any]) -> bool:
-    """Can the run still do something? An open step, or a checkpoint to check (not parked, not passed)."""
-    if open_steps_of(steps_of(root, task)):
+    """Can the run still do something? An open step, a done step to check against the result it waited for (`needs_ready`), or a checkpoint to check (not parked, not passed)."""
+    steps = steps_of(root, task)
+    if open_steps_of(steps) or needs_ready(steps):
         return True
     return taskreview.current(taskreview.checkpoints(root, task, data, info.get("digest") or None, walk=bool(info.get("digest")))) is not None
 
@@ -876,9 +859,13 @@ def next_text(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any])
         if before:  # the agent leans on a parked step without knowing it: remind it at this moment
             text += say("autorun.next.leans", steps=", ".join(str(number) for number in before))
         return with_model(text, model_for_step(root, task, open_steps[0]), "autorun.next.model")
-    if here is not None:  # the last checkpoint: today's final check (the reviewer), or a self-check when the checks are off. A question never holds the check back
+    ready = needs_ready(steps)
+    if ready:  # the result a step waited for is there: the agent judges what to do, then removes the note itself (the harness never does) and writes one line in LOG.md
+        step = ready[0]
+        return say("autorun.next.needs", step=step["n"], needs=", ".join(str(number) for number in step["needs"]), task=task)
+    if here is not None:  # the last checkpoint (the whole check, due only when every step is `[x]` or `[-]` and no `(needs:)` is left): the reviewer, or a self-check when the checks are off
         again = taskreview.next_text(root, task, data) if here["kind"] == "review" else taskreview.checkpoint_next(root, task, data, here)
-        text = say("autorun.next.review_parked" if any(step["parked"] for step in steps) else "autorun.next.review", next=skip_parked(steps, here["after"]) + again, after=here["after"])  # parked steps: say what is true, never "every step is ticked"
+        text = say("autorun.next.review", next=again, after=here["after"])
         return with_model(text, model_for_reviewer(root, task, data) if here["kind"] == "review" else "", "autorun.next.reviewer_model")
     parked = [step for step in steps if step["parked"]]
     if parked:

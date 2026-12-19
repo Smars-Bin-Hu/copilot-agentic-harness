@@ -398,7 +398,7 @@ class NoBoardHowToForTheAgent(unittest.TestCase):
 
     KEYS = ("promote.not_approved", "task.step.approve", "task.step.approve_req", "task.step.plan", "gate.task.plan_first", "gate.task.plan_req",
             "outbox.draft.how", "gate.external.outbox", "gate.git.needs_approval", "gate.terminal.needs_approval", "task.handoff.next", "task.handoff.next.run",
-            "task.test.next.fail", "task.test.next.fail.carded", "review.runs_marked", "review.limit", "review.limit.changed", "promote.dry.ask", "autorun.next.promote",
+            "task.test.next.fail", "task.test.next.fail.carded", "review.runs_missing", "review.limit", "review.limit.changed", "promote.dry.ask", "autorun.next.promote",
             "task.promote.partial.first", "task.promote.partial.open", "promote.partial.before", "promote.partial.recover", "wait.approval.timeout", "wait.approval.spent",
             "gate.action.terminal_only", "gate.person.button", "gate.approvals.too_many",
             "files.req.template", "files.lapsed.req", "files.lapsed.req.plan", "files.lapsed.plan", "files.guide.part", "files.promote.stale", "files.autorun.need", "files.autorun.plan",

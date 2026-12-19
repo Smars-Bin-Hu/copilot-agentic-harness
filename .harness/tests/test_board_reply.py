@@ -142,10 +142,13 @@ class LiveItemTests(unittest.TestCase):
         turn["responseParts"] = [{"kind": "markdown", "id": f"p{at}", "content": "x"} for at in range(12)]
         self.assertEqual([item["k"] for item in chatlive.build({"turns": [turn]}, {})["items"]], ["me"] + ["text"] * 12)
 
-    def test_a_secret_in_a_message_is_covered(self) -> None:
+    def test_the_persons_message_shows_as_typed_only_the_home_folder_replaced(self) -> None:
+        """2026-12-18: the Live tab stays on this computer and no longer runs the secret rules over its text (a long file name or id read as a key and showed as `***`, also in the
+        person's own bubble). Only the home folder name is replaced (`redact.home`)."""
+        name = "export_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8s9T0" + ".csv"
         turn = self.turn()
-        turn["message"]["text"] = "sqlcmd -P hunter2"
-        self.assertNotIn("hunter2", chatlive.build({"turns": [turn]}, {})["items"][0]["text"])
+        turn["message"]["text"] = f"sqlcmd -i /Users/someone/Downloads/{name}"
+        self.assertEqual(chatlive.build({"turns": [turn]}, {})["items"][0]["text"], f"sqlcmd -i ~/Downloads/{name}")
 
     def test_the_words_of_the_agent_come_as_blocks(self) -> None:
         item = chatlive.build({"turns": [self.turn()]}, {})["items"][1]

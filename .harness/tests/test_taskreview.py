@@ -215,7 +215,7 @@ class CheckTests(ReviewCase):
 
     def test_a_task_that_changes_a_repository_has_nothing_to_check_before_dev_holds_a_file(self) -> None:
         self.job(kind="dev", result=False)
-        self.result("# plan", "PLAN.md")
+        self.result("# plan\n\nConnections: none", "PLAN.md")
         self.result("# TODO\n\n- [ ] 改 a.sql", "TODO.md")  # the plan's steps: a plan with none is told at Stop (test_files_stop), which is not what this test is about
         self.assertIn("还没有可以检查的成果", self.refused("task", "review", "start"))
         self.assertEqual(self.stop(), {})

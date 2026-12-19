@@ -220,7 +220,7 @@ class LapseTests(FilesCase):
 
     def test_a_plan_written_after_its_approval_says_the_approval_lapsed(self) -> None:
         self.approved()
-        self.write_plan("# plan\n\nOther work.\n")
+        self.write_plan("# plan\n\nOther work.\n\nConnections: none\n")
         self.wrote("PLAN.md")
         pushed = self.stop()
         self.assertEqual(pushed["decision"], "block")
@@ -253,7 +253,7 @@ class LapseTests(FilesCase):
 
     def test_nothing_is_said_after_the_delivery(self) -> None:
         self.approved()
-        self.write_plan("# plan\n\nOther work.\n")
+        self.write_plan("# plan\n\nOther work.\n\nConnections: none\n")
         self.wrote("PLAN.md")
         self.set_data(deliver={"at": utc_now(), "summary": "done"})
         self.assertEqual(self.stop(), {})
@@ -264,6 +264,47 @@ class LapseTests(FilesCase):
         self.next_prompt()
         self.write_plan("# plan\n")
         self.wrote("PLAN.md")
+        self.assertEqual(self.stop(), {})
+
+
+class ConnectionsLineTests(FilesCase):
+    """A plan written in this prompt has a readable `Connections:` line, or the Stop hook says to write it with `task conns`."""
+
+    def written(self, text: str) -> Dict[str, Any]:
+        self.new()
+        self.steps()  # TODO.md has its steps: the missing-steps reminder is not what is looked at here
+        self.next_prompt()
+        self.write_plan(text)
+        self.wrote("PLAN.md")
+        return self.stop()
+
+    def test_a_plan_with_no_line_is_pushed_with_the_command(self) -> None:
+        from taskcase import PLAN_BARE
+
+        pushed = self.written(PLAN_BARE)
+        self.assertEqual(pushed["decision"], "block")
+        self.assertIn(messages.text("files.plan.conns", plan=f"{TASK}/PLAN.md", task=TASK, command="harness", bad=""), pushed["reason"])
+        self.assertIn(f"task conns {TASK}", pushed["reason"])
+
+    def test_a_line_that_cannot_be_read_is_quoted(self) -> None:
+        from taskcase import PLAN_BARE
+
+        pushed = self.written(PLAN_BARE + "\nConnections: nowhere (the note)\n")
+        self.assertEqual(pushed["decision"], "block")
+        self.assertIn("`nowhere (the note)`", pushed["reason"])
+
+    def test_a_readable_line_or_a_plan_not_written_in_this_prompt_is_not_pushed(self) -> None:
+        from taskcase import PLAN, PLAN_BARE
+
+        self.assertEqual(self.written(PLAN), {})
+
+    def test_a_plan_written_before_this_prompt_is_not_pushed(self) -> None:
+        from taskcase import PLAN_BARE
+
+        self.new()
+        self.steps()
+        self.write_plan(PLAN_BARE)
+        self.next_prompt()
         self.assertEqual(self.stop(), {})
 
 

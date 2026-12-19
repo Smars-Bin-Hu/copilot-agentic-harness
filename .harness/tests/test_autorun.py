@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 import support  # noqa: F401  (puts the engine on sys.path)
-from core import setup, tasks
+from core import messages, setup, tasks
 from modules.task import autorun, subagents, task as task_ops, tasklife, thinkfacts
 from modules.task.common import CommandError, StateRefused
 from support import payload, post_tool, pre_tool
@@ -193,6 +193,218 @@ class TurnOnTests(AutorunCase):
         self.assertEqual(autorun.status(self.root, NAME)["autorun"], "on")
         autorun.turn_off(self.root, NAME, interactive=True)
         self.assertEqual(autorun.status(self.root, NAME)["autorun"], "off")
+
+
+class PlanConnectionsTests(AutorunCase):
+    """The `Connections:` line of PLAN.md: read strictly (`planconns.read`), written by `task conns`, and a gate for the plan's approval and for the autorun switch."""
+
+    REAL = (  # the connection lines of nine real walk plans, as written: (label, line, state)
+        ("A-park", "Connections: none", "none"),
+        ("A", "Connections: ado", "bad"),
+        ("AR", "Connections: ado", "bad"),
+        ("ARW", "Connections: none", "none"),
+        ("AW", "Connections: ado", "bad"),
+        ("N", "Connections: ado (only the note on work item 300109 after the promote)", "bad"),
+        ("R", "Connections: ado (the note on ado:300101 after the promote).", "bad"),
+        ("RW", "Connections: ado (only for the note on ado:300108 after the promote)", "bad"),
+        ("W", "Connections: none (the note on ado:300105 after the promote goes through the gate as a held write).", "bad"),
+    )
+
+    def setUp(self) -> None:
+        super().setUp()
+        from support import use_packs
+
+        use_packs(self.root, "sqlserver", "ado")  # `ado` opens by linked items; `orders-dev` and `files-ist` open whole
+        (self.root / ".harness/policies/connections.company.json").write_text(json.dumps({"connections": {
+            "orders-dev": {"type": "sqlserver", "env": "dev", "host": "localhost", "port": "14332", "auth": "sql"},
+            "files-ist": {"type": "sqlserver", "env": "ist", "host": "localhost", "port": "14331", "auth": "sql"},
+            "ado": {"type": "azure-devops", "env": "none", "org": "acme", "project": "demo"}}}), encoding="utf-8")
+
+    def plan_with(self, line: str, approve: bool = True) -> None:
+        from taskcase import PLAN_BARE
+
+        self.new()
+        self.write_plan(PLAN_BARE + ("\n" + line + "\n" if line else ""))
+        if approve:
+            self.approve_plan()
+            self.commit_message()
+            (self.task / "TODO.md").write_text(TODO, encoding="utf-8")
+
+    def read(self) -> Dict[str, Any]:
+        from modules.task import planconns
+
+        return planconns.read(self.root, TASK)
+
+    def open_for_task(self, *names: str) -> None:
+        with task_ops.locked(self.root, TASK) as data:  # as the person's switch in This task writes it
+            data[tasklife.ALLOW_KEY] = {name: {"at": "2026-12-17T00:00:00+00:00", "env": "dev"} for name in names}
+
+    def test_the_nine_real_lines_are_read_as_the_walk_needs_them(self) -> None:
+        self.plan_with("", approve=False)
+        from taskcase import PLAN_BARE
+
+        for label, line, state in self.REAL:
+            self.write_plan(PLAN_BARE + "\n" + line + "\n")
+            found = self.read()
+            self.assertEqual(found["state"], state, label)
+            self.assertEqual(found["names"], [], label)
+            if state == "bad":
+                self.assertEqual(found["bad"], [line[len("Connections: "):]], label)
+
+    def test_a_connection_that_never_opens_whole_is_not_named(self) -> None:
+        """A PROD connection that is not declared read-only is never opened for a task (`task allow` refuses it): on the line it would keep autorun shut for good."""
+        from modules.task import planconns
+        from taskcase import PLAN_BARE
+
+        path = self.root / ".harness/policies/connections.company.json"
+        held = json.loads(path.read_text(encoding="utf-8"))
+        held["connections"]["orders-prod"] = {"type": "sqlserver", "env": "prod", "host": "localhost", "port": "14333", "auth": "sql"}
+        path.write_text(json.dumps(held), encoding="utf-8")
+        self.plan_with("", approve=False)
+        self.assertEqual(planconns.kind_of(self.root, "orders-prod"), "no")
+        self.assertEqual(planconns.kind_of(self.root, "orders-dev"), "whole")
+        self.assertEqual(planconns.kind_of(self.root, "ado"), "items")
+        self.write_plan(PLAN_BARE + "\nConnections: orders-dev, orders-prod\n")
+        self.assertEqual(self.read(), {"state": "bad", "names": ["orders-dev"], "bad": ["orders-prod"]})
+        with self.assertRaises(CommandError) as refused:
+            planconns.write(self.root, TASK, ["orders-prod"], False)
+        self.assertIn("orders-prod", str(refused.exception))
+        self.assertEqual(str(refused.exception), messages.text("conns.cmd.noopen", name="orders-prod"))
+
+    def test_the_markdown_the_old_reader_took_is_still_taken(self) -> None:
+        from taskcase import PLAN_BARE
+
+        self.plan_with("", approve=False)
+        for line in ("- **Connections:** `Orders-Dev`, files-ist，orders-dev", "* **Connections**: orders-dev，`files-ist`", "CONNECTIONS: Orders-Dev, FILES-IST"):
+            self.write_plan(PLAN_BARE + "\n" + line + "\n")
+            self.assertEqual(self.read(), {"state": "ok", "names": ["orders-dev", "files-ist"], "bad": []}, line)
+        self.write_plan(PLAN_BARE + "\nConnections: orders-dev; files-ist\n")
+        self.assertEqual(self.read()["state"], "bad", "a semicolon is not a separator")
+        self.write_plan(PLAN_BARE + "\n**Connections: none**\n")
+        self.assertEqual(self.read()["state"], "none")
+
+    def test_no_plan_no_line_or_an_empty_line_is_missing_and_only_the_first_line_counts(self) -> None:
+        from taskcase import PLAN_BARE
+
+        self.new()
+        self.assertEqual(self.read()["state"], "missing", "no plan yet")
+        for text in (PLAN_BARE, PLAN_BARE + "\nConnections:\n", PLAN_BARE + "\nSee the connections of the team.\n"):
+            self.write_plan(text)
+            self.assertEqual(self.read(), {"state": "missing", "names": [], "bad": []}, text)
+        self.write_plan(PLAN_BARE + "\nConnections: none\nConnections: orders-dev\n")
+        self.assertEqual(self.read()["state"], "none")
+
+    def test_a_part_that_is_not_a_connection_makes_the_line_bad_and_is_quoted_as_written(self) -> None:
+        from taskcase import PLAN_BARE
+
+        self.plan_with("", approve=False)
+        cases = (
+            ("Connections: orders-dev, nowhere", ["orders-dev"], ["nowhere"]),
+            ("Connections: orders-dev (only a read), files-ist", ["files-ist"], ["orders-dev (only a read)"]),
+            ("Connections: none, orders-dev", ["orders-dev"], ["none"]),
+            ("Connections: orders-dev, ado", ["orders-dev"], ["ado"]),
+        )
+        for line, names, bad in cases:
+            self.write_plan(PLAN_BARE + "\n" + line + "\n")
+            self.assertEqual(self.read(), {"state": "bad", "names": names, "bad": bad}, line)
+
+    def test_the_plan_is_not_approved_without_a_readable_line(self) -> None:
+        from taskcase import PLAN_BARE
+
+        self.new()
+        self.write_req()
+        self.confirm_req()
+        for line in ("", "Connections: ado", "Connections: orders-dev (note)"):
+            self.write_plan(PLAN_BARE + ("\n" + line + "\n" if line else ""))
+            with self.assertRaises(CommandError, msg=line) as caught:
+                self.approve_plan(with_req=False, with_conns=False)
+            self.assertIn("task conns", str(caught.exception), line)
+            self.assertFalse(tasks.plan_approved(self.root, TASK, self.data()), line)
+        self.write_plan(PLAN_BARE + "\nConnections: orders-dev\n")
+        self.approve_plan(with_req=False)
+        self.assertTrue(tasks.plan_approved(self.root, TASK, self.data()))
+
+    def test_the_command_writes_the_line_replaces_it_and_says_what_is_open(self) -> None:
+        from taskcase import PLAN_BARE
+
+        self.plan_with("", approve=False)
+        self.open_for_task("orders-dev")
+        done = self.run_cli("task", "conns", TASK, "orders-dev", "Files-IST", "orders-dev")
+        self.assertEqual(done["line"], "Connections: orders-dev, files-ist")
+        self.assertEqual(done["conns"], {"orders-dev": True, "files-ist": False})
+        text = (self.task / "PLAN.md").read_text(encoding="utf-8")
+        self.assertTrue(text.endswith("\n\nConnections: orders-dev, files-ist\n"), text)
+        self.assertEqual(self.read(), {"state": "ok", "names": ["orders-dev", "files-ist"], "bad": []})
+        self.run_cli("task", "conns", TASK, "--none")
+        text = (self.task / "PLAN.md").read_text(encoding="utf-8")
+        self.assertEqual(text.count("Connections:"), 1)
+        self.assertTrue(text.endswith("Connections: none\n"), text)
+        self.assertEqual(self.read()["state"], "none")
+
+    def test_a_plan_that_was_approved_is_to_be_approved_again_and_the_command_says_so(self) -> None:
+        self.plan_with("Connections: none")
+        done = self.run_cli("task", "conns", TASK, "orders-dev")
+        self.assertIn(messages.text("conns.cmd.again").strip(), done["next"])
+        self.assertFalse(tasks.plan_approved(self.root, TASK, self.data()))
+
+    def test_the_command_refuses_what_it_cannot_write(self) -> None:
+        self.new()
+        self.assertIn("PLAN.md", self.refused("task", "conns", TASK, "orders-dev"))  # no plan yet
+        self.write_plan(__import__("taskcase").PLAN_BARE)
+        self.assertIn("--none", self.refused("task", "conns", TASK), "neither names nor --none")
+        self.assertIn("--none", self.refused("task", "conns", TASK, "orders-dev", "--none"), "both")
+        lists = self.refused("task", "conns", TASK, "nowhere")
+        for name in ("nowhere", "orders-dev", "files-ist"):
+            self.assertIn(name, lists)
+        self.assertEqual(self.refused("task", "conns", TASK, "ado").strip(), "harness: " + messages.text("conns.cmd.items", name="ado"))
+        self.assertNotIn("Connections:", (self.task / "PLAN.md").read_text(encoding="utf-8"), "a refusal writes nothing")
+
+    def test_the_command_refuses_while_autorun_is_live(self) -> None:
+        self.plan_with("Connections: none")
+        self.on()
+        before = (self.task / "PLAN.md").read_text(encoding="utf-8")
+        self.assertIn("QUESTIONS.md", self.refused("task", "conns", TASK, "orders-dev"))
+        self.assertEqual((self.task / "PLAN.md").read_text(encoding="utf-8"), before)
+
+    def test_the_agent_may_run_the_command(self) -> None:
+        self.plan_with("", approve=False)
+        output = self.hook(pre_tool(SESSION, "Bash", {"command": f"harness task conns {TASK} --none"}))
+        self.assertNotEqual(self.decision(output), "deny", output)
+
+    def test_no_line_stops_the_switch_and_the_page_asks_the_agent(self) -> None:
+        from taskcase import PLAN_BARE
+
+        self.plan_with("Connections: none")
+        self.write_plan(PLAN_BARE)  # a plan that was approved with a line, and lost it
+        found = autorun.needs(self.root, TASK, self.data())
+        self.assertIn("conn", found)
+        words = " ".join(autorun.requirements(self.root, TASK, self.data(), page=True))
+        self.assertIn("task conns", " ".join(autorun.requirements(self.root, TASK, self.data())), "the terminal's words name the command")
+        self.assertTrue(autorun.ask_text(["conn"], line_missing=True), "the board's button asks the agent for the line")
+        self.assertIn("task conns", autorun.ask_text(["conn"], line_missing=True))
+        self.assertNotIn("task conns", words, "the board's words name no command")
+        with self.assertRaises(CommandError):
+            self.on()
+
+    def test_a_closed_name_stops_the_switch_with_the_names_and_an_open_one_lets_it_start(self) -> None:
+        self.plan_with("Connections: orders-dev, files-ist")
+        with self.assertRaises(CommandError) as caught:
+            self.on()
+        self.assertIn("orders-dev, files-ist", str(caught.exception))
+        self.assertEqual(autorun.needs(self.root, TASK, self.data()), ["conn"])
+        self.assertIn("orders-dev, files-ist", " ".join(autorun.requirements(self.root, TASK, self.data(), page=True)))
+        self.assertEqual(autorun.ask_text(["conn"]), "", "the agent cannot open a connection: no button for it")
+        self.open_for_task("orders-dev")
+        self.assertEqual(autorun.needs(self.root, TASK, self.data()), ["conn"])
+        self.assertIn("files-ist", autorun.requirements(self.root, TASK, self.data(), page=True)[0])
+        self.assertNotIn("orders-dev", autorun.requirements(self.root, TASK, self.data(), page=True)[0])
+        self.open_for_task("orders-dev", "files-ist")
+        self.assertEqual(autorun.needs(self.root, TASK, self.data()), [])
+        self.assertEqual(self.on()["autorun"], "on")
+
+    def test_none_starts(self) -> None:
+        self.plan_with("Connections: none")
+        self.assertEqual(self.on()["autorun"], "on")
 
 
 class PushTests(AutorunCase):

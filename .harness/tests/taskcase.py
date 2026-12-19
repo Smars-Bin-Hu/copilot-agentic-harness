@@ -21,7 +21,8 @@ from support import GIT, make_repo, run_git
 SESSION = "sess-main"
 NAME = "job1"
 TASK = f"{tasks.TASKS_DIR}/{NAME}"
-PLAN = "# 计划\n\n给 a.sql 加一列。只改 repo_b/src/a.sql。\n"
+PLAN_BARE = "# 计划\n\n给 a.sql 加一列。只改 repo_b/src/a.sql。\n"  # a plan with no `Connections:` line: it cannot be approved
+PLAN = PLAN_BARE + "\nConnections: none\n"  # what every test task writes: the connections line is part of a plan
 
 
 class SessionCase(HarnessTestCase):
@@ -129,9 +130,16 @@ class TaskCase(TargetCase):
         code = hashlib.sha256(text.encode("utf-8")).hexdigest()[:6]
         return task_ops.confirm_req(self.root, task, reader=lambda _prompt: code, interactive=True, out=io.StringIO())
 
-    def approve_plan(self, code: Optional[str] = None, out: Any = None, task: str = TASK, with_req: Optional[bool] = None) -> Dict[str, Any]:
+    def approve_plan(self, code: Optional[str] = None, out: Any = None, task: str = TASK, with_req: Optional[bool] = None, with_conns: bool = True) -> Dict[str, Any]:
         """A plan stands on a confirmed requirement (1.5.30; 1.8.49: no code for both). By default (`with_req` None or True) the requirement is written and
-        confirmed first, then the plan is approved; `with_req` False approves the plan as things are."""
+        confirmed first, then the plan is approved; `with_req` False approves the plan as things are. A plan says which connections it uses: by default (`with_conns`) a plan with no
+        `Connections:` line gets `Connections: none`, as the agent writes it with `task conns --none`; `with_conns` False approves the plan as written."""
+        if with_conns:
+            from modules.task import planconns
+
+            if planconns.read(self.root, task)["state"] == "missing" and (self.root / task / "PLAN.md").is_file():
+                plan = self.root / task / "PLAN.md"
+                plan.write_text(plan.read_text(encoding="utf-8").rstrip("\n") + "\n\nConnections: none\n", encoding="utf-8")
         if with_req is not False:
             if task_ops.req_state(self.root, task) == "unwritten":
                 self.write_req(task)

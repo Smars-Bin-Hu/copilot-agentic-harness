@@ -116,6 +116,8 @@ READ_ONLY = frozenset((
 ))  # 1.9.x: the POST paths that change no task file, approval, queue or chat (they read, or change a setting of the person): the board calls `hub.touch()` after every other POST.
 # A path missing here costs a rebuild of every task each time it is called, so a path the pages poll (/api/desk, /api/super, /api/super/talk, /api/super/pulse) must never be missing.
 PREVIEWS = ("/api/act", "/api/batch", "/api/close")  # these read when the body says `step`: preview (or steps): the call changes nothing
+READ_STEPS = {"/api/skill": ("step", ("help",)), "/api/create": ("step", ("options", "preview")), "/api/send": ("step", ("preview",)), "/api/run": ("op", ("read", "latest"))}
+# path -> (key, the values with which the call only reads). The pages ask these again and again while a form is open or a command runs (a run's output every 0.6 s). The end of a run is told by the run itself (`Board.run_ended`)
 SHORT_KEEP = 60.0  # seconds the answer "the short command is found" is good for
 SHORT_RETRY = 5.0  # and "not found": the person is about to run the line
 COOKIE = "harness_board"
@@ -463,7 +465,7 @@ class Board:
 
     def __init__(self, root: Path, everything: bool, port: int, actions: List[str], link: Optional[vslink.VsLink] = None, refresh: int = REFRESH) -> None:
         self.root = root
-        self.runner = taskrun.Runner(root)
+        self.runner = taskrun.Runner(root, self.run_ended)
         self.terminal = boardterm.Terminal(root)
         self.short_missing = False
         self.setup_job = setupjob.Job()
@@ -3441,6 +3443,11 @@ class Board:
         level = next(iter(((model.get("config") or {}).values())), "")
         return " \u00b7 ".join(part for part in (modelwords.words(found["id"], found.get("name")), str(((found.get("thinking") or {}).get("labels") or {}).get(level, level))) if part)
 
+    def run_ended(self, task: str) -> None:
+        """A command of the Run button ended: the hub looks at its task again, once (the command may have changed its files). Told by the run, not by the page that reads the output: that page may be hidden or closed."""
+        if self.hub is not None:
+            self.hub.touch(self.row_name(task))
+
     def run(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """The Run button (`taskrun.py`). `op`: start, read, stop or latest (the run of a task under way, for a page opened meanwhile). A paired browser only."""
         op = str(data.get("op", ""))
@@ -4514,7 +4521,7 @@ def handler_for(board: Board) -> type:
 
         def route(self, path: str, data: Dict[str, Any]) -> None:
             """What the POST of `path` does, once its body is read and the front checks passed (split from `do_POST` in 1.9.x so that a call with a `cid` can be worked out on another thread by `Echo`)."""
-            self.quiet = path in READ_ONLY or (path in PREVIEWS and data.get("step") in ("preview", "steps", "check")) or (path == "/api/skill" and data.get("step") == "help") or (path == "/api/skills" and data.get("op") == "view") or (path == "/api/super/power" and data.get("on") is None)  # 1.9.x: no touch of the hub after this request (see `touching`). The Super switch without `on` is a read the page repeats every 0.4 s while Super opens or closes
+            self.quiet = path in READ_ONLY or (path in PREVIEWS and data.get("step") in ("preview", "steps", "check")) or (path in READ_STEPS and data.get(READ_STEPS[path][0]) in READ_STEPS[path][1]) or (path == "/api/skills" and data.get("op") == "view") or (path == "/api/super/power" and data.get("on") is None)  # 1.9.x: no touch of the hub after this request (see `touching`). The Super switch without `on` is a read the page repeats every 0.4 s while Super opens or closes
             if path in ("/api/stream", "/api/state", "/api/part", "/api/look") and not board.paired(self.token()):  # 1.9.x: like /api/board
                 return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
             self.handled = True  # 1.9.x: past the front checks, a handler has it; what it may have changed is what the body names

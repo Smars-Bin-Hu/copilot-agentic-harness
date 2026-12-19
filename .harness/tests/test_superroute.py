@@ -371,5 +371,37 @@ class HistoryTests(RouteCase):
         self.assertEqual([item["id"] for item in brain.talk()["asks"]], ["a"])
 
 
+class BlocksTests(RouteCase):
+    """The words a task or the super agent said carry their markdown tree, so the Super view draws them as the Live tab does (one parser: mdtree)."""
+
+    def test_words_get_the_tree_and_no_words_get_none(self) -> None:
+        found = superroute.blocks_of("## Result\n\n- one\n- **two**\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n```sql\nSELECT 1;\n```")
+        self.assertEqual([block["t"] for block in found], ["h", "ul", "table", "code"])
+        for nothing in ("", "   ", None, 7, ["x"]):
+            self.assertEqual(superroute.blocks_of(nothing), [])
+
+    def test_an_empty_fence_left_at_the_end_is_dropped(self) -> None:
+        self.assertEqual([block["t"] for block in superroute.blocks_of("Done.\n\n```\n```")], ["p"])
+
+    def test_drawn_copies_the_entry_and_leaves_one_without_words_alone(self) -> None:
+        entry = {"text": "**hi**"}
+        out = superroute.drawn(entry)
+        self.assertEqual(out["blocks"][0]["t"], "p")
+        self.assertNotIn("blocks", entry)  # the stored record never takes the tree
+        bare = {"answer": ""}
+        self.assertIs(superroute.drawn(bare, "answer", "answer_blocks"), bare)
+
+    def test_the_talk_sends_an_answer_with_its_tree_and_stores_none(self) -> None:
+        clock = {"now": datetime(2026, 11, 17, 9, 30)}
+        brain = superbrain.Brain(self.root, self.vs, lambda: result(), now=lambda: clock["now"])
+        self.assertTrue(brain.route({"task": TASK, "text": "status?"})["ok"])
+        self.vs.finish("## Status\n\n- all good")
+        ask = brain.talk()["asks"][0]
+        self.assertEqual([block["t"] for block in ask["answer_blocks"]], ["h", "ul"])
+        self.assertNotIn("answer_blocks", superbrain.file_of(self.root).read_text(encoding="utf-8"))
+        clock["now"] += timedelta(days=1)
+        self.assertNotIn("answer_blocks", brain.history_day("2026-11-17")["asks"][0])  # the history page draws no asks: no tree is sent for them
+
+
 if __name__ == "__main__":
     unittest.main()

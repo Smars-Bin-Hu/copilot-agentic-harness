@@ -4,7 +4,7 @@
 "use strict";
 
 const SUPERHIST = (function () {
-  // `wrap`: the box of the messages, which the panel covers; `linked(text)`: the words as the chat draws them (super.js `rich`: bold, code, links, task names as links; 1.8.43, was task names only). Returns {button, close}.
+  // `wrap`: the box of the messages, which the panel covers; `linked(text, blocks)`: the box of the words as the chat draws them (super.js `fill`: laid out from their tree when they have one, else `rich`: bold, code, links, task names as links). Returns {button, close}.
   function create(wrap, linked) {
     const button = h("button", {type: "button", class: "sa-pop sa-histbtn", title: t("super.hist.open"), "aria-label": t("super.hist.open")}, "◷");
     const title = h("b", {class: "sa-hist-title"});
@@ -86,11 +86,11 @@ const SUPERHIST = (function () {
       const rowOf = (message) => (message.role === "say"
         ? h("div", {class: "sa-row sayrow settled", "data-task": message.task}, SUPERFEED.botAvatar("hot"),
           h("div", {class: "sa-bub fwd"}, h("div", {class: "sa-fw"}, h("span", {class: "sa-task"}, message.task), h("span", {class: "sa-ttag"}, t(SAY_WHY[message.why] || "super.why.other"))),
-            h("div", {class: "sa-text"}, linked(message.text))))
+            linked(message.text, message.blocks)))
         : message.role === "you"
         ? h("div", {class: "sa-row me"}, h("div", {class: "sa-bub"}, message.kind === "summary" ? t("super.quick.summary") : message.text), SUPERFEED.personAvatar())
         : h("div", {class: "sa-row"}, SUPERFEED.botAvatar(),
-          h("div", {class: "sa-col"}, h("div", {class: "sa-bub agent"}, h("div", {class: "sa-text"}, message.text ? linked(message.text) : t("super.hist.noanswer"))))));
+          h("div", {class: "sa-col"}, h("div", {class: "sa-bub agent"}, message.text ? linked(message.text, message.blocks) : h("div", {class: "sa-text"}, t("super.hist.noanswer"))))));
       const rows = all.map((message) => ({message, node: rowOf(message), ms: Date.parse(String(message.at || ""))}));
       body.replaceChildren(...rows.map((one) => one.node));
       // The time lines go in after the rows are on the page, so a row the layout does not show (a task's last words are hidden in the centre) is never given one.

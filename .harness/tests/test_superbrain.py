@@ -867,15 +867,16 @@ class HistoryTests(BrainCase):
         say = {"id": "job1|stopped|t0", "task": "job1", "why": "stopped", "text": "Where did the import go?", "at": "2026-11-24T10:00:00Z"}
         self.brain.note_says([say, {"id": "", "task": "job1", "why": "stopped", "text": "x", "at": ""}, {"id": "y", "task": "job1", "why": "stopped", "text": "", "at": ""}])  # no id, no words: not kept
         self.brain.note_says([say])  # the same wait again: kept once
-        self.assertEqual(self.brain.talk()["says"], [say])
+        drawn = lambda text: dict(say, text=text, blocks=[{"t": "p", "spans": [{"t": "text", "v": text}]}])  # noqa: E731 - the talk sends the words with their markdown tree
+        self.assertEqual(self.brain.talk()["says"], [drawn(say["text"])])
         self.brain.note_says([dict(say, text="changed")])  # 1.8.47: the same wait with new words (the link caught up on the turn): the words change, the entry stays one
-        self.assertEqual(self.brain.talk()["says"], [dict(say, text="changed")])
+        self.assertEqual(self.brain.talk()["says"], [drawn("changed")])
         self.brain.note_says([say])
         day = self.when.date().isoformat()
         self.when = self.when + timedelta(days=1)
         self.assertEqual(self.brain.talk()["says"], [])
         self.assertEqual(self.brain.history(), {"days": [{"day": day, "turns": 1, "spent": 0, "archived": False}]})  # a day with only a task's words is kept
-        self.assertEqual(self.brain.history_day(day)["says"], [say])
+        self.assertEqual(self.brain.history_day(day)["says"], [drawn(say["text"])])
 
     def test_a_day_keeps_its_newest_says(self) -> None:
         self.brain.note_says([{"id": f"w{n}", "task": "job1", "why": "stopped", "text": "t", "at": ""} for n in range(superroute.MAX_SAYS + 5)])

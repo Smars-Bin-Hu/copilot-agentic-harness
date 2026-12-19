@@ -313,3 +313,9 @@ html[data-theme="dark"] .stp li.cur .m::after{background:linear-gradient(90deg,t
 html.lite .stp li.cur .m::after{animation:none}@media (prefers-reduced-motion:reduce){.stp li.cur .m::after{animation:none}}
 .hover-card.hv-through{pointer-events:none}  /* 1.9.7 (B2) */
 html.embed .copyright{display:none}  /* 1.9.7: the board draws its own line beside the frame */
+/* a code block of the board's own windows (common.js MDLITE: Help, Super): Copy sits in its top right corner, shown on hover or focus */
+.md-code{position:relative}.md-code .md-copy{position:absolute;top:5px;right:5px;padding:1px 8px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--soft);font:11.5px/1.5 inherit;font-family:inherit;cursor:pointer;opacity:0;transition:opacity .15s ease}
+.md-code:hover .md-copy,.md-code .md-copy:focus-visible{opacity:1}.md-code .md-copy:hover{color:var(--ink)}
+@media (hover:none){.md-code .md-copy{opacity:1}}
+.md-date{color:var(--soft);font-size:.86em;font-variant-numeric:tabular-nums;margin-right:.5em}
+li.md-check{list-style:none;margin-left:-1.25em}.md-box{margin-right:.4em}

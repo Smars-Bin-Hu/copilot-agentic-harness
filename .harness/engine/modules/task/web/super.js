@@ -397,7 +397,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     backlog.append(blEmpty);
     queue.append(backlog);
     queue.insertBefore(backlog, doneBox);
-    const hist = typeof SUPERHIST !== "undefined" ? SUPERHIST.create(streamWrap, (text) => rich(text)) : null;  // the earlier days (superhist.js)
+    const hist = typeof SUPERHIST !== "undefined" ? SUPERHIST.create(streamWrap, (text, blocks) => fill(h("div", {class: "sa-text"}), text, blocks)) : null;  // the earlier days (superhist.js)
     const robot = typeof ROBOT !== "undefined" ? ROBOT.svg({glow: true}) : null;  // the robot's own drawing (robot.js); the tray and its letters are drawn by superloop.js in CSS
     const stage = h("div", {class: "sg-stage"}, h("div", {class: "sg-bot"}, h("span", {class: "sg-robot"}, robot), SUPERLOOP.tray), SUPERGROW.button, SUPERLOOP.pop);
     sv.append(h("div", {class: "sa-head"}, h("div", {class: "sa-who"}, h("div", {class: "sa-name"}, t("super.name")), lineEl), topEl, hbar, costEl, hist ? hist.button : null, popUp), stage, team, filterEl, banner,
@@ -508,6 +508,26 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       }
       if (at < source.length) out.push(...linked(source.slice(at)));
       return out;
+    }
+    // The words with their tree (`blocks`: mdtree.py, as the Live tab of a task gets it) are drawn by common.js MDLITE: headings, lists, code with Copy, tables. Task names stay links; a link to a page of the
+    // board stays a link. Words that came without a tree (an older server, a line the page made itself) are drawn by `rich`.
+    const mdPlace = (text, label) => (/^\/task\//.test(text) ? h("a", {href: text, target: "_blank", rel: "noopener", class: "sa-link"}, label) : mates.some((mate) => mate.task === text) ? taskLink(text, label) : null);
+    function mdNodes(blocks) {
+      const box = h("div", null, MDLITE.blocks(blocks, mdPlace));
+      const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT), texts = [];
+      while (walker.nextNode()) texts.push(walker.currentNode);
+      for (const node of texts) {
+        if (node.parentElement.closest("a, pre, code, button")) continue;
+        const parts = linked(node.nodeValue);
+        if (parts.length > 1) node.replaceWith(...parts);
+      }
+      return [...box.childNodes];
+    }
+    const hasTree = (blocks) => Array.isArray(blocks) && blocks.length > 0;
+    function fill(node, text, blocks) {
+      node.classList.toggle("sa-md", hasTree(blocks));
+      node.replaceChildren(...(hasTree(blocks) ? mdNodes(blocks) : rich(text)));
+      return node;
     }
 
     // ---------- the avatars ----------
@@ -818,7 +838,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     }
     // 1.9.8: a turn that ended with no text (stopped, or an error) says so, in grey, instead of an empty bubble that looked like an answer (the history page already did).
     function answerText(message) {
-      if (String(message.text || "").trim()) return h("div", {class: "sa-text"}, rich(message.text));
+      if (String(message.text || "").trim()) return fill(h("div", {class: "sa-text"}), message.text, message.blocks);
       return h("div", {class: "sa-text sa-none"}, t(message.end === "cancelled" ? "super.answer.stopped" : message.end === "error" ? "super.answer.error" : "super.hist.noanswer"));
     }
     // 1.9.18: an answer is drawn the first time the talk carries it, and the talk carries the running turn as it grows. The text and the card are drawn again when they come later:
@@ -1691,8 +1711,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         what.classList.add("sa-sum");
         what.tabIndex = 0;
         what.title = t("super.say.tip");
-        what.addEventListener("click", () => { if (!entry.replyMode) showSay(entry.item); });  // H2: a reply on its card opens in the card ("Show all")
-        what.addEventListener("keydown", (event) => { if (isEnter(event) && !entry.replyMode) { event.preventDefault(); showSay(entry.item); } });
+        what.addEventListener("click", (event) => { if (event.target.closest("a, button") || (entry.wholeSaid && String(getSelection()))) return; if (!entry.replyMode) showSay(entry.item); });  // a link, Copy or a selection in the opened words is not a fold  // H2: a reply on its card opens in the card ("Show all")
+        what.addEventListener("keydown", (event) => { if (event.target === what && isEnter(event) && !entry.replyMode) { event.preventDefault(); showSay(entry.item); } });
       } else if (clampable(item)) {  // the question or command itself is the message: a few lines, the rest on a click
         what.classList.add("ask");
         what.tabIndex = 0;
@@ -1784,8 +1804,9 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         entry.item = item;
         entry.why.replaceChildren(...whyNodes(item));  // 1.9.7 (B7): textContent wiped the dot and would wipe the shield
         drawExtra(entry);
+        if (entry.wholeSaid && entry.wholeFor !== said(item)) { entry.wholeSaid = false; entry.what.classList.remove("sa-md"); entry.what.classList.add("sa-sum"); }  // new words: the opened ones are old, the two lines are back
         const text = proposed(item) ? "" : said(item) ? sumOf(said(item)) : mainOf(item);  // 1.9.10: a proposal's words (name, kind, first message) are drawn once, by propose.js
-        if (text && !entry.replyMode && entry.what.textContent !== text) { entry.what.textContent = text; if (!said(item)) entry.what.title = fullOf(item); }
+        if (text && !entry.replyMode && !entry.wholeSaid && entry.what.textContent !== text) { entry.what.textContent = text; if (!said(item)) entry.what.title = fullOf(item); }
         drawWaited(entry);
         if (entry.sig !== sigOf(entry)) drawActs(entry);
       }
@@ -1954,10 +1975,16 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const words = entry.expand ? "" : picked.split("\n").filter((line) => line.trim() && !echoes(line.trim())).join("\n");  // line by line: a note of two lines may say the command twice
       if (words && !entry.nwords) {
         entry.nwords = h("div", {class: "sa-nwords", title: t("super.center.words.tip")});
-        entry.nwords.addEventListener("click", (event) => { if (event.target.closest("a") || String(getSelection()).trim()) return; entry.nwords.classList.toggle("sa-open"); });  // a link in the words is a link, and selecting words to copy does not fold them
+        entry.nwords.addEventListener("click", (event) => { if (event.target.closest("a, button") || String(getSelection()).trim()) return; entry.nwords.classList.toggle("sa-open"); if (entry.nwordsDraw) entry.nwordsDraw(); });  // a link in the words is a link, and selecting words to copy does not fold them
         bub.insertBefore(entry.nwords, entry.acts);
       }
-      if (entry.nwords) { if (entry.nwordsSig !== words) { entry.nwordsSig = words; entry.nwords.replaceChildren(...rich(words)); } entry.nwords.hidden = !words; }  // 1.9.27: drawn as the super agent's own words are (`rich`: bold, code, links, task names); it showed the ** and the backticks. Drawn again only when the words change, so a selection stays
+      const tree = say && words.trim() === full.trim() ? say.say.blocks : null;  // the whole words, nothing left out: their tree is theirs
+      if (entry.nwords) {
+        // folded: two grey lines, the words without their marks; open: laid out
+        entry.nwordsDraw = () => { const open = entry.nwords.classList.contains("sa-open"); if (hasTree(tree) && !open) { entry.nwords.classList.remove("sa-md"); entry.nwords.replaceChildren(sumOf(words)); } else fill(entry.nwords, words, tree); };
+        if (entry.nwordsSig !== words) { entry.nwordsSig = words; entry.nwordsDraw(); }
+        entry.nwords.hidden = !words;
+      }  // 1.9.27: drawn as the super agent's own words are (`rich`: bold, code, links, task names); it showed the ** and the backticks. Drawn again only when the words change, so a selection stays
       const relay = relayRows(one.relay);
       if ((one.summary || relay) && !entry.nsum) { entry.nsum = h("div", {class: "sa-nsum"}); bub.insertBefore(entry.nsum, entry.acts); }
       if (entry.nsum) { entry.nsum.classList.toggle("sa-told", Boolean(relay)); entry.nsum.title = relay ? t("super.relay.tip") : ""; entry.nsum.replaceChildren(...(relay || (one.summary ? [h("b", null, t("super.center.summary") + t("board.colon")), one.summary] : []))); entry.nsum.hidden = !one.summary && !relay; }
@@ -2000,7 +2027,9 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     }
     function paintMore(entry) {
       const what = entry.what, text = entry.replyText || "", shown = entry.full ? text : text.replace(/\n[ \t]*(\n[ \t]*)+/g, "\n");  // folded, a blank line is no line of the four
-      if (what.textContent !== shown) what.textContent = shown;
+      const tree = text === String(entry.item.said || "") ? entry.item.said_blocks : null;  // the reply as the server cut it: its tree is that text's
+      const sig = (hasTree(tree) ? "md:" + text : shown);
+      if (entry.replySig !== sig) { entry.replySig = sig; if (hasTree(tree)) fill(what, text, tree); else { what.classList.remove("sa-md"); what.textContent = shown; } }
       what.classList.toggle("open", Boolean(entry.full));
       entry.more4.textContent = t(entry.full ? "super.reply.less" : "super.reply.all");
       const long = text.split("\n").length > 4 || text.length > 240 || what.scrollHeight > what.clientHeight + 2;  // the words, and the box when it is drawn (a pane that is not shown has no size)
@@ -2633,7 +2662,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       entry.line.textContent = item.state === "sent" ? t("super.route.waiting") : item.state === "queued" ? t("super.route.queued") : failedAsk ? t(routeKey(item.why || item.end)) : "";
       entry.line.hidden = !entry.line.textContent;
       entry.answer.hidden = !partial;
-      entry.answer.replaceChildren(...(partial ? rich(partial) : []));
+      fill(entry.answer, partial, partial ? item.answer_blocks : null);
       const long = routeEstimate(partial) > 12;
       entry.answer.classList.toggle("sa-ansclip", long && !entry.open);
       entry.more.hidden = !(long && !entry.open);
@@ -2667,7 +2696,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const node = h("div", {class: "sa-row sayrow", "data-task": item.task, "data-say": item.id},
         SUPERFEED.botAvatar("hot"),
         h("div", {class: "sa-bub fwd"}, h("div", {class: "sa-fw"}, taskLink(item.task, undefined, undefined, mates.find((mate) => mate.task === item.task)), tag),
-          h("div", {class: "sa-text"}, ...rich(item.text))));
+          fill(h("div", {class: "sa-text"}), item.text, item.blocks)));
       if (Number.isFinite(Date.parse(item.at || ""))) node.dataset.ms = String(Date.parse(item.at));
       const entry = {say: item, node, tag, waiting: null};
       sayFold(entry);
@@ -2686,7 +2715,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     }
     function sayText(entry, item) {
       entry.say = item;
-      entry.node.querySelector(".sa-text").replaceChildren(...rich(item.text));
+      fill(entry.node.querySelector(".sa-text"), item.text, item.blocks);
       sayFold(entry);
     }
     function sayDraw(entry) {
@@ -2701,8 +2730,9 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     function showSay(item) {
       if (inCentre) {  // the centre has no row of the words: the card opens them in place
         const card = [...known.values()].find((one) => one.item && one.item.id === item.id), say = SAYS_SHOWN.get(item.id);
-        if (card && card.nwords && !card.nwords.hidden) { card.nwords.classList.toggle("sa-open"); return; }
-        if (card && card.what && say) { card.what.textContent = String(say.say.text || ""); card.what.classList.remove("sa-sum"); }
+        if (card && card.nwords && !card.nwords.hidden) { card.nwords.classList.toggle("sa-open"); if (card.nwordsDraw) card.nwordsDraw(); return; }
+        if (card && card.wholeSaid) { card.wholeSaid = false; fill(card.what, "", null); card.what.textContent = sumOf(said(card.item)); card.what.classList.add("sa-sum"); return; }  // a second click folds them again
+        if (card && card.what && say) { fill(card.what, String(say.say.text || ""), say.say.blocks); card.what.classList.remove("sa-sum"); card.wholeSaid = true; card.wholeFor = said(card.item); }
         if (item.why === "stopped") field.focus();
         return;
       }
@@ -3051,11 +3081,11 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const out = [];
       for (const message of (talk && talk.messages) || []) {
         if (!message || !message.id) continue;
-        out.push({id: "m" + message.id, role: message.role === "you" ? "you" : "agent", text: message.role === "you" && message.kind === "summary" ? t("super.quick.summary") : String(message.text || ""), at: String(message.at || "")});
+        out.push({id: "m" + message.id, role: message.role === "you" ? "you" : "agent", text: message.role === "you" && message.kind === "summary" ? t("super.quick.summary") : String(message.text || ""), blocks: message.role === "you" ? null : message.blocks, at: String(message.at || "")});
       }
       for (const one of (talk && talk.asks) || []) {
         if (!one || !one.id) continue;
-        out.push({id: "a" + one.id, role: "ask", task: one.task, text: String(one.text || ""), answer: String(one.answer || ""), state: one.state, at: String(one.at || ""),
+        out.push({id: "a" + one.id, role: "ask", task: one.task, text: String(one.text || ""), answer: String(one.answer || ""), answer_blocks: one.answer_blocks, state: one.state, at: String(one.at || ""),
           line: one.state === "sent" ? t("super.route.waiting") : one.state === "queued" ? t("super.route.queued") : one.state === "failed" ? t(routeKey(one.why || one.end)) : ""});
       }
       out.sort((a, b) => a.at.localeCompare(b.at));
@@ -3081,7 +3111,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const replyFor = (item) => { const entry = item && (REPLIES(item) || SAYS(item)) ? known.get(item.id) : null; return entry && !entry.done ? replyBox(entry) : null; };
     const previewFor = (item) => previewBox(item);
     const pop = {replyFor, previewFor, snapshot, buttonsFor, sigFor, mainOf, fullOf, asksPerson, why: whyText, extraFor: extraNodes, hasCalls: (item) => callsOf(item).length > 0, prose,
-      taskLink, chat: chatOf, rich: (text) => rich(text), send: popSend, front: (task) => { if (options.front) options.front(task || ""); }, watch, subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }};
+      taskLink, chat: chatOf, rich: (text) => rich(text), words: (text, blocks) => fill(h("div", {class: "cp-bub"}), text, blocks), send: popSend, front: (task) => { if (options.front) options.front(task || ""); }, watch, subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }};
     if (popUp) {
       const reason = COMPANION.unsupported();
       popUp.disabled = Boolean(reason);

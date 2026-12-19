@@ -508,11 +508,24 @@ class WiringTests(HubCase):
         cookie = self.pair()
         self.hub.touched.clear()
         for path, body in (("/api/desk", {"task": NAME}), ("/api/part", {"task": NAME, "part": "core"}), ("/api/part", {"task": NAME, "part": "files"}), ("/api/super", {}), ("/api/super/talk", {}), ("/api/super/pulse", {}), ("/api/act", {"action": "pause", "task": TASK, "step": "preview"}),
-                           ("/api/batch", {"step": "preview"}), ("/api/close", {"task": TASK, "step": "steps"})):
+                           ("/api/batch", {"step": "preview"}), ("/api/close", {"task": TASK, "step": "steps"}),
+                           ("/api/create", {"step": "options"}), ("/api/create", {"step": "preview", "name": "x"}), ("/api/send", {"task": TASK, "kind": "answer", "body": "x", "step": "preview"}),
+                           ("/api/run", {"op": "read", "id": "none"}), ("/api/run", {"op": "latest", "task": TASK})):
             self.request("POST", path, body, cookie=cookie)
         self.assertEqual(self.hub.touched, [])
         self.request("POST", "/api/act", {"action": "pause", "task": TASK}, cookie=cookie)
         self.assertEqual(self.hub.touched, [(NAME, "state")])  # 1.9.x: the body names the task; the hub is told its short name
+
+    def test_the_same_paths_touch_the_hub_when_the_call_is_no_read(self) -> None:
+        """No step is the act, and so is a step the read table does not name."""
+        cookie = self.pair()
+        for path, body in (("/api/create", {}), ("/api/create", {"step": "steps"}), ("/api/send", {"task": TASK}), ("/api/send", {"task": TASK, "step": "act"}), ("/api/run", {"op": "start", "task": TASK}), ("/api/run", {"op": "stop", "id": "none"})):
+            self.hub.touched.clear()
+            self.request("POST", path, body, cookie=cookie)
+            deadline = time.time() + 5
+            while not self.hub.touched and time.time() < deadline:
+                time.sleep(0.01)
+            self.assertEqual(len(self.hub.touched), 1, (path, body))
 
     def test_a_task_page_that_knows_more_than_the_hub_tells_it_once(self) -> None:
         cookie = self.pair()

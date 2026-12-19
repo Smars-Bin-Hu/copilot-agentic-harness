@@ -18,7 +18,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core import messages, tasks
 from core.paths import utc_now
@@ -80,8 +80,9 @@ class Run:
 
 
 class Runner:
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, ended: Optional[Callable[[str], None]] = None) -> None:
         self.root = root
+        self.ended = ended  # called with the task when a run of it is over and its record is written
         self.runs: Dict[str, Run] = {}
         self.lock = threading.Lock()
 
@@ -169,6 +170,11 @@ class Runner:
         except OSError:
             pass
         self.note(run.task, "run.end", f"{run.relative}: {code}")
+        if self.ended is not None:
+            try:
+                self.ended(run.task)
+            except Exception:  # noqa: BLE001 - the run is over and written; whoever is told looks again by itself later
+                pass
 
     def note(self, task: str, what: str, detail: str) -> None:
         try:

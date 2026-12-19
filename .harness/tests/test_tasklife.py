@@ -361,7 +361,7 @@ class ListTests(LifeCase):
     def test_a_plan_that_waits_for_approval_comes_first(self) -> None:
         self.new("first", "dev")
         self.new("second", "dev", session=S2)
-        (self.folder("first") / "PLAN.md").write_text("# plan\n", encoding="utf-8")
+        (self.folder("first") / "PLAN.md").write_text("# plan\n\nConnections: none\n", encoding="utf-8")
         self.stopped("first")  # the agent wrote the plan and stopped; while it is still at work the task shows as working
         result = self.listed()
         self.assertEqual([row["name"] for row in result["tasks"]], ["first", "second"])

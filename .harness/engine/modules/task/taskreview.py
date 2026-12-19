@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core import approval, config, filecache, messages, tasks
-from core.autorunfiles import steps_of
+from core.autorunfiles import steps_of, whole_holds
 from core.paths import cli_command, utc_now
 
 from . import evidence, task as task_ops
@@ -233,7 +233,8 @@ def checkpoints(root: Path, task: str, data: Dict[str, Any], digest: Optional[st
     """The checkpoints of the plan (AUTORUN-API section 4): `{after, kind, n, used, checks_max, passes, verdict}` for each, in plan order. [] when the plan has no steps.
     `kind` is `review` (n >= 1: n passes in a row, a new reviewer each) or `self` (the checks are off: the agent checks, n 1). `checks_max` is n + `review.extra_checks` + what the person allowed there.
     `verdict`: `pass`; `parked` (`review.parked_at` names it and it has not passed); `open` (the first one that is neither: it is being checked, or its steps are all done or parked); `todo` (the rest).
-    A checkpoint is due only when every step up to it is done or parked and at least one step of its own segment (the steps after the previous checkpoint, up to it) is done. One whose segment is all parked, with no check yet, is
+    A checkpoint is due only when every step up to it is done, parked or dropped and at least one step of its own segment (the steps after the previous checkpoint, up to it) is done.
+    The last one is not due while a step is `[?]` or a done step still carries `(needs: ...)` (`whole_holds`): it is `waiting` like the one below, until every step is `[x]` or `[-]` and the notes are removed. One whose segment is all parked, with no check yet, is
     `waiting`: its verdict is `todo`, it carries `waiting` True (the key is there only then), `current` skips it, and it is no barrier for the steps after it. It is due again in the normal way once a step of its segment is done.
     The last review checkpoint counts its passes on the result as it is now (`digest`, walked when left out; `walk` False: from the records alone); an earlier one from its records, and it stays `pass` once reached.
     A reader: nothing is saved."""
@@ -247,7 +248,8 @@ def checkpoints(root: Path, task: str, data: Dict[str, Any], digest: Optional[st
     parked = parked_of(data)
     waived = bool(review["waived"]) and review["waived"].get("task_round") == data.get("round")
     all_steps = steps_of(root, task)
-    open_steps = [step for step in all_steps if not step["done"] and not step["parked"]]
+    open_steps = [step for step in all_steps if not step["done"] and not step["parked"] and not step.get("dropped")]
+    held = any(whole_holds(all_steps).values())  # a `[?]` step, or a done step that still has `(needs: ...)`: the last checkpoint (the whole check) is not due
     found: List[Dict[str, Any]] = []
     unresolved = None
     before = 0
@@ -277,6 +279,9 @@ def checkpoints(root: Path, task: str, data: Dict[str, Any], digest: Optional[st
             verdict = "pass"
         elif at in parked:
             verdict = "parked"
+        elif held and at == marks[-1]:
+            verdict = "todo"
+            waiting = True
         elif idle and not rows and pending(data) is None:
             verdict = "todo"
             waiting = True
@@ -578,8 +583,8 @@ def failed_as_it_is(root: Path, task: str, data: Dict[str, Any], scope: Optional
 
 
 def open_steps(root: Path, task: str) -> List[Dict[str, Any]]:
-    """The steps of TODO.md that are neither done nor parked."""
-    return [step for step in steps_of(root, task) if not step["done"] and not step["parked"]]
+    """The steps of TODO.md that are neither done, parked nor dropped."""
+    return [step for step in steps_of(root, task) if not step["done"] and not step["parked"] and not step.get("dropped")]
 
 
 def set_n(root: Path, task: str, number: int) -> Dict[str, Any]:
@@ -642,7 +647,7 @@ def scope_lines(root: Path, task: str, data: Dict[str, Any], scope: Optional[Sco
         changed = changed_since(root, task, passed[-1], files) if passed else []
         if changed:
             since = say("review.package.scope.since", step=marks[index - 2], files=", ".join(f"`{path}`" for path in changed[:20]) + (" …" if len(changed) > 20 else ""))
-    listing = "\n".join(f"- step {step['n']}: {step['text']}" + (" (done)" if step["done"] else " (parked)" if step["parked"] else "") for step in steps)
+    listing = "\n".join(f"- step {step['n']}: {step['text']}" + (" (done)" if step["done"] else " (parked)" if step["parked"] else " (dropped)" if step.get("dropped") else "") for step in steps)
     return ["", say("review.package.scope.middle", index=index, count=count, after=scope[0], first=before + 1, steps=listing or "-", files=", ".join(f"`{path}`" for path in named) or "-", since=since)]
 
 
@@ -668,6 +673,9 @@ def package_text(root: Path, task: str, data: Dict[str, Any], entry: Dict[str, A
     parked = [step for step in steps_of(root, task) if step["parked"] and (scope is None or step["n"] <= scope[0])]
     if parked:  # (autorun fence) a reviewer that judged a parked step failed the check for what nobody but the person can give
         lines += ["", say("review.package.parked"), ""] + [f"- {step['n']}. {step['text'][:STEP_SHOWN]}" for step in parked]
+    dropped = [step for step in steps_of(root, task) if step.get("dropped") and (scope is None or step["n"] <= scope[0])]
+    if dropped:  # the person dropped these: no result to look for; the reviewer judges whether the requirement still holds
+        lines += ["", say("review.package.dropped_steps"), ""] + [f"- {step['n']}. {step['text'][:STEP_SHOWN * 2]}" for step in dropped]  # the text holds `(dropped: why)`
     left = open_steps(root, task) if entry.get("whole") else []
     if left:  # opened at the completion point: what is still open by design (the promote itself) is for the reviewer to judge, not a reason for no check
         lines += ["", say("review.package.open_steps"), ""] + [f"- {step['n']}. {step['text'][:STEP_SHOWN]}" for step in left]
@@ -761,6 +769,23 @@ def count_in(data: Dict[str, Any], scope: Optional[Scope], digest: str, after: b
     return streak(data, after, scope)
 
 
+def held_text(root: Path, task: str) -> str:
+    """Why the whole check cannot open now, or "": the `[?]` steps and the done steps that still carry `(needs: ...)`, with what to do. The same words with autorun on or off."""
+    held = whole_holds(steps_of(root, task))
+    parts: List[str] = []
+    if held["parked"]:
+        parts.append(say("review.whole.parked", steps=", ".join(str(number) for number in held["parked"])))
+    if held["needs"]:
+        parts.append(say("review.whole.needs", steps=", ".join(str(number) for number in held["needs"])))
+    return " ".join(parts)
+
+
+def raise_if_held(root: Path, task: str) -> None:
+    text = held_text(root, task)
+    if text:
+        raise CommandError(text)
+
+
 def start(root: Path, raw_task: str = "", checkpoint: Optional[int] = None, whole: bool = False) -> Dict[str, Any]:
     """Open a check. `whole`: the completion point was reached (`completion.py` only): the whole result is checked though steps are open; the package names them."""
     task = task_ops.resolve(root, raw_task)
@@ -802,6 +827,8 @@ def start(root: Path, raw_task: str = "", checkpoint: Optional[int] = None, whol
                 scope = scope_of(root, task, found["after"] if found else None)
         if count_in(data, scope, digest, after) >= wanted:
             raise CommandError(say("review.after.enough" if after else "review.enough", n=wanted))
+        if not after and waiting is None and is_last(scope):  # the whole check waits for every step to have a result
+            raise_if_held(root, task)
         same = failed_as_it_is(root, task, data, scope, digest) if waiting is None and not after else None  # the checks after a close are asked for by the person, on a result that cannot change
         if same is not None and used(data, after, scope) < limit(root, data, after, scope):
             raise CommandError(say("review.unchanged", verdict=f"{round_dir(task, int(same['number']))}/{VERDICT_FILE}"))

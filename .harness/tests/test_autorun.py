@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 import support  # noqa: F401  (puts the engine on sys.path)
-from core import setup, tasks
+from core import messages, setup, tasks
 from modules.task import autorun, subagents, task as task_ops, tasklife, thinkfacts
 from modules.task.common import CommandError, StateRefused
 from support import payload, post_tool, pre_tool
@@ -196,44 +196,231 @@ class TurnOnTests(AutorunCase):
 
 
 class PlanConnectionsTests(AutorunCase):
-    """(smars-beta, autorun fence) Autorun does not start while a connection the plan's `Connections:` line names is not open to the agent for the task."""
+    """The `Connections:` line of PLAN.md: read strictly (`planconns.read`), written by `task conns`, and a gate for the plan's approval and for the autorun switch."""
 
-    def plan_with(self, line: str) -> None:
-        from taskcase import PLAN
+    REAL = (  # the connection lines of nine real walk plans, as written: (label, line, state)
+        ("A-park", "Connections: none", "none"),
+        ("A", "Connections: ado", "bad"),
+        ("AR", "Connections: ado", "bad"),
+        ("ARW", "Connections: none", "none"),
+        ("AW", "Connections: ado", "bad"),
+        ("N", "Connections: ado (only the note on work item 300109 after the promote)", "bad"),
+        ("R", "Connections: ado (the note on ado:300101 after the promote).", "bad"),
+        ("RW", "Connections: ado (only for the note on ado:300108 after the promote)", "bad"),
+        ("W", "Connections: none (the note on ado:300105 after the promote goes through the gate as a held write).", "bad"),
+    )
+
+    def setUp(self) -> None:
+        super().setUp()
+        from support import use_packs
+
+        use_packs(self.root, "sqlserver", "ado")  # `ado` opens by linked items; `orders-dev` and `files-ist` open whole
+        (self.root / ".harness/policies/connections.company.json").write_text(json.dumps({"connections": {
+            "orders-dev": {"type": "sqlserver", "env": "dev", "host": "localhost", "port": "14332", "auth": "sql"},
+            "files-ist": {"type": "sqlserver", "env": "ist", "host": "localhost", "port": "14331", "auth": "sql"},
+            "ado": {"type": "azure-devops", "env": "none", "org": "acme", "project": "demo"}}}), encoding="utf-8")
+
+    def plan_with(self, line: str, approve: bool = True) -> None:
+        from taskcase import PLAN_BARE
 
         self.new()
-        self.write_plan(PLAN + "\n" + line + "\n")
-        self.approve_plan()
-        self.commit_message()
-        (self.task / "TODO.md").write_text(TODO, encoding="utf-8")
+        self.write_plan(PLAN_BARE + ("\n" + line + "\n" if line else ""))
+        if approve:
+            self.approve_plan()
+            self.commit_message()
+            (self.task / "TODO.md").write_text(TODO, encoding="utf-8")
 
-    def test_the_line_is_read_and_none_or_no_line_is_none(self) -> None:
+    def read(self) -> Dict[str, Any]:
         from modules.task import planconns
 
-        self.plan_with("- **Connections:** `Orders-Dev`, files-ist；orders-dev")
-        self.assertEqual(planconns.listed(self.root, TASK), ["orders-dev", "files-ist"])
-        for line in ("Connections: none", "Connections:", ""):
-            self.write_plan(__import__("taskcase").PLAN + "\n" + line + "\n")
-            self.assertEqual(planconns.listed(self.root, TASK), [], line)
+        return planconns.read(self.root, TASK)
 
-    def test_a_closed_connection_stops_the_switch_and_an_open_one_lets_it_start(self) -> None:
-        from core import tasks as core_tasks
-        from modules.task import tasklife
+    def open_for_task(self, *names: str) -> None:
+        with task_ops.locked(self.root, TASK) as data:  # as the person's switch in This task writes it
+            data[tasklife.ALLOW_KEY] = {name: {"at": "2026-12-17T00:00:00+00:00", "env": "dev"} for name in names}
 
-        self.plan_with("Connections: orders-dev")
+    def test_the_nine_real_lines_are_read_as_the_walk_needs_them(self) -> None:
+        self.plan_with("", approve=False)
+        from taskcase import PLAN_BARE
+
+        for label, line, state in self.REAL:
+            self.write_plan(PLAN_BARE + "\n" + line + "\n")
+            found = self.read()
+            self.assertEqual(found["state"], state, label)
+            self.assertEqual(found["names"], [], label)
+            if state == "bad":
+                self.assertEqual(found["bad"], [line[len("Connections: "):]], label)
+
+    def test_a_connection_that_never_opens_whole_is_not_named(self) -> None:
+        """A PROD connection that is not declared read-only is never opened for a task (`task allow` refuses it): on the line it would keep autorun shut for good."""
+        from modules.task import planconns
+        from taskcase import PLAN_BARE
+
+        path = self.root / ".harness/policies/connections.company.json"
+        held = json.loads(path.read_text(encoding="utf-8"))
+        held["connections"]["orders-prod"] = {"type": "sqlserver", "env": "prod", "host": "localhost", "port": "14333", "auth": "sql"}
+        path.write_text(json.dumps(held), encoding="utf-8")
+        self.plan_with("", approve=False)
+        self.assertEqual(planconns.kind_of(self.root, "orders-prod"), "no")
+        self.assertEqual(planconns.kind_of(self.root, "orders-dev"), "whole")
+        self.assertEqual(planconns.kind_of(self.root, "ado"), "items")
+        self.write_plan(PLAN_BARE + "\nConnections: orders-dev, orders-prod\n")
+        self.assertEqual(self.read(), {"state": "bad", "names": ["orders-dev"], "bad": ["orders-prod"]})
+        with self.assertRaises(CommandError) as refused:
+            planconns.write(self.root, TASK, ["orders-prod"], False)
+        self.assertIn("orders-prod", str(refused.exception))
+        self.assertEqual(str(refused.exception), messages.text("conns.cmd.noopen", name="orders-prod"))
+
+    def test_a_system_that_runs_on_another_connection_is_not_named(self) -> None:
+        """The Open to the agent list does not show such a system (it opens with its connection): on the line it could never be opened."""
+        from unittest import mock
+
+        from modules.task import planconns
+        from taskcase import PLAN_BARE
+
+        self.plan_with("", approve=False)
+        real = planconns._systems(self.root)
+        with mock.patch.object(planconns, "_systems", return_value={**real, "orders-dev-jobs": {**real["orders-dev"], "base": "orders-dev"}}):
+            self.assertEqual(planconns.kind_of(self.root, "orders-dev-jobs"), "rider")
+            self.write_plan(PLAN_BARE + "\nConnections: orders-dev-jobs\n")
+            self.assertEqual(self.read(), {"state": "bad", "names": [], "bad": ["orders-dev-jobs"]})
+            with self.assertRaises(CommandError) as refused:
+                planconns.write(self.root, TASK, ["orders-dev-jobs"], False)
+            self.assertEqual(str(refused.exception), messages.text("conns.cmd.rider", name="orders-dev-jobs", base="orders-dev"))
+
+    def test_the_markdown_the_old_reader_took_is_still_taken(self) -> None:
+        from taskcase import PLAN_BARE
+
+        self.plan_with("", approve=False)
+        for line in ("- **Connections:** `Orders-Dev`, files-ist，orders-dev", "* **Connections**: orders-dev，`files-ist`", "CONNECTIONS: Orders-Dev, FILES-IST"):
+            self.write_plan(PLAN_BARE + "\n" + line + "\n")
+            self.assertEqual(self.read(), {"state": "ok", "names": ["orders-dev", "files-ist"], "bad": []}, line)
+        self.write_plan(PLAN_BARE + "\nConnections: orders-dev; files-ist\n")
+        self.assertEqual(self.read()["state"], "bad", "a semicolon is not a separator")
+        self.write_plan(PLAN_BARE + "\n**Connections: none**\n")
+        self.assertEqual(self.read()["state"], "none")
+
+    def test_no_plan_no_line_or_an_empty_line_is_missing_and_only_the_first_line_counts(self) -> None:
+        from taskcase import PLAN_BARE
+
+        self.new()
+        self.assertEqual(self.read()["state"], "missing", "no plan yet")
+        for text in (PLAN_BARE, PLAN_BARE + "\nConnections:\n", PLAN_BARE + "\nSee the connections of the team.\n"):
+            self.write_plan(text)
+            self.assertEqual(self.read(), {"state": "missing", "names": [], "bad": []}, text)
+        self.write_plan(PLAN_BARE + "\nConnections: none\nConnections: orders-dev\n")
+        self.assertEqual(self.read()["state"], "none")
+
+    def test_a_part_that_is_not_a_connection_makes_the_line_bad_and_is_quoted_as_written(self) -> None:
+        from taskcase import PLAN_BARE
+
+        self.plan_with("", approve=False)
+        cases = (
+            ("Connections: orders-dev, nowhere", ["orders-dev"], ["nowhere"]),
+            ("Connections: orders-dev (only a read), files-ist", ["files-ist"], ["orders-dev (only a read)"]),
+            ("Connections: none, orders-dev", ["orders-dev"], ["none"]),
+            ("Connections: orders-dev, ado", ["orders-dev"], ["ado"]),
+        )
+        for line, names, bad in cases:
+            self.write_plan(PLAN_BARE + "\n" + line + "\n")
+            self.assertEqual(self.read(), {"state": "bad", "names": names, "bad": bad}, line)
+
+    def test_the_plan_is_not_approved_without_a_readable_line(self) -> None:
+        from taskcase import PLAN_BARE
+
+        self.new()
+        self.write_req()
+        self.confirm_req()
+        for line in ("", "Connections: ado", "Connections: orders-dev (note)"):
+            self.write_plan(PLAN_BARE + ("\n" + line + "\n" if line else ""))
+            with self.assertRaises(CommandError, msg=line) as caught:
+                self.approve_plan(with_req=False, with_conns=False)
+            self.assertIn("task conns", str(caught.exception), line)
+            self.assertFalse(tasks.plan_approved(self.root, TASK, self.data()), line)
+        self.write_plan(PLAN_BARE + "\nConnections: orders-dev\n")
+        self.approve_plan(with_req=False)
+        self.assertTrue(tasks.plan_approved(self.root, TASK, self.data()))
+
+    def test_the_command_writes_the_line_replaces_it_and_says_what_is_open(self) -> None:
+        from taskcase import PLAN_BARE
+
+        self.plan_with("", approve=False)
+        self.open_for_task("orders-dev")
+        done = self.run_cli("task", "conns", TASK, "orders-dev", "Files-IST", "orders-dev")
+        self.assertEqual(done["line"], "Connections: orders-dev, files-ist")
+        self.assertEqual(done["conns"], {"orders-dev": True, "files-ist": False})
+        text = (self.task / "PLAN.md").read_text(encoding="utf-8")
+        self.assertTrue(text.endswith("\n\nConnections: orders-dev, files-ist\n"), text)
+        self.assertEqual(self.read(), {"state": "ok", "names": ["orders-dev", "files-ist"], "bad": []})
+        self.run_cli("task", "conns", TASK, "--none")
+        text = (self.task / "PLAN.md").read_text(encoding="utf-8")
+        self.assertEqual(text.count("Connections:"), 1)
+        self.assertTrue(text.endswith("Connections: none\n"), text)
+        self.assertEqual(self.read()["state"], "none")
+
+    def test_a_plan_that_was_approved_is_to_be_approved_again_and_the_command_says_so(self) -> None:
+        self.plan_with("Connections: none")
+        done = self.run_cli("task", "conns", TASK, "orders-dev")
+        self.assertIn(messages.text("conns.cmd.again").strip(), done["next"])
+        self.assertFalse(tasks.plan_approved(self.root, TASK, self.data()))
+
+    def test_the_command_refuses_what_it_cannot_write(self) -> None:
+        self.new()
+        self.assertIn("PLAN.md", self.refused("task", "conns", TASK, "orders-dev"))  # no plan yet
+        self.write_plan(__import__("taskcase").PLAN_BARE)
+        self.assertIn("--none", self.refused("task", "conns", TASK), "neither names nor --none")
+        self.assertIn("--none", self.refused("task", "conns", TASK, "orders-dev", "--none"), "both")
+        lists = self.refused("task", "conns", TASK, "nowhere")
+        for name in ("nowhere", "orders-dev", "files-ist"):
+            self.assertIn(name, lists)
+        self.assertEqual(self.refused("task", "conns", TASK, "ado").strip(), "harness: " + messages.text("conns.cmd.items", name="ado"))
+        self.assertNotIn("Connections:", (self.task / "PLAN.md").read_text(encoding="utf-8"), "a refusal writes nothing")
+
+    def test_the_command_refuses_while_autorun_is_live(self) -> None:
+        self.plan_with("Connections: none")
+        self.on()
+        before = (self.task / "PLAN.md").read_text(encoding="utf-8")
+        self.assertIn("QUESTIONS.md", self.refused("task", "conns", TASK, "orders-dev"))
+        self.assertEqual((self.task / "PLAN.md").read_text(encoding="utf-8"), before)
+
+    def test_the_agent_may_run_the_command(self) -> None:
+        self.plan_with("", approve=False)
+        output = self.hook(pre_tool(SESSION, "Bash", {"command": f"harness task conns {TASK} --none"}))
+        self.assertNotEqual(self.decision(output), "deny", output)
+
+    def test_no_line_stops_the_switch_and_the_page_asks_the_agent(self) -> None:
+        from taskcase import PLAN_BARE
+
+        self.plan_with("Connections: none")
+        self.write_plan(PLAN_BARE)  # a plan that was approved with a line, and lost it
+        found = autorun.needs(self.root, TASK, self.data())
+        self.assertIn("conn", found)
+        words = " ".join(autorun.requirements(self.root, TASK, self.data(), page=True))
+        self.assertIn("task conns", " ".join(autorun.requirements(self.root, TASK, self.data())), "the terminal's words name the command")
+        self.assertTrue(autorun.ask_text(["conn"], line_missing=True), "the board's button asks the agent for the line")
+        self.assertIn("task conns", autorun.ask_text(["conn"], line_missing=True))
+        self.assertNotIn("task conns", words, "the board's words name no command")
+        with self.assertRaises(CommandError):
+            self.on()
+
+    def test_a_closed_name_stops_the_switch_with_the_names_and_an_open_one_lets_it_start(self) -> None:
+        self.plan_with("Connections: orders-dev, files-ist")
         with self.assertRaises(CommandError) as caught:
             self.on()
-        self.assertIn("orders-dev", str(caught.exception))
+        self.assertIn("orders-dev, files-ist", str(caught.exception))
         self.assertEqual(autorun.needs(self.root, TASK, self.data()), ["conn"])
-        self.assertIn("orders-dev", " ".join(autorun.requirements(self.root, TASK, self.data(), page=True)))
+        self.assertIn("orders-dev, files-ist", " ".join(autorun.requirements(self.root, TASK, self.data(), page=True)))
         self.assertEqual(autorun.ask_text(["conn"]), "", "the agent cannot open a connection: no button for it")
-        with task_ops.locked(self.root, TASK) as data:  # as the person's switch in This task writes it
-            data[tasklife.ALLOW_KEY] = {"orders-dev": {"at": "2026-12-17T00:00:00+00:00", "env": "dev"}}
-        self.assertEqual(autorun.needs(self.root, TASK, core_tasks.read(self.root, TASK)), [])
+        self.open_for_task("orders-dev")
+        self.assertEqual(autorun.needs(self.root, TASK, self.data()), ["conn"])
+        self.assertIn("files-ist", autorun.requirements(self.root, TASK, self.data(), page=True)[0])
+        self.assertNotIn("orders-dev", autorun.requirements(self.root, TASK, self.data(), page=True)[0])
+        self.open_for_task("orders-dev", "files-ist")
+        self.assertEqual(autorun.needs(self.root, TASK, self.data()), [])
         self.assertEqual(self.on()["autorun"], "on")
 
-    def test_a_plan_with_no_line_starts_as_before(self) -> None:
-        self.plan_with("")
+    def test_none_starts(self) -> None:
+        self.plan_with("Connections: none")
         self.assertEqual(self.on()["autorun"], "on")
 
 
@@ -380,7 +567,7 @@ class StopTests(AutorunCase):
         from core import messages
 
         for language in ("en", "zh"):
-            for key in ("autorun.next.review_parked", "autorun.next.checkpoint"):
+            for key in ("autorun.next.review", "autorun.next.checkpoint"):
                 text = messages.table(language)[key]
                 self.assertNotIn("after their answers", text, (language, key))
                 self.assertNotIn("等答复后再查", text, (language, key))
@@ -815,9 +1002,7 @@ class NextTextOrderTests(AutorunCase):
         (self.task / "QUESTIONS.md").write_text("# Open questions\n\n- [ ] Q1 (step 2) which? | took: none\n- [ ] Q2 (step 1) sure? | took: yes\n", encoding="utf-8")
         self.assertIn("「c」", self.text())  # an open step comes first
         (self.task / "TODO.md").write_text("# TODO\n\n- [x] a\n- [?] b\n- [x] c\n", encoding="utf-8")
-        self.assertIn("做完或停靠", self.text())  # the check comes before the questions: a question never holds it back; the push says done or parked, not "every step is ticked"
-        self.assertNotIn("步骤都勾完了", self.text())
-        self.pass_review()
+        self.assertNotIn("review start", self.text(), "a parked step: the whole check waits")
         data = self.data()
         info = autorun.taskreview.summary(self.root, TASK, data)
         self.assertTrue(autorun.waiting(self.root, TASK, data, info), "nothing can move and questions are open: the run waits for the answers")
@@ -826,6 +1011,8 @@ class NextTextOrderTests(AutorunCase):
         self.assertFalse(autorun.waiting(self.root, TASK, data, info))
         self.assertIn("[?]", self.text())  # parked, answered: back to `[ ]`
         (self.task / "TODO.md").write_text("# TODO\n\n- [x] a\n- [x] b\n- [x] c\n", encoding="utf-8")
+        self.assertTrue(self.text().startswith(autorun.say("autorun.next.review", next="", after=3)[:8]), "every step is done: the whole check is due")
+        self.pass_review()
         self.assertEqual(self.text(), "")
 
 
@@ -905,17 +1092,16 @@ class CheckpointBarrierTests(AutorunCase):
         self.pass_review()
         self.assertIsNone(autorun.on_subagent_call(self.root, TASK, {"model": "m-mid", "prompt": "clean the rows: do step 2"}))
 
-    def test_the_last_self_check_with_a_parked_step_says_to_leave_it_out(self) -> None:  # (autorun fence) a real run judged the parked step, failed it and used up the checks
+    def test_the_whole_self_check_waits_while_a_step_is_parked(self) -> None:  # (autorun fence) a real run judged the parked step, failed it and used up the checks; now the whole check does not open
         self.prepare(review=False, todo=self.TODO)
         self.on()
         self.todo("x", "x", "?")
         self.run_cli("task", "review", "self", "--verdict", "PASS", "--note", "the rows load")
         text = self.text()
-        self.assertIn("review self", text)
-        self.assertIn(autorun.say("autorun.next.skip_parked", steps="3"), text)
-        self.assertIn("已做完", text, "the self-check reads the done steps, not every step up to the checkpoint")
+        self.assertNotIn("review self", text)
+        self.assertIn(autorun.say("autorun.next.parked", task=TASK, steps="3"), text)
         self.todo("x", "x", "x")
-        self.assertNotIn(autorun.say("autorun.next.skip_parked", steps="3"), self.text(), "no parked step: no such words")
+        self.assertIn("review self", self.text())
 
     def test_a_worker_call_for_a_parked_step_is_refused(self) -> None:  # (autorun fence) the worker sent back to a parked step met the same refusal again
         self.prepare(todo=self.TODO)
@@ -1300,6 +1486,10 @@ class WorkerCallTests(AutorunCase):
 
 
 class NeedsTests(AutorunCase):
+    def text(self) -> str:
+        data = self.data()
+        return autorun.next_text(self.root, TASK, data, autorun.taskreview.summary(self.root, TASK, data))
+
     """`(needs: 3)`: a step done while a step it depends on was parked or not checked (AUTORUN-API section 1). Parsed like `(model: ...)`; the harness clears it."""
 
     def steps(self) -> list:
@@ -1335,55 +1525,53 @@ class NeedsTests(AutorunCase):
         self.assertEqual(step_row(steps[3], 7)["state"], "running")
         self.assertEqual(step_row(steps[3], 7)["running_call"], 7)
 
-    def test_a_note_is_cleared_when_the_needed_step_is_done_and_a_checkpoint_after_both_passed(self) -> None:
+    def test_a_dropped_step_is_neither_open_nor_done_nor_parked(self) -> None:
+        from core.autorunfiles import open_steps_of, step_row, step_state
+        from modules.task import autorun_board, task as task_module
+
+        self.prepare(todo="# TODO\n\n- [x] one\n- [-] two (dropped: the person said the backfill is not needed)\n- [ ] three\n- [-] four (files: a.sql) (dropped: not needed)\n")
+        steps = self.steps()
+        self.assertEqual([(step["n"], step["done"], step["parked"], step["dropped"]) for step in steps], [(1, True, False, False), (2, False, False, True), (3, False, False, False), (4, False, False, True)])
+        self.assertEqual([step_state(step) for step in steps], ["done", "dropped", "todo", "dropped"])
+        self.assertEqual(step_state(steps[1], True), "dropped", "a call that is still listed does not undo it")
+        self.assertEqual([step["n"] for step in open_steps_of(steps)], [3])
+        self.assertEqual(step_row(steps[1])["reason"], "the person said the backfill is not needed")
+        self.assertEqual(step_row(steps[0])["reason"], "")
+        self.assertEqual(task_module.todo_left(self.root, TASK), ["three"])
+        card = autorun_board.card(self.root, TASK)
+        self.assertEqual((card["left"], card["dropped"], card["done"], card["total"]), (1, 2, 1, 4))
+        self.assertEqual([item["state"] for item in card["steps"]], ["done", "dropped", "todo", "dropped"])
+
+    def test_the_harness_never_removes_a_note_and_the_push_tells_the_agent_to_when_the_needed_step_has_a_result(self) -> None:
         self.prepare(todo="# TODO\n\n- [ ] load [check]\n- [ ] clean\n- [ ] write [check]\n")
         self.dev("notes.md", "v1\n")
         self.on()
-        (self.task / "TODO.md").write_text("# TODO\n\n- [x] load [check]\n- [?] clean\n- [x] write (needs: 2) [check]\n", encoding="utf-8")
+        parked = "# TODO\n\n- [x] load [check]\n- [?] clean\n- [x] write (needs: 2) [check]\n"
+        (self.task / "TODO.md").write_text(parked, encoding="utf-8")
         self.pass_review()  # checkpoint 1
-        self.pass_review()  # checkpoint 3: it passed, but step 2 is parked
         autorun.on_stop(self.root, TASK)
         self.assertEqual(self.steps()[2]["needs"], [2], "a needed step that is not done keeps the note")
-        (self.task / "TODO.md").write_text("# TODO\n\n- [x] load [check]\n- [x] clean\n- [x] write (needs: 2) [check]\n", encoding="utf-8")
-        with mock.patch.object(autorun, "drop_needs", wraps=autorun.drop_needs) as dropped:
-            autorun.on_stop(self.root, TASK)
-        self.assertEqual(self.steps()[2]["needs"], [])
-        self.assertEqual(dropped.call_count, 1)
-        self.assertEqual(self.todo_text(), "# TODO\n\n- [x] load [check]\n- [x] clean\n- [x] write [check]\n", "only the note is cut: the rest of the file is as it was")
-        self.assertIn("autorun-needs", [event["what"] for event in self.data()["events"]])
-
-    def test_a_note_stays_until_a_checkpoint_at_or_after_the_later_step_has_passed(self) -> None:
-        self.prepare(todo="# TODO\n\n- [ ] load [check]\n- [ ] clean\n- [ ] write [check]\n")
-        self.dev("notes.md", "v1\n")
-        self.on()
-        (self.task / "TODO.md").write_text("# TODO\n\n- [x] load [check]\n- [x] clean (needs: 1)\n- [x] write [check]\n", encoding="utf-8")
+        self.assertEqual(autorun.needs_ready(self.steps()), [])
+        done = "# TODO\n\n- [x] load [check]\n- [x] clean\n- [x] write (needs: 2) [check]\n"
+        (self.task / "TODO.md").write_text(done, encoding="utf-8")
         autorun.on_stop(self.root, TASK)
-        self.assertEqual(self.steps()[1]["needs"], [1], "no checkpoint has passed")
-        self.pass_review()  # checkpoint 1: after step 1, but not at or after step 2 (the later of the two)
-        autorun.on_stop(self.root, TASK)
-        self.assertEqual(self.steps()[1]["needs"], [1], "the checkpoint after step 1 is before step 2")
-        self.pass_review()  # the last one, after step 3
-        autorun.on_stop(self.root, TASK)
-        self.assertEqual(self.steps()[1]["needs"], [])
+        self.assertEqual(self.steps()[2]["needs"], [2], "the harness does not remove the note, whatever has passed")
+        self.assertEqual(self.todo_text(), done)
+        self.assertEqual(self.text(), autorun.say("autorun.next.needs", step=3, needs="2", task=TASK))
+        self.assertTrue(autorun.can_move(self.root, TASK, self.data(), autorun.taskreview.summary(self.root, TASK, self.data())), "a note to settle is something to do")
+        (self.task / "TODO.md").write_text("# TODO\n\n- [x] load [check]\n- [x] clean\n- [x] write [check]\n", encoding="utf-8")  # the agent checked the step and removed the note
+        self.assertTrue(self.text().startswith(autorun.say("autorun.next.review", next="", after=3)[:8]), "no note left: the whole check is due")
 
-    def clear(self) -> list:
-        """What a Stop hook does about the notes, without the rest of it (a run whose steps are all done would end `done` at the first Stop)."""
-        with task_ops.locked(self.root, TASK) as data:
-            return autorun.clear_needs(self.root, TASK, data, autorun.taskreview.summary(self.root, TASK, data))
-
-    def test_a_chain_clears_from_the_first_link_and_a_missing_step_never_clears(self) -> None:
+    def test_a_dropped_step_counts_as_a_result_for_a_note_and_a_missing_step_too(self) -> None:
         self.prepare(todo="# TODO\n\n- [ ] a [check]\n- [ ] b\n- [ ] c [check]\n")
         self.dev("notes.md", "v1\n")
         self.on()
         (self.task / "TODO.md").write_text("# TODO\n\n- [x] a [check]\n- [x] b (needs: 1)\n- [x] c (needs: 2, 9) [check]\n", encoding="utf-8")
-        self.pass_review()
-        self.pass_review()
-        self.assertEqual(self.clear(), [2])
-        self.assertEqual([step["needs"] for step in self.steps()], [[], [], [2, 9]], "step 9 is not in the plan: that note stays, the person sees it")
-        (self.task / "TODO.md").write_text("# TODO\n\n- [x] a [check]\n- [x] b (needs: 1)\n- [x] c (needs: 2) [check]\n", encoding="utf-8")
-        self.assertEqual(self.clear(), [2, 3], "b clears first, then c, in one pass")
-        self.assertEqual([step["needs"] for step in self.steps()], [[], [], []])
-        self.assertEqual(self.clear(), [])
+        self.assertEqual([step["n"] for step in autorun.needs_ready(self.steps())], [2, 3], "step 9 is not in the plan: nothing to wait for")
+        (self.task / "TODO.md").write_text("# TODO\n\n- [x] a [check]\n- [-] b (dropped: the person said so)\n- [x] c (needs: 2) [check]\n", encoding="utf-8")
+        self.assertEqual([step["n"] for step in autorun.needs_ready(self.steps())], [3], "a dropped step is a result")
+        (self.task / "TODO.md").write_text("# TODO\n\n- [x] a [check]\n- [ ] b\n- [x] c (needs: 2) [check]\n", encoding="utf-8")
+        self.assertEqual(autorun.needs_ready(self.steps()), [], "an open step is no result yet")
 
     def test_park_and_reopen_keep_the_needs_note_and_the_rest_of_the_line(self) -> None:
         from core.autorunfiles import reopen_step
@@ -1472,13 +1660,12 @@ class QuestionsStateTests(AutorunCase):
     IDLE = {"turns": [{"id": "t1", "state": "complete", "message": {"text": "go"}, "responseParts": []}], "activeTurn": None}
 
     def wait(self) -> None:
-        """The run is on; step 1 and 3 are done (3 `needs` 2), step 2 is parked with two questions, both checkpoints passed; then the Stop hook puts the run in the questions state."""
+        """The run is on; step 1 and 3 are done (3 `needs` 2), step 2 is parked with two questions, the first checkpoint passed and the whole check waits (a `[?]` step); then the Stop hook puts the run in the questions state."""
         self.prepare(todo=self.TODO)
         self.dev("notes.md", "v1\n")
         self.on(options={"manager_model": {"id": "m-big"}, "worker": {"default": "m-mid"}, "compact_percent": 60})
         (self.task / "TODO.md").write_text("# TODO\n\n- [x] load [check]\n- [?] clean\n- [x] write (needs: 2) [check]\n", encoding="utf-8")
         (self.task / "QUESTIONS.md").write_text(self.QUESTIONS, encoding="utf-8")
-        self.pass_review()
         self.pass_review()
         output = self.stop()
         self.assertNotEqual(output.get("decision"), "block", output)
@@ -1557,8 +1744,7 @@ class QuestionsStateTests(AutorunCase):
         self.on()
         (self.task / "TODO.md").write_text("# TODO\n\n- [x] load [check]\n- [?] clean\n- [x] write [check]\n", encoding="utf-8")
         (self.task / "QUESTIONS.md").write_text(self.QUESTIONS, encoding="utf-8")
-        self.pass_review()
-        self.pass_review()
+        self.pass_review()  # checkpoint 1; the whole check waits for the parked step
         sent: list = []
         start = datetime.now(timezone.utc)
         results = [autorun_relay.step(self.root, TASK, self.IDLE, "idle", {}, lambda text, model: sent.append(text), start + timedelta(seconds=after)) for after in (0, 3600)]
@@ -1628,14 +1814,19 @@ class AnswerTests(QuestionsStateTests):
             autorun_relay.step(self.root, TASK, self.IDLE, "idle", {}, lambda text, model: sent.append(text), start + timedelta(seconds=after))
         self.assertEqual(sent, [autorun.relay_text(self.root, TASK)])
 
-    def test_the_reopened_step_is_done_the_note_is_cleared_and_the_run_ends_done(self) -> None:
+    def test_the_reopened_step_is_done_the_agent_removes_the_note_and_the_run_ends_done(self) -> None:
         self.wait()
         self.answer([{"id": "Q1", "option": 0}, {"id": "Q2", "text": "x"}])
         (self.task / "TODO.md").write_text("# TODO\n\n- [x] load [check]\n- [x] clean\n- [x] write (needs: 2) [check]\n", encoding="utf-8")
+        output = self.stop()
+        self.assertEqual(output.get("decision"), "block", output)
+        self.assertIn(autorun.say("autorun.next.needs", step=3, needs="2", task=TASK), output["reason"])
+        self.assertEqual(autorun.steps_of(self.root, TASK)[2]["needs"], [2], "the harness does not remove the note")
+        (self.task / "TODO.md").write_text("# TODO\n\n- [x] load [check]\n- [x] clean\n- [x] write [check]\n", encoding="utf-8")  # the agent checked step 3 and removed the note
+        self.pass_review()  # the whole check, now due
         self.assertNotEqual(self.stop().get("decision"), "block")
         run = self.run_state()
         self.assertEqual((run["state"], run["stopped"]["why"]), ("off", "done"))
-        self.assertEqual(autorun.steps_of(self.root, TASK)[2]["needs"], [], "the checkpoints passed: the note is cleared")
 
     def test_a_question_of_a_checkpoint_reopens_no_step_and_the_run_goes_on_to_done(self) -> None:
         self.prepare(todo="# TODO\n\n- [ ] only step [check]\n")
@@ -2025,17 +2216,15 @@ class WaitingCheckpointTests(AutorunCase):
 
         self.assertEqual([item["verdict"] for item in subagents.view(self.root, TASK)["checkpoints"]], ["pass", "todo"], "the page sees `todo` for a waiting checkpoint")
 
-    def test_a_done_step_in_the_segment_makes_the_checkpoint_due_and_the_push_says_done_or_parked(self) -> None:
+    def test_the_last_checkpoint_waits_while_steps_are_parked_even_when_one_of_its_own_is_done(self) -> None:
         self.begin("x?x?")
         (self.task / "QUESTIONS.md").write_text("# Open questions\n\n- [ ] Q1 (step 2) Who owns it? | took: none\n- [ ] Q2 (step 4) Which terms? | took: none\n", encoding="utf-8")
         self.run_cli("task", "review", "self", "--verdict", "PASS", "--note", "step 1 read against REQ.md")
         found = self.checkpoints()
-        self.assertEqual([(item["after"], item["verdict"], item.get("waiting", False)) for item in found], [(2, "pass", False), (4, "open", False)])
+        self.assertEqual([(item["after"], item["verdict"], item.get("waiting", False)) for item in found], [(2, "pass", False), (4, "todo", True)], "the whole check waits for steps 2 and 4")
         output = self.stop()
-        self.assertEqual(output.get("decision"), "block", output)
-        self.assertIn(autorun.say("autorun.next.review_parked", after=4, next=autorun.say("autorun.next.skip_parked", steps="2, 4") + " " + autorun.taskreview.checkpoint_next(self.root, TASK, self.data(), found[1])), output["reason"])
-        self.assertIn("做完或停靠", output["reason"])
-        self.assertNotIn(autorun.say("autorun.next.review", next="")[:20], output["reason"], "never `Every step is ticked` while a step is parked")
+        self.assertNotEqual(output.get("decision"), "block", output)
+        self.assertEqual(self.run_state()["state"], "questions")
 
     def test_the_answers_reopen_the_steps_and_a_done_step_makes_the_waiting_checkpoint_due_again(self) -> None:
         self.begin("x???")
@@ -2046,7 +2235,11 @@ class WaitingCheckpointTests(AutorunCase):
         autorun.answer(self.root, NAME, [{"id": "Q1", "text": "Dana"}, {"id": "Q2", "text": "one line"}, {"id": "Q3", "text": "three"}], interactive=True)
         self.assertEqual(self.run_state()["state"], "on")
         self.assertEqual([item.get("waiting", False) for item in self.checkpoints()], [False, False], "open steps again: nothing waits")
-        self.ticks("xxxx")
+        self.ticks("xxxx")  # step 3 still carries `(needs: 2)`: the whole check waits for the agent to settle it
+        found = self.checkpoints()
+        self.assertEqual([(item["verdict"], item.get("waiting", False)) for item in found], [("pass", False), ("todo", True)])
+        self.assertIn(autorun.say("autorun.next.needs", step=3, needs="2", task=TASK), self.stop()["reason"])
+        (self.task / "TODO.md").write_text("# TODO\n\n- [x] orders\n- [x] owner [check]\n- [x] sign-off\n- [x] glossary [check]\n", encoding="utf-8")
         found = self.checkpoints()
         self.assertEqual([(item["verdict"], item.get("waiting", False)) for item in found], [("pass", False), ("open", False)])
         self.assertIn("review self", self.stop()["reason"])

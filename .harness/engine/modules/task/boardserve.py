@@ -92,7 +92,7 @@ from . import superact, superbrain, supercontext, superdirect, superfacts, super
 from . import superday, superfiles, superjournal, superlearn, superloops, superrun
 from . import subagents as subagents_state
 from . import taskagents
-from . import accept, autorun, boardacts, boardpairs, autorun_board, boardterm, chatask, chatnew, chatsend, common, gatereview, health, intake, mdtree, task as task_ops, taskarchive, taskboard, taskdesk, taskfiles, taskhtml, taskinbox, taskinsight, taskpropose, tasklife, tasksub, taskreview, vslink
+from . import accept, autorun, planconns, boardacts, boardpairs, autorun_board, boardterm, chatask, chatnew, chatsend, common, gatereview, health, intake, mdtree, task as task_ops, taskarchive, taskboard, taskdesk, taskfiles, taskhtml, taskinbox, taskinsight, taskpropose, tasklife, tasksub, taskreview, vslink
 from . import ready as readiness
 from . import callrecord, perfreview, reachcheck
 from .common import CommandError
@@ -3934,7 +3934,8 @@ class Board:
             result["next"], result["chat_stopped"] = stopped["next"], stopped["chat_stopped"]
         if refused is not None:
             needs = list(getattr(refused, "needs", None) or [])
-            result["refused"] = {"autorun": str(refused), "needs": needs, "ask": autorun.ask_text(needs)}  # what the window shows: the reason in plain words, and the text its button sends to the agent ("" without a button)
+            shut = planconns.closed(self.root, task_ops.resolve(self.root, task), task_ops.read(self.root, task) or {}) if "conn" in needs else []
+            result["refused"] = {"autorun": str(refused), "needs": needs, "ask": autorun.ask_text(needs, line_missing="conn" in needs and not shut), "conns": bool(shut)}  # what the window shows: the reason in plain words, and the text its button sends to the agent ("" without a button)
         if want is not None or refused is not None:  # the switches were read before the run started or stopped: the status is read again
             now = task_ops.read(self.root, task)
             result["subagents"] = subagents_state.status_of(now, running=autorun.open_workers(now), root=self.root, task=task)
@@ -3947,7 +3948,8 @@ class Board:
             now = task_ops.read(self.root, task_ops.resolve(self.root, task)) or {}
             if not autorun.is_live(now):
                 needs = autorun.needs(self.root, task_ops.resolve(self.root, task), now)
-                found["status"]["autorun_needs"] = {"needs": needs, "words": autorun.requirements(self.root, task_ops.resolve(self.root, task), now, page=True), "ask": autorun.ask_text(needs), "conns": "conn" in needs} if needs else None
+                shut = planconns.closed(self.root, task_ops.resolve(self.root, task), now) if "conn" in needs else []  # the plan's connections that are not open: the window offers Open connections
+                found["status"]["autorun_needs"] = {"needs": needs, "words": autorun.requirements(self.root, task_ops.resolve(self.root, task), now, page=True), "ask": autorun.ask_text(needs, line_missing="conn" in needs and not shut), "conns": bool(shut)} if needs else None
         except Exception:  # noqa: BLE001 - a helper: the window then learns it from the refusal of Apply
             pass
         return found

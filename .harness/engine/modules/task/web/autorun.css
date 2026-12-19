@@ -39,6 +39,7 @@
 .ar-segs i.ok{background:var(--good-dot)}
 .ar-segs i.go{background:var(--run)}
 .ar-segs i.park{background:transparent;border:2px solid var(--hot-dot)}
+.ar-segs i.drop{background:linear-gradient(var(--muted,#8a8f98),var(--muted,#8a8f98)) center/100% 2px no-repeat}
 .ar-segs i.nv{background:repeating-linear-gradient(135deg,var(--good-dot) 0 3px,transparent 3px 6px);border:1px solid var(--good-line)}
 @keyframes arpulse{50%{opacity:.45}}
 @media (prefers-reduced-motion:no-preference){.ar-segs i.go,.ar-row .dot.go{animation:arpulse 1.6s ease-in-out infinite}}

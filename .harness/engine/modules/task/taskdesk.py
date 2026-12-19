@@ -760,7 +760,7 @@ def desk(root: Path, name: str, served: Any = (), trace_tree: bool = True) -> Di
     data = tasks.read(root, task) or {}
     docs = documents(root, task)
     steps = autorun.steps_of(root, task)  # the same steps the engine counts: the template's `<step 1>` is not one (B63)
-    done, total = sum(1 for step in steps if step["done"]), len(steps)
+    done, total = sum(1 for step in steps if step["done"]), len([step for step in steps if not step.get("dropped")])
     report = common.task_report_file(root, name, common.REPORT_HTML)
     review, events = reviews(root, task, data), history(data)
     listed, changes_view = taskfiles.listing(root, task), changed(root, task, data)

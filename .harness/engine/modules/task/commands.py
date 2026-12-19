@@ -8,6 +8,7 @@
   task subagents set|status                  the Subagents switches of the task: independent checks, workers at once, one Credits limit; set is a person (subagents.py)
   task pause|resume                          a person puts a task aside and takes it back (tasklife.py)
   task handoff tests|run --env E | clear     the agent hands the tests of an environment, or a run before the write-back, to the person; the board says it waits (tasklife.py)
+  task conns <task> <name>...|--none         the plan's `Connections:` line (planconns.py)
   task approve-plan|confirm-req|approve-promote|recover  a person at a terminal
   task review start|status|self|after        independent checks, `[review]=n` (taskreview.py); after: of a closed task; set|extend|waive|dismiss: a person at a terminal
   task snapshot list|prune                   the copies made at the gates (tasksnap.py)
@@ -26,8 +27,8 @@ from core.lazywork import LazyModule
 from core.paths import cli_command, repo_root
 
 
-accept, autorun, boardbg, boardserve, common, intake, kbsetup, perfreview, perfroll, taskarchive, refs, task, runrecord, subagents, task_report, taskboard, taskfork, taskpropose, tasklife, taskqueue, taskreview, tasksnap, testdefects, testrecord, ticketnotes = (
-    LazyModule("." + name, __package__) for name in "accept autorun boardbg boardserve common intake kbsetup perfreview perfroll taskarchive refs task runrecord subagents task_report taskboard taskfork taskpropose tasklife taskqueue taskreview tasksnap testdefects testrecord ticketnotes".split()
+accept, autorun, boardbg, boardserve, common, intake, kbsetup, perfreview, perfroll, planconns, taskarchive, refs, task, runrecord, subagents, task_report, taskboard, taskfork, taskpropose, tasklife, taskqueue, taskreview, tasksnap, testdefects, testrecord, ticketnotes = (
+    LazyModule("." + name, __package__) for name in "accept autorun boardbg boardserve common intake kbsetup perfreview perfroll planconns taskarchive refs task runrecord subagents task_report taskboard taskfork taskpropose tasklife taskqueue taskreview tasksnap testdefects testrecord ticketnotes".split()
 )
 approval, render, starticon, targets = (LazyModule(name, __package__) for name in "core.approval core.render core.starticon core.targets".split())
 # What the parser shows of some of them (same values as taskboard.DEFAULT_REFRESH, intake.PASTE_KINDS, taskpropose.KINDS and taskpropose.THIS; test_cli_imports and test_task_propose compare them)
@@ -322,6 +323,11 @@ def register_task(subparsers: Any) -> None:
     approve = with_force(add("approve-plan", "the person approves PLAN.md (terminal only; refused while the agent is at work)", guarded("task approve-plan", lambda a: task.approve_plan(repo_root(), a.task))))
     approve.set_defaults(person_only=True)
     with_force(add("confirm-req", "the person confirms REQ.md says what they meant (terminal only); the harness fills the confirmation line", guarded("task confirm-req", lambda a: task.confirm_req(repo_root(), a.task)))).set_defaults(person_only=True)
+    conns = commands.add_parser("conns", help="write the `Connections:` line of PLAN.md: the connections the plan's steps use (names from `harness connections`), or --none; a changed plan is approved again by the person")
+    conns.add_argument("task", help="the task folder (or just its name)")
+    conns.add_argument("names", nargs="*", help="connection names of this copy, separated by spaces; a connection that opens by linked items is not named")
+    conns.add_argument("--none", action="store_true", help="no step uses a connection")
+    conns.set_defaults(handler=lambda a: planconns.write(repo_root(), a.task, a.names, a.none))
     fetch = add("fetch", "copy files of a target repository's base branch into DEV/<repo>/<path> (with --read: READ/<repo>/<path>, to read only); or, with --from, a script run on a server into DEV/_server/<path>", lambda a: task.fetch(repo_root(), a.task, a.paths, a.overwrite, a.rebase, a.source, a.read))
     fetch.add_argument("paths", nargs="+", help="<repo>/<path>: a file or a folder; with --from: one _server/<path>")
     fetch.add_argument("--from", dest="source", default="", help="the script as it is now on the server (put in REF/, or on a share): the base of DEV/_server/<path>, never promoted")

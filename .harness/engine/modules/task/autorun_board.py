@@ -207,7 +207,7 @@ def card(root: Path, task: str) -> Dict[str, Any]:
     checkpoint = dict(here, review=here["n"] if here["kind"] == "review" else 0) if here is not None else None  # `review` is what the page's check row reads: n, or 0 for a self-check
     return {
         "task": task, "autorun": found["autorun"], "has_run": bool(run.get("started_at")), "show": bool(run.get("started_at")) and (on or (ended is not None and (now - ended).total_seconds() < RECENT_S)),
-        "done": found["steps_done"], "parked": found["parked"], "left": len(open_left), "total": found["steps_total"],
+        "done": found["steps_done"], "parked": found["parked"], "dropped": found["dropped"], "left": len(open_left), "total": found["steps_total"],
         "current": {"n": pick["n"], "text": pick["text"][:TEXT_SHOWN], "model": pick["model"]} if pick and on else None,
         "parallel": found["parallel"], "running": [{"n": row["step"], "text": row["text"], "model": row["model"], "call": row["call"]} for row in running] if on else [],
         # 1.9.7: budget_add, an old run's own limit, stops counting once the task has a limit of its own (autorun.own_budget)

@@ -16,7 +16,7 @@ A step you cannot settle is **parked**: mark it `[?]`, write the question into `
 | The checks of a checkpoint are used up | The harness parks it and writes the question `(check N)`. Go on; do not check it again. The person's answer gives it more checks |
 | You want to change `PLAN.md` | It is refused in autorun. Write the change as a question; mark the steps it touches `[?]` |
 | A step needs a run outside the harness | `harness task handoff run` parks it with a question; go on |
-| A step leans on a parked one | Do it, and end its line with `(needs: <n>)`. It is not parked. When step `<n>` is done or dropped, check this step against its result, fix it if needed, remove the note yourself and add one line to `LOG.md` |
+| A step leans on a parked one | It is not parked: do it, and end its line with `(needs: <n>)` ("Needs" in [SKILL.md](../SKILL.md)) |
 | The person says a step is not needed | Only then: change its line to `- [-] <step> (dropped: <why>)`. Never drop a step by your own choice: park it with a question |
 
 ## Stop the run

@@ -39,11 +39,11 @@ class PlaceTests(unittest.TestCase):
         self.assertEqual(thinkroute.lines(40000, {})["new"], 80000.0)  # a task that reads much back: the line goes up with it
         self.assertEqual(thinkroute.lines(40000, {})["compact"], 158000.0)  # F not measured: the default of a main chat, 58k
 
-    def test_the_lines_follow_the_fixed_start_of_the_chat_and_a_number_of_the_person_still_wins(self) -> None:
+    def test_the_lines_follow_the_fixed_start_of_the_chat_and_a_caller_may_give_its_own(self) -> None:
         for kind, head in (("main", 58000), ("worker", 8000), ("reviewer", 7500)):  # step 0: what each kind of chat holds before its first message
             got = thinkroute.lines(18000, {}, float(head))
             self.assertEqual((got["compact"], got["new"]), (45000.0 + head, max(36000.0, head)), kind)
-        self.assertEqual(thinkroute.lines(18000, {"compact_plus": 20000, "new_floor": 90000}, 58000.0), {"compact": 65000.0, "new": 90000.0})  # the policy's own numbers win
+        self.assertEqual(thinkroute.lines(18000, {"compact_plus": 20000, "new_floor": 90000}, 58000.0), {"compact": 65000.0, "new": 90000.0})  # a caller's own lines (`superspare`); the policy has no such key (`thinkfacts.rules` drops them)
 
     def test_a_wake_of_autorun_may_go_to_a_new_chat_a_message_of_the_person_may_not(self) -> None:
         self.assertEqual((self.at(autorun=True, wake=True)["chat"], self.at(autorun=True, wake=True)["reason"]), ("new", "cold_long"))

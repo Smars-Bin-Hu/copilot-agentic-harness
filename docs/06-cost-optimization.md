@@ -260,7 +260,7 @@ The shares cannot be added. Together they come to about 71% on that task (56% to
 | Re-open (cold chat) | the larger of 2 × R and F | 58,000 |
 | Compaction (warm chat) | 2.5 × R + F | 103,000 |
 
-Before 1.9.6 the two numbers were fixed (60,000 and 55,000), about the size of F at the time. A `compact_plus` or `new_floor` you write in the policy still wins over F.
+Before 1.9.6 the two numbers were fixed (60,000 and 55,000), about the size of F at the time. The policy has no key for them: the harness measures F for each chat.
 
 R cannot be known in advance. The harness takes what the newest chat of the task held at its first call, less the fixed start; with no chat yet, 18,000; never less than the size of the task's own files. The lines are set high so that a wrong R does not turn the decision on a small chat, where little can be saved anyway. A new chat also needs a good handover: `TASK.md` written since the last turn began. Without it the cold chat is kept. That mark says the state was written, not that it is complete. The board never moves a chat while the agent works, and messages you type in the VS Code editor do not go through it. Under autorun it moves a chat in two cases only: autorun's own wake of a chat that has gone cold (below) and a chat whose gate does not start; a message of yours into an autorun chat is never moved.
 

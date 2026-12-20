@@ -151,8 +151,8 @@ class DialogTests(unittest.TestCase):
     def test_close_with_steps_left_is_a_card(self) -> None:
         found = self.one("close " + A, act(A, "close"), open_row(A, todo_left=2))
         self.assertEqual((found["verdict"], found["why"]), ("card", "todo"))
-        found = self.one("close " + A + " it is done", act(A, "close"), open_row(A))
-        self.assertEqual((found["verdict"], found[ "calls"]), ("do", [{"path": "/api/close", "body": {"task": A, "reason": "close " + A + " it is done"}}]))
+        found = self.one("close " + A + " and task-b, archive task-c", act(A, "close", text="the person dropped it"), open_row(A))
+        self.assertEqual((found["verdict"], found[ "calls"]), ("do", [{"path": "/api/close", "body": {"task": A, "reason": "the person dropped it"}}]))  # B2: the agent's reason, never the person's sentence (it speaks to Super and names other tasks)
 
     def test_archive_without_a_remembered_folder_is_a_card(self) -> None:
         for facts in ({}, {"archive_to": ""}, {"archive_to": "  "}, None):
@@ -301,7 +301,7 @@ class CallTests(unittest.TestCase):
             ("stop", f"stop {A}", act(A, "stop"), open_row(A, state="working"), [("/api/stop", {"task": A})]),
             ("pause", f"pause {A}", act(A, "pause"), open_row(A), [("/api/act", {"action": "pause", "task": A, "step": "act"})]),
             ("resume", f"resume {A}", act(A, "resume"), open_row(A, paused_since="x"), [("/api/act", {"action": "resume", "task": A, "step": "act"})]),
-            ("close", f"close {A}", act(A, "close"), open_row(A), [("/api/close", {"task": A, "reason": f"close {A}"})]),
+            ("close", f"close {A}", act(A, "close"), open_row(A), [("/api/close", {"task": A, "reason": ""})]),
             ("archive", f"archive {A}", act(A, "archive"), closed_row(A), [("/api/archive", {"tasks": [A], "to": "/archive", "remember": False, "step": "act"})]),
             ("accept", f"accept {A}", act(A, "accept"), open_row(A), [("/api/act", {"action": "accept", "task": A, "step": "act"})]),
             ("autorun off", f"autorun off {A}", act(A, "autorun off"), open_row(A, autorun=True), [("/api/autorun/stop", {"task": A})]),

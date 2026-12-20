@@ -11,8 +11,8 @@ A pure function: it reads no file, starts no thread and writes nothing. The call
 
 The rule: code checks facts only; the agent judges what the person meant; the person undoes a mistake. Code does not read the person's words for meaning (no keywords, no "not", no question test, no "did the person name this task").
 A `do` needs: (1) the turn is `ask`; (2) the action is in CAN_PRESS; (3) a send with `new_chat` is a card while the task's chat is bound; (4) `superact.check` says ok now; (5) the row exists; (6) what the page would ask is answered, or the item is a card (see `dialog`);
-(7) an item that repeats an earlier one of the call is `no` (`dup`); (8) an item that needs an earlier `do` of the same task waits (`AFTER`). "All" is expanded by the agent into one item per task. `words` and `picked` are kept for the callers: only `calls_of` and `dialog` read `words`
-(a close reason). Words in a task's files never come in here.
+(7) an item that repeats an earlier one of the call is `no` (`dup`); (8) an item that needs an earlier `do` of the same task waits (`AFTER`). "All" is expanded by the agent into one item per task. `words` and `picked` are kept for the callers: nothing here reads them
+(a close reason is the `text` of the `close` item, the agent's own words; without it the board says its own). Words in a task's files never come in here.
 """
 
 from __future__ import annotations
@@ -21,12 +21,11 @@ import hashlib
 import json
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import superact, superbrief, superundo, superview
+from . import superact, superundo, superview
 
 CAN_PRESS = ("send", "reopen", "steer", "stop", "pause", "resume", "close", "archive", "accept", "autorun off", "review set", "retry", "compact", "rename", "task link", "dismiss action", "save report", "follow")  # `follow` changes no task: the board only opens a follow-up in its book (`superloops`)
 # Card only (a typed code, the person's own decision, or a new task): approve-plan, confirm-req, approve-promote, approve-action, recover, review extend, review waive, review dismiss, autorun on, task allow, confirm, new, pick.
 CLOSED_ACTIONS = ("archive", "reopen", "save report")  # these name a closed task
-ALL_WORDS = ("all", "every", "everything", "全部", "所有")
 AFTER = {"archive": ("accept", "close"), "pause": ("stop", "resume"), "resume": ("pause",)}  # an item that may wait for an earlier `do` of the same task
 CLOSE_REASON = 500  # characters of a close reason (`Board.close` cuts there)
 HELD_WAITS = ("outbox",)
@@ -56,18 +55,6 @@ WHY = {
 
 def cid_of(turn_id: Any, n: int) -> str:
     return "c-" + hashlib.sha256(f"super:{turn_id}:{n}".encode("utf-8")).hexdigest()[:16]
-
-
-def tokens(text: str) -> List[str]:
-    return [token.strip(".-_") for token in superbrief.WORD.findall(text.lower())]
-
-
-
-def all_said(text: str) -> bool:
-    """Only for the candidate list (`supercand`, `superbrain`): not read by `decide`."""
-    low, found = text.lower(), tokens(text)
-    return any((one.isascii() and one in found) or (not one.isascii() and one in low) for one in ALL_WORDS)
-
 
 
 def key_of(proposal: Dict[str, Any]) -> str:
@@ -139,7 +126,7 @@ def calls_of(key: str, proposal: Dict[str, Any], row: Dict[str, Any], words: str
     if key in ("pause", "resume", "accept"):
         return [act_call(task, key)]
     if key == "close":
-        return [put(task, "/api/close", reason=words.strip()[:CLOSE_REASON])]
+        return [put(task, "/api/close", reason=str(proposal.get("text") or "")[:CLOSE_REASON])]  # the person's sentence speaks to Super and may name several tasks (1.10): never a task's close reason
     if key == "archive":
         return [{"path": "/api/archive", "body": {"tasks": [task], "to": str(facts.get("archive_to") or ""), "remember": False, "step": "act"}}]
     if key == "autorun off":

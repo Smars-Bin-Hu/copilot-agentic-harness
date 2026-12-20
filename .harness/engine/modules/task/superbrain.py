@@ -1123,21 +1123,18 @@ class Brain:
             parts.append(REPORT_HOW + "\n" + skill.strip()[:REPORT_SKILL_CHARS])
         return "\n\n".join(parts)
 
-    def briefs(self, found: Dict[str, Any], view: Dict[str, Any], words: str, rec: Optional[Dict[str, Any]] = None, about: str = "", again: bool = False, picked: Optional[Dict[str, str]] = None) -> str:
+    def briefs(self, found: Dict[str, Any], view: Dict[str, Any], words: str, rec: Optional[Dict[str, Any]] = None, about: str = "", again: bool = False, who: Optional[Dict[str, Any]] = None) -> str:
         """The briefs of the tasks that get one (`superbrief.chosen`: the ones the words name, and the top waiting one; for the summary only that one). Empty text when none.
         1.9.20: every task the words name gets a brief (no limit for the named ones), and, with `rec` given and no relay (`about`), what its chat said in its last turn (`superchats`); `self.chats_given` then holds
-        what was given, for the exchange. `again`: give the chats' text whole even when this chat had it (the chat is made anew). `picked` (`{ref, task}`, the candidate the person pressed): that task
-        is named, and the words of `ref` name no other task (1.10, walk W7-04: the turn carried the brief of the task not picked and none of the picked one)."""
+        what was given, for the exchange. `again`: give the chats' text whole even when this chat had it (the chat is made anew). `who` (`supercand.find` of this turn): who the words name, the picked task
+        first. Who is named is decided there, once, for the briefs and for the candidate line (1.10, walk W7-04: the turn carried the brief of the task not picked and none of the picked one)."""
         rows = found.get("rows") if isinstance(found, dict) else None
         items = view.get("items") or []
-        chosen = superbrief.chosen(words, rows or [], str(items[0]["task"]) if items else "", only_waiting=not words, everyone=superexec.all_said(words), order=[str(item["task"]) for item in items])
-        open_rows = [row for row in rows or [] if isinstance(row, dict) and row.get("status") == "open"]
-        pick = picked_of(picked)
-        chose = [row for row in open_rows if pick and superview.name_of(row) == pick["task"]][:1]
-        named = superbrief.named(re.sub(r"\s+".join(map(re.escape, pick["ref"].split())), " ", words, count=1, flags=re.IGNORECASE) if chose else words, open_rows) if words else []  # the ref as `supercand` finds it
-        named = chose + [row for row in named if row not in chose]
-        if chose:
-            chosen = [row for row in chosen if row in named or row not in superbrief.named(pick["ref"], open_rows)]
+        open_rows = {superview.name_of(row): row for row in rows or [] if isinstance(row, dict) and row.get("status") == "open"}
+        said = [str(name) for name in (who or {}).get("named") or []]
+        pick = str(((who or {}).get("picked") or {}).get("task") or "")
+        named = [open_rows[name] for name in ([pick] if pick in said else []) + [name for name in said if name != pick] if name in open_rows]
+        chosen = superbrief.chosen(words, rows or [], str(items[0]["task"]) if items else "", only_waiting=not words, said=named)
         chosen = named + [row for row in chosen if row not in named]
         out = [f"Brief of {superview.name_of(row)}:\n{superbrief.brief(self.root, row)}" for row in chosen]
         self.chats_given = {}
@@ -1181,21 +1178,22 @@ class Brain:
             except Exception:  # noqa: BLE001 - no digest, no turn
                 return {"ok": False, "why": "error"}
             self.sending = True
+        who_named = supercand.find(words, found.get("rows"), picked)  # who the words name: once, for the briefs and for the candidate line (it never raises)
         try:
-            more = "" if kind in (superstops.KIND, "redo", superlearn.KIND) else self.report_briefs(found, view) if kind == "report" else self.briefs(found, view, words, rec, about, picked=picked)  # a stop turn carries the briefs of its own tasks (its request holds them)
+            more = "" if kind in (superstops.KIND, "redo", superlearn.KIND) else self.report_briefs(found, view) if kind == "report" else self.briefs(found, view, words, rec, about, who=who_named)  # a stop turn carries the briefs of its own tasks (its request holds them)
         except Exception:  # noqa: BLE001 - a brief must never stop a turn
             more = ""
         given = dict(getattr(self, "chats_given", None) or {}) if more and kind not in (superstops.KIND, "redo", superlearn.KIND, "report") else {}  # 1.9.20: the chats' text this turn carries, kept on the exchange
         more_again = more
         if given and rec.get("chat"):
             try:
-                more_again = self.briefs(found, view, words, rec, about, again=True, picked=picked)  # for a chat the host lost and that is made again: it has seen nothing
+                more_again = self.briefs(found, view, words, rec, about, again=True, who=who_named)  # for a chat the host lost and that is made again: it has seen nothing
             except Exception:  # noqa: BLE001
                 more_again = more
         who = ""
         if kind == "ask" and words:
             try:
-                who = supercand.line(supercand.find(words, found.get("rows"), picked))  # who the words may mean, or the candidate the person pressed: the agent's rules know these two lines
+                who = supercand.line(who_named)  # who the words may mean, or the candidate the person pressed: the agent's rules know these two lines
             except Exception:  # noqa: BLE001 - a helper: no line
                 who = ""
         context = self.context(rec, kind, found)  # the stable block, the last exchanges of a new chat, the lines made by code

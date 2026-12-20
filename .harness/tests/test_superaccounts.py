@@ -31,11 +31,6 @@ class AskLink(FakeLink):
         self.bound: Dict[str, Any] = {TASK_PATH: {"chat": "task-chat"}}
         self.chats: Dict[str, Any] = {"task-chat": {"state": {"turns": [], "activeTurn": None, "queuedMessages": []}}}
 
-    def task_turn_ends(self, turn: str, credits: Any) -> None:
-        done: Dict[str, Any] = {"id": turn, "state": "complete", "message": {"text": "x"}, "responseParts": [{"kind": "markdown", "id": "m", "content": "Step 2 waits for the plan."}]}
-        done["usage"] = {"_meta": {"copilotUsage": {"totalNanoAiu": int(credits * NANO)}}} if credits is not None else None
-        self.chats["task-chat"]["state"]["turns"].append(done)
-
 
 def journal_turns(root: Any) -> List[Dict[str, Any]]:
     return [line for line in superjournal.read(root, superhome.local_day())["lines"] if line["kind"] == "turn"]
@@ -55,9 +50,13 @@ class AccountCase(BrainCase):
     def accounts(self) -> Dict[str, Any]:
         return self.brain.talk()["accounts"]
 
-    def ask_a_task(self, turn: str = "task-turn-1") -> None:
+    def old_ask(self, state: str = "answered", credits: Any = 0.5) -> None:
+        """An entry of `asks` as an older harness left it: nothing makes one any more, and the record is read as it is."""
         rec = self.brain.load()
-        rec["asks"].append({"id": "ask-1", "task": TASK_NAME, "path": TASK_PATH, "text": "status?", "at": "t", "state": "sent", "turn": turn, "answer": "", "answer_at": "", "end": "", "sent": "x", "sent_ts": time.time()})
+        entry = {"id": "ask-1", "task": TASK_NAME, "path": TASK_PATH, "text": "status?", "at": "t", "state": state, "turn": "task-turn-1", "answer": "", "answer_at": "", "end": "", "sent": "x", "sent_ts": time.time()}
+        if state != "sent":
+            entry.update(credits=credits, end="complete")
+        rec["asks"].append(entry)
         self.brain.save(rec)
 
 
@@ -67,8 +66,7 @@ class TotalsTests(AccountCase):
         self.assertEqual(len(notes.update({"items": [{"task": TASK_NAME, "why": "plan", "since": "2026-11-29T10:00:00Z", "title": "Plan waits"}], "mates": [{"task": TASK_NAME, "state": "you"}]})), 1)
         self.assertEqual(self.brain.ask("what first?"), {"ok": True})
         self.link.finish("This one.", credits=0.24)
-        self.ask_a_task()
-        self.link.task_turn_ends("task-turn-1", 0.5)
+        self.old_ask()
         talk = self.brain.talk()
         found = superaccounts.totals(self.brain.load(), notes.today())
         self.assertEqual(found["code"], {"n": 1})
@@ -202,27 +200,20 @@ class HistoryTests(AccountCase):
 
 
 class AskedTests(AccountCase):
-    def test_an_ask_to_a_task_keeps_the_cost_of_the_tasks_turn_and_writes_one_asked_line(self) -> None:
-        self.ask_a_task()
-        self.link.task_turn_ends("task-turn-1", 0.5)
+    def test_an_old_ask_that_ended_is_counted_with_the_cost_it_holds(self) -> None:
+        self.old_ask()
         talk = self.brain.talk()
         self.assertEqual((talk["asks"][0]["state"], talk["asks"][0]["credits"]), ("answered", 0.5))
         self.assertEqual(superaccounts.of_ask(talk["asks"][0]), {"layer": "asked", "task": TASK_NAME, "credits": 0.5})
-        self.brain.talk()
-        lines = journal_turns(self.root)
-        self.assertEqual([(line["layer"], line["task"], line["cost"], line["turn"]) for line in lines], [("asked", TASK_NAME, 0.5, "task-turn-1")])
         self.assertEqual(talk["accounts"]["asked"], {"n": 1, "credits": 0.5})
 
-    def test_a_turn_whose_usage_the_link_does_not_hold_has_none(self) -> None:
-        self.ask_a_task()
-        self.link.task_turn_ends("task-turn-1", None)
+    def test_an_old_ask_with_no_known_cost_has_none(self) -> None:
+        self.old_ask(credits=None)
         talk = self.brain.talk()
-        self.assertEqual((talk["asks"][0]["state"], talk["asks"][0]["credits"]), ("answered", None))
         self.assertEqual(talk["accounts"]["asked"], {"n": 1, "credits": None})
-        self.assertEqual([(line["layer"], line["cost"]) for line in journal_turns(self.root)], [("asked", None)])
 
-    def test_an_ask_that_is_still_open_has_no_account_yet(self) -> None:
-        self.ask_a_task()
+    def test_an_old_ask_that_is_still_open_has_no_account(self) -> None:
+        self.old_ask(state="sent")
         talk = self.brain.talk()
         self.assertNotIn("credits", talk["asks"][0])
         self.assertEqual(talk["accounts"]["asked"], {"n": 0, "credits": 0.0})

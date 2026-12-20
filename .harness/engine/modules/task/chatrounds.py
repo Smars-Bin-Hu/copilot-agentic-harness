@@ -265,12 +265,6 @@ def head_of(prompt: str) -> str:
     return text if len(text) <= HEAD_CHARS else text[:HEAD_CHARS - 1].rstrip() + "…"
 
 
-def _source_of_head(head: Any) -> str:
-    """1.9.3: who said a round, from its head (the prompt on one line, cut at `HEAD_CHARS`): `person`, `board` or `agent`."""
-    text = str(head or "")
-    return promptsource.source_of(text, cut=text.endswith("\u2026"))
-
-
 def listing(root: Path, task: str) -> List[Dict[str, Any]]:
     """For the list: one short line each, oldest first. `n` is the place of the round: the page asks for the whole round by it. `seconds` and `aiu` (credits) are None when not known.
     A round of the board's own stream is listed from its position index (`streamindex`), without reading the stream's lines; when the index cannot be used, from the file as before."""
@@ -278,13 +272,12 @@ def listing(root: Path, task: str) -> List[Dict[str, Any]]:
 
 
 def _faces(root: Path, task: str, rows: List[Dict[str, Any]], key: str = "head") -> List[Dict[str, Any]]:
-    """1.9.9: a round the super agent started is `super` (`promptsource.by_super`); a New task first message shows the person's words only, a first message its words without the `/skill ` call (`shown`)."""
-    sends = promptsource.super_sends(root, task)
+    """Who said each round (`source`: `promptsource.origin_of`, the record of what the board sent first, then the text; a head cut at `HEAD_CHARS` ends with an ellipsis). 1.9.9: a New task first
+    message shows the person's words only, a first message its words without the `/skill ` call (`shown`)."""
+    sent = promptsource.sends(root, task)
     for row in rows:
-        if row.get("source") not in (promptsource.PERSON, promptsource.BOARD):
-            continue
-        if promptsource.by_super(sends, row.get(key), copilot_events.seconds(row.get("at"))):
-            row["source"] = promptsource.SUPER
+        text = str(row.get(key) or "")
+        row["source"] = promptsource.source_of(text, key == "head" and text.endswith("\u2026"), copilot_events.seconds(row.get("at")), sent)
         words = promptsource.shown(row.get(key))
         if words:
             row["shown"] = head_of(words) if key == "head" else words
@@ -298,14 +291,12 @@ def _listing(root: Path, task: str) -> List[Dict[str, Any]]:
             held = _indexed(root, task)
             if held is not None:
                 return [{"n": number, "at": entry["at"], "head": entry["s"]["head"], "tools": entry["s"]["tools"], "replies": entry["s"]["replies"],
-                         "seconds": took({"at": entry["at"], "end": entry["s"]["end"]}), "aiu": None, "compact": False,
-                         "source": _source_of_head(entry["s"]["head"])} for number, entry in enumerate(held[1])]
+                         "seconds": took({"at": entry["at"], "end": entry["s"]["end"]}), "aiu": None, "compact": False} for number, entry in enumerate(held[1])]
         except Exception:  # noqa: BLE001 - a cache: the file is read as before
             pass
         found = of_stream(root, task)
     return [dict({"n": number, "at": item["at"], "head": head_of(item["prompt"]), "tools": len(item["tools"]), "replies": len(item["texts"]),
-                  "seconds": took(item), "aiu": round(item["aiu"], 1) if isinstance(item.get("aiu"), (int, float)) else None, "compact": bool(item.get("compact")),
-                  "source": promptsource.source_of(item["prompt"])}, **({"subs": len(item["subs"])} if item.get("subs") else {}))  # `subs`: how many subagent calls it holds, only when it holds some
+                  "seconds": took(item), "aiu": round(item["aiu"], 1) if isinstance(item.get("aiu"), (int, float)) else None, "compact": bool(item.get("compact"))}, **({"subs": len(item["subs"])} if item.get("subs") else {}))  # `subs`: how many subagent calls it holds, only when it holds some
             for number, item in enumerate(found)]
 
 
@@ -352,7 +343,7 @@ def _whole(number: int, item: Dict[str, Any]) -> Dict[str, Any]:
     for name in item["tools"]:
         tools[name] = tools.get(name, 0) + 1
     return {"n": number, "at": item["at"], "prompt": item["prompt"], "texts": [mdtree.parse(text)["blocks"] for text in item["texts"]], "tools": tools, "cut": bool(item.get("cut")),
-            "compact": item.get("compact"), "source": promptsource.source_of(item["prompt"]),
+            "compact": item.get("compact"),
             "subs": [_sub_out(one) for one in item.get("subs") or [] if isinstance(one, dict)]}  # {removed}: the messages Copilot summed up; None for a message
 
 

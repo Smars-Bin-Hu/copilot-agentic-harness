@@ -84,7 +84,7 @@ def old_listing(root: Path, task: str) -> List[Dict[str, Any]]:
     """What the list was before the index: the rounds of the whole file."""
     return [{"n": number, "at": item["at"], "head": chatrounds.head_of(item["prompt"]), "tools": len(item["tools"]), "replies": len(item["texts"]),
              "seconds": chatrounds.took(item), "aiu": None, "compact": False,
-             "source": promptsource.source_of(item["prompt"])} for number, item in enumerate(chatrounds.of_stream(root, task))]  # 1.9.3: from the whole prompt; the index gives it from the head
+             "source": promptsource.source_of(item["prompt"])} for number, item in enumerate(chatrounds.of_stream(root, task))]  # from the whole prompt; the list gives it from the head
 
 
 class CountingOpen:
@@ -149,7 +149,7 @@ class IndexCase(unittest.TestCase):
         self.assertEqual(chatrounds.listing(self.root, TASK), was, note)
         rounds = chatrounds.of_stream(self.root, TASK)
         for number, item in enumerate(rounds):
-            expected = chatrounds._whole(number, item)
+            expected = dict(chatrounds._whole(number, item), source=promptsource.source_of(item["prompt"]))  # `one` says who said it (`_faces`)
             self.assertEqual(chatrounds.one(self.root, TASK, number), expected, "%s round %d" % (note, number))
             found = {"at": item["at"], "prompt": item["prompt"]}
             full = chatstream.turn_of_round(chatstream.read(self.root, TASK)["turns"], found["at"], found["prompt"])

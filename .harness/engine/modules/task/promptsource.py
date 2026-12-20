@@ -7,11 +7,16 @@ list of openings (`web/live.js`); here is the one table, and the server says the
   MESSAGE_KEYS   the keys of the message tables (`core/messages.<lang>.json`) that can enter a chat as a user prompt, each with its source. Every block reason of the Stop hook (`handler.py`) and every
                  text the board sends is listed (a test walks the table and the sources of both).
   FIXED          the texts that are Python constants (`chatsend.TEMPLATES`, the compact mark, the first message of a new chat, a command to run) and the call messages of an agent to its subagents.
-  source_of      the source of one prompt: its text is matched, in both languages, with the templates (a `{placeholder}` is a wildcard); a text that matches nothing is the person's.
+  origin_of      the one answer to "who said this prompt": what the board recorded when it sent it (`.task/sent.jsonl`, `sends`: the same opening, near in time), else the template its text begins
+                 with, in both languages (a `{placeholder}` is a wildcard), else the person's. One word of ORIGINS; `SOURCE_OF` gives the face of each (`source_of`).
 
 1.9.9 (the person): two texts the board sends are the person's: the first message of a task made with New task (`chatnew.first`; the page shows only the words after
 `What to do:`, `shown`), and the go-on words of "Go on in a new chat" (`board.go.words`), unless the board moved the task by itself (the words then carry the head start of `superbrief.handover`).
-A message the super agent sent is `super`: `.task/sent.jsonl` says `by: super` (`super_sends`, `by_super`: the same opening, sent within `SUPER_WINDOW` seconds of the turn).
+A message the super agent sent is `super`: `.task/sent.jsonl` says `by: super`.
+
+One answer (2026-12-20): the performance report matched the record with its own rule and never read the templates, the rounds and the Live stream read the templates and the record only for `super`,
+and the three disagreed on the same prompt (an autorun relay was "typed in the editor" in the report). They all ask `origin_of` now. A turn id is not used: a first message, a steer and an autorun
+relay carry none in the record, and Copilot's own record has none at all (measured on 81 turns of real chats: 32 with an id, all of them found by opening and time as well).
 
 The match is bounded (the text is cut at `MAX_TEXT` characters, the pieces of a template are looked for one after the other with `str.find`, no backtracking) and any problem answers `person`.
 A template is matched from the start of the prompt: a block that joins several reasons begins with one of them. `cut`: the text is a head cut at some length (the list of rounds): the pieces that fit are enough
@@ -23,7 +28,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
-from core import messages
+from core import messages, redact
 
 from . import chatsend
 
@@ -32,6 +37,10 @@ BOARD = "board"
 AGENT = "agent"
 SUPER = "super"
 SOURCES = (PERSON, BOARD, AGENT, SUPER)
+# The one vocabulary. person: typed on the board. editor: the person's too, on no line of the record. create: the board's opening of a task, the person's words in it. relay: the board passed something on
+# (an approval, autorun). wake: the board woke the agent with a decision. harness: a Stop hook kept the agent going. agent: the main agent's call of a subagent.
+SOURCE_OF = {"person": PERSON, "editor": PERSON, "create": PERSON, "relay": BOARD, "wake": BOARD, "compact": BOARD, "harness": BOARD, "super": SUPER, "agent": AGENT}
+ORIGINS = tuple(SOURCE_OF)
 
 MAX_TEXT = 4000  # characters of a prompt that are looked at
 MIN_OPENING = 12  # literal characters a cut text must have matched before the cut for the match to count
@@ -60,15 +69,15 @@ MESSAGE_KEYS: Dict[str, Dict[str, Any]] = {
     "files.promote.stale": {"source": BOARD},
     "files.autorun.need": {"source": BOARD},
     # what the board sends itself
-    "autorun.relay.text": {"source": BOARD},
-    "job.wake.head": {"source": BOARD},
-    "job.lost.head": {"source": BOARD},
-    "desk.outbox.tell.body": {"source": BOARD},
-    "desk.outbox.opened.body": {"source": BOARD},
+    "autorun.relay.text": {"source": BOARD, "origin": "relay"},
+    "job.wake.head": {"source": BOARD, "origin": "wake"},
+    "job.lost.head": {"source": BOARD, "origin": "wake"},
+    "desk.outbox.tell.body": {"source": BOARD, "origin": "wake"},
+    "desk.outbox.opened.body": {"source": BOARD, "origin": "wake"},
     "board.go.words": {"source": PERSON, "skill": True},  # 1.9.9: "Go on in a new chat"; the board's own move to a new chat carries the handover and is the board's (`source_of`)
-    "board.reopen.words": {"source": BOARD, "skill": True},
-    "board.after.words": {"source": BOARD, "skill": True},
-    "board.close.words": {"source": BOARD, "skill": True},
+    "board.reopen.words": {"source": BOARD, "origin": "relay", "skill": True},
+    "board.after.words": {"source": BOARD, "origin": "relay", "skill": True},
+    "board.close.words": {"source": BOARD, "origin": "relay", "skill": True},
     # the main agent's call message to a subagent (the reviewer)
     "review.start.next": {"source": AGENT, "quoted": True},
     "review.after.start.next": {"source": AGENT, "quoted": True},
@@ -76,15 +85,15 @@ MESSAGE_KEYS: Dict[str, Dict[str, Any]] = {
 
 # Texts that are not in a message table. `exact`: the whole prompt is this text. Both languages use the same text (they are fixed English).
 FIXED: Dict[str, Dict[str, Any]] = {
-    "chatsend.go-req": {"source": BOARD, "text": chatsend.TEMPLATES["go-req"]},
-    "chatsend.go-plan": {"source": BOARD, "text": chatsend.TEMPLATES["go-plan"]},
-    "chatsend.go-promote": {"source": BOARD, "text": chatsend.TEMPLATES["go-promote"]},
-    "chatsend.go-recover": {"source": BOARD, "text": chatsend.PLAIN["go-recover"]},
-    "chatsend.go-review": {"source": BOARD, "text": chatsend.PLAIN["go-review"]},
-    "chatsend.compact": {"source": BOARD, "text": chatsend.COMPACT_TEXT, "exact": True},
-    "autorun.start": {"source": BOARD, "text": "/harness-autorun", "exact": True},  # `autorun_start.START_TEXT`: the Start order the board sends when autorun is switched on (1.9.3, D1: it showed as the person's); a test keeps the two equal
-    "chatsend.command": {"source": BOARD, "text": "Run this command and report the output:"},
-    "chatnew.first": {"source": PERSON, "text": "This task is made from the board."},  # 1.9.9: New task: the person made it; the page shows the words after `What to do:`
+    "chatsend.go-req": {"source": BOARD, "origin": "relay", "text": chatsend.TEMPLATES["go-req"]},
+    "chatsend.go-plan": {"source": BOARD, "origin": "relay", "text": chatsend.TEMPLATES["go-plan"]},
+    "chatsend.go-promote": {"source": BOARD, "origin": "relay", "text": chatsend.TEMPLATES["go-promote"]},
+    "chatsend.go-recover": {"source": BOARD, "origin": "relay", "text": chatsend.PLAIN["go-recover"]},
+    "chatsend.go-review": {"source": BOARD, "origin": "relay", "text": chatsend.PLAIN["go-review"]},
+    "chatsend.compact": {"source": BOARD, "origin": "compact", "text": chatsend.COMPACT_TEXT, "exact": True},
+    "autorun.start": {"source": BOARD, "origin": "relay", "text": "/harness-autorun", "exact": True},  # `autorun_start.START_TEXT`: the Start order the board sends when autorun is switched on (1.9.3, D1: it showed as the person's); a test keeps the two equal
+    "chatsend.command": {"source": BOARD, "origin": "relay", "text": "Run this command and report the output:"},
+    "chatnew.first": {"source": PERSON, "origin": "create", "text": "This task is made from the board."},  # 1.9.9: New task: the person made it; the page shows the words after `What to do:`
     # the agent's call messages to the worker (the skill tells the agent to start one with the task folder and the step) and to the reviewer
     "worker.call.step": {"source": AGENT, "text": "You are doing one step of the task {task} (kind: {kind}). Task folder: {folder}"},
     "worker.call.folder": {"source": AGENT, "text": "Task folder: {folder}"},
@@ -115,10 +124,11 @@ def _flat_piece(part: str) -> str:
 
 
 class Entry:
-    __slots__ = ("key", "source", "pieces", "exact", "skill", "language")
+    __slots__ = ("key", "source", "origin", "pieces", "exact", "skill", "language")
 
-    def __init__(self, key: str, source: str, template: str, language: str, exact: bool = False, skill: bool = False) -> None:
+    def __init__(self, key: str, source: str, template: str, language: str, exact: bool = False, skill: bool = False, origin: str = "") -> None:
         self.key, self.source, self.language, self.exact, self.skill = key, source, language, exact, skill
+        self.origin = origin or {BOARD: "harness", AGENT: "agent"}.get(source, "editor")  # a text of the board with no origin of its own is a Stop hook's reason
         self.pieces = pieces_of(template)
 
     def literal(self) -> int:
@@ -156,7 +166,7 @@ def entries(language: str) -> List[Entry]:
     found: List[Entry] = []
     for key, template, source in templates(language):
         meta = MESSAGE_KEYS.get(key) or FIXED.get(key) or {}
-        found.append(Entry(key, source, template, language, exact=bool(meta.get("exact")), skill=bool(meta.get("skill"))))
+        found.append(Entry(key, source, template, language, exact=bool(meta.get("exact")), skill=bool(meta.get("skill")), origin=str(meta.get("origin") or "")))
     _cache[language] = (words, found)
     return found
 
@@ -188,30 +198,12 @@ def _fits(entry: Entry, text: str, cut: bool) -> bool:
     return matched >= MIN_OPENING or not cut
 
 
-def source_of(text: Any, cut: bool = False) -> str:
-    """`person`, `board` or `agent` for the text of a prompt. `cut`: the text is a head that ends where it was cut. A text that matches nothing, or anything that goes wrong, is the person's."""
-    try:
-        if not isinstance(text, str) or not text.strip():
-            return PERSON
-        flat = _flat(_MARK.sub("", text[:MAX_TEXT]))
-        if not flat:
-            return PERSON
-        for language in LANGUAGES:
-            for entry in entries(language):
-                if _fits(entry, flat, cut):
-                    if entry.key == "board.go.words" and _handover() in text[:MAX_WHOLE]:
-                        return BOARD  # the board moved the task to a new chat by itself (`brief`)
-                    return entry.source
-        return PERSON
-    except Exception:  # noqa: BLE001 - a face is not worth an error: unsure is the person's
-        return PERSON
-
-
+WINDOW = (-60.0, 900.0)  # seconds from the record of a send to the prompt it became: the record is written after the host answered (a new chat takes seconds), a queued message starts late
+OPENING = 160  # characters of the opening compared
 MAX_WHOLE = 65536  # characters of a prompt looked through for the handover head
 WHAT = "\nWhat to do:\n"  # `chatnew.first_message`: the person's words follow it
-SUPER_WINDOW = 180.0  # seconds between the record of a send and the turn it started
-SUPER_OPENING = 160  # characters of the opening compared
-_held_sends: Dict[str, Tuple[Tuple[float, int], List[Tuple[float, str]]]] = {}
+NO_PROMPT = ("question", "confirm")  # answers to the agent's own questions: no prompt of the chat
+_held_sends: Dict[str, Tuple[Tuple[float, int], List[Dict[str, Any]]]] = {}
 
 
 def _handover() -> str:
@@ -234,12 +226,12 @@ def shown(text: Any) -> str:
 
 
 def _opening(text: Any) -> str:
-    bare = _MARK.sub("", _flat(str(text or "")[:SUPER_OPENING * 4]))
-    return _SKILL.sub("", bare, count=1).rstrip("\u2026").strip()[:SUPER_OPENING]
+    bare = _MARK.sub("", _flat(redact.home(str(text or "")[:OPENING * 4])))  # the board's stream keeps a text with the home folder taken out, the record keeps it whole
+    return _SKILL.sub("", bare, count=1).rstrip("\u2026").strip()[:OPENING]
 
 
-def super_sends(root: Any, task: str) -> List[Tuple[float, str]]:
-    """`(time, opening)` of every message the super agent sent to the task (`.task/sent.jsonl`, `by: super`), kept while the file does not change. Never raises: [] when it cannot be read."""
+def sends(root: Any, task: str) -> List[Dict[str, Any]]:
+    """`{at, kind, by, opening}` of every message the board sent to the chat of the task (`.task/sent.jsonl`), kept while the file does not change. Never raises: [] when it cannot be read."""
     import json
     from datetime import datetime
 
@@ -250,16 +242,15 @@ def super_sends(root: Any, task: str) -> List[Tuple[float, str]]:
         held = _held_sends.get(key)
         if held is not None and held[0] == sign:
             return held[1]
-        found: List[Tuple[float, str]] = []
+        found: List[Dict[str, Any]] = []
         with open(path, encoding="utf-8") as handle:
             for line in handle:
-                if '"super"' not in line:
-                    continue
                 try:
                     entry = json.loads(line)
-                    if entry.get("by") != "super":
+                    opening = _opening(entry.get("text"))
+                    if entry.get("kind") in NO_PROMPT or not opening:
                         continue
-                    found.append((datetime.fromisoformat(str(entry["at"]).replace("Z", "+00:00")).timestamp(), _opening(entry.get("text"))))
+                    found.append({"at": datetime.fromisoformat(str(entry["at"]).replace("Z", "+00:00")).timestamp(), "kind": str(entry.get("kind") or ""), "by": str(entry.get("by") or ""), "opening": opening})
                 except (ValueError, KeyError, TypeError, AttributeError):
                     continue
         _held_sends[key] = (sign, found)
@@ -268,16 +259,56 @@ def super_sends(root: Any, task: str) -> List[Tuple[float, str]]:
         return []
 
 
-def by_super(sends: List[Tuple[float, str]], text: Any, at: Optional[float]) -> bool:
-    """Did the super agent send this prompt? A record with the same opening (at least `MIN_OPENING` characters, as far as both go) sent within `SUPER_WINDOW` seconds before `at` (seconds)."""
-    if not sends or at is None:
-        return False
+def _sent_as(text: Any, at: Optional[float], sent: List[Dict[str, Any]], used: Optional[set]) -> Optional[Dict[str, Any]]:
+    """The line of the record this prompt was sent with: the same opening (at least `MIN_OPENING` characters as far as both go, or both whole and equal), the nearest in time inside WINDOW.
+    `used`: the lines a caller that walks every prompt has given out; a line is given once."""
+    if not sent or at is None:
+        return None
     mine = _opening(text)
-    for when, opening in sends:
-        size = min(len(mine), len(opening))
-        if size >= MIN_OPENING and mine[:size] == opening[:size] and -5.0 <= at - when <= SUPER_WINDOW:
-            return True
-    return False
+    best: Optional[Tuple[float, int]] = None
+    for index, item in enumerate(sent):
+        gap = at - item["at"]
+        if (used is not None and index in used) or not WINDOW[0] <= gap <= WINDOW[1]:
+            continue
+        theirs = item["opening"]
+        size = min(len(mine), len(theirs))
+        if size and mine[:size] == theirs[:size] and (size >= MIN_OPENING or len(mine) == len(theirs)) and (best is None or abs(gap) < best[0]):
+            best = (abs(gap), index)
+    if best is None:
+        return None
+    if used is not None:
+        used.add(best[1])
+    return sent[best[1]]
+
+
+def origin_of(text: Any, at: Optional[float] = None, sent: Optional[List[Dict[str, Any]]] = None, used: Optional[set] = None, blocks: Any = (), cut: bool = False) -> str:
+    """Who said a prompt: one word of ORIGINS. `at` (seconds) and `sent` (`sends`): the record is asked first; without them only the text is. `blocks`: the reasons a Stop hook gave in this chat.
+    `cut`: the text is a head that ends where it was cut. A text that matches nothing, or anything that goes wrong, is the person's (`editor`)."""
+    try:
+        if not isinstance(text, str) or not text.strip():
+            return "editor"
+        flat = _flat(_MARK.sub("", text[:MAX_TEXT]))
+        if flat and any(_flat(str(reason))[:200] == flat[:200] for reason in blocks or ()):
+            return "harness"
+        line = _sent_as(text, at, sent or [], used)
+        if line is not None:
+            if line["by"] == "super":
+                return "super"
+            return {"create": "create", "go": "relay", "compact": "compact"}.get(line["kind"]) or ("wake" if line["by"] == "board" else "person")  # `by: board`: the board's own words (`tell_chat`), not what the person typed
+        for language in LANGUAGES if flat else ():
+            for entry in entries(language):
+                if _fits(entry, flat, cut):
+                    if entry.key == "board.go.words":
+                        return "relay" if _handover() in text[:MAX_WHOLE] else "person"  # with the handover the board moved the task to a new chat by itself (`brief`)
+                    return entry.origin
+        return "editor"
+    except Exception:  # noqa: BLE001 - a face is not worth an error: unsure is the person's
+        return "editor"
+
+
+def source_of(text: Any, cut: bool = False, at: Optional[float] = None, sent: Optional[List[Dict[str, Any]]] = None) -> str:
+    """`person`, `board`, `agent` or `super`: the face of `origin_of`."""
+    return SOURCE_OF[origin_of(text, at, sent, cut=cut)]
 
 
 def of_turn(turn: Any, text: Any, cut: bool = False) -> str:

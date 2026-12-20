@@ -13,7 +13,7 @@ BRIEF_CHARS = 700
 READ_BYTES = 64 * 1024  # most that is read of one file
 LOG_CHARS, QUESTION_CHARS, ERROR_CHARS = 240, 160, 120
 MAX_BRIEFS = 3
-MAX_MANY = 8  # a request that names more than MAX_BRIEFS tasks, or says "all", carries this many
+MAX_MANY = 8  # a request that names more than MAX_BRIEFS tasks carries this many
 NEXT_CHARS = 120  # the text of the next TODO step
 STEP = re.compile(r"\s*[-*+]\s*\[([ xX?])\]\s*(.*)")  # one step of a task's TODO.md: `- [ ]`, `- [x]`, or `- [?]` (an open question)
 PREFIX_MIN = 12  # a name given by its first characters must be at least this long
@@ -180,23 +180,17 @@ def named(words: str, rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return found
 
 
-def chosen(words: str, rows: List[Dict[str, Any]], waiting: str = "", only_waiting: bool = False, everyone: bool = False, order: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+def chosen(words: str, rows: List[Dict[str, Any]], waiting: str = "", only_waiting: bool = False, said: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
     """The rows that get a brief, at most MAX_BRIEFS: the ones the words name, then the top waiting task (`waiting`: its name) when it was not named.
-    `only_waiting`: only that one (the summary has no words).
-    More than MAX_BRIEFS named, or `everyone` (the words say "all"): up to MAX_MANY, the named ones first in the order named; with `everyone` and room left the other open rows, those in `order` (names, longest-waiting first) before the rest in board order."""
+    `only_waiting`: only that one (the summary has no words). `said`: the named open rows, when the caller has them already (`supercand.find`); the words are then not read again.
+    More than MAX_BRIEFS named: up to MAX_MANY, in the order named."""
     open_rows = [row for row in rows if isinstance(row, dict) and row.get("status") == "open"]
     top = next((row for row in open_rows if waiting and str(row.get("name") or row.get("task")) == waiting), None)
     if only_waiting:
         return [top] if top else []
-    picked = named(words, open_rows)
-    if everyone or len(picked) > MAX_BRIEFS:
-        picked = picked[:MAX_MANY]
-        if everyone:
-            rank = {str(name): index for index, name in enumerate(order or [])}
-            rest = [row for row in open_rows if row not in picked]
-            rest.sort(key=lambda row: rank.get(str(row.get("name") or row.get("task")), len(rank)))  # stable: the rest stay in board order
-            picked += rest[:MAX_MANY - len(picked)]
-        return picked
+    picked = named(words, open_rows) if said is None else [row for row in said if row in open_rows]
+    if len(picked) > MAX_BRIEFS:
+        return picked[:MAX_MANY]
     if top is not None and top not in picked:
         return picked[:MAX_BRIEFS - 1] + [top]
     return picked[:MAX_BRIEFS]

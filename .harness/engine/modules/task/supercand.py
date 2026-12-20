@@ -1,10 +1,10 @@
 """Who the person means (1.9, pure): which tasks the person's words name, and, when none, which ones they may mean.
 
-  find(words, rows, picked=None) -> {"named": [name], "all": bool, "candidates": [{"task", "score", "clue"}], "ask": bool, "picked": {"ref", "task"} | None}
+  find(words, rows, picked=None) -> {"named": [name], "candidates": [{"task", "score", "clue"}], "ask": bool, "picked": {"ref", "task"} | None}
   line(found) -> the one line the board puts into the message for the agent: `Candidates: A, B, C`, `The person picked <task> for "<ref>".`, or "".
 
-`named` is the existing rule (`superbrief.named`) and nothing else: the task's name as a whole word, or a long enough start of it. Open rows first, then closed ones. A valid `picked` (the person pressed a candidate button; its `ref` is in the words) adds its task.
-`all` is `superexec.all_said`. All of this is material for the agent, which decides; the board does not check the words (2026-11-30).
+`named` is the existing rule (`superbrief.named`) and nothing else: the task's name as a whole word, or a long enough start of it. Open rows first, then closed ones. A valid `picked` (the person pressed a candidate button; its `ref` is in the words) adds its task, and the words of its `ref` name no other task (1.10, walk W7-04).
+This is the one place that says who is named: the candidate line and the briefs (`superbrain.briefs`) both take it from here. All of this is material for the agent, which decides; the board does not check the words (2026-11-30).
 
 Weak clues never make a task named. They only produce `candidates`, so the agent may ask "which one?" and the person presses a button. Why a weak clue is not a name: a task's own agent can change its title (REQ title, `TASK.md`) and can run `harness task link` to put any ticket reference on any task.
 The name is the person's. If a title or a ticket could name a task, a task could lift itself into the set the board acts on. The first press of a candidate is the person's word; it never comes from a file.
@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from . import superbrief, superexec
+from . import superbrief
 
 WORDS_MAX = 2000
 TOKENS_MAX = 300
@@ -173,28 +173,32 @@ def _valid_pick(picked: Any, words: str, names: Set[str]) -> Optional[Dict[str, 
 
 def find(words: Any, rows: Any, picked: Any = None) -> Dict[str, Any]:
     """See the head of the file. `picked` is `{ref, task}`; it counts only when `ref` is in the words and `task` is a row."""
-    out: Dict[str, Any] = {"named": [], "all": False, "candidates": [], "ask": False, "picked": None}
+    out: Dict[str, Any] = {"named": [], "candidates": [], "ask": False, "picked": None}
     try:
         text = str(words or "")
-        cut = text[:WORDS_MAX]
         good = [row for row in (rows if isinstance(rows, list) else []) if isinstance(row, dict)]
         opened = [row for row in good if row.get("status") == "open"]
         closed = [row for row in good if row.get("status") == "closed"]
+        pick = _valid_pick(picked, text[:100000], {_name(row) for row in good})
+        cut = text
+        if pick:  # the words without the ref (as `_valid_pick` found it: spaces as one, case does not matter)
+            flat = " ".join(text[:100000].split())
+            at = flat.lower().find(pick["ref"].lower())
+            cut = flat[:at] + " " + flat[at + len(pick["ref"]):] if at >= 0 else flat
+        cut = cut[:WORDS_MAX]
         # the different words only, in order: the same rule on a much shorter text
         short = " ".join(_tokens(cut))
         named = [_name(row) for row in superbrief.named(short, opened)] + [_name(row) for row in superbrief.named(short, closed)]
-        out["all"] = superexec.all_said(cut)
-        pick = _valid_pick(picked, text[:100000], {_name(row) for row in good})
         if pick:
             out["picked"] = pick
             if pick["task"] not in named:
                 named.append(pick["task"])
         out["named"] = named
-        if not named and not out["all"]:
+        if not named:
             out["candidates"] = _candidates(cut, opened)
             out["ask"] = bool(out["candidates"])
     except Exception:  # noqa: BLE001 - who is meant must never stop a turn
-        return {"named": [], "all": False, "candidates": [], "ask": False, "picked": None}
+        return {"named": [], "candidates": [], "ask": False, "picked": None}
     return out
 
 

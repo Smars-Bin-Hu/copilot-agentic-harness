@@ -325,7 +325,7 @@ def problems(texts: Dict[str, str], contract: Dict[str, Any], back: Dict[str, An
                 if want:
                     out.append("route %s %s: STALE, the contract lists callers (%s) and the code has none. Replace them by the reason why nothing calls it. %s" % (kind.upper(), route, ", ".join(want), HOW))
                 if not str(entry.get("no_caller", "")).strip():
-                    out.append("route %s %s: no front-end caller and no reason. Give the reason (language, meter, notice, reach, super/route are examples: a command or the harness calls them) in %s." % (kind.upper(), route, CONTRACT_REL))
+                    out.append("route %s %s: no front-end caller and no reason. Give the reason (language, meter, notice, reach are examples: a command or the harness calls them) in %s." % (kind.upper(), route, CONTRACT_REL))
         for route in sorted(set(listed) - set(back[kind])):
             out.append("route %s %s: STALE, the contract lists it and boardserve.py no longer answers it. Remove it from %s." % (kind.upper(), route, CONTRACT_REL))
 

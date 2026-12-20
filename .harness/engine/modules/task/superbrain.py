@@ -493,7 +493,7 @@ class Brain:
                     rec["sdk"] = found[-1]
                     changed = True
         moved = self.read_events(rec)
-        return superroute.read(self, rec) or moved or changed  # the answers of the questions asked to tasks too
+        return moved or changed
 
     def ended(self, rec: Dict[str, Any], save: bool = True) -> bool:
         """What `tick` does after the turn that ended was carried out, and at every later `tick` while words are queued: the queued words go out as one next turn. True when `rec` was changed.
@@ -1067,10 +1067,6 @@ class Brain:
             rec["queued"] = kept
             self.save(rec)
             return {"ok": True}
-
-    def route(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        """A question to one task's chat, read only (1.8.2): `{task, text, lang}`. `{ok: true, id, state}` or `{ok: false, why}`; see `superroute`."""
-        return superroute.ask(self, data)
 
     def summary(self) -> Dict[str, Any]:
         """A request for the short summary (when the person presses for it; nothing asks for it by itself)."""

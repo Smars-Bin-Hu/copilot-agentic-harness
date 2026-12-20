@@ -151,25 +151,23 @@ class TypedBriefTests(ReportCase):
         self.brain.ask("check t01 t02 t03 t04 t05")
         self.assertEqual(self.briefed(self.last()), ["t01", "t02", "t03", "t04", "t05"])
 
-    def test_all_on_a_board_of_eleven_carries_eight(self) -> None:
+    def test_the_word_all_adds_no_brief(self) -> None:
+        """B3: code does not read "all" from the words. The turn carries the briefs of the named tasks and of the top waiting one; the agent has the digest of every task."""
         self.rows = board(11)
-        self.brain.ask("tell me about all of them")
-        found = self.briefed(self.last())
-        self.assertEqual(len(found), 8)
-        self.assertEqual(found[0], "t09")  # the longest waiting first
+        self.brain.ask("how are all of them?")
+        self.assertEqual(self.briefed(self.last()), ["t09"])
 
-    def test_all_with_names_keeps_the_named_first(self) -> None:
+    def test_all_with_a_name_carries_the_named_one(self) -> None:
         self.rows = board(11)
         self.brain.ask("all, and t06 first")
-        found = self.briefed(self.last())
-        self.assertEqual((len(found), found[0], found[1]), (8, "t06", "t09"))
+        self.assertEqual(self.briefed(self.last()), ["t06", "t09"])
 
     def test_two_named_carry_what_they_carried_before(self) -> None:
         self.rows = board(11)
         self.brain.ask("check t02 t04")
         self.assertEqual(self.briefed(self.last()), ["t02", "t04", "t09"])  # the named ones, then the top waiting one
 
-    def test_chosen_without_everyone_is_unchanged(self) -> None:
+    def test_chosen_gives_the_top_waiting_one_the_last_place(self) -> None:
         rows = board(11)["rows"]
         self.assertEqual([one["task"] for one in superbrief.chosen("t01 t02 t03", rows, "t09")], ["t01", "t02", "t09"])  # as before: the top waiting one takes the last place
         self.assertEqual([one["task"] for one in superbrief.chosen("t01 t02", rows, "t09")], ["t01", "t02", "t09"])

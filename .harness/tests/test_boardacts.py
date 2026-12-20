@@ -593,7 +593,6 @@ class BoundsTests(unittest.TestCase):
         self.assertEqual(acts.cid_for("/api/super/send", {"cid": CID, "task": "t", "text": "x"}), CID)
         self.assertEqual(acts.cid_for("/api/super/history/act", {"cid": CID, "day": "2026-01-01", "action": "archive"}), CID)
         self.assertEqual(acts.cid_for("/api/super/ask", {"cid": CID, "text": "x"}), "")  # the super agent's own chat is not a plain action
-        self.assertEqual(acts.cid_for("/api/super/route", {"cid": CID, "task": "t"}), "")
         self.assertEqual(acts.cid_for("/api/stop", {"cid": "nope"}), "")
         acts.on = False
         self.assertEqual(acts.cid_for("/api/stop", {"cid": CID}), "")

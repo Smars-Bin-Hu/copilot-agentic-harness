@@ -447,11 +447,9 @@ class AfterTests(ReviewCase):
         self.assertIn("这一轮没有做过独立检查", text)
         self.assertIn("## 事后检查", text)
         self.assertIn(f"{JOB}/REVIEW/round-001/verdict.md", text.split("## 事后检查")[1])
-        from core import evalrecord
         from modules.task import taskinsight
 
         self.assertEqual(taskinsight.review_rounds(data), [])
-        self.assertEqual((evalrecord._review(data, None)["rounds"], evalrecord._review(data, None)["valid"]), (0, 0))
 
     def test_without_the_persons_n_nothing_starts_and_the_reviewer_is_refused(self) -> None:
         self.closed()

@@ -1,4 +1,4 @@
-"""Who the person means (`modules/task/supercand.py`): the names, "all", a valid pick, and the weak clues that only make candidates."""
+"""Who the person means (`modules/task/supercand.py`): the names, a valid pick, and the weak clues that only make candidates."""
 
 from __future__ import annotations
 
@@ -32,11 +32,17 @@ class NamedTests(unittest.TestCase):
         found = supercand.find("archive old-closed-one and check orders-nightly-load", rows())
         self.assertEqual(found["named"], ["orders-nightly-load", "old-closed-one"])
 
-    def test_all(self) -> None:
+    def test_the_word_all_is_not_read(self) -> None:
+        """Code does not read "all" from the words (B3): the agent writes one item per task, and a question with "everything" in it is a plain question."""
         found = supercand.find("pause all of them", rows())
-        self.assertTrue(found["all"])
-        self.assertEqual(found["candidates"], [])
-        self.assertFalse(found["ask"])
+        self.assertNotIn("all", found)
+        self.assertEqual(found["named"], [])
+        self.assertEqual(supercand.find("is everything fine with orders-nightly-load?", rows())["named"], ["orders-nightly-load"])
+
+    def test_the_ref_of_a_pick_names_no_other_task(self) -> None:
+        """1.10 (walk W7-04), now decided here for the briefs too (B12): the words of the pressed candidate's `ref` name only the picked task."""
+        found = supercand.find("how is billing-export-fix", rows(), {"ref": "billing-export-fix", "task": "orders-nightly-load"})
+        self.assertEqual(found["named"], ["orders-nightly-load"])
 
     def test_not_a_dict_row_is_skipped(self) -> None:
         found = supercand.find("orders-nightly-load", [None, "x", 3] + rows())

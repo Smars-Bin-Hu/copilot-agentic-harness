@@ -1191,9 +1191,6 @@
      "workbench.js"
     ]
    },
-   "/api/super/route": {
-    "no_caller": "the 1.8.2 ask-a-task call; the Super view no longer calls it"
-   },
    "/api/super/seen": {
     "callers": [
      "superloop.js"

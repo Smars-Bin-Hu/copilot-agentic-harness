@@ -109,6 +109,8 @@ def action_of(item: Dict[str, Any], rows: List[Dict[str, Any]], served: Optional
         return STATE_ACTIONS[action](out, item, row)
     if not any(isinstance(one, dict) and one.get("action") == action for one in row.get("actions") or []):
         return dict(out, why="state")
+    if action == "close" and words(item):
+        return dict(out, text=words(item)[:MAX_TEXT], ok=True)  # why it is closed, in the agent's words: the close reason (`superexec.calls_of`)
     if action == "autorun on":
         return dict(out, ok=True, **preset_of(item))  # the Start form opens filled in with what the person said; they read it and type the code
     return dict(out, ok=True)

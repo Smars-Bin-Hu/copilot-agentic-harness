@@ -2,7 +2,7 @@
 
   code    the board answered with no call to the agent: the notes it writes when a task waits, fails or delivers (`supernotes`). Counted, never priced.
   super   one turn of the super agent's chat, whatever its kind (`ask`, `summary`, and the kinds other steps add, such as `report` and `stop`). One turn is one call, however many tasks its message carried.
-  asked   a question that went to a task's own chat (an entry of `asks`, `superroute`).
+  asked   a question that went to a task's own chat (an entry of `asks` in a record of an older harness: nothing makes one any more).
 
   of_turn(item, nano)   `{layer: "super", what: <kind>, credits}` of one exchange of the record. `nano` is `rec["turn_nano"].get(turn)`; None while the cost is not known.
   of_ask(entry)         `{layer: "asked", task, credits}` of one entry of `asks`; `credits` is None when the link did not hold the cost of the task's turn.

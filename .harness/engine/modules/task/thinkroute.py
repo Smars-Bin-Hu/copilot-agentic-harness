@@ -9,7 +9,7 @@ The lines (design 2026-11-26, D9; decided by the person, not offered to them as 
   cold and H > max(2 x R, F) and TASK.md is up to date -> a new chat with a head start (the chat would be written again whole at the next call; a new one writes only F + R).
   anything else -> keep. A cold chat whose TASK.md is older than its last turn is kept: memory is never traded for tokens.
   F, the fixed start, is what THIS chat measured (`thinkfacts.head_of`: its own first call, else the default of its kind: main, taskmain, worker, reviewer). 1.9.6 (Q13): both lines are on the message part H and both
-  pay the fixed start again, so F stands where the constants 55,000 and 60,000 stood; a `compact_plus` or `new_floor` the person writes in the policy still wins.
+  pay the fixed start again, so F stands where the constants 55,000 and 60,000 stood. The policy has no key for them (`thinkfacts.rules` passes none): `compact_plus` and `new_floor` are only for a caller with lines of its own (`superspare`).
   Never a new chat while autorun runs and the message is a person's (it works in the chat it started in), while the chat is not idle, or while a chat the board makes for the task is not there yet. A WAKE of autorun
   (`facts["wake"]`: the relay or the Start order, after the chat went cold) may go to a new chat (1.9.6, Q7); it never compacts a cold chat.
 
@@ -36,7 +36,7 @@ REASONS = (
     "price_step",     # 1.9.6 (Q12): a warm chat of a model whose price steps up (Haiku, 100,000, five times) is on a larger window than it needs: compact before the next call crosses the step
     "failed",         # the placing itself failed (an error): the message went to the chat the task has; recorded so the report can count it
 )
-DEFAULTS: Dict[str, Any] = {"reread_tokens": 18000, "compact_times": 2.5, "new_times": 2.0, "main_head_tokens": 58000}  # compact_plus and new_floor: not set, F stands for them (1.9.6); `main_head_tokens`: the fixed start of a main chat that measured none (step 0: 52-61k)
+DEFAULTS: Dict[str, Any] = {"reread_tokens": 18000, "compact_times": 2.5, "new_times": 2.0, "main_head_tokens": 58000}  # compact_plus and new_floor are no policy keys: F stands for them (1.9.6); `main_head_tokens`: the fixed start of a main chat that measured none (step 0: 52-61k)
 
 
 def number(value: Any) -> Optional[float]:
@@ -47,7 +47,7 @@ def lines(reread: float, rules: Dict[str, Any], fixed: Optional[float] = None) -
     """The two lines, on the message part, for a task whose new chat reads back `reread` tokens (R) and a chat whose fixed start is `fixed` tokens (F; None: the rules' `fresh_tokens`)."""
     get = lambda key: number(rules.get(key)) if number(rules.get(key)) is not None else DEFAULTS[key]  # noqa: E731
     head = fixed if fixed else get("main_head_tokens")
-    plus, floor = number(rules.get("compact_plus")), number(rules.get("new_floor"))  # a person's own numbers in the policy win over the measured start
+    plus, floor = number(rules.get("compact_plus")), number(rules.get("new_floor"))  # only a caller's own lines (`superspare.place`); the policy never carries them, so F stands
     return {"compact": get("compact_times") * reread + (plus if plus is not None else head), "new": max(get("new_times") * reread, floor if floor is not None else head)}
 
 

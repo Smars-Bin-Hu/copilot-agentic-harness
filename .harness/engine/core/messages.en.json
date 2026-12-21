@@ -138,6 +138,7 @@
   "review.dropped.no_place": "no file and line",
   "review.dropped.no_file": "no such file: {file}",
   "review.dropped.no_line": "{file} has {lines} lines, not line {line}",
+  "review.dropped.wrong_line": "1 finding kept with a wrong line: {file} has {lines} lines, not line {line}. Judge it by what it says.",
   "review.dismiss.none": "Task {task} has no check to dismiss ({round}): only a finished check of this round that did not pass, and is not dismissed yet, can be.",
   "review.dismiss.screen": "Task {task}: check {round}, verdict {verdict}. Its answer is in {path}. Dismiss it only when you judge the reviewer was wrong: it then counts neither as a check used nor as a FAIL, and the next check starts afresh.",
   "review.dismiss.ask": "To dismiss this check",

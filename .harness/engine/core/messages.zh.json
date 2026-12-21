@@ -138,6 +138,7 @@
   "review.dropped.no_place": "没有文件和行",
   "review.dropped.no_file": "没有这个文件：{file}",
   "review.dropped.no_line": "{file} 只有 {lines} 行，没有第 {line} 行",
+  "review.dropped.wrong_line": "1 条问题行号不对，已保留：{file} 只有 {lines} 行，没有第 {line} 行。按它说的内容判断。",
   "review.dismiss.none": "任务 {task} 没有可以作废的检查（{round}）：只能作废这一轮里已经做完、没通过、还没作废的检查。",
   "review.dismiss.screen": "任务 {task}：检查 {round}，结论 {verdict}。原文在 {path}。只有你判断 reviewer 判错了才作废：作废后它既不算用掉的次数，也不算 FAIL，下一次检查重新开始。",
   "review.dismiss.ask": "确认作废这次检查",

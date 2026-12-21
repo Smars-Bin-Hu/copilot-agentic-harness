@@ -332,7 +332,8 @@ def checkpoint_next(root: Path, task: str, data: Dict[str, Any], cp: Dict[str, A
         return say("review.start.next", agent=AGENT, package=f"{round_dir(task, int(waiting['number']))}/{PACKAGE}")
     if cp["used"] >= cp["checks_max"]:
         return say("review.checkpoint.limit", after=cp["after"], used=cp["used"], limit=cp["checks_max"], task=task)
-    return say("review.checkpoint.next", after=cp["after"], left=cp["n"] - cp["passes"], n=cp["n"], name=name)
+    done = done_now(data, scope=scope_of(root, task, cp["after"]))
+    return say("review.checkpoint.next", after=cp["after"], left=cp["n"] - cp["passes"], n=cp["n"], name=name) + wrong_note(done)
 
 
 def pending(data: Dict[str, Any], after: bool = False) -> Optional[Dict[str, Any]]:
@@ -705,6 +706,8 @@ def package_text(root: Path, task: str, data: Dict[str, Any], entry: Dict[str, A
         if previous.get("dropped"):
             lines += ["", say("review.package.dropped"), ""]
             lines += [f"- {why_text(item)}: {item.get('text', '')[:200]}" for item in previous["dropped"]]
+        if previous.get("wrong_line"):
+            lines += [""] + [f"- {why_text(item)}: {item.get('text', '')[:200]}" for item in previous["wrong_line"]]
     lines += ["", say("review.package.output"), ""]
     if scope is not None and len(scope[1]) > 1 and not is_last(scope):
         lines += ["", say("review.package.output.later", first=segment_of(root, task, scope)[0] + 1, after=scope[0], first_later=scope[0] + 1)]
@@ -725,9 +728,19 @@ def not_ready(root: Path, task: str, data: Dict[str, Any], runs: bool = True) ->
 
 
 def why_text(item: Dict[str, Any]) -> str:
-    """Why the script dropped a finding, in words."""
-    keys = {"after": "review.dropped.after", "no_file": "review.dropped.no_file", "no_line": "review.dropped.no_line"}
+    """Why the script dropped a finding, or kept it with a mark (`wrong_line`), in words. `no_line`: rounds stored when a wrong line was dropped."""
+    keys = {"after": "review.dropped.after", "no_file": "review.dropped.no_file", "no_line": "review.dropped.no_line", "wrong_line": "review.dropped.wrong_line"}
     return say(keys.get(str(item.get("why")), "review.dropped.no_place"), items=", ".join(item.get("items") or []), file=item.get("file", ""), line=item.get("line", 0), lines=item.get("lines", 0))
+
+
+def wrong_lines(item: Dict[str, Any]) -> List[Dict[str, str]]:
+    """The findings of a round that were kept with a wrong line, as the task page shows them."""
+    return [{"why": why_text(found), "text": str(found.get("text", ""))[:300]} for found in item.get("wrong_line") or [] if isinstance(found, dict)]
+
+
+def wrong_note(done: List[Dict[str, Any]]) -> str:
+    """Said after the words for a check that did not pass, or ""."""
+    return "".join(" " + found["why"] for found in wrong_lines(done[-1])) if done and done[-1]["verdict"] != "PASS" else ""
 
 
 def require_checkable(data: Dict[str, Any]) -> bool:
@@ -866,6 +879,8 @@ def record(root: Path, task: str, answer: str) -> Optional[Dict[str, Any]]:
             except Exception:  # noqa: BLE001 - the check of the form must never lose the reviewer's answer
                 found = {"dropped": [], "invalid": False}
             entry["dropped"] = found["dropped"]
+            if found.get("wrong_line"):
+                entry["wrong_line"] = found["wrong_line"]
             if found["invalid"]:
                 given = len([item for item in rounds_now(data, after) if item.get("refunded")])
                 entry["invalid"] = True
@@ -936,7 +951,7 @@ def next_text(root: Path, task: str, data: Dict[str, Any]) -> str:
         return say("review.limit", used=info["checks_used"], limit=info["checks_limit"], task=task)
     left = info["n"] - info["passes"]
     if info["last_verdict"] and info["last_verdict"] != "PASS":
-        return say("review.next.fix", left=left, verdict=f"{round_dir(task, done_now(data)[-1]['number'])}/{VERDICT_FILE}")
+        return say("review.next.fix", left=left, verdict=f"{round_dir(task, done_now(data)[-1]['number'])}/{VERDICT_FILE}") + wrong_note(done_now(data))
     if not info["checks_used"] and not tasks.autorun_live(data):
         return say("review.inject.finish", agent=AGENT)  # the first check is the harness's to open
     return say("review.next.more", left=left, n=info["n"])

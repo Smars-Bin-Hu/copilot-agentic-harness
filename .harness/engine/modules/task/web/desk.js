@@ -2220,6 +2220,7 @@
       (h("article", {class: "md"}, answer, item.answer && item.answer.cut ? h("p", {class: "sub"}, t("desk.cut")) : null)),
       (item.dropped || []).length ? h("div", {class: "dropped"}, h("p", {class: "sub"}, t("desk.review.dropped")),
         h("ul", null, item.dropped.map((found) => h("li", null, h("b", null, found.why), " ", found.text)))) : null,
+      (item.wrong || []).length ? h("div", {class: "dropped"}, h("ul", null, item.wrong.map((found) => h("li", null, h("b", null, found.why), " ", found.text)))) : null,
       item.package ? h("details", null, h("summary", {class: "sub"}, t("desk.review.given")), h("article", {class: "md"}, blocks(item.package.blocks))) : null);
   }
 

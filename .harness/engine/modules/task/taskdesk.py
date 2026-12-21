@@ -87,6 +87,7 @@ def reviews(root: Path, task: str, data: Dict[str, Any], walk: bool = True) -> D
                 "answer": read_doc(folder / taskreview.VERDICT_FILE), "package": read_doc(folder / taskreview.PACKAGE),
                 "invalid": bool(item.get("invalid")), "refunded": bool(item.get("refunded")), "dismissed": bool(item.get("dismissed")),
                 "dropped": [{"why": taskreview.why_text(found), "text": str(found.get("text", ""))[:300]} for found in item.get("dropped") or [] if isinstance(found, dict)],
+                "wrong": taskreview.wrong_lines(item),  # kept, with a line the file does not have
             })
         after = None
         if later is not None:

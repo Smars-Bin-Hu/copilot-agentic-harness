@@ -3,8 +3,8 @@
   done_items    the numbered items of "Done when" in REQ.md: `[T1]` shown by the task files, `[R1] DEV: ...` shown by a
                 run the person does before the write-back, `[A1]` shown after the write-back (not the reviewer's)
   missing_runs  the environments of the R items with no file in `RUNS/<env>/` yet: the check of the whole result is refused
-  check         the findings of a FAIL: one whose basis is only A items, or whose `file:line` does not exist, is
-                dropped; a FAIL with no finding left is invalid (the check is given back, up to a limit)
+  check         the findings of a FAIL: one whose basis is only A items, or whose file does not exist, is
+                dropped; a wrong line is kept and marked (`wrong_line`); a FAIL with no finding left is invalid (the check is given back, up to a limit)
 
 A REQ.md without numbered items is checked as before: only `file:line` is looked at.
 
@@ -203,12 +203,12 @@ def place_lines(root: Path, task: str, name: str) -> int:
 
 
 def check(root: Path, task: str, answer: str, items: Optional[Dict[str, Any]] = None, later: bool = False) -> Dict[str, Any]:
-    """The findings of a FAIL as a script sees them. `dropped`: each with its text and why. `invalid`: no finding is left. `later`: the answer is of a middle checkpoint, whose `Later:` block is not a finding."""
+    """The findings of a FAIL as a script sees them. `dropped`: each with its text and why. `wrong_line`: kept findings whose line is not in the file. `invalid`: no finding is left. `later`: the answer is of a middle checkpoint, whose `Later:` block is not a finding."""
     if later:
         answer = split_later(answer)[0]
     items = items if items is not None else done_items(root, task)
     after = set(items["A"])
-    dropped, kept = [], 0
+    dropped, wrong, kept = [], [], 0
     for item in findings(answer):
         cited = {f"{group}{int(number)}" for group, number in _CITED.findall(item["basis"])}
         why: Dict[str, Any] = {}
@@ -221,9 +221,9 @@ def check(root: Path, task: str, answer: str, items: Optional[Dict[str, Any]] = 
             if lines < 0:
                 why = {"why": "no_file", "file": item["file"]}
             elif item["line"] < 1 or item["line"] > max(lines, 1):
-                why = {"why": "no_line", "file": item["file"], "line": item["line"], "lines": lines}
+                wrong.append({"text": item["text"][:300], "why": "wrong_line", "file": item["file"], "line": item["line"], "lines": lines})  # the file is there: the finding counts
         if why:
             dropped.append({"text": item["text"][:300], **why})
         else:
             kept += 1
-    return {"dropped": dropped, "kept": kept, "invalid": kept == 0}
+    return {"dropped": dropped, "wrong_line": wrong, "kept": kept, "invalid": kept == 0}

@@ -429,8 +429,8 @@ def on_subagent_call(event: HookEvent, ctx: Context) -> Optional[Decision]:
         if full:
             from . import autorun
 
-            autorun.stop_at_limit(ctx.root, data["task"])  # a run that is on ends here, with the reason `budget`: the limit is the task's
-            return Decision(permission="deny", reason=full, facts={"kind": "task-subagent"})
+            left = autorun.stop_at_limit(ctx.root, data["task"])  # a run that is on ends here, with the reason `budget`: the limit is the task's
+            return Decision(permission="deny", reason=autorun.joined(full, left), facts={"kind": "task-subagent"})
     if called.lower() == readers.AGENT:
         if data is None:
             return Decision(permission="deny", reason=say("readers.deny.no_task", agent=readers.AGENT), facts={"kind": "subagent"})

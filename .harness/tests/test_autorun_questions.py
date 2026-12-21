@@ -145,6 +145,66 @@ class WindowLogicTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
 
 
+def held_code() -> str:
+    text = source()
+    a = text.index("  // (autorun fence) The commands left")
+    return text[a:text.index("  function cardNodes(card) {", a)]
+
+
+HELD = r"""
+const assert = require("assert");
+function h(tag, attrs, ...kids) {
+  const node = {tag, attrs: attrs || {}, kids: kids.flat(9).filter((kid) => kid !== null && kid !== undefined), on: {}, textContent: "", disabled: Boolean(attrs && attrs.disabled !== null && attrs.disabled !== undefined)};
+  node.addEventListener = (name, fn) => { node.on[name] = fn; };
+  return node;
+}
+const t = (key, args) => key + (args ? JSON.stringify(args) : "");
+const oneLine = (text, n) => String(text).slice(0, n);
+const calls = [];
+const ACTIONS = {call: (path, body) => { calls.push([path, body]); return {then: () => {}}; }};
+const SERVE = {}, paintAgain = () => {};
+const watching = {allHeld: "", sent: new Set(), shown: ""};
+%s
+const all = (node, cls, out = []) => { if (!node || typeof node !== "object") return out; if (String(node.attrs.class || "").split(" ").includes(cls)) out.push(node); node.kids.forEach((kid) => all(kid, cls, out)); return out; };
+const item = (n, extra) => Object.assign({id: "H" + n, step: n, command: "cmd " + n, why: "w", ask: "ask " + n}, extra);
+const card = (blocked, other) => ({task: "t", blocked, blocked_other: other || []});
+
+assert.strictEqual(blockedNode(card([])), null);
+let box = blockedNode(card([item(1, {command: "x".repeat(4000)})]));
+assert.strictEqual(all(box, "hl-row").length, 1);
+assert.strictEqual(all(box, "hl-cmd")[0].kids[0].length, 4000, "the whole command; the style clamps it");
+assert.strictEqual(all(box, "hl-more").length, 0);
+assert.strictEqual(all(box, "hl-view").length, 1);
+const button = all(box, "hl-ask")[0];
+button.on.click(); button.on.click();
+assert.strictEqual(calls.length, 1, "a second click sends nothing");
+assert.deepStrictEqual(calls[0], ["/api/send", {task: "t", kind: "answer", body: "ask 1", lang: "", note: ""}]);
+assert.strictEqual(all(blockedNode(card([item(1)])), "hl-ask")[0].disabled, true, "drawn again: still sent");
+
+const twelve = card(Array.from({length: 12}, (_, i) => item(i + 2)), [item(20), item(21)]);
+box = blockedNode(twelve);
+assert.strictEqual(all(box, "hl-row").length, 3);
+assert.ok(all(box, "hl-more")[0].kids[0].includes('"n":9'));
+assert.ok(all(box, "hl-info")[0].attrs.title.includes("cmd 21"));
+all(box, "hl-more")[0].on.click();
+assert.strictEqual(all(blockedNode(twelve), "hl-row").length, 12);
+assert.strictEqual(all(blockedNode(card([item(30, {ask: ""})])), "hl-ask").length, 0, "a closed task or no chat: no button");
+"""
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class HeldCommandsTests(unittest.TestCase):
+    def test_the_rows_of_the_commands_left_for_the_person(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "run.js"
+            script.write_text(HELD % held_code(), encoding="utf-8")
+            done = subprocess.run([NODE, str(script)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+
+    def test_nothing_is_offered_while_the_run_is_on(self) -> None:
+        self.assertIn("if (!on) { const blocked = blockedNode(card);", source())
+
+
 class PagePinsTests(unittest.TestCase):
     def test_the_answers_path_is_held_on_the_board_and_in_the_page(self) -> None:
         self.assertIn("/api/autorun/answers", boardacts.HOLD_PATHS)

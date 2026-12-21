@@ -24,7 +24,7 @@ const PAGEWIN = (function () {
 
 const AUTORUN = (function () {
   const node = h("section", {class: "ar-card", hidden: ""});
-  const watching = {task: "", run: false, on: null, onTrace: null, timer: false, shown: "", card: null, steps: false, asking: false};
+  const watching = {task: "", run: false, on: null, onTrace: null, timer: false, shown: "", card: null, steps: false, asking: false, allHeld: "", sent: new Set()};
   const COIN = ["M3 4.6v6.8c0 1.1 2.2 2 5 2s5-.9 5-2V4.6", "M8 2.6c2.8 0 5 .9 5 2s-2.2 2-5 2-5-.9-5-2 2.2-2 5-2z"];
   const CLOCK = ["M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2z", "M8 5v3.2l2 1.3"];
   const icon = (paths, size) => { const node = typeof lineSvg === "function" ? lineSvg(paths.map((d) => ["path", {d}])) : null; if (node) { node.setAttribute("width", size); node.setAttribute("height", size); node.style.cssText = "width:" + size + "px;height:" + size + "px;flex:none"; } return node; };
@@ -358,18 +358,46 @@ const AUTORUN = (function () {
     return out;
   }
 
-  // (autorun fence) The steps left for the person: a call only they could approve was refused to the worker. One closed line; open, one short line a step, the rest on hover.
-  const BLOCKED_SHOWN = 28;
+  // (autorun fence) The commands left for the person: only they could approve them, and a worker is given no card. Shown while the run is not on, one row a step: the reason, the command (two lines),
+  // View (all of it) and Do it in the chat (the server's words, sent as the person's message: the gate then shows its card there). No `ask`: a closed task, no chat, or a command that was not kept whole.
+  const HELD_ROWS = 3;
+  function viewCommand(item) {
+    const x = h("button", {type: "button", class: "ibtn fm-x", "aria-label": t("board.serve.cancel"), title: t("ui.form.close")}, typeof uiIcon === "function" ? uiIcon("x", 16) : "\u00d7");
+    const view = SERVE.dialog([h("header", {class: "qa-head"}, h("h2", null, t("desk.autorun.blocked.step", {n: item.step})), h("span", {class: "qa-grow"}), x), h("pre", {class: "code hl-full"}, item.command)], false, {cls: "fm big", focus: x});
+    view.holds = () => false;
+    x.addEventListener("click", view.close);
+  }
+  function askButton(card, item) {
+    const key = card.task + " " + item.id, sent = watching.sent.has(key);
+    const button = h("button", {type: "button", class: "act primary hl-ask", title: t("desk.autorun.blocked.next"), disabled: sent ? "" : null}, t(sent ? "desk.autorun.blocked.sent" : "desk.autorun.blocked.do"));
+    button.addEventListener("click", () => {
+      if (watching.sent.has(key)) return;
+      watching.sent.add(key);
+      button.disabled = true;
+      button.textContent = t("board.serve.working");
+      ACTIONS.call("/api/send", {task: card.task, kind: "answer", body: item.ask, lang: "", note: ""}, {act: "ask"}).then(() => { button.textContent = t("desk.autorun.blocked.sent"); SERVE.done(); },
+        (error) => { watching.sent.delete(key); button.disabled = false; button.textContent = t("desk.autorun.blocked.do"); SERVE.failed(error); });
+    });
+    return button;
+  }
+  function blockedRow(card, item) {
+    const view = h("button", {type: "button", class: "act hl-view", title: t("desk.autorun.blocked.view.tip")}, t("desk.autorun.blocked.view"));
+    view.addEventListener("click", () => viewCommand(item));
+    return h("div", {class: "hl-row"}, h("div", {class: "hl-main"}, h("span", {class: "hl-step"}, t("desk.autorun.blocked.step", {n: item.step})),
+      item.why ? h("span", {class: "hl-why"}, t("desk.autorun.blocked.why", {why: item.why})) : null, h("code", {class: "hl-cmd"}, item.command)),
+      h("div", {class: "hl-go"}, view, item.ask ? askButton(card, item) : null));
+  }
   function blockedNode(card) {
-    const list = Array.isArray(card.blocked) ? card.blocked : [];
-    if (!list.length) return null;
-    return h("details", {class: "ar-blocked"}, h("summary", null, t("desk.autorun.blocked", {n: list.length})),
-      list.map((item) => {
-        const command = String(item.command || "");
-        const shown = command.length > BLOCKED_SHOWN ? command.slice(0, BLOCKED_SHOWN - 1) + "\u2026" : command;
-        const tip = [command, item.why ? t("desk.autorun.blocked.why", {why: item.why}) : "", t("desk.autorun.blocked.next")].filter(Boolean).join("\n");
-        return h("div", {class: "ar-blocked-row", tabindex: "0", title: tip}, t("desk.autorun.blocked.step", {n: item.step}), " \u00b7 ", h("code", null, shown));
-      }));
+    const list = Array.isArray(card.blocked) ? card.blocked : [], other = Array.isArray(card.blocked_other) ? card.blocked_other : [];
+    if (!list.length && !other.length) return null;
+    const all = watching.allHeld === card.task, rest = all ? 0 : Math.max(0, list.length - HELD_ROWS);
+    const more = rest ? h("button", {type: "button", class: "act hl-more"}, t("desk.autorun.blocked.more", {n: rest})) : null;
+    if (more) more.addEventListener("click", () => { watching.allHeld = card.task; watching.shown = ""; paintAgain(); });
+    const info = other.length ? h("p", {class: "sub hl-info", tabindex: "0", title: other.map((item) => t("desk.autorun.blocked.step", {n: item.step}) + " \u00b7 " + oneLine(item.command, 90)).slice(0, 12).join("\n")},
+      t(other.length === 1 ? "desk.autorun.blocked.other.one" : "desk.autorun.blocked.other", {n: other.length})) : null;
+    if (!list.length) return info;
+    return h("div", {class: "hl-box"}, h("div", {class: "hl-h"}, h("b", null, t(list.length === 1 ? "desk.autorun.blocked.one" : "desk.autorun.blocked", {n: list.length})), h("span", {class: "sub", tabindex: "0", title: t("desk.autorun.blocked.tip")}, t("desk.autorun.blocked.whyq"))),
+      list.slice(0, list.length - rest).map((item) => blockedRow(card, item)), more, info);
   }
 
   function cardNodes(card) {

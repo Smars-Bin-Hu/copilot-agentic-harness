@@ -3940,8 +3940,11 @@ class Board:
         return found
 
     def autorun_card(self, task: str) -> Dict[str, Any]:
-        """The run card of the task page: `autorun_board.card`. A read; the paired browser only, as the other two."""
-        return autorun_board.card(self.root, task_ops.resolve(self.root, task))
+        """The run card of the task page: `autorun_board.card`. A read; the paired browser only, as the other two. With no chat a message can reach, no blocked step offers one (`ask`)."""
+        card = autorun_board.card(self.root, task_ops.resolve(self.root, task))
+        if card["blocked"] and self.link.check(card["task"], "send") not in ("", "not-idle"):
+            card["blocked"] = [dict(item, ask="") for item in card["blocked"]]
+        return card
 
     @staticmethod
     def compact_refusal(why: str) -> str:

@@ -345,6 +345,20 @@ class CardTests(BoardCase):
         card = self.request("GET", "/api/autorun?task=" + TASK, cookie=self.cookie)[1]["card"]
         self.assertEqual((card["checkpoint"]["after"], card["checkpoint"]["verdict"]), (2, "todo"), "the first passed: the next one is shown")
 
+    def test_blocked_commands_stay_on_the_card_after_a_day_and_are_offered_only_with_a_chat(self) -> None:
+        old = (datetime.now(timezone.utc) - timedelta(days=3)).isoformat()
+        with task_ops.locked(self.root, TASK) as data:
+            data["autorun"] = {"state": "off", "started_at": old, "steps": 0, "stopped": {"why": "blocked", "at": old}}
+        self.assertFalse(autorun_board.card(self.root, TASK)["show"])
+        autorunfiles.park_held_call(self.root, TASK, "bash", "rm -r build", why="deletes", park=True)
+        autorunfiles.park_step(self.root, TASK, 1)
+        card = self.request("GET", "/api/autorun?task=" + TASK, cookie=self.cookie)[1]["card"]
+        self.assertTrue(card["show"])
+        self.assertIn("rm -r build", card["blocked"][0]["ask"])
+        with mock.patch.object(vslink.VsLink, "check", lambda self, task, kind: "unbound"):
+            card = self.request("GET", "/api/autorun?task=" + TASK, cookie=self.cookie)[1]["card"]
+        self.assertEqual(card["blocked"][0]["ask"], "", "no chat: nothing is offered")
+
     def test_the_rows_of_an_earlier_run_are_left_out_and_a_task_with_no_run_shows_no_card(self) -> None:
         card = self.request("GET", "/api/autorun?task=" + TASK, cookie=self.cookie)[1]["card"]
         self.assertEqual((card["show"], card["has_run"], card["rows"]), (False, False, []))

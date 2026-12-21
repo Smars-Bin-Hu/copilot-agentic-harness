@@ -65,7 +65,7 @@ async function stopWorkers() {
     if (!tasks || typeof tasks.list !== "function" || typeof tasks.cancel !== "function") return;
     const found = await tasks.list();
     for (const task of (found && Array.isArray(found.tasks) && found.tasks) || []) {
-        if (task && task.type === "agent" && (task.status === "running" || task.status === "idle")) await tasks.cancel({ id: task.id }).catch(() => {});
+        if (task && task.type === "agent" && (task.status === "running" || task.status === "idle")) await Promise.resolve().then(() => tasks.cancel({ id: task.id })).catch(() => {}); // one that fails leaves the others to cancel
     }
 }
 

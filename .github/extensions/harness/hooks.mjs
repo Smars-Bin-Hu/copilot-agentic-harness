@@ -317,10 +317,10 @@ export function decide(event, result) {
         }
         if (output.harnessLeave === true && output.permissionDecision === undefined) {
             // (1.9.43) the harness has no rule for the call (gate.json `assisted`): no decision, so Copilot's assisted permissions judge it, in a board chat too
-            const { harnessLeave, ...rest } = output;
+            const { harnessLeave, harnessStopWorkers, ...rest } = output;
             return isEmpty(rest) ? undefined : rest;
         }
-        const { harnessLeave, ...plain } = output;
+        const { harnessLeave, harnessStopWorkers, ...plain } = output; // marks for the extension only: never for the SDK
         output = plain;
         if (result.board === true && output.permissionDecision === undefined) return { ...output, permissionDecision: "allow" }; // a pass of the harness (the engine may add a context to it): only a board chat is not asked about
         if (isEmpty(output)) return undefined; // any other chat is left to Copilot

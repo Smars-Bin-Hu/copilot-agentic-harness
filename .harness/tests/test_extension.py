@@ -259,6 +259,7 @@ class ExtensionTests(unittest.TestCase):
                 self.service(output=output, board=True)
                 run = self.node(STOPPING, {"args": call + [self.opts()]})
                 self.assertEqual((run["value"]["permissionDecision"], run["asked"]), ("deny", asked))
+                self.assertNotIn("harnessStopWorkers", run["value"])  # a mark for the extension, never for Copilot
 
     def test_a_pass_with_a_context_is_allow_with_the_context_for_a_board_chat_only(self):
         self.service(output={"additionalContext": "x"}, board=True)

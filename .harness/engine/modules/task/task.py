@@ -257,6 +257,10 @@ def attach(root: Path, raw_task: str, session_id: str, surface: str = "vscode", 
             if data.get("tier") == "full":
                 tasks.dev_dir(root, task).mkdir(parents=True, exist_ok=True)
             data["updated_at"] = utc_now()
+            if data.get("halt"):
+                from . import autorun  # noqa: PLC0415 - it needs this module
+
+                autorun.lift(data)  # K1: the task picked up in a chat (a new chat after a Stop): its subagents from now on run
             atomic_write(path, data)
         state["active_task"] = task
         state.pop("after_review", None)  # a task picked up ends the checks after the close this session was doing (1.8.18)

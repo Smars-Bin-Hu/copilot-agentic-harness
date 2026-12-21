@@ -390,18 +390,70 @@ def stop_in(data: Dict[str, Any], why: str, detail: str = "") -> None:
     task_ops.note(data, "autorun-off", say("note.detail", what=say(f"autorun.why.{why}"), detail=detail) if detail else say(f"autorun.why.{why}"))
 
 
-def halt(root: Path, task: str, on: bool = True) -> None:
-    """K1 (walk of 2026-12-21): the person pressed a Stop (the chat's, or the run card's). Copilot CLI stops the main chat's turn only: a worker that runs goes on. While `halt` is set, every tool call of a
-    subagent of the task is refused (`handler.halted_call`) and the refusal asks the extension to cancel the session's running subagents; a worker that ends now is recorded `stopped`, not `done`. The next turn of
-    the main chat clears it (`on=False`): the person started again. A helper: it never raises."""
+HALT_KEPT_S = 1800  # a lifted halt still refuses the subagents that ran before the stop; after this long none of them can be alive (the first refused call cancels them)
+HALT_AGENTS = 50
+
+
+def halt(root: Path, task: str, on: bool = True) -> Any:
+    """K1 (walk of 2026-12-21): the person pressed a Stop (the chat's, or the run card's). Copilot CLI stops the main chat's turn only: a worker that runs goes on. While the halt stands, every tool call of a
+    subagent of the task is refused (`halted`) and the refusal asks the extension to cancel the session's running subagents; a worker that ends now is recorded `stopped`, not `done`. `on=False` lifts it (`lift`).
+    Returns what the task held before (`restore` puts it back). A helper: it never raises."""
     try:
         with task_ops.locked(root, task) as data:
+            before = data.get("halt")
             if on:
-                data["halt"] = utc_now()
+                data["halt"] = {"at": utc_now()}
             else:
+                lift(data)
+            return before
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def restore(root: Path, task: str, before: Any) -> None:
+    """The stop did not go out: the halt is what it was before (`halt` returned it). A helper: it never raises."""
+    try:
+        with task_ops.locked(root, task) as data:
+            if before is None:
                 data.pop("halt", None)
+            else:
+                data["halt"] = before
     except Exception:  # noqa: BLE001
         pass
+
+
+def lift(data: Dict[str, Any]) -> None:
+    """The person started again (a new turn of the main chat, the task picked up in a chat): the subagents started from now on run. The ones that ran before the stop stay refused (`halted`): a worker still
+    thinking when the person typed must not write once its next call comes."""
+    found = data.get("halt")
+    if not isinstance(found, dict):
+        data.pop("halt", None)  # an old mark (a time): nothing to keep
+        return
+    if not found.get("lifted"):
+        found["lifted"] = utc_now()
+        found["fresh"] = []
+
+
+def note_fresh(data: Dict[str, Any], agent_id: str) -> None:
+    """A subagent started after the halt was lifted: it is not one the person stopped."""
+    found = data.get("halt")
+    if isinstance(found, dict) and found.get("lifted") and agent_id:
+        found["fresh"] = ([item for item in found.get("fresh") or [] if item != agent_id] + [agent_id])[-HALT_AGENTS:]
+
+
+def halted(data: Dict[str, Any], agent_id: str = "") -> bool:
+    """Is a subagent's call (`agent_id`: its id, when the host gives one) one the person stopped? A standing halt stops every one. A lifted one stops only a subagent with an id that did not start after it
+    (a subagent with no id cannot be told apart: it runs), and only for `HALT_KEPT_S`."""
+    found = data.get("halt")
+    if not found:
+        return False
+    if not isinstance(found, dict) or not found.get("lifted"):
+        return True
+    try:
+        waited = (datetime.now(timezone.utc) - datetime.fromisoformat(str(found["lifted"]).replace("Z", "+00:00"))).total_seconds()
+    except ValueError:
+        waited = 0.0  # a time that cannot be read: the halt keeps refusing (pass is strict)
+    return bool(agent_id) and waited < HALT_KEPT_S and agent_id not in (found.get("fresh") or [])
 
 
 def stop_at_limit(root: Path, task: str) -> None:
@@ -1359,8 +1411,9 @@ def changed_files(root: Path, task: str, tally: Dict[str, Any]) -> List[str]:
 
 def reply_result(message: str, stop_reason: str = "") -> str:
     """`done`, `parked` (a `QUESTION:` line without a way taken: `took: none`, or no `took:`) or `failed` (the engine says the call ended in error)."""
-    if str(stop_reason or "").strip().lower() == "stopped":
-        return "stopped"  # K1: the person stopped the run while this call ran (`halt`)
+    lines = [line.strip() for line in str(message or "").splitlines() if line.strip()]
+    if str(stop_reason or "").strip().lower() == "stopped" or (lines and lines[-1] == "STOPPED"):
+        return "stopped"  # K1: the person stopped the run while this call ran (`halt`); a refused worker ends its reply with `STOPPED`
     if str(stop_reason or "").strip().lower() in FAILED_STOPS:
         return "failed"
     found = REPLY_QUESTION.search(str(message or ""))

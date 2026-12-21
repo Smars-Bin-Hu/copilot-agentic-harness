@@ -257,10 +257,11 @@ def attach(root: Path, raw_task: str, session_id: str, surface: str = "vscode", 
             if data.get("tier") == "full":
                 tasks.dev_dir(root, task).mkdir(parents=True, exist_ok=True)
             data["updated_at"] = utc_now()
-            halted = bool(data.get("halt"))
-            if halted:
+            halted = False
+            if data.get("halt"):
                 from . import autorun  # noqa: PLC0415 - it needs this module
 
+                halted = autorun.standing(data)  # a halt lifted before is over: the workers that run now are not the stopped ones
                 autorun.lift(data)  # K1: the task picked up in a chat (a new chat after a Stop): its subagents from now on run
             atomic_write(path, data)
         state["active_task"] = task

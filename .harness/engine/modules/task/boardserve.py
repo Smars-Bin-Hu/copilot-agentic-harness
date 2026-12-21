@@ -3761,7 +3761,8 @@ class Board:
         try:
             done = self.link.dispatch("stop", task)
         except vslink.Refused as error:
-            autorun.restore(self.root, task, before)  # nothing was stopped (no turn runs): the halt is what it was
+            if error.why != "timeout":  # no answer in time: the stop may have gone out, so the workers stay stopped
+                autorun.restore(self.root, task, before)  # nothing was stopped (no turn runs): the halt is what it was
             raise CommandError(self.refusal(error.why)) from None
         except Exception as error:  # noqa: BLE001
             autorun.restore(self.root, task, before)

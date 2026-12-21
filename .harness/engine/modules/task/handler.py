@@ -389,12 +389,12 @@ def on_user_prompt(event: HookEvent, ctx: Context) -> Optional[Decision]:
         mark_waiting(ctx, data, False)  # the person answered (and what was delivered is not, any more)
     if data is not None:
         wait_new_turn(ctx, data)
-        standing = data.get("halt")
-        if standing and not (isinstance(standing, dict) and standing.get("lifted")):
+        if data.get("halt") and not event.agent_id:  # (a subagent's own first prompt is not the person)
             from . import autorun
 
-            autorun.halt(ctx.root, data["task"], on=False)  # K1: a new turn of the main chat: the person started again (the subagents of before the stop stay refused)
-            autorun.end_halted(ctx.root, data["task"])  # and hold no worker of the new run back
+            if autorun.standing(data):
+                autorun.halt(ctx.root, data["task"], on=False)  # K1: a new turn of the main chat: the person started again (the subagents of before the stop stay refused)
+                autorun.end_halted(ctx.root, data["task"])  # and hold no worker of the new run back
         try:  # the restore point a rewind goes back to (1.6.109); a point that cannot be taken never holds up the message
             from . import rewind
 
@@ -532,7 +532,7 @@ def worker_call(event: HookEvent, ctx: Context, data: Dict[str, Any]) -> Optiona
 def on_subagent_start(event: HookEvent, ctx: Context) -> Optional[Decision]:
     from . import taskreview
 
-    started = open_task(ctx) if event.agent_id else None
+    started = open_task(ctx) if event.agent_id and not event.checker else None
     if started is not None and isinstance(started.get("halt"), dict) and started["halt"].get("lifted"):
         from . import task as task_ops
 
@@ -1067,8 +1067,7 @@ def halted_call(event: HookEvent, ctx: Context) -> Optional[Decision]:
 
     if not autorun.halted(data, event.agent_id):
         return None
-    halt = data["halt"]
-    standing = not (isinstance(halt, dict) and halt.get("lifted"))
+    standing = autorun.standing(data)
     if standing:
         autorun.end_halted(ctx.root, data["task"])  # the cancelled subagent sends no SubagentStop
     return Decision(permission="deny", reason=say("autorun.deny.halted"), facts={"kind": "halted"}, stop_workers=standing)  # lifted: the cancel takes every subagent of the session, the new ones too

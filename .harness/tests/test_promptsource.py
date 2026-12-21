@@ -34,8 +34,9 @@ class TableTests(unittest.TestCase):
 
     def test_every_block_of_the_stop_hook_is_in_the_table(self) -> None:
         blocks = re.findall(r"Decision\(block=True, reason=([^\n]*)", HANDLER)
-        self.assertEqual(len(blocks), 8, "a new `block=True` in handler.py: register its key in promptsource.MESSAGE_KEYS and count it here")
+        self.assertEqual(len(blocks), 9, "a new `block=True` in handler.py: register its key in promptsource.MESSAGE_KEYS and count it here")
         named = {key for line in blocks for key in re.findall(r'say\("([a-z0-9_.]+)"', line)} | set(re.findall(r'say\("(task\.done\.[a-z]+)"', HANDLER))
+        named.add("ticket.notes.head")  # the note owed on a linked item is `ticketnotes.reminder`'s text
         named.add("autorun.push")  # the autorun block is `autorun.on_stop`'s text: `say("autorun.push") + the next step`
         named |= set(re.findall(r'watched_news\(ctx, data, "stop", "([a-z.]+)", "([a-z.]+)"\)', HANDLER)[0])  # the watched-job block is `watched_news`'s text: the note, or the second one when no job of it ended
         self.assertGreaterEqual(len(named), 8)

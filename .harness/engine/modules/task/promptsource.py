@@ -60,6 +60,7 @@ MESSAGE_KEYS: Dict[str, Dict[str, Any]] = {
     "job.stop.note": {"source": BOARD},
     "job.stop.note.lost": {"source": BOARD},
     "kbstatus.stop": {"source": BOARD},
+    "ticket.notes.head": {"source": BOARD},  # the Stop reminder of a note owed on a linked item (`handler.ticket_notes_owed`)
     "autorun.push": {"source": BOARD},
     # 1.9.19: the Stop hook's file reminder (filesstop.py): the block joins these, one line each
     "files.req.template": {"source": BOARD},

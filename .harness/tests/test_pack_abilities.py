@@ -57,7 +57,7 @@ class Abilities(ToolpackCase):
     def test_each_wrong_field_is_one_line(self) -> None:
         cases = [
             ({"provides": []}, "toolpack.provides.bad", {}),
-            ({"provides": {"deploy": {"skill": "pr"}}}, "toolpack.provides.unknown", {"ability": "deploy", "known": "pull_request"}),
+            ({"provides": {"deploy": {"skill": "pr"}}}, "toolpack.provides.unknown", {"ability": "deploy", "known": "pull_request, ticket_note"}),
             ({"provides": {"pull_request": {"skill": "nosuch", "remotes": ["a"]}}}, "toolpack.provides.noskill", {"ability": "pull_request", "skill": "tracker-nosuch"}),
             ({"provides": {"pull_request": {"skill": "pr", "remotes": []}}}, "toolpack.provides.match", {"ability": "pull_request", "key": "remotes"}),
             ({"company_files": [{"path": "../x.json", "template": "templates/approvers.json", "label": "A"}]}, "toolpack.files.path", {"where": "company_files[0]"}),

@@ -22,7 +22,7 @@ def source(name: str) -> str:
 
 
 def node(script: str) -> str:
-    done = subprocess.run([NODE, "-e", script], capture_output=True, text=True, check=False)
+    done = subprocess.run([NODE, "-"], input=script, capture_output=True, text=True, check=False)  # on stdin: with a whole message table the script is longer than one argument may be
     assert done.returncode == 0, done.stderr + done.stdout
     return done.stdout
 

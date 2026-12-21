@@ -487,11 +487,11 @@ class VsLink:
         (`copilot_events.sub_credits`, cached while the file does not change). A subagent the file says nothing about gets no number."""
         answer = self._live(task, last, have)
         said = [item for item in answer.get("items") or [] if isinstance(item, dict) and item.get("k") == "me" and not item.get("same") and item.get("source") in (promptsource.PERSON, promptsource.BOARD)]
-        if said:  # 1.9.9: a message the super agent sent shows its face (`.task/sent.jsonl`, read after the lock is let go)
-            sends = promptsource.super_sends(self.root, f"{tasks.TASKS_DIR}/{task}" if "/" not in task else task)
-            for item in said:
-                if promptsource.by_super(sends, item.get("text"), item["t0"] / 1000.0 if item.get("t0") else None):
-                    item["source"] = promptsource.SUPER
+        if said:  # who said it, with the record of what the board sent (`.task/sent.jsonl`, read after the lock is let go): the super agent's message shows its face (1.9.9), a text of the board no template knows is the board's
+            sent = promptsource.sends(self.root, f"{tasks.TASKS_DIR}/{task}" if "/" not in task else task)
+            for item in said if sent else ():
+                text = str(item.get("text") or "")
+                item["source"] = promptsource.source_of(text, text.endswith("\u2026"), item["t0"] / 1000.0 if item.get("t0") else None, sent)
         subs = [item for item in answer.get("items") or [] if isinstance(item, dict) and isinstance(item.get("sub"), dict)]
         if subs:
             with self.lock:

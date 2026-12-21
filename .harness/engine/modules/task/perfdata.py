@@ -35,7 +35,7 @@ from core import copilot_events, messages, redact, render, tasks
 from core.logs import read_session
 from core.paths import cli_command, utc_now
 
-from . import callmatch, common
+from . import callmatch, common, promptsource
 from .taskinsight import credits_text
 
 VERSION = 4
@@ -52,7 +52,6 @@ PLATFORM_CHARS = 200000  # Copilot's system prompt: long, once per session
 SIMILAR = 0.6  # word overlap of two commands that are the same try
 RETRY_WITHIN = 3  # calls after a failure looked at for the same try
 SLOW_S = 120.0
-SENT_WITHIN_S = 900.0  # a line of sent.jsonl and the prompt it became
 ASKED_TAIL = 300  # the end of what the agent said: a question there makes the person's next prompt an answer
 WORTH_MAX = 8
 DEAR_SHARE = 0.1  # a prompt with at least this share of the cost is worth reading when it is among the dearest
@@ -60,7 +59,6 @@ TROUBLE = ("failed", "refused", "held", "retry", "repeat", "cold")
 WRITE_WORDS = ("create", "edit", "write", "replace", "patch", "insert", "delete", "move", "rename")
 
 WORD = re.compile(r"[A-Za-z0-9_.:/\\-]+")
-WHAT_TO_DO = re.compile(r"^What to do:\s*$", re.MULTILINE)  # the board's opening of a task: what follows is the person's (`vslink` create text)
 
 
 def say(key: str, /, **values: Any) -> str:
@@ -396,67 +394,14 @@ def from_hook_log(root: Path, surface: str, session: str, out: Dict[str, Any]) -
 
 # --- the prompts: time, cost, origin ---------------------------------------------------------------------------------------------------------------------------
 
-def sent_lines(root: Path, task: str) -> List[Dict[str, Any]]:
-    """What the board sent to the chat of this task (`.task/sent.jsonl`): {at, kind, by, text}. The answers to the agent's questions (question, confirm) are not prompts."""
-    from . import chatsend
-
-    found: List[Dict[str, Any]] = []
-    try:
-        lines = chatsend.sent_file(root, task).read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return found
-    for line in lines:
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        at = copilot_events.seconds(row.get("at")) if isinstance(row, dict) else None
-        if at is None or row.get("kind") in ("question", "confirm") or not str(row.get("text") or "").strip():
-            continue
-        found.append({"at": at, "kind": str(row.get("kind") or ""), "by": str(row.get("by") or ""), "text": str(row["text"])})
-    return found
-
-
-def origin_of(content: str, at: float, sent: List[Dict[str, Any]], used: set, blocks: List[str] = ()) -> Tuple[str, str]:
-    """Where a prompt came from, and the person's own words in it. `person` (typed on the board), `editor` (typed in the editor: on no line of sent.jsonl), `create` (the board's
-    opening of a task: the person's words are its "What to do" part), `relay` (an approval passed on), `wake` (the board woke the agent with a decision), `compact`,
-    `harness` (a Stop hook kept the agent going: its reason is the prompt)."""
-    mine = flat(content)
-    if mine and any(flat(reason)[:200] == mine[:200] for reason in blocks):
-        return "harness", ""
-    best: Optional[Tuple[float, int]] = None
-    for index, item in enumerate(sent):
-        if index in used or abs(item["at"] - at) > SENT_WITHIN_S:
-            continue
-        theirs = flat(item["text"])
-        head = min(len(mine), len(theirs), 200)
-        if head and (mine[:head] == theirs[:head] or theirs[:head] in mine or mine[:head] in theirs):
-            gap = abs(item["at"] - at)
-            if best is None or gap < best[0]:
-                best = (gap, index)
-    if best is None:
-        return ("compact" if mine == copilot_events.COMPACT_TEXT else "editor"), content
-    used.add(best[1])
-    item = sent[best[1]]
-    if item["kind"] == "create":
-        part = WHAT_TO_DO.split(content, maxsplit=1)
-        return "create", (part[1].strip() if len(part) > 1 else content)
-    if item["kind"] == "go":
-        return "relay", ""
-    if item["kind"] == "compact":
-        return "compact", ""
-    if item["kind"] == "answer" and item["by"] == "board":
-        return "wake", ""
-    return "person", content  # answer, steer, command: the person's own words
-
-
 def asked(text: str) -> bool:
     tail = text.strip()[-ASKED_TAIL:]
     return "?" in tail or "？" in tail
 
 
 def prompts_of(prompts: List[Dict[str, Any]], session: str, part: Dict[str, Any], sent: List[Dict[str, Any]], used: set) -> List[Dict[str, Any]]:
-    """The prompts of one session that are the task's, with their origin and the person's words. `prompts`: what `taskinsight.task_sessions` gives for the session, merged the way the task report
+    """The prompts of one session that are the task's, with their origin (`promptsource.origin_of`: the one answer the rounds and the Live stream give too) and the person's own words: the whole
+    text of what they typed, the "What to do" part of the board's opening of a task, nothing of a text the board, the super agent or a hook sent. `prompts`: what `taskinsight.task_sessions` gives for the session, merged the way the task report
     counts them (a message Copilot queued goes on with the one before it; a `/compact` is a row of its own). Their time and cost are the report's: `collect` puts them on."""
     texts = {round(item["at"], 3): item["content"] for item in part["messages"]}
     out: List[Dict[str, Any]] = []
@@ -465,7 +410,8 @@ def prompts_of(prompts: List[Dict[str, Any]], session: str, part: Dict[str, Any]
         if item.get("compact"):
             origin, said = "compact", ""
         else:
-            origin, said = origin_of(content, item["at"], sent, used, part["blocks"])
+            origin = promptsource.origin_of(content, item["at"], sent, used, part["blocks"])
+            said = content if origin in ("person", "editor") else (promptsource.shown(content) or content) if origin == "create" else ""
         out.append({"n": 0, "at": item["at"], "end": item["end"], "session": session, "origin": origin, "words": clip(said, PROMPT_CHARS), "text": clip(content, PROMPT_CHARS),
                     "models": list(item.get("models") or []), "skills": [name for name in item.get("skills") or [] if name], "compact": bool(item.get("compact"))})
     return out
@@ -818,7 +764,7 @@ def collect(root: Path, task: str, report: Optional[Dict[str, Any]] = None) -> D
         use_events = True
     if report is None:
         report = taskinsight.build(root, task, data, use_events)
-    sent, used = sent_lines(root, task), set()
+    sent, used = promptsource.sends(root, task), set()
     found = taskinsight.task_sessions(root, task, data, use_events)  # the prompts of the task, as the task report counts them
     spans = taskinsight.owned_spans(found)
     for picked in found:

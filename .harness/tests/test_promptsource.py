@@ -164,11 +164,10 @@ class AnswersTests(unittest.TestCase):
     def test_a_round_of_the_list_and_a_whole_round_say_their_source(self) -> None:
         head = chatrounds.head_of(spoken("en", "task.done.commit") * 3)
         self.assertTrue(head.endswith("…"))
-        self.assertEqual(chatrounds._source_of_head(head), "board")  # noqa: SLF001
-        self.assertEqual(chatrounds._source_of_head(chatrounds.head_of("please look at the load")), "person")  # noqa: SLF001
-        item = {"at": "2026-12-04T10:00:00.000Z", "prompt": spoken("zh", "autorun.relay.text"), "texts": [], "tools": [], "cut": False, "end": "2026-12-04T10:00:01.000Z", "aiu": None}
-        self.assertEqual(chatrounds._whole(0, item)["source"], "board")  # noqa: SLF001
-        self.assertEqual(chatrounds._whole(0, dict(item, prompt="hello"))["source"], "person")  # noqa: SLF001
+        root = Path("/nonexistent")  # no record of sends: the text alone says it
+        faces = lambda rows, key="head": [row["source"] for row in chatrounds._faces(root, "t", rows, key)]  # noqa: E731, SLF001
+        self.assertEqual(faces([{"head": head}, {"head": chatrounds.head_of("please look at the load")}]), ["board", "person"])
+        self.assertEqual(faces([{"at": "2026-12-04T10:00:00.000Z", "prompt": spoken("zh", "autorun.relay.text")}, {"prompt": "hello"}], "prompt"), ["board", "person"])
 
 
 if __name__ == "__main__":

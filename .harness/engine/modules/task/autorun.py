@@ -456,6 +456,30 @@ def halted(data: Dict[str, Any], agent_id: str = "") -> bool:
     return bool(agent_id) and waited < HALT_KEPT_S and agent_id not in (found.get("fresh") or [])
 
 
+def end_halted(root: Path, task: str) -> None:
+    """The person stopped the run: its open worker and mapper calls are over (`stopped`). A subagent the extension cancels has no SubagentStop on Copilot CLI (rig, 2026-12-21), so without this its call stays
+    open and the worker of the next run is refused as "still running". Called at the first refused call, and when the person starts again. A helper: it never raises."""
+    from . import readers
+
+    ended: List[Dict[str, Any]] = []
+    try:
+        seen = tasks.read(root, task)
+        if not has_calls(seen) and not readers.open_count(seen):
+            return
+        with task_ops.locked(root, task) as data:
+            run = data.get("autorun")
+            if isinstance(run, dict):
+                calls = calls_of(run)
+                ended = [found for found in (subcalls.finish(calls, key, "halt", "stopped") for key in list(subcalls.valid(calls))) if found is not None]
+                release(run, [call.get("n") for call in ended])
+            if readers.open_count(data):
+                readers.calls_in(data).clear()
+    except Exception:  # noqa: BLE001
+        return
+    for call in ended:
+        write_end(root, task, call, reply=False)
+
+
 def stop_at_limit(root: Path, task: str) -> None:
     """The task's Credits limit is reached (`subagents.py`): a run that is on ends, with the reason `budget`. A helper: it never raises into a hook."""
     try:

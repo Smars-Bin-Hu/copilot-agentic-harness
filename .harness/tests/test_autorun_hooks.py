@@ -331,6 +331,31 @@ class HaltTests(HookCase):
         self.assertNotIn("permissionDecision", self.cli_call("new"))
         self.assertEqual(self.cli_call("old").get("permissionDecision"), "deny")
 
+    def test_a_cancelled_worker_with_no_subagent_stop_holds_no_new_worker_back(self) -> None:  # rig 2026-12-21: Copilot CLI sends no SubagentStop for a subagent the extension cancelled
+        self.prepare()
+        self.on()
+        self.assertEqual(self.call(model="m"), {})
+        self.hook(dict(subagent_start(SESSION, "worker"), agent_id="old"))
+        autorun.halt(self.root, TASK)
+        self.assertTrue(self.cli_call("old").get("harnessStopWorkers"))
+        self.assertEqual([row["result"] for row in self.ledger() if row["event"] == "end"], ["stopped"])
+        self.hook(payload("UserPromptSubmit", SESSION, prompt="go on"))
+        self.assertEqual(self.call(model="m"), {}, "the new worker runs")
+
+    def test_started_again_before_the_old_worker_made_a_call_the_new_worker_runs_and_is_not_cancelled(self) -> None:
+        self.prepare()
+        self.on()
+        self.assertEqual(self.call(model="m"), {})
+        self.hook(dict(subagent_start(SESSION, "worker"), agent_id="old"))
+        autorun.halt(self.root, TASK)
+        self.hook(payload("UserPromptSubmit", SESSION, prompt="go on"))
+        self.assertEqual(self.call(model="m"), {})
+        self.hook(dict(subagent_start(SESSION, "worker"), agent_id="new"))
+        out = self.cli_call("old")
+        self.assertEqual(out.get("permissionDecision"), "deny")
+        self.assertNotIn("harnessStopWorkers", out)  # the cancel would take the new worker too
+        self.assertEqual([call["agent"] for call in self.run_state()["calls"].values()], ["new"])
+
     def test_picking_the_task_up_in_a_chat_lifts_the_stop(self) -> None:  # a new chat after a Stop: its first prompt came before the task was its own
         from modules.task import task as task_ops
 

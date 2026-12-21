@@ -394,6 +394,7 @@ def on_user_prompt(event: HookEvent, ctx: Context) -> Optional[Decision]:
             from . import autorun
 
             autorun.halt(ctx.root, data["task"], on=False)  # K1: a new turn of the main chat: the person started again (the subagents of before the stop stay refused)
+            autorun.end_halted(ctx.root, data["task"])  # and hold no worker of the new run back
         try:  # the restore point a rewind goes back to (1.6.109); a point that cannot be taken never holds up the message
             from . import rewind
 
@@ -1086,7 +1087,11 @@ def halted_call(event: HookEvent, ctx: Context) -> Optional[Decision]:
 
     if not autorun.halted(data, event.agent_id):
         return None
-    return Decision(permission="deny", reason=say("autorun.deny.halted"), facts={"kind": "halted"}, stop_workers=True)
+    halt = data["halt"]
+    standing = not (isinstance(halt, dict) and halt.get("lifted"))
+    if standing:
+        autorun.end_halted(ctx.root, data["task"])  # the cancelled subagent sends no SubagentStop
+    return Decision(permission="deny", reason=say("autorun.deny.halted"), facts={"kind": "halted"}, stop_workers=standing)  # lifted: the cancel takes every subagent of the session, the new ones too
 
 
 def handle(event: HookEvent, ctx: Context) -> Optional[Decision]:

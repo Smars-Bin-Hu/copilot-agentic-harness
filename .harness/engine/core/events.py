@@ -79,6 +79,7 @@ class Decision:
     # Known keys: `kind` (what kind of refusal, e.g. "task-scope"), `judge` ("reviewer"), `verdict` ("PASS", "FAIL", "unknown").
     facts: Dict[str, Any] = field(default_factory=dict)
     check: Dict[str, Any] = field(default_factory=dict)  # (1.9.43) with permission `check`: what the extension asks the checker (`modules.gate.checker.request`)
+    stop_workers: bool = False  # K1: PreToolUse: the extension cancels the session's running subagents (the person stopped the run; `render` writes `harnessStopWorkers`)
     args: Dict[str, Any] = field(default_factory=dict)  # PreToolUse: all the arguments the tool gets instead of the ones the agent sent (a module filled in what the call left out); a refused call gets none (`common.render`)
 
     def is_empty(self) -> bool:
@@ -103,4 +104,5 @@ def merge(decisions: Iterable[Optional[Decision]]) -> Decision:
     merged.prompt = next((item.prompt for item in items if item.prompt), "")
     merged.check = next((item.check for item in items if item.check and item.permission == merged.permission), {})
     merged.args = next((item.args for item in items if item.args), {})
+    merged.stop_workers = any(item.stop_workers for item in items)
     return merged

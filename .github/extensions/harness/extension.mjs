@@ -58,12 +58,23 @@ async function check(wanted) {
     return { ...run.result, model: wanted.model || "" };
 }
 
+// K1 (walk of 2026-12-21): a refusal that says the person stopped the run carries `harnessStopWorkers`: every subagent of this session that still runs is cancelled (`tasks` is an experimental part of the SDK:
+// where it is missing or fails, the refusal of each of the subagent's calls stops it all the same, only later)
+async function stopWorkers() {
+    const tasks = session && session.rpc && session.rpc.tasks;
+    if (!tasks || typeof tasks.list !== "function" || typeof tasks.cancel !== "function") return;
+    const found = await tasks.list();
+    for (const task of (found && Array.isArray(found.tasks) && found.tasks) || []) {
+        if (task && task.type === "agent" && (task.status === "running" || task.status === "idle")) await tasks.cancel({ id: task.id }).catch(() => {});
+    }
+}
+
 const hooks = {};
 for (const hook of Object.keys(HOOKS)) {
     hooks[hook] = async (input, invocation) => {
         known((invocation && invocation.sessionId) || (input && input.sessionId));
         const can = !unavailable && workflows.length > 0 && session && session.workflow && typeof session.workflow.run === "function";
-        return handle(hook, input, invocation, can ? { ...options, check } : options);
+        return handle(hook, input, invocation, can ? { ...options, check, stopWorkers } : { ...options, stopWorkers });
     };
 }
 

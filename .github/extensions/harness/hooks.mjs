@@ -361,6 +361,8 @@ export async function handle(hook, input, invocation, opts = {}) {
             made.payload.harness_checker = await checkOnce(opts.check, wanted);
             result = await judgeCall(JSON.stringify(made.payload), opts);
         }
+        // K1: the person stopped the run; Copilot CLI stops only the main turn. The extension cancels the session's running subagents (never waited for: the refusal goes out at once)
+        if (result && result.output && result.output.harnessStopWorkers === true && typeof opts.stopWorkers === "function") Promise.resolve().then(opts.stopWorkers).catch(() => {});
         return decide(event, result);
     } catch {
         return event === "PreToolUse" ? { permissionDecision: "deny", permissionDecisionReason: DENIED } : undefined;

@@ -271,6 +271,46 @@ class LedgerEndTests(HookCase):
         self.assertEqual(self.end(), {})
 
 
+class HaltTests(HookCase):
+    """K1 (walk of 2026-12-21): a person's Stop (`autorun.halt`, both Stop buttons of the board) refuses every tool call of a subagent of the task until the main chat's next turn, asks the extension to cancel
+    the running subagents, and a worker that ends meanwhile is `stopped`, not `done`."""
+
+    def running(self) -> None:
+        self.prepare()
+        self.on()
+        self.assertEqual(self.call(), {})
+        self.child()
+
+    def test_a_subagent_tool_call_after_a_stop_is_refused_and_asks_the_extension_to_cancel_it(self) -> None:
+        self.running()
+        self.assertNotIn("permissionDecision", self.hook(pre_tool(CHILD, "Bash", {"command": "echo before"})))
+        autorun.halt(self.root, TASK)
+        out = self.hook(pre_tool(CHILD, "Bash", {"command": "echo after"}))
+        self.assertEqual((out.get("permissionDecision"), out.get("harnessStopWorkers")), ("deny", True))
+        self.assertIn("STOPPED", out["permissionDecisionReason"])
+        main = self.hook(pre_tool(SESSION, "Bash", {"command": "echo main"}))
+        self.assertNotIn("harnessStopWorkers", main)  # the main chat is no subagent: its Stop is Copilot's own
+
+    def test_the_worker_that_ends_after_the_stop_is_stopped_not_done(self) -> None:
+        self.running()
+        autorun.halt(self.root, TASK)
+        self.end("DONE: 改了 DEV/a.sql")
+        self.assertEqual([row["result"] for row in self.ledger() if row["event"] == "end"], ["stopped"])
+
+    def test_the_next_turn_of_the_main_chat_ends_the_stop(self) -> None:
+        self.running()
+        autorun.halt(self.root, TASK)
+        self.hook(payload("UserPromptSubmit", SESSION, prompt="go on"))
+        self.assertNotIn("halt", json.loads((self.task / ".task" / "task.json").read_text(encoding="utf-8")))
+        self.assertNotIn("permissionDecision", self.hook(pre_tool(CHILD, "Bash", {"command": "echo again"})))
+
+    def test_a_question_of_the_person_does_not_end_the_stop_and_a_subagent_prompt_does_not_either(self) -> None:
+        self.running()
+        autorun.halt(self.root, TASK)
+        self.hook(payload("UserPromptSubmit", CHILD, prompt="x"))
+        self.assertEqual(self.hook(pre_tool(CHILD, "Bash", {"command": "echo"})).get("permissionDecision"), "deny")
+
+
 class ParallelWorkerTests(HookCase):
     """Several workers at once (the task's workers switch, with autorun on), as the Copilot CLI runs them: each call returns at once with its subagent's id, and each subagent has a session and a Stop of its own."""
 

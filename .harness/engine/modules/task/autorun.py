@@ -390,6 +390,20 @@ def stop_in(data: Dict[str, Any], why: str, detail: str = "") -> None:
     task_ops.note(data, "autorun-off", say("note.detail", what=say(f"autorun.why.{why}"), detail=detail) if detail else say(f"autorun.why.{why}"))
 
 
+def halt(root: Path, task: str, on: bool = True) -> None:
+    """K1 (walk of 2026-12-21): the person pressed a Stop (the chat's, or the run card's). Copilot CLI stops the main chat's turn only: a worker that runs goes on. While `halt` is set, every tool call of a
+    subagent of the task is refused (`handler.halted_call`) and the refusal asks the extension to cancel the session's running subagents; a worker that ends now is recorded `stopped`, not `done`. The next turn of
+    the main chat clears it (`on=False`): the person started again. A helper: it never raises."""
+    try:
+        with task_ops.locked(root, task) as data:
+            if on:
+                data["halt"] = utc_now()
+            else:
+                data.pop("halt", None)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def stop_at_limit(root: Path, task: str) -> None:
     """The task's Credits limit is reached (`subagents.py`): a run that is on ends, with the reason `budget`. A helper: it never raises into a hook."""
     try:
@@ -1345,6 +1359,8 @@ def changed_files(root: Path, task: str, tally: Dict[str, Any]) -> List[str]:
 
 def reply_result(message: str, stop_reason: str = "") -> str:
     """`done`, `parked` (a `QUESTION:` line without a way taken: `took: none`, or no `took:`) or `failed` (the engine says the call ended in error)."""
+    if str(stop_reason or "").strip().lower() == "stopped":
+        return "stopped"  # K1: the person stopped the run while this call ran (`halt`)
     if str(stop_reason or "").strip().lower() in FAILED_STOPS:
         return "failed"
     found = REPLY_QUESTION.search(str(message or ""))

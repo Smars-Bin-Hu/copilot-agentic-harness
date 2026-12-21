@@ -80,6 +80,15 @@ class ItemTests(unittest.TestCase):
         self.write("RUNS/dev/counts.txt", "before 162 after 162")
         self.assertEqual(reviewcheck.missing_runs(self.root, self.task), [])
 
+    def test_none_with_its_reason_is_none_and_an_item_that_starts_with_none_is_an_item(self) -> None:  # walk K5: the agent wrote the reason after "none"
+        self.write("REQ.md", "## Done when\n\n- [T1] none of the rows are lost\n- [T2] 无数据丢失\n"
+                   "- [R1] none (the user has no DEV access today; they run it later)\n- [R2] none: static checks only\n"
+                   "- [R3] none for this task: the user runs the DEV cases later\n- [R4] 无（没有 DEV 权限）\n- [R5] none - later\n"
+                   "- [A1] BLOCKED: no access to IST\n")
+        found = reviewcheck.done_items(self.root, self.task)
+        self.assertEqual((found["T"], found["R"], found["A"]), (["T1", "T2"], [], ["A1"]))
+        self.assertEqual(reviewcheck.missing_runs(self.root, self.task), [])
+
     def test_no_run_items_need_no_run(self) -> None:
         self.write("REQ.md", "## Done when\n\n- the patch is right\n")
         self.assertEqual(reviewcheck.missing_runs(self.root, self.task), [])

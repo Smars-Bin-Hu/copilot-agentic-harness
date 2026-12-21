@@ -2091,7 +2091,7 @@
     if (tab === "todo") return {name, count: desk.todo.total ? desk.todo.done + "/" + desk.todo.total : ""};
     if (tab === "changes") return {name, count: desk.changes.files.length ? String(desk.changes.files.length) : "", bang: Boolean(desk.commit && !desk.commit.written) || (mine && desk.waiting_why === "promote")};
     if (tab === "scripts") return {name, count: String(desk.scripts.dev.length + desk.scripts.test.length)};
-    if (tab === "test") return {name, count: desk.test.passed + "/" + desk.test.total + ((desk.test.skipped || []).length ? " · " + t("desk.test.skipped.count", {n: desk.test.skipped.length}) : "")};
+    if (tab === "test") return {name, count: desk.test.passed + "/" + desk.test.total + ((desk.test.skipped || []).length ? " · " + t("desk.test.skipped.count", {names: desk.test.skipped.join(", ")}) : "") + ((desk.test.cases_skipped || []).length ? " · " + t("desk.test.cases.count", {n: desk.test.cases_skipped.length}) : "")};
     if (tab === "checks") return {name, count: CHECKS.count(desk.checks)};
     if (tab === "evidence") return {name, count: String(desk.evidence.length + (desk.calls || []).length)};
     if (tab === "review") {
@@ -2366,15 +2366,24 @@
     }));
   }
 
+  // The cases the user skipped by word (the guide's "Not tested"): a tag beside the verdict of the one environment that ran, the lines on hover. With several environments the tab's count says it.
+  function casesSkipped(env) {
+    const lines = desk.test.cases_skipped || [];
+    if (!lines.length || !env.verdict || desk.test.envs.length !== 1) return null;
+    const said = tag(t("desk.test.cases.skipped", {n: lines.length}), "");
+    said.title = lines.join("\n");
+    return [" ", said];
+  }
+
   function envResults(env) {
     const skipped = env.state === "skipped";
     const said = skipped ? tag(t("desk.test.skipped"), "") : null;
     if (said && env.why) said.title = env.why;
     const verdict = env.verdict ? tag(env.verdict, env.verdict === "PASS" ? "good" : env.verdict === "FAIL" ? "bad" : "hot") : said || tag(env.waits ? t("desk.test.waits") : t("desk.test.noresult"), env.waits ? "hot" : "");
-    const body = env.results ? h("article", {class: "md"}, runTabs("env:" + env.name, env.results.blocks, env.runs, false) || blocks(env.results.blocks), env.results.cut ? h("p", {class: "sub"}, t("desk.cut")) : null, evidenceThumbs(env))
+    const body = env.results ? h("article", {class: "md"}, env.waits ? h("p", {class: "sub"}, t("desk.test.waiting", {env: env.name})) : null /* a recorded run does not hide the case that still waits */, runTabs("env:" + env.name, env.results.blocks, env.runs, false) || blocks(env.results.blocks), env.results.cut ? h("p", {class: "sub"}, t("desk.cut")) : null, evidenceThumbs(env))
       : h("p", {class: "sub"}, skipped ? t("desk.test.skipped.why", {why: env.why || ""}) : env.waits ? t("desk.test.waiting", {env: env.name}) : t("desk.test.running"));
     return h("section", {class: "round " + (env.state === "failed" ? "fail" : env.state === "done" ? "pass" : "")},
-      h("div", {class: "round-head"}, h("strong", null, env.name), " ", verdict, env.file ? [" ", h("span", {class: "sub"}, "TEST/" + env.file)] : null,
+      h("div", {class: "round-head"}, h("strong", null, env.name), " ", verdict, env.verdict && env.waits ? [" ", tag(t("desk.test.waits"), "hot")] : null, casesSkipped(env), env.file ? [" ", h("span", {class: "sub"}, "TEST/" + env.file)] : null,
         env.ignored.length ? [" ", tag(t("desk.test.ignored", {files: env.ignored.join(", ")}), "hot")] : null), body);
   }
 

@@ -266,6 +266,9 @@ class AgentRunAndSkips(RecordCase):
         self.assertEqual([(item["name"], item["state"]) for item in found["envs"]], [("DEV", "done"), ("IST", "skipped"), ("UAT", "now")])
         self.assertEqual(found["envs"][1]["why"], "the user said so")
         self.assertEqual((found["passed"], found["total"], found["skipped"]), (1, 2, ["IST"]))
+        self.assertEqual(found["cases_skipped"], [])  # no case of the guide was skipped by word
+        guide = "## IST\n\n- a line that says skipped, the user said so, in an environment\n\n## Not tested\n\n- Case 4: skipped, the user said so\n- Big volumes: no data for it\n- Case 6: skipped for now, the user said so\n\n## Optional: UAT\n\n- skipped, the user said so\n"
+        self.assertEqual(taskstages.cases_skipped(guide), ["Case 4: skipped, the user said so", "Case 6: skipped for now, the user said so"])  # only the list lines under "Not tested"
         steps = taskstages.of(self.root, f"{BASE}/job")["steps"]
         self.assertEqual([(item["id"], item.get("label"), item["state"]) for item in steps], [("guide", None, "done"), ("env", "DEV", "done"), ("env", "IST", "skipped"), ("env", "UAT", "now"), ("done", None, "todo")])
         self.assertEqual(steps[2]["why"], "the user said so")

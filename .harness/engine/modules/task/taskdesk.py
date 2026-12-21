@@ -437,6 +437,7 @@ def testing(root: Path, task: str, data: Dict[str, Any]) -> Optional[Dict[str, A
                         "ignored": [other.name for other in files.get(env.upper(), []) if path and other != path]})  # other files of the environment: older, not counted
         folder = tasks.task_dir(root, task)
         return {"guide": read_doc(folder / taskstages.GUIDE), "envs": out, "passed": sum(1 for item in out if item["state"] == "done"), "total": sum(1 for item in out if item["state"] != "skipped"), "skipped": [item["name"] for item in out if item["state"] == "skipped"],
+                "cases_skipped": taskstages.cases_skipped(taskstages.read(folder / taskstages.GUIDE)),  # the cases of the guide the user skipped by word: shown beside the verdict, never counted as passed
                 "defects": defects_of(root, task),
                 "failed": [item["name"] for item in out if item["state"] == "failed"]}  # 2026-12-14: a failed environment no longer points back to the task it was forked from: the agent puts a fix card
     except Exception:  # noqa: BLE001 - a page must not fail over the tests of one task

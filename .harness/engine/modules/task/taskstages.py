@@ -197,6 +197,20 @@ def skipped(data: Dict[str, Any], envs: List[str], results: Dict[str, tuple]) ->
     return {match.group(1).upper(): match.group(2).strip() for match in found if match and match.group(1).upper() in names}
 
 
+def cases_skipped(guide: str) -> List[str]:
+    """The cases the user skipped by word (2026-12-21): the list lines under `## Not tested` of the guide that say `skipped` and `the user said so`.
+    Bounded: one pass over the lines of that section, 50 at most."""
+    found, inside = [], False
+    for line in guide.splitlines():
+        if line.startswith("## "):
+            inside = line[3:].strip().lower() == "not tested"
+        elif inside and line.lstrip()[:2] in ("- ", "* ") and "skipped" in line.lower() and "user said so" in line.lower():
+            found.append(line.lstrip()[2:].strip()[:300])
+            if len(found) == 50:
+                break
+    return found
+
+
 def env_files(root: Path, task: str, envs: List[str]) -> Dict[str, List[Path]]:
     """Every results file of each environment, `{ENV: [paths]}` (a file with no verdict line is listed too)."""
     folder = tasks.task_dir(root, task) / "TEST"

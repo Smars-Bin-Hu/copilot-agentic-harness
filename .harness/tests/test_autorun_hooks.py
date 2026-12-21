@@ -7,8 +7,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import support  # noqa: F401  (puts the engine on sys.path)
+from core import messages
 from core.state import update_state
-from modules.task import autorun, subagents
+from modules.task import autorun, autorun_board, subagents, tasklife
 from support import payload, post_tool, pre_tool, subagent_start, subagent_stop
 from taskcase import NAME, SESSION, TASK
 from test_autorun import AutorunCase
@@ -290,6 +291,26 @@ class HaltTests(HookCase):
         self.assertIn("STOPPED", out["permissionDecisionReason"])
         main = self.hook(pre_tool(SESSION, "Bash", {"command": "echo main"}))
         self.assertNotIn("harnessStopWorkers", main)  # the main chat is no subagent: its Stop is Copilot's own
+
+    def test_the_page_says_stopping_until_the_stopped_worker_has_ended(self) -> None:
+        self.running()
+        self.assertIsNone(autorun.stopping(self.data()))
+        self.assertIsNone(autorun.halt_shown(self.data()))
+        autorun.halt(self.root, TASK)
+        data = self.data()
+        self.assertEqual(autorun.stopping(data), {"step": 1})
+        self.assertTrue(autorun.halt_shown(data)["stopping"])
+        self.assertEqual(autorun_board.card(self.root, TASK)["stopping"], {"step": 1})
+        data["waiting"] = {"why": "cancelled", "since": "2026-12-21T10:00:00+00:00"}
+        found = tasklife.waiting(self.root, TASK, data)
+        self.assertEqual((found["why"], found["kind"]), ("cancelled", "stopping"))
+        self.assertEqual(tasklife.waiting_text(data, found["why"], found["kind"]), messages.text("task.waiting.cancelled.stopping"))
+        self.end("DONE: x")
+        after = self.data()
+        self.assertEqual((autorun.stopping(after), autorun.halt_shown(after)["stopping"]), (None, False))
+        after["waiting"] = data["waiting"]
+        found = tasklife.waiting(self.root, TASK, after)
+        self.assertEqual(tasklife.waiting_text(after, found["why"], found["kind"]), messages.text("task.waiting.cancelled"))
 
     def test_the_worker_that_ends_after_the_stop_is_stopped_not_done(self) -> None:
         self.running()

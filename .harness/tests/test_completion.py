@@ -460,6 +460,14 @@ class SelfTestFirstTests(DryRunCase):
         self.assertIn("round-001/package.md", self.run_cli(*words)["next"])
         self.assertEqual(self.rounds(), 1)
 
+    def test_the_refusal_names_test_md_and_what_it_says_to_write_opens_the_check(self) -> None:
+        self.work(record=False)
+        text = self.dry(ok=False)["stderr"]
+        self.assertIn("TEST.md", text)
+        self.assertIn("SKIPPED, the user said so", text)
+        (self.task / "TEST.md").write_text("# Tests\n\n## Row count\n- Expected: 2 rows\n- Result: SKIPPED, the user said so\n", encoding="utf-8")
+        self.assertEqual(self.dry()["round"], 1)
+
     def test_a_record_older_than_the_code_is_no_record_of_this_code(self) -> None:
         self.work(record=False)
         self.self_test(shift=-600)

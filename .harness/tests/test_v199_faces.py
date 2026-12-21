@@ -60,27 +60,51 @@ class SuperTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_a_prompt_the_super_agent_sent_is_its_own_within_the_window(self) -> None:
-        sends = promptsource.super_sends(self.root, TASK)
-        self.assertEqual(len(sends), 1)
-        self.assertTrue(promptsource.by_super(sends, self.words, self.at + 20))
-        self.assertFalse(promptsource.by_super(sends, self.words, self.at + promptsource.SUPER_WINDOW + 60))  # the same words much later: the person's "Go on" button
-        self.assertFalse(promptsource.by_super(sends, self.words, None))  # no time: not claimed
-        self.assertFalse(promptsource.by_super(sends, "something else the person typed", self.at + 20))
-        self.assertFalse(promptsource.by_super([], self.words, self.at + 20))
+        sent = promptsource.sends(self.root, TASK)
+        self.assertEqual([(line["kind"], line["by"]) for line in sent], [("new-chat", "super"), ("send", "board")])
+        self.assertEqual(promptsource.origin_of(self.words, self.at + 20, sent), "super")
+        self.assertEqual(promptsource.origin_of(self.words, self.at + promptsource.WINDOW[1] + 60, sent), "person")  # the same words much later: the person's "Go on" button
+        self.assertEqual(promptsource.origin_of(self.words, None, sent), "person")  # no time: not claimed
+        self.assertEqual(promptsource.origin_of("something else the person typed", self.at + 20, sent), "editor")
+        self.assertEqual(promptsource.origin_of(self.words, self.at + 20, []), "person")
+
+    def test_one_answer_for_the_report_the_rounds_and_the_live_stream(self) -> None:
+        """The three that ask (`perfdata.prompts_of`, `chatrounds._faces`, `vslink.live`) get one word for one prompt: the record first, then the text."""
+        relay = messages.text("autorun.relay.text", task=TASK, command="harness")
+        chatsend.record(self.root, TASK, {"at": iso(self.at + 100), "task": TASK, "kind": "go", "text": "Plan approved (PLAN.md). Go on with the plan.", "turn": "t-1"})
+        chatsend.record(self.root, TASK, {"at": iso(self.at + 200), "task": TASK, "kind": "answer", "text": "yes", "turn": "t-2"})
+        chatsend.record(self.root, TASK, {"at": iso(self.at + 300), "task": TASK, "kind": "create", "text": "This task is made from the board.\nWhat to do:\nfix the load"})  # a first message has no turn id
+        chatsend.record(self.root, TASK, {"at": iso(self.at + 400), "task": TASK, "kind": "question", "text": "yes"})  # an answer to the agent's question: no prompt
+        chatsend.record(self.root, TASK, {"at": iso(self.at + 500), "task": TASK, "kind": "answer", "text": f"Approved: cd {Path.home()}/work; make", "by": "board"})
+        sent = promptsource.sends(self.root, TASK)
+        said = [("Plan approved (PLAN.md). Go on with the plan.", 100, "relay"), ("yes", 200, "person"), ("This task is made from the board.\nWhat to do:\nfix the load", 297, "create"),
+                ("yes", 400, "editor"),  # the line of the record is given once: the same word typed in the editor later is on no line
+                ("Approved: cd ~/work; make", 500, "wake"),  # the board's stream keeps the text with the home folder taken out
+                (relay, 600, "relay"),  # an autorun relay is on no line of the record: the template says it (the report said "typed in the editor")
+                ("/harness-autorun", 700, "relay"), ("please look at the join", 800, "editor")]
+        used: set = set()
+        report = [promptsource.origin_of(text, self.at + at, sent, used) for text, at, _ in said]
+        self.assertEqual(report, [want for _, _, want in said])
+        rows = chatrounds._faces(self.root, TASK, [{"at": iso(self.at + at), "head": chatrounds.head_of(text)} for text, at, _ in said])
+        whole = chatrounds._faces(self.root, TASK, [{"at": iso(self.at + at), "prompt": text} for text, at, _ in said], "prompt")
+        faces = [promptsource.SOURCE_OF[want] for _, _, want in said]
+        self.assertEqual(([row["source"] for row in rows], [row["source"] for row in whole]), (faces, faces))
+        self.assertEqual(faces, ["board", "person", "person", "person", "board", "board", "board", "person"])
+        self.assertEqual(promptsource.origin_of("x", self.at, sent, blocks=["x"]), "harness")  # a reason a Stop hook gave in this chat, whatever the templates say today
+        self.assertEqual(set(promptsource.SOURCE_OF.values()), set(promptsource.SOURCES))
 
     def test_the_rounds_list_and_a_whole_round_say_super(self) -> None:
-        rows = [{"at": iso(self.at + 15), "head": chatrounds.head_of(self.words), "source": promptsource.source_of(self.words)},
-                {"at": iso(self.at + 15), "head": "fix the join", "source": promptsource.PERSON}]
+        rows = [{"at": iso(self.at + 15), "head": chatrounds.head_of(self.words)}, {"at": iso(self.at + 15), "head": "fix the join"}]
         chatrounds._faces(self.root, TASK, rows)
         self.assertEqual([row["source"] for row in rows], [promptsource.SUPER, promptsource.PERSON])
         self.assertIn("also check Tuesday", rows[0]["shown"])
-        whole = chatrounds._faces(self.root, TASK, [{"at": iso(self.at + 15), "prompt": self.words, "source": promptsource.PERSON}], "prompt")[0]
+        whole = chatrounds._faces(self.root, TASK, [{"at": iso(self.at + 15), "prompt": self.words}], "prompt")[0]
         self.assertEqual(whole["source"], promptsource.SUPER)
 
     def test_a_file_that_cannot_be_read_says_nothing(self) -> None:
-        self.assertEqual(promptsource.super_sends(self.root, f"{tasks.TASKS_DIR}/none"), [])
-        chatsend.sent_file(self.root, TASK).write_text("not json\n{\"by\": \"super\", \"at\": \"bad\"}\n", encoding="utf-8")
-        self.assertEqual(promptsource.super_sends(self.root, TASK), [])
+        self.assertEqual(promptsource.sends(self.root, f"{tasks.TASKS_DIR}/none"), [])
+        chatsend.sent_file(self.root, TASK).write_text("not json\n{\"by\": \"super\", \"at\": \"bad\", \"text\": \"x\"}\n", encoding="utf-8")
+        self.assertEqual(promptsource.sends(self.root, TASK), [])
 
     def test_a_press_of_the_super_agent_is_recorded_as_its_own(self) -> None:
         board = type("Fake", (), {"root": self.root})()

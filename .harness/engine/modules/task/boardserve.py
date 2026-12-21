@@ -3757,9 +3757,11 @@ class Board:
 
     def stop(self, data: Dict[str, Any]) -> Dict[str, Any]:
         task, found = self.target(data)
+        autorun.halt(self.root, task)  # K1: the chat's Stop also stops the subagents that run (Copilot CLI stops only the main turn); set first, so no call of theirs slips in before it
         try:
             done = self.link.dispatch("stop", task)
         except vslink.Refused as error:
+            autorun.halt(self.root, task, on=False)  # nothing was stopped (no turn runs)
             raise CommandError(self.refusal(error.why)) from None
         except Exception as error:  # noqa: BLE001
             raise CommandError(ahp_scrub(error)) from None
@@ -3863,6 +3865,7 @@ class Board:
         """Stop on the run card: autorun off as the person (reason `person`), then the turn the chat runs is stopped the way the Stop button does it. The relay then finds autorun off and sends nothing."""
         task = task_ops.resolve(self.root, str(data.get("task", "")))
         result = autorun.turn_off(self.root, task, "", interactive=True)
+        autorun.halt(self.root, task)  # K1: also when no turn runs: a background worker may
         self.link.cancel_start(task)
         noted(self.root, task, "autorun stop")
         stopped = False

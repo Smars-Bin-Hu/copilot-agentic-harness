@@ -291,6 +291,7 @@ class StopTests(BoardCase):
         self.assertEqual((status, data["ok"], data["autorun"], data["chat_stopped"]), (200, True, "off", True))
         run = self.data()["autorun"]
         self.assertEqual((run["state"], run["stopped"]["why"]), ("off", "person"))
+        self.assertIn("halt", self.data())  # K1: the worker that runs is stopped too
         self.assertTrue(until(lambda: [item for item in self.dispatched() if item["action"].get("type") == "chat/turnCancelled"]))
         self.idle()
         self.assertFalse(until(lambda: len(self.sends()) > 1, 0.8))  # the order was dropped and the relay finds autorun off: nothing wakes the agent
@@ -302,6 +303,7 @@ class StopTests(BoardCase):
         status, data, _headers = self.post("/api/autorun/stop", {})
         self.assertEqual((status, data["autorun"], data["chat_stopped"]), (200, "off", False))
         self.assertEqual(self.data()["autorun"]["stopped"]["why"], "person")
+        self.assertIn("halt", self.data())  # K1: a background worker may run with no turn of the main chat
 
 
 class CardTests(BoardCase):

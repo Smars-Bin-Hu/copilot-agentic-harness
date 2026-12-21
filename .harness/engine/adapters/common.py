@@ -145,6 +145,8 @@ def render(event: HookEvent, decision: Optional[Decision]) -> Dict[str, Any]:
         output["permissionDecision"] = decision.permission
         if decision.reason:
             output["permissionDecisionReason"] = decision.reason
+    if event.event == "PreToolUse" and decision.stop_workers:
+        output["harnessStopWorkers"] = True  # K1: not a decision: the extension cancels the session's running subagents
     if event.event in ("Stop", "SubagentStop") and decision.block:
         output["decision"] = "block"
         output["reason"] = decision.reason

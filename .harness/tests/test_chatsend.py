@@ -423,6 +423,7 @@ class SteerStopTests(SendCase):
         self.assertIsInstance(action["duration"], int)  # without it the host does nothing
         self.assertGreater(action["duration"], 0)
         self.assertEqual([item["what"] for item in self.data()["events"] if item["what"] == "stop"], ["stop"])
+        self.assertIn("halt", self.data())  # K1: the subagents of the task are stopped too, until the next turn
 
     def test_a_stop_with_no_turn_in_the_cache_is_refused(self) -> None:
         self.items[0]["status"] = 9
@@ -432,6 +433,7 @@ class SteerStopTests(SendCase):
         self.assertEqual(status, 409)
         self.assertEqual(data["error"], said("no-turn"))
         self.assertEqual(self.dispatched(), [])
+        self.assertNotIn("halt", self.data())
 
     def test_the_duration_of_a_turn_is_milliseconds_since_it_began(self) -> None:
         self.assertEqual(vslink.elapsed_ms("garbage"), 1000)

@@ -211,7 +211,7 @@ def plan_conns(root: Path, task: str, data: Dict[str, Any], docs: set) -> List[s
 
 
 def test_unrecorded(root: Path, task: str, data: Dict[str, Any], since: float) -> List[str]:
-    """A test task saved what a run gave in this prompt and recorded no run of that environment after it. A steps file names its environment (`steps-IST.md`); given.txt and
+    """A test task saved what a run gave in this prompt and recorded no run of that environment after it. An environment the user skipped (`--skipped`) is not looked for. A steps file names its environment (`steps-IST.md`); given.txt and
     ran.txt name none: theirs is the one handed over to the person, else the first that has not passed. One stat for each file first: the guide is read only when one is new."""
     if data.get("kind") != "test" or not since:
         return []
@@ -222,17 +222,18 @@ def test_unrecorded(root: Path, task: str, data: Dict[str, Any], since: float) -
         return []
     _guide, envs, found = taskstages.test_results(root, task)
     results = taskstages.env_files(root, task, envs)
+    skips = taskstages.skipped(data, envs, found)  # skipped on the user's word: nothing was run to record
     newest = lambda env: max((_stamp(path) for path in results.get(env, [])), default=0.0)  # noqa: E731
     guide = f"{task}/{taskstages.GUIDE}"
     out: List[str] = []
     for path in steps:
         env = taskstages.env_of("results-" + path.stem[len("steps-"):], envs)
-        if env and newest(env) < _stamp(path):
+        if env and env not in skips and newest(env) < _stamp(path):
             out.append(say("files.test.steps", file=f"{task}/TEST/{path.name}", env=env, guide=guide))
     if given:
         handed = data.get("handoff") if isinstance(data.get("handoff"), dict) else {}
-        env = str(handed.get("env") or "").upper() or next((name.upper() for name in envs if (found.get(name.upper()) or ("",))[0] != "PASS"), "")
-        if env and newest(env) < max(_stamp(path) for path in given):
+        env = str(handed.get("env") or "").upper() or next((name.upper() for name in envs if (found.get(name.upper()) or ("",))[0] != "PASS" and name.upper() not in skips), "")
+        if env and env not in skips and newest(env) < max(_stamp(path) for path in given):
             out.append(say("files.test.given", files=", ".join(f"{task}/TEST/{path.name}" for path in given), env=env, guide=guide,
                            given=f"{task}/TEST/given.txt", ran=f" --ran-file {task}/TEST/ran.txt" if (folder / "ran.txt").is_file() else ""))  # no ran.txt: the record refuses a file that is not there
     return out

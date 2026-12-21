@@ -86,7 +86,7 @@ def plan_of(root: Path, raw_task: str) -> Dict[str, Any]:
     found.update(task=task_ops.name_of(task), moves=[], again=[], closed_at=taskarchive.closed_at(data) if data.get("status") == "closed" else "",
                  branch=str((data.get("promote") or {}).get("branch") or data.get("branch") or ""))
     if found["mode"] == "new":
-        found.update(moves=moves_of(root, task, found["round"]), again=["plan"] if data.get("kind") in tasks.NO_REQ_KINDS else ["req", "plan"])  # a fix has no requirement to confirm again
+        found.update(moves=moves_of(root, task, found["round"]), again=([] if data.get("kind") == "test" else ["plan"]) if data.get("kind") in tasks.NO_REQ_KINDS else ["req", "plan"])  # a fix has no requirement to confirm again; a test has neither a requirement nor a plan
     return found
 
 

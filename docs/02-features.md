@@ -273,7 +273,7 @@ Ask in your own words; the agent picks the skill (it asks first for the ones mar
 | Move an old knowledge base into the standard form | `generic-kb-migrate` (asks first) |
 | Translate a Chinese knowledge base into English | `generic-kb-translate` (asks first) |
 | See the task board, or where a task's time went | the board, the task's report page and its **Agent Performance Review** |
-| Test in IST after the promote (UAT is an optional section; DEV is the development task's own self-test): a guide you read on the board, the results you bring back | `generic-test-guide`, in the test task whose card the development task puts after its promote |
+| Test in IST after the promote (UAT is an optional section; DEV is the development task's own self-test): the agent writes a guide of a few cases and runs them itself, with no confirmation first; only the cases it cannot run come to you. Say in the chat which cases or which environment to skip | `generic-test-guide`, in the test task whose card the development task puts after its promote |
 | Carry your tasks, runtime and knowledge base to a new copy of the harness | `/harness-reinstall` (you run the copy in your terminal) |
 | Learn the harness | ask Help on the board (`/harness-help`); setup: the wizard on the board, then Settings (the account menu at the top right) |
 

@@ -193,6 +193,16 @@ class CheckTests(ReviewCase):
         self.assertFalse((self.root / result["snapshot"] / "files" / "RCA.md").exists())
         self.assertEqual(self.status()["pending_round"], 1)
 
+    def test_the_package_of_a_test_task_names_its_guide_as_the_requirement(self) -> None:
+        """2026-12-21: a test task has no REQ.md and no plan: the cases of its guide are what is judged."""
+        self.job(1, kind="test", result=False)
+        (self.folder() / "TEST-GUIDE.md").write_text("# Guide\n\n## IST\n\n### Cases\n\n- one\n", encoding="utf-8")
+        self.result("**Verdict for IST: PASS**", "TEST/results-IST.md")
+        package = (self.root / self.start()["package"]).read_text(encoding="utf-8")
+        self.assertIn(f"- {JOB}/TEST-GUIDE.md", package)
+        self.assertNotIn(f"{JOB}/REQ.md", package)
+        self.assertNotIn(f"{JOB}/PLAN.md", package)
+
     def test_the_package_says_an_unconfirmed_requirement_is_not_a_problem(self) -> None:
         """Windows round, W7: the reviewer failed two checks over the "用户确认" line, which only the person can fill in."""
         self.job()

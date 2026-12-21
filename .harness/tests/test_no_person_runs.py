@@ -60,7 +60,7 @@ OTHER_STEPS = {"gate.git.never": 2, "gate.git.needs_approval": 3, "gate.external
 
 # every command the person-only rule names, as the words after `harness`
 PERSON_COMMANDS = (
-    "task approve-plan", "task confirm-req", "task approve-promote", "task recover", "task review extend", "task review waive", "task review dismiss", "task review set", "task test runner", "task allow",
+    "task approve-plan", "task confirm-req", "task approve-promote", "task recover", "task review extend", "task review waive", "task review dismiss", "task review set", "task allow",
     "task pause", "task resume", "task offwork", "task onwork", "task autorun on", "task board", "approve-command", "approve-action", "skill pin", "skill unpin", "skill settle", "skill settle t s --general foo", "admin on", "doctor --accept", "doctor --accept-hooks",
 )
 # commands with no board button: the person decides, nothing is asked

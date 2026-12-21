@@ -395,20 +395,20 @@ def finish_text(task: str, data: Dict[str, Any]) -> str:
         return say("task.finish.qa", name=name_of(task))
     if kind in tasks.WRITES_BACK and data.get("target_mode"):
         return say("task.finish.dev")
-    if kind in tasks.NO_REQ_KINDS:  # a fix with no target to promote to: its standard is fixed, there is no REQ.md (2026-12-14)
+    if kind == "fix":  # a fix with no target to promote to: its standard is fixed, there is no REQ.md (2026-12-14)
         return say("task.finish.fix", name=name_of(task))
+    if kind == "test":  # 2026-12-21: no REQ.md: the guide's cases are the standard
+        return say("task.finish.test", name=name_of(task))
     if kind in tasks.CONFIRM_KINDS and data.get("tier") == "medium":  # 1.9.32: no fixed standard: the person confirms "Done when" first (a full task's plan step says so already; a light one has no REQ.md)
         return say("task.finish.other") + say("task.finish.deliver", name=name_of(task))
     return say("task.finish.deliver", name=name_of(task))
 
 
 def step_of(root: Path, task: str, data: Dict[str, Any]) -> str:
-    """Which step `next_step` gives: handoff, test_agent, test, plan, approve_req, approve, promote_done or approved. The prompt's rules leave out of the task's fixed rules what this step already says."""
+    """Which step `next_step` gives: handoff, test, plan, approve_req, approve, promote_done or approved. The prompt's rules leave out of the task's fixed rules what this step already says."""
     handed = data.get("handoff") if isinstance(data.get("handoff"), dict) else {}
     if handed.get("what"):  # handed to the person: their result comes before any next step
         return "handoff"
-    if data.get("kind") == "test" and isinstance(data.get("test_runner"), dict) and any(value == "agent" for value in data["test_runner"].values()):
-        return "test_agent"
     if data.get("kind") == "test":  # a test task writes nothing back: it has no plan and no DEV/ (the board asks for none either, tasklife B65)
         return "test"
     if not tasks.plan_digest(root, task):
@@ -436,9 +436,6 @@ def _next_step(root: Path, task: str, data: Dict[str, Any]) -> str:
         return say("task.step.handoff", env=handed.get("env", ""), what=handed.get("detail") or handed.get("what", ""), task=task)
     opened = sorted(data["allow_conn"]) if isinstance(data.get("allow_conn"), dict) else []
     page = say("task.step.allow_conn", names=", ".join(opened)) if opened else ""
-    if step == "test_agent":
-        mine = ", ".join(sorted(env for env, value in data["test_runner"].items() if value == "agent"))
-        return say("task.step.test_agent", envs=mine, task=task)
     if step == "test":
         return say("task.step.test", task=task) + finish + " " + page  # the step never changes for a test task, so it also says how the task ends (deliver, `--skipped`)
     if step == "plan":

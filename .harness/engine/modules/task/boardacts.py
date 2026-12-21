@@ -29,7 +29,7 @@ from . import common, vslink
 
 ACT_ACTIONS = ("approve-action", "dismiss action", "task allow", "accept", "reopen",  # the `action` of `/api/act` that is worked out behind: a decision on a held call, Accept, Reopen,
                "pause", "resume", "confirm-req", "approve-plan", "approve-promote", "recover", "review extend", "review waive", "review dismiss", "review set", "task link",  # and (batch b) what the List's row buttons and the Super view's cards press
-               "test runner", "offwork", "onwork")  # and (batch c) the test-runner switch of a task, and Off work / On work (they name no task: every task)
+               "offwork", "onwork")  # and (batch c) Off work / On work (they name no task: every task)
 PATHS = ("/api/act", "/api/batch", "/api/confirm", "/api/answer", "/api/stop", "/api/steer", "/api/queue", "/api/draft",
          "/api/close", "/api/archive", "/api/send", "/api/super/send", "/api/super/history/act",  # batch b: Close, Archive, a message to the chat (`/api/send`), the Super view's direct message and its history panel
          "/api/compact", "/api/resume", "/api/title", "/api/bgstop", "/api/jobwatch", "/api/setting", "/api/chatconfig", "/api/guardon", "/api/retake", "/api/tell", "/api/void", "/api/making", "/api/hook-ack",  # batch c: the buttons that change something and draw nothing from the answer
@@ -43,7 +43,7 @@ ONLY = {"/api/skill": ("step", ("act",), False), "/api/setup": ("step", ("save",
 #   1 make something new  2 change my own thing  3 ask a task to change state  4 my decision  5 remove something  6 the answer is the result
 CLASS_OF_ACT = {"approve-action": ("approve", 4), "dismiss action": ("dismiss", 4), "task allow": ("allow", 2), "accept": ("accept", 3), "reopen": ("reopen", 3), "pause": ("pause", 3), "resume": ("resume", 3),
                 "confirm-req": ("confirm-req", 4), "approve-plan": ("approve-plan", 4), "approve-promote": ("approve-promote", 4), "recover": ("recover", 4), "review extend": ("review extend", 4),
-                "review waive": ("review waive", 4), "review dismiss": ("review dismiss", 4), "review set": ("review set", 2), "task link": ("task link", 2), "test runner": ("test runner", 2),
+                "review waive": ("review waive", 4), "review dismiss": ("review dismiss", 4), "review set": ("review set", 2), "task link": ("task link", 2),
                 "offwork": ("offwork", 3), "onwork": ("onwork", 3)}  # the `action` of `/api/act`
 CLASS_OF_PATH = {"/api/batch": ("approve", 4), "/api/confirm": ("confirm", 4), "/api/answer": ("answer", 4), "/api/stop": ("stop", 3), "/api/steer": ("steer", 1), "/api/queue": ("queue", 1),
                  "/api/close": ("close", 3), "/api/archive": ("archive", 5), "/api/send": ("send", 1), "/api/super/send": ("direct", 1), "/api/super/history/act": ("history", 5), "/api/compact": ("compact", 3),

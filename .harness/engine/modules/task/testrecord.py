@@ -6,10 +6,7 @@ evidence), adds a `## Run N` at the END of `TEST/results-<environment>.md` (the 
 as they were given, updates `TEST/summary.md` and `LOG.md`, takes the handoff mark of that environment away, and syncs the defects.
 What it does not write is judgement in words: `TASK.md`, `TODO.md`, the defects themselves, the reason in the log.
 
-An environment the agent runs itself (1.7.2): the guide proposes it (`Runner: agent` under the environment's heading), and only the person lets it
-(`task test runner --env DEV --agent`, or the button on the Test tab): `test_runner` in task.json, `{ENV: "agent"}`. Then the gate lets a `task`-level
-call to an outside system of that environment through for this task, and a run recorded with `--run-by agent` is marked as the agent's own.
-Without the grant the agent's calls stop at the gate and such a record is refused.
+An environment the agent runs itself: the record says who ran it (`--run-by agent`); what it may touch is the gate's to say, call by call (2026-12-21: the runner grant is gone).
 """
 
 from __future__ import annotations
@@ -27,8 +24,7 @@ from . import evidence as evidence_ids, mdtree, steps as step_parts, task as tas
 from .common import CommandError
 
 VERDICTS = ("PASS", "FAIL", "NEEDS MORE")
-AGENT = "agent"  # the value of `--run-by` that means the agent ran the environment itself, and of `test_runner` in task.json
-RUNNER_KEY = "test_runner"
+AGENT = "agent"  # the value of `--run-by` that means the agent ran the environment itself
 MAX_GIVEN_BYTES = 400_000
 MAX_EVIDENCE = 10  # screenshots in one run
 MAX_EVIDENCE_BYTES = 8 * 1024 * 1024
@@ -168,58 +164,6 @@ def log_update(folder: Path, line: str) -> str:
     return "LOG.md"
 
 
-OPEN_KEY = "allow_conn"  # the connections the person opened to the agent for this task (tasklife.set_allow, the card of a held call): a connection of the environment opened is the stronger leave, so it grants the runner too (1.7.9; 1.7.38: by connection)
-
-
-def opened(data: Dict[str, Any], env: str) -> bool:
-    found = data.get(OPEN_KEY) if isinstance(data.get(OPEN_KEY), dict) else {}
-    return any(isinstance(item, dict) and str(item.get("env") or "").lower() == str(env).lower() for item in found.values())
-
-
-def granted(data: Dict[str, Any], env: str) -> bool:
-    """Did the person let the agent run this environment itself? On the Test tab (`task test runner`), or by opening the environment to the agent (`task allow`): one leave, not two.
-    `env` as the guide names it, or as the gate names it (dev): the names are compared in upper case."""
-    found = data.get(RUNNER_KEY) if isinstance(data.get(RUNNER_KEY), dict) else {}
-    return found.get(str(env).upper()) == AGENT or opened(data, env)
-
-
-def runners(data: Dict[str, Any], guide: str, envs: List[str]) -> Dict[str, Dict[str, Any]]:
-    """For each environment: what the guide proposes and what the person granted, `{ENV: {proposed, granted, runner}}`; `runner` is agent only with the grant."""
-    proposed = taskstages.proposed_runners(guide, envs)
-    return {env: {"proposed": proposed.get(env.upper(), "person"), "granted": granted(data, env), "runner": AGENT if granted(data, env) else "person", "opened": opened(data, env)} for env in envs}
-
-
-def set_runner(root: Path, raw_task: str, env: str, agent: bool, interactive: Optional[bool] = None) -> Dict[str, Any]:
-    """The person lets the agent run an environment itself, or takes it back (the chips of the Test tab, `task test runner`). No code is typed: it can be changed back,
-    and the gate still judges every call. The environment must be one of the guide's."""
-    task_ops.person("task test runner", interactive, typed=False)
-    task = task_ops.resolve(root, raw_task)
-    data = tasks.read(root, task)
-    if data.get("kind") != "test":
-        raise CommandError(say("task.test.kind", name=task_ops.name_of(task)))
-    _guide, envs, _found = taskstages.test_results(root, task)
-    chosen = next((name for name in envs if name.upper() == " ".join(str(env).split()).upper()), "")
-    if not chosen:
-        raise CommandError(say("task.test.env", env=env, envs=", ".join(envs)))
-    with task_ops.locked(root, task) as fresh:
-        task_ops.require_open(fresh)
-        before = granted(fresh, chosen)
-        held = fresh.get(RUNNER_KEY) if isinstance(fresh.get(RUNNER_KEY), dict) else {}
-        if agent:
-            held[chosen.upper()] = AGENT
-        else:
-            held.pop(chosen.upper(), None)
-            open_now = fresh.get(OPEN_KEY) if isinstance(fresh.get(OPEN_KEY), dict) else {}
-            for name in [name for name, item in open_now.items() if isinstance(item, dict) and str(item.get("env") or "").lower() == chosen.lower()]:  # back to the person means back: the connections of that environment opened to the agent close too
-                open_now.pop(name, None)
-                fresh[OPEN_KEY] = open_now
-                task_ops.note(fresh, "allow-env", f"{name}: off")
-        fresh[RUNNER_KEY] = held
-        if before != agent:
-            task_ops.note(fresh, "test-runner", f"{chosen}: {'agent' if agent else 'person'}")
-    return {"task": task, "env": chosen, "runner": AGENT if agent else "person", "changed": before != agent, "next": say("task.test.runner.agent" if agent else "task.test.runner.person", env=chosen)}
-
-
 def leave_word(root: Path, task: str, ran: str, by_agent: bool) -> str:
     """What let the agent's commands through, for the marker (core.calls): empty for a person's run or a run with no commands."""
     if not by_agent or not ran.strip():
@@ -275,8 +219,6 @@ def record(root: Path, raw_task: str, env: str, given_file: str, rows: List[str]
     if not rows:
         raise CommandError(say("task.test.rows"))
     by_agent = run_by.strip().lower() == AGENT
-    if by_agent and not granted(data, chosen):
-        raise CommandError(say("task.test.agent_not_allowed", env=chosen))
     parsed = [parse_row(row) for row in rows]
     given = read_given(root, given_file) if given_file else ""
     steps = step_parts.parse(read_text_file(steps_file)) if steps_file else []

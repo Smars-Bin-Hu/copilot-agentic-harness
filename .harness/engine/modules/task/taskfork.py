@@ -125,7 +125,7 @@ def fork(root: Path, raw_name: str, raw_source: str, kind: str, tier: str, sessi
     title, kinds = say("fork.md.title", old=old_name), say("fork.md.kinds", old=old.get("kind", ""), new=kind)
     heads = {"copied": say("fork.md.copied"), "left": say("fork.md.left")}
     note = [
-        f"# {title}", "", say("fork.md.intro", old=source, new=task, at=utc_now()[:16].replace("T", " ")), "",
+        f"# {title}", "", say("fork.md.intro.test" if kind == "test" else "fork.md.intro", old=source, new=task, at=utc_now()[:16].replace("T", " ")), "",
         f"- {kinds}", *[f"- {line}" for line in state_lines(root, source, old)], "",
         f"## {heads['copied']}", "", *([f"- `{item}`" for item in done] or ["- " + say("fork.md.none")]), "",
         f"## {heads['left']}", "", *[f"- `{item}`: {say('fork.why.' + why)}" for item, why in left], *[f"- `{item}`: " + say("fork.why.big") for item in too_big],
@@ -139,5 +139,5 @@ def fork(root: Path, raw_name: str, raw_source: str, kind: str, tier: str, sessi
         task_ops.note(data, "fork", task)
     where = f"{task}/{REF_DIR}/{FOLDER.format(name=old_name)}/"
     result.update(forked_from=source, copied=done, left=[item for item, _why in left] + too_big, folder=where)
-    result["next"] = say("fork.next", folder=where, file=FORK_FILE, old=source, kinds=f"{old.get('kind', '')} -> {kind}") + " " + result.get("next", "")
+    result["next"] = say("fork.next.noreq" if kind in tasks.NO_REQ_KINDS else "fork.next", folder=where, file=FORK_FILE, old=source, kinds=f"{old.get('kind', '')} -> {kind}") + " " + result.get("next", "")
     return result

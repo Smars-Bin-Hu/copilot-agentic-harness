@@ -264,7 +264,7 @@ class OneRequirementRuleTests(unittest.TestCase):
     def test_the_rule(self) -> None:
         from core import tasks
 
-        cases = {("full", "dev"): True, ("full", "test"): True, ("medium", "other"): True, ("light", "other"): True, ("medium", "rca"): False, ("medium", "design"): False, ("light", "qa"): False}
+        cases = {("full", "dev"): True, ("full", "test"): False, ("full", "fix"): False, ("medium", "other"): True, ("light", "other"): True, ("medium", "rca"): False, ("medium", "design"): False, ("light", "qa"): False}
         self.assertEqual({key: tasks.needs_req({"tier": key[0], "kind": key[1]}) for key in cases}, cases)
         self.assertIs(taskdesk.needs_req({"tier": "medium", "kind": "other"}), True)
 

@@ -92,20 +92,26 @@ class DeliverTests(AcceptCase):
         self.assertTrue(self.deliver("--summary", "done")["delivered"])
 
     def test_steps_of_the_todo_not_ticked_stop_it_unless_it_says_why(self) -> None:
-        self.new(kind="test")
-        confirm_requirement(self.root, TASK)  # 1.9.32: a full task delivers only on a requirement written and confirmed (accept.deliver)
+        self.new(kind="test")  # 2026-12-21: no REQ.md and nothing to confirm: a test task delivers at once
         (self.task / "TODO.md").write_text("# TODO\n\n- [ ] run DEV\n- [x] write the guide\n", encoding="utf-8")
         self.assertIn("run DEV", self.refused("task", "deliver", "--task", NAME, "--summary", "done"))
         self.deliver("--summary", "DEV passed; IST and UAT skipped.", "--todo-open", "IST and UAT are skipped")
         self.assertEqual(self.data()["deliver"]["todo_open"], "IST and UAT are skipped")
 
     def test_a_skipped_environment_is_kept_with_its_reason(self) -> None:
-        self.new(kind="test")
-        confirm_requirement(self.root, TASK)  # 1.9.32: a full task delivers only on a requirement written and confirmed (accept.deliver)
+        self.new(kind="test")  # 2026-12-21: no REQ.md and nothing to confirm: a test task delivers at once
         self.deliver("--summary", "DEV and IST passed.", "--skipped", "UAT: skipped on the user's word: the release is frozen", "--skipped", " QAT:  not in scope ")
         self.assertEqual(self.data()["deliver"]["skipped"], ["UAT: skipped on the user's word: the release is frozen", "QAT: not in scope"])
         view = accept.view(dict(self.data(), waiting={"since": "x", "why": "accept"}))
         self.assertEqual(view["skipped"], self.data()["deliver"]["skipped"])
+
+    def test_a_skip_of_a_test_task_stays_over_a_later_delivery_that_does_not_repeat_it(self) -> None:
+        self.new(kind="test")
+        self.deliver("--summary", "IST passed.", "--skipped", "UAT: the user said not this time")
+        self.deliver("--summary", "IST passed, said again.")
+        self.assertEqual(self.data()["deliver"]["skipped"], ["UAT: the user said not this time"])
+        self.deliver("--summary", "IST passed.", "--skipped", "QAT: frozen")  # a new word replaces the old one
+        self.assertEqual(self.data()["deliver"]["skipped"], ["QAT: frozen"])
 
     def test_a_long_summary_comes_from_a_file_of_the_task_only(self) -> None:
         self.new(kind="design")
@@ -163,8 +169,7 @@ class WaitTests(AcceptCase):
         self.assertEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "outbox")
 
     def test_the_page_gets_the_summary_and_the_board_the_one_button(self) -> None:
-        self.new(kind="test")
-        confirm_requirement(self.root, TASK)  # 1.9.32: a full task delivers only on a requirement written and confirmed (accept.deliver)
+        self.new(kind="test")  # 2026-12-21: no REQ.md and nothing to confirm: a test task delivers at once
         self.deliver("--summary", SUMMARY, "--skipped", "UAT: skipped on the user's word")
         self.stop()
         desk = taskdesk.desk(self.root, NAME, ("accept", "close"))
@@ -194,7 +199,7 @@ class DeliveredWithAnOpenRequirementTests(AcceptCase):
     comes before the acceptance: the page never offers Accept beside Confirm requirement. A task of kind `other` (no fixed standard of done) stands on a confirmation on every tier that has REQ.md;
     qa, rca and design deliver without one (`tasks.needs_req`)."""
 
-    def written(self, kind: str = "test", tier: str = "full") -> None:
+    def written(self, kind: str = "dev", tier: str = "full") -> None:
         self.new(kind=kind)
         req = self.task / "REQ.md"  # every line of the template written: a line left as `<...>` keeps the confirm button away
         lines = [("Run DEV and IST." if task_ops._PLACEHOLDER.match(line.strip()) else line) for line in req.read_text(encoding="utf-8").splitlines()]
@@ -298,7 +303,7 @@ class DeliveredWithAnOpenRequirementTests(AcceptCase):
         self.assertTrue(self.deliver("--summary", SUMMARY)["delivered"])
 
     def test_without_a_delivery_the_confirmation_still_tells_the_agent_to_go_on(self) -> None:
-        self.new(kind="test")
+        self.new(kind="dev")
         confirm_requirement(self.root, TASK)
         self.assertEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "go-req")
 
@@ -397,8 +402,7 @@ class AcceptOnTheBoardTests(AcceptCase):
             self.board().act("accept", NAME, "act")
 
     def test_the_acceptance_of_a_task_with_steps_left_open_keeps_the_words(self) -> None:
-        self.new(kind="test")
-        confirm_requirement(self.root, TASK)  # 1.9.32: a full task delivers only on a requirement written and confirmed (accept.deliver)
+        self.new(kind="test")  # 2026-12-21: no REQ.md and nothing to confirm: a test task delivers at once
         (self.task / "TODO.md").write_text("# TODO\n\n- [ ] run UAT\n- [x] run DEV\n", encoding="utf-8")
         self.deliver("--summary", "DEV passed.", "--skipped", "UAT: skipped on the user's word", "--todo-open", "UAT is skipped")
         self.stop()

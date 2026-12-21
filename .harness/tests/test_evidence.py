@@ -218,8 +218,6 @@ class TestRunTests(LifeCase):
         found = evidence.listing(self.root, f"{BASE}/job")
         self.assertEqual([(item["id"], item["kind"], item["env"], item["file"]) for item in found], [("E1", "run", "DEV", "RUNS/DEV/results.md"), ("E2", "test", "DEV", "TEST/results-DEV.md")])
         self.assertEqual(testdefects.verdicts(self.root, f"{BASE}/job")["DEV"][0], "PASS")  # the verdict is still read from the file
-        with self.assertRaises(CommandError):
-            testrecord.record(self.root, "job", "DEV", str(given), ["c::ok::PASS"], run_by="agent")  # a test run by the agent still needs the grant
 
 
 if __name__ == "__main__":

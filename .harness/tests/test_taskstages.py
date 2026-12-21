@@ -62,11 +62,10 @@ class ByKind(StageCase):
 
         self.new("ttt", "test")
         folder = self.folder("ttt")
-        guide = "# Guide\n\n## IST\n\nRunner: person\n\nrun it\n\n## Optional: UAT\n\nRunner: agent\n\nthe users' test\n"
+        guide = "# Guide\n\n## IST\n\nrun it\n\n## Optional: UAT\n\nthe users' test\n"
         (folder / "TEST-GUIDE.md").write_text(guide, encoding="utf-8")
         self.assertEqual(shown(self.stages("ttt")), [("guide", "done"), ("IST", "now"), ("done", "todo")])
         self.assertNotIn("users", taskstages.guide_parts(guide, ["IST"])["IST"], "the optional section ends the part of IST")
-        self.assertEqual(taskstages.proposed_runners(guide, ["IST"]), {"IST": "person"})
         (folder / "TEST" / "results-IST.md").write_text("**Verdict for IST: PASS**\n", encoding="utf-8")
         self.assertEqual(shown(self.stages("ttt"))[-1], ("done", "done"), "the optional section does not hold the task")
 
@@ -153,7 +152,6 @@ class PerKind(StageCase):
         from modules.task import tasklife
 
         self.new("ttt", "test")
-        confirm_requirement(self.root, f"{BASE}/ttt", "")
         (self.folder("ttt") / "PLAN.md").write_text("# plan\n", encoding="utf-8")
         self.assertNotEqual(tasklife.waiting(self.root, f"{BASE}/ttt", self.data("ttt"))["why"], "plan")
 

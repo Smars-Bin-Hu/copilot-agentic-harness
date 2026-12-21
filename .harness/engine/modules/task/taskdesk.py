@@ -15,7 +15,7 @@ from core import systems as outside
 from core import approval, approvals, calls, config, gitcard, messages, outbox, pinfiles, tasks, termcard
 from core.paths import cli_command, utc_now
 
-from . import accept, autorun, callrecord, cmdview, common, evidence, health, mdtree, stmtview, task as task_ops, taskboard, taskinsight, taskreopen, commitmsg, tasklife, taskfiles, taskpropose, taskreview, tasksnap, taskstages, testdefects, testrecord, testmd, tasktrace
+from . import accept, autorun, callrecord, cmdview, common, evidence, health, mdtree, stmtview, task as task_ops, taskboard, taskinsight, taskreopen, commitmsg, tasklife, taskfiles, taskpropose, taskreview, tasksnap, taskstages, testdefects, testmd, tasktrace
 from . import steps as step_parts
 
 FIRST = (tasks.TASK_FILE, tasks.REQ_FILE, tasks.PLAN_NAME, "TEST-GUIDE.md", tasks.TODO_FILE, tasks.LOG_FILE)  # the order of the tabs
@@ -421,22 +421,22 @@ def testing(root: Path, task: str, data: Dict[str, Any]) -> Optional[Dict[str, A
     if data.get("kind") != "test":
         return None
     try:
-        guide, envs, results = taskstages.test_results(root, task)
+        _guide, envs, results = taskstages.test_results(root, task)
         handed = str((data.get("handoff") or {}).get("env") or "").upper()
         out, at = [], False
         files = taskstages.env_files(root, task, envs)
-        runners = testrecord.runners(data, guide, envs)
+        skips = taskstages.skipped(data, envs, results)
         for env in envs:
             verdict, path = results.get(env.upper(), ("", None))
-            state = "done" if verdict == "PASS" else "failed" if verdict == "FAIL" else "now" if not at else "todo"
+            state = "done" if verdict == "PASS" else "failed" if verdict == "FAIL" else "skipped" if env.upper() in skips else "now" if not at else "todo"
             at = at or state == "now"
             out.append({"name": env, "verdict": verdict, "state": state, "file": path.name if path else "", "results": read_doc(path, "TEST") if path else None, "waits": bool(handed) and env.upper() == handed,
-                        "runner": runners[env],  # who runs this environment: what the guide proposes, and whether the person let the agent (1.7.2)
+                        "why": skips.get(env.upper(), ""),  # state `skipped`: the user's reason (a skipped environment is not counted: not passed, not open)
                         "pictures": evidence_pictures(tasks.task_dir(root, task), env),  # the evidence files of the environment, for a row of thumbnails
                         "runs": taskstages.verdicts_in(taskstages.read(path)) if path else [],  # every verdict line of the file, in order
                         "ignored": [other.name for other in files.get(env.upper(), []) if path and other != path]})  # other files of the environment: older, not counted
         folder = tasks.task_dir(root, task)
-        return {"guide": read_doc(folder / taskstages.GUIDE), "envs": out, "passed": sum(1 for item in out if item["state"] == "done"), "total": len(out),
+        return {"guide": read_doc(folder / taskstages.GUIDE), "envs": out, "passed": sum(1 for item in out if item["state"] == "done"), "total": sum(1 for item in out if item["state"] != "skipped"), "skipped": [item["name"] for item in out if item["state"] == "skipped"],
                 "defects": defects_of(root, task),
                 "failed": [item["name"] for item in out if item["state"] == "failed"]}  # 2026-12-14: a failed environment no longer points back to the task it was forked from: the agent puts a fix card
     except Exception:  # noqa: BLE001 - a page must not fail over the tests of one task
@@ -724,7 +724,7 @@ def unread_originals(files: List[Dict[str, Any]]) -> List[str]:
 
 
 def needs_req(data: Dict[str, Any]) -> bool:
-    """A full task (dev, test, kb) and a task of kind `other` stand on a requirement the person confirmed; an RCA, a design or a look goes from the clues to the result in one run (M40-4). The rule is `tasks.needs_req`."""
+    """A full task (dev, kb) and a task of kind `other` stand on a requirement the person confirmed; an RCA, a design or a look goes from the clues to the result in one run (M40-4). The rule is `tasks.needs_req`."""
     return tasks.needs_req(data)
 
 

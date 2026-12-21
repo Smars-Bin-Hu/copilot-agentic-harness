@@ -2091,7 +2091,7 @@
     if (tab === "todo") return {name, count: desk.todo.total ? desk.todo.done + "/" + desk.todo.total : ""};
     if (tab === "changes") return {name, count: desk.changes.files.length ? String(desk.changes.files.length) : "", bang: Boolean(desk.commit && !desk.commit.written) || (mine && desk.waiting_why === "promote")};
     if (tab === "scripts") return {name, count: String(desk.scripts.dev.length + desk.scripts.test.length)};
-    if (tab === "test") return {name, count: desk.test.passed + "/" + desk.test.total};
+    if (tab === "test") return {name, count: desk.test.passed + "/" + desk.test.total + ((desk.test.skipped || []).length ? " · " + t("desk.test.skipped.count", {n: desk.test.skipped.length}) : "")};
     if (tab === "checks") return {name, count: CHECKS.count(desk.checks)};
     if (tab === "evidence") return {name, count: String(desk.evidence.length + (desk.calls || []).length)};
     if (tab === "review") {
@@ -2280,6 +2280,7 @@
     for (const block of guide.blocks) {
       const name = block.t === "h" && block.level === 2 ? plain(block.spans).toUpperCase() : "";
       if (names.includes(name)) { at = name; parts.by[at] = []; continue; }
+      if (block.t === "h" && block.level === 2) at = null;  // any other `## ` heading ends an environment's part (`## Not tested` is read on Overview), as taskstages.guide_parts
       (at ? parts.by[at] : parts.intro).push(block);
     }
     return parts;
@@ -2290,7 +2291,7 @@
     const parts = [];
     const split = x.guide ? guideParts(x.guide, x.envs) : null;
     const cut = x.guide && x.guide.cut ? h("p", {class: "sub"}, t("desk.cut")) : null;
-    const mark = (env) => env.state === "done" ? "✓" : env.state === "failed" ? "✗" : env.waits ? "●" : "○";
+    const mark = (env) => env.state === "done" ? "✓" : env.state === "failed" ? "✗" : env.state === "skipped" ? "–" : env.waits ? "●" : "○";
     const open = x.envs.find((env) => env.state === "now" || env.state === "failed") || x.envs[0];
     const ids = ["intro", ...x.envs.map((env) => env.name), ...(x.defects ? ["defects"] : [])];
     if (!ids.includes(testSub)) testSub = open ? open.name : "intro";
@@ -2320,7 +2321,7 @@
     } else {
       const env = x.envs.find((item) => item.name === testSub);
       const own = split && split.by[env.name.toUpperCase()];
-      parts.push(own ? guideOf(own) : null, h("h3", null, t("desk.test.results")), envResults(env));
+      parts.push(envResults(env), own ? h("details", {class: "test-guide", open: env.results || env.state === "skipped" ? null : ""}, h("summary", {class: "sub"}, t("desk.test.guide", {env: env.name})), guideOf(own)) : null);  // the results first: the agent runs the guide, the person reads it when they want
     }
     return parts;
   }
@@ -2365,29 +2366,16 @@
     }));
   }
 
-  // Who runs an environment (1.7.2): the guide may propose the agent; only the person lets it, with one click (no code), and can take it back. Served pages only.
-  function runnerLine(env) {
-    const who = env.runner || {proposed: "person", granted: false};
-    const word = who.opened ? t("desk.test.runner.open", {env: env.name}) : who.granted ? t("desk.test.runner.agent") : who.proposed === "agent" ? t("desk.test.runner.proposed") : t("desk.test.runner.person");  // opened at the head of the page: the same leave
-    const line = h("p", {class: "sub runner"}, tag(word, who.granted ? "good" : who.proposed === "agent" ? "hot" : ""));
-    if (served() && full.status === "open" && SERVE.runs("test runner")) {
-      const button = h("button", {type: "button", class: "chip" + (who.granted ? "" : " on"), title: t("desk.test.runner.hint", {env: env.name})}, who.granted ? t("desk.test.runner.back") : t("desk.test.runner.let", {env: env.name}));
-      button.addEventListener("click", () => {
-        button.disabled = true;
-        ACTIONS.call("/api/act", {action: "test runner", task: desk.name, env: env.name, runner: who.granted ? "person" : "agent", step: "act"}, {act: "test runner", key: env.name}).then(() => SERVE.done(), (error) => { SERVE.failed(error); SERVE.done(); });
-      });
-      line.append(" ", button);
-    }
-    return line;
-  }
-
   function envResults(env) {
-    const verdict = env.verdict ? tag(env.verdict, env.verdict === "PASS" ? "good" : env.verdict === "FAIL" ? "bad" : "hot") : tag(env.waits ? t("desk.test.waits") : t("desk.test.noresult"), env.waits ? "hot" : "");
+    const skipped = env.state === "skipped";
+    const said = skipped ? tag(t("desk.test.skipped"), "") : null;
+    if (said && env.why) said.title = env.why;
+    const verdict = env.verdict ? tag(env.verdict, env.verdict === "PASS" ? "good" : env.verdict === "FAIL" ? "bad" : "hot") : said || tag(env.waits ? t("desk.test.waits") : t("desk.test.noresult"), env.waits ? "hot" : "");
     const body = env.results ? h("article", {class: "md"}, runTabs("env:" + env.name, env.results.blocks, env.runs, false) || blocks(env.results.blocks), env.results.cut ? h("p", {class: "sub"}, t("desk.cut")) : null, evidenceThumbs(env))
-      : h("p", {class: "sub"}, env.waits ? t("desk.test.waiting", {env: env.name}) : t("desk.test.noresult"));
+      : h("p", {class: "sub"}, skipped ? t("desk.test.skipped.why", {why: env.why || ""}) : env.waits ? t("desk.test.waiting", {env: env.name}) : t("desk.test.running"));
     return h("section", {class: "round " + (env.state === "failed" ? "fail" : env.state === "done" ? "pass" : "")},
       h("div", {class: "round-head"}, h("strong", null, env.name), " ", verdict, env.file ? [" ", h("span", {class: "sub"}, "TEST/" + env.file)] : null,
-        env.ignored.length ? [" ", tag(t("desk.test.ignored", {files: env.ignored.join(", ")}), "hot")] : null), runnerLine(env), body);
+        env.ignored.length ? [" ", tag(t("desk.test.ignored", {files: env.ignored.join(", ")}), "hot")] : null), body);
   }
 
   // The Files tab: what is in REQ/, REF/, DEV/ and RUNS/ (sub-folders too). The list is in the page; a file comes when it is opened (a saved copy has the small ones in it).

@@ -74,7 +74,7 @@ from core.procrun import pid_alive  # noqa: F401 - moved to core (1.9, the long 
 
 from core import company, programs as core_programs, reinstall, setup as core_setup, shortcmd, skillboard, wizard as core_wizard
 
-from . import chatrounds, testrecord
+from . import chatrounds
 from . import boardlook, boardstream, boardtopics, hookserve, judgeguard, taskparts
 from . import boardnumbers, kbview
 from . import thinkfacts, thinklevel, modelwords
@@ -144,7 +144,7 @@ STOP_DEADLINE = 15.0  # 1.9.3: seconds a stop (SIGTERM, the stop button, the end
 WHEEL = "|/-\\"
 WHEEL_EVERY = 0.15
 FREE = ("pause", "resume", "offwork", "onwork")  # no pairing: they guard nothing
-SETTINGS = ("review set", "task allow", "task link", "test runner")  # settings the agent reads at its next step: they change nothing under its hands, so they work while it is at work (1.7.9)
+SETTINGS = ("review set", "task allow", "task link")  # settings the agent reads at its next step: they change nothing under its hands, so they work while it is at work (1.7.9)
 TELL_WATCH_S = 20.0  # (1.8.55) a call held a moment ago, no wait yet, the agent at work: it may be on its way to start its wait; the board looks this long before it steers
 TELL_LOOK_S = 1.0  # how often it looks meanwhile
 CALL_DECISIONS = ("approve-action", "dismiss action")  # 1.8.31: the person's word on a held call goes through while the agent works: it is bound to the digest of what they saw and changes nothing under the agent's hands
@@ -174,7 +174,7 @@ def refresh_seconds(value: Any) -> int:
 def settings(root: Path) -> Dict[str, Any]:
     found = config.policy_or_empty(root, "task").get("board") or {}
     actions = found.get("actions")
-    return {"port": config.whole(found.get("port"), 8765), "hook_service": found.get("hook_service") is not False, "refresh": refresh_seconds(found.get("refresh_seconds")), "actions": list(actions) if isinstance(actions, list) else ["pause", "resume", "confirm-req", "approve-plan", "approve-promote", "review extend", "review waive", "review dismiss", "review set", "test runner", "task allow", "task link", "approve-action", "dismiss action", "autorun on", "recover", "archive", "close", "accept", "reopen"]}
+    return {"port": config.whole(found.get("port"), 8765), "hook_service": found.get("hook_service") is not False, "refresh": refresh_seconds(found.get("refresh_seconds")), "actions": list(actions) if isinstance(actions, list) else ["pause", "resume", "confirm-req", "approve-plan", "approve-promote", "review extend", "review waive", "review dismiss", "review set", "task allow", "task link", "approve-action", "dismiss action", "autorun on", "recover", "archive", "close", "accept", "reopen"]}
 
 
 READ_ONLY_KINDS = frozenset(("read", "search", "meta", "web", "skill"))  # 1.9.x: tool kinds that cannot change a file or run a command (hook.py SAFE_TOOLS; adapters/tool_kinds.json): a judged call of one of these keeps the task's kept walk. Anything else, "" and unknown kinds included, may have written
@@ -2321,7 +2321,7 @@ class Board:
 
     def act(self, action: str, task: str, step: str, code: str = "", n: Any = None, env_name: str = "", who: str = "", reason: str = "", note: str = "", seen: Any = None, void: bool = False, voids: Any = None, no_wake: bool = False, words: str = "", think: Any = None, only: Any = None, push: Any = None, pr: Any = None) -> Dict[str, Any]:
         """Run one action. `no_wake` (an approval of `WAKING`; 1.8 for the plan, then the requirement and the promote too): the board sends the agent nothing; the "go on" card stays for the person. `words` and `think` (1.9, an approval that wakes the agent): what the person
-        adds for the agent, sent with the go-on message, and the thinking level to keep on the task from now. Both are checked before the approval is made, and neither is used with `no_wake`. `step`: `preview` or `act` for an approval; pause and resume act at once. `env_name` and `who` (agent or person) are for `test runner` only; `reason` and `note` for `dismiss action`;
+        adds for the agent, sent with the go-on message, and the thinking level to keep on the task from now. Both are checked before the approval is made, and neither is used with `no_wake`. `step`: `preview` or `act` for an approval; pause and resume act at once. `env_name` and `who` are for `task allow` and `task link` only; `reason` and `note` for `dismiss action`;
         `seen` for `approve-action` only: what the person saw when they pressed View (`outbox.approve_action`)."""
         if step == "act" and not no_wake and (words or think is not None):
             if len(words) > chatsend.MAX_NOTE:
@@ -2388,10 +2388,6 @@ class Board:
             if str(who or "") == "on":
                 tasklife.check_link_type(self.root, str(env_name or ""))  # a type no installed tool pack gives is refused here, with the types there are (1.7.22)
             result = tasklife.link(self.root, task, str(env_name or ""), str(who or "") == "on", by_person=True)
-            noted(self.root, result.get("task") or task, action)
-            return result
-        if action == "test runner":  # one click, no code: the person lets the agent run an environment of the test guide, or takes it back (1.7.2)
-            result = testrecord.set_runner(self.root, task, str(env_name or ""), str(who or "") == testrecord.AGENT, interactive=True)
             noted(self.root, result.get("task") or task, action)
             return result
         if action == "review set":  # one click, no code: the same function as `task review set`; the cap and the history are its own

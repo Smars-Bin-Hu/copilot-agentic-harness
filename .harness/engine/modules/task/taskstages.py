@@ -13,7 +13,8 @@ the plan is asked for again, a new round after a write-back) falls back to the r
                         apply is named by where it was applied (`Apply to DEV`, 1.7.9): the person may run it, or the agent through the gate; nothing is promoted
   test                  guide, one step per environment of TEST-GUIDE.md (IST when it names none: the first after DEV, 2026-12-13), done
                         a section `## Optional: UAT` is no step: the person runs it if they want, and it holds nothing
-                        an environment is done when its results file holds `Verdict for <env>: PASS`
+                        an environment is done when its results file holds `Verdict for <env>: PASS`, or `skipped` (2026-12-21) when the delivery's `--skipped "<ENV>: <why>"` names it and it has no verdict:
+                        not a pass, not open
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ WRITES_BACK = tasks.WRITES_BACK
 DEFAULT_ENVS = ("IST",)  # 2026-12-13: one environment by default; DEV is the development task's own self-test, the users' test is an optional section
 GUIDE = "TEST-GUIDE.md"
 ENV_HEADING = re.compile(r"^##\s+([A-Za-z][A-Za-z0-9_-]{0,11})\s*$", re.MULTILINE)  # `## IST`; the template's `## <IST>` and `## Optional: UAT` are not one
-RUNNER_LINE = re.compile(r"^\s*\**Runner\**\s*:\s*\**\s*(agent|person)\b", re.IGNORECASE | re.MULTILINE)  # `Runner: agent` in an environment's part of the guide: the agent proposes to run it itself (1.7.2)
+SKIP_LINE = re.compile(r"^\s*`?([A-Za-z][A-Za-z0-9_-]{0,39})`?\s*[:\uff1a]\s*(\S.*)$")  # a `--skipped "<ENV>: <why>"` line of the delivery
 VERDICT = re.compile(r"Verdict for[^:\n]*:\s*\**\s*(PASS|FAIL|NEEDS MORE)", re.IGNORECASE)
 
 
@@ -187,13 +188,13 @@ def guide_parts(guide: str, envs: List[str]) -> Dict[str, str]:
     return found
 
 
-def proposed_runners(guide: str, envs: List[str]) -> Dict[str, str]:
-    """The runner each environment's part of the guide proposes (`Runner: agent` or `Runner: person`), `{ENV: runner}`; person when the part says nothing."""
-    out: Dict[str, str] = {}
-    for env, part in guide_parts(guide, envs).items():
-        found = RUNNER_LINE.search(part)
-        out[env] = found.group(1).lower() if found else "person"
-    return out
+def skipped(data: Dict[str, Any], envs: List[str], results: Dict[str, tuple]) -> Dict[str, str]:
+    """`{ENV: why}` for each environment of the guide the user skipped (2026-12-21): a `--skipped "<ENV>: <why>"` line of the delivery, which `accept.deliver` keeps in `deliver` (or in `deliver_taken` while the person's
+    message has it aside). An environment with a recorded verdict is not skipped: a run happened."""
+    held = data.get("deliver") if isinstance(data.get("deliver"), dict) else (data.get("deliver_taken") or {}).get("deliver") if isinstance(data.get("deliver_taken"), dict) else None
+    names = {env.upper() for env in envs} - set(results)
+    found = (SKIP_LINE.match(str(line)) for line in (held.get("skipped") or [] if isinstance(held, dict) else []))
+    return {match.group(1).upper(): match.group(2).strip() for match in found if match and match.group(1).upper() in names}
 
 
 def env_files(root: Path, task: str, envs: List[str]) -> Dict[str, List[Path]]:
@@ -210,10 +211,14 @@ def env_files(root: Path, task: str, envs: List[str]) -> Dict[str, List[Path]]:
 def tests(root: Path, task: str, data: Dict[str, Any]) -> Dict[str, Any]:
     guide, envs, results = test_results(root, task)
     verdicts = {env: pair[0] for env, pair in results.items()}
-    finished = [bool(guide)] + [verdicts.get(env.upper()) == "PASS" for env in envs]
+    skips = skipped(data, envs, results)  # the user's word: not run, and not a pass
+    finished = [bool(guide)] + [verdicts.get(env.upper()) == "PASS" or env.upper() in skips for env in envs]
     finished.append(bool(guide) and all(finished[1:]))
     flags = {index + 1: "failed" for index, env in enumerate(envs) if verdicts.get(env.upper()) == "FAIL"}
     out = steps_of([{"id": "guide"}] + [{"id": "env", "label": env} for env in envs] + [{"id": "done"}], finished, flags)
+    for step in out["steps"]:
+        if step["id"] == "env" and step["label"].upper() in skips:
+            step.update(state="skipped", why=skips[step["label"].upper()])
     out["handoff"] = str((data.get("handoff") or {}).get("env") or "")
     return out
 

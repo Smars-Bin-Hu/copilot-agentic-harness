@@ -42,7 +42,7 @@ from core.autorunfiles import steps_of, whole_holds
 from core.paths import cli_command, utc_now
 
 from . import evidence, task as task_ops
-from . import reviewcheck, tasksnap
+from . import reviewcheck, taskstages, tasksnap
 from .common import CommandError
 from .policy import POLICY_NAME
 
@@ -658,11 +658,14 @@ def package_text(root: Path, task: str, data: Dict[str, Any], entry: Dict[str, A
         lines += ["", say("review.package.after")]
     lines += ["", say("review.package.requirement"), ""]
     folder = tasks.task_dir(root, task)
-    for name in (tasks.REQ_FILE, tasks.PLAN_NAME):
+    for name in (taskstages.GUIDE,) if data.get("kind") == "test" else (tasks.REQ_FILE, tasks.PLAN_NAME):  # a test task has no REQ.md and no plan: its guide's cases are what is judged
         if (folder / name).is_file():
             lines.append(f"- {task}/{name}")
     if (folder / "REQ").is_dir() and any((folder / "REQ").iterdir()):
         lines.append(f"- {task}/REQ/")
+    if data.get("kind") == "test":  # what the user chose not to test is theirs: never a finding
+        gone = [str(line) for line in ((data.get("deliver") or {}).get("skipped") or [])] if isinstance(data.get("deliver"), dict) else []
+        lines += ["", say("review.package.test", skipped="; ".join(gone) or "-")]
     if req_confirmed(root, task) is False:  # only the person fills that line in: the author cannot fix it, so it must not cost a check
         lines += ["", say("review.package.unconfirmed", req=f"{task}/{tasks.REQ_FILE}")]
     items = reviewcheck.done_items(root, task)

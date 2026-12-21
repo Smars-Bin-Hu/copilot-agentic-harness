@@ -1,12 +1,8 @@
 # Test guide: <task name>
 
-Written for: <user name>. Change under test: <one line>, branch `<branch>` of `<repository>`, written back by task `<development task>` ([REQ.md](.workspace/sandbox/tasks/<development task>/REQ.md), [CHANGES.diff](.workspace/sandbox/tasks/<development task>/CHANGES.diff)).
-
-Environment: IST, the first after DEV. DEV is not in this guide, unless the user asked to test it again (then `## DEV` comes first and this sentence goes): what the development task ran there is in its plan's line `Self-test on DEV:` and [its runs](.workspace/sandbox/tasks/<development task>/RUNS/DEV/). Send the results back in VS Code; the list "Send back" says what.
+Change under test: <one line>, branch `<branch>` of `<repository>`, written back by task `<development task>` ([CHANGES.diff](.workspace/sandbox/tasks/<development task>/CHANGES.diff)). DEV is not here unless the user asked: what the development task ran there is in [its runs](.workspace/sandbox/tasks/<development task>/RUNS/DEV/).
 
 ## <IST>
-
-Runner: <agent | person>
 
 **Known about this environment**: <what the user, a connection or a domain skill says; UNKNOWN for the rest>
 
@@ -14,38 +10,31 @@ Runner: <agent | person>
 
 - <what must be deployed, loaded or switched on; exact name or command>
 
-### Steps
+### Cases
 
-1. <one action, in words>
+1. **<name: what it shows>** (main)
 
    ```
-   <the exact command, job or query: copied whole from here>
+   <the exact command, job or query, whole>
    ```
 
    - Expect: <a number, a row count, a state, a file>
-2. ...
+2. **<name>** (regression)
+   ...
+3. **<name>** (failure)
+   ...
 
-### Pass when
-
-- [ ] <criterion with a number or an observable fact>
-- [ ] ...
-
-### Fail or unclear
-
-- <what a wrong result looks like, and what to capture before you touch anything>
+A case the agent cannot run has, under its name, the line `- Run by: you (<why>; bring back: <the output as text, a screenshot>)`.
 
 ### Clean up
 
 - <how to put the environment back, or "nothing to clean up">
 
-### Send back
+## Not tested
 
-- <output of step N, copied as text, and a screenshot of it: paste it into the chat>
-- <the numbers asked for above>
-- <anything unexpected, even if it looks harmless>
+- <a case thought of and left out>: <why>
+- <a case the user dropped>: skipped, the user said so<: their reason>
 
 ## Optional: <UAT>
 
-The users' own test. Run it if you want: the task does not wait for it. To have its results judged, tell the agent; it makes this section a step of the task first.
-
-(same sections as above, without `Runner:`)
+The users' own test. The task does not wait for it. To have its results judged, tell the agent.

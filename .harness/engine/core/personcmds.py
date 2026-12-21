@@ -23,7 +23,6 @@ PERSON_ONLY: List[Tuple[str, str, Optional[str], str]] = [
     ("task review waive", r"task\s+review\s+waive\b", "board.action.review-waive", "the task page"),
     ("task review dismiss", r"task\s+review\s+dismiss\b", "board.action.review-dismiss", "the task page"),
     ("task review set", r"task\s+review\s+set\b", "board.action.review-set", "the task page"),
-    ("task test runner", r"task\s+test\s+runner\b", "board.action.test-runner", "the task page"),
     ("task allow", r"task\s+allow\b", "board.action.task-allow", "the task page"),
     ("task pause", r"task\s+pause\b", "board.action.pause", "the task page"),
     ("task resume", r"task\s+resume\b", "board.action.resume", "the task page"),

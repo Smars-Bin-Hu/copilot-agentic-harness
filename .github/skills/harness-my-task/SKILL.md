@@ -73,7 +73,7 @@ What each tier has (a tier only goes up: when unsure, pick the lower one and run
 
 - `light`: only `TASK.md`.
 - `medium`: adds `REQ.md`, `REQ/`, `REF/`, `LOG.md`.
-- `full`: adds `TODO.md`, `DEV/`, `TEST/`. A `fix` has no `REQ.md`.
+- `full`: adds `TODO.md`, `DEV/`, `TEST/`. A `fix` and a `test` have no `REQ.md`.
 
 `task new` makes these files from templates. They exist already: change them with an edit, never with a create.
 
@@ -81,7 +81,7 @@ What each tier has (a tier only goes up: when unsure, pick the lower one and run
 
 - First read the `TASK.md` that `read_first` in the output points to, then what it points to.
 - Do what `next` in the output says.
-- For a new task: fill in "Doing now" and "Next step" in `TASK.md`. When there is a `REQ.md`, write the requirement as you understand it: what the user meant, with nothing of your own added; what is not clear goes under "Not clear yet" and is asked. A task of the full tier (`dev`, `test` and `kb` by default) and a task of kind `other` then wait for the user to confirm it on the board. A `fix` has no `REQ.md`: name the defect at the top of `PLAN.md`; the plan approval is the user's look. For `qa`, `rca` and `design` below the full tier, tell the user where it is and go on: do not ask for a confirmation and do not wait for one.
+- For a new task: fill in "Doing now" and "Next step" in `TASK.md`. When there is a `REQ.md`, write the requirement as you understand it: what the user meant, with nothing of your own added; what is not clear goes under "Not clear yet" and is asked. A task of the full tier with a `REQ.md` (`dev` and `kb` by default) and a task of kind `other` then wait for the user to confirm it on the board. A `fix` has no `REQ.md`: name the defect at the top of `PLAN.md`; the plan approval is the user's look. A `test` has no `REQ.md` and waits for nothing: [generic-test-guide](../generic-test-guide/SKILL.md). For `qa`, `rca` and `design` below the full tier, tell the user where it is and go on: do not ask for a confirmation and do not wait for one.
 - When `REQ/` holds an `INTAKE.md` (business documents, converted by `harness task intake convert`), write `REQ.md` with the skill `generic-req-review`.
 - A ticket or work item the user names for the task (`ado:12345`, `jira:ABC-1`): `harness task link add <type>:<id> --task <name>`, only for an id the user gave. A write to it that the user asked for goes straight to the tool pack's command, with no question first: the held card shows the exact words, and that is their yes. Do not update it unasked: the output of `task deliver` or of the promote says when to ask. When the user says yes after the task is closed, `task open` it first: a held write shows as a card only while the task is open.
 - Write the steps of `TODO.md` with `PLAN.md`, as in [todo-steps.md](references/todo-steps.md), every time: the person may switch on workers or autorun after the approval, and the run takes the steps as they are. In short: one step a line with its `(PLAN §x)`, `(files: ...)` on a step that changes files, `[check]` about every 3 to 5 steps, no "check with the user" step.

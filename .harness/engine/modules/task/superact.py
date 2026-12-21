@@ -26,7 +26,7 @@ MAX_SEND = 10000  # characters of a `send` proposal: it goes to `/api/super/send
 MAX_BLOCK = 40000  # characters of one block: more is one bad item, not parsed
 TASK_KINDS = tasks.KINDS
 BOARD_ACTIONS = {"confirm-req", "approve-plan", "approve-promote", "recover", "review extend", "review waive", "approve-action", "send", "answer", "accept", "review dismiss", "review set",
-                 "autorun on", "pause", "resume", "close", "archive", "confirm", "question", "steer", "stop", "dismiss action", "task allow", "task link", "test runner",
+                 "autorun on", "pause", "resume", "close", "archive", "confirm", "question", "steer", "stop", "dismiss action", "task allow", "task link",
                  "compact", "retry", "rename", "autorun off", "save report"}
 MAX_TITLE = 80  # `boardserve.TITLE_MAX`: a longer title passes the check and fails on the board (a test keeps the two equal)
 MAX_CHECKS = 5  # the server's default `review.max_n`; the caller passes the real setting to `check`

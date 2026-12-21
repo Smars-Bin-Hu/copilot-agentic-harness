@@ -539,7 +539,6 @@ class TestRunTests(FilesCase):
     def test_a_recorded_run_is_left_alone_and_a_step_saved_after_it_is_pushed_again(self) -> None:
         from modules.task import testrecord
 
-        testrecord.set_runner(self.root, NAME, "IST", True, interactive=True)
         self.next_prompt()
         steps = self.save("steps-IST.md", self.STEPS)
         testrecord.record(self.root, NAME, "IST", "", ["rows::2310::PASS"], run_by="agent", steps_file=str(steps))

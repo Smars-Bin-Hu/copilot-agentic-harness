@@ -121,7 +121,7 @@ def add_files(root: Path, task: str, tier: str, kind: str) -> List[str]:
     made = []
     for name in files_of(tier):
         path = folder / name.rstrip("/")
-        if path.exists() or (name == tasks.REQ_FILE and kind in tasks.NO_REQ_KINDS) or (name == "TEST.md" and kind not in ("dev", "fix")):  # a fix has no REQ.md: the plan names the defect (2026-12-14); only dev and fix tasks have a Test page
+        if path.exists() or (name == tasks.REQ_FILE and kind in tasks.NO_REQ_KINDS) or (name == "TEST.md" and kind not in ("dev", "fix")):  # a fix and a test have no REQ.md (2026-12-14, 2026-12-21); only dev and fix tasks have a Test page
             continue
         if name.endswith("/"):
             path.mkdir(parents=True)
@@ -145,7 +145,7 @@ def check_session(root: Path, session_id: str, surface: str) -> None:
 
 def next_text(root: Path, task: str, data: Dict[str, Any], left: str) -> str:
     tier = data.get("tier") or "medium"
-    text = say("task.next.fix", task=task) if data.get("kind") in tasks.NO_REQ_KINDS else say(f"task.next.{tier}", task=task)
+    text = say("task.next.fix" if data.get("kind") == "fix" else "task.next.test", task=task) if data.get("kind") in tasks.NO_REQ_KINDS else say(f"task.next.{tier}", task=task)  # a fix and a test have their own words (no REQ.md)
     if data.get("kind") == "qa" and tier == "light":  # a Q&A ends when it is answered: no task left waiting on the board
         text += say("task.next.qa", name=task_ops.name_of(task))
     if tier == "full" or tasks.plan_digest(root, task):

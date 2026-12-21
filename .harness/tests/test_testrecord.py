@@ -236,6 +236,58 @@ class Page(RecordCase):
         self.assertEqual((env["verdict"], env["runs"], env["ignored"]), ("PASS", ["FAIL", "PASS"], ["results-IST-old.md"]))
 
 
+class AgentRunAndSkips(RecordCase):
+    """2026-12-21: a test task needs no requirement; the agent runs it and `--run-by agent` needs no grant (the gate alone decides what it may touch); an environment the user skipped is `skipped`."""
+
+    def test_a_new_test_task_has_no_requirement_and_is_not_asked_to_confirm(self) -> None:
+        from modules.task import tasklife
+
+        task, data = f"{BASE}/job", self.data("job")
+        self.assertFalse((self.folder() / "REQ.md").exists())
+        self.assertFalse(tasks.needs_req(data))
+        self.assertEqual(task_ops.req_state(self.root, task), "none")
+        self.assertEqual(task_ops.step_of(self.root, task, data), "test")
+        self.assertNotEqual((tasklife.waiting(self.root, task, data) or {}).get("why"), "req")
+        desk = taskdesk.desk(self.root, "job")
+        self.assertEqual((desk["needs_req"], desk["req_unconfirmed"]), (False, False))
+        self.assertIn(messages.text("task.next.test", task=task)[:30], tasklife.next_text(self.root, task, data, ""))
+        self.assertNotIn(messages.text("task.next.fix", task=task), tasklife.next_text(self.root, task, data, ""), "a test is not a fix")
+
+    def test_a_run_by_the_agent_is_recorded_with_no_grant_and_marked_as_its_own(self) -> None:
+        found = self.record("DEV", run_by="Agent")
+        self.assertEqual((found["run_by"], found["verdict"]), ("agent", "PASS"))
+        self.assertIn("Run by: " + messages.text("task.test.run_by_agent", env="DEV"), self.results("DEV"))
+        self.assertEqual(self.record("IST", run_by="the user, today")["run_by"], "person")
+
+    def test_a_skipped_environment_shows_skipped_is_neither_passed_nor_open_and_the_task_can_be_delivered(self) -> None:
+        self.record("DEV")
+        self.cli_json("task", "deliver", "--task", "job", "--summary", "DEV passed; IST skipped.", "--skipped", "IST: the user said so", "--todo-open", "UAT is not run")
+        found = taskdesk.testing(self.root, f"{BASE}/job", self.data("job"))
+        self.assertEqual([(item["name"], item["state"]) for item in found["envs"]], [("DEV", "done"), ("IST", "skipped"), ("UAT", "now")])
+        self.assertEqual(found["envs"][1]["why"], "the user said so")
+        self.assertEqual((found["passed"], found["total"], found["skipped"]), (1, 2, ["IST"]))
+        steps = taskstages.of(self.root, f"{BASE}/job")["steps"]
+        self.assertEqual([(item["id"], item.get("label"), item["state"]) for item in steps], [("guide", None, "done"), ("env", "DEV", "done"), ("env", "IST", "skipped"), ("env", "UAT", "now"), ("done", None, "todo")])
+        self.assertEqual(steps[2]["why"], "the user said so")
+        self.record("IST")  # a run that happened counts: it is not skipped any more
+        self.assertEqual(self.verdicts()["IST"], "PASS")
+        self.assertEqual([item["state"] for item in taskdesk.testing(self.root, f"{BASE}/job", self.data("job"))["envs"]][1], "done")
+
+    def test_the_stop_check_does_not_ask_to_record_a_skipped_environment(self) -> None:
+        from modules.task import filesstop
+
+        task = f"{BASE}/job"
+        self.cli_json("task", "deliver", "--task", "job", "--summary", "DEV skipped.", "--skipped", "DEV: the user said so", "--todo-open", "x")
+        steps = self.folder() / "TEST" / "steps-DEV.md"
+        steps.write_text("## s\n\n```command\nls\n```\n", encoding="utf-8")
+        found = filesstop.test_unrecorded(self.root, task, self.data("job"), 1.0)  # given.txt is there too: it belongs to the first environment that is neither passed nor skipped
+        self.assertEqual(len(found), 1)
+        self.assertIn("IST", found[0])
+        self.assertNotIn("steps-DEV.md", found[0], "skipped on the user's word: nothing was run to record")
+        self.cli_json("task", "deliver", "--task", "job", "--summary", "again.", "--todo-open", "x")  # a delivery that does not repeat it: the user's word stands
+        self.assertEqual(len(filesstop.test_unrecorded(self.root, task, self.data("job"), 1.0)), 1)
+
+
 class CommandLine(RecordCase):
     def test_the_command_does_it(self) -> None:
         found = self.cli_json("task", "test", "record", "--task", "job", "--env", "DEV", "--given-file", str(self.given), "--row", "c::e::PASS", "--row", "d::f::PASS")
@@ -246,133 +298,3 @@ class CommandLine(RecordCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-class RunnerTests(RecordCase):
-    """1.7.2: the guide proposes who runs an environment; only the person lets the agent, and a run by the agent is marked as its own."""
-
-    GUIDE = "# Guide\n\n## DEV\n\nRunner: agent\n\nrun\n\n## IST\n\n**Runner**: person\n\nrun\n\n## UAT\n\nrun\n"
-
-    def setUp(self) -> None:
-        super().setUp()
-        self.folder().joinpath("TEST-GUIDE.md").write_text(self.GUIDE, encoding="utf-8")
-
-    def test_the_guide_proposes_and_the_page_shows_who_runs_each_environment(self) -> None:
-        self.assertEqual(taskstages.proposed_runners(self.GUIDE, ["DEV", "IST", "UAT"]), {"DEV": "agent", "IST": "person", "UAT": "person"})
-        envs = {item["name"]: item["runner"] for item in taskdesk.testing(self.root, f"{BASE}/job", self.data("job"))["envs"]}
-        self.assertEqual(envs["DEV"], {"proposed": "agent", "granted": False, "runner": "person", "opened": False})  # a proposal is not a grant
-        self.assertEqual(envs["IST"]["runner"], "person")
-
-    def test_a_connection_opened_to_the_agent_is_the_runner_grant_of_its_environment_too_and_back_to_me_closes_both(self) -> None:
-        from modules.task import tasklife
-
-        (self.root / ".harness" / "policies" / "tools.company.json").write_text(json.dumps({"systems": {"sql": {"reach": {"cli": "sqlcmd"}, "env": "dev"}}}), encoding="utf-8")
-        tasklife.set_allow(self.root, "job", "sql", True, interactive=True)  # the card of a held call: Open sql for this task (a connection of DEV)
-        self.assertTrue(testrecord.granted(self.data("job"), "DEV"))
-        envs = {item["name"]: item["runner"] for item in taskdesk.testing(self.root, f"{BASE}/job", self.data("job"))["envs"]}
-        self.assertEqual(envs["DEV"], {"proposed": "agent", "granted": True, "runner": "agent", "opened": True})
-        self.assertEqual(envs["IST"]["granted"], False)
-        given = self.folder() / "given.txt"
-        given.write_text("ok\n", encoding="utf-8")
-        testrecord.record(self.root, "job", "DEV", str(given), ["c::ok::PASS"], run_by="agent")  # no second grant needed
-        back = testrecord.set_runner(self.root, "job", "DEV", False, interactive=True)
-        self.assertEqual((back["changed"], self.data("job").get("allow_conn")), (True, {}))
-        self.assertFalse(testrecord.granted(self.data("job"), "DEV"))
-
-    def test_only_a_person_at_a_terminal_grants_and_the_grant_can_be_taken_back(self) -> None:
-        with self.assertRaises(CommandError):
-            testrecord.set_runner(self.root, "job", "DEV", True, interactive=False)  # an agent's terminal
-        found = testrecord.set_runner(self.root, "job", "dev", True, interactive=True)
-        self.assertEqual((found["env"], found["runner"], found["changed"]), ("DEV", "agent", True))
-        self.assertEqual(self.data("job")["test_runner"], {"DEV": "agent"})
-        self.assertEqual(testrecord.set_runner(self.root, "job", "DEV", True, interactive=True)["changed"], False)
-        envs = {item["name"]: item["runner"] for item in taskdesk.testing(self.root, f"{BASE}/job", self.data("job"))["envs"]}
-        self.assertEqual(envs["DEV"], {"proposed": "agent", "granted": True, "runner": "agent", "opened": False})
-        self.assertIn("DEV", task_ops.next_step(self.root, f"{BASE}/job", self.data("job")))
-        self.assertIn("--run-by agent", task_ops.next_step(self.root, f"{BASE}/job", self.data("job")))
-        back = testrecord.set_runner(self.root, "job", "DEV", False, interactive=True)
-        self.assertEqual((back["runner"], back["changed"], self.data("job")["test_runner"]), ("person", True, {}))
-        with self.assertRaises(CommandError):
-            testrecord.set_runner(self.root, "job", "PROD", True, interactive=True)  # not an environment of the guide
-        self.assertEqual([event["what"] for event in self.data("job")["events"] if event["what"] == "test-runner"], ["test-runner", "test-runner"])
-
-    def test_a_run_by_the_agent_needs_the_grant_and_is_marked_as_its_own(self) -> None:
-        with self.assertRaises(CommandError) as refused:
-            self.record("DEV", run_by="agent")
-        self.assertIn("让 agent 跑 DEV", str(refused.exception))
-        testrecord.set_runner(self.root, "job", "DEV", True, interactive=True)
-        found = self.record("DEV", run_by="Agent")
-        self.assertEqual((found["run_by"], found["verdict"]), ("agent", "PASS"))
-        text = self.results("DEV")
-        self.assertIn("Run by: " + messages.text("task.test.run_by_agent", env="DEV"), text)
-        self.assertIn("### As the agent saved them", text)
-        self.assertIn("(run by the agent)", self.folder().joinpath("LOG.md").read_text(encoding="utf-8"))
-        self.assertEqual(self.record("IST", run_by="the user, today")["run_by"], "person")  # IST is not granted: a person's run as before
-        self.assertIn("### As the user gave them", self.results("IST"))
-
-    def test_the_board_grants_with_one_click_and_no_code(self) -> None:
-        board = boardserve.Board(self.root, False, 8798, ["test runner"])
-        with mock.patch.object(boardserve.Board, "idle", return_value=False):  # the agent has stopped: the person may change who runs
-            found = board.act("test runner", "job", "act", env_name="DEV", who="agent")
-            self.assertEqual((found["runner"], self.data("job")["test_runner"]), ("agent", {"DEV": "agent"}))
-            self.assertEqual(board.act("test runner", "job", "act", env_name="DEV", who="person")["runner"], "person")
-            with self.assertRaises(CommandError):
-                boardserve.Board(self.root, False, 8798, ["pause"]).act("test runner", "job", "act", env_name="DEV", who="agent")  # not among the board's actions
-
-
-class OpenConnectionTests(RecordCase):
-    """1.7.38: the Task settings field "Open to the agent": the connections the person opened for this task, the linked items, and the one-click close of the board; opening needs the code of a held call."""
-
-    def setUp(self) -> None:
-        super().setUp()
-        (self.root / ".harness" / "policies" / "tools.company.json").write_text(json.dumps({"systems": {"sql": {"reach": {"cli": "sqlcmd"}, "env": "dev"}, "sql-qat": {"reach": {"cli": "sqlcmd", "when": "qat"}, "env": "qat", "open": "no"}}}), encoding="utf-8")
-
-    def test_the_view_lists_what_is_open_and_what_a_card_could_open(self) -> None:
-        from modules.task import taskboard, tasklife
-
-        found = taskdesk.allow_view(self.root, self.data("job"))
-        self.assertEqual((found["open"], found["can"], found["any"], found["links"], found["never"]), ([], [], True, None, []), "no call is held: nothing to name, but the field is there")
-        tasklife.set_allow(self.root, "job", "sql", True, interactive=True)
-        found = taskdesk.allow_view(self.root, self.data("job"))
-        self.assertEqual([(item["name"], item["env"], bool(item["since"]), item["known"]) for item in found["open"]], [("sql", "dev", True, True)])
-        self.assertEqual((found["can"], found["any"]), ([], True))  # 1.8.51: the pop lists every connection, so it is drawn
-        rows, _problems = taskboard.board_rows(self.root, False, 0, (), rewrite=False)
-        self.assertEqual(next(row for row in rows["tasks"] if row["name"] == "job")["open_conns"], ["sql"])
-        (self.root / ".harness" / "policies" / "tools.company.json").unlink()
-        found = taskdesk.allow_view(self.root, self.data("job"))
-        self.assertEqual(([item["name"] for item in found["open"]], found["can"], [item["known"] for item in found["open"]]), (["sql"], [], [False]))  # a connection that is gone can still be closed
-
-    def test_the_settings_work_while_the_agent_is_at_work_and_the_rest_waits(self) -> None:
-        board = boardserve.Board(self.root, False, 8798, ["task allow", "review set", "pause", "close"])
-        busy = CommandError("busy")
-        with mock.patch.object(boardserve.Board, "idle", side_effect=busy):
-            self.assertEqual(board.act("review set", "job", "act", n=1)["n"], 1)
-            with self.assertRaises(CommandError):
-                board.act("close", "job", "act")  # changes the task under the agent's hands: waits
-            self.assertEqual(board.act("task allow", "job", "act", env_name="sql", who="off")["on"], False)  # closing a connection is a setting too
-
-    def test_the_board_closes_with_one_click_and_opens_only_from_a_held_call_with_its_code(self) -> None:
-        board = boardserve.Board(self.root, False, 8798, ["task allow"])
-        with mock.patch.object(boardserve.Board, "idle", return_value=False):
-            with self.assertRaises(CommandError):
-                board.act("task allow", "job", "act", env_name="sql", who="on")  # no code
-            with self.assertRaises(CommandError):
-                board.act("task allow", "job", "act", env_name="sql", who="on", code="NOPE12")  # a code of no held call
-            self.assertNotIn("sql", self.data("job").get("allow_conn", {}))
-            self.hold("job", "CODE01", [{"system": "sql", "env": "dev", "scope": "all"}])
-            with self.assertRaises(CommandError):
-                board.act("task allow", "job", "act", env_name="sql-qat", who="on", code="CODE01")  # the call offers sql, not this one
-            found = board.act("task allow", "job", "act", env_name="sql", who="on", code="code01")
-            self.assertEqual((found["on"], found["open"]), (True, ["sql"]))
-            self.assertEqual(self.data("job")["allow_conn"]["sql"]["env"], "dev")
-            self.assertEqual(board.act("task allow", "job", "act", env_name="sql", who="off")["on"], False)
-            with self.assertRaises(CommandError):
-                board.act("task allow", "job", "act", env_name="prod", who="on", code="CODE01")
-
-    def hold(self, name: str, code: str, offers: list) -> None:
-        from core import approvals
-
-        approvals.request(self.root, "vscode", "s-1", "sqlcmd -S dev -Q 'update t set a = 1'", 10, file=approvals.ACTIONS, extra={"system": "sql", "env": "dev", "verb": "write", "target": "t", "task": f"{BASE}/{name}", "offers": offers})
-        entries = approvals._read(self.root, approvals.ACTIONS)  # noqa: SLF001
-        entries[-1]["code"] = code
-        approvals._write(self.root, entries, approvals.ACTIONS)  # noqa: SLF001

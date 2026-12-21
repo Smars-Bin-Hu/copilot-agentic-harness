@@ -442,18 +442,22 @@ class GateExternalTaskTests(TaskCase):
         self.assertEqual(self.term("cloudctl --sub dev delete x")["permissionDecision"], "deny")  # task does not open a destroy
 
     def test_in_a_test_task_the_grant_of_an_environment_stands_for_the_plan(self) -> None:
-        """1.7.2: a test task has no plan; the person letting the agent run DEV (`task test runner`) lets a `task`-level call of dev through, and of dev only."""
-        from modules.task import testrecord
+        """1.7.2: a test task has no plan; the grant of DEV in `test_runner` of task.json lets a `task`-level call of dev through, and of dev only."""
+        from modules.task import task as task_ops
+
+        def grant(on: bool) -> None:  # the command and the button are gone (2026-12-21); the gate still reads the key, so the key is written as the old command did
+            with task_ops.locked(self.root, ".workspace/sandbox/tasks/t-test") as data:
+                data["test_runner"] = {"DEV": "agent"} if on else {}
 
         self.configure()
         self.new(name="t-test", kind="test")
         (self.root / ".workspace" / "sandbox" / "tasks" / "t-test" / "TEST-GUIDE.md").write_text("# G\n\n## DEV\n\nRunner: agent\n\n## QAT\n\nrun\n", encoding="utf-8")
         self.assertEqual(self.term("cloudctl --sub dev create --name x")["permissionDecision"], "deny")  # proposed in the guide is not granted
-        testrecord.set_runner(self.root, "t-test", "DEV", True, interactive=True)
+        grant(True)
         self.assertEqual(self.term("cloudctl --sub dev create --name x"), {})
         self.assertEqual(self.term("cloudctl --sub qat create --name x")["permissionDecision"], "deny")  # another environment: not granted
         self.assertEqual(self.term("cloudctl --sub dev delete x")["permissionDecision"], "deny")  # the grant opens the task level only, never a destroy
-        testrecord.set_runner(self.root, "t-test", "DEV", False, interactive=True)
+        grant(False)
         self.assertEqual(self.term("cloudctl --sub dev create --name x")["permissionDecision"], "deny")
 
     def test_the_person_opens_a_connection_for_one_task_and_the_switch_lets_calls_through_but_never_an_undeclared_prod(self) -> None:

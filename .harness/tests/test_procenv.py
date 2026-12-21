@@ -429,6 +429,7 @@ NOT_ON_THE_HOOK_PATH = {
     ("core/toolpacks.py", "_folder_to_add"): "`harness toolpack add`: a folder the person typed",
     ("core/toolpacks.py", "new"): "`harness toolpack new`: a folder the person typed, the CLI's own folder",
     ("core/wizard.py", "scan"): "the board's first-start wizard looks in the person's home",
+    ("core/winnet.py", "FakeNet.apart"): "the lab's stand-in for a Windows session (tests and labs only): it starts the command of `harness as` with the lab's variables added",
     ("modules/gate/commands.py", "_export"): "`harness servers export`: a path the person typed",
     ("modules/task/cmdview.py", "_from_file"): "a command of the person: `harness task ...` with a file",
     ("modules/task/taskarchive.py", "target_folder"): "`harness task archive`: a folder the person typed",

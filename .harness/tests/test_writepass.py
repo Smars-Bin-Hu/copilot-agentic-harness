@@ -13,10 +13,13 @@ import threading
 import time
 import unittest
 
-from support import ENGINE, REPO, pre_tool, use_packs
+from unittest import mock
 
-from core import approvals, writepass
-from taskcase import NAME, SESSION, TaskCase
+from support import ENGINE, REPO, post_tool, pre_tool, use_packs
+
+from core import approvals, outbox, writepass
+from modules.task import taskdesk
+from taskcase import NAME, SESSION, TASK, TaskCase
 
 UPDATE = ["--conn", "t1", "update", "123", "--state", "Closed"]
 
@@ -96,6 +99,61 @@ class WritePass(TaskCase):
         self.assertEqual(again.returncode, 1)
         self.assertIn("not written", again.stderr)
         self.assertEqual(len(self.writes()), 1, "the pass is used once")
+
+    def finished(self, command: str, response: str = "done", **arguments) -> None:
+        """The terminal call ended: the host's PostToolUse."""
+        data = post_tool(SESSION, "run_in_terminal", {"command": command, "explanation": "t", "isBackground": False, **arguments}, response)
+        data["cwd"] = str(self.root)
+        self.hook(data)
+
+    def ran(self) -> list:
+        return [(len(item.get("unwritten") or []), item.get("written", 0)) for item in outbox.ran_for(self.root, TASK)]
+
+    def held_and_run(self, line: str) -> str:
+        self.term(line)
+        self.approve_held()
+        self.assertNotEqual(self.term(line).get("permissionDecision"), "deny")
+        return line
+
+    def test_an_approved_write_the_program_refused_shows_as_not_written_and_stays(self) -> None:
+        line = self.held_and_run("ado " + " ".join(UPDATE))
+        self.assertEqual(self.ado("--conn", "t1", "update", "124", "--state", "Closed").returncode, 1, "what reaches the program is not what was read")
+        self.finished(line, "<command with shellId: 1 is still running after 30 seconds.>")
+        self.finished(line, "started", mode="async")
+        self.assertEqual(self.ran(), [(0, 0)], "a command still running is not judged")
+        self.finished(line, "ado: not written\n<shellId: 1 completed with exit code 1>")
+        self.assertEqual(self.ran(), [(1, 0)])
+        with mock.patch.object(outbox, "RAN_SHOW_S", 0):
+            self.assertEqual(self.ran(), [(1, 0)], "it stays after the ran calls left the list")
+        (view,) = taskdesk.ran_view(self.root, TASK)
+        self.assertEqual((view["unwritten"], view["written"], view["command"]), (1, 0, line))
+
+    def test_a_write_sent_again_and_made_takes_the_not_written_card_away(self) -> None:
+        self.finished(self.held_and_run("printf x; ado --conn t1 update 123 --state $s"), "ado: not written")
+        self.assertEqual(self.ran(), [(1, 0)])
+        again = UPDATE
+        line = self.held_and_run("ado " + " ".join(again))
+        self.assertEqual(self.ado(*again).returncode, 0)
+        self.finished(line)
+        self.assertEqual([one[0] for one in self.ran() if one[0]], [])
+        other = ["--conn", "t1", "comment", "123", "--text", "hi"]
+        self.finished(self.held_and_run("ado " + " ".join(other)), "ado: not written")
+        line = self.held_and_run("ado " + " ".join(UPDATE))
+        self.assertEqual(self.ado(*UPDATE).returncode, 0)
+        self.finished(line)
+        self.assertEqual([one[0] for one in self.ran() if one[0]], [1], "another write is still not made")
+
+    def test_an_approved_write_that_went_through_shows_as_ran(self) -> None:
+        line = self.held_and_run("ado " + " ".join(UPDATE))
+        self.assertEqual(self.ado(*UPDATE).returncode, 0)
+        self.finished(line)
+        self.assertEqual(self.ran(), [(0, 0)])
+
+    def test_a_line_with_two_writes_says_that_one_was_not_written(self) -> None:
+        line = self.held_and_run("ado " + " ".join(UPDATE) + " && ado --conn t1 comment 123 --text hi")
+        self.assertEqual(self.ado(*UPDATE).returncode, 0)
+        self.finished(line)
+        self.assertEqual(self.ran(), [(1, 1)])
 
     # 2
     def test_a_write_changed_after_the_approval_is_not_written(self) -> None:

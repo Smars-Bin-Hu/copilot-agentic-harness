@@ -161,12 +161,12 @@ class CallHeldWithTheDeliveryTests(AcceptCase):
         entry = approvals.find(self.root, code, 10, file=approvals.ACTIONS)
         self.assertEqual(outbox.agent_place(entry), "ended", "the grace: the agent may still start its wait")
         self.stop()
-        self.assertEqual(outbox.agent_place(approvals.find(self.root, code, 10, file=approvals.ACTIONS)), "away")
+        self.assertEqual(approvals.find(self.root, code, 10, file=approvals.ACTIONS)["reason"], "gone", "withdrawn at the Stop")
         self.assertEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "accept")
         desk = taskdesk.desk(self.root, NAME, ("accept", "close", "approve-action"))
         self.assertEqual(desk["waiting_why"], "accept")
         self.assertIn("accept", [item["action"] for item in desk["actions"]])
-        self.assertTrue(desk["outbox"][0]["moved_on"], "the card stays: the person may still approve or dismiss it")
+        self.assertEqual(desk["outbox"], [])
 
     def test_a_call_the_agent_waits_on_is_not_left_when_it_stops(self) -> None:
         self.new(kind="rca")
@@ -244,7 +244,7 @@ class LiveWordsTests(unittest.TestCase):
         config = self.desk[start:start + 900]
         self.assertIn('entry.kind === "gate"', config)
         self.assertIn("gates:", config)
-        self.assertIn("!item.moved_on", config, "a call the agent waits on still blinks; one it moved on from is read from the record")
+        self.assertIn("held: (desk.outbox || []).map(", config, "a held call blinks; a withdrawn one is read from the record")
 
     def test_a_held_call_is_amber_a_refused_one_is_a_ring_and_both_say_what_the_gate_said(self) -> None:
         for word in ('"past"', '"refused"', "desk.live.held.past", "desk.live.refused", "desk.live.refused.tag", "desk.live.held.tag"):
@@ -810,10 +810,12 @@ class RecordOfDecisionsTests(BatchBoardTests):
 
     def test_the_voided_calls_of_a_close_have_their_line(self) -> None:
         self.new(kind="rca")
-        self.hold('sqlcmd -S s -Q "SELECT 1"')
+        code = self.hold('sqlcmd -S s -Q "SELECT 1"')
+        approvals.wait_mark(self.root, code, "running", 10, file=approvals.ACTIONS)  # one it waits on: a delivery does not withdraw it
         self.run_cli("task", "deliver", "--task", NAME, "--summary", "done")
         self.stop()
-        self.board().act("accept", NAME, "act", void=True)
+        with mock.patch.object(tasklife, "waiting", return_value={"why": "accept"}):  # a call that waits keeps the task from "to accept": it can only arrive in the same moment
+            self.board().act("accept", NAME, "act", void=True)
         self.assertEqual([row["what"] for row in self.decisions() if row["what"] == "void"], ["void"])
 
     def test_the_list_of_the_tab_has_them_in_their_place_by_time_and_the_page_draws_them(self) -> None:

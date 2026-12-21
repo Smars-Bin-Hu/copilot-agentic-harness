@@ -734,9 +734,7 @@ def held_waits(root: Path, task: str, data: Dict[str, Any]) -> List[Dict[str, An
 
 def waited_calls(root: Path, task: str) -> List[Dict[str, Any]]:
     """The calls to outside systems of this task that wait for the person and that the agent waits for (1.7.38): a call the agent did not wait for (it went on, or delivered) is no wait of the person's."""
-    held = outbox.pending_for(root, task)
-    gone = outbox.moved_on(root, held) if held else set()
-    return [item for item in held if str(item.get("code")) not in gone]
+    return outbox.pending_for(root, task)
 
 
 LIVE_WAITS = ("confirm", "question", "auth")  # what the chat in VS Code waits for right now (1.6, B75): told by the board's link to the host, not by a file; `apply_ask` puts it on a row

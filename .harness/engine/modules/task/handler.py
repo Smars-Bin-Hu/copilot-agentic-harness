@@ -759,7 +759,7 @@ def wait_new_turn(ctx: Context, data: Dict[str, Any]) -> None:
 def wait_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
     """A call of this prompt waits for the person's approval and the agent ends its turn without waiting for it (LW-3): said once in a prompt, with the wait to run. The person who approves a few minutes
     later would otherwise wake a chat that has gone cold. Only a call held since the person's last message (an older one was left before, and the person has spoken since), and only one the agent can
-    still wait for: not one whose laps are used up (the wait itself told the agent to end its turn), not one it waits on now, not one it delivered without (`left`)."""
+    still wait for: not one whose laps are used up (the wait itself told the agent to end its turn), not one it waits on now."""
     from core import approvals, config, outbox
 
     state = relay(ctx)
@@ -770,11 +770,11 @@ def wait_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
         laps = approvals.wait_settings(config.policy_or_empty(ctx.root, "gate"))["laps"]
         now = time.time()
         open_calls = []
-        for item in outbox.pending_for(ctx.root, data["task"]):
+        for item in outbox.pending_all(ctx.root, data["task"]):  # one it went past can still be waited for now; the next Stop withdraws it
             wait = item.get("wait") if isinstance(item.get("wait"), dict) else {}
             if not since or float(item.get("at") or 0) < since:
                 continue
-            if wait.get("state") in ("timeout", "left") or approvals.wait_laps(item) >= laps or outbox.running_wait(item, now):
+            if wait.get("state") == "timeout" or approvals.wait_laps(item) >= laps or outbox.running_wait(item, now):
                 continue
             open_calls.append(item)
     except Exception:  # noqa: BLE001 - a reminder is not worth a failed Stop
@@ -849,7 +849,7 @@ def mark_waiting(ctx: Context, data: Dict[str, Any], stopped: bool) -> None:
     try:
         tasklife.set_waiting(ctx.root, data["task"], {"since": utc_now(), "why": "accept" if data.get("deliver") else "stopped"} if stopped else None)  # delivered, then stopped: the person accepts (1.7.38)
         if stopped and data.get("deliver"):
-            outbox.agent_left(ctx.root, data["task"])  # a call held between the delivery and the stop that the agent never waited on: left behind now (F3 U4)
+            outbox.agent_left(ctx.root, data["task"], str((data.get("deliver") or {}).get("at") or ""))  # a call held between the delivery and the stop that the agent never waited on: withdrawn now (F3 U4)
         elif stopped:
             outbox.agent_ended(ctx.root, data["task"])  # 1.9.7 (B1): it stopped on a held call with no wait: the call still waits for the person, it is not "went on" two minutes later
     except Exception:  # noqa: BLE001 - the mark is for a list; losing it must not turn a Stop into an error
@@ -1037,6 +1037,10 @@ def on_stop(event: HookEvent, ctx: Context) -> Optional[Decision]:
 
 
 def handle(event: HookEvent, ctx: Context) -> Optional[Decision]:
+    if event.event in ("PostToolUse", "PostToolUseFailure") and event.tool_kind == "terminal":
+        from core import outbox
+
+        outbox.note_written(ctx.root, event.session_id, event.command, event.tool_response or event.error, event.raw.get("tool_input") or event.raw.get("toolArgs"))  # an approved write the program did not make: the card says it
     if event.event == "PostToolUseFailure":  # a call that failed to start has no SubagentStop
         if event.tool_kind == "subagent" and not is_subagent_session(ctx) and not ctx.admin:
             if event.subagent_target.strip().lower() == WORKER:

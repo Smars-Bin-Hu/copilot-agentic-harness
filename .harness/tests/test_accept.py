@@ -332,16 +332,14 @@ class DeliveryLeavesHeldCallsBehindTests(AcceptCase):
         self.assertEqual(outbox.agent_place(approvals.find(self.root, code, 10, file=approvals.ACTIONS)), "ended", "held a moment ago: the agent may still start its wait")
         self.deliver("--summary", SUMMARY)
         self.stop()
-        self.assertEqual(outbox.agent_place(approvals.find(self.root, code, 10, file=approvals.ACTIONS)), "away")
+        entry = approvals.find(self.root, code, 10, file=approvals.ACTIONS)
+        self.assertEqual((entry["state"], entry["reason"]), ("dismissed", "gone"), "withdrawn")
         self.assertEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "accept")
         desk = taskdesk.desk(self.root, NAME, ("accept", "close", "approve-action"))
         self.assertEqual(desk["waiting_why"], "accept")
-        self.assertTrue(desk["outbox"][0]["moved_on"], "the card stays, to dismiss or approve, as a call the agent went on without")
+        self.assertEqual(desk["outbox"], [])
         self.assertIn("accept", [item["action"] for item in desk["actions"]])
-        with self.assertRaises(CommandError):  # C13 FB-4: a call that still waits is listed first; the acceptance without the second yes is refused
-            self.board().act("accept", NAME, "act")
-        self.assertEqual(self.board().act("accept", NAME, "preview")["held"][0]["code"], code)
-        self.assertEqual(self.board().act("accept", NAME, "act", void=True)["status"], "closed")
+        self.assertEqual(self.board().act("accept", NAME, "act")["status"], "closed", "no call waits: no second yes")
 
     def test_a_call_the_agent_ended_an_earlier_turn_on_is_left_too(self) -> None:
         """1.9.32 (walk W2-12): the agent came back and delivered, so it waits for that call no more; the old mark kept it a wait for a day and the task never showed "to accept"."""
@@ -354,11 +352,11 @@ class DeliveryLeavesHeldCallsBehindTests(AcceptCase):
         self.assertEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "outbox")
         self.prompt("go on without it")
         self.deliver("--summary", SUMMARY)
-        self.assertEqual(outbox.agent_place(approvals.find(self.root, code, 10, file=approvals.ACTIONS)), "away")
+        self.assertEqual(approvals.find(self.root, code, 10, file=approvals.ACTIONS)["reason"], "gone")
         self.stop()
         self.assertEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "accept")
         desk = taskdesk.desk(self.root, NAME, ("accept", "close", "approve-action"))
-        self.assertTrue(desk["outbox"][0]["moved_on"], "the card stays, to approve or dismiss, but not as a wait")
+        self.assertEqual(desk["outbox"], [])
 
     def test_a_call_it_waits_on_is_not_touched(self) -> None:
         from core import approvals, outbox

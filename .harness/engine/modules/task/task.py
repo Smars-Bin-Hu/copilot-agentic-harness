@@ -257,7 +257,8 @@ def attach(root: Path, raw_task: str, session_id: str, surface: str = "vscode", 
             if data.get("tier") == "full":
                 tasks.dev_dir(root, task).mkdir(parents=True, exist_ok=True)
             data["updated_at"] = utc_now()
-            if data.get("halt"):
+            halted = bool(data.get("halt"))
+            if halted:
                 from . import autorun  # noqa: PLC0415 - it needs this module
 
                 autorun.lift(data)  # K1: the task picked up in a chat (a new chat after a Stop): its subagents from now on run
@@ -275,6 +276,8 @@ def attach(root: Path, raw_task: str, session_id: str, surface: str = "vscode", 
                 head["ticked"] = autorunfiles.loose_ticks(root, task)
             except Exception:  # noqa: BLE001 - not known: no tick of this turn is taken
                 head.pop("ticked", None)
+    if halted:
+        autorun.end_halted(root, task)
     notify.changed(root, name_of(task))  # 1.9.x: `task open` wrote task.json and told nobody; the board watches that file slowly now (the notice names the folder; never raises)
     if left:
         let_go_chat(root, left, name_of(task))

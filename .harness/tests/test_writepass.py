@@ -156,6 +156,59 @@ class WritePass(TaskCase):
         self.assertEqual(self.ado(*UPDATE).returncode, 1)
         self.assertEqual(self.writes(), [])
 
+    def test_a_word_the_gate_kept_unexpanded_matches_any_one_word(self) -> None:
+        for held in ("$f", "${f}", "`cat n`", "OUT/$f.md"):
+            writepass.path(self.root).unlink(missing_ok=True)
+            self.assertTrue(writepass.leave(self.root, "ado", ["comment", "123", "--file", held], "approved", code="3C4F54"))
+            self.assertIsNone(writepass.take(self.root, "ado", ["comment", "124", "--file", "OUT/x.md"]), "another literal word differs")
+            self.assertIsNone(writepass.take(self.root, "ado", ["comment", "123", "--file", "OUT/x.md", "y"]), "one word more")
+            self.assertIsNone(writepass.take(self.root, "ado", ["comment", "123", "--file"]), "one word less")
+            self.assertIsNotNone(writepass.take(self.root, "ado", ["comment", "123", "--file", "OUT/x.md"]), held)
+            self.assertIsNone(writepass.take(self.root, "ado", ["comment", "123", "--file", "OUT/x.md"]), "used once")
+
+    def test_an_exact_pass_is_taken_before_one_with_a_variable(self) -> None:
+        writepass.leave(self.root, "ado", ["comment", "$id"], "wildcard", code="3C4F54")
+        writepass.leave(self.root, "ado", ["comment", "123"], "exact")
+        self.assertEqual(writepass.take(self.root, "ado", ["comment", "123"])["how"], "exact")
+        self.assertEqual(writepass.take(self.root, "ado", ["comment", "123"])["how"], "wildcard")
+
+    def test_a_pass_with_a_variable_runs_out_too(self) -> None:
+        writepass.leave(self.root, "ado", ["comment", "$id"], "approved", minutes=1, code="3C4F54")
+        stored = json.loads(writepass.path(self.root).read_text(encoding="utf-8"))
+        stored["passes"][0]["until"] = time.time() - 1
+        writepass.path(self.root).write_text(json.dumps(stored), encoding="utf-8")
+        self.assertIsNone(writepass.take(self.root, "ado", ["comment", "123"]))
+
+    def test_a_variable_matches_nothing_when_no_person_approved_the_line(self) -> None:
+        """The rule of the linked items reads 123 in both lines and lets them through: the word in `$id` may name an item nobody opened."""
+        for held, given in ((["link", "123", "--type", "related", "--to", "$id"], ["link", "123", "--type", "related", "--to", "999"]), (["comment", "123$id", "--text", "hi"], ["comment", "123999", "--text", "hi"])):
+            for how in ("opened", "approved"):  # `approved` with no code: the checker let it through
+                writepass.leave(self.root, "ado", held, how)
+                self.assertIsNone(writepass.take(self.root, "ado", given), held)
+
+    def test_a_variable_on_a_line_the_linked_items_let_through_writes_nothing(self) -> None:
+        from modules.task import tasklife
+
+        tasklife.link(self.root, NAME, "ado:123", True)
+        tasklife.set_allow(self.root, NAME, "links", True, interactive=True)
+        for held, given in (("link 123 --type related --to $id", ["link", "123", "--type", "related", "--to", "999"]), ("comment 123$id --text hi", ["comment", "123999", "--text", "hi"])):
+            self.assertNotEqual(self.term("ado --conn t1 " + held).get("permissionDecision"), "deny", held)
+            self.assertEqual(self.ado("--conn", "t1", *given).returncode, 1, held)
+        self.assertEqual(self.writes(), [])
+
+    @unittest.skipIf(os.name == "nt" or not shutil.which("bash"), "needs a POSIX shell")
+    def test_an_approved_line_with_a_file_variable_writes_through_a_real_shell(self) -> None:
+        line = 'mkdir -p OUT && printf note > OUT/x.md && f="OUT/x.md" && ado --conn t1 comment 123 --file $f'  # `printf`: the gate does not put `$f` in on such a line
+        self.assertEqual(self.term(line)["permissionDecision"], "deny", "held for the person first")
+        self.approve_held()
+        self.assertNotEqual(self.term(line).get("permissionDecision"), "deny")
+        self.assertIn("$f", json.loads(writepass.path(self.root).read_text(encoding="utf-8"))["passes"][-1]["words"])
+        base = {key: value for key, value in os.environ.items() if not key.startswith(("HARNESS_CONNECTION_", "ADO_"))}
+        where = os.pathsep.join([str(self.program.parent), os.path.dirname(sys.executable), base.get("PATH", "")])
+        done = subprocess.run(["bash", "-c", line], cwd=str(self.root), capture_output=True, text=True, check=False, env={**base, "PATH": where, "HARNESS_ROOT": str(self.root), **self.conn})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual([(one[0], json.loads(one[2])["text"]) for one in self.writes()], [("POST", "note")])
+
     # 8
     def test_a_record_that_cannot_be_read_stops_the_write(self) -> None:
         writepass.path(self.root).parent.mkdir(parents=True, exist_ok=True)

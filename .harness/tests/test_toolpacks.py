@@ -791,6 +791,11 @@ class LinkedItems(TaskCase):
         self.assertNotIn("write ?", unknown["permissionDecisionReason"])
         self.assertEqual(self.term("echo $HOME; ls"), {}, "a variable that is not a program is nothing")
 
+    def test_a_variable_as_the_item_number_is_not_let_through_by_the_linked_items(self) -> None:
+        self.open_links()
+        for word in ("$id", '"$id"', "${id}", "`cat n`"):
+            self.assertEqual(self.term(f"tracker --org demo comment {word} --file x").get("permissionDecision"), "deny", word)
+
     def test_an_item_the_agent_links_while_the_items_are_open_is_not_opened(self) -> None:
         """1.7.21 (T3#3): the refusal taught the agent to link the item itself, and the next write went through."""
         from modules.task import tasklife

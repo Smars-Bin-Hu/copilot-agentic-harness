@@ -1,7 +1,7 @@
 """Write passes: the last check before a tool pack's own program writes (checkpoint 2, 1.9.43).
 
 The gate reads a command line before it runs. When it lets a write or a run of a pack's program through (a write the person approved, a connection opened for the task, a linked item),
-it leaves one pass here: the program, its words as the line wrote them, and a time limit. The program (`ado`) takes the pass right before it writes. With no pass it does not write:
+it leaves one pass here: the program, its words as the gate read them (a variable it could not put in stays as written; on a line the person approved it matches any one word), and a time limit. The program (`ado`) takes the pass right before it writes. With no pass it does not write:
 the write came from a script, another program or a spelling the gate did not judge as this write, or a model approved it in the gate's place. The program says so, and the agent runs the
 write on its own line, where the gate judges it.
 
@@ -50,8 +50,8 @@ def _alive(item: Dict[str, Any], now: float) -> bool:
         return False
 
 
-def leave(root: Path, program: str, words: Sequence[str], how: str, task: str = "", minutes: int = DEFAULT_MINUTES) -> bool:
-    """One pass for this write of `program` (its words after the program name, as the gate read them). Never raises: the gate's answer does not depend on it, and a pass that
+def leave(root: Path, program: str, words: Sequence[str], how: str, task: str = "", minutes: int = DEFAULT_MINUTES, code: str = "") -> bool:
+    """One pass for this write of `program` (its words after the program name, as the gate read them). `code`: the approval of the person that let the line through, "" when a rule or the checker did. Never raises: the gate's answer does not depend on it, and a pass that
     could not be left only means the program refuses and the agent is told how to go on. True when it was left."""
     try:
         words = [str(word) for word in words]
@@ -63,26 +63,34 @@ def leave(root: Path, program: str, words: Sequence[str], how: str, task: str = 
                 items = [item for item in _read(root) if _alive(item, now)]
             except Exception:  # noqa: BLE001 - a broken file is replaced by a good one: the passes in it are lost, and each of their writes is refused once
                 items = []
-            items.append({"program": program, "words": words, "how": how, "task": task, "at": now, "until": now + max(1, int(minutes)) * 60})
+            items.append({"program": program, "words": words, "how": how, "task": task, "code": code, "at": now, "until": now + max(1, int(minutes)) * 60})
             atomic_write(path(root), {"passes": items[-MAX_ENTRIES:]})
         return True
     except Exception:  # noqa: BLE001 - see above
         return False
 
 
+def _fits(item: Dict[str, Any], words: List[str]) -> bool:
+    """The same number of words, each equal. On a line the person approved (`code`), a held word with `$` or a backtick stands for any one word: the shell filled it in after the gate read the line.
+    Not on a line a rule let through: with `link 123 --to $id` the rule of the linked items saw only 123, and the write would reach an item nobody opened."""
+    held, code = item.get("words"), item.get("code")
+    return isinstance(held, list) and len(held) == len(words) and all(one == word or (code and ("$" in str(one) or "`" in str(one))) for one, word in zip(held, words))
+
+
 def take(root: Path, program: str, words: Sequence[str]) -> Optional[Dict[str, Any]]:
-    """The pass for exactly this write, used up; None when there is none. Raises Unreadable when the passes cannot be read or the used one cannot be written:
+    """The pass for this write (`_fits`; an exactly equal one first), used up; None when there is none. Raises Unreadable when the passes cannot be read or the used one cannot be written:
     the program then does not write."""
     words = [str(word) for word in words]
     now = time.time()
     try:
         with state_lock(path(root), LOCK_SECONDS):
             items = _read(root)
-            for item in items:
-                if _alive(item, now) and item.get("program") == program and item.get("words") == words:
-                    item["used"] = now
-                    atomic_write(path(root), {"passes": [one for one in items if _alive(one, now) or one is item][-MAX_ENTRIES:]})
-                    return item
-            return None
+            found = [item for item in items if _alive(item, now) and item.get("program") == program and _fits(item, words)]
+            if not found:
+                return None
+            item = min(found, key=lambda one: one.get("words") != words)  # an equal pass before one with a variable; else the oldest
+            item["used"] = now
+            atomic_write(path(root), {"passes": [one for one in items if _alive(one, now) or one is item][-MAX_ENTRIES:]})
+            return item
     except Exception as error:  # noqa: BLE001 - see the docstring
         raise Unreadable(str(error)) from error

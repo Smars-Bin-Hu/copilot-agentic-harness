@@ -3757,13 +3757,14 @@ class Board:
 
     def stop(self, data: Dict[str, Any]) -> Dict[str, Any]:
         task, found = self.target(data)
-        autorun.halt(self.root, task)  # K1: the chat's Stop also stops the subagents that run (Copilot CLI stops only the main turn); set first, so no call of theirs slips in before it
+        before = autorun.halt(self.root, task)  # K1: the chat's Stop also stops the subagents that run (Copilot CLI stops only the main turn); set first, so no call of theirs slips in before it
         try:
             done = self.link.dispatch("stop", task)
         except vslink.Refused as error:
-            autorun.halt(self.root, task, on=False)  # nothing was stopped (no turn runs)
+            autorun.restore(self.root, task, before)  # nothing was stopped (no turn runs): the halt is what it was
             raise CommandError(self.refusal(error.why)) from None
         except Exception as error:  # noqa: BLE001
+            autorun.restore(self.root, task, before)
             raise CommandError(ahp_scrub(error)) from None
         try:
             with task_ops.locked(self.root, task) as again:

@@ -9,6 +9,44 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.51 (2026-12-21)
+
+The gate's files changed: accept the guardrail files again after the upgrade.
+
+### Added
+
+- **Autorun waits for the plan's connections.** A line `Connections: a, b` in PLAN.md names the connections the steps use (`harness task conns` reads it). Autorun does not start while one of them is not open for the task, and the Subagents window names them, with a button to open them for this task.
+- **Approve plan can switch autorun on**, beside Don't wake the agent; the task's Subagents window then opens with Autorun on.
+- **Super's bubbles draw markdown**: a task's last words, the super agent's answers and the history. A code block has a Copy button.
+- **The super agent fills the New task form as far as it can tell.** A knowledge base it cannot pick stays open, and the new agent asks.
+- **`sqlserver-jobs` reads how long the job ran before**, from the server, before it starts the job; the longest good run becomes `--expect`.
+- **A step can be dropped**: `[-] ... (dropped: why)` in TODO.md. A dropped step counts as settled.
+
+### Changed
+
+- **A subagent's command that only you could approve is refused at once, with no card.** Its approval would belong to a call that has already ended, and the card stood on the board waiting for nothing. In autorun the step is parked with the gate's reason, once the worker's call ends without finishing it. When only such steps are left, the run ends with a short list of them. Three such refusals in a row tell the worker to end its call; a call that passes starts the count again.
+- **A check of one stage no longer waits for a run a later step does.** Only the check of the whole result asks for it, and that check waits until every step is done or dropped. A check leaves the parked steps out.
+- **The harness no longer hands a missing run to you by itself.** The agent runs it when the connection is open, or hands it over. The requirement template no longer says "the user does the run".
+- **With Parallel subagents on, who does a step is the agent's choice**; the harness tells it by stage. No worker is called for a parked step.
+- **A worker or reviewer call with no model** runs on the model the run wants.
+- **The plan step asks for the TODO steps**, and Stop tells the agent when a plan has none.
+- **Board views show text as it was**, with only the home folder replaced. Logs, eval samples and the promote check keep masking.
+- **A held line has its own number `H<n>`**, not a question's `Q<n>`.
+- **Test results are recorded with `harness task test record` only**; the rules that named another way are gone.
+- **The super agent acts on "all tasks" only when it lists each task itself**: the board no longer reads "all" out of your words. A task's close reason is the super agent's own words, not your sentence.
+- **One answer to who said a prompt.** The task report, the rounds list and the Live tab now agree. In the report an autorun relay is "Relay" (it was "Person (editor)"), and a message the super agent sent is "Super".
+
+### Fixed
+
+- Reading a run's output, opening the New task form and a send's preview made the board look at all its tasks again. They no longer do; the end of a run tells the board itself.
+- A test task was not told how it ends.
+
+### Retired
+
+- `/api/super/route` and the read-back of its answers: nothing called them. An old ask that was never answered stays "sent".
+- `compact_plus` and `new_floor` in `.harness/policies/task.json`: nothing read them. Remove them from your own copy if you set them; they do nothing.
+- The harness no longer removes `(needs: N)` notes from TODO.md itself.
+
 ## 1.9.50 (2026-12-17)
 
 The gate's files changed: accept the guardrail files again after the upgrade.

@@ -75,13 +75,19 @@ def _spellings(texts: List[str]) -> List[str]:
 
 _GLOB_CHARS = re.compile(r"[*?\[]")
 _WORDS = re.compile(r"[^\s\"';|&<>()=,]+")
-_MAX_GLOBS = 40  # a line with more glob words than this is not read word by word: the first ones decide
+_MAX_GLOBS = 2000  # a line with more glob words than this is not read to the end: it is held (pass is strict; K9: past 40 the old cap passed the rest unread)
 
 
 _BRACKET = re.compile(r"\[[^\]]*\]")
+_ESCAPED = re.compile(r"\[[*?\[]\]")  # a wildcard character the shell takes as itself, as `_text_line` writes it
 _SELF_GLOBBING = frozenset(["find", "fd", "rg", "git", "tar", "rsync", "zip"])  # programs that read a quoted pattern as file names themselves (`find ~ -name '.*'`)
 _GLOB_OPTION = re.compile(r"(?:^|\s)--?(?:include|exclude|glob|g)\b")
-_CODE_GLOBS = re.compile(r"\b(?:i?glob|rglob|fnmatch|listdir|scandir|walk|readdir(?:Sync)?|opendir|Dir)\b")
+# `walk` followed by a dash is a name, no call (`cd ~/temp/walk-A`: K9); every other name keeps main's word boundary (`fast-glob`, `1-Dir['.*']`)
+_CODE_GLOBS = re.compile(r"\b(?:i?glob|rglob|fnmatch|listdir|scandir|readdir(?:Sync)?|opendir|Dir)\b|\bwalk\b(?!-)")
+# K9: a line made only of these programs neither expands nor runs any text it is given, so a pattern in its quotes is text even with a letter (`grep -o "N'[A-Za-z_]*'"`). Any `$`, backtick, `#`, here-document or other program: not such a line.
+_TEXT_ONLY = frozenset("cd cat grep egrep fgrep ls head tail wc sort uniq cut tr nl".split())
+_TEXT_LINE_BREAKERS = re.compile(r"[$`#]|<<|[<>]\(")
+_FILE_OPTION = re.compile(r"^(?:--?\S*(?:inc|exc|glob)|-[A-Za-z]*g)", re.IGNORECASE)  # options of a text line that may read a pattern as file names
 
 
 def _part_counts(part: str, quoted: Callable[[str], bool]) -> bool:
@@ -96,7 +102,8 @@ def _part_counts(part: str, quoted: Callable[[str], bool]) -> bool:
     return not quoted(part)
 
 
-def _quoted_mask(command: str) -> Tuple[str, List[bool], bool]:
+@functools.lru_cache(maxsize=8)
+def _quoted_mask(command: str) -> Tuple[str, Tuple[bool, ...], bool]:
     """The line with `\\` as `/` (as the rules read it, same length), which of its characters stand inside quotes, and whether the shell puts something into the line (a `$` outside single quotes)."""
     mask: List[bool] = []
     quote = ""
@@ -120,13 +127,14 @@ def _quoted_mask(command: str) -> Tuple[str, List[bool], bool]:
             quote = char if char in "'\"" else ""
             expands = expands or char == "$"
         index += 1
-    return command.replace("\\", "/"), mask, expands
+    return command.replace("\\", "/"), tuple(mask), expands
 
 
-def _only_in_quotes(word: str, command: str) -> bool:
-    """Whether the glob `word` (or a component of one) stands in this POSIX line only inside quotes, where the shell does not expand it. Not so when it is not written in the line at all (a variable put it there), when the shell puts
-    something into the line (`$`), or when a program of the line reads a quoted pattern as file names itself (`find -name '.*'`, `--include`)."""
-    text, mask, expands = _quoted_mask(command)
+@functools.lru_cache(maxsize=8)
+def _quotes_protect(command: str) -> bool:
+    """Whether quotes keep a pattern from the shell anywhere in this POSIX line: not when the shell puts something into the line (`$`), when a program of the line reads a quoted pattern as file names itself
+    (`find -name '.*'`, `--include`), when a shell or a runner is given text, or when code lists files itself. Read once per line (K9: a long line has hundreds of patterns)."""
+    text, _mask, expands = _quoted_mask(command)
     if expands or _GLOB_OPTION.search(text) or external.nested(command):
         return False  # `nohup bash -c 'cat .*'`: a string a shell is given is a line of its own
     for segment in split_segments(command):
@@ -137,7 +145,14 @@ def _only_in_quotes(word: str, command: str) -> bool:
             return False  # a shell given a string (`bash -c 'cat .*'`) expands what is quoted here
         if shellwords.is_interpreter(head) and _CODE_GLOBS.search(text):
             return False  # code that lists files itself (`glob.glob('~/.*')`)
-    found, at = False, text.find(word)
+    return True
+
+
+def _only_in_quotes(word: str, command: str) -> bool:
+    """Whether the glob `word` (or a component of one) stands in this POSIX line only inside quotes, where the shell does not expand it (`_quotes_protect`). Not so when it is not written in the line at all (a variable put it there)."""
+    if not _quotes_protect(command):
+        return False
+    text, mask, _expands = _quoted_mask(command)
     found, at = False, text.find(word)
     while at != -1:
         if not all(mask[at:at + len(word)]):
@@ -172,25 +187,58 @@ def _wildcard_hit(word: str, quoted: Callable[[str], bool] = lambda _part: False
     return None
 
 
+def _text_line(command: str) -> Optional[str]:
+    """K9: a POSIX line of `_TEXT_ONLY` programs and nothing else, with its quotes taken away and every wildcard character that stood in quotes written `[*]`: the shell takes it as itself.
+    None for any other line, for one this cannot read to the end (a quote left open), and for a `\\` outside single quotes (`cat \\'; sh -c '...'`: the shell and `split_segments` may read it apart)."""
+    if _TEXT_LINE_BREAKERS.search(command):
+        return None
+    out: List[str] = []
+    bare: List[str] = []
+    quote = ""
+    for char in command:
+        if char == "\\" and quote != "'":
+            return None
+        if char in "'\"" and quote in ("", char):
+            quote = "" if quote else char
+            continue
+        if not quote and char == "[":
+            return None  # `cat .e[n"*"]v`: a quoted character in a class the shell still expands
+        bare.append(char)
+        out.append(f"[{char}]" if quote and char in "*?[" else char)
+    if quote or external.nested(command):
+        return None
+    plain = "".join(bare)
+    if _GLOB_OPTION.search(plain) or any(_FILE_OPTION.match(word) for word in plain.split()):
+        return None  # `grep -r "--include=.env*"`, `--incl=`, `-rg`: an option that reads a pattern as names, however it is quoted or shortened
+    for segment in split_segments(command, plain=True):
+        if segment and (shellwords.name(segment[0]) not in _TEXT_ONLY or re.search(r"[/\\]", segment[0])):
+            return None  # `./cat '.e*'`: a program of the folder named like a text program
+    return "".join(out)
+
+
 def sensitive_glob(command: str, posix: bool = False) -> Optional[str]:
     """The reason (a message) when a glob word of this command could name a file of the sensitive-file list (`cat /etc/sha*`, `cat .e*`): held, as the file written out is (1.9.4 review, 10).
-    `posix`: the line is run by a POSIX shell, which does not expand a pattern in quotes (PowerShell does, for the `-Path` of its commands): only then may a quoted pattern of marks (`grep -c '.*'`) pass."""
+    `posix`: the line is run by a POSIX shell, which does not expand a pattern in quotes (PowerShell does, for the `-Path` of its commands): only then may a quoted pattern of marks (`grep -c '.*'`) pass, and a quoted
+    pattern with a letter only on a line of text programs (`_text_line`)."""
     seen = 0
+    plain = _text_line(command) if posix else None
     command = _without_data(command)
-    for text in terminal.texts(command):
+    for text in terminal.texts(plain if plain is not None else command):
         for word in _WORDS.findall(text):
-            if not _GLOB_CHARS.search(word):
+            if not _GLOB_CHARS.search(_ESCAPED.sub("", word)):
                 continue
             seen += 1
             if seen > _MAX_GLOBS:
-                return None
-            entry = _wildcard_hit(word, (lambda part: _only_in_quotes(part, command)) if posix else (lambda _part: False))
+                return messages.text("gate.list.globs", count=_MAX_GLOBS)
+            strict = not posix or plain is not None
+            entry = _wildcard_hit(word, (lambda _part: False) if strict else (lambda part: _only_in_quotes(part, command)))
             if entry and not _TEMPLATE.search(word.rstrip("/")):
                 return messages.text("gate.list.sensitive", name=f"{word} -> {entry.strip('/')}")
     return None
 
 
 _DATA_SINKS = frozenset(["cat", "tee"])
+_DATA_LINE = _TEXT_ONLY | frozenset("tee mkdir echo printf touch cp mv rm ln chmod true test [ pwd date diff".split())  # programs that run no file a here-document wrote (not `harness`: `harness run x.sh`)
 _TAG = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_][\w.-]*)\1")
 _RUNS_TEXT = re.compile(r"\$\(|`|<\(|>\(")
 _RUNNERS = frozenset(["source", ".", "eval", "exec", "xargs"])
@@ -209,8 +257,8 @@ def _without_data(command: str) -> str:
             return command
         for segment in split_segments(plain):
             head = next((word for word in segment if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", word)), "")
-            if head and (shellwords.is_interpreter(head) or shellwords.name(head) in _RUNNERS):
-                return command
+            if head and shellwords.name(head) not in _DATA_LINE:
+                return command  # K9 review: a program not known to leave a file alone may run the one just written (`./x`, `sed -f`, `sqlcmd -i`)
         kept: List[str] = []
         for tag, (body, expands) in zip(tags, bodies):
             left = max(plain.rfind(char, 0, tag.start()) for char in ";&|(\n") + 1

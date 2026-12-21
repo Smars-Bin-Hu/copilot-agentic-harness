@@ -366,6 +366,36 @@ class HaltTests(HookCase):
         task_ops.attach(self.root, NAME, "another-chat")
         self.assertTrue(self.data()["halt"].get("lifted"))
 
+    def test_opening_the_task_again_after_the_restart_ends_no_running_worker(self) -> None:  # review: a lifted halt stays in task.json
+        from modules.task import task as task_ops
+
+        self.prepare()
+        self.on()
+        autorun.halt(self.root, TASK)
+        self.hook(payload("UserPromptSubmit", SESSION, prompt="go on"))
+        self.assertEqual(self.call(model="m"), {})
+        self.hook(dict(subagent_start(SESSION, "worker"), agent_id="new"))
+        task_ops.attach(self.root, NAME, SESSION)
+        self.assertEqual([call["agent"] for call in self.run_state()["calls"].values()], ["new"])
+        self.assertEqual([row for row in self.ledger() if row["event"] == "end"], [])
+
+    def test_an_old_worker_whose_call_took_hours_is_still_refused_after_the_restart(self) -> None:
+        self.prepare()
+        self.on()
+        autorun.halt(self.root, TASK)
+        self.hook(payload("UserPromptSubmit", SESSION, prompt="go on"))
+        path = self.task / ".task" / "task.json"
+        data = self.data()
+        data["halt"]["lifted"] = "2020-01-01T00:00:00+00:00"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(self.cli_call("old").get("permissionDecision"), "deny")
+
+    def test_a_subagent_prompt_that_names_its_agent_does_not_lift_the_stop(self) -> None:
+        self.prepare()
+        autorun.halt(self.root, TASK)
+        self.hook(dict(payload("UserPromptSubmit", SESSION, prompt="the call message"), agent_id="old", agent_type="worker"))
+        self.assertTrue(autorun.standing(self.data()))
+
     def test_a_reply_that_ends_with_stopped_is_stopped(self) -> None:  # a refused worker ends its reply as told, whichever hook records the end
         self.assertEqual(autorun.reply_result("Wrote a.sql.\nSTOPPED\n"), "stopped")
         self.assertEqual(autorun.reply_result("STOPPED the job, then wrote a.sql"), "done")

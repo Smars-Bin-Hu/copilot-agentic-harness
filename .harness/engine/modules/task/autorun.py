@@ -390,8 +390,7 @@ def stop_in(data: Dict[str, Any], why: str, detail: str = "") -> None:
     task_ops.note(data, "autorun-off", say("note.detail", what=say(f"autorun.why.{why}"), detail=detail) if detail else say(f"autorun.why.{why}"))
 
 
-HALT_KEPT_S = 1800  # a lifted halt still refuses the subagents that ran before the stop; after this long none of them can be alive (the first refused call cancels them)
-HALT_AGENTS = 50
+HALT_AGENTS = 500  # ids of the subagents started after a halt was lifted
 
 
 def halt(root: Path, task: str, on: bool = True) -> Any:
@@ -441,19 +440,19 @@ def note_fresh(data: Dict[str, Any], agent_id: str) -> None:
         found["fresh"] = ([item for item in found.get("fresh") or [] if item != agent_id] + [agent_id])[-HALT_AGENTS:]
 
 
+def standing(data: Dict[str, Any]) -> bool:
+    """The person stopped the run and has not started again."""
+    found = data.get("halt")
+    return bool(found) and not (isinstance(found, dict) and bool(found.get("lifted")))
+
+
 def halted(data: Dict[str, Any], agent_id: str = "") -> bool:
     """Is a subagent's call (`agent_id`: its id, when the host gives one) one the person stopped? A standing halt stops every one. A lifted one stops only a subagent with an id that did not start after it
-    (a subagent with no id cannot be told apart: it runs), and only for `HALT_KEPT_S`."""
-    found = data.get("halt")
-    if not found:
-        return False
-    if not isinstance(found, dict) or not found.get("lifted"):
+    (a subagent with no id cannot be told apart: it runs), however long its last call took."""
+    if standing(data):
         return True
-    try:
-        waited = (datetime.now(timezone.utc) - datetime.fromisoformat(str(found["lifted"]).replace("Z", "+00:00"))).total_seconds()
-    except ValueError:
-        waited = 0.0  # a time that cannot be read: the halt keeps refusing (pass is strict)
-    return bool(agent_id) and waited < HALT_KEPT_S and agent_id not in (found.get("fresh") or [])
+    found = data.get("halt")
+    return isinstance(found, dict) and bool(agent_id) and agent_id not in (found.get("fresh") or [])
 
 
 def end_halted(root: Path, task: str) -> None:

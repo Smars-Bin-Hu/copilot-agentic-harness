@@ -2383,6 +2383,69 @@ class TurnOnLiveTests(AutorunCase):
         self.assertEqual(self.run_state()["steps"], 0)
 
 
+class ReworkTurnOnTests(AutorunCase):
+    """Every step is ticked: autorun can be turned on while a check still has something to say (`has_work`, the rule of a running run)."""
+
+    DONE = TODO.replace("[ ]", "[x]")
+
+    def finished(self, review: bool = True, todo: str = DONE) -> None:
+        self.prepare(review=review, todo=todo)
+        self.dev("notes.md", "v1\n")
+
+    def check(self, verdict: str) -> None:
+        from modules.task import taskreview
+
+        self.run_cli("task", "review", "start", *self.start_args())
+        taskreview.record(self.root, TASK, f"VERDICT: {verdict}\n- DEV/notes.md:1 the rows are wrong | basis: REQ.md\n")
+
+    def needs(self) -> list:
+        return autorun.needs(self.root, TASK, self.data())
+
+    def offered(self) -> list:
+        """Whether `autorun on` is offered: on the list of the board, and on the task page."""
+        from modules.task import taskboard, taskdesk
+
+        served = ("autorun on", "pause")
+        rows = taskboard.board_rows(self.root, False, served=served)[0]["tasks"]
+        return ["autorun on" in [item["action"] for item in found] for found in (rows[0]["actions"], taskdesk.desk(self.root, NAME, served)["actions"])]
+
+    def test_after_a_failed_check_autorun_turns_on_and_the_findings_are_reworked(self) -> None:
+        self.finished()
+        self.check("FAIL")
+        self.assertEqual(self.needs(), [])
+        self.assertEqual(self.offered(), [True, True])
+        self.assertEqual(self.on()["autorun"], "on")
+        data = self.data()
+        text = autorun.next_text(self.root, TASK, data, autorun.taskreview.summary(self.root, TASK, data))
+        self.assertIn(autorun.taskreview.next_text(self.root, TASK, data), text, "fix the findings, then check again")
+        self.assertEqual(self.stop().get("decision"), "block")
+        self.assertIsNone(autorun.on_subagent_call(self.root, TASK, {"prompt": "- [x] 改 a.sql\nfix: the rows are wrong"}), "a worker fixes a finding with no step open")
+
+    def test_checks_that_are_off_are_still_owed_until_the_self_check_passed(self) -> None:
+        self.finished(review=False)
+        self.assertEqual(self.needs(), [])
+        self.run_cli("task", "review", "self", "--verdict", "PASS", "--note", "read against REQ.md")
+        self.assertEqual(self.needs(), ["todo"])
+
+    def test_nothing_to_run_says_todo_and_offers_nothing(self) -> None:
+        self.finished(todo="# TODO\n")
+        self.assertEqual((self.needs(), self.offered()), (["todo"], [False, False]), "no step at all")
+        (self.task / "TODO.md").write_text(self.DONE, encoding="utf-8")
+        self.check("PASS")
+        self.assertEqual((self.needs(), self.offered()), (["todo"], [False, False]), "ticked and passed")
+
+    def test_a_parked_checkpoint_and_a_promoted_task_have_nothing_to_run(self) -> None:
+        self.finished()
+        self.check("FAIL")
+        with task_ops.locked(self.root, TASK) as data:
+            data["review"]["parked_at"] = [2]
+        self.assertEqual((self.needs(), self.offered()), (["todo"], [False, False]))
+        with task_ops.locked(self.root, TASK) as data:
+            data["review"]["parked_at"] = []
+            data["promote"] = {"state": "done"}
+        self.assertEqual((self.needs(), self.offered()), (["todo", "round"], [False, False]))
+
+
 class QuestionTextTests(AutorunCase):
     """Review A row 8: the harness writes words it did not make (model output) into a QUESTIONS.md line: ` | ` becomes ` / `, so they cannot open a field of their own."""
 

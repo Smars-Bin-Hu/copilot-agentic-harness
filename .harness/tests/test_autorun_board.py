@@ -106,7 +106,7 @@ class StartTests(BoardCase):
         is refused (the answer is 200 with `refused`, and the other switches are stored); any other refusal (a live run, a pick, no chat) is still `{error}` with 409 and nothing stored."""
         before = (self.data().get("review"), self.data().get("subagents"))
         switches = {"review": 2, "workers": 3, "credits": 50}
-        (self.root / TASK / "TODO.md").write_text("# TODO\n\n- [x] edit a.sql\n- [x] write the test note\n", encoding="utf-8")  # no open step
+        (self.root / TASK / "TODO.md").write_text("# TODO\n", encoding="utf-8")  # no step: nothing to run (ticked steps with a check owed are something)
         status, data, _headers = self.post("/api/subagents", {"autorun": True, **self.body(), **switches})
         self.assertEqual(status, 200, data)  # 1.9.2 (F4): what autorun lacks refuses autorun only; the other switches the person set are stored
         refused = data["result"]["refused"]

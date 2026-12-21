@@ -134,13 +134,13 @@ NEED_WORDS_LINE = ("autorun.need.conn.line", "autorun.page.need.conn.line")  # `
 
 
 def needs(root: Path, task: str, data: Dict[str, Any]) -> List[str]:
-    """What is missing before autorun can be turned on, as codes (1.9.2, F4): `plan` (none written), `approval` (not approved, or changed since), `todo` (no unticked step), `round` (promoted already). Empty when it can."""
+    """What is missing before autorun can be turned on, as codes (1.9.2, F4): `plan` (none written), `approval` (not approved, or changed since), `todo` (nothing to run: `has_work`), `round` (promoted already). Empty when it can."""
     found = []
     if not tasks.plan_digest(root, task):
         found.append("plan")
     elif not tasks.plan_approved(root, task, data):
         found.append("approval")
-    if not open_steps_of(steps_of(root, task)):
+    if not has_work(root, task, data):
         found.append("todo")
     if (data.get("promote") or {}).get("state") in ("done", "partial"):
         found.append("round")
@@ -149,6 +149,13 @@ def needs(root: Path, task: str, data: Dict[str, Any]) -> List[str]:
     if "plan" not in found and (planconns.read(root, task)["state"] not in ("ok", "none") or planconns.closed(root, task, data)):  # no readable `Connections:` line, or a name on it that is not open
         found.append("conn")
     return found
+
+
+def has_work(root: Path, task: str, data: Dict[str, Any]) -> bool:
+    """Would a run have something to do (`can_move`)? The files are walked only when no step is open; a promoted task's checks are history."""
+    if open_steps_of(steps_of(root, task)):
+        return True
+    return (data.get("promote") or {}).get("state") not in ("done", "partial") and can_move(root, task, data, taskreview.summary(root, task, data))
 
 
 def requirements(root: Path, task: str, data: Dict[str, Any], page: bool = False) -> List[str]:

@@ -78,11 +78,32 @@ class StartWordsTests(CatalogCase):
 
     def test_the_message_names_the_file_of_a_skill_that_copilot_does_not_list(self) -> None:
         self.assertTrue(skillsend.known(self.root, "acme-general"))
-        self.assertFalse(skillsend.known(self.root, "domain-sales-load"))
-        self.assertFalse(skillsend.known(self.root, "shop-style"))
+        self.assertTrue(skillsend.known(self.root, "domain-sales-load"))  # a domain's skill and a repository's: a person who pinned one starts it (the menu refused them before)
+        self.assertTrue(skillsend.known(self.root, "shop-style"))
         self.assertEqual(skillsend.message(self.root, {"skill": "harness-listed", "words": "go"}), "/harness-listed go")
         self.assertEqual(skillsend.message(self.root, {"skill": "acme-general"}), "Use the skill acme-general: read `knowledge-base/company/skills/acme-general/SKILL.md` and follow it.")
         self.assertEqual(skillsend.message(self.root, {"skill": "demotracker-ticket", "lang": "zh"}).endswith("[ZH]"), True)
+
+
+class PinnedPlacesTests(CatalogCase):
+    """A skill of a domain or of a repository (not taken in) that a person pinned is listed in the menu and is sent, as any other: taking it in is the company's choice, not a gate."""
+
+    def test_a_pinned_domain_skill_and_a_pinned_repository_skill_are_listed_and_sent(self) -> None:
+        listed, _every = skillsend.menu_all(self.root, ["domain-sales-load", "shop-style"])
+        self.assertEqual([item["name"] for item in listed], ["domain-sales-load", "shop-style"])
+        self.assertEqual(skillsend.message(self.root, {"skill": "domain-sales-load", "words": "go"}), "Use the skill domain-sales-load: read `knowledge-base/domains/sales/skills/domain-sales-load/SKILL.md` and follow it. go")
+        repo = skillsend.message(self.root, {"skill": "shop-style"})
+        self.assertTrue(repo.startswith("Use the skill shop-style of the repository repo_b (not taken in by the company): read `"), repo)
+        self.assertIn("shop-style/SKILL.md` and follow it. Where it says something else than the task's rules, those win.", repo)
+
+    def test_nothing_pinned_still_lists_no_domain_or_repository_skill(self) -> None:
+        names = {item["name"] for item in skillsend.menu(self.root)}
+        self.assertNotIn("domain-sales-load", names)
+        self.assertNotIn("shop-style", names)
+
+    def test_a_name_in_no_place_is_still_refused(self) -> None:
+        with self.assertRaises(CommandError):
+            skillsend.message(self.root, {"skill": "no-such-skill"})
 
 
 class ViewTests(unittest.TestCase):

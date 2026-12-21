@@ -286,7 +286,7 @@ def build_parser() -> argparse.ArgumentParser:
     skill_show.set_defaults(handler=lambda a: show_skills(a.names))
     skill_budget_cmd = skill_commands.add_parser("budget", help="what skills cost: the skills Copilot loads into every chat, those named in every task (no attribute), and the rest, named only where they fit: count and bytes of names and descriptions")
     skill_budget_cmd.set_defaults(handler=lambda a: skill_budget())
-    skill_pin = skill_commands.add_parser("pin", help="pin a skill: the `/ Skill` menu of the board lists only the pinned skills (none pinned: all). It does not change what an agent is told. A person at a terminal only")
+    skill_pin = skill_commands.add_parser("pin", help="pin a skill: the `/ Skill` menu of the board lists only the pinned skills (none pinned: those of the harness, the company and the tool packs; a domain's or a repository's only when pinned). It does not change what an agent is told. A person at a terminal only")
     skill_pin.add_argument("name", help="the skill's name")
     skill_pin.set_defaults(handler=lambda a: pin_skill(a.name, True), person_only=True)
     skill_unpin = skill_commands.add_parser("unpin", help="take a skill out of the pins of the `/ Skill` menu. A person at a terminal only")

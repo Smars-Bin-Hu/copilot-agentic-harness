@@ -8,7 +8,8 @@
 
 The mark: `deliver` saves the summary in `task.json`; the Stop hook turns it into the waiting mark `accept` once the agent really stopped; the person's next message takes both away
 (`tasklife.set_waiting`). The delivery follows the work, not the chat (2026-12-16): when the agent stops again and the result files are as they were, the delivery is back by itself; changed work is delivered
-again. With independent checks on, the delivery opens the check (`completion.after_deliver`) and the task shows "to accept" once it passed. A test where the person skipped an environment says so in `--skipped`, with the reason: it is shown on the card.
+again. With independent checks on, the delivery opens the check (`completion.after_deliver`) and the task shows "to accept" once it passed. A run the user said not to do goes in `--skipped "<ENV>: <why>"`: it is shown on the card, and for the environment of the open run hand-off or of an R item it takes the
+hand-off away and stands for the run, skipped on the user's word (`skip_runs`), so the check may start.
 """
 
 from __future__ import annotations
@@ -20,13 +21,37 @@ from typing import Any, Dict, List, Optional
 from core import messages, outbox, tasks
 from core.paths import cli_command, utc_now
 
-from . import task as task_ops, tasklife
+from . import reviewcheck, task as task_ops, tasklife
 from .common import CommandError, StateRefused
 
 DELIVER_KINDS = tasks.KINDS  # every kind (C13: a look is delivered too)
 SUMMARY_CHARS = 1500
 SKIPPED_CHARS = 300
 SKIPPED_MAX = 6
+NOT_RUN = "not_run"  # K2 (walk of 2026-12-21): `{ENV: {at, why, what}}`, the runs the user said not to do: no run, no E<n>, nothing under RUNS/
+_SKIP_LINE = re.compile(r"^\s*`?([A-Za-z][A-Za-z0-9_-]{0,39})`?\s*[:：]\s*(\S.*)$")
+
+
+def skip_runs(data: Dict[str, Any], lines: List[str], wanted: List[str], ran_envs: Optional[List[str]] = None) -> List[str]:
+    """`--skipped "<ENV>: <why>"` for the environment of the open run hand-off, or of an R item of REQ.md (`wanted`): that run is not done, on the user's word. The hand-off goes, the task keeps it as
+    `not_run` (the check may start: `reviewcheck.missing_runs`), and the line says it plainly. Any other line is a label, as before. Called with the task locked."""
+    out: List[str] = []
+    for line in lines:
+        found = _SKIP_LINE.match(line)
+        handed = data.get("handoff") if isinstance(data.get("handoff"), dict) else {}
+        env = found.group(1).upper() if found else ""
+        ran = bool(env) and handed.get("what") == "run" and str(handed.get("env") or "").upper() == env
+        tests = handed.get("what") == "tests" and str(handed.get("env") or "").upper() == env  # a test hand-off is not this (test tasks record their results their own way)
+        if not env or tests or not (ran or (env in wanted and env not in (ran_envs or []))):  # an environment with a run saved already needs no skip
+            out.append(line)
+            continue
+        why = found.group(2).strip()
+        data.setdefault(NOT_RUN, {})[env] = {"at": utc_now(), "why": why, "what": str(handed.get("detail") or "") if ran else ""}
+        if ran:
+            data.pop("handoff", None)
+        task_ops.note(data, "run-skipped", one_line(f"{env}: {why}", 200))
+        out.append(one_line(say("accept.skipped.run", env=env, why=why), SKIPPED_CHARS))
+    return out
 
 
 def say(key: str, /, **values: Any) -> str:
@@ -55,6 +80,9 @@ def deliver(root: Path, raw_task: str = "", summary: str = "", skipped: Optional
     if left and not todo_open.strip():
         shown = "\n".join(f"- {line[:100]}" for line in left[:5]) + (f"\n- ... (+{len(left) - 5})" if len(left) > 5 else "")
         raise CommandError(say("accept.todo", count=len(left), steps=shown, task=task))
+    items = reviewcheck.done_items(root, task)
+    wanted = sorted({items["envs"].get(name, "") for name in items["R"]} - {""})
+    saved = [env for env in wanted if reviewcheck.has_run(root, task, env)]
     with task_ops.locked(root, task) as data:
         task_ops.require_open(data)
         if tasks.autorun_live(data):  # the same, under the lock: a run switched on in between
@@ -64,8 +92,9 @@ def deliver(root: Path, raw_task: str = "", summary: str = "", skipped: Optional
             raise CommandError(say("accept.req_unwritten", task=task_ops.name_of(task)))
         if state in ("open", "changed"):  # written, and it waits for the person's confirmation (the same states as the board's wait `req`)
             raise CommandError(say("accept.req_open", task=task_ops.name_of(task)))
+        lines = skip_runs(data, [one_line(line, SKIPPED_CHARS) for line in (skipped or []) if one_line(line, SKIPPED_CHARS)][:SKIPPED_MAX], wanted, saved)
         data["deliver"] = {
-            "at": utc_now(), "summary": text, "skipped": [one_line(line, SKIPPED_CHARS) for line in (skipped or []) if one_line(line, SKIPPED_CHARS)][:SKIPPED_MAX],
+            "at": utc_now(), "summary": text, "skipped": lines,
             **({"todo_open": one_line(todo_open, 300)} if left else {}),
         }
         data.pop(tasklife.TAKEN, None)

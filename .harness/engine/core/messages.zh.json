@@ -5411,7 +5411,7 @@
   "dock.sk.by.pack": "工具包 {name}",
   "dock.sk.by.repo": "仓库 {name}",
   "dock.sk.nottaken": "未接入",
-  "dock.sk.nottaken.tip": "原地读。agent 只拿到名字，不拿到正文。接入后才用它的正文。",
+  "dock.sk.nottaken.tip": "原地读，公司没有审过。选了这个仓库的任务会被告知它的名字，agent 打开后当作参考。钉住后你可以自己启动它。接入后它就成为你们自己的 skill。",
   "dock.sk.mark.changed": "来源已变",
   "dock.sk.mark.nomatch": "对不上",
   "dock.sk.mark.covered": "被盖住",

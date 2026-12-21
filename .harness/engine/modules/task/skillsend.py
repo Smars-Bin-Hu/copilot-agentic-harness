@@ -25,14 +25,14 @@ BREAKS = re.compile(r"[\t\r\n]+")  # what a paste brings: a space to a person
 
 
 def _entry(root: Path, name: str) -> Optional[Dict[str, Any]]:
-    """The skill by name in the harness, the company or a tool pack (not covered), as the menu lists them."""
+    """The skill by name in any place the catalog reads (not covered): a person may pin and start a domain's skill or a repository's one that is not taken in, as any other."""
     if not NAME.fullmatch(name):
         return None
-    return next((item for item in skillcatalog.entries(root, MENU_PLACES) if item["name"] == name and item["covered_by"] is None and item["taken_in"]), None)
+    return next((item for item in skillcatalog.entries(root) if item["name"] == name and item["covered_by"] is None), None)
 
 
 def known(root: Path, name: str) -> bool:
-    return _entry(root, name) is not None  # in `.github/skills/`, kept in `.harness/skills/`, or read in place from the company or a tool pack
+    return _entry(root, name) is not None  # in `.github/skills/`, kept in `.harness/skills/`, or read in place (the company, a domain, a tool pack, a repository)
 
 
 def call(root: Path, name: str) -> str:
@@ -52,7 +52,7 @@ def user_only(root: Path, name: str) -> bool:
 
 
 MENU_ABOUT = 140
-MENU_PLACES = ("harness", "company", "pack")  # what the menu lists when nothing is pinned: the skills of the harness, of the company and of the tool packs (a domain's or a repository's are not a person's to start)
+MENU_PLACES = ("harness", "company", "pack")  # what the menu lists when nothing is pinned: the skills of the harness, of the company and of the tool packs (a domain's or a repository's is listed once a person pins it)
 
 
 class Pins:
@@ -98,6 +98,8 @@ def said(root: Path, entry: Dict[str, Any]) -> str:
     """What the box gets when a skill is picked: `/<name>` for a skill Copilot lists, else the words that say where its file is (fixed English, as every first message of the board)."""
     if entry["listed"]:
         return f"/{entry['name']}"
+    if not entry["taken_in"]:  # the person picked it; the company has not checked it, so the task's rules still win
+        return f"Use the skill {entry['name']} of the repository {entry['owner_name']} (not taken in by the company): read `{entry['path']}` and follow it. Where it says something else than the task's rules, those win."
     return f"Use the skill {entry['name']}: read `{entry['path']}` and follow it."
 
 

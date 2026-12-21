@@ -67,6 +67,8 @@ def render(root: Path, task: str, data: Dict[str, Any]) -> str:
         lines.append(f"- {item['action']} {item['path']}")
     if promote.get("patch"):
         lines.append(say("mdreport.result.patch", patch=promote["patch"]))
+    for env, item in sorted((data.get("not_run") or {}).items() if isinstance(data.get("not_run"), dict) else []):  # K2: a run the user said not to do
+        lines.append(say("mdreport.result.not_run", env=env, at=str((item or {}).get("at", ""))[:16], why=str((item or {}).get("why", ""))))
     items, _text = task_ops.changes(root, task, data)
     changed = [item for item in items if item["action"] != "unchanged"]
     lines += ["", say("mdreport.changes.title"), ""]

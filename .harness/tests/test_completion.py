@@ -108,6 +108,63 @@ class UnchangedAfterAFailTests(CompletionCase):
         self.assertEqual(self.start()["round"], 3, "an answer that names no problem leaves nothing to fix")
 
 
+class SkippedRunTests(CompletionCase):
+    """K2 (walk of 2026-12-21, runs2/RW): the user will not run the DEV cases today. The agent delivers with `--skipped "DEV: <why>"`: the open run hand-off goes, nothing is recorded as a run, the check
+    starts, and the package, the card and the report say the run was not done, on the user's word. Before, the only way out was to record "Not run" as a DEV run (E1)."""
+
+    WHY = "no DEV access today; the user runs the 10 data cases later"
+
+    def handed(self) -> None:
+        self.job(1)
+        (self.folder() / "REQ.md").write_text("# Requirement\n\n## Done when\n\n- [T1] the check script covers the 33 procedures\n- [R1] DEV SQL Server: the user runs the 10 data cases\n", encoding="utf-8")
+        self.cli_json("task", "handoff", "run", "--env", "DEV", "--what", "Run the 10 data cases in TEST/dev-cases.md")
+
+    def test_without_the_skip_the_open_hand_off_holds_the_check_and_a_plain_label_changes_nothing(self) -> None:
+        self.handed()
+        done = self.deliver("--skipped", "UAT: not in scope", "--skipped", "no environment named here")
+        self.assertEqual(self.rounds(), 0)
+        self.assertEqual(self.data()["handoff"]["env"], "DEV")
+        self.assertIn("--skipped", done["next"], "the refusal says how to record the user's word")
+        self.assertNotIn("not_run", self.data())
+
+    def test_the_skip_clears_the_hand_off_records_no_run_and_the_check_starts(self) -> None:
+        self.handed()
+        evidence = self.data().get("evidence_n")
+        done = self.deliver("--skipped", "DEV: " + self.WHY)
+        data = self.data()
+        self.assertNotIn("handoff", data)
+        self.assertEqual((data["not_run"]["DEV"]["why"], data["not_run"]["DEV"]["what"]), (self.WHY, "Run the 10 data cases in TEST/dev-cases.md"))
+        self.assertEqual(data.get("evidence_n"), evidence, "no E<n>")
+        self.assertFalse((self.folder() / "RUNS").exists() and any((self.folder() / "RUNS").rglob("*")), "nothing under RUNS/")
+        self.assertIn("round-001/package.md", done["next"])
+        package = (self.root / taskreview.round_dir(JOB, 1) / "package.md").read_text(encoding="utf-8")
+        self.assertIn(taskreview.say("review.package.not_run").splitlines()[0], package)
+        self.assertIn("- DEV: " + self.WHY, package)
+        self.assertEqual(data["deliver"]["skipped"], [messages.text("accept.skipped.run", env="DEV", why=self.WHY)])
+        self.assertIn("run-skipped", [event["what"] for event in data["events"]])
+        self.call()
+        self.answer(PASS)
+        self.stop()
+        self.assertEqual(self.why(), "accept")
+        from modules.task import task_report
+
+        self.assertIn(messages.text("mdreport.result.not_run", env="DEV", at=data["not_run"]["DEV"]["at"][:16], why=self.WHY), task_report.render(self.root, JOB, self.data()))
+
+    def test_a_run_recorded_later_or_a_new_hand_off_takes_the_skip_back(self) -> None:
+        self.handed()
+        self.deliver("--skipped", "DEV: " + self.WHY)
+        self.cli_json("task", "handoff", "run", "--env", "DEV", "--what", "Run them after all")
+        self.assertNotIn("DEV", self.data().get("not_run") or {})
+        from modules.task import reviewcheck
+
+        self.assertEqual(reviewcheck.missing_runs(self.root, JOB), ["RUNS/"], "the R item of the walk names no environment of its own (`DEV SQL Server:`): any result will do")
+
+    def test_handoff_clear_still_needs_a_result(self) -> None:
+        self.handed()
+        self.assertIn("--skipped", self.refused("task", "handoff", "clear"))
+        self.assertEqual(self.data()["handoff"]["env"], "DEV")
+
+
 class DeliverOpensTheCheckTests(CompletionCase):
     """Row 4 for a task that writes nothing back: `task deliver` is the completion point."""
 

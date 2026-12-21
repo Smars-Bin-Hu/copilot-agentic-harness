@@ -81,6 +81,8 @@ def record(root: Path, raw_task: str, env: str, given_file: str = "", run_by: st
     path.write_text(before.rstrip("\n") + "\n" + "\n".join(section).rstrip("\n") + "\n", encoding="utf-8")
     cleared = False
     with task_ops.locked(root, task) as fresh:
+        if isinstance(fresh.get("not_run"), dict):
+            fresh["not_run"].pop(env, None)  # K2: run after all: the run is the record now
         handed = fresh.get("handoff")
         if isinstance(handed, dict) and str(handed.get("env", "")).upper() == env:
             fresh.pop("handoff", None)

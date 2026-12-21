@@ -460,6 +460,26 @@ class SelfTestFirstTests(DryRunCase):
         self.assertIn("round-001/package.md", self.run_cli(*words)["next"])
         self.assertEqual(self.rounds(), 1)
 
+    def test_a_self_test_the_user_said_not_to_run_opens_the_check_and_the_package_says_so(self) -> None:  # the plan stays as approved: no second approval
+        self.work(record=False)
+        self.assertIn("--skipped", self.dry(ok=False)["stderr"])
+        found = self.run_cli("task", "deliver", "--summary", "the column is added", "--todo-open", "the promote is next", "--skipped", "DEV: no access today")
+        self.assertIn("round-001/package.md", found["next"])
+        self.assertEqual(self.data()["not_run"]["DEV"]["why"], "no access today")
+        self.assertFalse((self.task / "RUNS").exists() and any((self.task / "RUNS").rglob("*")), "nothing is recorded as a run")
+        self.assertIn("- DEV: no access today", (self.root / self.dry()["package"]).read_text(encoding="utf-8"))
+        self.answer(PASS)
+        self.assertTrue(self.dry()["dry_run"])
+
+    def test_the_skip_of_a_self_test_older_than_the_code_counts_and_a_skip_of_another_environment_does_not(self) -> None:
+        self.work(record=False)
+        self.self_test(shift=-600)
+        words = ("task", "deliver", "--summary", "the column is added", "--todo-open", "the promote is next", "--skipped")
+        self.run_cli(*words, "IST: later")
+        self.assertEqual((self.rounds(), self.data().get("not_run")), (0, None))
+        self.run_cli(*words, "DEV: the change after it is a comment")
+        self.assertEqual(self.rounds(), 1)
+
     def test_a_record_older_than_the_code_is_no_record_of_this_code(self) -> None:
         self.work(record=False)
         self.self_test(shift=-600)

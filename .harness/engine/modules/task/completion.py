@@ -35,7 +35,9 @@ def say(key: str, /, **values: Any) -> str:
 
 
 def skipped(root: Path, task: str) -> bool:
-    """The plan says, with its reason, that nothing is run on DEV."""
+    """Nothing is run on DEV: the plan says so, with its reason, or the user said so (`task deliver --skipped "DEV: <why>"`, `accept.skip_runs`)."""
+    if ENV in reviewcheck.not_run(root, task):
+        return True
     try:
         text = tasks.plan_file(root, task).read_text(encoding="utf-8-sig", errors="replace")
     except OSError:

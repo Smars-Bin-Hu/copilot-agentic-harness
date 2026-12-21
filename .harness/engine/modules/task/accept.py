@@ -32,8 +32,8 @@ NOT_RUN = "not_run"  # K2 (walk of 2026-12-21): `{ENV: {at, why, what}}`, the ru
 _SKIP_LINE = re.compile(r"^\s*`?([A-Za-z][A-Za-z0-9_-]{0,39})`?\s*[:：]\s*(\S.*)$")
 
 
-def skip_runs(data: Dict[str, Any], lines: List[str], wanted: List[str], ran_envs: Optional[List[str]] = None) -> List[str]:
-    """`--skipped "<ENV>: <why>"` for the environment of the open run hand-off, or of an R item of REQ.md (`wanted`): that run is not done, on the user's word. The hand-off goes, the task keeps it as
+def skip_runs(data: Dict[str, Any], lines: List[str], wanted: List[str], ran_envs: Optional[List[str]] = None, self_test: str = "") -> List[str]:
+    """`--skipped "<ENV>: <why>"` for the environment of the open run hand-off, of an R item of REQ.md (`wanted`), or of the self-test a development task still owes (`self_test`: its environment): that run is not done, on the user's word. The hand-off goes, the task keeps it as
     `not_run` (the check may start: `reviewcheck.missing_runs`), and the line says it plainly. Any other line is a label, as before. Called with the task locked."""
     out: List[str] = []
     for line in lines:
@@ -42,7 +42,7 @@ def skip_runs(data: Dict[str, Any], lines: List[str], wanted: List[str], ran_env
         env = found.group(1).upper() if found else ""
         ran = bool(env) and handed.get("what") == "run" and str(handed.get("env") or "").upper() == env
         tests = handed.get("what") == "tests" and str(handed.get("env") or "").upper() == env  # a test hand-off is not this (test tasks record their results their own way)
-        if not env or tests or not (ran or (env in wanted and env not in (ran_envs or []))):  # an environment with a run saved already needs no skip
+        if not env or tests or not (ran or env == self_test or (env in wanted and env not in (ran_envs or []))):  # an environment with a run saved already needs no skip
             out.append(line)
             continue
         why = found.group(2).strip()
@@ -83,6 +83,10 @@ def deliver(root: Path, raw_task: str = "", summary: str = "", skipped: Optional
     items = reviewcheck.done_items(root, task)
     wanted = sorted({items["envs"].get(name, "") for name in items["R"]} - {""})
     saved = [env for env in wanted if reviewcheck.has_run(root, task, env)]
+    from . import completion  # it needs the task modules
+
+    seen = task_ops.read(root, task)
+    owed = completion.ENV if seen.get("target_mode") and completion.self_test(root, task, seen)["state"] in ("none", "old") else ""
     with task_ops.locked(root, task) as data:
         task_ops.require_open(data)
         if tasks.autorun_live(data):  # the same, under the lock: a run switched on in between
@@ -92,7 +96,7 @@ def deliver(root: Path, raw_task: str = "", summary: str = "", skipped: Optional
             raise CommandError(say("accept.req_unwritten", task=task_ops.name_of(task)))
         if state in ("open", "changed"):  # written, and it waits for the person's confirmation (the same states as the board's wait `req`)
             raise CommandError(say("accept.req_open", task=task_ops.name_of(task)))
-        lines = skip_runs(data, [one_line(line, SKIPPED_CHARS) for line in (skipped or []) if one_line(line, SKIPPED_CHARS)][:SKIPPED_MAX], wanted, saved)
+        lines = skip_runs(data, [one_line(line, SKIPPED_CHARS) for line in (skipped or []) if one_line(line, SKIPPED_CHARS)][:SKIPPED_MAX], wanted, saved, owed)
         data["deliver"] = {
             "at": utc_now(), "summary": text, "skipped": lines,
             **({"todo_open": one_line(todo_open, 300)} if left else {}),
@@ -102,8 +106,6 @@ def deliver(root: Path, raw_task: str = "", summary: str = "", skipped: Optional
         links = tasklife.links_hint(root, data, still_open=True)  # a ticket the task names: the agent may offer to update it in its summary
     mark_done(root, task, "accept.status.delivered")  # the Status line says it now, so the Stop hook has no TASK.md to ask the agent for: that was one more turn for every delivery (C12 RB-N4)
     outbox.agent_left(root, task)  # a call it held and never waited on is left behind now: the task shows "to accept", not "waits for your approval" (1.7.38, C12 TB-03)
-    from . import completion  # it needs the task modules
-
     return {"task": task, "delivered": True, "next": (completion.after_deliver(root, task) or say("accept.delivered")) + (" " + links if links else "")}
 
 

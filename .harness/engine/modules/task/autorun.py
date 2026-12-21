@@ -446,6 +446,20 @@ def standing(data: Dict[str, Any]) -> bool:
     return bool(found) and not (isinstance(found, dict) and bool(found.get("lifted")))
 
 
+def stopping(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The person pressed Stop and a worker has not ended yet: `{"step"}`, the step of the oldest one (None: the call names none). None: nothing is ending."""
+    ending = open_workers(data) if standing(data) else []
+    return {"step": ending[0].get("step")} if ending else None
+
+
+def halt_shown(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The person's last Stop, for the task page: `at`, `lifted` (when they started again, or "") and `stopping`. A worker's card in Live that ended between the two was stopped by the person, it did not fail."""
+    found = data.get("halt")
+    if not isinstance(found, dict) or not found.get("at"):
+        return None
+    return {"at": str(found["at"]), "lifted": str(found.get("lifted") or ""), "stopping": stopping(data) is not None}
+
+
 def halted(data: Dict[str, Any], agent_id: str = "") -> bool:
     """Is a subagent's call (`agent_id`: its id, when the host gives one) one the person stopped? A standing halt stops every one. A lifted one stops only a subagent with an id that did not start after it
     (a subagent with no id cannot be told apart: it runs), however long its last call took."""

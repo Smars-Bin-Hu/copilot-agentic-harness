@@ -191,7 +191,8 @@ const stuckTip = (info) => t("board.state.stuck.tip", {n: Math.max(1, Math.floor
 const WHY_WORDS = {confirm: "super.why.confirm", question: "super.why.question", asking: "super.why.asking", outbox: "super.why.outbox", autorun: "super.why.autorun", req: "super.why.req", plan: "super.why.plan", promote: "super.why.promote",
   review: "super.why.review", recover: "super.why.recover", accept: "super.why.accept", commit: "super.why.commit", stopped: "", cancelled: "super.why.cancelled", error: "super.why.error",
   "go-req": "super.why.go", "go-plan": "super.why.go", "go-promote": "super.why.go", "go-recover": "super.why.go", "go-review": "super.why.go"};
-const whyWord = (why, promoted) => (why === "accept" && promoted ? t(PROMOTED_WORDS[promoted] || "super.why.accept") : WHY_WORDS[why] ? t(WHY_WORDS[why]) : "");  // 1.9.4: after a promote the wait for the Accept says where the work is
+const isStopping = (why, kind) => why === "cancelled" && kind === "stopping";  // the person pressed Stop and a worker has not ended yet
+const whyWord = (why, promoted, kind) => (isStopping(why, kind) ? t("super.why.stopping") : why === "accept" && promoted ? t(PROMOTED_WORDS[promoted] || "super.why.accept") : WHY_WORDS[why] ? t(WHY_WORDS[why]) : "");  // 1.9.4: after a promote the wait for the Accept says where the work is
 // A page keeps the highest `state_v` it saw for a task and never paints a lower one (a head and a bottom line that arrive out of order). `take(row)` gives the row to draw: the row itself, or, when it came late, a copy of it that
 // carries the state fields of the newest row seen (one copy for one row, so a list that compares rows by identity still can). A row with no `state_v` (a saved page, an older board) is drawn as it is.
 const STATEV = (function () {
@@ -287,7 +288,7 @@ function liveClock(seconds, short) {  // short: the row's form (shortClock)
   return node;
 }
 function waitText(row) {
-  const key = "task.waiting." + row.waiting_why + (row.waiting_why === "outbox" && (row.waiting_kind === "git" || row.waiting_kind === "terminal") ? "." + row.waiting_kind : "");  // 1.9.4 (step 4): a held git change or command says so
+  const key = "task.waiting." + row.waiting_why + (row.waiting_why === "outbox" && (row.waiting_kind === "git" || row.waiting_kind === "terminal") || isStopping(row.waiting_why, row.waiting_kind) ? "." + row.waiting_kind : "");  // 1.9.4 (step 4): a held git change or command says so
   return PLAIN_WAITS.includes(row.waiting_why) && Object.prototype.hasOwnProperty.call(TEXT, key) ? t(key) : row.waiting;
 }
 // The whole question or command a waiting task is held on, for the pointer (1.7.24): the chat's own words when the host told them, else what the wait means.

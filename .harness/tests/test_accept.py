@@ -11,7 +11,7 @@ from support import confirm_requirement, counting_stats, payload
 from taskcase import NAME, PLAN, SESSION, TASK, TaskCase
 
 from core import messages, tasks
-from modules.task import accept, boardserve, commitmsg, taskboard, taskdesk, tasklife, task as task_ops
+from modules.task import accept, boardserve, commitmsg, reviewcheck, taskboard, taskdesk, tasklife, task as task_ops
 from modules.task.common import CommandError
 
 SUMMARY = "RCA done.\nThe load drops rows with a NULL warehouse (usp_load_orders, inner join).\nLook at RCA.md, section 3."
@@ -112,6 +112,15 @@ class DeliverTests(AcceptCase):
         self.assertEqual(self.data()["deliver"]["skipped"], ["UAT: the user said not this time"])
         self.deliver("--summary", "IST passed.", "--skipped", "QAT: frozen")  # a new word replaces the old one
         self.assertEqual(self.data()["deliver"]["skipped"], ["QAT: frozen"])
+
+    def test_a_skip_that_is_kept_over_a_later_delivery_is_not_worded_a_second_time(self) -> None:
+        self.new(kind="test")
+        (self.task / "REQ.md").write_text("# Requirement\n\n## Done when\n\n- [R1] IST: the load ends\n", encoding="utf-8")  # a test task from before 2026-12-21 may have one
+        self.assertEqual(reviewcheck.done_items(self.root, TASK)["envs"], {"R1": "IST"})
+        self.deliver("--summary", "DEV passed.", "--skipped", "IST: no window")
+        first = self.data()["deliver"]["skipped"]
+        self.deliver("--summary", "DEV passed, said again.")
+        self.assertEqual(self.data()["deliver"]["skipped"], first)
 
     def test_a_long_summary_comes_from_a_file_of_the_task_only(self) -> None:
         self.new(kind="design")

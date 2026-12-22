@@ -96,10 +96,11 @@ def deliver(root: Path, raw_task: str = "", summary: str = "", skipped: Optional
             raise CommandError(say("accept.req_unwritten", task=task_ops.name_of(task)))
         if state in ("open", "changed"):  # written, and it waits for the person's confirmation (the same states as the board's wait `req`)
             raise CommandError(say("accept.req_open", task=task_ops.name_of(task)))
+        carried: List[str] = []
         if not skipped and data.get("kind") == "test":  # a test environment skipped on the user's word stays skipped over a later delivery (after "Not yet"); a recorded run of it ends the skip (`taskstages.skipped`)
             before = data.get("deliver") if isinstance(data.get("deliver"), dict) else (data.get(tasklife.TAKEN) or {}).get("deliver") if isinstance(data.get(tasklife.TAKEN), dict) else None
-            skipped = list((before or {}).get("skipped") or [])
-        lines = skip_runs(data, [one_line(line, SKIPPED_CHARS) for line in (skipped or []) if one_line(line, SKIPPED_CHARS)][:SKIPPED_MAX], wanted, saved, owed)
+            carried = list((before or {}).get("skipped") or [])  # as they stand: they were read when they were given
+        lines = skip_runs(data, [one_line(line, SKIPPED_CHARS) for line in (skipped or []) if one_line(line, SKIPPED_CHARS)][:SKIPPED_MAX], wanted, saved, owed) or carried
         data["deliver"] = {
             "at": utc_now(), "summary": text, "skipped": lines,
             **({"todo_open": one_line(todo_open, 300)} if left else {}),

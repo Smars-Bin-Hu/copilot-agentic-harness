@@ -1317,7 +1317,7 @@ A second release line, on the branch `smars-beta`. Each of its releases holds th
 
 ## 2.0.31 (2026-12-22)
 
-Holds 1.9.54 and nothing else.
+Holds 1.9.54. The notes the agent puts on a ticket at a milestone (plan, development, test, result) follow the same rule: short bullets on what was done, and no evidence id, run number or round.
 
 ## 2.0.30 (2026-12-22)
 

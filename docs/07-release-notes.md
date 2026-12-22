@@ -11,6 +11,12 @@ The releases of the line `smars-beta` (2.x) are the last part of this page: [The
 
 To see which version you have: `harness --version`.
 
+## 1.9.54 (2026-12-22)
+
+### Fixed
+
+- **Finished work is checked once, as a whole.** With independent review on and `[check]` marks in `TODO.md`, the harness called a reviewer for every marked step after all the work was done: five steps with three marks cost four checks, and only the last one counted for the promote. Without autorun it now asks for the check of the whole result only. In autorun every checkpoint is still checked on the way. To have one stage checked by itself, name it: `harness task review start --checkpoint N`.
+
 ## 1.9.53 (2026-12-22)
 
 ### Changed
@@ -1306,6 +1312,10 @@ Your company's repositories hold skills, and you have your own on your computer.
 ## The smars-beta line
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
+
+## 2.0.31 (2026-12-22)
+
+Holds 1.9.54 and nothing else.
 
 ## 2.0.30 (2026-12-22)
 

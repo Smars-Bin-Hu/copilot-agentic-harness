@@ -299,6 +299,12 @@ def current(cps: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     return next((item for item in cps if item["verdict"] not in ("pass", "parked") and not item.get("waiting")), None)
 
 
+def due(data: Dict[str, Any], cps: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The checkpoint the harness asks for. In a run of autorun the current one, stage by stage. Without a run the last one, the check of the whole result: the work is checked when it is finished, and a check of
+    each stage then only judges again what the whole check judges (2026-12-22: 5 finished steps with 3 `[check]` called 4 reviewers). A stage is still checked when it is named (`task review start --checkpoint N`)."""
+    return current(cps) if tasks.autorun_live(data) else cps[-1] if cps else None
+
+
 FINDING_SHOWN = 200
 _BULLET = re.compile(r"^(?:[-*\u2022]|\d+[.)])\s+")
 
@@ -814,7 +820,7 @@ def start(root: Path, raw_task: str = "", checkpoint: Optional[int] = None, whol
             elif checkpoint is not None:
                 scope = scope_of(root, task, checkpoint)
             else:
-                found = current(checkpoints(root, task, data, digest))
+                found = due(data, checkpoints(root, task, data, digest))
                 scope = scope_of(root, task, found["after"] if found else None)
         early = not_ready(root, task, data) if is_last(scope) else ""  # the runs of the R items: the whole result needs them, a checkpoint before the last does not
         if early:
@@ -937,7 +943,7 @@ def next_text(root: Path, task: str, data: Dict[str, Any]) -> str:
     if info["n"] == 0:
         return say("review.off")
     cps = checkpoints(root, task, data, info["digest"] or None, walk=bool(info["digest"]))
-    cur = current(cps)
+    cur = due(data, cps)
     if cur is not None and len(cps) > 1 and cur is not cps[-1]:
         return checkpoint_next(root, task, data, cur)  # an earlier checkpoint is checked now: its own count, not the last one's
     if info["waived"]:
@@ -958,6 +964,9 @@ def next_text(root: Path, task: str, data: Dict[str, Any]) -> str:
     left = info["n"] - info["passes"]
     if info["last_verdict"] and info["last_verdict"] != "PASS":
         return say("review.next.fix", left=left, verdict=f"{round_dir(task, done_now(data)[-1]['number'])}/{VERDICT_FILE}") + wrong_note(done_now(data))
+    stage = done_now(data)[-1:] if not info["checks_used"] and not tasks.autorun_live(data) else []
+    if stage and stage[0]["verdict"] != "PASS":  # a stage that was checked by name did not pass: fix it, then the whole check
+        return say("review.next.fix", left=left, verdict=f"{round_dir(task, stage[0]['number'])}/{VERDICT_FILE}")
     if not info["checks_used"] and not tasks.autorun_live(data):
         return say("review.inject.finish", agent=AGENT)  # the first check is the harness's to open
     return say("review.next.more", left=left, n=info["n"])
@@ -1141,7 +1150,10 @@ def extend(root: Path, raw_task: str, checks: int, reader: Optional[Callable[[st
     task_ops.require_open(data)
     info = summary(root, task, data)
     cps = checkpoints(root, task, data, info["digest"] or None, walk=bool(info["digest"]))
-    cur = current(cps) or (cps[-1] if cps else None)  # the extra checks go to the checkpoint that is checked now
+    cur = due(data, cps) or (cps[-1] if cps else None)  # the extra checks go to the checkpoint that is checked now
+    last = done_now(data)[-1:] if not tasks.autorun_live(data) else []
+    if last and last[0]["verdict"] != "PASS":  # without a run: a stage checked by name that did not pass is what the person was asked about
+        cur = next((item for item in cps if item["after"] == last[0].get("checkpoint")), cur)
     shown_used, shown_limit = (cur["used"], cur["checks_max"]) if cur else (info["checks_used"], info["checks_limit"])
     approval.say(out, say("review.extend.screen", task=task, used=shown_used, limit=shown_limit, checks=checks, last=info["last_verdict"] or "-"))
     task_ops.typed(say("review.extend.ask"), info["digest"] or "0" * 64, say("review.extend.no"), reader)

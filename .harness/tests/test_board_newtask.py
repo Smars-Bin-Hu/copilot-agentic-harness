@@ -216,11 +216,11 @@ class FormStateTests(unittest.TestCase):
         self.assertNotIn("kind.replaceChildren", create)
         self.assertNotIn("found.kinds", create)
 
-    def test_quick_shows_only_for_kinds_that_can_be_light_and_goes_with_preview_create_and_the_draft(self) -> None:
+    def test_quick_shows_only_for_other_and_goes_with_preview_create_and_the_draft(self) -> None:
         chat = source("chat.js")
         found = re.search(r"const LIGHT_KINDS = \[([^\]]*)\];", chat)
         self.assertIsNotNone(found)
-        self.assertEqual(re.findall(r'"([a-z]+)"', found.group(1)), [kind for kind in tasks.KINDS if kind not in tasks.WRITES_BACK and tasks.DEFAULT_TIER[kind] != "light"])  # Q&A is light already; dev, fix, kb are refused by chatnew
+        self.assertEqual(re.findall(r'"([a-z]+)"', found.group(1)), list(tasks.QUICK_KINDS))  # chatnew refuses the others
         create = self.create()
         self.assertIn("lightBox.hidden = !LIGHT_KINDS.includes(kind.value)", create)  # painted with the kind chips
         self.assertIn('light.checked && LIGHT_KINDS.includes(kind.value) ? "light" : ""', create)  # a hidden switch sends nothing

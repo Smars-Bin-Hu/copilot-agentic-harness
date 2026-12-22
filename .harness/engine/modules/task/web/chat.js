@@ -518,7 +518,7 @@ const CHAT = (function () {
   }
 
   const KINDS = ["qa", "rca", "design", "dev", "fix", "test", "kb", "other"];  // the kinds of a task, in the engine's order (core/tasks.py KINDS; a test pins both): the Kind chips are built from this at once, the options answer never rebuilds them (F4)
-  const LIGHT_KINDS = ["rca", "design", "test", "other"];  // the kinds the Quick switch shows for: Q&A is light already, and dev, fix and kb change a repository (a light task has no DEV/; core/tasks.py WRITES_BACK, chatnew refuses the pair)
+  const LIGHT_KINDS = ["other"];  // the kinds the Quick switch shows for (core/tasks.py QUICK_KINDS; a test pins both; chatnew refuses the others)
   // The name a task gets from the first words of what to do (forms d2), until the person types one: four words of plain letters and digits, joined by dashes. Words in other scripts give none.
   // 1.9.2 (U3): a task name is lowercase a-z, 0-9 and single `-`, starts with a letter, 3 to 48 characters (tasklife.clean_name says the same): the auto name follows it, and gives none when the words do not.
   const NAME_MIN = 3, NAME_MAX = 48, TITLE_MAX = 80;
@@ -601,7 +601,7 @@ const CHAT = (function () {
     const display = h("input", {type: "text", class: "send-body fm-in", maxlength: TITLE_MAX, autocomplete: "off", spellcheck: "false", placeholder: t("ts.new.display.ph"), "aria-label": t("ts.new.display")});  // optional display name, any language (1.8.5 title)
     const displayErr = errLine();
     const kind = {value: "dev"};
-    // Quick (light): TASK.md only, no requirement to confirm and no plan. Shown beside the kinds it fits; sent as `tier` only while shown and ticked (`task new` takes it from what the board kept).
+    // Quick (light): TASK.md only, no requirement to confirm and no plan. Shown only for the kinds of LIGHT_KINDS; sent as `tier` only while shown and ticked (`task new` takes it from what the board kept).
     const light = h("input", {type: "checkbox"});
     const lightBox = h("label", {class: "fm-check fm-light", title: t("board.new.light"), hidden: ""}, light, h("span", null, t("ui.form.new.light")));
     const tierOf = () => (light.checked && LIGHT_KINDS.includes(kind.value) ? "light" : "");

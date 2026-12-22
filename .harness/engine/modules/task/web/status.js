@@ -200,7 +200,7 @@ const Status = (function () {
       const label = step.label || t("stage." + step.id);
       let kind = "todo", text = t("board.status.stage.todo");
       if (step.state === "done") { kind = "done"; text = t("board.status.stage.done"); }
-      else if (step.state === "skipped") text = t("board.status.stage.skipped") + (step.why ? ": " + step.why : "");  // a test environment the user said not to run: not done, not open
+      else if (step.state === "skipped") text = t("board.status.stage.skipped") + (step.why ? t("board.colon") + step.why : "");  // a test environment the user said not to run: not done, not open
       else if (step.state === "now") {
         if (step.flag) { kind = "bad"; text = t("stage." + step.flag); }
         else if (waits) { kind = "wait"; text = row.waiting_why === "tests" && s.handoff && s.handoff === step.label ? t("stage.tests") : t("board.status.stage.wait"); }

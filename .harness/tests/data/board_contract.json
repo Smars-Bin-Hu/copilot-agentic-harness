@@ -53,7 +53,7 @@
   "companion.js": {},
   "companytab.js": {},
   "desk.js": {
-   "/api/act": 6,
+   "/api/act": 5,
    "/api/chatconfig": 1,
    "/api/desk": 1,
    "/api/draft": 3,

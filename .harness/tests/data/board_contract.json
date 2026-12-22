@@ -58,6 +58,7 @@
    "/api/draft": 3,
    "/api/file": 1,
    "/api/fileop": 2,
+   "/api/folder": 1,
    "/api/guardon": 1,
    "/api/inbox": 1,
    "/api/intake": 1,
@@ -857,6 +858,11 @@
     ]
    },
    "/api/fileop": {
+    "callers": [
+     "desk.js"
+    ]
+   },
+   "/api/folder": {
     "callers": [
      "desk.js"
     ]

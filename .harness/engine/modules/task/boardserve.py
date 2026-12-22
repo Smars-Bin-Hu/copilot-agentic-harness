@@ -80,6 +80,7 @@ from . import boardnumbers, kbview
 from . import thinkfacts, thinklevel, modelwords
 from . import bundlejob, setupjob
 from . import boardwindow
+from . import openfolder
 from . import taskfileedit
 from . import skillsend
 from . import helpchat
@@ -100,7 +101,7 @@ HEADER = "X-Harness-Board"
 KNOWN_POST = frozenset((
     "/api/act", "/api/answer", "/api/archive", "/api/autorun/answers", "/api/autorun/on", "/api/autorun/stop", "/api/batch", "/api/bgstop", "/api/board", "/api/callrecord", "/api/cancel",
     "/api/chatconfig", "/api/close", "/api/compact", "/api/company", "/api/confirm", "/api/connections", "/api/copilot-account", "/api/create",
-    "/api/desk", "/api/doctor-again", "/api/draft", "/api/export", "/api/extend", "/api/file", "/api/fileop", "/api/gh", "/api/guardon", "/api/held", "/api/hook-ack", "/api/host", "/api/inbox",
+    "/api/desk", "/api/doctor-again", "/api/draft", "/api/export", "/api/extend", "/api/file", "/api/fileop", "/api/folder", "/api/gh", "/api/guardon", "/api/held", "/api/hook-ack", "/api/host", "/api/inbox",
     "/api/intake", "/api/integrity", "/api/jobwatch", "/api/kb", "/api/language", "/api/live", "/api/machine", "/api/making", "/api/meter", "/api/pair", "/api/propose/dismiss", "/api/propose/start", "/api/queue",
     "/api/reach", "/api/ready", "/api/reboard", "/api/reopen", "/api/report/save", "/api/resume", "/api/retake", "/api/rewind", "/api/rounds", "/api/run", "/api/send", "/api/setting",
     "/api/setup", "/api/shutdown", "/api/skill", "/api/skills", "/api/status", "/api/storage", "/api/steer", "/api/stop", "/api/subagents", "/api/super", "/api/super/ask", "/api/super/clean", "/api/super/history",
@@ -109,7 +110,7 @@ KNOWN_POST = frozenset((
     "/api/stream", "/api/state", "/api/notice", "/api/numbers", "/api/part", "/api/look",
 ))  # 1.9.x: the POST paths the handler answers; the meter names any other path `http POST other` (test_meter checks this list against the handler)
 READ_ONLY = frozenset((
-    "/api/board", "/api/callrecord", "/api/cancel", "/api/company", "/api/connections", "/api/copilot-account", "/api/desk", "/api/doctor-again", "/api/extend", "/api/file", "/api/gh", "/api/held", "/api/kb", "/api/live", "/api/machine", "/api/meter",
+    "/api/board", "/api/callrecord", "/api/cancel", "/api/company", "/api/connections", "/api/copilot-account", "/api/desk", "/api/doctor-again", "/api/extend", "/api/file", "/api/folder", "/api/gh", "/api/held", "/api/kb", "/api/live", "/api/machine", "/api/meter",
     "/api/look", "/api/notice", "/api/numbers", "/api/pair", "/api/part", "/api/reach", "/api/ready", "/api/reopen", "/api/rounds", "/api/shutdown", "/api/state", "/api/status", "/api/stream", "/api/super", "/api/super/history", "/api/super/preview",
     "/api/super/pulse", "/api/super/talk", "/api/super/seen", "/api/super/day", "/api/term",
 ))  # 1.9.x: the POST paths that change no task file, approval, queue or chat (they read, or change a setting of the person): the board calls `hub.touch()` after every other POST.
@@ -599,7 +600,7 @@ class Board:
 
     def serve_info(self, found: Dict[str, Any], refresh: int) -> Dict[str, Any]:
         """What a served page gets besides the rows: the actions, the refresh, and what the Enter screen shows without asking (the name, the release)."""
-        return {"actions": self.served, "refresh": refresh, "run_kinds": taskrun.kinds(), **found, "user": self.user_name(), "version": self.release(), "fresh": self.is_fresh()}
+        return {"actions": self.served, "refresh": refresh, "run_kinds": taskrun.kinds(), "folder_app": openfolder.app(), **found, "user": self.user_name(), "version": self.release(), "fresh": self.is_fresh()}
 
     def is_fresh(self) -> bool:
         """(1.8.32) A copy that is not set up: the Enter screen, if it is shown at all, shows only the wordmark until it goes to the wizard."""
@@ -5144,6 +5145,16 @@ def handler_for(board: Board) -> type:
                     return self.answer(200, {"result": result})
                 except Exception as error:  # noqa: BLE001 - a refusal is shown on the page
                     return self.answer(409, {"error": str(error)})
+            if path == "/api/folder":  # the Files tab opens a folder of the task in Finder or File Explorer; it changes nothing; the paired browser only
+                if not board.paired(self.token()):
+                    return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
+                try:
+                    row = taskdesk.row_of(board.root, str(data.get("task", "")))
+                    if row is None:
+                        raise CommandError(say("openfolder.refused.task"))
+                    return self.answer(200, {"result": openfolder.show(board.root, row["task"], str(data.get("path", "")))})
+                except Exception as error:  # noqa: BLE001 - a refusal is shown on the page
+                    return self.answer(409, {"error": str(error), **({"folder": error.folder} if isinstance(error, openfolder.NotOpened) else {})})
             if path == "/api/fileop":  # the Files tab changes a file of the task (1.6.100): edit, add, rename, delete; the paired browser only
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})

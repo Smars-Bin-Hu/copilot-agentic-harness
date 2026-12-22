@@ -564,6 +564,7 @@ const UI_ICONS = {
   eye: [16, ["M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z", "M8 6.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6z"]],
   again: [16, ["M13 8a5 5 0 1 1-1.7-3.8", "M13.2 2.4v2.9h-2.9"]],  // the round arrow of reopen.js
   "eye-off": [16, ["M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z", "M3 13L13 3"]],  // a watched job the board no longer looks at
+  folderOpen: [16, ["M7 13H2.5V3.5H6l1.5 1.7h6V7", "M9.5 13.5l4.3-4.3M10.5 9H14v3.5"]],  // open a folder of the task in Finder or File Explorer
   pencil: [16, ["M10.5 2.5l3 3L5 14H2v-3z"]],
   pause: [16, ["M5.5 3.2v9.6M10.5 3.2v9.6"]],
   play: [16, ["M5 3l8 5-8 5z"]],

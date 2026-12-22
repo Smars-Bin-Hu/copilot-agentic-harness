@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from core import ahp, messages
-from core.autorunfiles import STEP_SHOWN, blocked_of, ledger_read, open_steps_of, question_row, questions_of, step_row, steps_of
+from core.autorunfiles import STEP_SHOWN, blocked_of, ledger_read, open_steps_of, other_way_of, question_row, questions_of, step_row, steps_of
 
 from . import autorun, autorun_spend, task as task_ops, taskreview
 from .common import CommandError
@@ -185,7 +185,8 @@ def card(root: Path, task: str) -> Dict[str, Any]:
     pick = next((step for step in steps if open_call and step["n"] == open_call["step"]), None) or (open_left[0] if open_left else None)
     asked = questions_of(root, task)
     questions = [item for item in asked if not item["held"]]  # (autorun fence) a `[held: ...]` line is no question to answer: the blocked steps are listed on their own
-    blocked = blocked_of(root, task, data)
+    opened = data.get("status") == "open"
+    blocked = [dict(item, ask=say("autorun.blocked.ask", n=item["step"], tool=item["tool"], command=item["command"]) if item["whole"] and opened else "") for item in blocked_of(root, task, data)]
     stopped = copy.deepcopy(run.get("stopped")) if isinstance(run.get("stopped"), dict) else None
     if stopped:
         stopped["text"] = say(f"autorun.why.{stopped.get('why') or 'done'}")
@@ -198,7 +199,7 @@ def card(root: Path, task: str) -> Dict[str, Any]:
     here = taskreview.current(cps)
     checkpoint = dict(here, review=here["n"] if here["kind"] == "review" else 0) if here is not None else None  # `review` is what the page's check row reads: n, or 0 for a self-check
     return {
-        "task": task, "autorun": found["autorun"], "has_run": bool(run.get("started_at")), "show": bool(run.get("started_at")) and (on or (ended is not None and (now - ended).total_seconds() < RECENT_S)),
+        "task": task, "autorun": found["autorun"], "has_run": bool(run.get("started_at")), "show": bool(run.get("started_at")) and (on or (opened and bool(blocked)) or (ended is not None and (now - ended).total_seconds() < RECENT_S)),
         "done": found["steps_done"], "parked": found["parked"], "dropped": found["dropped"], "left": len(open_left), "total": found["steps_total"],
         "current": {"n": pick["n"], "text": pick["text"][:TEXT_SHOWN], "model": pick["model"]} if pick and on else None,
         "parallel": found["parallel"], "running": [{"n": row["step"], "text": row["text"], "model": row["model"], "call": row["call"]} for row in running] if on else [],
@@ -208,5 +209,5 @@ def card(root: Path, task: str) -> Dict[str, Any]:
         "warnings": [str(item) for item in found["warnings"]], "start": run.get("start") if isinstance(run.get("start"), dict) else None, "notes": found["notes"],
         "steps": [dict(step_row(step, calls.get(step["n"]) if on else None), text=step["text"][:TEXT_SHOWN]) for step in steps], "questions": [question_row(item) for item in questions],
         "checkpoint": checkpoint, "questions_open": found["questions_open"], "questions_total": len(questions), "questions_file": "QUESTIONS.md" if questions else "",
-        "stopped": stopped, "stopping": autorun.stopping(data), "blocked": blocked, "rows": rows[-ROWS_SHOWN:], "rows_cut": max(0, len(rows) - ROWS_SHOWN), "as_of": now.isoformat(),
+        "stopped": stopped, "stopping": autorun.stopping(data), "blocked": blocked, "blocked_other": other_way_of(root, task, data, str(run.get("started_at") or "")), "rows": rows[-ROWS_SHOWN:], "rows_cut": max(0, len(rows) - ROWS_SHOWN), "as_of": now.isoformat(),
     }

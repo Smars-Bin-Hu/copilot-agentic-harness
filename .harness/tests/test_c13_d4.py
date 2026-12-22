@@ -17,7 +17,7 @@ from support import GIT, REPO, HarnessTestCase, make_repo, pre_tool, put_type, r
 
 from core import approvals, company, config, connections, messages, outbox, pinfiles, readyitems, toolpacks
 from modules.gate import external
-from modules.task import accept, boardserve, cmdview, companyview, ready as ready_module, setupjob, taskdesk, task as task_ops
+from modules.task import accept, boardserve, cmdview, companyview, ready as ready_module, setupjob, taskdesk, task as task_ops, tasklife
 from modules.task.common import CommandError
 from taskcase import NAME, SESSION, TASK
 from test_accept import AcceptCase
@@ -389,15 +389,22 @@ class AcceptWithHeldCallsTests(AcceptCase):
         return approvals.request(self.root, "vscode", SESSION, command, 10, file=approvals.ACTIONS, extra=outbox.entry_extra(action, TASK))
 
     def delivered(self, *commands: str) -> list:
-        """A task whose agent held calls, then delivered and stopped: the calls it never waited on are left behind, and the task shows to accept (core.outbox.agent_left)."""
+        """A task whose agent held calls it is still waiting on, then delivered and stopped: they stay (one it did not wait on would be withdrawn, core.outbox.agent_left)."""
         self.new(kind="rca")
         codes = [self.hold(command) for command in commands]
+        for code in codes:
+            approvals.wait_mark(self.root, code, "running", 10, file=approvals.ACTIONS)
         self.run_cli("task", "deliver", "--task", NAME, "--summary", "done")
         self.stop()
         return codes
 
     def pending(self) -> list:
         return approvals.pending(self.root, 10, file=approvals.ACTIONS)
+
+    def accept_now(self) -> dict:
+        """A call that waits keeps the task from "to accept" now (one not waited for is withdrawn), so one can only be there at the acceptance when it arrives in the same moment."""
+        with mock.patch.object(tasklife, "waiting", return_value={"why": "accept"}):
+            return self.board().act("accept", NAME, "act", void=True)
 
     def test_the_preview_lists_what_waits_and_nothing_is_closed(self) -> None:
         code, = self.delivered(self.COMMAND)
@@ -414,7 +421,7 @@ class AcceptWithHeldCallsTests(AcceptCase):
 
     def test_an_acceptance_that_was_not_asked_is_refused_while_a_call_waits(self) -> None:
         self.delivered(self.COMMAND)
-        with self.assertRaises(CommandError) as caught:
+        with mock.patch.object(tasklife, "waiting", return_value={"why": "accept"}), self.assertRaises(CommandError) as caught:  # as in `accept_now`
             self.board().act("accept", NAME, "act")
         self.assertIn("1", str(caught.exception))
         self.assertEqual(self.data()["status"], "open")
@@ -422,7 +429,7 @@ class AcceptWithHeldCallsTests(AcceptCase):
 
     def test_the_second_yes_closes_voids_the_calls_and_writes_the_history(self) -> None:
         first, second = self.delivered(self.COMMAND, 'sqlcmd -S acmedw -Q "DELETE FROM t WHERE id = 9"')
-        done = self.board().act("accept", NAME, "act", void=True)
+        done = self.accept_now()
         self.assertEqual((done["status"], done["voided"]), ("closed", 2))
         self.assertEqual(self.pending(), [])
         events = [event for event in self.data()["events"] if event["what"] == "void"]
@@ -435,7 +442,7 @@ class AcceptWithHeldCallsTests(AcceptCase):
 
     def test_a_void_call_can_never_be_approved_or_run(self) -> None:
         code, = self.delivered(self.COMMAND)
-        self.board().act("accept", NAME, "act", void=True)
+        self.accept_now()
         self.assertIsNone(approvals.approve(self.root, code, 10, file=approvals.ACTIONS))
         with self.assertRaises(ValueError):
             outbox.approve_action(self.root, reader=lambda _asked: code, interactive=True, out=io.StringIO())

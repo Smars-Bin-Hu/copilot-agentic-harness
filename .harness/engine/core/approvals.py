@@ -12,7 +12,7 @@ import re
 import secrets
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from . import config
 from .paths import runtime_dir, utc_now
@@ -52,7 +52,8 @@ PENDING_HOURS = 24  # a request that waits for the person stays this long (the p
 
 def _alive(item: Dict[str, Any], limit: float, now: float) -> bool:
     """A pending request lives PENDING_HOURS (1.7.9: ten minutes lost the call while the person looked elsewhere); an approval lives `limit` seconds from the approval, so a stale one never fires."""
-    return now - float(item.get("at", 0)) <= (PENDING_HOURS * 3600.0 if item.get("state") == "pending" else limit)
+    kept = item.get("state") == "pending" or item.get("unwritten") or item.get("state") == "dismissed" and item.get("reason") == "gone"  # a write that was not made, and a withdrawn card, are still there to be read hours later
+    return now - float(item.get("at", 0)) <= (PENDING_HOURS * 3600.0 if kept else limit)
 
 
 KEPT_STATES = ("pending", "approved", "opened")  # a call that waits, an approval not used yet, a card whose connections were opened and that the agent has not run again
@@ -173,9 +174,8 @@ def request(
                 missing = {key: value for key, value in (extra or {}).items() if value and not item.get(key)}
                 if call_id and call_id not in calls_of(item):
                     missing["calls"] = with_call(item, call_id)
-                if missing:  # the same call asked again from a session that now holds a task: the entry learns the task, so its draft is the one that gets marked (1.7.4)
-                    item.update(missing)
-                    _write(root, entries, file)
+                item.update(missing, asked=now)  # the same call asked again from a session that now holds a task: the entry learns the task, so its draft is the one that gets marked (1.7.4). `asked`: the agent is at this call again (`outbox.agent_place`)
+                _write(root, entries, file)
                 return item["code"]
         waiting = [item for item in entries if item.get("state") == "pending"]
         owner = _owner(extra or {}, session_id)
@@ -200,7 +200,7 @@ def rewrite(root: Path, code: str, session_id: str, command: str, limit_minutes:
         entries = [item for item in _read(root, file) if _alive(item, limit, now)]
         for item in entries:
             if item.get("code") == code and item.get("state") == "pending":
-                item.update({**(extra or {}), "session_id": session_id, "command": exact(command), "created_at": utc_now(), **({"calls": with_call(item, call_id)} if call_id and call_id not in calls_of(item) else {})})  # "asked at" shows the new time, as the draft does; "at" (the time limit) stays
+                item.update({**(extra or {}), "session_id": session_id, "command": exact(command), "created_at": utc_now(), "asked": now, **({"calls": with_call(item, call_id)} if call_id and call_id not in calls_of(item) else {})})  # "asked at" shows the new time, as the draft does; "at" (the time limit) stays
                 _write(root, entries, file)
                 return True
     return False
@@ -286,7 +286,7 @@ def approve(root: Path, code: str, limit_minutes: int, now: Optional[float] = No
     return None
 
 
-def dismiss(root: Path, code: str, limit_minutes: int, now: Optional[float] = None, file: str = FILE, reason: str = "", note: str = "") -> Optional[Dict[str, Any]]:
+def dismiss(root: Path, code: str, limit_minutes: int, now: Optional[float] = None, file: str = FILE, reason: str = "", note: str = "", extra: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
     """Take a pending entry away (the person said no, on the board: 1.7.7). The entry as it was, with the `reason` and `note` the person gave (1.7.38), or None when no pending entry has the code.
     A stub stays for a while (state `dismissed`, with the reason): the agent that waits for this code (`harness wait --approval`) reads its answer there."""
     now = time.time() if now is None else now
@@ -297,11 +297,44 @@ def dismiss(root: Path, code: str, limit_minutes: int, now: Optional[float] = No
                 done = dict(item)
                 item.pop("offers", None)
                 item.pop("wait", None)
-                item.update(state="dismissed", at=now, dismissed_at=utc_now(), reason=reason, note=note)
+                item.update(state="dismissed", at=now, dismissed_at=utc_now(), reason=reason, note=note, **(extra or {}))
                 _write(root, entries, file)
                 return dict(done, reason=reason, note=note)
         _write(root, entries, file)
     return None
+
+
+def entries(root: Path, limit_minutes: int, now: Optional[float] = None, file: str = FILE) -> List[Dict[str, Any]]:
+    """Every entry that is still there, in any state."""
+    now = time.time() if now is None else now
+    return [item for item in _read(root, file) if _alive(item, limit_minutes * 60.0, now)]
+
+
+def set_shell(root: Path, code: str, shell: str, limit_minutes: int, file: str = FILE) -> None:
+    """The command of this used approval went on in the background of the host: the id of its shell, by which the end of it is known (`outbox.note_written`)."""
+    with state_lock(path(root, file)):
+        kept = entries(root, limit_minutes, time.time(), file)
+        for item in kept:
+            if item.get("code") == code and item.get("state") == "used":
+                item["shell"] = shell
+                _write(root, kept, file)
+                return
+
+
+def set_unwritten(root: Path, code: str, missed: List[List[str]], made: List[List[str]], limit_minutes: int, fits: Callable[[Dict[str, Any], List[str]], bool], file: str = FILE) -> None:
+    """The command of this used approval finished: these writes of it (their words) were not made, those were (`outbox.note_written`). A write an earlier call of the task missed, made now, is missed no more."""
+    now = time.time()
+    with state_lock(path(root, file)):
+        kept = entries(root, limit_minutes, now, file)
+        done = next((item for item in kept if item.get("code") == code and item.get("state") == "used"), None)
+        if done is None:
+            return
+        for item in kept:
+            if item.get("unwritten") and item.get("task") == done.get("task") and item.get("system") == done.get("system"):
+                item["unwritten"] = [words for words in item["unwritten"] if not any(fits({"words": words, "code": item["code"]}, one) for one in made)]
+        if missed:
+            done.update(unwritten=missed, written=len(made))
+        _write(root, kept, file)
 
 
 def find(root: Path, code: str, limit_minutes: int, now: Optional[float] = None, file: str = FILE) -> Optional[Dict[str, Any]]:
@@ -378,7 +411,7 @@ TOLD_DONE = ("wait", "message", "steer")  # the agent has it: by the wait that w
 
 def told(root: Path, code: str, how: str, limit_minutes: int, now: Optional[float] = None, file: str = FILE, why: str = "") -> bool:
     """Where telling the agent stands, after the person decided (1.7.38; 1.8.55 all of them): `wait`, `message`, `steer` (TOLD_DONE: the agent has it, `told_at` says since when, so every page counts
-    its card down from the same moment), `telling` (the board is at it, in the background), `failed` (it could not: `why`), `left` (the agent delivered its work without this call: only the person's button tells it)."""
+    its card down from the same moment), `telling` (the board is at it, in the background), `failed` (it could not: `why`)."""
     now = time.time() if now is None else now
     with state_lock(path(root, file)):
         entries = [item for item in _read(root, file) if _alive(item, limit_minutes * 60.0, now)]
@@ -445,5 +478,5 @@ def settle(root: Path, task: str, command: str, limit_minutes: int, now: Optiona
 def ran_lately(root: Path, seconds: float, limit_minutes: int, now: Optional[float] = None, file: str = FILE) -> List[Dict[str, Any]]:
     """The entries whose command ran in the last `seconds` (1.8.55): an approval used up, or a call whose connection was opened and that the agent ran again. The card of the page says it ran."""
     now = time.time() if now is None else now
-    return [item for item in _read(root, file) if item["state"] == "used" and not item.get("over") and _alive(item, limit_minutes * 60.0, now) and now - float(item.get("at", 0)) <= seconds]
+    return [item for item in _read(root, file) if item["state"] == "used" and not item.get("over") and _alive(item, limit_minutes * 60.0, now) and (item.get("unwritten") or now - float(item.get("at", 0)) <= seconds)]
 

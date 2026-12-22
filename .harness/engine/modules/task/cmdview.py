@@ -319,7 +319,7 @@ def _unescape(text: str) -> str:
 
 def body_of(args: str, rules: Optional[List[Dict[str, Any]]], folder: Optional[Path], root: Optional[Path] = None) -> Optional[Dict[str, Any]]:
     """The text the call writes: `{text, from, path?, lines, cut}` or None. For each rule in order: `file` reads the file the first group names, inside the task folder; `text` is the first group as
-    written (a `\\"` in it is a quote). A value that starts with `@` is a file too (`--body @notes.md`). A file that is not there gives `{from: "file", path, missing: true}`."""
+    written (a `\\"` in it is a quote). A value that starts with `@` is a file too (`--body @notes.md`). A file that is not there gives `{from: "file", path, missing: true}`, with `variable: true` when its name has a shell variable."""
     for rule in rules or []:
         try:
             found = re.search(str(rule.get("pattern")), args, re.IGNORECASE)
@@ -354,7 +354,7 @@ def _from_file(folder: Optional[Path], value: str, root: Optional[Path] = None) 
                 return _shown({"text": text, "from": "file", "path": path.relative_to(folder.resolve()).as_posix() if base is root else value})
         except (OSError, ValueError):
             continue
-    return gone
+    return dict(gone, variable=True) if "$" in value or "`" in value else gone  # the shell puts the name in: whether the file is there cannot be said here
 
 
 def _shown(found: Dict[str, Any]) -> Dict[str, Any]:

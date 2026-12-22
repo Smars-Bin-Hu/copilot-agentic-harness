@@ -36,7 +36,7 @@ from core import approval, config, messages, tasks
 from core.autorunfiles import (  # noqa: F401 - the file-level helpers live in core (the gate uses them too); kept here under the same names
     HELD_SHOWN, LEDGER_FILE, MODEL, PLACEHOLDER, QUESTION, QUESTIONS_FILE, STEP, STEP_SHOWN, TALLY_FILE,
     ANSWERED_KEY, answered_ids, append_question, call_row, counts_answered, ledger_append, ledger_read, loose_ticks, one_line, open_call, open_steps_of, park_held_call, park_step, questions_of, reopen_step, set_answers, state_dir, steps_of, tally_add, tally_name,
-    tally_of, worker_call_of, asks_person, blocked_of,
+    tally_of, worker_call_of, asks_person, blocked_of, close_held, OTHER_WAY,
 )
 from core.paths import cli_command, utc_now
 from core.state import atomic_write
@@ -134,13 +134,13 @@ NEED_WORDS_LINE = ("autorun.need.conn.line", "autorun.page.need.conn.line")  # `
 
 
 def needs(root: Path, task: str, data: Dict[str, Any]) -> List[str]:
-    """What is missing before autorun can be turned on, as codes (1.9.2, F4): `plan` (none written), `approval` (not approved, or changed since), `todo` (no unticked step), `round` (promoted already). Empty when it can."""
+    """What is missing before autorun can be turned on, as codes (1.9.2, F4): `plan` (none written), `approval` (not approved, or changed since), `todo` (nothing to run: `has_work`), `round` (promoted already). Empty when it can."""
     found = []
     if not tasks.plan_digest(root, task):
         found.append("plan")
     elif not tasks.plan_approved(root, task, data):
         found.append("approval")
-    if not open_steps_of(steps_of(root, task)):
+    if not has_work(root, task, data):
         found.append("todo")
     if (data.get("promote") or {}).get("state") in ("done", "partial"):
         found.append("round")
@@ -149,6 +149,13 @@ def needs(root: Path, task: str, data: Dict[str, Any]) -> List[str]:
     if "plan" not in found and (planconns.read(root, task)["state"] not in ("ok", "none") or planconns.closed(root, task, data)):  # no readable `Connections:` line, or a name on it that is not open
         found.append("conn")
     return found
+
+
+def has_work(root: Path, task: str, data: Dict[str, Any]) -> bool:
+    """Would a run have something to do (`can_move`)? The files are walked only when no step is open; a promoted task's checks are history."""
+    if open_steps_of(steps_of(root, task)):
+        return True
+    return (data.get("promote") or {}).get("state") not in ("done", "partial") and can_move(root, task, data, taskreview.summary(root, task, data))
 
 
 def requirements(root: Path, task: str, data: Dict[str, Any], page: bool = False) -> List[str]:
@@ -493,17 +500,24 @@ def end_halted(root: Path, task: str) -> None:
         write_end(root, task, call, reply=False)
 
 
-def stop_at_limit(root: Path, task: str) -> None:
-    """The task's Credits limit is reached (`subagents.py`): a run that is on ends, with the reason `budget`. A helper: it never raises into a hook."""
+def stop_at_limit(root: Path, task: str) -> str:
+    """The task's Credits limit is reached (`subagents.py`): a run that is on ends, with the reason `budget`. Returns what the agent is told of the blocked steps, "" when it ended nothing or none is blocked.
+    A helper: it never raises into a hook."""
     try:
         seen = tasks.read(root, task)
         if seen is None or not is_on(seen):
-            return
+            return ""
         with task_ops.locked(root, task) as data:
             if is_on(data):
                 stop_in(data, "budget")
+                return blocked_text(root, task, data)
     except Exception:  # noqa: BLE001
         pass
+    return ""
+
+
+def joined(*texts: str) -> str:
+    return "\n\n".join(text for text in texts if text)
 
 
 def turn_off(root: Path, raw_task: str = "", reason: str = "", interactive: Optional[bool] = None) -> Dict[str, Any]:
@@ -516,7 +530,8 @@ def turn_off(root: Path, raw_task: str = "", reason: str = "", interactive: Opti
         if not is_live(data):
             raise CommandError(say("autorun.off.not_on", name=task_ops.name_of(task)))
         stop_in(data, "person" if by_person else "agent", reason.strip())
-    return {"task": task, "autorun": "off", "next": say("autorun.off.next.person" if by_person else "autorun.off.next.agent")}
+        left = "" if by_person else blocked_text(root, task, data)  # the person is at the board or the terminal, which lists them
+    return {"task": task, "autorun": "off", "next": joined(say("autorun.off.next.person" if by_person else "autorun.off.next.agent"), left)}
 
 
 def checked_answers(asked: List[Dict[str, Any]], answers: Any) -> List[Tuple[str, str]]:
@@ -918,9 +933,29 @@ def waiting(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any]) -
 
 
 def blocked_text(root: Path, task: str, data: Dict[str, Any]) -> str:
-    """(autorun fence) What the agent is told when the run ends `blocked`: the steps, each with its command (cut) and reason, and how to say them to the person."""
-    lines = [say("autorun.blocked.step", n=item["step"], line=item["command"][:160], why=item["why"] or "-") for item in blocked_of(root, task, data)]
+    """(autorun fence) What the agent is told when a run that is over leaves blocked steps: each with its command and reason, and how to say them to the person. "" when none is blocked.
+    The run is marked `blocked_told`: the next prompt does not say it again (`blocked_later`). Call it inside the task lock."""
+    lines = [say("autorun.blocked.step", n=item["step"], line=one_line(item["command"], 600), why=item["why"] or "-") for item in blocked_of(root, task, data)]
+    if not lines:
+        return ""
+    state_of(data)["blocked_told"] = True
     return say("autorun.blocked.tell", steps="\n".join(lines))
+
+
+def blocked_later(root: Path, task: str, data: Dict[str, Any], prompt: str) -> str:
+    """At a prompt: the blocked steps of a run that ended with no words to the agent (the person's Stop, the board, a Stop hook), once. "" for the message of "Do it in the chat" (it carries the command): it is
+    what the person asks for, and the text must not stand against it."""
+    if state_of(data).get("state") != "off" or state_of(data).get("blocked_told"):
+        return ""
+    left = blocked_of(root, task, data)
+    if not left or any(item["command"] in prompt for item in left):
+        return ""
+    with task_ops.locked(root, task) as again:
+        run = state_of(again)
+        if run.get("state") != "off" or run.get("blocked_told"):
+            return ""
+        text = blocked_text(root, task, again)
+    return joined(say("autorun.blocked.later"), text) if text else ""
 
 
 def ends_blocked(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any]) -> bool:
@@ -1033,7 +1068,7 @@ def on_stop(root: Path, task: str, stop_hook_active: bool = False) -> Optional[s
             return None
         if ends_blocked(root, task, data, info):
             stop_in(data, "blocked")
-            return blocked_text(root, task, data)  # one last short turn: the agent tells the person what is left in the right words (a `[held:]` line is no question and has no card)
+            return joined(blocked_text(root, task, data), say("autorun.blocked.stop"))  # one last short turn: the agent tells the person what is left in the right words (a `[held:]` line is no question and has no card)
         text = next_text(root, task, data, info)
         if not text:
             stop_in(data, "done")
@@ -1175,7 +1210,7 @@ def admit(root: Path, task: str, tool_input: Dict[str, Any], tool_use_id: str, p
             why = fact_reason(root, task, data, info)
             if why:
                 stop_in(data, why)
-                return say("autorun.deny.ended")
+                return joined(say("autorun.deny.ended"), blocked_text(root, task, data))
             if run.get("pit"):
                 return say("autorun.deny.pit")
             park_checkpoints(root, task, data, info)  # a checkpoint with its checks used up is parked here too: it is no barrier any more for the step this call is for
@@ -1508,15 +1543,34 @@ def write_end(root: Path, task: str, call: Dict[str, Any], message: str = "", st
             row["reply"] = False
         row.update(call_credits(root, task, tally, str(call.get("agent") or "")) if same else {})
         ledger_append(root, task, row)
+        if row["result"] == "done":
+            went_round(root, task, number, message)
     except Exception:  # noqa: BLE001
         pass
+
+
+def said_done(tally: Dict[str, Any], message: str) -> bool:
+    """Does the reply say the step is done? Not when a write to an outside system was refused (`outside` in the tally) and the reply still names a refusal or a question with no way taken: there is no other way
+    to that write, so it was not made."""
+    text = str(message or "")
+    return bool(REPLY_DONE.search(text)) and not (int(tally.get("outside", 0) or 0) and (REPLY_REFUSED.search(text) or reply_result(text) == "parked"))
+
+
+def went_round(root: Path, task: str, number: Any, message: str) -> None:
+    """A worker answered `DONE:`: what call `number` or an earlier call of this run was refused for its step is not needed any more; those held lines are ticked."""
+    started = call_row(root, task, number) if number is not None else None
+    step = started.get("step") if started else None
+    if not said_done(tally_of(root, task, number), message) or not isinstance(step, int) or step < 1:
+        return
+    with task_ops.locked(root, task) as data:
+        close_held(root, task, data, OTHER_WAY, step=step, since=str(state_of(data).get("started_at") or ""))
 
 
 def park_if_refused(root: Path, task: str, number: Any, tally: Dict[str, Any], message: str) -> bool:
     """(autorun fence) A worker call ends that was refused a call only the person could approve (`worker_held` in its tally) and whose reply has no `DONE:` (a `REFUSED:`, no reply, a lost call):
     its step is parked, so the run goes on with other steps and ends `blocked` when only such steps are left. A worker that found another way and said `DONE:` leaves its step to the agent as usual.
     Returns whether a step was parked."""
-    if not int(tally.get("worker_held", 0) or 0) or REPLY_DONE.search(str(message or "")):
+    if not int(tally.get("worker_held", 0) or 0) or said_done(tally, message):
         return False
     started = call_row(root, task, number) if number is not None else None
     step = started.get("step") if started else None
@@ -1565,8 +1619,12 @@ def late_reply(root: Path, task: str, message: str, tool_use_id: str = "", agent
                 number = call
         if number is None or (not summary and reply_result(message, stop_reason) == "done"):
             return
-        ledger_append(root, task, {"event": "reply", "call": number, "at": utc_now(), "summary": summary, "result": reply_result(message, stop_reason)})
-        if summary and state[number]["end"].get("result") == "parked":  # (autorun fence) the end came before the reply and parked the refused step; the worker found another way: the agent checks and ticks it
+        left = bool(summary) and not said_done(tally_of(root, task, number), message)  # a write outside was refused and not made: the step stays parked
+        result = "parked" if left else reply_result(message, stop_reason)
+        ledger_append(root, task, {"event": "reply", "call": number, "at": utc_now(), "summary": summary, "result": result})
+        if result == "done":
+            went_round(root, task, number, message)
+        if summary and not left and state[number]["end"].get("result") == "parked":  # (autorun fence) the end came before the reply and parked the refused step; the worker found another way: the agent checks and ticks it
             started = call_row(root, task, number)
             if started and isinstance(started.get("step"), int):
                 reopen_step(root, task, started["step"])

@@ -2615,25 +2615,23 @@ class Board:
     def place_of(self, entry: Dict[str, Any]) -> str:
         """`outbox.agent_place`, with one more fact (1.7.38, C13 FR 8): a wait that still beats but whose agent has stopped its turn is `ended`, not `wait`: the board wakes the agent with the decision, as it does for a wait that ran out. A page
         that said "goes on now" for it was wrong: nobody read the answer of the wait. 1.8.31: an agent that went on without its wait (`away`) and has stopped its turn since is `ended` too: the board wakes it, so the
-        person's word reaches it without the card's button. Not one that delivered the work and left the call (`left`): that call was given up."""
+        person's word reaches it without the card's button."""
         place = outbox.agent_place(entry)
-        wait = entry.get("wait") if isinstance(entry.get("wait"), dict) else {}
-        if place in ("wait", "away") and wait.get("state") != "left" and entry.get("task") and self.turn_ended(str(entry["task"])):
+        if place in ("wait", "away") and entry.get("task") and self.turn_ended(str(entry["task"])):
             return "ended"
         return place
 
     def after_decision(self, task: str, decided: List[Tuple[str, str]], text: str) -> Dict[str, str]:
         """The person approved calls or opened their connection. `decided`: each code and where the agent stood (`place_of`). 1.8.55: the board tells the agent in every case it can, so the card's
-        button is only for when it could not. One that waits in `harness wait --approval` hears it by itself: `wait`, now. A call the agent left when it delivered its work: `left`, only the person's
-        button tells it (1.8.31: that call was given up). Every other one is `telling` now, and `tell_soon` tells the agent in the background: the person's click is answered at once, not after VS Code
-        took a message (up to JOB_WAIT on a work computer). Returns code -> wait, telling or left."""
+        button is only for when it could not. One that waits in `harness wait --approval` hears it by itself: `wait`, now. Every other one is `telling` now, and `tell_soon` tells the agent in the background: the person's click is answered at once, not after VS Code
+        took a message (up to JOB_WAIT on a work computer). Returns code -> wait or telling."""
         minutes = approvals.minutes(config.policy_or_empty(self.root, "gate"))
         out: Dict[str, str] = {}
         fresh: List[str] = []
         for code, place in decided:
             entry = self.entry(code) or {}
             wait = entry.get("wait") if isinstance(entry.get("wait"), dict) else {}
-            how = "wait" if place == "wait" else "left" if wait.get("state") == "left" else "telling"
+            how = "wait" if place == "wait" else "telling"
             approvals.told(self.root, code, how, minutes, file=approvals.ACTIONS)
             out[code] = how
             if how == "telling" and place == "ended" and not wait:
@@ -2744,7 +2742,7 @@ class Board:
                 with task_ops.locked(self.root, task) as data:
                     task_ops.note(data, "outbox-dismiss", f"{done.get('code')}: {outbox.reason_text(str(done.get('reason') or ''), str(done.get('note') or ''))}", code=str(done.get("code") or ""), reason=str(done.get("reason") or ""), note=str(done.get("note") or ""))
             place = done.get("agent")
-            if place in ("wait", "away") and task and (entry.get("wait") if isinstance(entry.get("wait"), dict) else {}).get("state") != "left" and self.turn_ended(task):  # its wait runs in a background terminal, or it went on without one (1.8.31), and its turn is over: the reason and the person's line reach it only by a message (1.7.38, C13 FR 21)
+            if place in ("wait", "away") and task and self.turn_ended(task):  # its wait runs in a background terminal, or it went on without one (1.8.31), and its turn is over: the reason and the person's line reach it only by a message (1.7.38, C13 FR 21)
                 place = "ended"
             if place == "wait":
                 return "wait"
@@ -3945,8 +3943,23 @@ class Board:
         return found
 
     def autorun_card(self, task: str) -> Dict[str, Any]:
-        """The run card of the task page: `autorun_board.card`. A read; the paired browser only, as the other two."""
-        return autorun_board.card(self.root, task_ops.resolve(self.root, task))
+        """The run card of the task page: `autorun_board.card`. A read; the paired browser only, as the other two. With no chat a message can reach, no blocked step offers one (`ask`)."""
+        card = autorun_board.card(self.root, task_ops.resolve(self.root, task))
+        if card["blocked"] and self.link.check(card["task"], "send") not in ("", "not-idle"):
+            card["blocked"] = [dict(item, ask="") for item in card["blocked"]]
+        card["again"] = self.autorun_again(card["task"]) if card["show"] and card["autorun"] == "off" else None
+        return card
+
+    def autorun_again(self, task: str) -> Optional[Dict[str, Any]]:
+        """For "Run again" on a stopped run: `{picks, harness}` of the last run, or None when autorun cannot start now (`autorun_can_start`), is not offered here, or the task is paused. A read."""
+        try:
+            data = task_ops.read(self.root, task)
+            if "autorun on" not in self.actions or data.get("paused") or not autorun.state_of(data).get("started_at"):
+                return None
+            self.autorun_can_start(task)
+            return {"picks": autorun.picks_shown(data), "harness": thinkfacts.mode(self.root) == "harness"}
+        except Exception:  # noqa: BLE001 - no button: the card says why the run stopped as before
+            return None
 
     @staticmethod
     def compact_refusal(why: str) -> str:

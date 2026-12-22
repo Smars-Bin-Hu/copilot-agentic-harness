@@ -8,9 +8,9 @@ from unittest import mock
 from typing import Any, Dict, List, Optional
 
 import support  # noqa: F401  (puts the engine on sys.path)
-from core import messages
+from core import messages, toolpacks
 from core.state import update_state
-from modules.task import autorun, subagents
+from modules.task import autorun, subagents, task as task_ops, tasklife
 from support import payload, post_tool, pre_tool, subagent_start, subagent_stop
 from taskcase import NAME, SESSION, TASK
 from test_autorun import AutorunCase
@@ -1180,6 +1180,26 @@ class HeldCallTests(HookCase):
     def test_a_reply_with_refused_and_no_done_is_not_done_in_the_ledger(self) -> None:
         self.assertEqual(autorun.reply_result("REFUSED: rm -r build | 删除文件"), "parked")
         self.assertEqual(autorun.reply_result("DONE: x | files: a | check: none\nREFUSED: DEV/b.sql | held"), "done")
+
+    def test_a_workers_write_to_an_outside_system_parks_its_step_too(self) -> None:  # walk of 2026-12-21, K8: `external`, not `worker-held`
+        self.prepare()
+        tasklife.link(self.root, NAME, "demo:7", True)
+        self.on()
+        self.call()
+        self.child()
+        with task_ops.locked(self.root, TASK) as state:  # the subagent's first prompt binds it to its call
+            next(iter(state["autorun"]["calls"].values()))["agent"] = CHILD
+        toolpacks.add(self.root, str(support.FIXTURE_PACKS / "demotracker"))
+        (self.root / ".harness/policies/connections.company.json").write_text(json.dumps({"connections": {"demo": {"type": "demotracker", "env": "none", "project": "DEMO"}}}), encoding="utf-8")
+        line = "demotracker --project DEMO set-state 7 Done"
+        data = pre_tool(CHILD, "run_in_terminal", {"command": line, "explanation": "t", "isBackground": False})
+        data["cwd"] = str(self.root)
+        self.assertEqual(self.decision(self.hook(data)), "deny")
+        self.assertEqual(autorun.blocked_of(self.root, TASK), [], "the worker is still at work")
+        self.end("REFUSED: " + line, agent_id=CHILD)
+        (left,) = autorun.blocked_of(self.root, TASK)
+        self.assertEqual((left["step"], left["command"], left["whole"]), (1, line, True))
+        self.assertTrue(left["why"])
 
     def test_park_held_call_unit(self) -> None:
         self.prepare()

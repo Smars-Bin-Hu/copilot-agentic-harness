@@ -337,14 +337,15 @@ class AcceptListsEveryCallTests(AcceptCase):
     def test_sixty_calls_are_sixty_in_the_list_and_the_other_tasks_keep_theirs(self) -> None:
         self.new(kind="rca")
         other = [self.hold(number, ".workspace/sandbox/tasks/other") for number in range(8)]
-        for number in range(8, 68):
-            self.hold(number)
         self.run_cli("task", "deliver", "--task", NAME, "--summary", "done")
         self.stop()
+        for number in range(8, 68):  # held after the delivery: the delivery withdraws those before it
+            self.hold(number)
         found = self.board().act("accept", NAME, "preview")
         self.assertEqual(len(found["held"]), 60)
         self.assertEqual(len([item for item in approvals.pending(self.root, 10, file=approvals.ACTIONS) if item["code"] in other]), 8)
-        done = self.board().act("accept", NAME, "act", void=True)
+        with mock.patch.object(tasklife, "waiting", return_value={"why": "accept"}):  # a call that waits keeps the task from "to accept": it can only arrive in the same moment
+            done = self.board().act("accept", NAME, "act", void=True)
         self.assertEqual(done["voided"], 60)
 
 
@@ -448,10 +449,11 @@ class VoidWordsTests(AcceptCase):
     def test_the_history_line_says_calls_voided_not_a_bare_number(self) -> None:
         self.new(kind="rca")
         action = SimpleNamespace(system="acmedw-dev", env="dev", verb="write", target="", named=True, zone="", note="")
-        approvals.request(self.root, "vscode", SESSION, "sqlcmd -S a -Q x", 10, file=approvals.ACTIONS, extra=outbox.entry_extra(action, TASK))
         self.run_cli("task", "deliver", "--task", NAME, "--summary", "done")
         self.stop()
-        self.board().act("accept", NAME, "act", void=True)
+        approvals.request(self.root, "vscode", SESSION, "sqlcmd -S a -Q x", 10, file=approvals.ACTIONS, extra=outbox.entry_extra(action, TASK))  # after the delivery, which withdraws those before it
+        with mock.patch.object(tasklife, "waiting", return_value={"why": "accept"}):  # as above
+            self.board().act("accept", NAME, "act", void=True)
         line = [event for event in self.data()["events"] if event["what"] == "void"][0]["detail"]
         self.assertEqual(line, messages.text("task.close.void.record.one", note=messages.text("accept.void")))
         self.assertNotRegex(line, r"^\d+:")

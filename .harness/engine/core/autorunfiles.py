@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import tasks
+from .messages import text as say
 from .paths import utc_now
 from .state import atomic_write, read_state, state_lock, state_path
 
@@ -456,8 +457,10 @@ def park_held_call(root: Path, task: str, tool: str, summary: str, denied: bool 
     (the worker may have found another way and finished it). Only the worker's own `took: none` parks. The same call twice in a row is one line. Counts it in the tally of worker call `call`
     (the step of that call; when it is not known, the call that is open now). `why`: the gate's reason, kept as the line's `why` (the run card's closing list shows it). `park` (autorun fence: a call that
     only the person could approve, which a subagent is never given): the worker call is marked (`worker_held` in its tally); its step is parked when the call ends with no `DONE:` (`park_if_refused`), not
-    now: the worker may still finish the step another way. Never raises."""
+    now: the worker may still finish the step another way. An outside call the gate held for the person (not `denied`) that is a worker's (`call`) is such a call too. Never raises."""
     try:
+        if call is not None and not denied and not park:  # a write to an outside system: `external`, not `worker-held`
+            park, why = True, why or say("autorun.held.outside")
         tally_add(root, task, "denied" if denied else "held", call=call)
         if park:
             tally_add(root, task, "worker_held", call=call)

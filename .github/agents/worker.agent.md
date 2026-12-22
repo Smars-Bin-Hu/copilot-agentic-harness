@@ -3,7 +3,7 @@ name: worker
 description: The step doer. The default agent calls it once per TODO step, in a task with autorun on or with workers switched on by the person. It does that one step in a fresh context, runs the check the step names, and hands back a short summary. It cannot ask the user.
 user-invocable: false
 agents: []
-model: ['Claude Sonnet 5.5 (copilot)', 'Claude Sonnet 5.5']
+model: ['Claude Sonnet 5.6 (copilot)', 'Claude Sonnet 5.6', 'Claude Sonnet 5.5 (copilot)', 'Claude Sonnet 5.5']
 tools: ['read', 'search', 'edit', 'execute']
 ---
 

@@ -490,7 +490,7 @@ const LIVE = (function () {
       c.calls.hidden = !calls;
       c.calls.title = calls ? t("desk.live.sa.calls", {n: spec.calls}) : "";
       if (calls) setText(c.calls.lastChild, String(spec.calls));
-      c.res.replaceChildren(spec.st === "run" ? h("i", {class: "sc-pulse"}) : spec.st === "fail" ? svg(SA_ICONS.x, 15) : spec.st === "wait" ? svg(ICONS.clock, 14) : svg(SA_ICONS.check, 15));
+      c.res.replaceChildren(spec.st === "run" ? h("i", {class: "sc-pulse"}) : spec.st === "fail" || spec.st === "stop" ? svg(SA_ICONS.x, 15) : spec.st === "wait" ? svg(ICONS.clock, 14) : svg(SA_ICONS.check, 15));
       c.res.title = spec.res || "";
       c.tail.hidden = !spec.tail;
       if (spec.tail) c.tail.replaceChildren(svg(SA_ICONS.x, 14), h("span", null, spec.tail));
@@ -505,13 +505,30 @@ const LIVE = (function () {
     close();
   }
   // A Live row (or a row of an opened round) whose call started a subagent. The card is made once and painted with each new word of the item.
+  // The person's Stop ended this subagent (`st.halt`, desk.js): "stopping" while the worker still ends, then "stopped". Copilot reports such a call as failed; it did not fail. "" for any other.
+  function haltOf(item) {
+    const halt = st.halt, state = (item.sub || {}).st;
+    if (!halt || !["run", "fail", "stop"].includes(state)) return "";
+    const from = Date.parse(halt.at), to = halt.lifted ? Date.parse(halt.lifted) : Infinity;
+    if (state === "run") return halt.stopping && item.t0 < from ? "stopping" : "";
+    if (isNaN(from) || !item.t1 || item.t1 < from || item.t1 > to) return "";
+    return halt.stopping ? "stopping" : "stopped";
+  }
   function paintSub(rec, item) {
     const sub = item.sub;
     rec.el.classList.toggle("fi-sa", Boolean(sub));
     if (!sub) { if (rec.card) { if (rec.card.stop) rec.card.stop(); rec.card.el.remove(); rec.card = null; rec.reader = null; } return; }
     if (!rec.card) { rec.card = saCard({click: () => toggle(rec), open: (box) => { rec.reader = subReader(box, rec); return () => { rec.reader.stop(); rec.reader = null; }; }}); rec.body.append(rec.card.el); }
-    const now = sub.now || {};
+    const now = sub.now || {}, ended = haltOf(item);
     let words = null, wordsNow = false;
+    if (ended) {
+      const word = ended === "stopping" ? t("desk.autorun.result.stopping") : t("desk.autorun.result.stopped");
+      rec.card.paint({name: sub.title || t("desk.live.subagent.untitled"), model: sub.model, effort: sub.effort, st: ended === "stopping" ? "run" : "stop", words: word, wordsTip: item.say || sub.title || "", res: word,
+        since: ended === "stopping" ? item.t0 : 0, took: item.t0 && item.t1 ? seconds(item.t1 - item.t0) : "", aiu: typeof sub.aiu === "number" ? sub.aiu : null, calls: typeof sub.calls === "number" ? sub.calls : null, tail: ""});
+      for (const name of ["run", "wait", "fail", "done"]) rec.el.classList.toggle("sa-" + name, name === (ended === "stopping" ? "run" : "done"));
+      if (rec.reader) rec.reader.poke(item);
+      return;
+    }
     if (sub.st === "wait") words = [h("span", {class: "sc-hot"}, t("desk.live.sa.wait")), now.word || now.target ? h("span", {class: "sc-hot"}, "· " + [now.word, now.target].filter(Boolean).join(" ")) : null];
     else if (sub.st === "run" && (now.kind || now.word || now.name)) { wordsNow = true; words = [svg(ICONS[now.kind] || ICONS.other, 13, "sc-ico"), h("span", null, now.kind && now.kind !== "run" && KIND_WORD[now.kind] ? t(KIND_WORD[now.kind]) : now.word || now.name || ""), now.target ? h("code", {class: "tg"}, now.target) : null]; }
     else words = item.say && item.say !== sub.title ? item.say : sub.said || (sub.st === "done" ? t("desk.live.subagent.done") : "");
@@ -1512,7 +1529,7 @@ const LIVE = (function () {
       kind = info.working ? "run" : info.state === "waiting" ? "paused" : info.state === "error" ? "err" : "calm";
       label = info.promoted ? info.long : info.word;
       when = info.working && !isNaN(info.since) ? info.since + st.skew : NaN;  // the one clock: `working_since`, not the turn that began last (running() takes the server's clock to this page's)
-      doing = info.working ? (info.starting ? t("waits.starting") : data.activity || doingNow()) : info.state === "waiting" && !info.promoted ? whyWord(info.why, info.promoted) : "";
+      doing = info.working ? (info.starting ? t("waits.starting") : data.activity || doingNow()) : info.state === "waiting" && !info.promoted ? whyWord(info.why, info.promoted, st.halt && st.halt.stopping ? "stopping" : "") : "";
       root.classList.toggle("is-busy", info.working && !st.answer);
       lifeMark.hidden = !info.stuck;
       lifeLabel.title = info.stuck ? stuckTip(info) : "";
@@ -2148,6 +2165,8 @@ const LIVE = (function () {
         for (const rec of st.nodes.values()) if (rec.item) paint(rec, rec.item);  // a card that arrives later changes how its call reads
         if (rc.data) rcPaint();  // the receipt counts the gate's record too
       }
+      const halt = info.halt || null;
+      if (JSON.stringify(halt) !== JSON.stringify(st.halt || null)) { st.halt = halt; for (const rec of st.nodes.values()) if (rec.item && rec.item.sub) paintSub(rec, rec.item); if (st.data) paintLife(st.data); }  // the person stopped, or the last worker ended
       st.off = info.off || "";
       const answer = Boolean(info.answer);  // the agent sits in `harness wait --approval`: the chat is busy, but the agent waits for the person (1.7.38, C12 TB-15)
       const starting = Boolean(info.starting);  // 1.8.5: the board sent something and the agent has not started: the footer does not say what the chat said before

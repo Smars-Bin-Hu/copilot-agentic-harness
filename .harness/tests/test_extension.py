@@ -139,6 +139,14 @@ const out = await h[spec.fn](...spec.args);
 console.log(JSON.stringify({ undef: out === undefined, value: out === undefined ? null : out }));
 """
 
+STOPPING = """import * as h from %s;
+const spec = JSON.parse(process.argv[2]);
+let asked = 0;
+const out = await h.handle(...spec.args.slice(0, 3), Object.assign(spec.args[3], { stopWorkers: async () => { asked += 1; } }));
+await new Promise((resolve) => setTimeout(resolve, 50));
+console.log(JSON.stringify({ undef: out === undefined, value: out === undefined ? null : out, asked }));
+"""
+
 PRESENT = """import * as h from %s;
 const spec = JSON.parse(process.argv[2]);
 const link = h.present(spec.session, spec.opts);
@@ -242,6 +250,16 @@ class ExtensionTests(unittest.TestCase):
             with self.subTest(board=board):
                 self.service(output=out, board=board)
                 self.assertEqual(self.call(), out)
+
+    def test_a_refusal_that_says_the_run_was_stopped_asks_the_extension_to_cancel_the_subagents(self):
+        """K1: the harness's answer carries `harnessStopWorkers`; the refusal goes to Copilot as it is and `stopWorkers` is called once. Any other answer never calls it."""
+        call = ["onPreToolUse", {"sessionId": "s1", "toolCallId": "c1", "toolName": "bash", "toolArgs": {"command": "echo 1"}, "workingDirectory": "/work/task"}, {"sessionId": "s1"}]
+        for output, asked in (({"permissionDecision": "deny", "permissionDecisionReason": "stopped", "harnessStopWorkers": True}, 1), ({"permissionDecision": "deny", "permissionDecisionReason": "held"}, 0)):
+            with self.subTest(output=output):
+                self.service(output=output, board=True)
+                run = self.node(STOPPING, {"args": call + [self.opts()]})
+                self.assertEqual((run["value"]["permissionDecision"], run["asked"]), ("deny", asked))
+                self.assertNotIn("harnessStopWorkers", run["value"])  # a mark for the extension, never for Copilot
 
     def test_a_pass_with_a_context_is_allow_with_the_context_for_a_board_chat_only(self):
         self.service(output={"additionalContext": "x"}, board=True)

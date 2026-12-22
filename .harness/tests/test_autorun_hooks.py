@@ -7,8 +7,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import support  # noqa: F401  (puts the engine on sys.path)
+from core import messages
 from core.state import update_state
-from modules.task import autorun, subagents
+from modules.task import autorun, autorun_board, subagents, tasklife
 from support import payload, post_tool, pre_tool, subagent_start, subagent_stop
 from taskcase import NAME, SESSION, TASK
 from test_autorun import AutorunCase
@@ -269,6 +270,172 @@ class LedgerEndTests(HookCase):
         self.on()
         (self.task / ".task" / "autorun-run.jsonl").write_text("not json\n", encoding="utf-8")
         self.assertEqual(self.end(), {})
+
+
+class HaltTests(HookCase):
+    """K1 (walk of 2026-12-21): a person's Stop (`autorun.halt`, both Stop buttons of the board) refuses every tool call of a subagent of the task until the main chat's next turn, asks the extension to cancel
+    the running subagents, and a worker that ends meanwhile is `stopped`, not `done`."""
+
+    def running(self) -> None:
+        self.prepare()
+        self.on()
+        self.assertEqual(self.call(), {})
+        self.child()
+
+    def test_a_subagent_tool_call_after_a_stop_is_refused_and_asks_the_extension_to_cancel_it(self) -> None:
+        self.running()
+        self.assertNotIn("permissionDecision", self.hook(pre_tool(CHILD, "Bash", {"command": "echo before"})))
+        autorun.halt(self.root, TASK)
+        out = self.hook(pre_tool(CHILD, "Bash", {"command": "echo after"}))
+        self.assertEqual((out.get("permissionDecision"), out.get("harnessStopWorkers")), ("deny", True))
+        self.assertIn("STOPPED", out["permissionDecisionReason"])
+        main = self.hook(pre_tool(SESSION, "Bash", {"command": "echo main"}))
+        self.assertNotIn("harnessStopWorkers", main)  # the main chat is no subagent: its Stop is Copilot's own
+
+    def test_the_page_says_stopping_until_the_stopped_worker_has_ended(self) -> None:
+        self.running()
+        self.assertIsNone(autorun.stopping(self.data()))
+        self.assertIsNone(autorun.halt_shown(self.data()))
+        autorun.halt(self.root, TASK)
+        data = self.data()
+        self.assertEqual(autorun.stopping(data), {"step": 1})
+        self.assertTrue(autorun.halt_shown(data)["stopping"])
+        self.assertEqual(autorun_board.card(self.root, TASK)["stopping"], {"step": 1})
+        data["waiting"] = {"why": "cancelled", "since": "2026-12-21T10:00:00+00:00"}
+        found = tasklife.waiting(self.root, TASK, data)
+        self.assertEqual((found["why"], found["kind"]), ("cancelled", "stopping"))
+        self.assertEqual(tasklife.waiting_text(data, found["why"], found["kind"]), messages.text("task.waiting.cancelled.stopping"))
+        self.end("DONE: x")
+        after = self.data()
+        self.assertEqual((autorun.stopping(after), autorun.halt_shown(after)["stopping"]), (None, False))
+        after["waiting"] = data["waiting"]
+        found = tasklife.waiting(self.root, TASK, after)
+        self.assertEqual(tasklife.waiting_text(after, found["why"], found["kind"]), messages.text("task.waiting.cancelled"))
+
+    def test_the_worker_that_ends_after_the_stop_is_stopped_not_done(self) -> None:
+        self.running()
+        autorun.halt(self.root, TASK)
+        self.end("DONE: 改了 DEV/a.sql")
+        self.assertEqual([row["result"] for row in self.ledger() if row["event"] == "end"], ["stopped"])
+
+    def test_the_next_turn_of_the_main_chat_ends_the_stop(self) -> None:
+        self.running()
+        autorun.halt(self.root, TASK)
+        self.hook(payload("UserPromptSubmit", SESSION, prompt="go on"))
+        self.assertTrue(self.data()["halt"].get("lifted"))
+        self.assertNotIn("permissionDecision", self.hook(pre_tool(CHILD, "Bash", {"command": "echo again"})))  # a subagent with no id cannot be told apart: it runs
+
+    def data(self) -> Dict[str, Any]:
+        return json.loads((self.task / ".task" / "task.json").read_text(encoding="utf-8"))
+
+    def cli_call(self, agent: str, command: str = "echo") -> Dict[str, Any]:
+        """A subagent's tool call as Copilot CLI sends it: the parent's session id, and the agent's id."""
+        return self.hook(dict(pre_tool(SESSION, "Bash", {"command": command}), agent_id=agent, agent_type="worker"))
+
+    def test_on_copilot_cli_a_call_that_names_its_agent_is_a_subagent_call(self) -> None:  # review of fix/stop-stops-worker: the CLI gives the parent's session id
+        self.prepare()
+        self.on()
+        self.assertNotIn("permissionDecision", self.cli_call("agent-1"))
+        autorun.halt(self.root, TASK)
+        out = self.cli_call("agent-1")
+        self.assertEqual((out.get("permissionDecision"), out.get("harnessStopWorkers")), ("deny", True))
+        self.assertNotIn("permissionDecision", self.hook(pre_tool(SESSION, "Bash", {"command": "echo main"})))  # the main chat's own call names no agent
+
+    def test_after_the_person_starts_again_a_worker_of_before_the_stop_stays_refused_and_a_new_one_runs(self) -> None:
+        self.prepare()
+        self.on()
+        self.assertNotIn("permissionDecision", self.cli_call("old"))
+        autorun.halt(self.root, TASK)
+        self.hook(payload("UserPromptSubmit", SESSION, prompt="go on"))  # typed while the old worker was still thinking
+        self.assertEqual(self.cli_call("old").get("permissionDecision"), "deny")
+        self.hook(dict(subagent_start(SESSION, "worker"), agent_id="new"))
+        self.assertNotIn("permissionDecision", self.cli_call("new"))
+        self.assertEqual(self.cli_call("old").get("permissionDecision"), "deny")
+
+    def test_a_cancelled_worker_with_no_subagent_stop_holds_no_new_worker_back(self) -> None:  # rig 2026-12-21: Copilot CLI sends no SubagentStop for a subagent the extension cancelled
+        self.prepare()
+        self.on()
+        self.assertEqual(self.call(model="m"), {})
+        self.hook(dict(subagent_start(SESSION, "worker"), agent_id="old"))
+        autorun.halt(self.root, TASK)
+        self.assertTrue(self.cli_call("old").get("harnessStopWorkers"))
+        self.assertEqual([row["result"] for row in self.ledger() if row["event"] == "end"], ["stopped"])
+        self.hook(payload("UserPromptSubmit", SESSION, prompt="go on"))
+        self.assertEqual(self.call(model="m"), {}, "the new worker runs")
+
+    def test_started_again_before_the_old_worker_made_a_call_the_new_worker_runs_and_is_not_cancelled(self) -> None:
+        self.prepare()
+        self.on()
+        self.assertEqual(self.call(model="m"), {})
+        self.hook(dict(subagent_start(SESSION, "worker"), agent_id="old"))
+        autorun.halt(self.root, TASK)
+        self.hook(payload("UserPromptSubmit", SESSION, prompt="go on"))
+        self.assertEqual(self.call(model="m"), {})
+        self.hook(dict(subagent_start(SESSION, "worker"), agent_id="new"))
+        out = self.cli_call("old")
+        self.assertEqual(out.get("permissionDecision"), "deny")
+        self.assertNotIn("harnessStopWorkers", out)  # the cancel would take the new worker too
+        self.assertEqual([call["agent"] for call in self.run_state()["calls"].values()], ["new"])
+
+    def test_picking_the_task_up_in_a_chat_lifts_the_stop(self) -> None:  # a new chat after a Stop: its first prompt came before the task was its own
+        from modules.task import task as task_ops
+
+        self.prepare()
+        autorun.halt(self.root, TASK)
+        self.hook(payload("UserPromptSubmit", "another-chat", prompt="go on with the task"))  # the first prompt: the chat holds no task yet, so it cannot lift the stop
+        self.assertFalse(self.data()["halt"].get("lifted"))
+        task_ops.attach(self.root, NAME, "another-chat")
+        self.assertTrue(self.data()["halt"].get("lifted"))
+
+    def test_opening_the_task_again_after_the_restart_ends_no_running_worker(self) -> None:  # review: a lifted halt stays in task.json
+        from modules.task import task as task_ops
+
+        self.prepare()
+        self.on()
+        autorun.halt(self.root, TASK)
+        self.hook(payload("UserPromptSubmit", SESSION, prompt="go on"))
+        self.assertEqual(self.call(model="m"), {})
+        self.hook(dict(subagent_start(SESSION, "worker"), agent_id="new"))
+        task_ops.attach(self.root, NAME, SESSION)
+        self.assertEqual([call["agent"] for call in self.run_state()["calls"].values()], ["new"])
+        self.assertEqual([row for row in self.ledger() if row["event"] == "end"], [])
+
+    def test_an_old_worker_whose_call_took_hours_is_still_refused_after_the_restart(self) -> None:
+        self.prepare()
+        self.on()
+        autorun.halt(self.root, TASK)
+        self.hook(payload("UserPromptSubmit", SESSION, prompt="go on"))
+        path = self.task / ".task" / "task.json"
+        data = self.data()
+        data["halt"]["lifted"] = "2020-01-01T00:00:00+00:00"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(self.cli_call("old").get("permissionDecision"), "deny")
+
+    def test_a_subagent_prompt_that_names_its_agent_does_not_lift_the_stop(self) -> None:
+        self.prepare()
+        autorun.halt(self.root, TASK)
+        self.hook(dict(payload("UserPromptSubmit", SESSION, prompt="the call message"), agent_id="old", agent_type="worker"))
+        self.assertTrue(autorun.standing(self.data()))
+
+    def test_a_reply_that_ends_with_stopped_is_stopped(self) -> None:  # a refused worker ends its reply as told, whichever hook records the end
+        self.assertEqual(autorun.reply_result("Wrote a.sql.\nSTOPPED\n"), "stopped")
+        self.assertEqual(autorun.reply_result("STOPPED the job, then wrote a.sql"), "done")
+
+    def test_a_stop_that_does_not_go_out_puts_the_halt_back_as_it_was(self) -> None:
+        self.prepare()
+        before = autorun.halt(self.root, TASK)
+        autorun.restore(self.root, TASK, before)
+        self.assertNotIn("halt", self.data())
+        autorun.halt(self.root, TASK)
+        kept = self.data()["halt"]
+        autorun.restore(self.root, TASK, autorun.halt(self.root, TASK))
+        self.assertEqual(self.data()["halt"], kept)
+
+    def test_a_question_of_the_person_does_not_end_the_stop_and_a_subagent_prompt_does_not_either(self) -> None:
+        self.running()
+        autorun.halt(self.root, TASK)
+        self.hook(payload("UserPromptSubmit", CHILD, prompt="x"))
+        self.assertEqual(self.hook(pre_tool(CHILD, "Bash", {"command": "echo"})).get("permissionDecision"), "deny")
 
 
 class ParallelWorkerTests(HookCase):

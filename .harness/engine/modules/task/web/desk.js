@@ -95,11 +95,12 @@
     late = null;
     draw(true, !body);
   }
+  const waitedKey = () => (isStopping(desk.waiting_why, desk.waiting_kind) ? "desk.wait.since" : "desk.waited");
   function partSame(part) {
     if (part !== "core") return;
     checkedAt = new Date().toISOString();
     const waited = desk.waited_s;
-    if (waited !== null && waited !== undefined) document.querySelectorAll(".tk-waited:not(.st-run)").forEach((node) => { node.textContent = t("desk.waited", {time: clock(waited + (Date.now() - waitedAt) / 1000)}); });
+    if (waited !== null && waited !== undefined) document.querySelectorAll(".tk-waited:not(.st-run)").forEach((node) => { node.textContent = t(waitedKey(), {time: clock(waited + (Date.now() - waitedAt) / 1000)}); });
     setFoot();
   }
   function flushLate() {
@@ -1377,7 +1378,7 @@
     if (desk.waiting && (["stopped", "cancelled", "autorun", "tests", "run", "commit", "asking"].includes(why) || why.startsWith("go-"))) {
       const handed = desk.handoff || {};
       const form = served() && (why === "tests" || why === "run");  // the page has the form for the results: no message to teach (the form says it)
-      const words = t("desk.wait." + why + (form ? ".form" : ""), {env: handed.env || "", what: handed.detail || "", branch: desk.branch || ""});
+      const words = isStopping(why, desk.waiting_kind) ? t("desk.wait.cancelled.stopping") : t("desk.wait." + why + (form ? ".form" : ""), {env: handed.env || "", what: handed.detail || "", branch: desk.branch || ""});
       return {title: desk.waiting.charAt(0).toUpperCase() + desk.waiting.slice(1), hint: why === "stopped" ? "" : words, tip: why === "stopped" ? words : "",  // 1.9.5 (U-h): "Read what the agent wrote and answer it" is what the Answer button already says; the others are what to do and stay
         prompt: why.startsWith("go-") ? t("desk.go." + why.slice(3) + (why === "go-req" ? REQ_NEXT(desk.kind) : "")) : form ? "" : why === "tests" ? t("desk.tests.prompt") : why === "run" ? t("desk.run.prompt", {env: handed.env || ""}) : ""};
     }
@@ -1498,8 +1499,8 @@
   function waitedLine() {
     if (desk.waited_s === null || desk.waited_s === undefined) return null;
     const from = saved ? NaN : Date.parse(desk.waiting_from);
-    if (isNaN(from)) return h("span", {class: "sub tk-waited"}, t("desk.waited", {time: clock(desk.waited_s)}));
-    const [before, after] = t("desk.waited", {time: "\n"}).split("\n");
+    if (isNaN(from)) return h("span", {class: "sub tk-waited"}, t(waitedKey(), {time: clock(desk.waited_s)}));
+    const [before, after] = t(waitedKey(), {time: "\n"}).split("\n");
     Status.clock();
     return h("span", {class: "sub tk-waited st-run", "data-since": String(from)}, before, h("span", {class: "st-time"}, clock(Math.max(0, Math.floor((Date.now() - from) / 1000)))), after);  // the steady page keeps an old `waited_s`
   }
@@ -2038,7 +2039,7 @@
     paintErr();
     const onLive = current === "live" && hasStream();
     if (typeof LIVE !== "undefined" && served()) {
-      LIVE.config({task: desk.task, chat, held: (desk.outbox || []).filter((item) => !item.moved_on).map((item) => ({command: item.command, calls: item.calls})), gates: ((desk.trace && desk.trace.entries) || []).filter((entry) => entry.kind === "gate" && !entry.source && entry.command).slice(-60).map((entry) => ({call_id: entry.call_id, command: entry.command, how: entry.decision === "held" ? "held" : "refused", reason: entry.reason || "", at: entry.at})), approved: (desk.approved || []).map((item) => ({command: item.command, calls: item.calls})), off: desk.status === "open" && !desk.past ? "" : desk.status || "closed", answer: (desk.outbox || []).some((item) => item.agent === "wait"), starting: startingNow()});
+      LIVE.config({task: desk.task, chat, halt: desk.halt || null, held: (desk.outbox || []).filter((item) => !item.moved_on).map((item) => ({command: item.command, calls: item.calls})), gates: ((desk.trace && desk.trace.entries) || []).filter((entry) => entry.kind === "gate" && !entry.source && entry.command).slice(-60).map((entry) => ({call_id: entry.call_id, command: entry.command, how: entry.decision === "held" ? "held" : "refused", reason: entry.reason || "", at: entry.at})), approved: (desk.approved || []).map((item) => ({command: item.command, calls: item.calls})), off: desk.status === "open" && !desk.past ? "" : desk.status || "closed", answer: (desk.outbox || []).some((item) => item.agent === "wait"), starting: startingNow()});
       LIVE.want("tab", onLive);
       LIVE.visible(onLive);
     }

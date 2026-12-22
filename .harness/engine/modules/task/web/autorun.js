@@ -108,11 +108,11 @@ const AUTORUN = (function () {
     return tag(t("desk.autorun.result." + result), result === "done" ? "good" : result === "failed" ? "bad" : result === "parked" ? "hot" : "good run");
   }
 
-  function rowNode(item, asOf) {
+  function rowNode(item, asOf, stopping) {
     const seconds = secondsOf(item.start, item.end || asOf);
     const tr = h("tr", {tabindex: "0", role: "button", title: t("desk.autorun.row.tip"), "data-call": item.call},
       h("td", {class: "n"}, item.step === null || item.step === undefined ? t("desk.autorun.row.nostep") : item.step),
-      h("td", {class: "t", title: item.text}, item.text), h("td", {class: "m opt", title: item.model}, item.model), h("td", null, resultTag(item.result)),
+      h("td", {class: "t", title: item.text}, item.text), h("td", {class: "m opt", title: item.model}, item.model), h("td", null, resultTag(stopping && item.result === "running" ? "stopping" : item.result)),
       h("td", {class: "num opt", title: t("desk.autorun.held.tip")}, item.held || ""), h("td", {class: "num opt", title: t("desk.autorun.denied.tip")}, item.denied || ""),
       h("td", {class: "num"}, seconds === null ? "-" : clock(seconds)), h("td", {class: "num opt"}, item.credits === null || item.credits === undefined ? "" : credits(item.credits)));
     const open = () => { if (watching.onTrace) watching.onTrace(item); };
@@ -126,7 +126,7 @@ const AUTORUN = (function () {
     const head = h("tr", null, h("th", null, t("desk.autorun.col.step")), h("th", null, ""), h("th", {class: "opt"}, t("desk.autorun.col.model")), h("th", null, t("desk.autorun.col.result")), h("th", {class: "opt", title: t("desk.autorun.held.tip")}, t("desk.autorun.col.held")),
       h("th", {class: "opt", title: t("desk.autorun.denied.tip")}, t("desk.autorun.col.denied")), h("th", null, t("desk.autorun.col.time")), h("th", {class: "opt"}, t("desk.autorun.col.credits")));
     const box = h("details", {class: "ar-steps", open: watching.steps ? "" : null}, h("summary", {title: t("desk.autorun.steps.tip")}, t("desk.autorun.steps", {n: card.rows.length + card.rows_cut})),
-      h("div", {class: "ar-rows", "data-keep": "ar-rows"}, h("table", null, h("thead", null, head), h("tbody", null, card.rows.slice().reverse().map((item) => rowNode(item, card.as_of))))),
+      h("div", {class: "ar-rows", "data-keep": "ar-rows"}, h("table", null, h("thead", null, head), h("tbody", null, card.rows.slice().reverse().map((item) => rowNode(item, card.as_of, card.stopping))))),
       card.rows_cut ? h("p", {class: "sub ar-cut"}, t("desk.autorun.cut", {n: card.rows_cut})) : null);
     box.addEventListener("toggle", () => { watching.steps = box.open; });
     return box;
@@ -376,7 +376,7 @@ const AUTORUN = (function () {
     const on = card.autorun === "on";
     const timeTip = [t("desk.autorun.relay.tip") + t("board.colon") + t("desk.autorun.relay", {n: card.relay || 0}), t("desk.autorun.pushed.tip.n", {n: card.pushed || 0}), t("desk.autorun.pits.tip") + t("board.colon") + t("desk.autorun.pits", {n: card.pits || 0})].join("\n");
     const left = h("span", {class: "fact ar-more", tabindex: "0", title: timeTip}, icon(CLOCK, 13), t("desk.autorun.relay", {n: card.relay || 0}));  // AUTORUN-API: no time or step cap any more
-    const name = on ? t("desk.sa.ar") : card.autorun === "questions" ? t("desk.sa.run.waiting") : card.stopped ? t("desk.sa.run.stopped") : t("desk.sa.run.ended");
+    const name = on ? t("desk.sa.ar") : card.autorun === "questions" ? t("desk.sa.run.waiting") : card.stopping ? t("desk.sa.run.stopping") : card.stopped ? t("desk.sa.run.stopped") : t("desk.sa.run.ended");
     const head = h("div", {class: "ar-head"}, h("b", {class: "ar-name"}, name), stepBar(card), creditsFact(card), left, questionsMark(card, on),
       h("span", {class: "ar-sp"}), on ? stopButton(card) : null);
     const out = [head];
@@ -389,6 +389,7 @@ const AUTORUN = (function () {
     }
     for (const note of card.notes || []) out.push(h("p", {class: "ar-warn"}, plainWords(note)));
     if (!on && card.stopped) out.push(h("p", {class: "ar-why"}, h("b", null, t("desk.autorun.why", {why: plainWords(card.stopped.text)})), card.stopped.detail ? h("span", {class: "sub"}, " · " + card.stopped.detail) : null));
+    if (!on && card.stopping) out.push(h("p", {class: "ar-why sub"}, card.stopping.step ? t("desk.sa.run.ending", {n: card.stopping.step}) : t("desk.sa.run.ending.any")));
     if (!on) { const blocked = blockedNode(card); if (blocked) out.push(blocked); }
     out.push(...questionsNode(card));
     if (card.questions_total && !(Array.isArray(card.questions) && card.questions.length)) out.push(h("p", {class: "ar-q sub"}, h("a", {href: "#files", title: t("desk.autorun.questions", {n: card.questions_open}) + "\n" + (card.questions_file || ""), class: "ar-qlink"}, t("desk.autorun.questions.file"))));  // the count is the head's mark (RULES 6); here the way to the file

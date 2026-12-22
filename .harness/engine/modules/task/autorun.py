@@ -390,6 +390,109 @@ def stop_in(data: Dict[str, Any], why: str, detail: str = "") -> None:
     task_ops.note(data, "autorun-off", say("note.detail", what=say(f"autorun.why.{why}"), detail=detail) if detail else say(f"autorun.why.{why}"))
 
 
+HALT_AGENTS = 500  # ids of the subagents started after a halt was lifted
+
+
+def halt(root: Path, task: str, on: bool = True) -> Any:
+    """K1 (walk of 2026-12-21): the person pressed a Stop (the chat's, or the run card's). Copilot CLI stops the main chat's turn only: a worker that runs goes on. While the halt stands, every tool call of a
+    subagent of the task is refused (`halted`) and the refusal asks the extension to cancel the session's running subagents; a worker that ends now is recorded `stopped`, not `done`. `on=False` lifts it (`lift`).
+    Returns what the task held before (`restore` puts it back). A helper: it never raises."""
+    try:
+        with task_ops.locked(root, task) as data:
+            before = data.get("halt")
+            if on:
+                data["halt"] = {"at": utc_now()}
+            else:
+                lift(data)
+            return before
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def restore(root: Path, task: str, before: Any) -> None:
+    """The stop did not go out: the halt is what it was before (`halt` returned it). A helper: it never raises."""
+    try:
+        with task_ops.locked(root, task) as data:
+            if before is None:
+                data.pop("halt", None)
+            else:
+                data["halt"] = before
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def lift(data: Dict[str, Any]) -> None:
+    """The person started again (a new turn of the main chat, the task picked up in a chat): the subagents started from now on run. The ones that ran before the stop stay refused (`halted`): a worker still
+    thinking when the person typed must not write once its next call comes."""
+    found = data.get("halt")
+    if not isinstance(found, dict):
+        data.pop("halt", None)  # an old mark (a time): nothing to keep
+        return
+    if not found.get("lifted"):
+        found["lifted"] = utc_now()
+        found["fresh"] = []
+
+
+def note_fresh(data: Dict[str, Any], agent_id: str) -> None:
+    """A subagent started after the halt was lifted: it is not one the person stopped."""
+    found = data.get("halt")
+    if isinstance(found, dict) and found.get("lifted") and agent_id:
+        found["fresh"] = ([item for item in found.get("fresh") or [] if item != agent_id] + [agent_id])[-HALT_AGENTS:]
+
+
+def standing(data: Dict[str, Any]) -> bool:
+    """The person stopped the run and has not started again."""
+    found = data.get("halt")
+    return bool(found) and not (isinstance(found, dict) and bool(found.get("lifted")))
+
+
+def stopping(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The person pressed Stop and a worker has not ended yet: `{"step"}`, the step of the oldest one (None: the call names none). None: nothing is ending."""
+    ending = open_workers(data) if standing(data) else []
+    return {"step": ending[0].get("step")} if ending else None
+
+
+def halt_shown(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The person's last Stop, for the task page: `at`, `lifted` (when they started again, or "") and `stopping`. A worker's card in Live that ended between the two was stopped by the person, it did not fail."""
+    found = data.get("halt")
+    if not isinstance(found, dict) or not found.get("at"):
+        return None
+    return {"at": str(found["at"]), "lifted": str(found.get("lifted") or ""), "stopping": stopping(data) is not None}
+
+
+def halted(data: Dict[str, Any], agent_id: str = "") -> bool:
+    """Is a subagent's call (`agent_id`: its id, when the host gives one) one the person stopped? A standing halt stops every one. A lifted one stops only a subagent with an id that did not start after it
+    (a subagent with no id cannot be told apart: it runs), however long its last call took."""
+    if standing(data):
+        return True
+    found = data.get("halt")
+    return isinstance(found, dict) and bool(agent_id) and agent_id not in (found.get("fresh") or [])
+
+
+def end_halted(root: Path, task: str) -> None:
+    """The person stopped the run: its open worker and mapper calls are over (`stopped`). A subagent the extension cancels has no SubagentStop on Copilot CLI (rig, 2026-12-21), so without this its call stays
+    open and the worker of the next run is refused as "still running". Called at the first refused call, and when the person starts again. A helper: it never raises."""
+    from . import readers
+
+    ended: List[Dict[str, Any]] = []
+    try:
+        seen = tasks.read(root, task)
+        if not has_calls(seen) and not readers.open_count(seen):
+            return
+        with task_ops.locked(root, task) as data:
+            run = data.get("autorun")
+            if isinstance(run, dict):
+                calls = calls_of(run)
+                ended = [found for found in (subcalls.finish(calls, key, "halt", "stopped") for key in list(subcalls.valid(calls))) if found is not None]
+                release(run, [call.get("n") for call in ended])
+            if readers.open_count(data):
+                readers.calls_in(data).clear()
+    except Exception:  # noqa: BLE001
+        return
+    for call in ended:
+        write_end(root, task, call, reply=False)
+
+
 def stop_at_limit(root: Path, task: str) -> None:
     """The task's Credits limit is reached (`subagents.py`): a run that is on ends, with the reason `budget`. A helper: it never raises into a hook."""
     try:
@@ -1345,6 +1448,9 @@ def changed_files(root: Path, task: str, tally: Dict[str, Any]) -> List[str]:
 
 def reply_result(message: str, stop_reason: str = "") -> str:
     """`done`, `parked` (a `QUESTION:` line without a way taken: `took: none`, or no `took:`) or `failed` (the engine says the call ended in error)."""
+    lines = [line.strip() for line in str(message or "").splitlines() if line.strip()]
+    if str(stop_reason or "").strip().lower() == "stopped" or (lines and lines[-1] == "STOPPED"):
+        return "stopped"  # K1: the person stopped the run while this call ran (`halt`); a refused worker ends its reply with `STOPPED`
     if str(stop_reason or "").strip().lower() in FAILED_STOPS:
         return "failed"
     found = REPLY_QUESTION.search(str(message or ""))

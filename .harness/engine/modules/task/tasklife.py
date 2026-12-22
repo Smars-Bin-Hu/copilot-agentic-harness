@@ -683,7 +683,7 @@ def waiting(root: Path, task: str, data: Dict[str, Any]) -> Dict[str, str]:
         if mark.get("why") in GO_MARKS:
             return {"why": str(mark["why"]), "since": str(mark["since"])}  # approved on a page or in a terminal; the agent is not told yet
         if mark.get("why") == "cancelled":
-            return {"why": "cancelled", "since": str(mark["since"])}  # kept through a question turn (`handler.keep_cancel`): Copilot's record has a newer prompt then
+            return {"why": "cancelled", "since": str(mark["since"]), "kind": cancel_kind(data)}  # kept through a question turn (`handler.keep_cancel`): Copilot's record has a newer prompt then
         if mark.get("why") == "accept":
             return {"why": "accept", "since": str(mark["since"])}  # the agent delivered and stopped: the person accepts the work, or says not yet (1.7.38)
         run = data.get("autorun") if isinstance(data.get("autorun"), dict) else {}
@@ -693,8 +693,13 @@ def waiting(root: Path, task: str, data: Dict[str, Any]) -> Dict[str, str]:
         return {"why": "stopped", "since": str(mark["since"])}
     cancelled = cancelled_at(data)
     if cancelled:
-        return {"why": "cancelled", "since": cancelled}
+        return {"why": "cancelled", "since": cancelled, "kind": cancel_kind(data)}
     return {"why": "", "since": ""}
+
+
+def cancel_kind(data: Dict[str, Any]) -> str:
+    """`stopping` while a worker the person stopped has not ended: the page says "Stopping", not yet "Cancelled, waits for you"."""
+    return "stopping" if autorun.stopping(data) else ""
 
 
 def came_back_after(data: Dict[str, Any], ended: Dict[str, Any]) -> bool:
@@ -951,7 +956,7 @@ def waiting_text(data: Dict[str, Any], why: str, kind: str = "") -> str:
     if after:  # the promote left it waiting: where the work is says it
         key = "task.waiting.accept." + after
         return messages.text(key)
-    text = messages.text(f"task.waiting.{why}.{kind}" if why == "outbox" and kind in ("git", "terminal") else f"task.waiting.{why}")
+    text = messages.text(f"task.waiting.{why}.{kind}" if (why == "outbox" and kind in ("git", "terminal")) or (why == "cancelled" and kind == "stopping") else f"task.waiting.{why}")
     if why in HANDOFFS and (data.get("handoff") or {}).get("env"):
         text += say("note.brackets", text=data["handoff"]["env"])
     if why == "autorun":

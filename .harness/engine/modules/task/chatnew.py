@@ -126,8 +126,8 @@ def validate(root: Any, data: Dict[str, Any], models: List[Dict[str, Any]], wait
     tier = text_field(data, "tier")  # the Quick switch of New task: "light" (TASK.md only: no requirement to confirm, no plan) or "" (the kind's own tier)
     if tier not in ("", "light"):
         raise refusal("tier")
-    if tier and kind in tasks.WRITES_BACK:  # a light task has no DEV/: a kind that changes a repository cannot be light
-        raise refusal("tier.writes", kind=kind)
+    if tier and kind not in tasks.QUICK_KINDS:
+        raise refusal("tier.kind")
     source = text_field(data, "source")
     if source and source not in known_names(root):
         raise refusal("source", source=source)

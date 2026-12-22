@@ -24,6 +24,7 @@ KINDS = ("qa", "rca", "design", "dev", "fix", "test", "kb", "other")  # other: f
 TIERS = ("light", "medium", "full")
 DEFAULT_TIER = {"qa": "light", "rca": "medium", "design": "medium", "dev": "full", "fix": "full", "test": "full", "kb": "full", "other": "medium"}
 WRITES_BACK = ("dev", "fix", "kb")  # the kinds that have a plan, DEV/, a diff and a promote (web/desk.js has its twin)
+QUICK_KINDS = ("other",)  # the kinds New task offers Quick (light) for (web/chat.js LIGHT_KINDS is its twin): only here does it save a step, the confirmation of REQ.md; elsewhere it would only take folders away
 NO_REQ_KINDS = ("fix", "test")  # 2026-12-14: a full task with no REQ.md and nothing to confirm. A fix: the finding or the person's sentence is the requirement, the defect the plan names is fixed and a record shows it. A test (2026-12-21): TEST-GUIDE.md is what is judged; it has no plan either
 TASK_FILE = "TASK.md"
 TODO_FILE = "TODO.md"

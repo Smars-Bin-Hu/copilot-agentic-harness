@@ -3695,7 +3695,7 @@
   "create.refused.title.bad": "The display name must be one line, with no control characters.",
   "create.refused.kind": "The kind must be one of: {kinds}.",
   "create.refused.tier": "The tier must be light or left out.",
-  "create.refused.tier.writes": "A {kind} task changes a repository, so it cannot be Quick (light).",
+  "create.refused.tier.kind": "Only an Other task can be Quick (light).",
   "create.refused.source": "There is no task `{source}` to fork from.",
   "create.follow.lost": "Not sent: {text}. The chat did not stop within an hour. Type it in the chat.",
   "create.refused.skill": "There is no skill {skill} in this copy of the harness.",

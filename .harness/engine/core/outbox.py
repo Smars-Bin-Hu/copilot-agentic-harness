@@ -20,7 +20,7 @@ from typing import Any, Dict, Optional
 import sys
 from typing import Callable, List
 
-from . import approval, approvals, config, copilot_events, messages, pinfiles, tasks
+from . import approval, approvals, config, messages, pinfiles, tasks
 from .paths import cli_command, utc_now
 from .state import atomic_write, state_lock
 from .systems import place, verb_word
@@ -213,6 +213,8 @@ GONE_SHOW_S = 30  # the page says so this long
 
 
 def _seconds(stamp: Any) -> float:
+    from . import copilot_events  # loaded here, as in `turn_over`: every module costs a hook process and `harness` (test_cli_imports)
+
     return copilot_events.seconds(stamp) or 0.0
 
 
@@ -234,6 +236,8 @@ def turn_over(root: Path, task: str) -> bool:
     mark_ = data.get("waiting")
     if data.get("status") != "open" or isinstance(mark_, dict) and mark_.get("why") != "asking":  # `asking` is a question within the turn
         return True
+    from . import copilot_events
+
     events = copilot_events.events_path(str(data.get("session_id") or ""))
     return events is not None and bool(copilot_events.cancelled_at(events))
 

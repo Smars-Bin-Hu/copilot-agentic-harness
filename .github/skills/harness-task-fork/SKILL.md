@@ -32,7 +32,7 @@ specificTo: generic
    | test → dev | `TEST/` (defects that are really new work: the new requirement comes from them), the results of each environment |
    | rca → dev, design → dev | `RCA.md` or the design, `REQ/` (the user's documents) |
 
-4. Write the new task's `REQ.md` from those files and from what the user asked now. It needs the user's confirmation like any requirement: do not fill in the confirmation line. A `fix` has no `REQ.md`: name the defect at the top of `PLAN.md`.
+4. Write the new task's `REQ.md` from those files and from what the user asked now. Do not fill in the confirmation line: only the user does, and a `rca`, `design` or `qa` needs no confirmation. A `fix` has no `REQ.md`: name the defect at the top of `PLAN.md`.
 5. Go on as `harness-my-task` says for the new kind (plan, test guide, and so on). The old task stays as it is: do not ask whether to close it (the user decides on the board, [how a task ends](../harness-my-task/SKILL.md)).
 
 ## Gotchas

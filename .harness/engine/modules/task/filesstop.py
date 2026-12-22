@@ -119,7 +119,7 @@ def lapsed(root: Path, task: str, data: Dict[str, Any], docs: set) -> List[str]:
     out: List[str] = []
     plan_was = bool((data.get("plan") or {}).get("approved_sha256"))
     plan_lapsed = plan_was and data.get("kind") != "test" and not tasks.plan_approved(root, task, data)  # a test task writes nothing back: its plan is not asked for
-    if "req" in docs and task_ops.req_state(root, task) == "changed":
+    if "req" in docs and tasks.needs_req(data) and task_ops.req_state(root, task) == "changed":  # an RCA the person confirmed anyway: nothing waits for it again
         also = say("files.lapsed.req.plan") if plan_lapsed and "plan" not in docs else ""
         out.append(say("files.lapsed.req", req=f"{task}/{tasks.REQ_FILE}", plan=also))
     if "plan" in docs and plan_lapsed:

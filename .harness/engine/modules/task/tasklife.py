@@ -638,7 +638,7 @@ def waiting(root: Path, task: str, data: Dict[str, Any]) -> Dict[str, str]:
         return {"why": "asking", "since": str(asking["since"])}  # the agent waits in the tool that asks the person (1.7.20): this comes first; held calls can still be approved meanwhile
     if state == "partial":
         return {"why": "recover", "since": last_event(data, "promote-partial") or updated}
-    if data.get("kind") != "test" and tasks.plan_digest(root, task) and not tasks.plan_approved(root, task, data) and task_ops.req_state(root, task) in ("open", "changed"):
+    if data.get("kind") != "test" and tasks.plan_digest(root, task) and not tasks.plan_approved(root, task, data) and task_ops.req_waits(root, task, data):
         try:
             written = datetime.fromtimestamp((tasks.task_dir(root, task) / tasks.REQ_FILE).stat().st_mtime, timezone.utc).isoformat()
         except OSError:
@@ -663,7 +663,7 @@ def waiting(root: Path, task: str, data: Dict[str, Any]) -> Dict[str, str]:
         pass
     mark = data.get("waiting")
     held = held_waits(root, task, data)
-    req_waits = tasks.needs_req(data) and not tasks.plan_approved(root, task, data) and task_ops.req_state(root, task) in ("open", "changed")
+    req_waits = not tasks.plan_approved(root, task, data) and task_ops.req_waits(root, task, data)
     if isinstance(mark, dict) and mark.get("why") == "accept" and mark.get("since") and isinstance(data.get("deliver"), dict) and data.get("status") == "open" and not held and not req_waits:
         return {"why": "accept", "since": str(mark["since"])}  # delivered: the person accepts the work. A call held for an answer still comes first, and (1.9.32) so does a requirement a full task stands on that is not confirmed: work is not accepted on it (`accept.deliver` refuses it too)
     if req_waits:

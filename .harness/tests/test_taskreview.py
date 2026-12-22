@@ -918,6 +918,42 @@ class CheckpointTests(ReviewCase):
         self.check(PASS, 3)
         self.assertTrue(taskreview.satisfied(self.root, JOB, task_ops.read(self.root, JOB)))
 
+    FINISHED = "# TODO\n\n- [x] a [check]\n- [x] b\n- [x] c [check]\n- [x] d [check]\n- [x] e\n"  # checkpoints after 1, 3, 4 and 5 (the last)
+
+    def test_finished_work_is_checked_once_as_a_whole_without_a_run(self) -> None:
+        """2026-12-22, a real task: 5 finished steps with 3 `[check]` called 4 reviewers, and only the last one counted for the promote."""
+        self.job(1)
+        self.plan(self.FINISHED)
+        started = taskreview.start(self.root, JOB, whole=True)
+        self.assertEqual(started["checkpoint"], 5)
+        self.assertEqual(self.call(), {})
+        self.answer(PASS)
+        data = task_ops.read(self.root, JOB)
+        self.assertEqual(self.marks(), [5])
+        self.assertTrue(taskreview.satisfied(self.root, JOB, data))
+        self.assertFalse(taskreview.needs_check(self.root, JOB, data))
+        self.assertNotIn("--checkpoint", taskreview.next_text(self.root, JOB, data), "no stage is asked for afterwards")
+
+    def test_a_stage_that_failed_is_followed_by_the_whole_check(self) -> None:
+        """A task that was in the middle of its stages at the upgrade, or a stage checked by name."""
+        self.job(1)
+        self.plan(self.FINISHED)
+        self.check(FAIL, 4)
+        said = taskreview.next_text(self.root, JOB, task_ops.read(self.root, JOB))
+        self.assertIn("verdict.md", said, "fix what it found")
+        self.assertNotIn("--checkpoint", said)
+        self.result("the fix")
+        self.assertEqual(self.start()["checkpoint"], 5)
+
+    def test_a_run_of_autorun_still_checks_stage_by_stage(self) -> None:
+        self.job(1)
+        self.plan(self.FINISHED)
+        with task_ops.locked(self.root, JOB) as data:
+            data["autorun"] = {"state": "on"}
+        data = task_ops.read(self.root, JOB)
+        self.assertIn("--checkpoint 1", taskreview.next_text(self.root, JOB, data))
+        self.assertEqual(taskreview.due(data, taskreview.checkpoints(self.root, JOB, data))["after"], 1)
+
     def test_parked_checkpoints_are_read_from_parked_at(self) -> None:
         self.job(1)
         self.plan()
@@ -1100,10 +1136,13 @@ class ScopeTests(ReviewCase):
             self.assertIn(key, words.table("zh"))
             self.assertNotEqual(words.table("zh")[key], words.table("en")[key])
 
-    def test_parked_steps_do_not_stop_the_whole_check_and_neither_does_a_plan_without_steps(self) -> None:
+    def test_parked_steps_hold_the_whole_check_and_a_stage_can_be_checked_by_name(self) -> None:
+        """The rule of the skill `harness-my-task`: a `[?]` step holds the check of the finished work. Until 2026-12-22 the first stage was checked in its place."""
         self.job(1)
         self.plan(self.PLAN3.replace("[ ]", "[?]"))
-        self.assertTrue(self.start()["round"])
+        self.assertIn("[?]", self.refused("task", "review", "start"))
+        self.assertEqual(self.review_state()["rounds"], [], "no check is used")
+        self.assertEqual(self.start(1)["checkpoint"], 1)
 
     def test_a_plan_with_no_steps_checks_as_before(self) -> None:
         self.job(1)

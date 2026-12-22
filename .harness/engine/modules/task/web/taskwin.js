@@ -119,7 +119,7 @@ const TASKWIN = (function () {
     if (guard && ["lost", "unjudged"].includes(guard.state)) return {kind: "stop", word: stateWord("error"), waits: null, why: guard.reason || ""};
     if (info.state === "error" || info.state === "broken") return {kind: "stop", word: info.word, waits: null, why: ""};
     if (row.status === "open" && info.state === "waiting") {
-      const why = info.promoted ? info.long : whyWord(row.waiting_why, row.promoted_wait);
+      const why = info.promoted ? info.long : whyWord(row.waiting_why, row.promoted_wait, row.waiting_kind);
       return {kind: heldCall(row) ? "held" : "wait", word: info.word, waits: typeof row.waited_s === "number" ? row.waited_s : null, why};
     }
     if (row.status === "closed" || info.state === "closed") return {kind: "done", word: stateWord("closed"), waits: null, why: ""};

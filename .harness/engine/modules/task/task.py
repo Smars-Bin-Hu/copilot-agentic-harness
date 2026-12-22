@@ -257,6 +257,12 @@ def attach(root: Path, raw_task: str, session_id: str, surface: str = "vscode", 
             if data.get("tier") == "full":
                 tasks.dev_dir(root, task).mkdir(parents=True, exist_ok=True)
             data["updated_at"] = utc_now()
+            halted = False
+            if data.get("halt"):
+                from . import autorun  # noqa: PLC0415 - it needs this module
+
+                halted = autorun.standing(data)  # a halt lifted before is over: the workers that run now are not the stopped ones
+                autorun.lift(data)  # K1: the task picked up in a chat (a new chat after a Stop): its subagents from now on run
             atomic_write(path, data)
         state["active_task"] = task
         state.pop("after_review", None)  # a task picked up ends the checks after the close this session was doing (1.8.18)
@@ -271,6 +277,8 @@ def attach(root: Path, raw_task: str, session_id: str, surface: str = "vscode", 
                 head["ticked"] = autorunfiles.loose_ticks(root, task)
             except Exception:  # noqa: BLE001 - not known: no tick of this turn is taken
                 head.pop("ticked", None)
+    if halted:
+        autorun.end_halted(root, task)
     notify.changed(root, name_of(task))  # 1.9.x: `task open` wrote task.json and told nobody; the board watches that file slowly now (the notice names the folder; never raises)
     if left:
         let_go_chat(root, left, name_of(task))

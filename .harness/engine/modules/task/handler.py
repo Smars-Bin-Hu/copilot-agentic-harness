@@ -389,6 +389,12 @@ def on_user_prompt(event: HookEvent, ctx: Context) -> Optional[Decision]:
         mark_waiting(ctx, data, False)  # the person answered (and what was delivered is not, any more)
     if data is not None:
         wait_new_turn(ctx, data)
+        if data.get("halt") and not event.agent_id:  # (a subagent's own first prompt is not the person)
+            from . import autorun
+
+            if autorun.standing(data):
+                autorun.halt(ctx.root, data["task"], on=False)  # K1: a new turn of the main chat: the person started again (the subagents of before the stop stay refused)
+                autorun.end_halted(ctx.root, data["task"])  # and hold no worker of the new run back
         try:  # the restore point a rewind goes back to (1.6.109); a point that cannot be taken never holds up the message
             from . import rewind
 
@@ -525,6 +531,18 @@ def worker_call(event: HookEvent, ctx: Context, data: Dict[str, Any]) -> Optiona
 
 def on_subagent_start(event: HookEvent, ctx: Context) -> Optional[Decision]:
     from . import taskreview
+
+    started = open_task(ctx) if event.agent_id and not event.checker else None
+    if started is not None and isinstance(started.get("halt"), dict) and started["halt"].get("lifted"):
+        from . import task as task_ops
+
+        try:
+            with task_ops.locked(ctx.root, started["task"]) as fresh:
+                from . import autorun
+
+                autorun.note_fresh(fresh, event.agent_id)  # K1: started after the person started again: not one they stopped
+        except Exception:  # noqa: BLE001 - a helper
+            pass
 
     if event.agent_type.strip().lower() == readers.AGENT:
         found = open_task(ctx)
@@ -1004,7 +1022,7 @@ def on_subagent_stop(event: HookEvent, ctx: Context) -> Optional[Decision]:
     from . import autorun
 
     message, stop = reply_of(event.raw)
-    autorun.ledger_end(ctx.root, data["task"], message, stop, event.agent_id)
+    autorun.ledger_end(ctx.root, data["task"], message, "stopped" if autorun.halted(data, event.agent_id) else stop, event.agent_id)  # K1: a call the person stopped is not `done`
     return None
 
 
@@ -1016,7 +1034,7 @@ def worker_child_stop(ctx: Context, event: HookEvent) -> None:
         from . import autorun
 
         message, stop = reply_of(event.raw)
-        autorun.on_child_stop(ctx.root, data["task"], event.session_id, message, stop)
+        autorun.on_child_stop(ctx.root, data["task"], event.session_id, message, "stopped" if autorun.halted(data, event.agent_id) else stop)  # K1
 
 
 def on_stop(event: HookEvent, ctx: Context) -> Optional[Decision]:
@@ -1056,7 +1074,29 @@ def on_stop(event: HookEvent, ctx: Context) -> Optional[Decision]:
     return Decision(block=True, reason="\n".join(item.reason for item in blocks), facts=facts)
 
 
+def halted_call(event: HookEvent, ctx: Context) -> Optional[Decision]:
+    """K1: a tool call of a subagent (worker, reviewer, mapper) of a task the person stopped (`autorun.halt`) is refused until the main chat's next turn, and the refusal asks the extension to cancel the
+    session's running subagents (`harnessStopWorkers`). The call that already runs ends; nothing after it does. A subagent is a session of its own (VS Code), or a call that names its agent (Copilot CLI: the
+    parent's session id and `agentId`)."""
+    if event.event != "PreToolUse" or not (is_subagent_session(ctx) or event.agent_id) or ctx.admin:
+        return None
+    data = open_task(ctx)
+    if data is None or not data.get("halt"):
+        return None
+    from . import autorun
+
+    if not autorun.halted(data, event.agent_id):
+        return None
+    standing = autorun.standing(data)
+    if standing:
+        autorun.end_halted(ctx.root, data["task"])  # the cancelled subagent sends no SubagentStop
+    return Decision(permission="deny", reason=say("autorun.deny.halted"), facts={"kind": "halted"}, stop_workers=standing)  # lifted: the cancel takes every subagent of the session, the new ones too
+
+
 def handle(event: HookEvent, ctx: Context) -> Optional[Decision]:
+    halted = halted_call(event, ctx)
+    if halted is not None:
+        return halted
     if event.event == "PostToolUseFailure":  # a call that failed to start has no SubagentStop
         if event.tool_kind == "subagent" and not is_subagent_session(ctx) and not ctx.admin:
             if event.subagent_target.strip().lower() == WORKER:

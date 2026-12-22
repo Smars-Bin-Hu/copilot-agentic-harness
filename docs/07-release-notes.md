@@ -19,6 +19,7 @@ To see which version you have: `harness --version`.
 
 ### Fixed
 
+- **An RCA, a design or a Q&A is delivered without a confirmed requirement on every tier.** One raised to the full tier (for autorun, or for a script that runs on a server) was refused at `task deliver`, and its plan could not be approved, until you confirmed `REQ.md`, which nobody had asked you for. The kind of task decides now, not the tier. A plan still needs your approval, and a requirement that changes after it still ends that approval. Development, test and knowledge base tasks on the full tier and tasks of kind Other wait for your confirmation as before.
 - On Windows with only `py`, or only the Store's stand-in for Python, the Programs page of the setup guide now says that `python` is missing and what to do.
 
 ## 1.9.52 (2026-12-22)

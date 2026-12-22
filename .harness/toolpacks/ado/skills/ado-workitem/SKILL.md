@@ -49,7 +49,12 @@ ado tags                  the tags in use
 
 **A comment is Markdown**: `ado comment` sends the text as Markdown, as written. Headings, lists, `code`, tables and links show on the item; write no HTML. `--description` of `update` and `create` is not Markdown: its lines are kept, nothing else is formatted.
 
-**Test result as a comment**: write the result (what was run, what came back, the evidence ids E1, E2 of `generic-evidence-run`) into a new file in `OUT/ado/<id>/` (as in step 2), then `ado comment <id> --file <that file>`. `ado attach <id> --file <path>` adds a file (a log, a screenshot) when the text is too long. Before `update --state`, read `ado item <id>` and `ado states --type <type>`; a workflow may allow only some moves.
+**What a comment says**: when the user gave the words, send those words. When they asked for an update and gave none, write 3 to 6 short bullets, one line each, that sum up what was done and what came of it. The readers do not know the harness, so none of its words go in: no evidence ids (`E1`), no requirement or test ids (`R1`, `T1`), no round, checkpoint, gate, promote or independent check, no `REQ.md`, `PLAN.md` or path of the task folder. Say the thing itself:
+
+- Not: "E3: R1 passed in RUNS/DEV/results.md, promote done after check round 2."
+- But: "Loaded the two test dates on DEV: all 10 tables have the expected row counts." and "Code is on branch `feature/late_files`, ready for review."
+
+**Test result as a comment**: write what was run, where, and what came back, in the same short bullets, into a new file in `OUT/ado/<id>/` (as in step 2), then `ado comment <id> --file <that file>`. `ado attach <id> --file <path>` adds a file (a log, a screenshot) when the text is too long. Before `update --state`, read `ado item <id>` and `ado states --type <type>`; a workflow may allow only some moves.
 
 ## Gotchas
 

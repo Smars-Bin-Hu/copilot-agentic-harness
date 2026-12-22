@@ -7830,6 +7830,7 @@
   "desk.term.title.plain": "一条终端命令",
   "desk.term.fact.folder": "文件夹",
   "gate.list.sensitive": "它涉及敏感文件名单里的文件（{name}）：密钥、凭据或密码文件",
+  "gate.list.globs": "它有超过 {count} 个通配符：gate 读不完",
   "gate.list.sensitive.tool": "不能用这个工具读：{why}。任务确实需要的话，在终端里读（`cat {path}`）：用户在看板的卡片上批准。",
   "gate.list.inline_unreadable": "用 -c 或 -e 运行的代码以 gate 读不到底的方式启动了另一个程序",
   "gate.list.start_unreadable": "Start-Process 的程序或参数 gate 读不到底",

@@ -9,7 +9,7 @@ from test_boardserve import ServeCase
 from test_intake import xlsx
 
 from core import messages, tasks
-from modules.task import common, intake, taskdesk, taskfileedit, taskfiles, tasklife
+from modules.task import common, intake, openfolder, taskdesk, taskfileedit, taskfiles, tasklife
 from modules.task import task as task_ops
 from modules.task.common import CommandError
 from taskcase import TASK
@@ -230,6 +230,58 @@ class EditTests(FilesCase):
 
 def row(number: int, *cells: str) -> str:
     return f'<row r="{number}">' + "".join(f'<c r="{chr(65 + index)}{number}" t="inlineStr"><is><t>{text}</t></is></c>' for index, text in enumerate(cells)) + "</row>"
+
+
+class OpenFolderTests(FilesCase):
+    """The Files tab opens a folder of the task in Finder or File Explorer (`openfolder.py`). No test opens a real window: `launch` or what it calls is replaced."""
+
+    def test_the_task_folder_and_a_folder_in_it_are_opened_also_closed_or_at_work(self) -> None:
+        with mock.patch.object(openfolder, "launch") as launch, mock.patch.object(tasklife, "at_work", return_value=True):
+            openfolder.show(self.root, TASK, "")
+            openfolder.show(self.root, TASK, "DEV/repo/sql")
+            with task_ops.locked(self.root, TASK) as data:
+                data["status"] = "closed"
+            openfolder.show(self.root, TASK, "REQ/")
+        self.assertEqual([call.args[0] for call in launch.call_args_list], [tasks.task_dir(self.root, TASK) / part for part in ("", "DEV/repo/sql", "REQ")])
+
+    def test_a_file_a_place_outside_and_a_missing_folder_are_not_opened(self) -> None:
+        (self.task / "way").symlink_to(self.root, target_is_directory=True)
+        with mock.patch.object(openfolder, "launch") as launch:
+            for path in ("..", "REQ/../..", ".task", "/", "/tmp", "way", "REQ/brd.md", "NOPE"):
+                with self.assertRaises(CommandError, msg=path) as caught:
+                    openfolder.show(self.root, TASK, path)
+                self.assertNotIsInstance(caught.exception, openfolder.NotOpened, path)
+        launch.assert_not_called()
+
+    def test_each_system_gets_its_own_call(self) -> None:
+        plain, bundle = self.task / "REQ", self.task / "Tool.app"
+        self.assertEqual(openfolder.mac_command(plain), ["/usr/bin/open", str(plain)])
+        self.assertEqual(openfolder.mac_command(bundle), ["/usr/bin/open", "-R", str(bundle)])  # shown, never started
+        with mock.patch.object(openfolder.sys, "platform", "win32"), mock.patch.object(openfolder.os, "startfile", create=True) as start:
+            openfolder.launch(plain)
+            self.assertEqual(openfolder.app(), "explorer")
+        start.assert_called_once_with(str(plain) + openfolder.os.sep)
+        with mock.patch.object(openfolder.sys, "platform", "linux"):
+            self.assertEqual(openfolder.app(), "")
+            self.assertRaises(OSError, openfolder.launch, plain)
+        with mock.patch.object(openfolder.sys, "platform", "darwin"), mock.patch.object(openfolder.subprocess, "run", return_value=mock.Mock(returncode=1)):
+            self.assertRaises(OSError, openfolder.launch, plain)
+
+    def test_the_route_needs_a_paired_browser_and_a_failure_gives_the_path_to_copy(self) -> None:
+        body = {"task": "job1", "path": "REQ"}
+        with mock.patch.object(openfolder, "launch") as launch:
+            status, data, _ = self.request("POST", "/api/folder", body)
+            self.assertEqual((status, data.get("unpaired")), (403, True))
+            launch.assert_not_called()
+            cookie = self.pair()
+            status, data, _ = self.request("POST", "/api/folder", body, cookie=cookie)
+            self.assertEqual((status, data["result"]), (200, {"path": "REQ"}))
+            launch.side_effect = OSError("no")
+            status, data, _ = self.request("POST", "/api/folder", body, cookie=cookie)
+            self.assertEqual((status, data["folder"]), (409, str(tasks.task_dir(self.root, TASK) / "REQ")))
+            status, data, _ = self.request("POST", "/api/folder", dict(body, path="NOPE"), cookie=cookie)
+            self.assertEqual((status, "folder" in data, "NOPE/" in data["error"]), (409, False, True))
+            self.assertEqual(self.request("POST", "/api/folder", dict(body, task="nope"), cookie=cookie)[0], 409)
 
 
 class EncodingTests(unittest.TestCase):

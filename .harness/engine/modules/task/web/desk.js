@@ -2601,6 +2601,40 @@
     return button;
   };
 
+  // Opens a folder of the task in Finder or File Explorer (openfolder.py; `DATA.serve.folder_app` says which one this computer has, "" = no button). It changes nothing, so it is there for a closed task and
+  // while the agent works. The page sends the folder's path from the task folder, "" for the task folder itself.
+  const folderOpen = {busy: null, done: null, error: "", folder: ""};
+  const folderApp = () => (served() && DATA.serve.folder_app) || "";
+  const openTip = (path) => (folderApp() === "finder" ? (path ? t("desk.files.open.finder.in", {path}) : t("desk.files.open.finder")) : path ? t("desk.files.open.explorer.in", {path}) : t("desk.files.open.explorer"));
+  function openFolder(path) {
+    if (folderOpen.busy !== null) return;
+    Object.assign(folderOpen, {busy: path, done: null, error: "", folder: ""});
+    draw(true);
+    SERVE.post("/api/folder", {task: desk.name, path}).then(() => {
+      Object.assign(folderOpen, {busy: null, done: path});
+      draw(true);
+      setTimeout(() => { if (folderOpen.done === path) { folderOpen.done = null; draw(true); } }, 1500);  // the tick, as after a copy
+    }, (error) => {
+      Object.assign(folderOpen, {busy: null, error: (error && error.message) || String(error), folder: (error && error.data && error.data.folder) || ""});
+      draw(true);
+    });
+  }
+  function openFolderButton(path) {
+    if (!folderApp()) return null;
+    const button = smallButton(uiIcon(folderOpen.done === path ? "check" : "folderOpen", 14), () => openFolder(path), openTip(path), "open-folder");
+    button.setAttribute("aria-label", openTip(path));
+    button.disabled = folderOpen.busy !== null;
+    return button;
+  }
+  function openFolderSaid() {
+    if (!folderOpen.error) return null;
+    const close = smallButton("×", () => { folderOpen.error = ""; draw(true); }, t("desk.files.close"), "x");
+    close.setAttribute("aria-label", t("desk.files.close"));
+    const copy = folderOpen.folder ? h("button", {type: "button", class: "act", "data-label": t("desk.files.open.copy")}, t("desk.files.open.copy")) : null;
+    if (copy) copy.addEventListener("click", () => copyCommand(copy, folderOpen.folder));
+    return h("div", {class: "bad open-said", role: "alert"}, h("span", null, folderOpen.error), close, copy);
+  }
+
   // The Scripts tab: the files to run on DEV and the read-only checks. A file opens in place in the viewer of the Files tab (fileView), with its Copy button.
   let scriptOpen = "";
   // What the rows of the calls (callrows.js) take from this page.
@@ -2653,9 +2687,12 @@
       }
       if (!folder) node.files.push(item);
     }
-    // What can be done to a folder, at the end of its line: a file in it, a folder in it, rename, delete.
-    const folderTools = (path) => (may ? h("span", {class: "files-tools"}, smallButton("+", () => newFile(path + "/"), t("desk.files.new.file.in", {path})),
-      fixed(path, true) ? null : [smallButton("✎", () => renameFile(path), t("desk.files.rename")), smallButton("×", () => deleteFile(path), t("desk.files.delete"), "danger")]) : null);
+    // What can be done to a folder, at the end of its line: open it in Finder or File Explorer, a file in it, rename, delete (an earlier round's folder is only opened).
+    const folderTools = (path) => {
+      const change = may && !roundDir(path), show = openFolderButton(path);
+      return change || show ? h("span", {class: "files-tools"}, show, change ? smallButton("+", () => newFile(path + "/"), t("desk.files.new.file.in", {path})) : null,
+        change && !fixed(path, true) ? [smallButton("✎", () => renameFile(path), t("desk.files.rename")), smallButton("×", () => deleteFile(path), t("desk.files.delete"), "danger")] : null) : null;
+    };
     // Like the VS Code explorer: folders first, a folder that holds only one folder is joined with it (d/e/f/), one file per line.
     const walk = (node, depth, parent) => {
       for (const [name, child] of node.dirs) {
@@ -2664,7 +2701,7 @@
         const id = parent + "/" + label, shut = folded.has(id);
         const row = h("button", {type: "button", class: "files-dir", "aria-expanded": shut ? "false" : "true", style: "padding-left:" + depth * 14 + "px"}, (shut ? "▸ " : "▾ ") + label + "/");
         row.addEventListener("click", () => { if (folded.has(id)) folded.delete(id); else folded.add(id); draw(true); });
-        list.push(h("div", {class: "files-line"}, row, roundDir(id.replace(/^\//, "")) ? null : folderTools(id.replace(/^\//, ""))));
+        list.push(h("div", {class: "files-line"}, row, folderTools(id.replace(/^\//, ""))));
         if (!shut) walk(last, depth + 1, id);
       }
       for (const item of node.files) {
@@ -2681,17 +2718,18 @@
       const hint = root ? rootHint(root) : "desk.files.root.top";
       const known = hint !== "desk.files.hint";
       list.push(h("div", {class: "files-line files-root"}, h("span", null, h("strong", null, root ? root + "/" : t("desk.files.top")), known ? h("span", {class: "sub"}, " " + t(hint)) : null),
-        root ? (roundDir(root) ? null : folderTools(root)) : null));
+        root ? folderTools(root) : null));
       walk(node, 1, root);
     }
-    const tools = may ? h("div", {class: "files-new"}, smallButton(t("desk.files.new.file"), () => newFile(open ? folderOf(open.path) : "")), smallButton(t("desk.files.new.folder"), () => newFolder(open ? folderOf(open.path) : ""))) : null;
+    const show = openFolderButton("");
+    const tools = may || show ? h("div", {class: "files-new"}, may ? [smallButton(t("desk.files.new.file"), () => newFile(open ? folderOf(open.path) : "")), smallButton(t("desk.files.new.folder"), () => newFolder(open ? folderOf(open.path) : ""))] : null, show) : null;
     const editing = open && fileEdit.path === open.path;
     const textual = open && ["markdown", "text"].includes(open.kind) && open.size <= 1000000;
     const head = open ? h("div", {class: "round-head files-head"}, h("strong", null, open.path), " ", h("span", {class: "sub"}, size(open.size)),
       may && !editing && !roundDir(open.path) ? h("span", {class: "files-tools on"}, textual ? smallButton(t("desk.files.edit"), () => editFile(open)) : null,
         fixed(open.path, false) ? null : [smallButton(t("desk.files.rename"), () => renameFile(open.path)), smallButton(t("desk.files.delete"), () => deleteFile(open.path), "", "danger")]) : null) : null;
     return [may && working ? h("p", {class: "hint"}, t("desk.files.busy")) : null,
-      h("div", {class: "files"}, h("nav", {class: "files-list", "data-keep": "files-list"}, tools, list),
+      h("div", {class: "files"}, h("nav", {class: "files-list", "data-keep": "files-list"}, tools, openFolderSaid(), list),
         h("div", {class: "files-view"}, head, !editing && fileEdit.error && fileEdit.path === "" ? h("div", {class: "bad"}, SERVE.reasons(fileEdit.error)) : null,
           open ? (editing ? fileEditor(open) : fileView(open)) : h("p", {class: "sub"}, t("desk.files.none"))))];
   }

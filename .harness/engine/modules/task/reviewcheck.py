@@ -111,13 +111,20 @@ def has_run(root: Path, task: str, env: str) -> bool:
     return False
 
 
+def not_run(root: Path, task: str) -> Dict[str, Any]:
+    """The runs the user said not to do (`accept.skip_runs`): `{ENV: {at, why, what}}`."""
+    found = (tasks.read(root, task) or {}).get("not_run")
+    return {str(env).upper(): item for env, item in found.items() if isinstance(item, dict)} if isinstance(found, dict) else {}
+
+
 def missing_runs(root: Path, task: str, items: Optional[Dict[str, Any]] = None) -> List[str]:
     """The environments named by R items that have no file under `RUNS/<env>/` (any case) yet."""
     items = items if items is not None else done_items(root, task)
     if not items["R"]:
         return []
     runs = tasks.task_dir(root, task) / RUNS_DIR
-    envs, anything = set(), False
+    skipped = set(not_run(root, task))
+    envs, anything = set(skipped), bool(skipped)  # K2: a run the user said not to do is not missing (an R item that names no environment: any skip will do, as any file does)
     for path in runs.rglob("*") if runs.is_dir() else []:
         if path.is_file() and not path.is_symlink():
             anything = True

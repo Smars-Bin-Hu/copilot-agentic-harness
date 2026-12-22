@@ -291,10 +291,12 @@ class PlanOnASettledRequirement(TaskCase):
         self.settled("- Which table keeps the history?\n- 2. And for how long?")
         self.assertEqual(tasks.req_open_questions(self.root, TASK), 2)
         self.assertEqual(self.plan(), "deny")
-        for nothing in ("none", "None.", "无", "- none"):
+        for nothing in ("none", "None.", "无", "- none", "- none (all answered in the chat)", "无（都问清了）"):
             self.settled(nothing)
             self.assertEqual((nothing, tasks.req_unclear(self.root, TASK, self.data())), (nothing, ""))
             self.assertEqual(self.plan(), "")
+        self.settled("- None of the documents name the table: which one?")
+        self.assertEqual(tasks.req_open_questions(self.root, TASK), 1, "a question that starts with \"none of\" is a question")
 
     def test_a_confirmed_requirement_lets_the_plan_even_with_a_question_left(self) -> None:
         self.settled("- Which table keeps the history?")

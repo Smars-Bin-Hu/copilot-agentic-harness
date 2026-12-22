@@ -141,7 +141,8 @@ _CONFIRM_WORDS = re.compile(r"用户确认|user confirmed", re.IGNORECASE)
 # Real text that holds an angle bracket is not the whole line.
 PLACEHOLDER = re.compile(r"^(?:[-*]\s+)?(?:\[[TRA]\d+\]\s+)?<[^<>\n]+>(?:[:\uff1a]\s*<[^\n]+>)?\s*$")
 _OPEN_ASKS = ("not clear yet", "没问清的")  # the section of REQ.md that holds the questions for the person
-_NOTHING = re.compile(r"^(?:none|nothing|n/?a|无|没有|暂无)[.。]?$", re.IGNORECASE)
+# "none" alone, or followed at once by its reason: `none (no DEV access)`, `none: ...`, `none for this task: ...`, `无（...）`. Not `none of the rows are lost` or `无数据丢失`: those are items.
+_NOTHING = re.compile(r"^(?:none|nothing|n/?a|无|没有|暂无)(?:[.。]?$|\s*[(（:：;；,，]|\s+[—–-]|\s+for\s+this\s+task\b)", re.IGNORECASE)
 
 
 def _req_lines(root: Path, task: str) -> Optional[List[str]]:

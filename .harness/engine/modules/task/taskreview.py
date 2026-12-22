@@ -672,6 +672,9 @@ def package_text(root: Path, task: str, data: Dict[str, Any], entry: Dict[str, A
     if items["T"] or items["R"] or items["A"]:
         lines += ["", say("review.package.items", req=f"{task}/{tasks.REQ_FILE}", runs=f"{task}/{reviewcheck.RUNS_DIR}/",
                           after=", ".join(items["A"]) or "-")]
+    skipped = reviewcheck.not_run(root, task)
+    if skipped:  # K2: the user said not to run these: nothing to look for, and no failure of the author's
+        lines += ["", say("review.package.not_run"), ""] + [f"- {env}: {item.get('why', '')} ({str(item.get('at', ''))[:16]})" for env, item in sorted(skipped.items())]
     lines += scope_lines(root, task, data, scope, files)
     parked = [step for step in steps_of(root, task) if step["parked"] and (scope is None or step["n"] <= scope[0])]
     if parked:  # (autorun fence) a reviewer that judged a parked step failed the check for what nobody but the person can give

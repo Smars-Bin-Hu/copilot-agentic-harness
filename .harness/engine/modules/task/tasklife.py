@@ -996,6 +996,8 @@ def handoff(root: Path, raw_task: str, what: str, env: str, detail: str = "") ->
     with task_ops.locked(root, task) as data:
         task_ops.require_open(data)
         data["handoff"] = {"what": what, "env": env, "since": utc_now(), **({"detail": detail} if detail else {})}
+        if isinstance(data.get("not_run"), dict):
+            data["not_run"].pop(env.upper(), None)  # K2: handed over again: the skip no longer stands
         task_ops.note(data, "handoff", f"{what} {env}" + (f": {detail}" if detail else ""))
     if what == "run":
         return {"task": task, "handoff": what, "env": env, "detail": detail, "next": say("task.handoff.next.run", env=env, folder=f"{task}/RUNS/{env.upper()}/")}

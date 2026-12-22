@@ -96,6 +96,7 @@ const SUBAGENTS = (function () {
     const S = {rv: ctx.review.n || 0, wk: 1, ar: Boolean(ctx.autorun), limit: "", main: "", work: "", comp: ""};
     const was = Object.assign({}, S);
     if (preset && preset.autorun) S.ar = true;
+    const last = {}, touched = new Set();  // the picks the last run was switched on with (status.picks), and what the person has set here
     const prefill = () => { if (!preset) return; if (preset.model) S.work = String(preset.model); if (nonEmpty(preset.limit)) S.limit = String(preset.limit); };
     prefill();
     const top = SERVE.head(t("desk.sa.title"), {tip: t("desk.sa.title.tip") + "\n\n" + (ctx.title || ctx.task)});  // F53: no line under the title; the task's name is in its hover card
@@ -162,6 +163,19 @@ const SUBAGENTS = (function () {
       if (S.ar !== was.ar) out.push(t("desk.sa.ar"));
       return out;
     };
+    // The three selects start with the last run's picks (`auto` is no pick); the person's own choice and a preset stay
+    function takeLast(picks) {
+      for (const [key, name] of [["main", "main_model"], ["work", "worker_model"], ["comp", "compact_percent"]]) {
+        const value = picks && picks[name];
+        if (!nonEmpty(value) || value === "auto") continue;
+        last[key] = String(value);
+        if (!S[key] && !touched.has(key)) S[key] = last[key];
+      }
+      if (view.preview) fillPicks(view.preview.models, view.preview.manager_models, view.preview.compact_percent);  // the lists came first
+    }
+    // The pickers whose model of the last run the host no longer lists: said under the selects, with the role
+    const goneNotes = () => (view.preview ? [["main", selMain], ["work", selWork]] : []).filter(([key, select]) => !S[key] && last[key] && ![...select.options].some((o) => o.value === last[key]))
+      .map(([key]) => t("desk.sa.gone", {id: last[key], role: t("desk.sa.ar." + key)}));
     const missingPicks = () => (S.ar && !was.ar && !ctx.harness ? ["main", "work", "comp"].filter((key) => !S[key]) : []);
     function draw() {
       swRv.checked = S.rv > 0; swWk.checked = S.wk > 1; swAr.checked = S.ar;
@@ -204,7 +218,7 @@ const SUBAGENTS = (function () {
       apply.classList.toggle("is-off", missing.length > 0 || badLimit);
       apply.setAttribute("aria-disabled", String(missing.length > 0 || badLimit));
       apply.title = badLimit ? t("desk.sa.limit.bad") : missing.length ? t("desk.sa.need", {what: missing.map((key) => t("desk.sa.ar." + key)).join(", ")}) : t("desk.sa.apply.tip");
-      needNote.hidden = !missing.length; needNote.textContent = missing.length ? t("desk.sa.need.short") : "";
+      needNote.hidden = !missing.length; needNote.textContent = missing.length ? goneNotes().join(" ") || t("desk.sa.need.short") : "";
       const lines = [];
       if (off.length) lines.push(t("desk.sa.notyet", {what: off.join(", ")}));
       if (view.team && view.team.reached) lines.push(t("desk.sa.reached"));
@@ -235,13 +249,13 @@ const SUBAGENTS = (function () {
     swAr.addEventListener("change", () => {
       const lacks = swAr.checked && !was.ar && view.team && view.team.autorun_needs;
       if (lacks) { S.ar = false; showNeeds(view.team.autorun_needs); draw(); return; }  // it cannot start now: the switch stays off, and the words say why and what to do
-      S.ar = swAr.checked; said.textContent = ""; if (S.ar) readPicks(); draw();
+      S.ar = swAr.checked; touched.add("ar"); said.textContent = ""; if (S.ar) readPicks(); draw();
     });
     nRv.addEventListener("click", (event) => { const b = event.target.closest(".chip"); if (b && !b.disabled) { S.rv = Number(b.dataset.v); draw(); } });
     nWk.addEventListener("click", (event) => { const b = event.target.closest(".chip"); if (b && !b.disabled) { S.wk = Number(b.dataset.v); draw(); } });
     quick.addEventListener("click", (event) => { const b = event.target.closest(".chip"); if (b && !b.disabled) { S.limit = b.dataset.v; draw(); } });
     num.addEventListener("input", () => { S.limit = num.value.trim() === "" ? "" : num.value; draw(); });  // as typed: draw() writes back the same text, so the caret stays
-    for (const [select, key] of [[selMain, "main"], [selWork, "work"], [selComp, "comp"]]) select.addEventListener("change", () => { S[key] = select.value; draw(); });
+    for (const [select, key] of [[selMain, "main"], [selWork, "work"], [selComp, "comp"]]) select.addEventListener("change", () => { S[key] = select.value; touched.add(key); draw(); });
 
     // The model lists of the three picks: what autorun's Start form offers today (`/api/autorun/on` preview). SUBAGENTS-API draft 1 does not carry them (autorun goal, model routing).
     function fillPicks(models, mains, percent) {
@@ -251,7 +265,7 @@ const SUBAGENTS = (function () {
       selMain.replaceChildren(opt("", t("desk.sa.ar.choose")), ...(mains || []).map(modelOpt));
       selWork.replaceChildren(opt("", t("desk.sa.ar.choose")), ...(models || []).map(modelOpt));
       const steps = COMPACT.slice();
-      if (typeof percent === "number" && percent > 0 && !steps.includes(percent)) steps.push(percent);
+      for (const value of [percent, Number(last.comp)]) if (value > 0 && !steps.includes(value)) steps.push(value);
       selComp.replaceChildren(opt("", t("desk.sa.ar.choose")), ...steps.sort((a, b) => a - b).map((p) => opt(p, p + "%")));
       for (const [select, key] of [[selMain, "main"], [selWork, "work"], [selComp, "comp"]]) select.value = S[key] && [...select.options].some((o) => o.value === S[key]) ? S[key] : (S[key] = "");
       if (!(mains || []).length) { selMain.disabled = true; selMain.title = t("desk.autorun.start.noclaude"); }
@@ -274,10 +288,11 @@ const SUBAGENTS = (function () {
       view.team = team;
       if (typeof team.review === "number" && !ctx.closed) S.rv = was.rv = team.review;
       if (typeof team.workers === "number") S.wk = was.wk = Math.max(1, team.workers);
-      if (typeof team.autorun === "boolean" || typeof team.autorun === "string") S.ar = was.ar = team.autorun === true || team.autorun === "on" || team.autorun === "questions";  // AUTORUN-API draft 1: "off" | "on" | "questions" (a run waiting for its answers is still on)
+      if (typeof team.autorun === "boolean" || typeof team.autorun === "string") was.ar = team.autorun === true || team.autorun === "on" || team.autorun === "questions", S.ar = touched.has("ar") ? S.ar : was.ar;  // AUTORUN-API draft 1: "off" | "on" | "questions" (a run waiting for its answers is still on)
       S.limit = was.limit = nonEmpty(team.credits) ? String(team.credits) : "";
       if (typeof team.spent === "number") ctx.used = team.spent; else if (team.spent_known === false) ctx.used = null;
-      // the three autorun picks and the model lists are not in draft 1 (autorun goal, model routing): read from autorun's preview below
+      // the model lists are not in the status (AUTORUN-API): read from autorun's preview below
+      takeLast(team.picks);
       if (preset && preset.autorun) S.ar = true;
       prefill();
       if (S.ar && !was.ar && team.autorun_needs) { S.ar = false; showNeeds(team.autorun_needs); }  // opened to turn autorun on, and it cannot start now (F4): said at once, the way shown
@@ -353,5 +368,16 @@ const SUBAGENTS = (function () {
       first: row.todo && row.todo.total ? Math.min(row.todo.total, (row.todo.done || 0) + 1) : 1}, want);
   }
 
-  return {open, openRow, opener: (fn) => { pageOpener = fn; }, summary, figures: {figRv, figWk, figAr, lane}};
+  // "Run again" of a stopped run (autorun.js): the preview, then what Apply sends for autorun with the picks of the last run. false: it cannot be sent as it is (autorun cannot start, a model the host no
+  // longer lists, a pick that was `auto` and is the person's now) or the server refused autorun, and the window is the way.
+  function again(task, picks) {
+    return SERVE.post("/api/autorun/on", {task, step: "preview"}).then((data) => {
+      const listed = (list, id) => (list || []).some((model) => model.id === id);
+      const own = data.cost_optimization ? {} : {main_model: picks.main_model, worker_model: picks.worker_model, compact_percent: picks.compact_percent};
+      if ((data.problems || []).length || (!data.cost_optimization && !(listed(data.manager_models, own.main_model) && listed(data.models, own.worker_model) && typeof own.compact_percent === "number"))) return false;
+      return ACTIONS.call("/api/subagents", Object.assign({task, autorun: true}, own), {act: "subagents"}).then((done) => !(done && done.result && done.result.refused));
+    });
+  }
+
+  return {open, again, openRow, opener: (fn) => { pageOpener = fn; }, summary, figures: {figRv, figWk, figAr, lane}};
 })();

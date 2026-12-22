@@ -830,9 +830,29 @@ def waiting(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any]) -
 
 
 def blocked_text(root: Path, task: str, data: Dict[str, Any]) -> str:
-    """(autorun fence) What the agent is told when a run that is over leaves blocked steps: each with its command and reason, and how to say them to the person. "" when none is blocked."""
+    """(autorun fence) What the agent is told when a run that is over leaves blocked steps: each with its command and reason, and how to say them to the person. "" when none is blocked.
+    The run is marked `blocked_told`: the next prompt does not say it again (`blocked_later`). Call it inside the task lock."""
     lines = [say("autorun.blocked.step", n=item["step"], line=one_line(item["command"], 600), why=item["why"] or "-") for item in blocked_of(root, task, data)]
-    return say("autorun.blocked.tell", steps="\n".join(lines)) if lines else ""
+    if not lines:
+        return ""
+    state_of(data)["blocked_told"] = True
+    return say("autorun.blocked.tell", steps="\n".join(lines))
+
+
+def blocked_later(root: Path, task: str, data: Dict[str, Any], prompt: str) -> str:
+    """At a prompt: the blocked steps of a run that ended with no words to the agent (the person's Stop, the board, a Stop hook), once. "" for the message of "Do it in the chat" (it carries the command): it is
+    what the person asks for, and the text must not stand against it."""
+    if state_of(data).get("state") != "off" or state_of(data).get("blocked_told"):
+        return ""
+    left = blocked_of(root, task, data)
+    if not left or any(item["command"] in prompt for item in left):
+        return ""
+    with task_ops.locked(root, task) as again:
+        run = state_of(again)
+        if run.get("state") != "off" or run.get("blocked_told"):
+            return ""
+        text = blocked_text(root, task, again)
+    return joined(say("autorun.blocked.later"), text) if text else ""
 
 
 def ends_blocked(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any]) -> bool:
@@ -945,7 +965,7 @@ def on_stop(root: Path, task: str, stop_hook_active: bool = False) -> Optional[s
             return None
         if ends_blocked(root, task, data, info):
             stop_in(data, "blocked")
-            return blocked_text(root, task, data)  # one last short turn: the agent tells the person what is left in the right words (a `[held:]` line is no question and has no card)
+            return joined(blocked_text(root, task, data), say("autorun.blocked.stop"))  # one last short turn: the agent tells the person what is left in the right words (a `[held:]` line is no question and has no card)
         text = next_text(root, task, data, info)
         if not text:
             stop_in(data, "done")

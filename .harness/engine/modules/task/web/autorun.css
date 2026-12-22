@@ -5,6 +5,8 @@
 .ar-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0}
 .ar-head h2{margin:0;font-size:14.5px;min-width:0;overflow-wrap:anywhere}
 .ar-head .ar-sp{flex:1}
+.ar-again{display:inline-flex;flex-wrap:wrap;gap:6px}
+.ar-last{margin:4px 0 0;overflow-wrap:anywhere}
 .ar-warn{margin:8px 0 0;color:var(--hot);overflow-wrap:anywhere}
 .ar-why{margin:8px 0 0;overflow-wrap:anywhere}
 .ar-q{margin:8px 0 0}.ar-q a{color:inherit}
@@ -126,7 +128,7 @@
   .qa-main{padding:14px 14px}
   .qa-foot{padding:10px 12px}
 }
-@media (max-width:560px){.ar-head{gap:6px 10px}.ar-segs:not(.many) i{width:14px}.ar-answer{flex:1}}
+@media (max-width:560px){.ar-head{gap:6px 10px}.ar-again{flex-basis:100%}.ar-segs:not(.many) i{width:14px}.ar-answer{flex:1}}
 /* 1.9.7 (B11): the card under the sticky head had no gap above it (the other blocks of the page have 14 to 18 px): its top edge was cut by the head's line */
 .tk-surface>.ar-card{margin-top:14px}
 /* 1.9.7 (A1): the window of the held calls: the same frame, no list on the left, the card of one call on the page */

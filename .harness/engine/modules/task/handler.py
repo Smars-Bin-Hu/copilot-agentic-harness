@@ -402,6 +402,12 @@ def on_user_prompt(event: HookEvent, ctx: Context) -> Optional[Decision]:
         news = watched_news(ctx, data, "prompt", "job.prompt.note", "job.prompt.note.lost")  # 1.9: a watched job ended and the person writes first: the result comes with the message
         if news:
             context = (context + "\n\n" if context else "") + news
+        if isinstance(data.get("autorun"), dict) and data["autorun"].get("state") == "off":
+            from . import autorun
+
+            left = autorun.blocked_later(ctx.root, data["task"], data, str(event.prompt or ""))
+            if left:
+                context = (context + "\n\n" if context else "") + left
         if loose and state["prompt"].get("by") == "person":  # 1.9.15: lines ticked by hand in an earlier turn do not count; the agent is told the one way they can, before it acts
             shown = ", ".join(loose[:TICKS_SHOWN]) + (", …" if len(loose) > TICKS_SHOWN else "")
             context = (context + "\n\n" if context else "") + say("autorun.ticks.note", count=len(loose), ids=shown, name=data["task"].rsplit("/", 1)[-1])

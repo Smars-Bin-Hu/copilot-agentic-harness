@@ -8,6 +8,8 @@ from __future__ import annotations
 import io
 import json
 import os
+import shutil
+import subprocess
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -359,6 +361,27 @@ class CardTests(BoardCase):
             card = self.request("GET", "/api/autorun?task=" + TASK, cookie=self.cookie)[1]["card"]
         self.assertEqual(card["blocked"][0]["ask"], "", "no chat: nothing is offered")
 
+    def card(self) -> Dict[str, Any]:
+        return self.request("GET", "/api/autorun?task=" + TASK, cookie=self.cookie)[1]["card"]
+
+    def test_a_stopped_run_offers_its_last_picks_only_while_autorun_can_start(self) -> None:
+        self.models_me()
+        self.assertEqual(self.start()[0], 200)
+        self.assertIsNone(self.card()["again"], "a run that is on")
+        self.post("/api/autorun/stop", {})
+        self.idle()
+        until(lambda: self.card()["again"])  # the chat is idle again
+        again = self.card()["again"]
+        self.assertEqual((again["harness"], again["picks"]["main_model"], again["picks"]["worker_model"], again["picks"]["compact_percent"]), (False, "claude-haiku-5.5", "claude-sonnet-5.5", 70))
+        with task_ops.locked(self.root, TASK) as data:
+            data["paused"] = {"at": "2026-01-01T00:00:00+00:00"}
+        self.assertIsNone(self.card()["again"], "a paused task")
+        with task_ops.locked(self.root, TASK) as data:
+            data.pop("paused")
+        (self.root / TASK / "TODO.md").write_text("# TODO\n\n- [x] edit a.sql\n", encoding="utf-8")
+        with mock.patch.object(autorun, "has_work", lambda *args: False):
+            self.assertIsNone(self.card()["again"], "nothing left to run")
+
     def test_the_rows_of_an_earlier_run_are_left_out_and_a_task_with_no_run_shows_no_card(self) -> None:
         card = self.request("GET", "/api/autorun?task=" + TASK, cookie=self.cookie)[1]["card"]
         self.assertEqual((card["show"], card["has_run"], card["rows"]), (False, False, []))
@@ -375,6 +398,122 @@ class CardTests(BoardCase):
             data["autorun"] = {"state": "off", "started_at": "2000-01-01T00:00:00+00:00", "stopped": {"why": "done", "at": datetime.now(timezone.utc).isoformat()}}
         card = self.request("GET", "/api/autorun?task=" + TASK, cookie=self.cookie)[1]["card"]
         self.assertEqual((len(card["rows"]), card["rows_cut"], len(card["rows"][0]["text"])), (autorun_board.ROWS_SHOWN, 350 - autorun_board.ROWS_SHOWN, autorun_board.TEXT_SHOWN))
+
+
+# A page with just enough DOM to run web/subagents.js and web/autorun.js in node: what is asked of the server is kept in `asked`, and the test answers each request itself.
+FAKE_PAGE = r"""
+class Node {
+  constructor(tag) { this.tag = tag; this.children = []; this.attrs = {}; this.listeners = {}; this.style = {}; this.dataset = {}; this.className = ""; this.value = ""; this.hidden = false; this.disabled = false; this.title = "";
+    const names = () => this.className.split(" ").filter(Boolean);
+    this.classList = {contains: (c) => names().includes(c), toggle: (c, on) => { const set = new Set(names()); if (on) set.add(c); else set.delete(c); this.className = [...set].join(" "); }, add: (c) => this.classList.toggle(c, true), remove: (c) => this.classList.toggle(c, false)}; }
+  setAttribute(k, v) { this.attrs[k] = String(v); if (k === "class") this.className = String(v); if (k === "title") this.title = String(v); if (k === "hidden") this.hidden = true; if (k === "disabled") this.disabled = true; if (k.startsWith("data-")) this.dataset[k.slice(5)] = String(v); if (k === "value") this.value = String(v); }
+  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+  append(...kids) { this.children.push(...kids.map((k) => (k instanceof Node ? k : Object.assign(new Node("#text"), {text: String(k)})))); }
+  replaceChildren(...kids) { this.children = []; this.append(...kids.filter((k) => k !== "")); }
+  get firstElementChild() { return this.children[0]; }
+  get options() { return this.children; }
+  get textContent() { return this.tag === "#text" ? this.text : this.children.map((c) => c.textContent).join(""); }
+  set textContent(v) { this.children = []; if (v !== "") this.append(String(v)); }
+  addEventListener(name, fn) { (this.listeners[name] = this.listeners[name] || []).push(fn); }
+  fire(name) { for (const fn of this.listeners[name] || []) fn({target: this}); }
+  all() { return [this, ...this.children.flatMap((c) => c.all())]; }
+  querySelectorAll() { return []; }
+}
+const document = {createElement: (tag) => new Node(tag), createElementNS: (ns, tag) => new Node(tag), createTextNode: (s) => Object.assign(new Node("#text"), {text: s})};
+const window = {};
+const h = (tag, attrs, ...kids) => { const node = new Node(tag); for (const [k, v] of Object.entries(attrs || {})) if (v !== null && v !== undefined && v !== false) node.setAttribute(k, v); node.append(...kids.flat(Infinity).filter((k) => k !== null && k !== undefined && k !== false)); return node; };
+const t = (key, values) => key + (values ? JSON.stringify(values) : "");
+const spinner = () => new Node("spin"), amount = String, modelLabel = (id) => id, pollEvery = () => null, plainWords = String, TEXT = {};
+const asked = [];
+const later = (kind, url, body) => { const one = {kind, url, body}; asked.push(one); return new Promise((ok, bad) => Object.assign(one, {ok, bad})); };
+let dialog = null;
+const SERVE = {read: (url) => later("read", url), post: (url, body) => later("post", url, body), done: () => null, failed: (e) => asked.push({kind: "failed", url: String(e)}), busy: () => false, runs: () => true,
+  head: () => ({node: new Node("header")}), foot: (...parts) => h("footer", null, ...parts.flat()), reasons: (s) => [s], dialog: (parts) => { dialog = h("div", null, ...parts); return {close: () => null}; }};
+const ACTIONS = {call: (url, body) => later("call", url, body)};
+const tick = () => new Promise((ok) => setTimeout(ok, 0));
+const answer = async (url, data) => { asked.find((one) => one.url.startsWith(url) && !one.answered && (one.answered = true)).ok(data); await tick(); await tick(); };
+const byLabel = (root, label) => root.all().find((node) => node.attrs["aria-label"] === label);
+const byClass = (root, name) => root.all().find((node) => node.classList.contains(name));
+"""
+PREVIEW = {"models": [{"id": "claude-sonnet-5.5"}, {"id": "claude-haiku-5.5"}], "manager_models": [{"id": "claude-haiku-5.5"}], "compact_percent": 80, "cost_optimization": False, "problems": []}
+LAST = {"main_model": "claude-haiku-5.5", "worker_model": "claude-sonnet-5.5", "compact_percent": 65}
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed: the page's part is not run")
+class PageTests(unittest.TestCase):
+    def node(self, scripts: str, scenario: str) -> Any:
+        source = "\n".join((Path(autorun.__file__).parent / "web" / name).read_text(encoding="utf-8").replace('"use strict";', "") for name in scripts.split())
+        code = FAKE_PAGE + source + "\n(async () => {" + scenario + "})().catch((e) => { console.error(e); process.exit(1); });"
+        done = subprocess.run(["node", "-"], input=code, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    def window(self, picks: Dict[str, Any], lists_first: bool, choose: str = "") -> Any:
+        status = {"status": {"autorun": "off", "workers": 1, "review": 0, "picks": picks}}
+        first = "" if not lists_first else "const sw = byLabel(dialog, 'desk.sa.ar'); sw.checked = true; sw.fire('change'); await answer('/api/autorun/on', %s);" % json.dumps(PREVIEW)
+        if choose:
+            first += "const w = byLabel(dialog, 'desk.sa.ar.work'); w.value = '%s'; w.fire('change');" % choose
+        rest = "" if lists_first else "await answer('/api/autorun/on', %s);" % json.dumps(PREVIEW)
+        return self.node("subagents.js", """
+            SUBAGENTS.open({task: "T", review: {n: 0, can: true}, harness: false}, %s);
+            %s
+            await answer('/api/subagents', %s);
+            %s
+            const value = (key) => byLabel(dialog, 'desk.sa.ar.' + key).value;
+            const note = byClass(dialog, 'sgd-picknote'), apply = byClass(dialog, 'primary');
+            console.log(JSON.stringify({values: [value('main'), value('work'), value('comp')], note: note.hidden ? '' : note.textContent, apply: apply.attrs['aria-disabled'],
+              previews: asked.filter((one) => one.url === '/api/autorun/on').length}));""" % ("null" if lists_first else "{autorun: true}", first, json.dumps(status), rest))
+
+    def test_the_window_starts_with_the_picks_of_the_last_run_in_either_order_of_arrival(self) -> None:
+        for lists_first in (False, True):
+            found = self.window(LAST, lists_first)
+            self.assertEqual(found, {"values": ["claude-haiku-5.5", "claude-sonnet-5.5", "65"], "note": "", "apply": "false", "previews": 1}, lists_first)
+
+    def test_a_model_that_is_gone_leaves_its_select_empty_and_says_so(self) -> None:
+        for lists_first in (False, True):
+            found = self.window(dict(LAST, worker_model="old-model"), lists_first)
+            self.assertEqual((found["values"], found["apply"]), (["claude-haiku-5.5", "", "65"], "true"))
+            self.assertIn('desk.sa.gone{"id":"old-model","role":"desk.sa.ar.work"}', found["note"])
+
+    def test_the_persons_own_choice_stays(self) -> None:
+        self.assertEqual(self.window(LAST, True, choose="claude-haiku-5.5")["values"][1], "claude-haiku-5.5")
+
+    def card(self, again: Optional[Dict[str, Any]], steps: str = "", reached: bool = False) -> Any:
+        card = {"task": "tasks/t", "autorun": "off", "show": True, "stopped": {"why": "person", "text": "x"}, "rows": [], "rows_cut": 0, "again": again}
+        return self.node("subagents.js autorun.js", """
+            const opened = []; SUBAGENTS.openRow = (row, preset) => opened.push([row.name, preset.autorun]);
+            AUTORUN.watch({task: "t", run: true});
+            await answer('/api/autorun?', {card: %s});
+            await answer('/api/subagents', {status: {reached: %s}});
+            const find = (name) => byClass(AUTORUN.node, name), line = find('ar-last');
+            const shown = {run: Boolean(find('ar-run')), line: line ? line.textContent : ''};
+            %s
+            console.log(JSON.stringify(Object.assign(shown, {opened, sent: asked.filter((one) => one.kind !== 'read').map((one) => [one.url, one.body])})));""" % (json.dumps(card), json.dumps(reached), steps))
+
+    def twice(self, preview: Dict[str, Any]) -> str:
+        return "const b = find('ar-run'); b.fire('click'); b.fire('click'); await answer('/api/autorun/on', %s);" % json.dumps(preview)
+
+    def test_run_again_sends_the_last_picks_once(self) -> None:
+        found = self.card({"picks": LAST, "harness": False}, self.twice(PREVIEW))
+        self.assertIn("desk.sa.run.last{", found["line"])
+        self.assertEqual(found["sent"], [["/api/autorun/on", {"task": "tasks/t", "step": "preview"}], ["/api/subagents", dict(LAST, task="tasks/t", autorun=True)]])
+        self.assertEqual(found["opened"], [])
+
+    def test_with_cost_optimization_on_no_pick_is_sent(self) -> None:
+        found = self.card({"picks": LAST, "harness": True}, self.twice(dict(PREVIEW, cost_optimization=True)))
+        self.assertEqual(found["line"], "desk.sa.run.last.harness")
+        self.assertEqual(found["sent"][1], ["/api/subagents", {"task": "tasks/t", "autorun": True}])
+
+    def test_a_gone_model_a_reached_limit_and_change_open_the_window(self) -> None:
+        found = self.card({"picks": dict(LAST, worker_model="old-model"), "harness": False}, self.twice(PREVIEW))
+        self.assertEqual((found["opened"], len(found["sent"])), ([["t", True]], 1))
+        found = self.card({"picks": LAST, "harness": False}, "find('ar-run').fire('click'); await tick();", reached=True)
+        self.assertEqual((found["opened"], found["sent"]), ([["t", True]], []))
+        found = self.card({"picks": LAST, "harness": False}, "find('ar-change').fire('click');")
+        self.assertEqual((found["opened"], found["sent"]), ([["t", True]], []))
+
+    def test_a_run_that_cannot_start_has_no_button(self) -> None:
+        self.assertEqual(self.card(None), {"run": False, "line": "", "opened": [], "sent": []})
 
 
 class OrderTests(unittest.TestCase):

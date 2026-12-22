@@ -24,7 +24,7 @@ const PAGEWIN = (function () {
 
 const AUTORUN = (function () {
   const node = h("section", {class: "ar-card", hidden: ""});
-  const watching = {task: "", run: false, on: null, onTrace: null, timer: false, shown: "", card: null, steps: false, asking: false, allHeld: "", sent: new Set()};
+  const watching = {task: "", run: false, on: null, onTrace: null, timer: false, shown: "", card: null, steps: false, asking: false, allHeld: "", sent: new Set(), again: ""};
   const COIN = ["M3 4.6v6.8c0 1.1 2.2 2 5 2s5-.9 5-2V4.6", "M8 2.6c2.8 0 5 .9 5 2s-2.2 2-5 2-5-.9-5-2 2.2-2 5-2z"];
   const CLOCK = ["M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2z", "M8 5v3.2l2 1.3"];
   const icon = (paths, size) => { const node = typeof lineSvg === "function" ? lineSvg(paths.map((d) => ["path", {d}])) : null; if (node) { node.setAttribute("width", size); node.setAttribute("height", size); node.style.cssText = "width:" + size + "px;height:" + size + "px;flex:none"; } return node; };
@@ -104,6 +104,29 @@ const AUTORUN = (function () {
     return button;
   }
 
+  // A stopped run that can start again (`card.again`: the last picks and whether the harness picks now; the server leaves it out when autorun cannot start). "Run again" sends what the Subagents window's
+  // Apply sends for autorun (`SUBAGENTS.again`); what cannot be sent as it is, or a reached limit, opens that window instead.
+  const lastNamed = (again) => !again.harness && ["main_model", "worker_model", "compact_percent"].every((key) => again.picks[key] && again.picks[key] !== "auto");
+  const pickWords = (again) => ({main: modelLabel(again.picks.main_model), work: modelLabel(again.picks.worker_model), n: again.picks.compact_percent});
+  function againNodes(card) {
+    const busy = watching.again === card.task;
+    const run = h("button", {type: "button", class: "act primary ar-run", title: lastNamed(card.again) ? t("desk.sa.run.again.tip", pickWords(card.again)) : t("desk.sa.run.last.harness"), disabled: busy ? "" : null},
+      t(busy ? "board.serve.working" : "desk.sa.run.again"));
+    const change = h("button", {type: "button", class: "act ar-change", title: t("desk.sa.run.change.tip"), disabled: busy ? "" : null}, t("desk.sa.run.change"));
+    const openWindow = () => start({name: watching.task});
+    change.addEventListener("click", openWindow);
+    run.addEventListener("click", () => {
+      if (watching.again) return;  // a double click, or a card drawn again while the call is out
+      watching.again = card.task;
+      run.disabled = change.disabled = true;
+      run.textContent = t("board.serve.working");
+      const done = () => { watching.again = ""; watching.shown = ""; paintAgain(); };
+      if (card.reached) { done(); openWindow(); return; }
+      SUBAGENTS.again(card.task, card.again.picks).then((sent) => { if (!sent) openWindow(); return refresh(); }).then(() => { done(); SERVE.done(); }, (error) => { done(); SERVE.failed(error); });
+    });
+    return h("span", {class: "ar-again"}, run, change);
+  }
+
   function resultTag(result) {
     return tag(t("desk.autorun.result." + result), result === "done" ? "good" : result === "failed" ? "bad" : result === "parked" ? "hot" : "good run");
   }
@@ -144,6 +167,7 @@ const AUTORUN = (function () {
     const steps = team && Array.isArray(team.steps) ? team.steps : null;
     if (!Array.isArray(out.steps) && steps && steps.length) out.steps = steps.map((step) => Object.assign({}, step, {state: step.state || (step.done ? "done" : step.parked ? "parked" : step.dropped ? "dropped" : step.running_call ? "running" : "todo")}));
     const status = team && team.status;
+    if (status) out.reached = Boolean(status.reached);
     if (status && out.limit === undefined && "credits" in status) out.limit = status.credits;
     if (status && out.used === undefined && typeof status.spent === "number") out.used = status.spent;
     const now = Date.parse(out.as_of) || Date.now();
@@ -406,7 +430,7 @@ const AUTORUN = (function () {
     const left = h("span", {class: "fact ar-more", tabindex: "0", title: timeTip}, icon(CLOCK, 13), t("desk.autorun.relay", {n: card.relay || 0}));  // AUTORUN-API: no time or step cap any more
     const name = on ? t("desk.sa.ar") : card.autorun === "questions" ? t("desk.sa.run.waiting") : card.stopped ? t("desk.sa.run.stopped") : t("desk.sa.run.ended");
     const head = h("div", {class: "ar-head"}, h("b", {class: "ar-name"}, name), stepBar(card), creditsFact(card), left, questionsMark(card, on),
-      h("span", {class: "ar-sp"}), on ? stopButton(card) : null);
+      h("span", {class: "ar-sp"}), on ? stopButton(card) : card.again ? againNodes(card) : null);
     const out = [head];
     const rows = [...workerRows(card), checkRow(card)].filter(Boolean);
     if (rows.length) out.push(h("div", {class: "ar-rows2"}, rows));
@@ -417,6 +441,7 @@ const AUTORUN = (function () {
     }
     for (const note of card.notes || []) out.push(h("p", {class: "ar-warn"}, plainWords(note)));
     if (!on && card.stopped) out.push(h("p", {class: "ar-why"}, h("b", null, t("desk.autorun.why", {why: plainWords(card.stopped.text)})), card.stopped.detail ? h("span", {class: "sub"}, " · " + card.stopped.detail) : null));
+    if (!on && card.again) out.push(h("p", {class: "sub ar-last"}, lastNamed(card.again) ? t("desk.sa.run.last", pickWords(card.again)) : t("desk.sa.run.last.harness")));
     if (!on) { const blocked = blockedNode(card); if (blocked) out.push(blocked); }
     out.push(...questionsNode(card));
     if (card.questions_total && !(Array.isArray(card.questions) && card.questions.length)) out.push(h("p", {class: "ar-q sub"}, h("a", {href: "#files", title: t("desk.autorun.questions", {n: card.questions_open}) + "\n" + (card.questions_file || ""), class: "ar-qlink"}, t("desk.autorun.questions.file"))));  // the count is the head's mark (RULES 6); here the way to the file

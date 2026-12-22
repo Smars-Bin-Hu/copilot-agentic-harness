@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from unittest import mock
 from typing import Any, Dict, List, Optional
 
 import support  # noqa: F401  (puts the engine on sys.path)
+from core import messages
 from core.state import update_state
 from modules.task import autorun, subagents
 from support import payload, post_tool, pre_tool, subagent_start, subagent_stop
@@ -1091,6 +1093,38 @@ class HeldCallTests(HookCase):
         self.end("REFUSED: rm -r build | delete")
         self.assertIn("rm -r build", autorun.stop_at_limit(self.root, TASK))
         self.assertEqual(autorun.stop_at_limit(self.root, TASK), "", "the run is over already")
+
+    def prompted(self, text: str = "what happened?") -> str:
+        return self.context(self.prompt(text))
+
+    def test_after_the_persons_stop_the_next_prompt_names_the_blocked_steps_once(self) -> None:
+        self.refused_once()
+        self.end("REFUSED: rm -r build | delete")
+        autorun.turn_off(self.root, NAME, interactive=True)
+        ask = messages.text("autorun.blocked.ask", n=1, tool="bash", command="rm -r build")
+        self.assertNotIn(messages.text("autorun.blocked.later"), self.prompted(ask), "Do it in the chat: nothing stands against it")
+        told = self.prompted()
+        self.assertIn("rm -r build", told)
+        self.assertNotIn(messages.text("autorun.blocked.stop"), told)
+        self.assertNotIn("rm -r build", self.prompted())
+        autorun.reopen_step(self.root, TASK, 1)
+        self.on()
+        self.assertNotIn("blocked_told", self.run_state(), "a new run")
+
+    def test_a_run_ended_by_the_budget_at_a_stop_is_told_at_the_next_prompt_once(self) -> None:
+        self.refused_once()
+        self.end("REFUSED: rm -r build | delete")
+        with mock.patch.object(subagents, "over", return_value=(100.0, 100)):
+            autorun.on_stop(self.root, TASK)  # the Stop hook, in this process: the spend is patched
+        self.assertEqual(self.run_state()["stopped"]["why"], "budget")
+        self.assertIn("rm -r build", self.prompted())
+        self.assertNotIn("rm -r build", self.prompted())
+
+    def test_what_was_told_on_another_path_is_not_told_again(self) -> None:
+        self.refused_once()
+        self.end("REFUSED: rm -r build | delete")
+        self.assertIn("rm -r build", autorun.stop_at_limit(self.root, TASK))
+        self.assertNotIn("rm -r build", self.prompted())
 
     def test_a_run_left_with_only_blocked_steps_ends_blocked_and_a_real_question_is_asked_first(self) -> None:  # autorun fence
         self.prepare(review=False)

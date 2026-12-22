@@ -3942,7 +3942,19 @@ class Board:
         card = autorun_board.card(self.root, task_ops.resolve(self.root, task))
         if card["blocked"] and self.link.check(card["task"], "send") not in ("", "not-idle"):
             card["blocked"] = [dict(item, ask="") for item in card["blocked"]]
+        card["again"] = self.autorun_again(card["task"]) if card["show"] and card["autorun"] == "off" else None
         return card
+
+    def autorun_again(self, task: str) -> Optional[Dict[str, Any]]:
+        """For "Run again" on a stopped run: `{picks, harness}` of the last run, or None when autorun cannot start now (`autorun_can_start`), is not offered here, or the task is paused. A read."""
+        try:
+            data = task_ops.read(self.root, task)
+            if "autorun on" not in self.actions or data.get("paused") or not autorun.state_of(data).get("started_at"):
+                return None
+            self.autorun_can_start(task)
+            return {"picks": autorun.picks_shown(data), "harness": thinkfacts.mode(self.root) == "harness"}
+        except Exception:  # noqa: BLE001 - no button: the card says why the run stopped as before
+            return None
 
     @staticmethod
     def compact_refusal(why: str) -> str:

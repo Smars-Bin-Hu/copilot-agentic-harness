@@ -5531,7 +5531,7 @@
   "dock.sk.by.pack": "Tool pack {name}",
   "dock.sk.by.repo": "Repository {name}",
   "dock.sk.nottaken": "not taken in",
-  "dock.sk.nottaken.tip": "Read where it lies. The agent gets the name only, never the text. Take one in to use its text.",
+  "dock.sk.nottaken.tip": "Read where it lies; your company has not checked it. A task in that repository is told its name, and the agent opens it as advice. Pin it to start it yourself. Take it in to make it one of yours.",
   "dock.sk.mark.changed": "source changed",
   "dock.sk.mark.nomatch": "no match",
   "dock.sk.mark.covered": "covered",

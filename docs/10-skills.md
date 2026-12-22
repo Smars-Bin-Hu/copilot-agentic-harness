@@ -137,7 +137,7 @@ Two keys mean "and". Two values of one key mean "or". The place gives one key by
 
 ### The Skills tab
 
-The Knowledge base window has a **Skills** tab: every skill by the place it lies in. Hold the pointer on one to see who keeps it and which task it is for. **Pin** the ones you use: the `/ Skill` menu of a chat then lists only those. A pin changes the menu, not what the agent is told.
+The Knowledge base window has a **Skills** tab: every skill by the place it lies in. Hold the pointer on one to see who keeps it and which task it is for. **Pin** the ones you use: the `/ Skill` menu of a chat then lists only those. A pin changes the menu, not what the agent is told. A skill of a domain or of a repository is in the menu only once you pin it. One in a repository that your company has not taken in starts with a line that says so, and the task's rules still win over it: taking it in is your choice, not a condition to use it.
 
 ### Take in a skill from outside
 

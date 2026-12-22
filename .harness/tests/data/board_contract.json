@@ -12,6 +12,7 @@
    "/api/autorun": 1,
    "/api/autorun/answers": 1,
    "/api/autorun/stop": 1,
+   "/api/send": 1,
    "/api/subagents": 1
   },
   "batch.js": {
@@ -186,9 +187,9 @@
   },
   "subagents.js": {
    "/api/act": 1,
-   "/api/autorun/on": 1,
+   "/api/autorun/on": 2,
    "/api/send": 1,
-   "/api/subagents": 2
+   "/api/subagents": 3
   },
   "super.js": {
    "/api/act": 8,
@@ -459,8 +460,8 @@
   },
   "subagents.js": {
    "/api/autorun/on": {
-    "count": 1,
-    "reason": "a preview that changes nothing (`step: preview`): the model lists of autorun's three picks (SUBAGENTS-API draft 1 does not carry them: autorun goal, model routing); the answer is drawn at once"
+    "count": 2,
+    "reason": "a preview that changes nothing (`step: preview`): the model lists of autorun's three picks (SUBAGENTS-API draft 1 does not carry them: autorun goal, model routing); the answer is drawn at once; \"Run again\" of a stopped run asks the same preview before it sends the last picks through ACTIONS"
    },
    "/api/subagents": {
     "count": 1,
@@ -1048,6 +1049,7 @@
    },
    "/api/send": {
     "callers": [
+     "autorun.js",
      "chat.js",
      "desk.js",
      "reply.js",

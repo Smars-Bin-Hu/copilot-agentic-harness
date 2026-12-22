@@ -9,6 +9,31 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.52 (2026-12-22)
+
+The gate's files changed: accept the guardrail files again after the upgrade.
+
+### Added
+
+- **A run you said not to do is recorded as skipped**: `harness task deliver --skipped "<ENV>: <why>"`. The open run hand-off of that environment goes, the check may start, and the review package, the delivery card and the report say it was skipped on your word. It is never counted as a run. A run recorded later, or a new hand-off, takes the skip back. The self-test on DEV is skipped the same way (`--skipped "DEV: <why>"`), with no changed plan.
+- **A stopped autorun starts again with one click**, with the picks of the last run (**Run again**).
+- **The commands a worker could not run are listed on the run's panel**, whole, with a button that has the agent do them in the chat.
+
+### Changed
+
+- **Stop stops the subagents too**, not only the main turn. The page says "Stopping" while a stopped worker still ends, then "Cancelled, waits for you"; the worker's card says "stopped by you", not a failure. A command that already runs finishes first. A new turn of yours, or picking the task up in a chat, lifts the stop.
+- **A worker's refused write to an outside system parks its step.** A worker that says DONE beside such a refusal does not close the step.
+- **A call the agent went on without is withdrawn**, and an approved write that was never made says "Not written".
+- **Autorun can be turned on after a failed check**: with every step ticked, a check that is still owed counts as work.
+- **A reviewer's finding with a wrong line number is kept and marked** when the file exists; the check is not given back.
+- **A REQ.md line of "none" with its reason counts as none** (`none (why)`, `none: why`).
+
+### Fixed
+
+- A write you approved was held again when its command named the file by a shell variable. On a line you approved, a word the gate could not expand now matches any one word. A line a rule let through still matches word for word.
+- The gate took a quoted regular expression for a file name (`grep -o "N'[A-Za-z_]*'"`) and `walk-A` in a path for `os.walk`. A line with more than 2000 wildcards is held, not passed unread.
+- A file named by a shell variable was said to be missing.
+
 ## 1.9.51 (2026-12-21)
 
 The gate's files changed: accept the guardrail files again after the upgrade.

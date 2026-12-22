@@ -51,7 +51,7 @@ def between(source: str, start: str, end: str) -> str:
 @unittest.skipUnless(NODE, "node is not installed")
 class ApprovedCardTests(unittest.TestCase):
     def test_the_green_card_follows_how_far_the_board_got_in_telling_the_agent_and_a_call_the_agent_has_has_none(self) -> None:
-        """C12 TB-02, 1.8.55 (work PC, FD5668), 1.9.2 (N5): a card stays only while the board is telling the agent, or when it could not (with the button) or the agent left the call. The calls the agent has (it heard, or the call ran)
+        """C12 TB-02, 1.8.55 (work PC, FD5668), 1.9.2 (N5): a card stays only while the board is telling the agent, or when it could not (with the button). The calls the agent has (it heard, or the call ran)
         have no card any more: the held look (the stamp, the seal, the Undo ring) was their receipt, and the 15 s count after the send, which looked like an Undo window and was none, is gone."""
         desk = (WEB / "desk.js").read_text(encoding="utf-8")
         source = between(desk, "  const approvedCalls = new Map();", "  function greenCard(")
@@ -86,6 +86,15 @@ approvedCalls.delete("AB12CD");                                                 
 // the board could not tell it: the card stays, with no count
 desk.ran = [];
 desk.approved = [{code: "EF34AB", title: "y", told: "failed", told_at: "", told_why: "VS Code is closed."}];
+// approved, ran, and the program did not write: an orange card of its own, which stays
+desk.ran = [{code: "NW12RT", ran_at: iso(now - 3600000), unwritten: 1, written: 0, title: "w", told: "steer", told_at: "", told_why: ""}];
+assert.deepStrictEqual(cards(), ["unwritten:NW12RT", "stuck:EF34AB"]);
+closeApproved(["NW12RT"], null);                                                                         // its earlier card was closed: the news still shows
+assert.deepStrictEqual(cards(), ["unwritten:NW12RT", "stuck:EF34AB"]);
+closeApproved(["!NW12RT"], null);
+greenCards("opened");                                                                                    // the other kind shares the closed list: it must not forget this one
+assert.deepStrictEqual(cards(), ["stuck:EF34AB"]);
+desk.ran = [];
 assert.deepStrictEqual(cards(), ["stuck:EF34AB"]);
 assert.strictEqual(greenCards("approved")[0].since, null);
 now += 600000;
@@ -99,9 +108,9 @@ assert.deepStrictEqual(cards(), ["stuck:EF34AB"]);
 desk.approved = [];
 desk.ran = [{code: "EF34AB", ran_at: iso(now), opened: false, told: "failed", told_at: "", told_why: "x"}];
 assert.deepStrictEqual(cards(), []);
-// a call left at delivery keeps its card; and an opened call is not an approved one
+// a call the board said nothing of keeps its card; and an opened call is not an approved one
 desk.ran = [];
-desk.approved = [{code: "GH56IJ", title: "z", told: "left", told_at: "", told_why: ""}];
+desk.approved = [{code: "GH56IJ", title: "z", told: "", told_at: "", told_why: ""}];
 desk.opened = [{code: "KL78MN", title: "o", names: ["tickets"], shown: ["tickets"], told: "message", told_at: iso(now), told_why: ""}];
 assert.deepStrictEqual(cards(), ["stuck:GH56IJ"]);
 assert.deepStrictEqual(greenCards("opened").map((one) => one.group + ":" + one.codes.join(",")), []);
@@ -148,12 +157,44 @@ assert.deepStrictEqual([...closedApproved()], ["GH56IJ"]);
         done = run_node(script)
         self.assertEqual(done.returncode, 0, done.stderr)
         card = between(desk, "  function greenCard(", "  // The card folds away")
-        self.assertIn('shut.addEventListener("click", () => { closeApproved(codes, null); fold(card); });', card)
+        self.assertIn('shut.addEventListener("click", () => { closeApproved(items.map(closeKey), null); fold(card); });', card)
         self.assertNotIn("/api/", card.split("shut.addEventListener", 1)[1].split("\n", 1)[0])  # the × asks the server nothing: the approval stands
+
+    def test_a_withdrawn_call_is_one_line_for_thirty_seconds(self) -> None:
+        desk = (WEB / "desk.js").read_text(encoding="utf-8")
+        source = between(desk, "  const GONE_MS = ", "  // The box over two held calls or more")
+        script = r"""
+const assert = require("assert");
+let now = 1_000_000_000_000, timers = [];
+Date.now = () => now;
+global.setTimeout = (run, ms) => { timers.push(ms); return timers.length; };
+global.clearTimeout = () => {};
+const h = (tag, props, ...kids) => ({tag, props: props || {}, kids: kids.flat().filter(Boolean)});
+const t = (key, values) => key + (values && values.n ? ":" + values.n : "");
+const timeWords = (at) => at;
+const paintLive = () => {};
+const words = (node) => (typeof node === "string" ? node : [node.props.title || "", ...node.kids.map(words)].join(" "));
+const desk = {withdrawn: []};
+""" + source + r"""
+assert.strictEqual(goneLine(), null);
+desk.withdrawn = [{title: "comment 7", command: "tk comment T-7 x", created_at: "10:00", since: now / 1000 - 10}];
+assert.strictEqual(goneLine().props.class, "wd-line");
+assert.match(words(goneLine()), /desk\.outbox\.gone .*tk comment T-7 x comment 7/);  // the whole command is on hover
+assert.strictEqual(timers.pop(), 20050);  // drawn again when the 30 s are over, however often the page was redrawn
+desk.withdrawn.push({title: "b", command: "tk comment T-8 y", created_at: "10:00", since: now / 1000 - 1});
+assert.match(words(goneLine()), /desk\.outbox\.gone\.many:2/);
+assert.match(words(goneLine()), /tk comment T-7 x\n\ntk comment T-8 y/);
+now += 40000;
+assert.strictEqual(goneLine(), null);
+desk.past = true; now -= 40000;
+assert.strictEqual(goneLine(), null);  // a saved copy has no such line
+"""
+        done = run_node(script)
+        self.assertEqual(done.returncode, 0, done.stderr)
 
     def test_the_answer_to_approve_says_whether_the_agent_waited_and_the_card_uses_it(self) -> None:
         desk = (WEB / "desk.js").read_text(encoding="utf-8")
-        self.assertIn("how: agentWord(data && data.result && data.result.agent)", desk)  # wait, telling or left: the card is green at once, before the next poll
+        self.assertIn("how: agentWord(data && data.result && data.result.agent)", desk)  # wait or telling: the card is green at once, before the next poll
         self.assertIn("landed([item.code]); SERVE.done();", desk)
         self.assertIn('ACTIONS.call("/api/tell", {task: desk.name, codes, opened: kind === "opened"}, {act: "tell"})', desk)  # the button: the board steers or sends, as it can (1.8.55); 1.9.x: worked out behind (actions.js)
 

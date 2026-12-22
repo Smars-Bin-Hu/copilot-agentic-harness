@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import tasks
+from .messages import text as say
+from .paths import utc_now
 from .state import atomic_write, read_state, state_lock, state_path
 
 STEP = re.compile(r"^\s*[-*]\s+\[( |x|X|\?|-)\]\s*(.*)$")
@@ -30,6 +32,9 @@ LEDGER_FILE = "autorun-run.jsonl"
 TALLY_FILE = "autorun-call.json"  # the tally of the one worker call of a run before several could run at once; still read, and written when no call is known
 TALLY_CALL_FILE = "autorun-call-{call}.json"  # what one worker call did so far: files edited, calls refused, calls held (the `end` line of the ledger reads it)
 HELD_SHOWN = 200
+HELD_FULL = 4000  # the whole command of a held call, kept in the ledger (`held` row): the board shows it and sends it back to the chat as it was
+OTHER_WAY = "the worker went another way"  # the answers the harness writes on a held line it closes itself (`close_held`)
+TASK_CLOSED = "task closed"
 ANSWERED_KEY = "answered_questions"  # task.json: the ids the person answered, written only by `autorun.answer` (and seeded once by `autorun.turn_on`); a `[x]` in QUESTIONS.md alone answers nothing
 LIVE_STATES = ("on", "questions")  # the run states of a run that has not ended
 
@@ -237,15 +242,60 @@ def question_row(item: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def blocked_of(root: Path, task: str, data: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
-    """(autorun fence) The steps that wait for the person because a call only they could approve was refused: a parked step with an open `[held: ...]` line. `{step, command, why}`, one per step (its last such line).
-    The run card lists them, closed by default, when the run has ended with `blocked`."""
+    """(autorun fence) The steps that wait for the person because a call only they could approve was refused: a parked step with an open `[held: ...]` line. `{id, step, tool, command, why, whole}`, by step: the
+    commands the last worker call of the step was refused, each once (an earlier call's are over: the step was begun again). `command` is the whole one when the ledger kept it (`whole`: it may be run again as it is); else what the line of QUESTIONS.md holds, which is cut."""
     parked = {step["n"] for step in steps_of(root, task) if step["parked"]}
-    found: Dict[int, Dict[str, Any]] = {}
+    kept = held_rows(root, task)
+    found: Dict[int, Dict[str, Dict[str, Any]]] = {}
+    last: Dict[int, Any] = {}
     for item in questions_of(root, task, data):
         if item["held"] and item["open"] and item["step"] in parked and item["checkpoint"] is None:
-            text = re.sub(r"^\[held:[^\]]*\]\s*", "", str(item["text"]))
-            found[item["step"]] = {"step": item["step"], "command": text, "why": str(item.get("why") or "")}
-    return [found[number] for number in sorted(found)]
+            row = dict(held_row(item, kept), why=str(item.get("why") or ""))
+            step, call = item["step"], (kept.get(item["id"]) or {}).get("call")
+            if call is None or last.get(step) != call:
+                found[step] = {}
+            last[step] = call
+            found[step][row["command"]] = row
+    return [row for step in sorted(found) for row in found[step].values()]
+
+
+def other_way_of(root: Path, task: str, data: Optional[Dict[str, Any]] = None, since: str = "") -> List[Dict[str, Any]]:
+    """The held lines of the run that began at `since` which were closed because the worker finished the step another way."""
+    kept = held_rows(root, task, since)
+    return [held_row(item, kept) for item in questions_of(root, task, data) if item["held"] and not item["open"] and item["answer"] == OTHER_WAY and item["id"] in kept]
+
+
+def held_row(item: Dict[str, Any], kept: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+    """A held line of QUESTIONS.md with the command of its `held` row, when the row is the one of this line (the agent writes QUESTIONS.md too)."""
+    head = re.match(r"^\[held:\s*([^\]]*)\]\s*(.*)$", str(item["text"]))
+    tool, command = (head.group(1), head.group(2)) if head else ("", str(item["text"]))
+    row = kept.get(item["id"]) or {}
+    full = str(row.get("command") or "")
+    same = bool(full) and field_safe(full).strip() == command.strip()  # the line is read with its ends trimmed
+    return {"id": item["id"], "step": item["step"], "tool": tool, "command": full if same else command, "whole": same and not row.get("cut")}
+
+
+def held_rows(root: Path, task: str, since: str = "") -> Dict[str, Dict[str, Any]]:
+    """id (`H3`) -> the last `held` row of the ledger, of the rows written at or after `since`."""
+    return {str(row.get("id")): row for row in ledger_read(root, task) if row.get("event") == "held" and str(row.get("at") or "") >= since}
+
+
+def close_held(root: Path, task: str, data: Dict[str, Any], answer: str, step: Optional[int] = None, since: str = "") -> List[str]:
+    """The harness ticks open held lines with `answer` and records their ids as answered (`data`: the task.json of the held task lock; the caller's block writes it). All of them, or those of `step` that a
+    worker call wrote at or after `since`. Returns the ids. Never raises."""
+    try:
+        asked = questions_of(root, task, data)
+        written = held_rows(root, task, since) if step is not None else {}
+        names = [item["id"] for item in asked if item["held"] and item["open"] and item["checkpoint"] is None and (step is None or (item["step"] == step and item["id"] in written))]
+        if not names or any(state != "ok" for state in set_answers(root, task, [(name, answer) for name in names], data).values()):
+            return []
+        known = answered_ids(data)
+        if known is None:
+            known = [item["id"] for item in asked if item["answered"]]
+        data[ANSWERED_KEY] = sorted({*known, *names}, key=lambda name: (len(name), name))
+        return names
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def ledger_append(root: Path, task: str, row: Dict[str, Any]) -> None:
@@ -413,8 +463,11 @@ def park_held_call(root: Path, task: str, tool: str, summary: str, denied: bool 
     (the worker may have found another way and finished it). Only the worker's own `took: none` parks. The same call twice in a row is one line. Counts it in the tally of worker call `call`
     (the step of that call; when it is not known, the call that is open now). `why`: the gate's reason, kept as the line's `why` (the run card's closing list shows it). `park` (autorun fence: a call that
     only the person could approve, which a subagent is never given): the worker call is marked (`worker_held` in its tally); its step is parked when the call ends with no `DONE:` (`park_if_refused`), not
-    now: the worker may still finish the step another way. Never raises."""
+    now: the worker may still finish the step another way. An outside call the gate held for the person (not `denied`) that is a worker's (`call`) is such a call too. Never raises."""
     try:
+        if call is not None and not denied and not park:  # a write to an outside system: `external`, not `worker-held`
+            park, why = True, why or say("autorun.held.outside")
+            tally_add(root, task, "outside", call=call)
         tally_add(root, task, "denied" if denied else "held", call=call)
         if park:
             tally_add(root, task, "worker_held", call=call)
@@ -441,6 +494,7 @@ def park_held_call(root: Path, task: str, tool: str, summary: str, denied: bool 
                 head += "\n"
             reason = f" | why: {field_safe(why)}" if str(why or "").strip() else ""
             path.write_bytes(f"{head}- [ ] H{number} (step {step}) {what}{reason} | took: held\n".encode("utf-8"))  # `H`, not `Q`: an agent that read `Q1` told the person to answer it on the board (a real run, 2026-12-18)  # the text as written: Windows must not turn \n into \r\n
+            ledger_append(root, task, {"event": "held", "at": utc_now(), "id": f"H{number}", "call": (started or {}).get("call"), "step": step, "command": str(summary)[:HELD_FULL], "cut": len(str(summary)) > HELD_FULL})
     except Exception:  # noqa: BLE001
         pass
 

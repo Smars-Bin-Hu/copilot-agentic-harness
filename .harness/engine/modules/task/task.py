@@ -513,6 +513,9 @@ def close(root: Path, raw_task: str = "", reason: str = "", todo_open: str = "",
             raise CommandError(say("task.promote.partial.open", task=task))
         data["status"] = "closed"
         data.pop("deliver_taken", None)  # `tasklife.TAKEN`
+        from core import autorunfiles
+
+        autorunfiles.close_held(root, task, data, autorunfiles.TASK_CLOSED)  # a command a worker could not run ends with the task
         note(data, "close", reason.strip() + (f" ({len(left)} TODO step(s) not ticked: {todo_open.strip()})" if left else ""))
         if left and todo_note.strip():
             with open(tasks.task_dir(root, task) / tasks.TODO_FILE, "a", encoding="utf-8") as handle:

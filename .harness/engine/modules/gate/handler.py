@@ -559,7 +559,7 @@ def _leave_passes(ctx: Context, judged: Dict[str, Any], data: Optional[Dict[str,
         action = item.get("action")
         if action is None or action.verb not in (external.WRITE, external.EXEC) or not action.argv or not action.call:
             continue
-        writepass.leave(ctx.root, action.call.split(" ", 1)[0], action.argv, str(item.get("how") or judged.get("how") or ""), str((data or {}).get("task") or ""), minutes)
+        writepass.leave(ctx.root, action.call.split(" ", 1)[0], action.argv, str(item.get("how") or judged.get("how") or ""), str((data or {}).get("task") or ""), minutes, str(item.get("code") or judged.get("code") or ""))
 
 
 def _worst_zone(action: Any) -> int:

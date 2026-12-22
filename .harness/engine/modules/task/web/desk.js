@@ -1730,8 +1730,8 @@
     const told = [...greenCards("approved"), ...greenCards("opened")];  // the approved calls, and the calls whose connection was opened (1.8.55: the board tells the agent; the card counts down, or asks when it could not)
     // 1.9.7 (A1): the cards of the held calls are in Live only. Every other tab shows one line, "n calls wait for your approval", with a button that opens the window of the calls (one call a page); Live shows the same line from 2 calls on
     const lined = current === "live" ? heldCalls().length > 1 : heldCalls().length > 0, noCards = current !== "live", line = lined ? callsLine() : null;
-    const left = noCards ? [] : (desk.outbox || []).filter((item) => item.moved_on).map((item) => outboxCard(item, []));  // calls the agent went on without: not a wait, but still here to dismiss (or approve), whatever else the task waits for (1.7.38)
-    const box = noCards ? null : batchBox();  // two held calls or more, the ones the agent went on without too: one box over their cards (F3 AP)
+    const left = noCards ? [] : [goneLine()].filter(Boolean);  // the calls just withdrawn
+    const box = noCards ? null : batchBox();  // two held calls or more: one box over their cards (F3 AP)
     if (!needsCard()) return told.length || left.length || line || box ? [...(line ? [line] : []), ...told, ...(box ? [box] : []), ...left] : null;
     const asked = chatCard();  // B5: what the chat waits for has a card of its own, with its buttons
     const items = needItems().filter((item) => item.action !== "approve-action" && item.action !== "accept" && !(asked && ["confirm", "question"].includes(item.action)));  // the held calls and the delivered work have cards of their own
@@ -1741,7 +1741,7 @@
     const cards = [...(line ? [line] : []), ...told];
     if (asked) cards.push(...[].concat(asked));
     if (box) cards.push(box);
-    if (!noCards) cards.push(...(desk.outbox || []).filter((item) => !item.moved_on).map((item, index) => outboxCard(item, index || told.length ? [askNote()].filter(Boolean) : notes)));  // the other notes once; the question note on each held card
+    if (!noCards) cards.push(...(desk.outbox || []).map((item, index) => outboxCard(item, index || told.length ? [askNote()].filter(Boolean) : notes)));  // the other notes once; the question note on each held card
     const finish = acceptCard();
     if (finish) cards.push(finish);
     cards.push(...strong.map((item, index) => strongCard(item, index || cards.length ? [] : notes)));
@@ -1787,7 +1787,7 @@
   const {REASONS, LINE_REASONS} = CALLVIEW;  // the reasons of "Do not approve": callview.js owns them (the card's row and the box over several calls use the same)
   // After the person's yes: the board tells the agent by itself, in the background (its `harness wait` hears it, a steer goes into its turn while it works, a message wakes it when its chat is idle). 1.9.2 (N5): the yes is
   // HELD first (the card turns green with its seal and Undo ring, intent.js), and the 15 s green card that counted down after the send is gone: it looked like an Undo window and was none. What stays is the card that has
-  // something to say or press: the board is telling the agent now, or could not (`failed`, and why), or the agent left the call when it delivered its work (`left`, 1.8.31), with the button.
+  // something to say or press: the board is telling the agent now, or could not (`failed`, and why), with the button.
   const approvedCalls = new Map();  // code -> {at, how, title}: approved on this page; its green card is drawn before the server lists it
   const openedCalls = new Map();  // the same, for a call whose connection was opened from its card: {at, how, title, names}
   const TELL_MINUTES = 10;  // the approval's life (git.approval_minutes by default)
@@ -1800,8 +1800,9 @@
   const CLOSED_KEY = "tk-approved-closed";
   const closedApproved = () => { try { return new Set((JSON.parse(localStorage.getItem(CLOSED_KEY) || "{}") || {})[desk.name] || []); } catch (error) { return new Set(closedHere.get(desk.name) || []); } };
   const closedHere = new Map();  // task -> codes, when this browser keeps no storage: the card stays closed until the page is left
+  const closeKey = (item) => (item.unwritten ? "!" : "") + item.code;  // "Not written" is news of its own: a card closed before it does not hide it
   function closeApproved(codes, live) {
-    const kept = [...new Set([...closedApproved(), ...codes])].filter((code) => !live || live.has(code) || codes.includes(code));  // a code no longer approved is not kept
+    const kept = [...new Set([...closedApproved(), ...codes])].filter((code) => !live || live.has(code.replace("!", "")) || codes.includes(code));  // a code no longer approved is not kept
     closedHere.set(desk.name, kept);
     try {
       const all = JSON.parse(localStorage.getItem(CLOSED_KEY) || "{}") || {};
@@ -1809,7 +1810,7 @@
       localStorage.setItem(CLOSED_KEY, JSON.stringify(all));
     } catch (error) { /* closed until the page is left */ }
   }
-  const agentWord = (how) => (["wait", "telling", "left"].includes(how) ? how : "telling");  // what the answer to the click says of the agent
+  const agentWord = (how) => (["wait", "telling"].includes(how) ? how : "telling");  // what the answer to the click says of the agent
   const shortTitle = (item) => (item.says || []).join(" · ") || (() => { const one = String(item.command || "").replace(/\s+/g, " "); return one.length > 80 ? one.slice(0, 79).trimEnd() + "…" : one; })();
   // The held calls the person just decided on leave the band now, and their green cards take their place: the next poll comes when it comes.
   function landed(codes) {
@@ -1831,24 +1832,25 @@
       out.set(code, {code, title: item.title, command: item.command, names: item.names, told: item.how, told_at: TOLD.includes(item.how) ? new Date(item.at).toISOString() : "", told_why: ""});
     }
     const closed = closedApproved();
-    if (listed && [...closed].some((code) => !out.has(code))) closeApproved([], new Set(out.keys()));  // run or run out: forget it
+    const live = new Set([...["approved", "opened", "ran"].flatMap((list) => (desk[list] || []).map((item) => item.code)), ...approvedCalls.keys(), ...openedCalls.keys()]);  // of both kinds: they share the closed list
+    if (listed && [...closed].some((code) => !live.has(code.replace("!", "")))) closeApproved([], live);  // run or run out: forget it
     const items = [];
     for (const item of out.values()) {
       const asked = tellingNow.get(item.code);
       if (asked && now - asked < LOCAL_MS && !TOLD.includes(item.told) && !item.ran) item.told = "telling";
       const since = item.ran && !TOLD.includes(item.told) ? Date.parse(item.ran_at || "") : TOLD.includes(item.told) ? Date.parse(item.told_at || "") : NaN;
       item.since = Number.isNaN(since) ? null : Math.min(since, now);  // a clock a little ahead does not shorten the count
-      if (!closed.has(item.code)) items.push(item);
+      if (!closed.has(closeKey(item))) items.push(item);
     }
     return items;
   }
-  const greenGroup = (item) => (item.ran || TOLD.includes(item.told) ? "done" : item.told === "telling" ? "telling" : "stuck");
+  const greenGroup = (item) => (item.unwritten ? "unwritten" : item.ran || TOLD.includes(item.told) ? "done" : item.told === "telling" ? "telling" : "stuck");
   // The green cards of one kind: one for the calls the board is telling the agent about now, one for those it could not tell (with the button). The calls the agent has need no card: the held look was their receipt.
   function greenCards(kind) {
     if (desk.past) return [];
     const items = greenItems(kind);
     const cards = [];
-    for (const group of ["stuck", "telling"]) {
+    for (const group of ["unwritten", "stuck", "telling"]) {
       const these = items.filter((item) => greenGroup(item) === group);
       if (!these.length) continue;
       cards.push(greenCard(kind, group, these, kind + ":" + group + ":" + these.map((item) => item.code).join(","), null));
@@ -1865,11 +1867,16 @@
     const ranAll = items.every((item) => item.ran);
     const rows = items.map((item) => h("div", {class: "tk-call-row"}, h("code", {class: "code-chip still"}, item.code), item.title ? h("span", {class: "tk-call-say", title: item.command || null}, item.title) : null, item.ran && !ranAll ? h("span", {class: "tk-ran", title: t("desk.outbox.ran")}, "✓") : null));
     const names = [...new Set(items.flatMap((item) => item.shown || item.names || []))];  // the linked items of ado, not "ado": that is all that was opened
-    const parts = [h("div", {class: "tk-need-h"}, h("span", {class: "tk-need-t"}, stamp, group === "stuck" ? tag(t("desk.outbox.notrun"), "hot") : null), shut), rows, kind === "opened" && names.length ? h("p", {class: "sub"}, t("desk.outbox.opened.line", {names: names.join(", ")})) : null];  // a card left to the person: approved, and the command has not run
+    const parts = [h("div", {class: "tk-need-h"}, h("span", {class: "tk-need-t"}, stamp, group === "stuck" ? tag(t("desk.outbox.notrun"), "hot") : group === "unwritten" ? tag(t("desk.outbox.unwritten.tag"), "hot") : null), shut), rows, kind === "opened" && names.length ? h("p", {class: "sub"}, t("desk.outbox.opened.line", {names: names.join(", ")})) : null];  // a card left to the person: approved, and the command has not run
+    if (group === "unwritten") {  // approved, the command finished, and the program did not take its pass: that write was not sent
+      const some = items.some((item) => item.written), missed = items.reduce((n, item) => n + item.unwritten, 0);
+      const words = t(some ? "desk.outbox.unwritten.part" : "desk.outbox.unwritten", {program: "\u0001", n: missed}).split("\u0001");
+      parts.push(h("p", {class: "sub"}, words.flatMap((text, index) => (index ? [h("code", null, "ado"), text] : [text]))));
+    }
     if (group === "telling") parts.push(h("p", {class: "tk-told"}, h("span", {class: "spin"}), t("desk.outbox.telling")));
     if (group === "stuck") {
       const item = items.find((one) => one.told === "failed") || items[0];
-      const why = asking ? t(kind === "opened" ? "desk.outbox.opened.asking" : "desk.outbox.tell.asking", {minutes: TELL_MINUTES}) : item.told === "left" ? t("desk.outbox.tell.left") : item.told === "failed" ? t("desk.outbox.tell.failed", {why: item.told_why || t("send.refused.timeout")}) : t("desk.outbox.tell.none");
+      const why = asking ? t(kind === "opened" ? "desk.outbox.opened.asking" : "desk.outbox.tell.asking", {minutes: TELL_MINUTES}) : item.told === "failed" ? t("desk.outbox.tell.failed", {why: item.told_why || t("send.refused.timeout")}) : t("desk.outbox.tell.none");
       const can = served() && canAct() && !asking;
       const label = t(kind === "opened" ? "desk.outbox.opened.tell" : "desk.outbox.tell");
       const tell = h("button", {type: "button", class: "act hot big", disabled: can ? null : "disabled"}, label);
@@ -1881,8 +1888,8 @@
       });
       parts.push(h("p", {class: "sub"}, why, kind === "approved" && !asking ? " " + t("desk.outbox.tell.lasts", {minutes: TELL_MINUTES}) : ""), h("div", {class: "tk-need-go tk-call-go dz-slot"}, tell, said));
     }
-    const card = h("section", {class: "tk-need strong tk-call done" + (group === "stuck" ? " tk-stuck" : ""), "data-action": kind, "data-codes": codes.join(",")}, ...parts);  // a card left to the person keeps the stamp, with the edge of a wait: the button is still to press
-    shut.addEventListener("click", () => { closeApproved(codes, null); fold(card); });
+    const card = h("section", {class: "tk-need strong tk-call done" + (group === "stuck" || group === "unwritten" ? " tk-stuck" : ""), "data-action": kind, "data-codes": codes.join(",")}, ...parts);  // a card left to the person keeps the stamp, with the edge of a wait: the button is still to press
+    shut.addEventListener("click", () => { closeApproved(items.map(closeKey), null); fold(card); });
     if (typeof INTENT !== "undefined" && INTENT.collapse && served()) INTENT.collapse(card, desk.name, "tell");  // 1.9.2 (N5): "Tell the agent" is a held decision too: the stamp stands where its button was
     return card;
   }
@@ -1901,13 +1908,28 @@
   // A line that reaches more than one connection passes only when every part does: when opening cannot pass all of them the card offers no Open and says which parts still need the person (1.7.38, F1 M6).
   function stuckNote(item) {
     const holds = item.holds || [];
-    if (holds.length < 2 || (item.offers || []).length || item.moved_on || !holds.some((hold) => hold.zone === "write")) return null;
+    if (holds.length < 2 || (item.offers || []).length || !holds.some((hold) => hold.zone === "write")) return null;
     const names = holds.filter((hold) => !hold.opens).map((hold) => hold.system + (hold.env && hold.env !== "none" ? " (" + hold.env + ")" : ""));
     return h("p", {class: "sub tk-open-note"}, t("desk.outbox.open.stuck", {parts: names.join(", ")}));
   }
+  // The calls the agent went on without (the server voids them; nothing is written here): one quiet line, for GONE_MS from when it could first be told, then nothing.
+  const GONE_MS = 30000;
+  let goneTimer = null;
+  function goneLine() {
+    const now = Date.now();
+    const list = (desk.past ? [] : desk.withdrawn || []).filter((item) => now - item.since * 1000 < GONE_MS);
+    if (goneTimer) clearTimeout(goneTimer);
+    goneTimer = list.length ? setTimeout(paintLive, Math.min(...list.map((item) => item.since * 1000 + GONE_MS - now)) + 50) : null;
+    if (!list.length) return null;
+    const one = list.length === 1 ? list[0] : null;
+    return h("div", {class: "wd-line"}, h("span", {class: "wd-dot"}),
+      h("span", {class: "wd-t"}, h("b", null, one ? t("desk.outbox.gone") : t("desk.outbox.gone.many", {n: list.length})), " \u00b7 ", t(one ? "desk.outbox.gone.line" : "desk.outbox.gone.line.many")),
+      one ? [h("code", {class: "wd-c", title: one.command}, one.title), h("span", {class: "sub"}, t("desk.outbox.since", {at: timeWords(one.created_at)}))]
+        : h("span", {class: "sub", title: list.map((item) => item.command).join("\n\n")}, t("desk.outbox.gone.hover")));
+  }
   // The box over two held calls or more (batch.js, 1.7.38 F3 AP): what it needs of this page is whether the files of a call were viewed, how to open its View window, and what the page does after an approval.
   function batchBox() {
-    const held = (desk.outbox || []).filter((item) => item.batch && item.batch !== "never");  // all that wait for the person and may be approved together: a call the agent went on without can still be approved, and the card then asks to tell the agent. A call the gate could not judge, and a delete, is never in the box (1.7.38, C13 FR 1): only its own card approves it, after View
+    const held = (desk.outbox || []).filter((item) => item.batch && item.batch !== "never");  // all that wait for the person and may be approved together. A call the gate could not judge, and a delete, is never in the box (1.7.38, C13 FR 1): only its own card approves it, after View
     if (held.length < 2 || typeof BATCH === "undefined" || !served() || desk.past) return null;
     const title = (item) => (item.says || []).join(" \u00b7 ") || (() => { const one = String(item.command || "").replace(/\s+/g, " "); return one.length > 80 ? one.slice(0, 79).trimEnd() + "\u2026" : one; })();
     return BATCH.box({
@@ -1963,7 +1985,6 @@
 
   function outboxCard(item, notes) {
     const can = served() && canAct() && SERVE.runs("approve-action");
-    const gone = Boolean(item.moved_on);  // the agent ran other commands after this call: it does not wait for it, so nothing pulses and Approve keeps its look in every state and Dismiss is never the solid button (1.9.7, A2)
     let card = null;
     // The row View, code, Approve, Do not approve is callview.js's (`goRow`): the Super view's card draws the same one.
     const go = CALLVIEW.goRow({task: desk.name, item, can, minutes: TELL_MINUTES, card: () => card,
@@ -1977,8 +1998,8 @@
       },
       dismissed: () => SERVE.done()});
     const words = Boolean(item.say || item.body);  // the type says it in words: the card shows that and folds the command
-    card = h("section", {class: "tk-need tk-call" + (gone ? " moved" : " strong"), "data-action": "approve-action", "data-code": item.code},
-      h("div", {class: "tk-need-h"}, tipped(tag(t(gone ? "desk.outbox.moved" : item.git ? (item.git.push ? "desk.git.tag.push" : "desk.git.tag") : item.term ? "task.waiting.outbox.terminal" : "task.waiting.outbox"), gone ? "" : "hot"), gone ? t("desk.outbox.moved.note") : ""), h("span", {class: "sub", title: [item.draft ? t("desk.outbox.draft.tip", {file: item.draft}) : "", timeFull(item.created_at)].filter(Boolean).join("\n") || null}, t("desk.outbox.since", {at: timeWords(item.created_at)}))),  // the draft's file name is on hover, not on the card (1.7.26)
+    card = h("section", {class: "tk-need tk-call strong", "data-action": "approve-action", "data-code": item.code},
+      h("div", {class: "tk-need-h"}, tag(t(item.git ? (item.git.push ? "desk.git.tag.push" : "desk.git.tag") : item.term ? "task.waiting.outbox.terminal" : "task.waiting.outbox"), "hot"), h("span", {class: "sub", title: [item.draft ? t("desk.outbox.draft.tip", {file: item.draft}) : "", timeFull(item.created_at)].filter(Boolean).join("\n") || null}, t("desk.outbox.since", {at: timeWords(item.created_at)}))),  // the draft's file name is on hover, not on the card (1.7.26)
       sayLine(item),
       callFacts(item),
       noteLine(item),  // 1.9.4: the warning a type puts under the facts (a merge runs its target's pipeline)
@@ -2040,7 +2061,7 @@
     paintErr();
     const onLive = current === "live" && hasStream();
     if (typeof LIVE !== "undefined" && served()) {
-      LIVE.config({task: desk.task, chat, halt: desk.halt || null, held: (desk.outbox || []).filter((item) => !item.moved_on).map((item) => ({command: item.command, calls: item.calls})), gates: ((desk.trace && desk.trace.entries) || []).filter((entry) => entry.kind === "gate" && !entry.source && entry.command).slice(-60).map((entry) => ({call_id: entry.call_id, command: entry.command, how: entry.decision === "held" ? "held" : "refused", reason: entry.reason || "", at: entry.at})), approved: (desk.approved || []).map((item) => ({command: item.command, calls: item.calls})), off: desk.status === "open" && !desk.past ? "" : desk.status || "closed", answer: (desk.outbox || []).some((item) => item.agent === "wait"), starting: startingNow()});
+      LIVE.config({task: desk.task, chat, halt: desk.halt || null, held: (desk.outbox || []).map((item) => ({command: item.command, calls: item.calls})), gates: ((desk.trace && desk.trace.entries) || []).filter((entry) => entry.kind === "gate" && !entry.source && entry.command).slice(-60).map((entry) => ({call_id: entry.call_id, command: entry.command, how: entry.decision === "held" ? "held" : "refused", reason: entry.reason || "", at: entry.at})), approved: (desk.approved || []).map((item) => ({command: item.command, calls: item.calls})), off: desk.status === "open" && !desk.past ? "" : desk.status || "closed", answer: (desk.outbox || []).some((item) => item.agent === "wait"), starting: startingNow()});
       LIVE.want("tab", onLive);
       LIVE.visible(onLive);
     }
@@ -2223,6 +2244,7 @@
       (h("article", {class: "md"}, answer, item.answer && item.answer.cut ? h("p", {class: "sub"}, t("desk.cut")) : null)),
       (item.dropped || []).length ? h("div", {class: "dropped"}, h("p", {class: "sub"}, t("desk.review.dropped")),
         h("ul", null, item.dropped.map((found) => h("li", null, h("b", null, found.why), " ", found.text)))) : null,
+      (item.wrong || []).length ? h("div", {class: "dropped"}, h("ul", null, item.wrong.map((found) => h("li", null, h("b", null, found.why), " ", found.text)))) : null,
       item.package ? h("details", null, h("summary", {class: "sub"}, t("desk.review.given")), h("article", {class: "md"}, blocks(item.package.blocks))) : null);
   }
 
@@ -3114,6 +3136,7 @@
       head = [h("b", null, t("desk.trace.decision.dismissed")), " ", code];
       const why = item.reason ? (Object.prototype.hasOwnProperty.call(TEXT, "desk.outbox.reason." + item.reason) ? t("desk.outbox.reason." + item.reason) : String(item.reason)) : t("desk.outbox.reason.none");  // a reason the page has no text for is shown as it is, never as a key
       mark = tag(why, "");
+      if (item.reason === "gone") head = [h("b", null, t("desk.trace.decision.withdrawn")), " ", code];
       if (item.note) lines.push(h("div", {class: "sub"}, item.note));
       if (item.text) lines.push(h("div", {class: "sub"}, item.text));
       if (item.command) lines.push(h("pre", {class: "tr-cmd", tabindex: "0"}, item.command));

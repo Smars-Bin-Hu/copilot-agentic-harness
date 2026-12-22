@@ -110,7 +110,7 @@ class ItemTests(unittest.TestCase):
         (bare,) = reviewcheck.findings("- the header names the wrong table | basis: REQ.md T1\n")
         self.assertEqual((bare["file"], bare["line"]), ("", 0))
 
-    def test_a_finding_on_after_items_or_a_place_that_is_not_there_is_dropped(self) -> None:
+    def test_a_finding_on_after_items_or_a_file_that_is_not_there_is_dropped_and_a_wrong_line_is_kept(self) -> None:
         self.write("REQ.md", REQ)
         self.write("PLAN.md", "one\ntwo\nthree\n")
         self.write("DEV/repo/x/patch.sql", "a\nb\n")
@@ -119,13 +119,15 @@ class ItemTests(unittest.TestCase):
             "- PLAN.md:3 ok place | basis: REQ.md T1",
             "- patch.sql:2 found by the end of its path | basis: REQ.md T1",
             "- PLAN.md:9 past the end | basis: REQ.md T1",
+            "- PLAN.md:0 before the start | basis: REQ.md T1",
             "- nowhere.md:1 no such file | basis: REQ.md T1",
             "- PLAN.md:1 the monthly report | basis: REQ.md A1",
             "- no place at all | basis: REQ.md T1",
         ])
         found = reviewcheck.check(self.root, self.task, answer)
-        self.assertEqual(found["kept"], 2)
-        self.assertEqual([item["why"] for item in found["dropped"]], ["no_line", "no_file", "after", "no_place"])
+        self.assertEqual(found["kept"], 4)
+        self.assertEqual([item["why"] for item in found["dropped"]], ["no_file", "after", "no_place"])
+        self.assertEqual([(item["file"], item["line"], item["lines"]) for item in found["wrong_line"]], [("PLAN.md", 9, 3), ("PLAN.md", 0, 3)])
         self.assertFalse(found["invalid"])
 
     def test_a_fail_with_nothing_left_is_invalid(self) -> None:
@@ -236,19 +238,43 @@ class GateTests(ReviewCase):
         self.assertEqual(self.status()["checks_used"], 1)
         self.assertFalse(self.review_state()["rounds"][-1]["refunded"])
 
+    def test_a_wrong_line_is_kept_marked_and_shown(self) -> None:
+        from modules.task import task_report, taskdesk
+
+        self.job_with_runs()
+        self.result("x", "RUNS/DEV/counts.txt")
+        self.result("\n".join(str(number) for number in range(10)), "OUT/note.md")
+        self.check("VERDICT: FAIL\n- OUT/note.md:12 the total is wrong | basis: REQ.md T1")
+        entry = self.review_state()["rounds"][-1]
+        self.assertEqual((entry["verdict"], bool(entry.get("invalid")), entry["dropped"]), ("FAIL", False, []))
+        self.assertEqual(self.status()["checks_used"], 1)
+        note = messages.text("review.dropped.wrong_line", file="OUT/note.md", lines=10, line=12)
+        self.assertIn(note, self.status()["next"])
+        self.assertIn(note, task_report.render(self.root, JOB, self.data()))
+        self.assertEqual([found["why"] for found in taskdesk.reviews(self.root, JOB, self.data())["rounds"][0]["wrong"]], [note], "the task page")
+        self.result("y", "RCA.md")
+        self.check(PASS)
+        self.assertIn(note, (self.folder() / "REVIEW/round-002/package.md").read_text(encoding="utf-8"))
+        self.assertNotIn(note, self.status()["next"])
+
+    def test_a_round_stored_with_a_dropped_wrong_line_still_renders(self) -> None:
+        old = {"why": "no_line", "file": "RCA.md", "line": 40, "lines": 2, "text": "RCA.md:40 past the end"}
+        self.assertEqual(taskreview.why_text(old), messages.text("review.dropped.no_line", file="RCA.md", lines=2, line=40))
+
     def test_a_fail_with_a_real_finding_counts_and_the_dropped_ones_are_kept(self) -> None:
         self.job_with_runs()
         self.result("x", "RUNS/DEV/counts.txt")
-        self.check("VERDICT: FAIL\n- RCA.md:2 no evidence | basis: REQ.md T1\n- RCA.md:40 past the end | basis: REQ.md T1")
+        self.check("VERDICT: FAIL\n- RCA.md:2 no evidence | basis: REQ.md T1\n- RCA.md:40 past the end | basis: REQ.md T1\n- gone.md:1 no such file | basis: REQ.md T1")
         entry = self.review_state()["rounds"][-1]
         self.assertFalse(entry.get("invalid"))
-        self.assertEqual([item["why"] for item in entry["dropped"]], ["no_line"])
+        self.assertEqual([item["why"] for item in entry["dropped"]], ["no_file"])
+        self.assertEqual([item["line"] for item in entry["wrong_line"]], [40])
         self.assertEqual(self.status()["checks_used"], 1)
 
     def test_a_pass_after_a_given_back_fail_still_counts_in_the_row(self) -> None:
         self.job(2)
         self.check(PASS)
-        self.check("VERDICT: FAIL\n- RCA.md:99 nothing there | basis: REQ.md:8")
+        self.check("VERDICT: FAIL\n- gone.md:1 nothing there | basis: REQ.md:8")
         self.check(PASS)
         self.assertEqual(self.status()["passes"], 2)
 

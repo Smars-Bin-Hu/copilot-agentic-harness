@@ -449,58 +449,86 @@ class OutboxOnThePageTests(OutboxCase):
         self.assertEqual(self.term(lines.replace("\n", "\r\n") + " "), {})  # CRLF and a trailing space: the approved text runs
         self.assertEqual(self.term(lines)["permissionDecision"], "deny")  # once
 
-    def test_a_held_call_the_agent_does_not_wait_for_is_marked_and_is_no_wait_of_the_person(self) -> None:
-        """1.7.38 (C11 Q21): "the agent went on" is decided by the wait signal, not by what it ran after the call. Its wait on the code is running, or its wait ran out and it was told to end its turn:
-        it waits. It did neither (after the minute or two it has to start the wait): it went on. The card stays (the person may dismiss or approve it), but the task does not say it waits for the person."""
-        from core import approvals as core_approvals, outbox as core_outbox
-        from modules.task import taskboard, taskdesk, tasklife
+    def stop(self) -> None:
+        """The agent ends its turn (a Stop the harness blocks once is answered by a second one)."""
+        first = self.hook(payload("Stop", SESSION))
+        if first.get("decision") == "block":
+            self.hook(payload("Stop", SESSION, stop_hook_active=True))
+
+    def held_code(self, command: str = COMMENT) -> str:
+        return code_of(self.term(command)["permissionDecisionReason"])
+
+    def entry(self, code: str) -> Dict[str, Any]:
+        return next(item for item in approvals._read(self.root, approvals.ACTIONS) if item["code"] == code)
+
+    def stopped_wait(self, code: str) -> None:
+        """A wait on the code was started and then stopped: the agent went on."""
+        approvals.wait_mark(self.root, code, "gone", 10, file=approvals.ACTIONS)
+
+    def on_disk(self) -> list:
+        files = [approvals.path(self.root, approvals.ACTIONS), self.task / ".task" / "task.json", *self.drafts()]
+        return [item.read_bytes() for item in files]
+
+    def test_a_call_the_agent_went_past_is_withdrawn_not_counted_and_cannot_be_approved(self) -> None:
+        from modules.task import taskboard, tasklife
 
         self.new()
-        code = code_of(self.term(COMMENT)["permissionDecisionReason"])
-        minutes = 10
+        code = self.held_code()
         self.assertEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "outbox")
-        self.assertFalse(taskdesk.outbox_view(self.root, TASK)[0]["moved_on"], "just held: the agent is on its way to start the wait")
-        self.assertEqual(taskdesk.outbox_view(self.root, TASK)[0]["agent"], "", "and the card says nothing of the agent yet")
-        self.assertEqual(self.term("tk show T-7"), {})  # a read it runs meanwhile: no matter
-        self.assertEqual(core_outbox.moved_on(self.root, core_outbox.pending_for(self.root, TASK)), set())
-        with mock.patch.object(core_outbox, "START_GRACE_S", 0.0):  # the minutes it has to start a wait cannot be waited for in a test
-            self.assertEqual(core_outbox.moved_on(self.root, core_outbox.pending_for(self.root, TASK)), {code}, "no wait was ever started: it went on")
-            self.assertNotEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "outbox", "the task is not waiting for the person because of it")
-            rows, _problems = taskboard.board_rows(self.root, False, 0, ("approve-action",), rewrite=False)
-            row = next(item for item in rows["tasks"] if item["task"] == TASK)
-            self.assertNotEqual(row["waiting_why"], "outbox")
-            (view,) = taskdesk.outbox_view(self.root, TASK)
-            self.assertEqual((view["code"], view["moved_on"], view["agent"]), (code, True, "away"), "still on the page, marked")
-            self.assertEqual([item["code"] for item in core_outbox.pending_for(self.root, TASK)], [code], "still held: it can be approved or dismissed")
-
-            core_approvals.wait_mark(self.root, code, "running", minutes, file=core_approvals.ACTIONS)  # its wait is running
-            self.assertEqual(core_outbox.moved_on(self.root, core_outbox.pending_for(self.root, TASK)), set())
-            self.assertEqual(taskdesk.outbox_view(self.root, TASK)[0]["agent"], "wait")
-            self.assertEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "outbox")
-            core_approvals.wait_mark(self.root, code, "running", minutes, now=__import__("time").time() - 60, file=core_approvals.ACTIONS)  # the beat is old: its terminal was stopped
-            self.assertEqual(core_outbox.moved_on(self.root, core_outbox.pending_for(self.root, TASK)), {code})
-            core_approvals.wait_mark(self.root, code, "timeout", minutes, file=core_approvals.ACTIONS)  # its wait ran out: it ended its turn saying what waits
-            self.assertEqual(core_outbox.moved_on(self.root, core_outbox.pending_for(self.root, TASK)), set())
-            self.assertEqual(taskdesk.outbox_view(self.root, TASK)[0]["agent"], "ended")
-            self.assertEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "outbox")
-            core_approvals.wait_mark(self.root, code, "gone", minutes, file=core_approvals.ACTIONS)  # stopped for good
-            self.assertEqual(core_outbox.moved_on(self.root, core_outbox.pending_for(self.root, TASK)), {code})
+        self.stopped_wait(code)
+        before = self.on_disk()
+        self.assertEqual(taskdesk.outbox_view(self.root, TASK), [], "no card")
+        (line,) = taskdesk.withdrawn_view(self.root, TASK, taskdesk.config.policy_or_empty(self.root, "tools").get("systems") or {})
+        self.assertEqual(line["command"], COMMENT)
+        self.assertEqual(line["since"], taskdesk.withdrawn_view(self.root, TASK, {})[0]["since"], "the 30 s do not start again at the next look")
+        self.assertNotEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "outbox")
+        rows, _problems = taskboard.board_rows(self.root, False, 0, ("approve-action",), rewrite=False)
+        self.assertNotEqual(next(item for item in rows["tasks"] if item["task"] == TASK)["waiting_why"], "outbox")
+        self.assertEqual(self.on_disk(), before, "a look writes nothing")
+        with self.assertRaises(CommandError):
             self.approve(code)
-            self.assertEqual([item["code"] for item in taskdesk.approved_view(self.root, TASK)], [code])
+        entry = self.entry(code)
+        self.assertEqual((entry["state"], entry["reason"]), ("dismissed", "gone"))
+        self.assertEqual([item["what"] for item in self.data()["events"]][-1], "outbox-dismiss")
+        said = wait.run_approval_wait(self.root, str(entry["handle"]), timeout=5)
+        self.assertEqual((said["approved"], said["next"]), (False, messages.text("wait.approval.gone")))
+        self.assertNotEqual(self.held_code(), code, "sent again: a new card")
 
-    def test_what_the_agent_runs_after_a_held_call_does_not_decide_whether_it_waits(self) -> None:
-        """The 1.5 s guess of 1.7.38 is gone: a read, a refused call or another held call after the held one change nothing; only the wait signal counts."""
-        from core import outbox as core_outbox
-        from modules.task import taskdesk
+    def test_a_call_the_agent_waits_on_and_a_call_just_held_stay(self) -> None:
+        from modules.task import tasklife
 
         self.new()
-        self.term(COMMENT)
-        self.assertEqual(self.term(COMMENT)["permissionDecision"], "deny")  # the same call held again
-        self.term('tk comment T-9 "another write"')  # another held call
-        self.assertEqual(self.term("tk show T-8"), {})
-        self.edit("TASK.md")
-        self.assertTrue(all(not item["moved_on"] for item in taskdesk.outbox_view(self.root, TASK)))
-        self.assertFalse(hasattr(core_outbox, "MOVED_MARGIN_S"))
+        fresh = self.held_code()
+        self.assertEqual(outbox.walked_past(self.root, TASK), {}, "held less than START_GRACE_S ago")
+        approvals.wait_mark(self.root, fresh, "running", 10, file=approvals.ACTIONS)
+        with mock.patch.object(outbox, "START_GRACE_S", 0.0):
+            self.assertEqual(outbox.walked_past(self.root, TASK), {}, "its wait is running")
+            self.stop()
+        self.assertEqual(self.entry(fresh)["state"], "pending")
+        self.assertEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "outbox")
+
+    def test_six_calls_at_once_stay_while_the_agent_waits_on_one_and_all_go_when_it_goes_on(self) -> None:
+        self.new()
+        codes = [self.held_code(f'tk comment T-{number} "x"') for number in range(6)]
+        for code in codes[1:]:
+            self.stopped_wait(code)
+        approvals.wait_mark(self.root, codes[0], "running", 10, file=approvals.ACTIONS)
+        self.assertEqual(len(taskdesk.outbox_view(self.root, TASK)), 6)
+        self.stopped_wait(codes[0])
+        self.assertEqual(taskdesk.outbox_view(self.root, TASK), [])
+        self.stop()
+        self.assertEqual({self.entry(code)["reason"] for code in codes}, {"gone"})
+
+    def test_a_turn_that_ends_on_a_card_keeps_it(self) -> None:
+        from modules.task import tasklife
+
+        self.new()
+        code = self.held_code()
+        self.stop()
+        self.assertEqual(outbox.agent_place(self.entry(code)), "ended")
+        self.assertEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "outbox")
+        self.approve(code)
+        self.assertEqual(self.entry(code)["state"], "approved")
 
     def test_an_approved_call_stays_on_the_page_until_the_command_has_run(self) -> None:
         """1.7.24: the green card is the server's, not the page's memory: it is there after the agent answered or the page was loaded again, and goes when the command ran (the approval is used up)."""

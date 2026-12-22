@@ -288,13 +288,15 @@ def board_row(root: Path, row: Dict[str, Any], served: Tuple[str, ...], refresh:
     row["stages"] = taskstages.of(root, row["task"])
     row["todo"] = todo_counts(root, row["task"])  # {done, total}: the small bar of the list; None without a TODO.md
     row["todo_left"] = (row["todo"]["total"] - row["todo"]["done"]) if row["todo"] and row["status"] == "open" else 0
-    if not row["todo_left"] or not tasks.plan_approved(root, row["task"]):  # `autorun on` is refused then (autorun.need.todo, need.approval): not offered
+    from . import autorun  # it needs this module
+
+    data = tasks.read(root, row["task"]) or {}
+    if any(item["action"] == "autorun on" for item in row["actions"]) and not (tasks.plan_approved(root, row["task"], data) and autorun.has_work(root, row["task"], data)):  # refused then (autorun.need.todo, need.approval): not offered
         row["actions"] = [item for item in row["actions"] if item["action"] != "autorun on"]
     if task_ops.req_placeholders(root, row["task"]):  # REQ.md still holds the template's text (1.7.22): nothing to confirm yet, in any tier
         row["actions"] = [item for item in row["actions"] if item["action"] != "confirm-req"]
     with_held_call(root, row, served)
     row["req_unconfirmed"] = row["status"] == "open" and tasks.needs_req(row) and task_ops.req_state(root, row["task"]) in ("open", "changed")  # 1.9.32: the one rule (the row has kind and tier), as the task page
-    data = tasks.read(root, row["task"]) or {}
     if row["status"] == "closed":
         row["closed_at"] = taskarchive.closed_at(data)  # when the person closed it (the super view's Closed list)
         row["reopen"] = taskreopen.mode_of(data)  # 1.8.21: what Reopen would do, from task.json alone: {mode: same | new | refused, round, next_round, why}

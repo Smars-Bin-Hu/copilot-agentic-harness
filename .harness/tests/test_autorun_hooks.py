@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from unittest import mock
 from typing import Any, Dict, List, Optional
 
 import support  # noqa: F401  (puts the engine on sys.path)
-from core import messages
+from core import messages, toolpacks
 from core.state import update_state
-from modules.task import autorun, autorun_board, subagents, tasklife
+from modules.task import autorun, autorun_board, subagents, task as task_ops, tasklife
 from support import payload, post_tool, pre_tool, subagent_start, subagent_stop
 from taskcase import NAME, SESSION, TASK
 from test_autorun import AutorunCase
@@ -1166,7 +1167,7 @@ class HeldCallTests(HookCase):
         self.end("REFUSED: rm -r build | " + item["why"])
         self.assertTrue(autorun.steps_of(self.root, TASK)[0]["parked"], "the call ended with no DONE: the step waits for the person")
         self.assertEqual(self.ledger()[-1]["result"], "parked")
-        self.assertEqual(autorun.blocked_of(self.root, TASK), [{"step": 1, "command": "rm -r build", "why": item["why"]}])
+        self.assertEqual(autorun.blocked_of(self.root, TASK), [{"id": "H1", "step": 1, "tool": "run_in_terminal", "command": "rm -r build", "why": item["why"], "whole": True}])
         self.assertEqual(autorun.status(self.root, TASK)["questions_open"], 0, "a held line is no question for the person")
 
     def refused_once(self) -> None:
@@ -1199,6 +1200,109 @@ class HeldCallTests(HookCase):
         autorun.late_reply(self.root, TASK, "REFUSED: rm -r build | 删除", agent="a-1")
         self.assertTrue(autorun.steps_of(self.root, TASK)[0]["parked"])
 
+    def held_lines(self) -> List[tuple]:
+        return [(item["id"], item["open"], item["answer"]) for item in self.questions() if item["held"]]
+
+    def test_a_done_worker_ticks_the_held_lines_of_its_step_of_this_run_and_no_other(self) -> None:
+        self.refused_once()
+        autorun.park_held_call(self.root, TASK, "bash", "rm -r other")  # a line of step 1 ...
+        with (self.task / "QUESTIONS.md").open("a", encoding="utf-8") as handle:
+            handle.write("- [ ] H9 (step 1) [held: bash] by hand | took: held\n")  # ... one no call of the run wrote
+        self.end("DONE: another way | files: DEV/a.sql | check: none")
+        self.assertEqual(self.held_lines(), [("H1", False, "the worker went another way"), ("H2", False, "the worker went another way"), ("H9", True, "")])
+        from modules.task import autorun_board
+
+        card = autorun_board.card(self.root, TASK)
+        self.assertEqual([(item["step"], item["command"]) for item in card["blocked_other"]], [(1, "rm -r build"), (1, "rm -r other")])
+
+    def test_a_late_done_ticks_the_held_line_too(self) -> None:
+        self.refused_once()
+        number = self.ledger()[-1]["call"]
+        autorun.write_end(self.root, TASK, {"n": number, "agent": "a-1"}, message="", reply=False)
+        self.assertEqual(self.held_lines(), [("H1", True, "")])
+        autorun.late_reply(self.root, TASK, "DONE: another way | files: DEV/a.sql | check: none", agent="a-1")
+        self.assertEqual(self.held_lines(), [("H1", False, "the worker went another way")])
+
+    def test_a_late_reply_that_still_names_a_refused_outside_call_leaves_the_step_parked(self) -> None:
+        """Copilot CLI: the call ends first and the reply comes after it. `DONE:` alone opens the step again; beside a refusal of an outside call it does not."""
+        for reply, parked in (("DONE: files\nREFUSED: x update 7 | needs approval", True), ("DONE: files", False)):
+            self.refused_once()
+            number = self.ledger()[-1]["call"]
+            autorun.park_held_call(self.root, TASK, "bash", "x update 7", call=number)
+            autorun.write_end(self.root, TASK, {"n": number, "agent": "a-1"}, message="", reply=False)
+            autorun.late_reply(self.root, TASK, reply, agent="a-1")
+            self.assertEqual((autorun.steps_of(self.root, TASK)[0]["parked"], bool(autorun.blocked_of(self.root, TASK))), (parked, parked), reply)
+            self.setUp()
+
+    def test_closing_the_task_ticks_the_open_held_lines_and_the_card_offers_nothing(self) -> None:
+        self.refused_once()
+        self.end("REFUSED: rm -r build | delete")
+        from modules.task import autorun_board, task as task_ops
+
+        self.assertTrue(autorun_board.card(self.root, TASK)["blocked"][0]["ask"])
+        task_ops.close(self.root, NAME, "done with it", check_todo=False)
+        self.assertEqual(self.held_lines(), [("H1", False, "task closed")])
+        self.assertEqual(autorun_board.card(self.root, TASK)["blocked"], [])
+
+    def test_the_command_is_kept_whole_and_a_cut_one_is_not_offered(self) -> None:
+        self.prepare()
+        self.on()
+        long = "python3 - <<'X'\n" + "print('a b')\n" * 40 + "X"
+        autorun.park_held_call(self.root, TASK, "bash", long, why="w", park=True)
+        autorun.park_step(self.root, TASK, 1)
+        (item,) = autorun.blocked_of(self.root, TASK)
+        self.assertEqual((item["command"], item["whole"]), (long, True), "lines and length as they were")
+        autorun.reopen_step(self.root, TASK, 1)
+        autorun.park_held_call(self.root, TASK, "bash", "x " * 4000, why="w", park=True)
+        autorun.park_step(self.root, TASK, 1)
+        (item,) = autorun.blocked_of(self.root, TASK)
+        self.assertEqual((len(item["command"]), item["whole"]), (4000, False))
+
+    def test_a_run_that_ends_another_way_still_tells_the_agent_of_the_blocked_steps(self) -> None:
+        self.refused_once()
+        self.end("REFUSED: rm -r build | delete")
+        told = autorun.turn_off(self.root, NAME, "going on would do harm")["next"]
+        self.assertIn("rm -r build", told)
+        self.assertIn("第 1 步", told)
+
+    def test_the_credits_limit_tells_the_blocked_steps_once(self) -> None:
+        self.refused_once()
+        self.end("REFUSED: rm -r build | delete")
+        self.assertIn("rm -r build", autorun.stop_at_limit(self.root, TASK))
+        self.assertEqual(autorun.stop_at_limit(self.root, TASK), "", "the run is over already")
+
+    def prompted(self, text: str = "what happened?") -> str:
+        return self.context(self.prompt(text))
+
+    def test_after_the_persons_stop_the_next_prompt_names_the_blocked_steps_once(self) -> None:
+        self.refused_once()
+        self.end("REFUSED: rm -r build | delete")
+        autorun.turn_off(self.root, NAME, interactive=True)
+        ask = messages.text("autorun.blocked.ask", n=1, tool="bash", command="rm -r build")
+        self.assertNotIn(messages.text("autorun.blocked.later"), self.prompted(ask), "Do it in the chat: nothing stands against it")
+        told = self.prompted()
+        self.assertIn("rm -r build", told)
+        self.assertNotIn(messages.text("autorun.blocked.stop"), told)
+        self.assertNotIn("rm -r build", self.prompted())
+        autorun.reopen_step(self.root, TASK, 1)
+        self.on()
+        self.assertNotIn("blocked_told", self.run_state(), "a new run")
+
+    def test_a_run_ended_by_the_budget_at_a_stop_is_told_at_the_next_prompt_once(self) -> None:
+        self.refused_once()
+        self.end("REFUSED: rm -r build | delete")
+        with mock.patch.object(subagents, "over", return_value=(100.0, 100)):
+            autorun.on_stop(self.root, TASK)  # the Stop hook, in this process: the spend is patched
+        self.assertEqual(self.run_state()["stopped"]["why"], "budget")
+        self.assertIn("rm -r build", self.prompted())
+        self.assertNotIn("rm -r build", self.prompted())
+
+    def test_what_was_told_on_another_path_is_not_told_again(self) -> None:
+        self.refused_once()
+        self.end("REFUSED: rm -r build | delete")
+        self.assertIn("rm -r build", autorun.stop_at_limit(self.root, TASK))
+        self.assertNotIn("rm -r build", self.prompted())
+
     def test_a_run_left_with_only_blocked_steps_ends_blocked_and_a_real_question_is_asked_first(self) -> None:  # autorun fence
         self.prepare(review=False)
         self.on()
@@ -1224,7 +1328,9 @@ class HeldCallTests(HookCase):
         from modules.task import autorun_board
 
         card = autorun_board.card(self.root, TASK)
-        self.assertEqual(card["blocked"], [{"step": 2, "command": "rm -r build", "why": "删除文件"}])
+        (held,) = card["blocked"]
+        self.assertEqual((held["step"], held["command"], held["why"], held["whole"]), (2, "rm -r build", "删除文件", True))
+        self.assertIn("rm -r build", held["ask"])
         self.assertTrue(all(not item["text"].startswith("[held:") for item in card["questions"]), "the Answers window never shows a held line")
 
     def test_an_answered_question_reopens_a_step_that_also_has_a_held_line_and_a_held_line_alone_keeps_it_parked(self) -> None:  # autorun fence, review round 1
@@ -1251,6 +1357,46 @@ class HeldCallTests(HookCase):
     def test_a_reply_with_refused_and_no_done_is_not_done_in_the_ledger(self) -> None:
         self.assertEqual(autorun.reply_result("REFUSED: rm -r build | 删除文件"), "parked")
         self.assertEqual(autorun.reply_result("DONE: x | files: a | check: none\nREFUSED: DEV/b.sql | held"), "done")
+
+    def test_a_workers_write_to_an_outside_system_parks_its_step_too(self) -> None:  # walk of 2026-12-21, K8: `external`, not `worker-held`
+        self.prepare()
+        tasklife.link(self.root, NAME, "demo:7", True)
+        self.on()
+        self.call()
+        self.child()
+        with task_ops.locked(self.root, TASK) as state:  # the subagent's first prompt binds it to its call
+            next(iter(state["autorun"]["calls"].values()))["agent"] = CHILD
+        toolpacks.add(self.root, str(support.FIXTURE_PACKS / "demotracker"))
+        (self.root / ".harness/policies/connections.company.json").write_text(json.dumps({"connections": {"demo": {"type": "demotracker", "env": "none", "project": "DEMO"}}}), encoding="utf-8")
+        line = "demotracker --project DEMO set-state 7 Done"
+        data = pre_tool(CHILD, "run_in_terminal", {"command": line, "explanation": "t", "isBackground": False})
+        data["cwd"] = str(self.root)
+        first = "demotracker --project DEMO comment 7 --text x"
+        for command in (first, line, first):
+            data["tool_input"]["command"] = command
+            self.assertEqual(self.decision(self.hook(data)), "deny")
+        self.assertEqual(autorun.blocked_of(self.root, TASK), [], "the worker is still at work")
+        self.end("DONE: wrote the files | files: a | check: none\nREFUSED: " + line + " | needs approval", agent_id=CHILD)  # there is no other way to a write outside: a `DONE:` beside the refusal does not close it
+        one, left = sorted(autorun.blocked_of(self.root, TASK), key=lambda item: item["command"])
+        self.assertEqual(one["command"], first, "every command of the step, each once")
+        for reply, done in (("DONE: a", True), ("DONE: a\nREFUSED: x | y", False), ("DONE: a\nQUESTION: x | took: none", False), ("DONE: a\nQUESTION: x | took: UTC", True), ("QUESTION: x", False)):
+            self.assertEqual(autorun.said_done({"outside": 1}, reply), done, reply)
+        self.assertEqual((left["step"], left["command"], left["whole"]), (1, line, True))
+        self.assertTrue(left["why"])
+
+    def test_a_step_with_a_refused_outside_write_is_still_listed_after_the_persons_stop(self) -> None:  # K1 with K8: the Stop ends the call without a reply
+        self.prepare()
+        self.on()
+        self.call()
+        self.child()
+        with task_ops.locked(self.root, TASK) as state:
+            next(iter(state["autorun"]["calls"].values()))["agent"] = CHILD
+        autorun.park_held_call(self.root, TASK, "run_in_terminal", "demotracker comment 7 --text x", call=1)
+        autorun.halt(self.root, TASK)
+        out = self.hook(pre_tool(CHILD, "Bash", {"command": "echo after"}))
+        self.assertEqual(self.decision(out), "deny")
+        self.assertIsNone(autorun.stopping(self.data()), "the refused call ended the worker's call")
+        self.assertEqual([item["command"] for item in autorun.blocked_of(self.root, TASK)], ["demotracker comment 7 --text x"], "the call after the Stop is not listed")
 
     def test_park_held_call_unit(self) -> None:
         self.prepare()

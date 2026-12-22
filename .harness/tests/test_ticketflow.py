@@ -112,6 +112,13 @@ class HeldCallCard(TaskCase):
         self.assertTrue(card["body"]["missing"])
         self.assertEqual(card["body"]["text"], "")
 
+    def test_a_file_named_by_a_shell_variable_is_not_said_to_be_missing(self) -> None:
+        """Walk of 2026-12-21: the card said in red that the command will fail, and it wrote the comment."""
+        card = self.held('f="notes.md" && demotracker --project DEMO comment 7 --file $f')
+        self.assertTrue(card["body"]["variable"])
+        page = (support.REPO / ".harness" / "engine" / "modules" / "task" / "web" / "callview.js").read_text(encoding="utf-8")
+        self.assertLess(page.index("if (body.variable)"), page.index("if (body.missing)"))
+
     def test_a_comment_as_text_and_a_comment_after_the_id(self) -> None:
         card = self.held('demotracker --project DEMO comment 7 --text "PR \\"12\\" merged"')
         self.assertEqual(card["body"], dict(card["body"], text='PR "12" merged', **{"from": "text"}))

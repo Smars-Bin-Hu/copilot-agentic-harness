@@ -48,7 +48,12 @@
 .tk-wait{display:flex;flex-direction:column;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line)}
 .tk-wait>.card{margin:0}
 .tk-need{padding:12px 14px;border:1px solid var(--line);border-radius:12px}
-.tk-need.moved{border-style:dashed}  /* a held call the agent went on without (1.7.38): not a wait, so no orange edge */
+/* A held call the agent went on without: one quiet line for 30 seconds. */
+.wd-line{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0;padding:8px 12px;border:1px dashed var(--line2);border-radius:10px;background:var(--card);font-size:13px;line-height:1.5;color:var(--soft)}
+.wd-line b{color:var(--ink);font-weight:600}
+.wd-t{flex:1 1 220px;min-width:0}
+.wd-c{flex:0 1 auto;min-width:0;max-width:100%;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wd-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--soft)}
 .tk-need.strong{border-color:var(--hot-line);border-left:3px solid var(--hot-dot);background:var(--hot-bg)}
 .tk-need-h{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px 10px;margin-bottom:6px;min-width:0}
 .tk-need-h h2{margin:0;font-size:14.5px;min-width:0;overflow-wrap:anywhere}
@@ -196,7 +201,8 @@ ol.timeline.trace li.tr-in .what{padding-left:16px}
 .tk-call-row{display:flex;align-items:baseline;gap:10px;margin:4px 0 2px}.tk-call-row .tk-call-say{margin:0;min-width:0}.tk-call-row .code-chip{flex:none}.tk-writes{margin-left:8px;font-size:12px;font-weight:600;color:var(--hot);white-space:nowrap}
 .tk-call.done .code-chip.still{background:var(--good-bg);color:var(--good)}
 .tk-call .tk-stamp{margin:3px 0 1px 2px;font-size:11.5px;padding:1px 9px;text-transform:uppercase}
-.tk-need.strong.tk-call.done.tk-stuck{background:var(--hot-bg);border-color:var(--hot-line);border-left-color:var(--hot-dot)}  /* the board could not tell the agent, or the agent left the call: approved, and still a step for the person */.tk-call .tk-stamp.still,html.lite .tk-call .tk-stamp{animation:none}  /* 1.8.55: the review stamp (page.css .rb-stamp) heads the green card; it pops once, when the card first shows */
+.tk-need.strong.tk-call.done.tk-stuck{background:var(--hot-bg);border-color:var(--hot-line);border-left-color:var(--hot-dot)}  /* the board could not tell the agent, or the call ran and was not written: approved, and still something for the person */
+.tk-call .tk-stamp.still,html.lite .tk-call .tk-stamp{animation:none}  /* 1.8.55: the review stamp (page.css .rb-stamp) heads the green card; it pops once, when the card first shows */
 .tk-call-row .tk-call-say{overflow-wrap:anywhere}.tk-call-row .tk-ran{color:var(--good);font-weight:700}
 .tk-told{display:flex;align-items:center;gap:6px;margin:6px 0 0;font-size:13px}.tk-told .ok{color:var(--good);font-weight:700}.tk-told .spin{margin:0;color:var(--good)}
 

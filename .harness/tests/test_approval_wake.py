@@ -140,24 +140,16 @@ class ApproveTests(WakeCase):
         self.assertNotIn("remember the other table", self.link.sent[0]["text"])
         self.assertEqual(len(chatsend.drafts(self.root, TASK)), 1)
 
-    def test_an_agent_that_went_on_and_still_works_is_told_by_a_steer_into_its_turn(self) -> None:
-        """1.8.55 (work PC, FD5668): it did not wait and is at work. Before, nothing was sent and the card's button was refused (the chat was busy); the approval ran out. Now a steer goes into its turn."""
+    def test_an_agent_that_went_on_and_still_works_cannot_be_approved_for(self) -> None:
+        """It did not wait and is at work: it did the work another way. The approval is refused and the card is withdrawn; nothing is sent."""
         code = self.held()
         approvals.wait_mark(self.root, code, "gone", 10, file=approvals.ACTIONS)
         self.assertTrue(tasklife.at_work(self.root, self.data()))
         self.link.state = "busy"
-        self.act("approve-action", code)
-        self.assertEqual(self.entry(code)["state"], "approved")
-        (sent,) = self.link.sent
-        self.assertEqual(sent["kind"], "steer")
-        self.assertNotIn(code, sent["text"])
-        self.assertIn(COMMENT, sent["text"])
-        self.assertEqual(self.entry(code)["told"], "steer")
-        self.assertTrue(self.entry(code)["told_at"])
-        shown = taskdesk.approved_view(self.root, TASK)[0]
-        self.assertEqual((shown["told"], shown["told_at"], shown["told_why"]), ("steer", self.entry(code)["told_at"], ""))
-        log = [json.loads(line) for line in (self.task / ".task" / "sent.jsonl").read_text(encoding="utf-8").splitlines()]
-        self.assertEqual((log[-1]["kind"], log[-1]["by"]), ("steer", "board"))
+        with self.assertRaises(CommandError):
+            self.act("approve-action", code)
+        self.assertEqual((self.entry(code)["state"], self.entry(code)["reason"]), ("dismissed", "gone"))
+        self.assertEqual(self.link.sent, [])
 
     def test_an_agent_that_went_on_and_stopped_since_is_woken(self) -> None:
         """1.8.31: the card's button is a fallback only: an agent whose turn ended is woken, whether it ever waited or not."""
@@ -167,13 +159,13 @@ class ApproveTests(WakeCase):
         self.assertEqual(len(self.link.sent), 1)
         self.assertEqual(self.entry(code)["told"], "message")
 
-    def test_a_call_left_when_the_work_was_delivered_is_not_woken_for(self) -> None:
+    def test_a_call_left_when_the_work_was_delivered_is_withdrawn(self) -> None:
         code = self.held()
         self.assertEqual(outbox.agent_left(self.root, TASK), 1)
         self.stopped()
-        done = self.act("approve-action", code)
+        with self.assertRaises(CommandError):
+            self.act("approve-action", code)
         self.assertEqual(self.link.sent, [])
-        self.assertEqual((done["agent"], self.entry(code)["told"]), ("left", "left"))
 
     def test_a_wake_that_cannot_go_leaves_the_card_to_tell_the_agent(self) -> None:
         code = self.held()
@@ -244,7 +236,7 @@ class ApproveTests(WakeCase):
 
         code = self.held()
         self.link.state = "busy"
-        self.stand(code, "gone")
+        self.stand(code, "ended")
         with task_ops.locked(self.root, TASK) as data:
             data.pop("waiting", None)
         self.act("approve-action", code)
@@ -254,7 +246,7 @@ class ApproveTests(WakeCase):
 
 
 class TellAgainTests(WakeCase):
-    """1.8.55: the card's button, when the board could not tell the agent or the agent left the call. It steers an agent at work (the old button sent a message, which a busy chat refused)."""
+    """1.8.55: the card's button, when the board could not tell the agent. It steers an agent at work (the old button sent a message, which a busy chat refused)."""
 
     def test_the_button_steers_an_agent_at_work(self) -> None:
         code = self.held()
@@ -268,16 +260,6 @@ class TellAgainTests(WakeCase):
         self.told()
         self.assertEqual([item["kind"] for item in self.link.sent], ["steer"])
         self.assertEqual(self.entry(code)["told"], "steer")
-
-    def test_the_button_tells_a_call_left_at_delivery(self) -> None:
-        code = self.held()
-        outbox.agent_left(self.root, TASK)
-        self.stopped()
-        self.act("approve-action", code)
-        self.board.tell_again({"task": NAME, "codes": [code]})
-        self.told()
-        self.assertEqual([item["kind"] for item in self.link.sent], ["send"])
-        self.assertEqual(self.entry(code)["told"], "message")
 
     def test_a_code_that_is_not_approved_for_this_task_is_refused(self) -> None:
         code = self.held()
@@ -468,7 +450,7 @@ class PageTests(WakeCase):
                 self.assertIn(f"desk.outbox.reason.{reason}", table, lang)
                 self.assertIn(f"outbox.reason.{reason}", table, lang)
                 self.assertIn(f"wait.approval.follow.{reason}", table, lang)
-            for key in ("desk.outbox.reason.none", f"desk.outbox.reason.{outbox.CLOSED}", "desk.outbox.reason.title", "desk.outbox.reason.line.ph", "desk.outbox.reason.go", "desk.outbox.agent.wait", "desk.outbox.agent.ended", "desk.outbox.told.wait", "desk.outbox.told.steer", "desk.outbox.told.message", "desk.outbox.telling", "desk.outbox.tell.failed", "desk.outbox.tell.left", "wait.approval.follow.none"):
+            for key in ("desk.outbox.reason.none", f"desk.outbox.reason.{outbox.CLOSED}", "desk.outbox.reason.title", "desk.outbox.reason.line.ph", "desk.outbox.reason.go", "desk.outbox.agent.wait", "desk.outbox.agent.ended", "desk.outbox.told.wait", "desk.outbox.told.steer", "desk.outbox.told.message", "desk.outbox.telling", "desk.outbox.tell.failed", "wait.approval.follow.none"):
                 self.assertIn(key, table, (lang, key))
         self.assertIn('reason, note: note || ""', desk)
         self.assertIn("data-reason", desk)

@@ -793,6 +793,11 @@ class LinkedItems(TaskCase):
         self.assertNotIn("write ?", unknown["permissionDecisionReason"])
         self.assertEqual(self.term("echo $HOME; ls"), {}, "a variable that is not a program is nothing")
 
+    def test_a_variable_as_the_item_number_is_not_let_through_by_the_linked_items(self) -> None:
+        self.open_links()
+        for word in ("$id", '"$id"', "${id}", "`cat n`"):
+            self.assertEqual(self.term(f"tracker --org demo comment {word} --file x").get("permissionDecision"), "deny", word)
+
     def test_a_ticket_is_opened_when_it_is_linked_unless_the_person_closed_them(self) -> None:
         """smars-beta (2026-12-18): a ticket linked to a task is opened at once, whoever linked it (the New task window has the agent link the person's tickets).
         Once the person closes the linked items, a ticket linked later stays closed until they open them again."""

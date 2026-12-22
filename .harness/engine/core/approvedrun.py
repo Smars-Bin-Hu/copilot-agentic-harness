@@ -97,4 +97,6 @@ def why_not(root: Path, handle: str) -> Dict[str, Any]:
     entry = approvals.find(root, code, minutes, file=approvals.ACTIONS) if code else None
     state = str((entry or {}).get("state") or "none")
     key = {"pending": "run.handle.pending", "approved": "run.handle.alone", "opened": "run.handle.alone", "used": "run.handle.used", "dismissed": "run.handle.dismissed"}.get(state, "run.handle.none")
+    if (entry or {}).get("reason") == "gone":
+        key = "run.handle.gone"
     return {"handle": name, "ran": False, "state": state, "next": say(key, command=cli_command(), handle=name)}

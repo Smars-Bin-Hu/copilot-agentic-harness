@@ -103,6 +103,7 @@ const CALLVIEW = (function () {
   function bodyBlock(item) {
     const body = item.body;
     if (!body) return null;
+    if (body.variable) return h("div", {class: "tk-call-body missing"}, h("p", {class: "sub"}, t("desk.outbox.body.variable", {path: body.path})));
     if (body.missing) return h("div", {class: "tk-call-body missing"}, h("p", {class: "bad"}, t("desk.outbox.body.missing", {path: body.path, dismiss: t("desk.outbox.dismiss")})));
     return h("div", {class: "tk-call-body"},
       h("div", {class: "tk-body-h"}, h("b", null, body.system ? t("desk.outbox.body.on", {label: body.label || t("desk.outbox.body"), where: body.system + (body.env && body.env !== "none" ? " (" + body.env + ")" : "")}) : body.label || t("desk.outbox.body")), " ", h("span", {class: "sub"}, [body.path ? t("desk.outbox.body.file", {path: body.path}) : "", body.lines > 1 ? t("desk.outbox.body.lines", {n: body.lines}) : ""].filter(Boolean).join(" \u00b7 "))),  // "The statement that will run on acmedw-dev (dev)" when the line reaches more than one system (F1 M4)
@@ -171,8 +172,7 @@ const CALLVIEW = (function () {
     const working = () => can && ACTIONS.marked(task, "approve", code);  // a call on this card is on its way (the store's mark): a drawing made meanwhile shows it as working too
     const ready = () => can && !working() && keep.viewed.has(code) && input.value.trim().length > 0;  // the window was opened and a code was typed
     const yes = h("button", {type: "button", class: "act hot big", disabled: "disabled", "data-act": "approve-action", title: t("desk.outbox.view_first")}, t("desk.outbox.approve"));
-    const gone = Boolean(item.moved_on);  // the agent ran other commands after this call: nothing pulses
-    const opens = gone ? [] : (item.offers || []).map((offer) => {  // 1.7.38: one button for each connection of the line that the card may open for the task; it needs the same code as Approve
+    const opens = (item.offers || []).map((offer) => {  // 1.7.38: one button for each connection of the line that the card may open for the task; it needs the same code as Approve
       const tip = t(offer.scope === "items" ? "desk.outbox.open.tip.items" : "desk.outbox.open.tip.all", {name: offer.system, refs: (offer.refs || []).join(", ")});
       const open = h("button", {type: "button", class: "act tk-open", "data-conn": offer.system, disabled: "disabled", title: tip}, t(offer.scope === "items" ? "desk.outbox.open.items" : "desk.outbox.open", {name: offer.system}));
       open.dataset.tip = tip;
@@ -188,8 +188,8 @@ const CALLVIEW = (function () {
       yes.textContent = working() ? t("board.serve.working") : t("desk.outbox.approve");
       yes.title = [ready() || !can ? "" : viewed ? t("desk.outbox.type_code") : t("desk.outbox.view_first"), scopeNote].filter(Boolean).join("\n");  // 1.9.5 (U-h): "the approval is for this exact command only" is the hover of Approve
       opens.forEach((open) => { open.disabled = !ready(); open.title = ready() || !can ? open.dataset.tip : yes.title; });
-      view.classList.toggle("pulse", can && !gone && !viewed);  // why Approve is grey is shown by motion, not words: View pulses until it was opened, then the code box until a code is typed
-      input.classList.toggle("pulse", can && !gone && viewed && !input.value.trim());
+      view.classList.toggle("pulse", can && !viewed);  // why Approve is grey is shown by motion, not words: View pulses until it was opened, then the code box until a code is typed
+      input.classList.toggle("pulse", can && viewed && !input.value.trim());
       if (!viewed && keep.changed.has(code) && !said.textContent) said.textContent = keep.changed.get(code);
     };
     const fill = (typed) => { input.value = typed; keep.typed.set(code, typed); arm(code); yes.focus(); };  // the code is not filled in by opening View: the person types it, or clicks it in View (1.7.29)

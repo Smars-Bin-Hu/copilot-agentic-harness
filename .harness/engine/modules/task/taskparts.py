@@ -84,7 +84,7 @@ def core(root: Path, name: str, served: Any = ()) -> Dict[str, Any]:
         "forked_to": [task_ops.name_of(str(event.get("detail", ""))) for event in data.get("events") or [] if event.get("what") == "fork" and event.get("detail")],
         "todo": {"done": done, "total": total}, "proposals": taskpropose.view(data) if is_open else [],
         "outbox": taskdesk.outbox_view(root, task, systems) if is_open else [], "batch_max": outbox.BATCH_MAX, "approved": taskdesk.approved_view(root, task, systems) if is_open else [], "opened": taskdesk.opened_view(root, task, systems) if is_open else [],
-        "ran": taskdesk.ran_view(root, task) if is_open else [], "accept": accept.view(data), "history": events,
+        "ran": taskdesk.ran_view(root, task) if is_open else [], "withdrawn": taskdesk.withdrawn_view(root, task, systems) if is_open else [], "accept": accept.view(data), "history": events,
         "plan_approval": taskdesk.plan_approval(root, task, data), "req_approval": taskdesk.req_approval(root, task, data), "promote_stamp": taskdesk.promote_stamp(data),
         "todo_left": len(task_ops.todo_left(root, task)), "req_placeholders": task_ops.req_placeholders(root, task) if is_open else 0, "req_sections": task_ops.req_unfilled(root, task) if is_open else [],
         "needs_req": taskdesk.needs_req(data), "req_unconfirmed": taskdesk.needs_req(data) and is_open and task_ops.req_state(root, task) in ("open", "changed"),

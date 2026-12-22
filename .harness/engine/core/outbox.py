@@ -20,8 +20,9 @@ from typing import Any, Dict, Optional
 import sys
 from typing import Callable, List
 
-from . import approval, approvals, config, messages, pinfiles
+from . import approval, approvals, config, messages, pinfiles, tasks
 from .paths import cli_command, utc_now
+from .state import atomic_write, state_lock
 from .systems import place, verb_word
 
 FOLDER = "OUTBOX"
@@ -76,7 +77,7 @@ def merge_into_waiting(root: Path, task: str, session_id: str, command: str, act
     text = approvals.collapse(command)
     if not task or not text or _SEPARATORS.search(text):
         return ""
-    waiting = pending_for(root, task)
+    waiting = pending_all(root, task)
     if any(approvals.collapse(str(item.get("command", ""))) == text for item in waiting):
         return ""  # the short command already has its card
     for item in waiting:
@@ -105,7 +106,7 @@ def mark(root: Path, relative: Optional[str], state: str, reason: str = "") -> N
     except OSError:
         return
     key = f"outbox.state.{state}"
-    words = say(key, at=utc_now()) + (say("outbox.state.reason", reason=say(f"outbox.reason.{reason}")) if reason in REASONS or reason == CLOSED else "")
+    words = say(key, at=utc_now()) + (say("outbox.state.reason", reason=say(f"outbox.reason.{reason}")) if reason in REASONS + (CLOSED, GONE) else "")
     line = f"- {say('outbox.draft.state')}: {words} {STATE_MARK}"
     path.write_text(_STATE_LINE.sub(lambda _match: line, text, count=1), encoding="utf-8")
 
@@ -157,11 +158,20 @@ def draft_of(entry: Dict[str, Any]) -> str:
 GATE_POLICY = "gate"
 
 
-def pending_for(root: Path, task: str) -> List[Dict[str, Any]]:
-    """The calls of this task that wait for the person, oldest first: the pending entries of the action approvals whose `task` is this one, within the time limit."""
+def pending_all(root: Path, task: str) -> List[Dict[str, Any]]:
+    """Every pending entry of the action approvals whose `task` is this one, within the time limit, oldest first: with the calls the agent went on without (`walked_past`) that are not voided yet."""
     minutes = approvals.minutes(config.policy_or_empty(root, GATE_POLICY))
     found = [item for item in approvals.pending(root, minutes, file=approvals.ACTIONS) if item.get("task") == task]
     return sorted(found, key=lambda item: str(item.get("created_at", "")))
+
+
+def pending_for(root: Path, task: str) -> List[Dict[str, Any]]:
+    """The calls of this task that wait for the person, oldest first. A call the agent went on without is not one: it is not listed, counted or approved anywhere (`walked_past`)."""
+    found = pending_all(root, task)
+    if not any(agent_place(item) == "away" for item in found):
+        return found
+    gone = walked_past(root, task)
+    return [item for item in found if str(item.get("code")) not in gone]
 
 
 WAIT_FRESH_S = 20  # a wait on a code that wrote its beat within this is running (it writes one every 5 seconds)
@@ -180,8 +190,8 @@ def running_wait(item: Dict[str, Any], now: Optional[float] = None) -> bool:
 
 def agent_place(item: Dict[str, Any], now: Optional[float] = None) -> str:
     """Where the agent stands towards this held call (1.7.38, C11 Q21): `wait` (its `harness wait --approval` on the code is running), `ended` (its wait ran out and it was told to end its turn and say what waits
-    for this card; a call held a moment ago counts too, for the agent has had no time to start its wait; so does a wait that ended one lap a moment ago, for the agent was told to run it once more and
-    is on its way), or `away` (it did neither: it went on, or it delivered the work: `agent_left`)."""
+    for this card; a call held or asked again a moment ago counts too, for the agent has had no time to start its wait; so does a wait that ended one lap a moment ago, for the agent was told to run it once more
+    and is on its way), or `away` (it did neither: it went on)."""
     now = time.time() if now is None else now
     wait = item.get("wait") if isinstance(item.get("wait"), dict) else {}
     if running_wait(item, now):
@@ -189,6 +199,8 @@ def agent_place(item: Dict[str, Any], now: Optional[float] = None) -> str:
     if wait.get("state") == "timeout":
         return "ended"
     try:
+        if now - float(item.get("asked", 0)) <= START_GRACE_S:
+            return "ended"
         if wait.get("state") == "lap":
             return "ended" if now - float(wait.get("beat", 0)) <= START_GRACE_S else "away"
         return "ended" if not wait and now - float(item.get("at", 0)) <= START_GRACE_S else "away"
@@ -196,41 +208,152 @@ def agent_place(item: Dict[str, Any], now: Optional[float] = None) -> str:
         return "away"
 
 
-def agent_left(root: Path, task: str) -> int:
-    """The agent delivered the work of this task and stops (1.7.38, C12 TB-03): a held call it never started a wait on is a call it went on without, at once, not after the grace of `START_GRACE_S`.
-    Called when it delivers and again when it stops after delivering (F3 U4: a call held in the same step as the delivery, a moment after `task deliver` ran, was left out of the first and had two minutes of grace).
-    1.9.32 (walk W2-12): a call it ended an earlier turn on (`timeout`, `lap`) is left too: the agent came back and delivered (or promoted) the work, so it waits for no call any more; the mark of that old turn
-    kept the call a wait of the person's for the day the entry lives, so "to accept" never came and the old cards stood as if they waited. Only a wait that runs right now is left as it is. How many calls were marked.
-    The calls stay in the outbox: the person may still approve or dismiss them (the page lists them as left behind)."""
-    count = 0
+GONE = "gone"  # not a reason the person gives: the agent went on without waiting for the card, so the card is withdrawn
+GONE_SHOW_S = 30  # the page says so this long
+
+
+def _seconds(stamp: Any) -> float:
+    from . import copilot_events  # loaded here, as in `turn_over`: every module costs a hook process and `harness` (test_cli_imports)
+
+    return copilot_events.seconds(stamp) or 0.0
+
+
+def _gone_since(item: Dict[str, Any]) -> float:
+    """The first moment a page could tell that the agent went past this call. Only from what the entry holds, so it is the same at every look."""
+    wait = item.get("wait") if isinstance(item.get("wait"), dict) else {}
+    asked = float(item.get("asked", 0) or 0)
+    if not wait:
+        return max(float(item.get("at", 0) or 0), asked) + START_GRACE_S
+    beat = float(wait.get("beat", 0) or 0)
+    return max(beat, asked) + {"lap": START_GRACE_S, "running": WAIT_FRESH_S}.get(str(wait.get("state")), 0)
+
+
+def turn_over(root: Path, task: str) -> bool:
+    """Has the turn ended that a call of this task was held in? Then the Stop hook has judged its calls (`agent_ended`), or the person pressed Stop (a cancel fires no hook, and the agent did not go on)."""
+    data = tasks.read(root, task)
+    if not data:
+        return False
+    mark_ = data.get("waiting")
+    if data.get("status") != "open" or isinstance(mark_, dict) and mark_.get("why") != "asking":  # `asking` is a question within the turn
+        return True
+    from . import copilot_events
+
+    events = copilot_events.events_path(str(data.get("session_id") or ""))
+    return events is not None and bool(copilot_events.cancelled_at(events))
+
+
+def walked_past(root: Path, task: str, in_turn: bool = True) -> Dict[str, float]:
+    """The held calls of this task that the agent went on without: `{code: since}`, `since` as `_gone_since`. Read only. Such a call is `away` (`agent_place`), and the agent is not busy with a call held together
+    with it: calls held within START_GRACE_S of each other (six writes at once) are waited for one by one, so while it waits on one, or just after that one was decided, the others are not passed.
+    `in_turn` (a look, an approval): none when the turn is over (`turn_over`)."""
+    if not task:
+        return {}
     try:
         minutes = approvals.minutes(config.policy_or_empty(root, GATE_POLICY))
         now = time.time()
-        for item in pending_for(root, task):
-            wait = item.get("wait") if isinstance(item.get("wait"), dict) else {}
-            if wait.get("state") != "left" and not running_wait(item, now) and approvals.wait_mark(root, str(item.get("code")), "left", minutes, file=approvals.ACTIONS):
-                count += 1
-    except Exception:  # noqa: BLE001 - a mark that cannot be written must not stop a delivery
+        mine = [item for item in approvals.entries(root, minutes, now, file=approvals.ACTIONS) if item.get("task") == task]
+        out: Dict[str, float] = {}
+        for item in mine:
+            if item.get("state") != "pending" or agent_place(item, now) != "away":
+                continue
+            since = _gone_since(item)
+            for other in mine:
+                if other is item or other.get("reason") in (GONE, CLOSED) or abs(_seconds(other.get("created_at")) - _seconds(item.get("created_at"))) > START_GRACE_S:
+                    continue
+                if other.get("state") == "pending":
+                    busy = agent_place(other, now) != "away"
+                else:  # approved, used, opened or refused: `at` is when that was
+                    until = float(other.get("at", 0) or 0) + START_GRACE_S
+                    busy, since = now <= until, max(since, until)
+                if busy:
+                    break
+            else:
+                out[str(item.get("code"))] = min(since, now)
+        if out and in_turn and turn_over(root, task):
+            return {}
+        return out
+    except Exception:  # noqa: BLE001 - a call that cannot be judged stays a call that waits
+        return {}
+
+
+def withdraw(root: Path, task: str, gone: Dict[str, float]) -> int:
+    """Void these calls (`{code: since}`): the agent went on without them. Each is dismissed with the reason GONE (a wait or `harness run` for it is told so), its draft says it, and the task records it. How many."""
+    count = 0
+    try:
+        minutes = approvals.minutes(config.policy_or_empty(root, GATE_POLICY))
+        for code, since in gone.items():
+            done = approvals.dismiss(root, code, minutes, file=approvals.ACTIONS, reason=GONE, extra={"gone_since": min(since, time.time())})
+            if done is None:
+                continue
+            count += 1
+            mark(root, draft_of(done), "dismissed", reason=GONE)
+            _record(root, task, code)
+    except Exception:  # noqa: BLE001 - a mark that cannot be written must not stop a delivery, a Stop or a refusal
         pass
     return count
 
 
+def _record(root: Path, task: str, code: str) -> None:
+    """One line of the task's record, as a call the person did not approve leaves (`task.note`)."""
+    path = tasks.state_file(root, task)
+    if not path.exists():
+        return
+    with state_lock(path):
+        data = tasks.read(root, task)
+        if data is None:
+            return
+        data.setdefault("events", []).append({"at": utc_now(), "round": data.get("round", 1), "what": "outbox-dismiss", "detail": f"{code}: {reason_words(GONE)}", "facts": {"code": code, "reason": GONE, "note": ""}})
+        atomic_write(path, data)
+
+
+def withdrawn_for(root: Path, task: str) -> List[Dict[str, Any]]:
+    """The calls of this task withdrawn in the last GONE_SHOW_S seconds, voided or not yet (`walked_past`), oldest first, each with `since`. Read only."""
+    minutes = approvals.minutes(config.policy_or_empty(root, GATE_POLICY))
+    now = time.time()
+    gone = walked_past(root, task)
+    out = []
+    for item in approvals.entries(root, minutes, now, file=approvals.ACTIONS):
+        since = float(item.get("gone_since", 0) or 0) if item.get("reason") == GONE else gone.get(str(item.get("code")), 0.0)
+        if item.get("task") == task and now - since < GONE_SHOW_S:
+            out.append(dict(item, since=since))
+    return sorted(out, key=lambda item: str(item.get("created_at", "")))
+
+
+def agent_left(root: Path, task: str, delivered_at: str = "") -> int:
+    """The agent delivered or promoted the work of this task: every held call it is not waiting on right now is one it went on without, at once, not after START_GRACE_S, and is withdrawn (1.7.38, C12 TB-03;
+    1.9.32 W2-12: one it ended an earlier turn on too). `delivered_at` (the Stop after a delivery, F3 U4): a call held after the delivery that the agent did wait on stays, for it ended its turn on that card.
+    How many were withdrawn."""
+    gone: Dict[str, float] = {}
+    try:
+        minutes = approvals.minutes(config.policy_or_empty(root, GATE_POLICY))
+        now = time.time()
+        for item in pending_all(root, task):
+            wait = item.get("wait") if isinstance(item.get("wait"), dict) else {}
+            if running_wait(item, now):
+                continue
+            if delivered_at and wait.get("state") in ("timeout", "lap") and str(item.get("created_at", "")) > delivered_at:
+                approvals.wait_mark(root, str(item.get("code")), "timeout", minutes, file=approvals.ACTIONS)
+                continue
+            gone[str(item.get("code"))] = min(_gone_since(item), now)
+    except Exception:  # noqa: BLE001 - see `withdraw`
+        pass
+    return withdraw(root, task, gone)
+
+
 def agent_ended(root: Path, task: str) -> int:
-    """1.9.7 (walk B1): the agent stopped its turn (the Stop hook) without delivering, with a call still held that it never started a wait on: it ended its turn on the card, so the call stays a wait of the person's
-    (`agent_place` says `ended` from then on, not `away` after START_GRACE_S). A call it already waits on or has a wait mark on is left as it is. How many calls were marked."""
+    """1.9.7 (walk B1): the agent stopped its turn (the Stop hook) without delivering. A call it went on without is withdrawn (`walked_past`). Every other held call it is not waiting on right now is one it ended
+    its turn on: it stays a wait of the person's, who approves it later, and the board wakes the agent (`agent_place` says `ended` from then on, not `away` after START_GRACE_S). How many calls were marked so."""
     count = 0
     try:
         minutes = approvals.minutes(config.policy_or_empty(root, GATE_POLICY))
-        for item in pending_for(root, task):
-            if not isinstance(item.get("wait"), dict) and approvals.wait_mark(root, str(item.get("code")), "timeout", minutes, file=approvals.ACTIONS):
+        withdraw(root, task, walked_past(root, task, in_turn=False))
+        for item in pending_all(root, task):
+            wait = item.get("wait") if isinstance(item.get("wait"), dict) else {}
+            if wait.get("state") != "timeout" and not running_wait(item) and approvals.wait_mark(root, str(item.get("code")), "timeout", minutes, file=approvals.ACTIONS):
                 count += 1
     except Exception:  # noqa: BLE001 - a mark that cannot be written must not stop a Stop
         pass
     return count
-
-
-def agent_waits(item: Dict[str, Any], now: Optional[float] = None) -> bool:
-    return agent_place(item, now) != "away"
 
 
 def agent_waiting(root: Path, task: str) -> bool:
@@ -242,14 +365,6 @@ def agent_waiting(root: Path, task: str) -> bool:
         return any(item.get("task") == task and running_wait(item, now) for item in approvals.pending(root, minutes, file=approvals.ACTIONS))
     except Exception:  # noqa: BLE001
         return False
-
-
-def moved_on(root: Path, entries: List[Dict[str, Any]]) -> set:
-    """The codes of held calls the agent does not wait for (1.7.38; before it guessed from the commands the agent ran after the held one). The gate tells the agent to run
-    `harness wait --approval <code>` and to end its turn when that runs out; an agent that did neither has gone on without this call. Such a call stays in the outbox, the person may still
-    approve or dismiss it, but the task is not "waiting for you" because of it."""
-    now = time.time()
-    return {str(item.get("code")) for item in entries if not agent_waits(item, now)}
 
 
 def opened_for(root: Path, task: str) -> List[Dict[str, Any]]:
@@ -300,6 +415,45 @@ def ran_for(root: Path, task: str) -> List[Dict[str, Any]]:
     return [item for item in approvals.ran_lately(root, RAN_SHOW_S, minutes, file=approvals.ACTIONS) if item.get("task") == task]
 
 
+# What a terminal answers for a command that has not finished: Copilot CLI (`<command with shellId: ..>`, after what the command printed so far; measured 2026-12-21), VS Code (background).
+READERS = ("read_bash", "read_powershell")  # Copilot CLI: the tool that reads a command that went on in the background
+_SHELL = re.compile(r"shellId: ([^\s>]+)")
+_ENDED = re.compile(r"<shellId: (\S+) completed with exit code")
+_STILL_RUNNING = re.compile(r"<command (?:with shellId: \S+ (?:is still running|moved to background)|started in background)|running in terminal with ID|running in the background", re.IGNORECASE)
+
+
+def note_written(root: Path, session_id: str, command: str, response: str, arguments: Any) -> None:
+    """A terminal command finished. If it ran on an approval that left passes for a program that takes them (`writepass.TAKERS`) and one is unused, that write was not made: the card says so. A command that is
+    still running is not judged: its shell is kept, and it is judged when a read of that shell (`READERS`, an empty `command`) says it ended. Never raises."""
+    try:
+        from . import approvedrun, writepass  # loaded here: only the end of a terminal call needs them
+
+        args = arguments if isinstance(arguments, dict) else {}
+        ended = _ENDED.findall(response or "") if not command else []
+        if not writepass.path(root).exists() or not (command or ended):
+            return
+        running = bool(command and (args.get("isBackground") or args.get("mode") == "async" or _STILL_RUNNING.search(response or "")))
+        minutes = approvals.minutes(config.policy_or_empty(root, GATE_POLICY))
+        text, handle = approvals.exact(command), approvedrun.handle_in(command)
+        ran = [item for item in approvals.entries(root, minutes, file=approvals.ACTIONS)
+               if item.get("state") == "used" and not item.get("over") and item.get("session_id") == session_id
+               and (item.get("shell") in ended if ended else item.get("command") == text or handle and approvals.ref(item).upper() == handle)]
+        if not ran:
+            return
+        entry = max(ran, key=lambda item: float(item.get("at", 0)))
+        code = str(entry.get("code"))
+        if running:
+            shell = _SHELL.search(response or "")
+            if shell:
+                approvals.set_shell(root, code, shell.group(1), minutes, file=approvals.ACTIONS)
+            return
+        missed, made = writepass.settle(root, (code, approvals.ref(entry)))
+        if missed or made:
+            approvals.set_unwritten(root, code, missed, made, minutes, writepass.fits, file=approvals.ACTIONS)
+    except Exception:  # noqa: BLE001 - a line of the page is not worth a failed hook
+        pass
+
+
 class FileChanged(ValueError):
     """A file the call names is not what the person saw in View (1.7.38, C12 RB-N5): `files` are those that changed."""
 
@@ -319,8 +473,13 @@ def check_code(root: Any, typed: str, task: str = "") -> None:
     ValueError with the words the page shows under the box (`approve_action` checks it again at the end of the hold, which is the check that counts). `task` (W2-01): the card's task; a code of another task's call is wrong here."""
     minutes = approvals.minutes(config.load_policy(root, GATE_POLICY))
     wanted = str(typed or "").strip().upper()
-    if not wanted or not any(str(item.get("code")) == wanted and of_task(item, task) for item in approvals.pending(root, minutes, file=approvals.ACTIONS)):
+    item = next((one for one in approvals.pending(root, minutes, file=approvals.ACTIONS) if str(one.get("code")) == wanted and of_task(one, task)), None) if wanted else None
+    if item is None:
         raise WrongCode(say("desk.outbox.wrong_code"))
+    gone = walked_past(Path(root), str(item.get("task") or ""))
+    if wanted in gone:
+        withdraw(Path(root), str(item["task"]), {wanted: gone[wanted]})
+        raise WrongCode(say("outbox.gone.refused"))
 
 
 class WrongCode(ValueError):
@@ -340,6 +499,16 @@ def approve_action(root: Any, reader: Optional[Callable[[str], str]] = None, int
     waiting = approvals.pending(root, minutes, file=approvals.ACTIONS)
     if not waiting:
         raise ValueError(say("gate.action.none", minutes=minutes))
+    gone = {code: (name, since) for name in {str(item.get("task") or "") for item in waiting} for code, since in walked_past(Path(root), name).items()}
+
+    def refuse_gone(codes: List[str]) -> None:
+        for code in codes:
+            withdraw(Path(root), gone[code][0], {code: gone[code][1]})
+        raise ValueError(say("outbox.gone.refused"))
+
+    waiting = [item for item in waiting if str(item.get("code")) not in gone]
+    if not waiting:
+        refuse_gone(list(gone))
     print(say("gate.action.header", minutes=minutes), file=out)
     for number, item in enumerate(waiting, 1):
         draft = draft_of(item)
@@ -350,6 +519,8 @@ def approve_action(root: Any, reader: Optional[Callable[[str], str]] = None, int
         ), file=out)
         print(f"      {item['command']}", file=out)
     answer = (reader or input)(say("gate.action.prompt")).strip()
+    if answer.upper() in gone:
+        refuse_gone([answer.upper()])
     chosen = next((item for item in waiting if str(item.get("code")) == answer.upper()), None) if answer else None
     if chosen and not of_task(chosen, task):  # W2-01: the board names the card's task; a code typed there that belongs to another task's call is a wrong code, nothing is approved
         raise WrongCode(say("desk.outbox.wrong_code"))
@@ -407,7 +578,7 @@ def batch_code(entries: List[Dict[str, Any]], salt: str) -> str:
     return hashlib.sha256(f"{salt}\n{text}".encode("utf-8")).hexdigest()[:6].upper()
 
 
-def batch_entries(root: Path, codes: List[str]) -> List[Dict[str, Any]]:
+def batch_entries(root: Path, codes: List[str], void: bool = False) -> List[Dict[str, Any]]:
     """The held calls of a batch, as they wait now. A code that is not waiting (answered, void, run out, not there), a code twice, too many calls, or calls of two tasks refuse the whole batch: nothing is picked out."""
     wanted = list(dict.fromkeys(str(code or "").strip().upper() for code in codes))
     if not wanted or any(not code for code in wanted):
@@ -420,6 +591,11 @@ def batch_entries(root: Path, codes: List[str]) -> List[Dict[str, Any]]:
     if missing:
         raise BatchRefused(say("gate.batch.gone", codes=", ".join(missing[:5]) + (f" +{len(missing) - 5}" if len(missing) > 5 else "")))
     found = [waiting[code] for code in wanted]
+    gone = {code: (name, since) for name in {str(item.get("task") or "") for item in found} for code, since in walked_past(root, name).items() if code in wanted}
+    if gone:
+        for code, (name, since) in gone.items() if void else ():  # `void`: an approval was tried, not only the list's code asked for
+            withdraw(root, name, {code: since})
+        raise BatchRefused(say("outbox.gone.batch", n=len(gone)))
     if len({str(item.get("task") or "") for item in found}) > 1:
         raise BatchRefused(say("gate.batch.tasks"))
     never = [str(item["code"]) for item in found if batch_class(item) == BATCH_NEVER]
@@ -436,7 +612,7 @@ def batch_preview(root: Path, codes: List[str], salt: str) -> Dict[str, Any]:
 
 def check_batch_code(root: Path, codes: List[str], typed: str, salt: str) -> None:
     """1.9.4 (D7): the code of a batch is the one of the list ticked, checked when the person presses Approve, before the hold; nothing is used up. The refusals of `batch_entries` are raised as they are."""
-    found = batch_entries(root, codes)
+    found = batch_entries(root, codes, void=True)
     if not str(typed or "").strip() or str(typed).strip().upper() != batch_code(found, salt):
         refused = BatchRefused(say("gate.batch.code"))
         refused.wrong = True  # type: ignore[attr-defined] - the page marks the code box
@@ -449,7 +625,7 @@ def approve_batch(root: Path, codes: List[str], typed: str, salt: str, seen: Opt
     as they are now. A call that is answered in the very moment (another tab) is not approved and is listed in `skipped`; a call that was not ticked is never touched."""
     if not interactive:
         raise ValueError(say("gate.action.terminal_only"))
-    found = batch_entries(root, codes)
+    found = batch_entries(root, codes, void=True)
     if not str(typed or "").strip() or str(typed).strip().upper() != batch_code(found, salt):
         raise BatchRefused(say("gate.batch.code"))
     pinned: Dict[str, Dict[str, str]] = {}
@@ -492,7 +668,7 @@ def void_for_task(root: Path, task: str, note: str = "") -> List[Dict[str, Any]]
     out: List[Dict[str, Any]] = []
     try:
         minutes = approvals.minutes(config.policy_or_empty(root, GATE_POLICY))
-        for item in pending_for(root, task):
+        for item in pending_all(root, task):
             done = approvals.dismiss(root, str(item.get("code")), minutes, file=approvals.ACTIONS, reason=CLOSED, note=" ".join(str(note or "").split())[:NOTE_CHARS])
             if done is not None:
                 mark(root, draft_of(done), "dismissed", reason=CLOSED)
@@ -563,7 +739,7 @@ def dismiss_action(root: Path, code: str, interactive: Optional[bool] = None, re
 
 def reason_words(reason: str) -> str:
     """The kind of reason in words (no sentence stop: the text that holds it adds its own)."""
-    return say(f"outbox.reason.{reason}") if reason in REASONS or reason == CLOSED else say("outbox.reason.none")
+    return say(f"outbox.reason.{reason}") if reason in REASONS + (CLOSED, GONE) else say("outbox.reason.none")
 
 
 def note_text(note: str) -> str:
@@ -592,6 +768,8 @@ def decided(entry: Dict[str, Any], minutes: int = approvals.DEFAULT_MINUTES) -> 
         return {"approved": False, "state": "opened", "opened": True, "names": names, "next": say("wait.approval.opened", names=shown)}
     reason, note = str(entry.get("reason") or ""), str(entry.get("note") or "")
     why = reason_text(reason, note)
+    if reason == GONE:
+        return {"approved": False, "state": "dismissed", "dismissed": True, "reason": GONE, "note": "", "why": why, "next": say("wait.approval.gone"), "exit_code": 1}
     return {"approved": False, "state": "dismissed", "dismissed": True, "reason": reason or "none", "note": note, "why": why, "next": say("wait.approval.not_approved", why=reason_words(reason), note="" if reason == CLOSED else note_text(note), follow=follow_text(reason)), "exit_code": 1}  # a call void because the task closed has a note for the history, not words of the person
 
 

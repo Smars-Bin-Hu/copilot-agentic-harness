@@ -86,10 +86,13 @@ def render(root: Path, task: str, data: Dict[str, Any]) -> str:
     no_verdict, refunded, dismissed = say("mdreport.checks.no_verdict"), say("mdreport.checks.refunded"), say("mdreport.checks.dismissed")  # a check that does not count says so in its row
 
     def table(items: List[Dict[str, Any]]) -> List[str]:
+        from .taskreview import wrong_lines
+
+        marked = [f"- round-{item['number']:03d}: {found['why']} {found['text'][:200]}" for item in items for found in wrong_lines(item)]
         return [say("mdreport.checks.header"), "| --- | --- | --- | --- | --- |"] + [
             f"| round-{item['number']:03d} | {str(item.get('started_at', ''))[:19]} | {item.get('verdict') or no_verdict}{refunded if item.get('refunded') else dismissed if item.get('dismissed') else ''} | {str(item.get('digest', ''))[:12]} | {task}/REVIEW/round-{item['number']:03d}/verdict.md |"
             for item in items
-        ]
+        ] + ([""] + marked if marked else [])
 
     lines += ["", say("mdreport.checks.title"), ""]
     if checks:

@@ -250,12 +250,12 @@ class PromoteLeavesOldCallsTests(AcceptCase):
         self.run_cli("task", "promote", "--dry-run")
         self.approve_promote()
         self.run_cli("task", "promote")
-        self.assertEqual(outbox.agent_place(approvals.find(self.root, code, 10, file=approvals.ACTIONS)), "away", "the promote itself leaves it")
+        self.assertEqual(approvals.find(self.root, code, 10, file=approvals.ACTIONS)["reason"], "gone", "the promote itself withdraws it")
         self.stop()
         self.assertEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "accept")
         desk = taskdesk.desk(self.root, NAME, ("accept", "approve-action"))
         self.assertIn("accept", [item["action"] for item in desk["actions"]])
-        self.assertTrue(all(item["moved_on"] for item in desk["outbox"]), "the cards stay, to approve or dismiss, not as waits")
+        self.assertEqual(desk["outbox"], [])
 
 
 class OneRequirementRuleTests(unittest.TestCase):

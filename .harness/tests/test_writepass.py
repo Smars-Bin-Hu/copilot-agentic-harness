@@ -13,10 +13,13 @@ import threading
 import time
 import unittest
 
-from support import ENGINE, REPO, pre_tool, use_packs
+from unittest import mock
 
-from core import approvals, writepass
-from taskcase import NAME, SESSION, TaskCase
+from support import ENGINE, REPO, post_tool, pre_tool, use_packs
+
+from core import approvals, outbox, writepass
+from modules.task import taskdesk
+from taskcase import NAME, SESSION, TASK, TaskCase
 
 UPDATE = ["--conn", "t1", "update", "123", "--state", "Closed"]
 
@@ -98,6 +101,95 @@ class WritePass(TaskCase):
         self.assertIn("not written", again.stderr)
         self.assertEqual(len(self.writes()), 1, "the pass is used once")
 
+    def finished(self, command: str, response: str = "done", **arguments) -> None:
+        """The terminal call ended: the host's PostToolUse."""
+        data = post_tool(SESSION, "run_in_terminal", {"command": command, "explanation": "t", "isBackground": False, **arguments}, response)
+        data["cwd"] = str(self.root)
+        self.hook(data)
+
+    def ran(self) -> list:
+        return [(len(item.get("unwritten") or []), item.get("written", 0)) for item in outbox.ran_for(self.root, TASK)]
+
+    def held_and_run(self, line: str) -> str:
+        self.term(line)
+        self.approve_held()
+        self.assertNotEqual(self.term(line).get("permissionDecision"), "deny")
+        return line
+
+    def test_an_approved_write_the_program_refused_shows_as_not_written_and_stays(self) -> None:
+        line = self.held_and_run("ado " + " ".join(UPDATE))
+        self.assertEqual(self.ado("--conn", "t1", "update", "124", "--state", "Closed").returncode, 1, "what reaches the program is not what was read")
+        for marker in ("<command with shellId: 1 is still running after 30 seconds. The command is still running>", "x\n<command with shellId: 1 is still running after 30 seconds.>",
+                       "x\n<command with shellId: 1 moved to background by the user.>", "<command started in background with shellId: 1>"):
+            self.finished(line, marker)
+        self.finished(line, "started", mode="async")
+        self.assertEqual(self.ran(), [(0, 0)], "a command still running is not judged")
+        self.finished(line, "ado: not written\n<shellId: 1 completed with exit code 1>")
+        self.assertEqual(self.ran(), [(1, 0)])
+        with mock.patch.object(outbox, "RAN_SHOW_S", 0):
+            self.assertEqual(self.ran(), [(1, 0)], "it stays after the ran calls left the list")
+        (view,) = taskdesk.ran_view(self.root, TASK)
+        self.assertEqual((view["unwritten"], view["written"], view["command"]), (1, 0, line))
+
+    def test_a_pass_left_unused_goes_when_its_command_finished(self) -> None:
+        line = self.held_and_run("test -e nothing && ado --conn t1 update 123 --state $STATE")  # `ado` is never reached
+        self.finished(line, "x\n<command with shellId: 1 is still running after 30 seconds.>")
+        self.assertEqual(len(json.loads(writepass.path(self.root).read_text(encoding="utf-8"))["passes"]), 1, "still running: `ado` may take it yet")
+        self.finished(line, "")
+        self.assertEqual(self.ran(), [(1, 0)])
+        self.assertEqual(self.ado("--conn", "t1", "update", "123", "--state", "Removed").returncode, 1, "a write from elsewhere finds no pass")
+        self.assertEqual(self.writes(), [])
+
+    def test_a_command_that_went_to_the_background_is_judged_when_a_read_says_it_ended(self) -> None:
+        line = self.held_and_run("test -e nothing && ado --conn t1 update 123 --state $STATE")
+        self.finished(line, "x\n<command with shellId: 7 is still running after 30 seconds. The command is still running>")
+        for shell, text in (("7", "still at it"), ("8", "<shellId: 8 completed with exit code 0>"), ("7", "\n<shellId: 7 completed with exit code 1>")):
+            self.assertEqual(self.ran(), [(0, 0)])
+            data = post_tool(SESSION, "read_bash", {"shellId": shell, "delay": 5}, text)
+            data["cwd"] = str(self.root)
+            self.hook(data)
+        self.assertEqual(self.ran(), [(1, 0)])
+        self.assertEqual(self.ado("--conn", "t1", "update", "123", "--state", "Removed").returncode, 1, "no pass is left")
+
+    def test_a_write_run_by_its_handle_shows_as_written_or_not(self) -> None:
+        for made in (False, True):
+            line = "ado " + " ".join(UPDATE)
+            self.term(line)
+            handle = approvals.ref(approvals.pending(self.root, 50, file=approvals.ACTIONS)[0])
+            self.approve_held()
+            self.assertEqual(self.term(f"harness run {handle}")["modifiedArgs"]["command"], line)
+            if made:
+                self.assertEqual(self.ado(*UPDATE).returncode, 0)
+            self.finished(f"harness run {handle}", "done")
+            self.assertEqual(sum(one[0] for one in self.ran()), 0 if made else 1, "the second made it, so nothing is missed any more" if made else "")
+
+    def test_a_write_sent_again_and_made_takes_the_not_written_card_away(self) -> None:
+        self.finished(self.held_and_run("printf x; ado --conn t1 update 123 --state $s"), "ado: not written")
+        self.assertEqual(self.ran(), [(1, 0)])
+        again = UPDATE
+        line = self.held_and_run("ado " + " ".join(again))
+        self.assertEqual(self.ado(*again).returncode, 0)
+        self.finished(line)
+        self.assertEqual([one[0] for one in self.ran() if one[0]], [])
+        other = ["--conn", "t1", "comment", "123", "--text", "hi"]
+        self.finished(self.held_and_run("ado " + " ".join(other)), "ado: not written")
+        line = self.held_and_run("ado " + " ".join(UPDATE))
+        self.assertEqual(self.ado(*UPDATE).returncode, 0)
+        self.finished(line)
+        self.assertEqual([one[0] for one in self.ran() if one[0]], [1], "another write is still not made")
+
+    def test_an_approved_write_that_went_through_shows_as_ran(self) -> None:
+        line = self.held_and_run("ado " + " ".join(UPDATE))
+        self.assertEqual(self.ado(*UPDATE).returncode, 0)
+        self.finished(line)
+        self.assertEqual(self.ran(), [(0, 0)])
+
+    def test_a_line_with_two_writes_says_that_one_was_not_written(self) -> None:
+        line = self.held_and_run("ado " + " ".join(UPDATE) + " && ado --conn t1 comment 123 --text hi")
+        self.assertEqual(self.ado(*UPDATE).returncode, 0)
+        self.finished(line)
+        self.assertEqual(self.ran(), [(1, 1)])
+
     # 2
     def test_a_write_changed_after_the_approval_is_not_written(self) -> None:
         line = "ado " + " ".join(UPDATE)
@@ -120,6 +212,19 @@ class WritePass(TaskCase):
         done = self.ado(*UPDATE)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(len(self.writes()), 1)
+
+    def test_a_line_with_an_unread_part_shows_as_not_written_too(self) -> None:
+        """Its pass has the handle of the card, not the typed code."""
+        line = "$c.Open(); ado --conn t1 update 123 --state $s"
+        data = pre_tool(SESSION, "powershell", {"command": line})
+        data["cwd"] = str(self.root)
+        self.hook(data)
+        self.approve_held()
+        self.assertEqual(self.hook(data), {})
+        data = post_tool(SESSION, "powershell", {"command": line}, "ado: not written")
+        data["cwd"] = str(self.root)
+        self.hook(data)
+        self.assertEqual(self.ran(), [(1, 0)])
 
     # 4 and 5
     def test_a_write_the_gate_never_let_through_is_not_written(self) -> None:
@@ -156,6 +261,59 @@ class WritePass(TaskCase):
         writepass.path(self.root).write_text(json.dumps(stored), encoding="utf-8")
         self.assertEqual(self.ado(*UPDATE).returncode, 1)
         self.assertEqual(self.writes(), [])
+
+    def test_a_word_the_gate_kept_unexpanded_matches_any_one_word(self) -> None:
+        for held in ("$f", "${f}", "`cat n`", "OUT/$f.md"):
+            writepass.path(self.root).unlink(missing_ok=True)
+            self.assertTrue(writepass.leave(self.root, "ado", ["comment", "123", "--file", held], "approved", code="3C4F54"))
+            self.assertIsNone(writepass.take(self.root, "ado", ["comment", "124", "--file", "OUT/x.md"]), "another literal word differs")
+            self.assertIsNone(writepass.take(self.root, "ado", ["comment", "123", "--file", "OUT/x.md", "y"]), "one word more")
+            self.assertIsNone(writepass.take(self.root, "ado", ["comment", "123", "--file"]), "one word less")
+            self.assertIsNotNone(writepass.take(self.root, "ado", ["comment", "123", "--file", "OUT/x.md"]), held)
+            self.assertIsNone(writepass.take(self.root, "ado", ["comment", "123", "--file", "OUT/x.md"]), "used once")
+
+    def test_an_exact_pass_is_taken_before_one_with_a_variable(self) -> None:
+        writepass.leave(self.root, "ado", ["comment", "$id"], "wildcard", code="3C4F54")
+        writepass.leave(self.root, "ado", ["comment", "123"], "exact")
+        self.assertEqual(writepass.take(self.root, "ado", ["comment", "123"])["how"], "exact")
+        self.assertEqual(writepass.take(self.root, "ado", ["comment", "123"])["how"], "wildcard")
+
+    def test_a_pass_with_a_variable_runs_out_too(self) -> None:
+        writepass.leave(self.root, "ado", ["comment", "$id"], "approved", minutes=1, code="3C4F54")
+        stored = json.loads(writepass.path(self.root).read_text(encoding="utf-8"))
+        stored["passes"][0]["until"] = time.time() - 1
+        writepass.path(self.root).write_text(json.dumps(stored), encoding="utf-8")
+        self.assertIsNone(writepass.take(self.root, "ado", ["comment", "123"]))
+
+    def test_a_variable_matches_nothing_when_no_person_approved_the_line(self) -> None:
+        """The rule of the linked items reads 123 in both lines and lets them through: the word in `$id` may name an item nobody opened."""
+        for held, given in ((["link", "123", "--type", "related", "--to", "$id"], ["link", "123", "--type", "related", "--to", "999"]), (["comment", "123$id", "--text", "hi"], ["comment", "123999", "--text", "hi"])):
+            for how in ("opened", "approved"):  # `approved` with no code: the checker let it through
+                writepass.leave(self.root, "ado", held, how)
+                self.assertIsNone(writepass.take(self.root, "ado", given), held)
+
+    def test_a_variable_on_a_line_the_linked_items_let_through_writes_nothing(self) -> None:
+        from modules.task import tasklife
+
+        tasklife.link(self.root, NAME, "ado:123", True)
+        tasklife.set_allow(self.root, NAME, "links", True, interactive=True)
+        for held, given in (("link 123 --type related --to $id", ["link", "123", "--type", "related", "--to", "999"]), ("comment 123$id --text hi", ["comment", "123999", "--text", "hi"])):
+            self.assertNotEqual(self.term("ado --conn t1 " + held).get("permissionDecision"), "deny", held)
+            self.assertEqual(self.ado("--conn", "t1", *given).returncode, 1, held)
+        self.assertEqual(self.writes(), [])
+
+    @unittest.skipIf(os.name == "nt" or not shutil.which("bash"), "needs a POSIX shell")
+    def test_an_approved_line_with_a_file_variable_writes_through_a_real_shell(self) -> None:
+        line = 'mkdir -p OUT && printf note > OUT/x.md && f="OUT/x.md" && ado --conn t1 comment 123 --file $f'  # `printf`: the gate does not put `$f` in on such a line
+        self.assertEqual(self.term(line)["permissionDecision"], "deny", "held for the person first")
+        self.approve_held()
+        self.assertNotEqual(self.term(line).get("permissionDecision"), "deny")
+        self.assertIn("$f", json.loads(writepass.path(self.root).read_text(encoding="utf-8"))["passes"][-1]["words"])
+        base = {key: value for key, value in os.environ.items() if not key.startswith(("HARNESS_CONNECTION_", "ADO_"))}
+        where = os.pathsep.join([str(self.program.parent), os.path.dirname(sys.executable), base.get("PATH", "")])
+        done = subprocess.run(["bash", "-c", line], cwd=str(self.root), capture_output=True, text=True, check=False, env={**base, "PATH": where, "HARNESS_ROOT": str(self.root), **self.conn})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual([(one[0], json.loads(one[2])["text"]) for one in self.writes()], [("POST", "note")])
 
     # 8
     def test_a_record_that_cannot_be_read_stops_the_write(self) -> None:

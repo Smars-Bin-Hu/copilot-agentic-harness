@@ -135,11 +135,6 @@ def changed_lines(facts: dict) -> list:
     return out
 
 
-def run_lines(facts: dict) -> list:
-    """`runs`: {runs: [{env, run, evidence}]}"""
-    return [f"- {row['env']}: run {row['run']}" + (f", evidence {row['evidence']}" if row.get("evidence") else "") for row in (facts.get("runs") or {}).get("runs") or []]
-
-
 def test_lines(facts: dict) -> list:
     """`tests`: {ENV: {verdict, file}}"""
     return [f"- {env}: {row.get('verdict') or 'no verdict'}" for env, row in (facts.get("tests") or {}).items()]
@@ -153,10 +148,10 @@ def render(entry: dict, note: str, round_no, env: str, facts: dict, edit: bool, 
     event = entry.get("event")
     values = {"round": round_no if round_no is not None else facts.get("round", "")}
     if event == "approve-plan":
-        values.update(scope=hole("the files this task will change, one line"), design=hole("the design in 2-4 sentences"), testing=hole("how it will be tested, where"))
+        values.update(scope=hole("the files this task will change, one line"), design=hole("the design in 2-4 short bullets"), testing=hole("how it will be tested, where"))
         return fill(template("plan"), values).strip() + "\n"
     if event == "promote":
-        values.update(changed=lines(changed_lines(facts), "- none recorded"), runs=lines(run_lines(facts), "- none recorded"), tests=lines(test_lines(facts), "- none recorded"), extra="")
+        values.update(changed=lines(changed_lines(facts), "- none recorded"), done=hole("3-5 short bullets: what was done, what was run on DEV and what came back"), tests=lines(test_lines(facts), "- none recorded"), extra="")
         return fill(template("dev"), values).strip() + "\n"
     if event == "test-record":
         row = test_row(facts, env)
@@ -171,7 +166,7 @@ def render(entry: dict, note: str, round_no, env: str, facts: dict, edit: bool, 
     names = [str(one) for one in results.get("files") or []]
     title = TITLES.get(names[0], "Result") if names else "Result"
     summary = str(results.get("summary") or "")
-    values.update(title=title, summary=hole("3-5 lines for people: what was found or decided, and what follows" + (f" (the delivery said: {summary[:200]})" if summary else "")),
+    values.update(title=title, summary=hole("3-5 short bullets for people: what was found or decided, and what follows" + (f" (the delivery said: {summary[:200]})" if summary else "")),
                   files=", ".join(names) or "none", updated=f"Updated {today}" if edit else "")
     return fill(template("result"), values).strip() + "\n"
 

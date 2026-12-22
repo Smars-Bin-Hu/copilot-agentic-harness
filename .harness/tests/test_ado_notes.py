@@ -156,7 +156,7 @@ class NoteProgram(NoteCase):
         self.facts(PLAN)
         done = self.draft("note", "300100", "--note", "plan-r1", "--task", "job1")
         self.assertEqual(done.returncode, 0, done.stderr)
-        for head in ("# Plan (round 1)", "**Scope**", "**Design**", "**Testing**"):
+        for head in ("# Plan", "**Scope**", "**Design**", "**Testing**"):
             self.assertIn(head, done.stdout)
         self.assertEqual(done.stdout.count("<!-- write:"), 3)
         self.assertIn("--text-file", done.stdout)
@@ -167,9 +167,10 @@ class NoteProgram(NoteCase):
         self.facts(DEV)
         done = self.draft("note", "300100", "--note", "dev-r2", "--task", "job1")
         self.assertEqual(done.returncode, 0, done.stderr)
-        for text in ("# Development recap (round 2)", "`src/a.sql` (modify)", "`src/b.sql` (add)", "feature/late-files", "0123456789", "DEV: run 7, evidence E1", "DEV: PASS"):
+        for text in ("# Development recap", "**What was done**", "`src/a.sql` (modify)", "`src/b.sql` (add)", "feature/late-files", "0123456789", "DEV: PASS"):
             self.assertIn(text, done.stdout)
-        self.assertNotIn("<!-- write:", done.stdout)
+        self.assertEqual(done.stdout.count("<!-- write:"), 1, "what was done, in the agent's words")
+        self.assertNotIn("evidence", done.stdout, "no word of the harness on the ticket")
 
     def test_a_round_that_is_not_the_newest_is_refused(self) -> None:
         self.task("job1")
@@ -353,7 +354,7 @@ class RealFacts(LifeCase):
                                "files": [{"path": "app/src/a.py", "action": "modify", "sha256": "1"}, {"path": "app/src/old.py", "action": "delete", "sha256": ""}]}
             task_ops.note(data, "promote", "feat/x")
         out = self.draft(task, "dev-r1", "promote")
-        for text in ("app: `src/a.py` (modify), `src/old.py` (delete)", "Branch `feat/x`", "DEV: run 1, evidence E1"):
+        for text in ("app: `src/a.py` (modify), `src/old.py` (delete)", "Branch `feat/x`"):
             self.assertIn(text, out)
 
 

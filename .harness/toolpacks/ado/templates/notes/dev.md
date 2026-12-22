@@ -1,10 +1,10 @@
-# Development recap (round {round})
+# Development recap
+
+**What was done**
+{done}
 
 **Files changed**
 {changed}
-
-**Run on DEV**
-{runs}
 
 **Test results**
 {tests}

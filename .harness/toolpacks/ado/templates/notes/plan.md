@@ -1,4 +1,4 @@
-# Plan (round {round})
+# Plan
 
 **Scope**
 {scope}

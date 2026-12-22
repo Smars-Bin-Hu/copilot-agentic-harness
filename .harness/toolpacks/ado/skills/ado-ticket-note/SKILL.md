@@ -13,7 +13,7 @@ Use this only when a Stop line or a wake-up message gives you a command like `ad
 
 1. Run the command as given. Without `--text-file` it only prints a draft in English, with the facts filled in from the task. The parts only you can write are marked `<!-- write: ... -->`.
 2. Replace each mark with your own words. Write for the people who read the ticket, not for yourself:
-   - English, short, plain. The whole note stays about 12 lines. Results of the work, not how you worked. No tool output, no paths of your own notes.
+   - English, plain, in short bullets of one line each. The whole note stays about 12 lines. None of the harness's own words: no evidence ids (`E1`), no `R1` or `T1`, no round, checkpoint, gate, promote or independent check. Results of the work, not how you worked. No tool output, no paths of your own notes.
    - Do not change the facts the draft gives (files, runs, verdicts). If one looks wrong, do not send: tell the user what looks wrong.
 3. Save your text to the path the draft's last lines name (`OUT/ado/<id>/<note>.draft.md` of the task folder) and run the command printed there, the same one with `--text-file <that file>`. The note is sent as a new comment, or it replaces the comment this note sent before (a test run again, a second delivery). A mark left in the text stops it with `not sent: ... still has a mark`: write that part and run again.
 4. Say in one line that the note is on the ticket. Do not repeat its text.

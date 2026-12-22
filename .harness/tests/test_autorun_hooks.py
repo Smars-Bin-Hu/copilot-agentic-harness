@@ -1057,6 +1057,17 @@ class HeldCallTests(HookCase):
         autorun.late_reply(self.root, TASK, "DONE: another way | files: DEV/a.sql | check: none", agent="a-1")
         self.assertEqual(self.held_lines(), [("H1", False, "the worker went another way")])
 
+    def test_a_late_reply_that_still_names_a_refused_outside_call_leaves_the_step_parked(self) -> None:
+        """Copilot CLI: the call ends first and the reply comes after it. `DONE:` alone opens the step again; beside a refusal of an outside call it does not."""
+        for reply, parked in (("DONE: files\nREFUSED: x update 7 | needs approval", True), ("DONE: files", False)):
+            self.refused_once()
+            number = self.ledger()[-1]["call"]
+            autorun.park_held_call(self.root, TASK, "bash", "x update 7", call=number)
+            autorun.write_end(self.root, TASK, {"n": number, "agent": "a-1"}, message="", reply=False)
+            autorun.late_reply(self.root, TASK, reply, agent="a-1")
+            self.assertEqual((autorun.steps_of(self.root, TASK)[0]["parked"], bool(autorun.blocked_of(self.root, TASK))), (parked, parked), reply)
+            self.setUp()
+
     def test_closing_the_task_ticks_the_open_held_lines_and_the_card_offers_nothing(self) -> None:
         self.refused_once()
         self.end("REFUSED: rm -r build | delete")

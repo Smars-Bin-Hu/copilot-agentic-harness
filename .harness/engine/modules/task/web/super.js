@@ -1256,7 +1256,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const mainOf = (item) => (questionOf(item) ? questionOf(item).message : askOf(item) ? askOf(item).text : summaryOf(item) || (item.why === "error" ? item.detail || item.title : item.why === "stuck" && item.detail ? item.detail : asksPerson(item) ? item.detail : said(item) || item.title));
     const verbatim = (item) => ["confirm", "outbox"].includes(item.why) && asksPerson(item);  // a command: shown as it is, no mark in it is Markdown
     const fullOf = (item) => (questionOf(item) ? MDLITE.plain(questionOf(item).message) : asksPerson(item) ? (verbatim(item) ? item.detail : MDLITE.plain(askOf(item) ? askOf(item).text : item.detail)) : "");
-    const treeOf = (item) => (questionOf(item) ? questionOf(item).blocks : askOf(item) ? askOf(item).text_blocks : summaryOf(item) ? item.deliver.blocks : null);
+    const treeOf = (item) => (questionOf(item) ? questionOf(item).blocks : askOf(item) ? askOf(item).text_blocks : summaryOf(item) ? item.deliver.blocks : said(item) && SAYS_SHOWN.has(item.id) ? SAYS_SHOWN.get(item.id).say.blocks : null);  // the last words of a stopped task come with their tree in `says`
     function putMain(node, item) { if (verbatim(item)) node.textContent = mainOf(item); else fill(node, mainOf(item), treeOf(item)); return node; }
     const clampable = (item) => asksPerson(item) || prose(item);
     // 1.8.43: the card shows two lines of the task's last words, as plain text; the whole words are the task's line in the chat (`says`, drawn by sayBuild). `sumOf`: the words without Markdown marks, on one line.

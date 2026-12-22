@@ -124,6 +124,22 @@ class AgentSeriesTests(unittest.TestCase):
         self.assertTrue(self.files)
         self.chosen()
 
+    def test_the_agents_agree_on_the_newest_model_of_a_series_and_name_it_first(self) -> None:
+        """2026-12-22: Sonnet 5.6 came out and the files named 5.5 only. The mapper gets no model from the hook (a worker and a reviewer do), so it stayed on the old one. A new version goes into every file, before the older ones."""
+        newest: Dict[str, Dict[str, List[int]]] = {}
+        for path in self.files:
+            agent, seen = path.name[: -len(".agent.md")], {}  # type: str, Dict[str, List[List[int]]]
+            for name in models(path) or []:
+                version = re.search(r"\d+(?:\.\d+)*", name)
+                if version:
+                    seen.setdefault(series_of(name, self.policy["series"]), []).append([int(part) for part in version.group(0).split(".")])
+            for label, versions in seen.items():
+                self.assertEqual(versions, sorted(versions, reverse=True), f"{agent}: an older {label} before a newer one")
+                newest.setdefault(label, {})[agent] = versions[0]
+        self.assertTrue({"sonnet", "opus"} <= set(newest))
+        for label, found in newest.items():
+            self.assertEqual(len({tuple(version) for version in found.values()}), 1, f"{label}: the agents name different newest versions: {found}")
+
     def test_the_roles_of_a_group_do_not_share_a_series(self) -> None:
         chosen = self.chosen()
         for group in self.policy.get("different_series", []):

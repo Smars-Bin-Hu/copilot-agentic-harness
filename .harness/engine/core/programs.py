@@ -24,7 +24,8 @@ FAILED_FOR = 60.0  # seconds a probe that failed is not run again (the wizard as
 VERSION = re.compile(r"(\d+\.\d+(?:\.\d+)?)")
 PAGES = {"python": "https://www.python.org/downloads/", "git": "https://git-scm.com/downloads", "vscode": "https://code.visualstudio.com/download", "gh": ghauth.DOWNLOAD_PAGE}
 NAMES = {"python": "Python", "git": "Git", "vscode": "VS Code", "gh": "GitHub CLI"}
-PYTHONS = ("python.exe",) if os.name == "nt" else ("python3", "python")
+WINDOWS = os.name == "nt"
+PYTHONS = ("python.exe",) if WINDOWS else ("python3", "python")
 FOLDER_NAME = {"python": PYTHONS[0], "git": "git", "vscode": "code", "gh": "gh"}  # what `launchenv.add_folder` looks for in a folder
 _seen: Dict[Tuple[str, float], str] = {}  # (program file, its time) -> the version it said: a program that did not change is not asked again
 _failed: Dict[Tuple[str, float], Tuple[float, str]] = {}  # (program file, its time) -> (when its probe ran and failed, why); a probe that timed out is not kept: the next poll asks again
@@ -99,7 +100,7 @@ def rows(root: Path, installed: Dict[str, Any], short: Dict[str, Any], say: Call
     base = os.environ.get("PATH", "")
     folders = launchenv.tool_folders(root)
     place: Dict[str, Tuple[str, str]] = {}
-    place["python"] = next((found for found in (where(name, base, folders) for name in PYTHONS) if found[0]), (sys.executable, "standard"))  # this very Python is always there
+    place["python"] = next((found for found in (where(name, base, folders) for name in PYTHONS) if found[0]), ("", "") if WINDOWS else (sys.executable, "standard"))  # Windows: every hook starts `python`, so a board that `py` started proves nothing
     place["git"] = where("git", base, folders)
     code = installed.get("path") or ""
     place["vscode"] = (code, installed.get("how") or "standard") if code else ("", "")
@@ -132,6 +133,8 @@ def rows(root: Path, installed: Dict[str, Any], short: Dict[str, Any], say: Call
         thread.join(PROBE_WAIT + 0.5)
     search = os.pathsep.join(folders + [base])
     out = [row(program, place[program][0], place[program][1], search, versions.get(program, ""), trouble=trouble.get(program, ("", ""))[0], why=trouble.get(program, ("", ""))[1]) for program in ("python", "git", "vscode", "gh")]
+    if WINDOWS and (not out[0]["found"] or out[0]["trouble"] == "fails"):  # only `py`, or the Store stub: a folder named here reaches the agent host but not doctor or VS Code, so the page says what to do in place of asking for one
+        out[0]["note"] = say("setup.w.python.path")
     here = str(short.get("found") or "")
     out.append({"id": "harness", "name": say("setup.w.harness"), "required": False, "found": bool(here), "path": here, "version": registry.harness_version(root) if here else "", "how": "path" if here else "", "download": "", "blocked": "", "trouble": "", "why": "",
                 "command": "" if here else str(short.get("command") or "")})

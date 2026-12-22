@@ -43,6 +43,17 @@ class WizardPolishTests(unittest.TestCase):
             self.assertTrue(TEXTS["en"][key].startswith("If you skip:"), key)
         self.assertNotIn("Skipped:", json.dumps(TEXTS["en"]))
 
+    def test_the_knowledge_base_page_invites_no_drop(self) -> None:
+        """A browser gives no path of a dropped file, so a drop was always refused after the page had asked for one."""
+        self.assertNotIn("wizard.k.drop", SCRIPT)
+        self.assertNotIn("wz-drop", SCRIPT + SHEET)
+        self.assertNotRegex(TEXTS["en"]["wizard.k.pick"] + TEXTS["zh"]["wizard.k.pick"], "(?i)drop|拖")
+        self.assertIn('k.err = t("wizard.k.nodrop")', SCRIPT)  # one that comes anyway does not open the file in place of the page
+
+    def test_the_programs_page_shows_what_to_do_about_python_and_asks_for_no_folder_then(self) -> None:
+        line = next(row for row in SCRIPT.splitlines() if "if (row.note) return" in row)
+        self.assertNotIn("field", line)
+
     def test_the_package_card_does_not_say_it(self) -> None:  # #21: "IT BROUGHT" read like the IT department
         self.assertEqual(TEXTS["en"]["wizard.k.brought"], "In this package")
 

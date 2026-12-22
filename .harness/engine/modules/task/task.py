@@ -422,7 +422,7 @@ def step_of(root: Path, task: str, data: Dict[str, Any]) -> str:
     if not tasks.plan_digest(root, task):
         return "plan"
     if not tasks.plan_approved(root, task, data):
-        return "approve_req" if req_state(root, task) in ("open", "changed") else "approve"  # the requirement first, then the plan (1.8.49: no code for both)
+        return "approve_req" if req_waits(root, task, data) else "approve"  # the requirement first, then the plan (1.8.49: no code for both)
     from . import commitmsg  # it needs this module's neighbours
 
     if (data.get("promote") or {}).get("state") == "done" and commitmsg.to_commit(data):
@@ -611,7 +611,7 @@ def approve_plan(
         raise CommandError(say("plan.missing", plan=f"{task}/{tasks.PLAN_NAME}"))
     lines = len(plan.read_text(encoding="utf-8", errors="replace").splitlines())
     req = f"{task}/{tasks.REQ_FILE}"
-    state = req_state(root, task)
+    state = req_state(root, task) if tasks.needs_req(data) else ""  # an RCA or a design confirms none: the plan approval is the person's look
     if state == "unwritten":
         raise CommandError(say("plan.req.unwritten", req=req))
     if state in ("open", "changed"):
@@ -628,10 +628,10 @@ def approve_plan(
         require_open(again)
         if tasks.plan_digest(root, task) != current:
             raise CommandError(say("plan.changed"))
-        if req_state(root, task) in ("open", "changed"):
+        if req_waits(root, task, again):
             raise CommandError(say("plan.req.unconfirmed", req=req, task=name_of(task)))
         _require_conns(root, task)
-        again["plan"] = {"approved_sha256": current, "approved_at": utc_now(), "req_sha256": tasks.req_digest(root, task)}  # for this requirement
+        again["plan"] = {"approved_sha256": current, "approved_at": utc_now(), "req_sha256": tasks.req_digest(root, task)}  # for this requirement, when the task stands on one
         note(again, "approve-plan", current[:12])
         again["waiting"] = {"since": utc_now(), "why": "go-plan"}  # nobody told the agent: the board says so until the next prompt
     from . import tasksnap  # it needs this module
@@ -713,6 +713,11 @@ def req_state(root: Path, task: str) -> str:
     except OSError:
         return "none"
     return "unwritten" if any(mark in text for mark in _REQ_UNWRITTEN) else "open"
+
+
+def req_waits(root: Path, task: str, data: Dict[str, Any]) -> bool:
+    """The task stands on a confirmed requirement (`tasks.needs_req`), REQ.md is written, and the person has not confirmed it as it is now."""
+    return tasks.needs_req(data) and req_state(root, task) in ("open", "changed")
 
 
 def confirm_req(

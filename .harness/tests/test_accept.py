@@ -306,6 +306,47 @@ class DeliveredWithAnOpenRequirementTests(AcceptCase):
             self.assertFalse(taskdesk.needs_req(self.data(task)), kind)
             self.assertTrue(self.run_cli("task", "deliver", "--task", name, "--summary", SUMMARY)["delivered"], kind)
 
+    def test_the_kind_decides_not_the_tier_an_rca_raised_to_full_delivers_and_is_accepted(self) -> None:
+        """2026-12-22: `needs_req` went by the tier, so an RCA raised to full (autorun, a script on a server) was refused at the delivery for a confirmation nobody had asked for."""
+        for kind in tasks.FREE_KINDS:
+            for written in (False, True):
+                name = f"full-{kind}-{int(written)}"
+                with self.subTest(name):
+                    session, task = "s-" + name, f"{tasks.TASKS_DIR}/{name}"
+                    self.prompt("start", session=session)
+                    self.new(name=name, kind=kind, session=session)
+                    self.run_cli("task", "upgrade", "--tier", "full", "--task", name)
+                    self.assertEqual((self.data(task)["tier"], self.data(task)["kind"]), ("full", kind))
+                    if written:
+                        req = self.root / task / "REQ.md"
+                        lines = [("Find why rows are lost." if task_ops._PLACEHOLDER.match(line.strip()) else line) for line in req.read_text(encoding="utf-8").splitlines()]
+                        req.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                        self.assertEqual(task_ops.req_state(self.root, task), "open")
+                    self.assertNotEqual(tasklife.waiting(self.root, task, self.data(task))["why"], "req", "the board does not ask for it either")
+                    self.assertTrue(self.run_cli("task", "deliver", "--task", name, "--summary", SUMMARY)["delivered"])
+                    self.stop(session)
+                    self.assertEqual(tasklife.waiting(self.root, task, self.data(task))["why"], "accept")
+                    desk = taskdesk.desk(self.root, name, ("accept", "close", "confirm-req"))
+                    self.assertFalse(desk["needs_req"] or desk["req_unconfirmed"])
+                    self.assertIsNotNone(desk["accept"])
+                    self.assertEqual(self.board().act("accept", name, "act")["status"], "closed")
+
+    def test_an_rca_with_a_plan_waits_for_the_plan_alone_and_a_changed_requirement_still_ends_the_approval(self) -> None:
+        self.new("--tier", "full", kind="rca")
+        req = self.task / "REQ.md"
+        lines = [("Find why rows are lost." if task_ops._PLACEHOLDER.match(line.strip()) else line) for line in req.read_text(encoding="utf-8").splitlines()]
+        req.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        self.write(f"{TASK}/PLAN.md", PLAN)
+        self.assertEqual(task_ops.step_of(self.root, TASK, self.data()), "approve")
+        self.assertEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "plan", "the plan is still the person's to approve")
+        self.assertFalse(tasks.plan_approved(self.root, TASK))
+        self.approve_plan(with_req=False)
+        self.assertEqual(task_ops.req_state(self.root, TASK), "open", "approved without a confirmation")
+        self.assertTrue(tasks.plan_approved(self.root, TASK))
+        req.write_text(req.read_text(encoding="utf-8").replace("Find why rows are lost.", "Find why rows are doubled.", 1), encoding="utf-8")
+        self.assertFalse(tasks.plan_approved(self.root, TASK), "the plan was approved for another requirement")
+        self.assertEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "plan")
+
     def test_an_other_task_on_the_light_tier_has_nothing_to_confirm(self) -> None:
         self.new("--tier", "light", kind="other")
         self.assertEqual((self.data()["tier"], task_ops.req_state(self.root, TASK)), ("light", "none"))

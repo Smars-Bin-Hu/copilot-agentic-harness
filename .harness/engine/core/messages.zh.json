@@ -3637,7 +3637,7 @@
   "create.refused.title.bad": "显示名必须是一行，不能有控制字符。",
   "create.refused.kind": "种类必须是：{kinds}。",
   "create.refused.tier": "档位只能是 light，或者不填。",
-  "create.refused.tier.writes": "{kind} 任务会改仓库，不能用快速（light）档。",
+  "create.refused.tier.kind": "只有“其他”任务可以用快速（light）档。",
   "create.refused.source": "没有可以 fork 的任务 `{source}`。",
   "create.follow.lost": "没有发出：{text}。对话一小时内没有停下来，请在对话里自己输入。",
   "create.refused.skill": "这份 harness 里没有 skill {skill}。",

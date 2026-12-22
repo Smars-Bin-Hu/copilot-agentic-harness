@@ -53,19 +53,17 @@ class ValidationTests(TaskCase):
         self.assertEqual(self.plan(model="claude-haiku-4.5", thinking="")["model"], {"id": "claude-haiku-4.5"})
         self.assertEqual(self.plan(source="job1")["source"], "job1")
 
-    def test_quick_makes_a_light_task_of_a_kind_that_changes_no_repository_and_says_so_in_the_first_message(self) -> None:
+    def test_quick_makes_a_light_task_of_kind_other_only_and_says_so_in_the_first_message(self) -> None:
         found = self.plan(kind="other", tier="light")
         self.assertEqual((found["tier"], found["start"]), ("light", {"tier": "light"}))  # kept for `task new`, which takes the tier from it
         self.assertIn("- Tier: light", chatnew.first_message(found))
         self.assertEqual((self.plan(kind="other")["tier"], self.plan(kind="other")["start"]), ("", {}))
         self.assertNotIn("- Tier:", chatnew.first_message(self.plan(kind="other")))
-        for kind in ("rca", "design", "test", "qa"):
-            with self.subTest(kind=kind):
-                self.assertEqual(self.plan(kind=kind, tier="light")["tier"], "light")
-        for kind in tasks.WRITES_BACK:  # a light task has no DEV/
+        self.assertEqual(tasks.QUICK_KINDS, ("other",))
+        for kind in (kind for kind in tasks.KINDS if kind != "other"):
             with self.subTest(kind=kind), self.assertRaises(CommandError) as caught:
                 self.plan(kind=kind, tier="light")
-            self.assertEqual(str(caught.exception), refused("tier.writes", kind=kind))
+            self.assertEqual(str(caught.exception), refused("tier.kind"))
         for word in ("medium", "full", "LIGHT", "x"):  # the form has one switch: light, or nothing
             with self.subTest(word=word), self.assertRaises(CommandError) as caught:
                 self.plan(kind="other", tier=word)
@@ -1081,7 +1079,7 @@ class StartSettingsTests(CreateCase):
         self.assertIsNone(tasklife.take_start(self.root, "other-job"))
         self.assertFalse(path.exists())
 
-    def test_quick_wins_over_the_agents_tier_and_never_makes_a_kind_that_changes_a_repository_light(self) -> None:
+    def test_quick_wins_over_the_agents_tier_and_never_makes_another_kind_light(self) -> None:
         status, data, _ = self.make(kind="other", tier="light")
         self.assertEqual(status, 200, data)
         done = tasklife.new(self.root, "fresh-load", "other", "medium", "sess-main")  # the agent forgot the line, or gave its own tier: the person's switch holds
@@ -1090,8 +1088,10 @@ class StartSettingsTests(CreateCase):
         self.assertFalse((tasks.task_dir(self.root, done["task"]) / tasks.REQ_FILE).exists())  # no requirement to confirm
         self.assertEqual(task_ops.req_state(self.root, done["task"]), "none")  # `other` stands on a confirmation, but with no REQ.md nothing waits and deliver is not refused (accept.py)
         self.assertFalse(tasklife.start_file(self.root, "fresh-load").exists())  # taken once, as every choice
-        tasklife.stash_start(self.root, "dev-job", {"tier": "light"})  # kept for an `other`, made by the agent as a `dev`: not light by a guess
-        self.assertEqual(tasks.read(self.root, tasklife.new(self.root, "dev-job", "dev", "", "sess-main")["task"])["tier"], tasks.DEFAULT_TIER["dev"])
+        for kind in ("dev", "rca", "design", "test"):  # kept for an `other`, made by the agent as another kind: not light by a guess
+            with self.subTest(kind=kind):
+                tasklife.stash_start(self.root, f"{kind}-job", {"tier": "light"})
+                self.assertEqual(tasks.read(self.root, tasklife.new(self.root, f"{kind}-job", kind, "", "sess-main")["task"])["tier"], tasks.DEFAULT_TIER[kind])
         tasklife.stash_start(self.root, "old-job", {"tier": "light"})
         old = time.time() - tasklife.START_KEEP - 5
         os.utime(tasklife.start_file(self.root, "old-job"), (old, old))

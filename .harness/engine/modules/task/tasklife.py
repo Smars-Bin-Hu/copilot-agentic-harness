@@ -259,7 +259,7 @@ def take_start(root: Path, name: str) -> Optional[Dict[str, Any]]:
 
 def board_tier(root: Path, name: str, kind: str) -> str:
     """The tier the person chose in New task for `name` ("light"), read without taking the file (`take_start` takes it once the task is made), or "": none chosen, too old, not readable,
-    or a kind that changes a repository (a light task has no DEV/; `chatnew` refuses that pair, and a kind the agent gave differently is not made light by a guess)."""
+    or a kind Quick is not for (`tasks.QUICK_KINDS`; `chatnew` refuses that pair, and a kind the agent gave differently is not made light by a guess)."""
     path = start_file(root, name)
     try:
         if time.time() - path.stat().st_mtime > START_KEEP:
@@ -269,7 +269,7 @@ def board_tier(root: Path, name: str, kind: str) -> str:
         return ""
     chosen = found.get("settings") if isinstance(found, dict) else None
     wanted = chosen.get("tier") if isinstance(chosen, dict) else None
-    return "light" if wanted == "light" and kind not in tasks.WRITES_BACK else ""
+    return "light" if wanted == "light" and kind in tasks.QUICK_KINDS else ""
 
 
 def apply_start(root: Path, task: str, chosen: Dict[str, Any]) -> Dict[str, Any]:

@@ -139,6 +139,17 @@ class WritePass(TaskCase):
         self.assertEqual(self.ado("--conn", "t1", "update", "123", "--state", "Removed").returncode, 1, "a write from elsewhere finds no pass")
         self.assertEqual(self.writes(), [])
 
+    def test_a_command_that_went_to_the_background_is_judged_when_a_read_says_it_ended(self) -> None:
+        line = self.held_and_run("test -e nothing && ado --conn t1 update 123 --state $STATE")
+        self.finished(line, "x\n<command with shellId: 7 is still running after 30 seconds. The command is still running>")
+        for shell, text in (("7", "still at it"), ("8", "<shellId: 8 completed with exit code 0>"), ("7", "\n<shellId: 7 completed with exit code 1>")):
+            self.assertEqual(self.ran(), [(0, 0)])
+            data = post_tool(SESSION, "read_bash", {"shellId": shell, "delay": 5}, text)
+            data["cwd"] = str(self.root)
+            self.hook(data)
+        self.assertEqual(self.ran(), [(1, 0)])
+        self.assertEqual(self.ado("--conn", "t1", "update", "123", "--state", "Removed").returncode, 1, "no pass is left")
+
     def test_a_write_run_by_its_handle_shows_as_written_or_not(self) -> None:
         for made in (False, True):
             line = "ado " + " ".join(UPDATE)

@@ -1443,11 +1443,17 @@ def write_end(root: Path, task: str, call: Dict[str, Any], message: str = "", st
         pass
 
 
+def said_done(tally: Dict[str, Any], message: str) -> bool:
+    """Does the reply say the step is done? Not when a write to an outside system was refused (`outside` in the tally) and the reply still names a refusal: there is no other way to that write, so it was not made."""
+    text = str(message or "")
+    return bool(REPLY_DONE.search(text)) and not (int(tally.get("outside", 0) or 0) and REPLY_REFUSED.search(text))
+
+
 def went_round(root: Path, task: str, number: Any, message: str) -> None:
     """A worker answered `DONE:`: what call `number` or an earlier call of this run was refused for its step is not needed any more; those held lines are ticked."""
     started = call_row(root, task, number) if number is not None else None
     step = started.get("step") if started else None
-    if not REPLY_DONE.search(str(message or "")) or not isinstance(step, int) or step < 1:
+    if not said_done(tally_of(root, task, number), message) or not isinstance(step, int) or step < 1:
         return
     with task_ops.locked(root, task) as data:
         close_held(root, task, data, OTHER_WAY, step=step, since=str(state_of(data).get("started_at") or ""))
@@ -1457,7 +1463,7 @@ def park_if_refused(root: Path, task: str, number: Any, tally: Dict[str, Any], m
     """(autorun fence) A worker call ends that was refused a call only the person could approve (`worker_held` in its tally) and whose reply has no `DONE:` (a `REFUSED:`, no reply, a lost call):
     its step is parked, so the run goes on with other steps and ends `blocked` when only such steps are left. A worker that found another way and said `DONE:` leaves its step to the agent as usual.
     Returns whether a step was parked."""
-    if not int(tally.get("worker_held", 0) or 0) or REPLY_DONE.search(str(message or "")):
+    if not int(tally.get("worker_held", 0) or 0) or said_done(tally, message):
         return False
     started = call_row(root, task, number) if number is not None else None
     step = started.get("step") if started else None
@@ -1506,10 +1512,12 @@ def late_reply(root: Path, task: str, message: str, tool_use_id: str = "", agent
                 number = call
         if number is None or (not summary and reply_result(message, stop_reason) == "done"):
             return
-        ledger_append(root, task, {"event": "reply", "call": number, "at": utc_now(), "summary": summary, "result": reply_result(message, stop_reason)})
-        if reply_result(message, stop_reason) == "done":
+        left = bool(summary) and not said_done(tally_of(root, task, number), message)  # a write outside was refused and not made: the step stays parked
+        result = "parked" if left else reply_result(message, stop_reason)
+        ledger_append(root, task, {"event": "reply", "call": number, "at": utc_now(), "summary": summary, "result": result})
+        if result == "done":
             went_round(root, task, number, message)
-        if summary and state[number]["end"].get("result") == "parked":  # (autorun fence) the end came before the reply and parked the refused step; the worker found another way: the agent checks and ticks it
+        if summary and not left and state[number]["end"].get("result") == "parked":  # (autorun fence) the end came before the reply and parked the refused step; the worker found another way: the agent checks and ticks it
             started = call_row(root, task, number)
             if started and isinstance(started.get("step"), int):
                 reopen_step(root, task, started["step"])

@@ -1043,10 +1043,10 @@ def on_stop(event: HookEvent, ctx: Context) -> Optional[Decision]:
 
 
 def handle(event: HookEvent, ctx: Context) -> Optional[Decision]:
-    if event.event in ("PostToolUse", "PostToolUseFailure") and event.tool_kind == "terminal":
+    if event.event in ("PostToolUse", "PostToolUseFailure") and (event.tool_kind == "terminal" or event.tool_name in ("read_bash", "read_powershell")):
         from core import outbox
 
-        outbox.note_written(ctx.root, event.session_id, event.command, event.tool_response or event.error, event.raw.get("tool_input") or event.raw.get("toolArgs"))  # an approved write the program did not make: the card says it
+        outbox.note_written(ctx.root, event.session_id, "" if event.tool_name in outbox.READERS else event.command, event.tool_response or event.error, event.raw.get("tool_input") or event.raw.get("toolArgs"))  # an approved write the program did not make: the card says it
     if event.event == "PostToolUseFailure":  # a call that failed to start has no SubagentStop
         if event.tool_kind == "subagent" and not is_subagent_session(ctx) and not ctx.admin:
             if event.subagent_target.strip().lower() == WORKER:

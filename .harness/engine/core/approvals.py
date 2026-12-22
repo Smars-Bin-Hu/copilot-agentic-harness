@@ -310,6 +310,17 @@ def entries(root: Path, limit_minutes: int, now: Optional[float] = None, file: s
     return [item for item in _read(root, file) if _alive(item, limit_minutes * 60.0, now)]
 
 
+def set_shell(root: Path, code: str, shell: str, limit_minutes: int, file: str = FILE) -> None:
+    """The command of this used approval went on in the background of the host: the id of its shell, by which the end of it is known (`outbox.note_written`)."""
+    with state_lock(path(root, file)):
+        kept = entries(root, limit_minutes, time.time(), file)
+        for item in kept:
+            if item.get("code") == code and item.get("state") == "used":
+                item["shell"] = shell
+                _write(root, kept, file)
+                return
+
+
 def set_unwritten(root: Path, code: str, missed: List[List[str]], made: List[List[str]], limit_minutes: int, fits: Callable[[Dict[str, Any], List[str]], bool], file: str = FILE) -> None:
     """The command of this used approval finished: these writes of it (their words) were not made, those were (`outbox.note_written`). A write an earlier call of the task missed, made now, is missed no more."""
     now = time.time()

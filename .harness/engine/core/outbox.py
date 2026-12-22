@@ -412,26 +412,37 @@ def ran_for(root: Path, task: str) -> List[Dict[str, Any]]:
 
 
 # What a terminal answers for a command that has not finished: Copilot CLI (`<command with shellId: ..>`, after what the command printed so far; measured 2026-12-21), VS Code (background).
+READERS = ("read_bash", "read_powershell")  # Copilot CLI: the tool that reads a command that went on in the background
+_SHELL = re.compile(r"shellId: ([^\s>]+)")
+_ENDED = re.compile(r"<shellId: (\S+) completed with exit code")
 _STILL_RUNNING = re.compile(r"<command (?:with shellId: \S+ (?:is still running|moved to background)|started in background)|running in terminal with ID|running in the background", re.IGNORECASE)
 
 
 def note_written(root: Path, session_id: str, command: str, response: str, arguments: Any) -> None:
     """A terminal command finished. If it ran on an approval that left passes for a program that takes them (`writepass.TAKERS`) and one is unused, that write was not made: the card says so. A command that is
-    still running is not judged. Never raises."""
+    still running is not judged: its shell is kept, and it is judged when a read of that shell (`READERS`, an empty `command`) says it ended. Never raises."""
     try:
         from . import approvedrun, writepass  # loaded here: only the end of a terminal call needs them
 
         args = arguments if isinstance(arguments, dict) else {}
-        if not writepass.path(root).exists() or args.get("isBackground") or args.get("mode") == "async" or _STILL_RUNNING.search(response or ""):
+        ended = _ENDED.findall(response or "") if not command else []
+        if not writepass.path(root).exists() or not (command or ended):
             return
+        running = bool(command and (args.get("isBackground") or args.get("mode") == "async" or _STILL_RUNNING.search(response or "")))
         minutes = approvals.minutes(config.policy_or_empty(root, GATE_POLICY))
         text, handle = approvals.exact(command), approvedrun.handle_in(command)
         ran = [item for item in approvals.entries(root, minutes, file=approvals.ACTIONS)
-               if item.get("state") == "used" and not item.get("over") and item.get("session_id") == session_id and (item.get("command") == text or handle and approvals.ref(item).upper() == handle)]
+               if item.get("state") == "used" and not item.get("over") and item.get("session_id") == session_id
+               and (item.get("shell") in ended if ended else item.get("command") == text or handle and approvals.ref(item).upper() == handle)]
         if not ran:
             return
         entry = max(ran, key=lambda item: float(item.get("at", 0)))
         code = str(entry.get("code"))
+        if running:
+            shell = _SHELL.search(response or "")
+            if shell:
+                approvals.set_shell(root, code, shell.group(1), minutes, file=approvals.ACTIONS)
+            return
         missed, made = writepass.settle(root, (code, approvals.ref(entry)))
         if missed or made:
             approvals.set_unwritten(root, code, missed, made, minutes, writepass.fits, file=approvals.ACTIONS)

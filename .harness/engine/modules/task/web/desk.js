@@ -1798,8 +1798,9 @@
   const CLOSED_KEY = "tk-approved-closed";
   const closedApproved = () => { try { return new Set((JSON.parse(localStorage.getItem(CLOSED_KEY) || "{}") || {})[desk.name] || []); } catch (error) { return new Set(closedHere.get(desk.name) || []); } };
   const closedHere = new Map();  // task -> codes, when this browser keeps no storage: the card stays closed until the page is left
+  const closeKey = (item) => (item.unwritten ? "!" : "") + item.code;  // "Not written" is news of its own: a card closed before it does not hide it
   function closeApproved(codes, live) {
-    const kept = [...new Set([...closedApproved(), ...codes])].filter((code) => !live || live.has(code) || codes.includes(code));  // a code no longer approved is not kept
+    const kept = [...new Set([...closedApproved(), ...codes])].filter((code) => !live || live.has(code.replace("!", "")) || codes.includes(code));  // a code no longer approved is not kept
     closedHere.set(desk.name, kept);
     try {
       const all = JSON.parse(localStorage.getItem(CLOSED_KEY) || "{}") || {};
@@ -1830,14 +1831,14 @@
     }
     const closed = closedApproved();
     const live = new Set([...["approved", "opened", "ran"].flatMap((list) => (desk[list] || []).map((item) => item.code)), ...approvedCalls.keys(), ...openedCalls.keys()]);  // of both kinds: they share the closed list
-    if (listed && [...closed].some((code) => !live.has(code))) closeApproved([], live);  // run or run out: forget it
+    if (listed && [...closed].some((code) => !live.has(code.replace("!", "")))) closeApproved([], live);  // run or run out: forget it
     const items = [];
     for (const item of out.values()) {
       const asked = tellingNow.get(item.code);
       if (asked && now - asked < LOCAL_MS && !TOLD.includes(item.told) && !item.ran) item.told = "telling";
       const since = item.ran && !TOLD.includes(item.told) ? Date.parse(item.ran_at || "") : TOLD.includes(item.told) ? Date.parse(item.told_at || "") : NaN;
       item.since = Number.isNaN(since) ? null : Math.min(since, now);  // a clock a little ahead does not shorten the count
-      if (!closed.has(item.code)) items.push(item);
+      if (!closed.has(closeKey(item))) items.push(item);
     }
     return items;
   }
@@ -1886,7 +1887,7 @@
       parts.push(h("p", {class: "sub"}, why, kind === "approved" && !asking ? " " + t("desk.outbox.tell.lasts", {minutes: TELL_MINUTES}) : ""), h("div", {class: "tk-need-go tk-call-go dz-slot"}, tell, said));
     }
     const card = h("section", {class: "tk-need strong tk-call done" + (group === "stuck" || group === "unwritten" ? " tk-stuck" : ""), "data-action": kind, "data-codes": codes.join(",")}, ...parts);  // a card left to the person keeps the stamp, with the edge of a wait: the button is still to press
-    shut.addEventListener("click", () => { closeApproved(codes, null); fold(card); });
+    shut.addEventListener("click", () => { closeApproved(items.map(closeKey), null); fold(card); });
     if (typeof INTENT !== "undefined" && INTENT.collapse && served()) INTENT.collapse(card, desk.name, "tell");  // 1.9.2 (N5): "Tell the agent" is a held decision too: the stamp stands where its button was
     return card;
   }

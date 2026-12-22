@@ -89,7 +89,9 @@ desk.approved = [{code: "EF34AB", title: "y", told: "failed", told_at: "", told_
 // approved, ran, and the program did not write: an orange card of its own, which stays
 desk.ran = [{code: "NW12RT", ran_at: iso(now - 3600000), unwritten: 1, written: 0, title: "w", told: "steer", told_at: "", told_why: ""}];
 assert.deepStrictEqual(cards(), ["unwritten:NW12RT", "stuck:EF34AB"]);
-closeApproved(["NW12RT"], null);
+closeApproved(["NW12RT"], null);                                                                         // its earlier card was closed: the news still shows
+assert.deepStrictEqual(cards(), ["unwritten:NW12RT", "stuck:EF34AB"]);
+closeApproved(["!NW12RT"], null);
 greenCards("opened");                                                                                    // the other kind shares the closed list: it must not forget this one
 assert.deepStrictEqual(cards(), ["stuck:EF34AB"]);
 desk.ran = [];
@@ -155,7 +157,7 @@ assert.deepStrictEqual([...closedApproved()], ["GH56IJ"]);
         done = run_node(script)
         self.assertEqual(done.returncode, 0, done.stderr)
         card = between(desk, "  function greenCard(", "  // The card folds away")
-        self.assertIn('shut.addEventListener("click", () => { closeApproved(codes, null); fold(card); });', card)
+        self.assertIn('shut.addEventListener("click", () => { closeApproved(items.map(closeKey), null); fold(card); });', card)
         self.assertNotIn("/api/", card.split("shut.addEventListener", 1)[1].split("\n", 1)[0])  # the × asks the server nothing: the approval stands
 
     def test_a_withdrawn_call_is_one_line_for_thirty_seconds(self) -> None:

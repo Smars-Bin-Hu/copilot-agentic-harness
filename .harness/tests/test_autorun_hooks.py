@@ -1194,10 +1194,14 @@ class HeldCallTests(HookCase):
         line = "demotracker --project DEMO set-state 7 Done"
         data = pre_tool(CHILD, "run_in_terminal", {"command": line, "explanation": "t", "isBackground": False})
         data["cwd"] = str(self.root)
-        self.assertEqual(self.decision(self.hook(data)), "deny")
+        first = "demotracker --project DEMO comment 7 --text x"
+        for command in (first, line, first):
+            data["tool_input"]["command"] = command
+            self.assertEqual(self.decision(self.hook(data)), "deny")
         self.assertEqual(autorun.blocked_of(self.root, TASK), [], "the worker is still at work")
-        self.end("REFUSED: " + line, agent_id=CHILD)
-        (left,) = autorun.blocked_of(self.root, TASK)
+        self.end("DONE: wrote the files | files: a | check: none\nREFUSED: " + line + " | needs approval", agent_id=CHILD)  # there is no other way to a write outside: a `DONE:` beside the refusal does not close it
+        one, left = sorted(autorun.blocked_of(self.root, TASK), key=lambda item: item["command"])
+        self.assertEqual(one["command"], first, "every command of the step, each once")
         self.assertEqual((left["step"], left["command"], left["whole"]), (1, line, True))
         self.assertTrue(left["why"])
 

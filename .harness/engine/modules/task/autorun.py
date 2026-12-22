@@ -1444,9 +1444,10 @@ def write_end(root: Path, task: str, call: Dict[str, Any], message: str = "", st
 
 
 def said_done(tally: Dict[str, Any], message: str) -> bool:
-    """Does the reply say the step is done? Not when a write to an outside system was refused (`outside` in the tally) and the reply still names a refusal: there is no other way to that write, so it was not made."""
+    """Does the reply say the step is done? Not when a write to an outside system was refused (`outside` in the tally) and the reply still names a refusal or a question with no way taken: there is no other way
+    to that write, so it was not made."""
     text = str(message or "")
-    return bool(REPLY_DONE.search(text)) and not (int(tally.get("outside", 0) or 0) and REPLY_REFUSED.search(text))
+    return bool(REPLY_DONE.search(text)) and not (int(tally.get("outside", 0) or 0) and (REPLY_REFUSED.search(text) or reply_result(text) == "parked"))
 
 
 def went_round(root: Path, task: str, number: Any, message: str) -> None:

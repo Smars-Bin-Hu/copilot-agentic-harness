@@ -1202,6 +1202,8 @@ class HeldCallTests(HookCase):
         self.end("DONE: wrote the files | files: a | check: none\nREFUSED: " + line + " | needs approval", agent_id=CHILD)  # there is no other way to a write outside: a `DONE:` beside the refusal does not close it
         one, left = sorted(autorun.blocked_of(self.root, TASK), key=lambda item: item["command"])
         self.assertEqual(one["command"], first, "every command of the step, each once")
+        for reply, done in (("DONE: a", True), ("DONE: a\nREFUSED: x | y", False), ("DONE: a\nQUESTION: x | took: none", False), ("DONE: a\nQUESTION: x | took: UTC", True), ("QUESTION: x", False)):
+            self.assertEqual(autorun.said_done({"outside": 1}, reply), done, reply)
         self.assertEqual((left["step"], left["command"], left["whole"]), (1, line, True))
         self.assertTrue(left["why"])
 

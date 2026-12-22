@@ -242,16 +242,21 @@ def question_row(item: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def blocked_of(root: Path, task: str, data: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
-    """(autorun fence) The steps that wait for the person because a call only they could approve was refused: a parked step with an open `[held: ...]` line. `{id, step, tool, command, why, whole}`, by step, each
-    command of a step once (its last line). `command` is the whole one when the ledger kept it (`whole`: it may be run again as it is); else what the line of QUESTIONS.md holds, which is cut."""
+    """(autorun fence) The steps that wait for the person because a call only they could approve was refused: a parked step with an open `[held: ...]` line. `{id, step, tool, command, why, whole}`, by step: the
+    commands the last worker call of the step was refused, each once (an earlier call's are over: the step was begun again). `command` is the whole one when the ledger kept it (`whole`: it may be run again as it is); else what the line of QUESTIONS.md holds, which is cut."""
     parked = {step["n"] for step in steps_of(root, task) if step["parked"]}
     kept = held_rows(root, task)
-    found: Dict[Tuple[int, str], Dict[str, Any]] = {}
+    found: Dict[int, Dict[str, Dict[str, Any]]] = {}
+    last: Dict[int, Any] = {}
     for item in questions_of(root, task, data):
         if item["held"] and item["open"] and item["step"] in parked and item["checkpoint"] is None:
             row = dict(held_row(item, kept), why=str(item.get("why") or ""))
-            found[(item["step"], row["command"])] = row
-    return sorted(found.values(), key=lambda row: row["step"])
+            step, call = item["step"], (kept.get(item["id"]) or {}).get("call")
+            if call is None or last.get(step) != call:
+                found[step] = {}
+            last[step] = call
+            found[step][row["command"]] = row
+    return [row for step in sorted(found) for row in found[step].values()]
 
 
 def other_way_of(root: Path, task: str, data: Optional[Dict[str, Any]] = None, since: str = "") -> List[Dict[str, Any]]:

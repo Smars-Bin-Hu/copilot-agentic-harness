@@ -8116,7 +8116,7 @@
   "desk.autorun.blocked.step": "第 {n} 步",
   "desk.autorun.blocked.why": "被拒：{why}",
   "desk.autorun.blocked.next": "以你的名义给 agent 发一条消息：在聊天里跑这条命令。门那时会给你出卡来批。",
-  "autorun.blocked.ask": "第 {n} 步：autorun 没能跑这个 `{tool}` 调用，因为只有我能批。请在本聊天里照原样跑它，让门给我出卡。跑成功后在 TODO.md 里勾掉第 {n} 步。\n\n```\n{command}\n```",
+  "autorun.blocked.ask": "第 {n} 步：autorun 没能跑这个 `{tool}` 调用，因为只有我能批。请在本聊天里照原样跑它，让门给我出卡。跑成功后在 TODO.md 里勾掉第 {n} 步；但这一步还有别的被拒命令没跑（QUESTIONS.md 里它还开着的 `H` 行）时先不勾，告诉我是哪条。\n\n```\n{command}\n```",
   "desk.autorun.blocked.one": "留给你 · 1 条命令 worker 跑不了",
   "desk.autorun.blocked.whyq": "为什么？",
   "desk.autorun.blocked.tip": "worker 从来不会得到卡片。只有你能批的命令会对它拒绝，那一步先停放。",

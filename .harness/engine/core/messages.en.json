@@ -8116,7 +8116,7 @@
   "desk.autorun.blocked.step": "Step {n}",
   "desk.autorun.blocked.why": "Refused: {why}",
   "desk.autorun.blocked.next": "Sends the agent a message in your name: run this command here in the chat. The gate then gives you its card to approve.",
-  "autorun.blocked.ask": "Step {n}: autorun could not run this `{tool}` call, because only I can approve it. Run it here in this chat, as it is, so that the gate gives me its card. When it has worked, tick step {n} in TODO.md.\n\n```\n{command}\n```",
+  "autorun.blocked.ask": "Step {n}: autorun could not run this `{tool}` call, because only I can approve it. Run it here in this chat, as it is, so that the gate gives me its card. When it has worked, tick step {n} in TODO.md, but only if no other refused command of this step (its open `H` lines in QUESTIONS.md) is still to run; else tell me which.\n\n```\n{command}\n```",
   "desk.autorun.blocked.one": "Left for you · 1 command a worker could not run",
   "desk.autorun.blocked.whyq": "why?",
   "desk.autorun.blocked.tip": "A worker is never given a card. A command only you can approve is refused to it, and its step is parked.",

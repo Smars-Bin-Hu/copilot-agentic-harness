@@ -118,7 +118,9 @@ class WritePass(TaskCase):
     def test_an_approved_write_the_program_refused_shows_as_not_written_and_stays(self) -> None:
         line = self.held_and_run("ado " + " ".join(UPDATE))
         self.assertEqual(self.ado("--conn", "t1", "update", "124", "--state", "Closed").returncode, 1, "what reaches the program is not what was read")
-        self.finished(line, "<command with shellId: 1 is still running after 30 seconds.>")
+        for marker in ("<command with shellId: 1 is still running after 30 seconds. The command is still running>", "x\n<command with shellId: 1 is still running after 30 seconds.>",
+                       "x\n<command with shellId: 1 moved to background by the user.>", "<command started in background with shellId: 1>"):
+            self.finished(line, marker)
         self.finished(line, "started", mode="async")
         self.assertEqual(self.ran(), [(0, 0)], "a command still running is not judged")
         self.finished(line, "ado: not written\n<shellId: 1 completed with exit code 1>")
@@ -127,6 +129,27 @@ class WritePass(TaskCase):
             self.assertEqual(self.ran(), [(1, 0)], "it stays after the ran calls left the list")
         (view,) = taskdesk.ran_view(self.root, TASK)
         self.assertEqual((view["unwritten"], view["written"], view["command"]), (1, 0, line))
+
+    def test_a_pass_left_unused_goes_when_its_command_finished(self) -> None:
+        line = self.held_and_run("test -e nothing && ado --conn t1 update 123 --state $STATE")  # `ado` is never reached
+        self.finished(line, "x\n<command with shellId: 1 is still running after 30 seconds.>")
+        self.assertEqual(len(json.loads(writepass.path(self.root).read_text(encoding="utf-8"))["passes"]), 1, "still running: `ado` may take it yet")
+        self.finished(line, "")
+        self.assertEqual(self.ran(), [(1, 0)])
+        self.assertEqual(self.ado("--conn", "t1", "update", "123", "--state", "Removed").returncode, 1, "a write from elsewhere finds no pass")
+        self.assertEqual(self.writes(), [])
+
+    def test_a_write_run_by_its_handle_shows_as_written_or_not(self) -> None:
+        for made in (False, True):
+            line = "ado " + " ".join(UPDATE)
+            self.term(line)
+            handle = approvals.ref(approvals.pending(self.root, 50, file=approvals.ACTIONS)[0])
+            self.approve_held()
+            self.assertEqual(self.term(f"harness run {handle}")["modifiedArgs"]["command"], line)
+            if made:
+                self.assertEqual(self.ado(*UPDATE).returncode, 0)
+            self.finished(f"harness run {handle}", "done")
+            self.assertEqual(sum(one[0] for one in self.ran()), 0 if made else 1, "the second made it, so nothing is missed any more" if made else "")
 
     def test_a_write_sent_again_and_made_takes_the_not_written_card_away(self) -> None:
         self.finished(self.held_and_run("printf x; ado --conn t1 update 123 --state $s"), "ado: not written")
@@ -177,6 +200,19 @@ class WritePass(TaskCase):
         done = self.ado(*UPDATE)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(len(self.writes()), 1)
+
+    def test_a_line_with_an_unread_part_shows_as_not_written_too(self) -> None:
+        """Its pass has the handle of the card, not the typed code."""
+        line = "$c.Open(); ado --conn t1 update 123 --state $s"
+        data = pre_tool(SESSION, "powershell", {"command": line})
+        data["cwd"] = str(self.root)
+        self.hook(data)
+        self.approve_held()
+        self.assertEqual(self.hook(data), {})
+        data = post_tool(SESSION, "powershell", {"command": line}, "ado: not written")
+        data["cwd"] = str(self.root)
+        self.hook(data)
+        self.assertEqual(self.ran(), [(1, 0)])
 
     # 4 and 5
     def test_a_write_the_gate_never_let_through_is_not_written(self) -> None:

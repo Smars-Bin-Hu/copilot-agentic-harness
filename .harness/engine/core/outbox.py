@@ -411,8 +411,8 @@ def ran_for(root: Path, task: str) -> List[Dict[str, Any]]:
     return [item for item in approvals.ran_lately(root, RAN_SHOW_S, minutes, file=approvals.ACTIONS) if item.get("task") == task]
 
 
-# What a terminal answers for a command that has not finished: Copilot CLI (`<command with shellId: ..>`), VS Code (background).
-_STILL_RUNNING = re.compile(r"\A\s*<command with shellId: |running in terminal with ID|running in the background", re.IGNORECASE)
+# What a terminal answers for a command that has not finished: Copilot CLI (`<command with shellId: ..>`, after what the command printed so far; measured 2026-12-21), VS Code (background).
+_STILL_RUNNING = re.compile(r"<command (?:with shellId: \S+ (?:is still running|moved to background)|started in background)|running in terminal with ID|running in the background", re.IGNORECASE)
 
 
 def note_written(root: Path, session_id: str, command: str, response: str, arguments: Any) -> None:
@@ -430,8 +430,9 @@ def note_written(root: Path, session_id: str, command: str, response: str, argum
                if item.get("state") == "used" and not item.get("over") and item.get("session_id") == session_id and (item.get("command") == text or handle and approvals.ref(item).upper() == handle)]
         if not ran:
             return
-        code = str(max(ran, key=lambda item: float(item.get("at", 0))).get("code"))
-        missed, made = writepass.of_code(root, code)
+        entry = max(ran, key=lambda item: float(item.get("at", 0)))
+        code = str(entry.get("code"))
+        missed, made = writepass.settle(root, (code, approvals.ref(entry)))
         if missed or made:
             approvals.set_unwritten(root, code, missed, made, minutes, writepass.fits, file=approvals.ACTIONS)
     except Exception:  # noqa: BLE001 - a line of the page is not worth a failed hook

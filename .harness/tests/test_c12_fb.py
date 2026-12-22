@@ -89,6 +89,9 @@ desk.approved = [{code: "EF34AB", title: "y", told: "failed", told_at: "", told_
 // approved, ran, and the program did not write: an orange card of its own, which stays
 desk.ran = [{code: "NW12RT", ran_at: iso(now - 3600000), unwritten: 1, written: 0, title: "w", told: "steer", told_at: "", told_why: ""}];
 assert.deepStrictEqual(cards(), ["unwritten:NW12RT", "stuck:EF34AB"]);
+closeApproved(["NW12RT"], null);
+greenCards("opened");                                                                                    // the other kind shares the closed list: it must not forget this one
+assert.deepStrictEqual(cards(), ["stuck:EF34AB"]);
 desk.ran = [];
 assert.deepStrictEqual(cards(), ["stuck:EF34AB"]);
 assert.strictEqual(greenCards("approved")[0].since, null);

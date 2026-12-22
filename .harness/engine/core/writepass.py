@@ -45,7 +45,7 @@ def _read(root: Path) -> List[Dict[str, Any]]:
 
 
 def _current(item: Dict[str, Any], now: float) -> bool:
-    """Is the pass within its time? Kept in the file that long, used or not (`of_code`)."""
+    """Is the pass within its time? Kept in the file that long, used or not (`settle`)."""
     try:
         return float(item.get("until", 0)) > now
     except (TypeError, ValueError):
@@ -102,11 +102,17 @@ def take(root: Path, program: str, words: Sequence[str]) -> Optional[Dict[str, A
         raise Unreadable(str(error)) from error
 
 
-def of_code(root: Path, code: str) -> Tuple[List[List[str]], List[List[str]]]:
-    """The words of the (unused, used) passes that the approval with this `code` left for a program that takes them (`TAKERS`). Read only. Nothing when none, or when the passes cannot be read."""
+def settle(root: Path, names: Sequence[str]) -> Tuple[List[List[str]], List[List[str]]]:
+    """The command of an approval (`names`: its code and its handle; a pass has either) finished. The words of the (unused, used) passes it left for a program that takes them (`TAKERS`); the unused ones go: left for
+    their ten minutes, one with a variable would let another write through. Nothing when none, or when the passes cannot be read or written."""
     now = time.time()
     try:
-        mine = [item for item in _read(root) if code and item.get("code") == code and item.get("program") in TAKERS and _current(item, now)]
+        with state_lock(path(root), LOCK_SECONDS):
+            items = _read(root)
+            mine = [item for item in items if item.get("code") and item["code"] in names and item.get("program") in TAKERS and _current(item, now)]
+            missed = [item for item in mine if not item.get("used")]
+            if missed:
+                atomic_write(path(root), {"passes": [item for item in items if item not in missed]})
     except Exception:  # noqa: BLE001 - what cannot be read is not said to have failed
         return [], []
-    return [item["words"] for item in mine if not item.get("used")], [item["words"] for item in mine if item.get("used")]
+    return [item["words"] for item in missed], [item["words"] for item in mine if item.get("used")]

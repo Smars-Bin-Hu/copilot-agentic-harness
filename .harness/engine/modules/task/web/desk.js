@@ -1829,7 +1829,8 @@
       out.set(code, {code, title: item.title, command: item.command, names: item.names, told: item.how, told_at: TOLD.includes(item.how) ? new Date(item.at).toISOString() : "", told_why: ""});
     }
     const closed = closedApproved();
-    if (listed && [...closed].some((code) => !out.has(code))) closeApproved([], new Set(out.keys()));  // run or run out: forget it
+    const live = new Set([...["approved", "opened", "ran"].flatMap((list) => (desk[list] || []).map((item) => item.code)), ...approvedCalls.keys(), ...openedCalls.keys()]);  // of both kinds: they share the closed list
+    if (listed && [...closed].some((code) => !live.has(code))) closeApproved([], live);  // run or run out: forget it
     const items = [];
     for (const item of out.values()) {
       const asked = tellingNow.get(item.code);

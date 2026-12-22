@@ -5,6 +5,8 @@
     C  W8-14                 a card's reason stayed in the language of the hook that wrote it, not the page's.
     D  W8-01, W9-17          the card's "what" was the first word of the line (`cd`, `cat`), not the program that was held (`curl`).
     E  W9-16                 `cd <task> && rm DEV/x.md` waited although `rm <task>/DEV/x.md` passes: the delete rule did not follow the `cd`.
+    F  K9 (walk 2026-12-21)  a regular expression in quotes with a letter (`N'[A-Za-z_]*'`), in inline python, next to a `$` or a path holding `walk`, was read as a glob of the list (fix/gate-regex-glob).
+                             The other side: a glob the shell, a program or code really expands still holds, also when it is made to look like a regular expression.
 
 The two lists of A are also rows of `gate_security/pass.tsv` and `stop.tsv` (the real hook)."""
 
@@ -74,6 +76,122 @@ STAY_HELD = (
     "printf '%s\\n' \"check *.key files\" > TODO.md",  # left as it was
 )
 
+# F: the walk's held commands, shortened (fix1/held-real.json of the goal), that now pass
+WALK_PASS = (
+    "cd /w/jobs; cat a.sql b.sql | grep -o \"@job_name=N'[A-Za-z_]*', @step_name=N's[0-9]*'.*\"; ls ~/Developer/temp/walk-A/x/DEV 2>&1",
+    "cd ~/Developer/temp/walk-AR/t; python3 - <<'EOF'\ns=open('TASK.md').read()\nimport re\ns=re.sub(r\"(- \\*\\*%s\\*\\*: ).*\"%'Status', lambda m:m.group(1)+'x', s)\nopen('TASK.md','w').write(s)\nEOF\nsed -n 1,30p TASK.md",
+    "cd t && cat > TEST/defects.md <<'EOF'\n## D1 **open**\nEOF\npython3 - <<'EOF'\nimport re\nt=open('TASK.md').read()\nt=re.sub(r\"- \\*\\*Updated\\*\\*: .*\", \"x\", t)\nEOF",
+)
+
+# F: walk commands that stay held, on purpose: the line expands a variable (`$D`, `$f`, `$(...)`), and a quoted pattern can reach an expansion through it in more ways than the gate reads (`read`, `${x:=...}`);
+# or it is code (a Python here-document) with a letter pattern in its quotes: the second review of fix/gate-regex-glob showed that reading code and here-documents as quoted leaks (`env sh <<E`, `from glob import glob as g`)
+WALK_STILL_HELD = (
+    "cd t; python3 - <<'E'\nimport re,glob,os\nfor f in sorted(glob.glob('DEV/shop/dbo.usp_load_*.sql')):\n    s=open(f).read()\n    print(re.findall(r'INSERT INTO dbo\\.(\\w+) \\(([^)]*)\\)\\s*SELECT(.*?)\\bFROM',s,re.S))\nE",
+    "mkdir -p t/TEST && cat > t/TEST/check.py <<'EOF'\nimport re, pathlib\nfor p in pathlib.Path('.').rglob('*.sql'):\n    print(re.findall(r'EXEC dbo\\.(usp_\\w+).*?;', p.read_text()))\nEOF\npython3 t/TEST/check.py > t/TEST/out.md; cat t/TEST/out.md | cut -c1-260",
+    "cd /w/t && cat > TEST/defects.md <<'EOF'\n... and the rest.\n. a line of prose\nEOF\npython3 - <<'EOF'\nimport re\nt = \"\"\"x\"\"\"\nt=re.sub(r\"- \\*\\*Updated\\*\\*: .*\", \"x\", t)\nEOF",  # prose lines start with `.`; Python's triple quotes
+    "cd ~/Developer/temp/walk-RW; D=.workspace/t/OUT; mkdir -p $D; cat > $D/plan.md <<'E'\n**Scope** the refund load\nE\ncd t && python3 - <<'E'\nimport re\nt=re.sub(r'(- \\*\\*'+'Updated'+r'\\*\\*: ).*',lambda m:m.group(1)+'x','')\nE",
+    "cd dbo; for f in dbo.usp_load_*; do n=$(grep -c \"INSERT INTO dbo.load_audit\" $f); echo \"$f audit=$n\"; done | sort | uniq -c; grep -h \"INSERT INTO dbo\\.[a-z_]* (\" dbo.usp_load_* | wc -l",
+)
+
+# F: globs that reach a file of the list, some made to look like a regular expression: still held
+GLOB_HELD = (
+    "cat ~/'.ss'*/id*",  # the star outside the quotes is expanded
+    "cat ~/.\\s*/id*",
+    "grep x ~/.s[s]h/*",
+    "x='~/.ss*'; cat $x/*",
+    "for f in '~/.ss*'; do cat $f/*; done",
+    "read x <<< '~/.ss*'; cat $x/*",
+    "printf -v x '%s' '~/.ss*'; cat $x/*",
+    "n=$(echo '~/.ss*'); cat $n/*",
+    "cat $(echo '~/.ss*')/*",
+    "cat `echo '~/.ss*'`/*",
+    "echo \"$(cat ~/.ss*/id*)\"",  # quoting resets inside `$(...)`
+    "cat <(cat ~/.ss*/id*)",
+    "awk 'BEGIN{system(\"cat ~/.ss*/*\")}'",
+    "awk 'BEGIN{while((\"cat ~/.ss*/id*\" | getline l)>0) print l}'",
+    "sed '1e cat ~/.ss*/*' x",
+    "sed 's/.*/cat ~\\/.ss*\\/id*/e' x",
+    "ssh h 'cat ~/.ss*/*'",
+    "watch 'cat ~/.ss*/*'",
+    "perl -e 'print <~/.ss*/*>'",
+    "ruby -e 'puts Dir[\"~/.ss*/*\"]'",
+    "python3 - <<'EOF'\nimport os\nos.system('cat ~/.ss*/*')\nEOF",
+    "python3 -c \"import glob; print(glob.glob('/home/*/.ss*/id*'))\"",
+    "python3 - <<'EOF'\nimport glob\np='~/.ss*/id*'\nprint(glob.glob(p))\nEOF",
+    "python3 - <<'EOF'\nfrom pathlib import Path\nprint(list(Path.home().glob('.ss*/*')))\nEOF",
+    "python3 - <<'EOF'\nimport os, re\nfor r, d, f in os.walk('/home'):\n  print([x for x in f if re.match('id_*', x)])\nEOF",
+    "cat > x.py <<'EOF'\nimport glob\nprint(open(glob.glob(f'~/.ss*/id*')[0]).read())\nEOF\npython3 x.py",
+    "python3 x.py '~/.ss*/id*'",
+    "echo '~/.ss*' | python3 x.py",
+    "node -e \"require('child_process').execSync('cat ~/.ss*/*')\"",
+    "sqlcmd <<'EOF'\n!! cat ~/.ss*/id*\nEOF",
+    "cat > r.sh <<'EOF'\ncat ~/.ss*/*\nEOF\nsh r.sh",
+    "cat > x.md <<EOF\n$(cat ~/.ss*/id*)\nEOF",
+    "find ~ -name '.ss*'",
+    "git ls-files '*.pem'",
+    "tar czf x.tgz --wildcards '*.pem'",
+    "cp ~/.ss*/id* x",
+    "ls " + " ".join("a%d*" % number for number in range(2001)) + " ~/.ss*/id*",  # more wildcards than the gate reads: held, not passed
+    "ls " + " ".join("a%d*" % number for number in range(41)) + " ~/.ss*/id*",  # the old cap of 40 passed the rest unread
+    # the independent review of fix/gate-regex-glob (a first design that let a quoted pattern with a letter pass), kept so no later design passes them
+    "echo hi # don't\ncat ~/.ss*/id_r*\necho 'x'",
+    "echo $'\\'' ; cat ~/.ss*/id_r*",
+    "x=a; cat ${x/a/'.ss*/id_r*'}",
+    ": ${x:='.ss*/id_r*'}; cat $x",
+    "echo '.ss*/id_r*' > /tmp/l; read x < /tmp/l; cat $x",
+    "echo '.ss*/id_r*' > l; while read f; do cat $f; done < l",
+    "echo 'cat ~/.ss*/id_r*' > /tmp/l.sh; chmod +x /tmp/l.sh; /tmp/l.sh",
+    "printf '%s\\n' 'cat ~/.ss*/id_r*' > l.sh; sh l.sh",
+    "echo 'import os; os.system(\"cat .ss*/id_r*\")' > /tmp/l.py; python3 /tmp/l.py",
+    "echo 'import os; os.system(\"cat .ss*/id_r*\")' > /tmp/l.py; python3 < /tmp/l.py",
+    "C='import os; os.system(\"cat .ss*/id_r*\")'; python3 -c \"$C\"",
+    "A='BEGIN{system(\"cat .ss*/id_r*\")}'; awk \"$A\" /etc/hostname",
+    "S='1e cat .ss*/id_r*'; sed -n \"$S\" f",
+    "sed 's/.*/cat ~\\/.ss*\\/id_r*/ge' f",
+    "sed --expression='1e cat ~/.ss*/id_r*' f",
+    "sed -e'1e cat ~/.ss*/id_r*' f",
+    "python3 - <<'EOF'\nimport os\nos.posix_spawn('/bin/sh',['sh','-c','cat ~/.ss*/id_r*'],{})\nEOF",
+    "python3 - <<'EOF'\nimport asyncio\nasyncio.run(asyncio.create_subprocess_shell('cat ~/.ss*/id_r*'))\nEOF",
+    "python3 - <<'EOF'\nimport subprocess as sp\nsp.run('cat ~/.ss*/id_r*', shell=True)\nEOF",
+    "python3 -c \"from subprocess import run; run('cat ~/.ss*/id_r*', shell=True)\"",
+    "grep -o 'x' a.sql; cat ~/.ss*/id_r*",  # a line of text programs: a pattern outside quotes is still expanded
+    "grep -o '.ss'* a.sql",
+    "cat ~/.ss\\*/id_r* ~/.ss*/id_r*",
+    "cat > x <<'EOF'\ncat ~/.ss*/id_r*\nEOF\nchmod +x x; ./x",  # a here-document written, then run by its path (it passed before this branch too)
+    "cat > s.sed <<'EOF'\n1e cat ~/.ss*/id_r*\nEOF\nsed -f s.sed f",
+    # the second review of fix/gate-regex-glob (here-document text read as quoted, glob calls read apart, a path boundary on every name, `\\'` read as a quote)
+    "cat <<'EOF2'\nx\nEOF2\ncat ~/.ss*/id_r*",
+    "cat > f <<'EOF2'\nx\nEOF2\ncat .e*",
+    "echo x # <<EOF2\ncat ~/.ss*/id_r*",
+    "(( a = 1<<n ))\ncat ~/.ss*/id_r*",
+    "env sh <<'E'\ncat ~/.ss*/id_r*\nE",
+    "ssh h <<'E'\nbash -c 'cat ~/.ss*/id_r*'\nE",
+    "docker exec -i c sh <<'E'\ncat ~/.ss*/id_r*\nE",
+    "make -f - <<'E'\nall:\n\tcat ~/.ss*/id_r*\nE",
+    "python3 -c \"from glob import glob as g; print(g('.ss*/id_r*'))\"",
+    "python3 - <<'E'\nfrom glob import glob\nimport os\nprint(glob(os.path.expanduser('~/.ss*/id_r*')))\nE",
+    "python3 -c \"import glob; print(glob.glob1('.', '.ss*'))\"",
+    "node -e \"require('fast-glob').sync('.ss*/id_r*')\"",
+    "node -e \"require('/usr/lib/node_modules/glob').sync('.ss*/id_r*')\"",
+    "cat \\'; sh -c 'cat ~/.ss*/id_r*'; echo \\'",
+    "cat \"a\\\\\"; sh -c 'cat ~/.ss*/id_r*'",
+    "cat x\\'; bash -c 'cat ~/.ss*/id_r*' \\'",
+    "cat \\'; find . -name '.ss*' -exec cat {} +",
+    "cat > x.sh <<'E'\ncat ~/.ss*/id_r*\nE\nharness run x.sh",  # `harness` runs files: not a program of a data line
+    # the third review: a line of text programs is no such line with a class the shell expands, an option that reads names, or a program of the folder
+    "cat .e[n\"*\"]v",
+    "cat .e[n'?']v",
+    "cat ~/.a[w\"*\"]s/credentials",
+    "grep -r \"--include=.env*\" KEY ~",
+    "grep -r --inc\"lude=.env*\" KEY ~",
+    "grep -r --incl='.env*' KEY ~",
+    "grep -rg '.env*' KEY ~",
+    "./cat '.e*'",
+    "/tmp/x/grep '.env*' a",
+    "ruby -e \"p 1-Dir['.*'].size\"",  # the fourth review: a dash before `Dir` is no name
+    "ruby -W0 -e \"p 1-Dir['.*'].each{|f|puts File.read(f) if File.file?(f)}.size\"",
+)
+
 
 def judged(command: str, posix: bool = True) -> str:
     return "hold" if listrules.sensitive(command) or listrules.sensitive_glob(command, posix=posix) else "pass"
@@ -85,6 +203,15 @@ class SensitiveNameTests(unittest.TestCase):
 
     def test_names_of_the_list_stay_held(self) -> None:
         self.assertEqual([command for command in STAY_HELD if judged(command) != "hold"], [])
+
+    def test_the_walks_regular_expressions_pass(self) -> None:
+        self.assertEqual([command for command in WALK_PASS if judged(command) != "pass"], [])
+
+    def test_a_walk_line_that_expands_a_variable_stays_held(self) -> None:
+        self.assertEqual([command for command in WALK_STILL_HELD if judged(command) != "hold"], [])
+
+    def test_a_glob_that_is_really_expanded_stays_held_however_it_is_written(self) -> None:
+        self.assertEqual([command for command in GLOB_HELD if judged(command) != "hold"], [])
 
     def test_powershell_expands_a_quoted_pattern_so_it_stays_held(self) -> None:
         for command in ("Get-Content '.*'", "grep -c '.*' a.sql"):

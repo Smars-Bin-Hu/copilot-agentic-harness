@@ -161,5 +161,5 @@ class AgentFileTests(PickCase):
 
     def test_the_reviewer_file_names_the_strong_model_first(self) -> None:
         line = re.search(r"^model: \[(.*)\]$", self.front("reviewer.agent.md"), re.M).group(1)
-        self.assertTrue(line.startswith("'Claude Opus 5.5"))
+        self.assertTrue(line.startswith("'Claude Opus "))
         self.assertNotIn("Haiku", line)

@@ -1532,7 +1532,7 @@ const LIVE = (function () {
       kind = info.working ? "run" : info.state === "waiting" ? "paused" : info.state === "error" ? "err" : "calm";
       label = info.promoted ? info.long : info.word;
       when = info.working && !isNaN(info.since) ? info.since + st.skew : NaN;  // the one clock: `working_since`, not the turn that began last (running() takes the server's clock to this page's)
-      doing = info.working ? (info.starting ? t("waits.starting") : data.activity || doingNow()) : info.state === "waiting" && !info.promoted ? whyWord(info.why, info.promoted, row.waiting_kind) : "";
+      doing = info.working ? (info.starting ? t("waits.starting") : data.activity || doingNow()) : info.state === "waiting" && !info.promoted ? whyWord(info.why, info.promoted, st.halt && st.halt.stopping ? "stopping" : "") : "";
       root.classList.toggle("is-busy", info.working && !st.answer);
       lifeMark.hidden = !info.stuck;
       lifeLabel.title = info.stuck ? stuckTip(info) : "";
@@ -2169,7 +2169,7 @@ const LIVE = (function () {
         if (rc.data) rcPaint();  // the receipt counts the gate's record too
       }
       const halt = info.halt || null;
-      if (JSON.stringify(halt) !== JSON.stringify(st.halt || null)) { st.halt = halt; for (const rec of st.nodes.values()) if (rec.item && rec.item.sub) paintSub(rec, rec.item); }  // the person stopped, or the last worker ended
+      if (JSON.stringify(halt) !== JSON.stringify(st.halt || null)) { st.halt = halt; for (const rec of st.nodes.values()) if (rec.item && rec.item.sub) paintSub(rec, rec.item); if (st.data) paintLife(st.data); }  // the person stopped, or the last worker ended
       st.off = info.off || "";
       const answer = Boolean(info.answer);  // the agent sits in `harness wait --approval`: the chat is busy, but the agent waits for the person (1.7.38, C12 TB-15)
       const starting = Boolean(info.starting);  // 1.8.5: the board sent something and the agent has not started: the footer does not say what the chat said before

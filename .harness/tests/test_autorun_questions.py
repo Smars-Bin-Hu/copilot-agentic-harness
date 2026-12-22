@@ -160,6 +160,7 @@ function h(tag, attrs, ...kids) {
 }
 const t = (key, args) => key + (args ? JSON.stringify(args) : "");
 const oneLine = (text, n) => String(text).slice(0, n);
+const MDLITE = {line: (text) => [String(text)], plain: String, flat: String};
 const calls = [];
 const ACTIONS = {call: (path, body) => { calls.push([path, body]); return {then: () => {}}; }};
 const SERVE = {}, paintAgain = () => {};

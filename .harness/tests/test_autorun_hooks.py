@@ -1361,6 +1361,7 @@ class HeldCallTests(HookCase):
     def test_a_workers_write_to_an_outside_system_parks_its_step_too(self) -> None:  # walk of 2026-12-21, K8: `external`, not `worker-held`
         self.prepare()
         tasklife.link(self.root, NAME, "demo:7", True)
+        tasklife.set_allow(self.root, NAME, "links", False, interactive=True)  # smars-beta opens a ticket when it is linked: the person closed them, so the write is held
         self.on()
         self.call()
         self.child()

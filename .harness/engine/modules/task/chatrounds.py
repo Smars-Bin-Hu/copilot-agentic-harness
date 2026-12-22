@@ -281,6 +281,8 @@ def _faces(root: Path, task: str, rows: List[Dict[str, Any]], key: str = "head")
         words = promptsource.shown(row.get(key))
         if words:
             row["shown"] = head_of(words) if key == "head" else words
+        if key == "prompt" and row["source"] in (promptsource.AGENT, promptsource.SUPER):
+            row["blocks"] = mdtree.blocks_of(row.get("shown") or text, True)  # an agent wrote it (what a person typed stays as typed)
     return rows
 
 
@@ -310,7 +312,7 @@ def _sub_out(one: Dict[str, Any]) -> Dict[str, Any]:
     said = str(one.get("said") or "")
     return {"id": str(one.get("id") or ""), "call": str(one.get("call") or ""), "name": str(one.get("name") or ""), "model": str(one.get("model") or ""), "effort": str(one.get("effort") or ""),
             "at": str(one.get("at") or ""), "seconds": seconds, "aiu": round(one["aiu"], 1) if isinstance(one.get("aiu"), (int, float)) else None, "calls": int(one.get("calls") or 0),
-            "head": head_of(prompt), "prompt": prompt, "texts": [mdtree.parse(said)["blocks"]] if said else []}
+            "head": head_of(prompt), "prompt": prompt, "blocks": mdtree.blocks_of(prompt, True), "texts": [mdtree.parse(said)["blocks"]] if said else []}
 
 
 def sub_steps(root: Path, task: str, subs: List[Dict[str, Any]]) -> None:

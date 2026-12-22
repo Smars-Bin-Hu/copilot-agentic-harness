@@ -234,6 +234,7 @@
         ".harness/tests/test_board_shell.py",
         ".harness/tests/test_board_newtask.py",
         ".harness/tests/test_modelwords.py",
+        ".harness/tests/test_markdown_words.py",
         ".harness/tests/test_newchatmodel.py",
         ".harness/tests/test_workerpick.py",
         ".harness/tests/test_pricestep.py",

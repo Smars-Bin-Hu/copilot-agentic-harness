@@ -19,6 +19,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from core import redact
 
+from . import mdtree
+
 CONFIRM, CHAT_INPUT, AUTH = "toolConfirmation", "chatInput", "toolAuthentication"
 SUB = "sub|"  # the start of the id of an item that waits in a subagent's chat
 PENDING = "pending-confirmation"
@@ -80,6 +82,11 @@ def options_of(question: Dict[str, Any]) -> List[Dict[str, str]]:
     return [{"id": str(item["id"]), "label": one_line(item.get("label") or item["id"], MAX_LINE)} for item in (question.get("options") or [])[:MAX_OPTIONS] if isinstance(item, dict) and item.get("id") not in (None, "")]
 
 
+def drawn_message(question: Dict[str, Any]) -> Dict[str, Any]:
+    """The words of a question, and the tree the page draws them from (`message_blocks`, mdtree: an agent writes Markdown)."""
+    return mdtree.drawn({"message": clip(question.get("message") or "", MAX_TEXT)}, "message", "message_blocks", True)
+
+
 def question_view(question: Any) -> Optional[Dict[str, Any]]:
     """One question as the page draws it, or None when it has no id (no answer can name it). A kind the board does not know, or a list with no option, is `other`: a text box, and the question as
     it came (`raw`, cut) for the Details of the card."""
@@ -93,8 +100,8 @@ def question_view(question: Any) -> Optional[Dict[str, Any]]:
         except (TypeError, ValueError):
             raw = ""
         return {"id": str(question["id"]), "title": one_line(question.get("title") or question.get("message") or question.get("question") or question["id"], MAX_LINE),
-                "message": clip(question.get("message") or "", MAX_TEXT), "kind": "other", "was": one_line(kind if isinstance(kind, str) else "", 60), "required": bool(question.get("required")), "options": [], "free": False, "raw": clip(raw, MAX_RAW)}
-    return {"id": str(question["id"]), "title": one_line(question.get("title") or question.get("message") or question["id"], MAX_LINE), "message": clip(question.get("message") or "", MAX_TEXT),
+                **drawn_message(question), "kind": "other", "was": one_line(kind if isinstance(kind, str) else "", 60), "required": bool(question.get("required")), "options": [], "free": False, "raw": clip(raw, MAX_RAW)}
+    return {"id": str(question["id"]), "title": one_line(question.get("title") or question.get("message") or question["id"], MAX_LINE), **drawn_message(question),
             "kind": kind, "required": bool(question.get("required")), "options": options,
             "free": question["kind"] in ("single-select", "multi-select") and question.get("allowFreeformInput") is not False}  # VS Code's own rule: a list takes typed words unless it says it does not
 
@@ -196,8 +203,8 @@ def shown(item: Any) -> Optional[Dict[str, Any]]:
         message = one_line(request.get("message") or "", MAX_LINE)
         first = next((view for view in views if view), None)
         # `message`: one line for a card or a row; `text`: all of it, with its line breaks, for the dialog where the person answers
-        return {"kind": "question", "id": str(item["id"]), "request_id": str(request["id"]), "message": message or (first["title"] if first else ""), "text": clip(request.get("message") or "", MAX_TEXT), "supported": supported,
-                "questions": [view for view in views if view] if supported else [], "digest": digest_of(item["id"], request["id"], raw)}
+        return mdtree.drawn({"kind": "question", "id": str(item["id"]), "request_id": str(request["id"]), "message": message or (first["title"] if first else ""), "text": clip(request.get("message") or "", MAX_TEXT), "supported": supported,
+                "questions": [view for view in views if view] if supported else [], "digest": digest_of(item["id"], request["id"], raw)}, "text", "text_blocks", True)
     return None
 
 

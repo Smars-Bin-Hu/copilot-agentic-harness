@@ -661,6 +661,7 @@ def said_item(turn: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     words = promptsource.shown(message.get("text"))
     if words and item["source"] != promptsource.AGENT:
         item["shown"] = cut(words, TEXT_CAP)[0]  # 1.9.9: a New task first message shows the person's words only; a first message, its words without the `/skill ` call
+    lay_out(item)
     began = turn_ms(turn)
     if began:
         item["t0"] = began  # 1.9.9: when the turn began: the page shows the time of the message
@@ -670,6 +671,12 @@ def said_item(turn: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if was_cut:
         item["cut"] = True
     return item
+
+
+def lay_out(item: Dict[str, Any]) -> None:
+    """The tree of a message an agent or the super agent wrote (`blocks`): drawn as an answer is. What a person typed, and the board's own words, stay as they are."""
+    if item.get("source") in (promptsource.AGENT, promptsource.SUPER):
+        item["blocks"] = mdtree.blocks_of(item.get("shown") or item.get("text"), True)
 
 
 def turn_ms(turn: Dict[str, Any]) -> int:

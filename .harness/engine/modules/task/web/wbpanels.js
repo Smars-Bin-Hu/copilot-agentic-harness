@@ -392,7 +392,7 @@ const WBPANELS = (function () {
       const row = info.row, warn = Array.isArray(row.warn) ? row.warn.filter((item) => item && item.rule) : [];
       const rule = (name) => warn.find((item) => item.rule === name);
       const out = [];
-      if (info.kind === "err") out.push({key: "error", sev: 0, text: t("super.rt.mark.error") + (row.error && row.error.message ? t("board.colon") + clip(String(row.error.message), 160) : "")});
+      if (info.kind === "err") out.push({key: "error", sev: 0, text: t("super.rt.mark.error") + (row.error && row.error.message ? t("board.colon") + clip(MDLITE.flat(row.error.message), 160) : "")});
       const stuck = rule("stuck");
       if (stuck) out.push({key: "stuck", sev: 1, text: t("super.rt.mark.stuck", {n: stuck.n})});
       const cost = rule("cost");

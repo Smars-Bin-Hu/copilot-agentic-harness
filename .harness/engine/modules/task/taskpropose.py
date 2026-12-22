@@ -23,7 +23,7 @@ from core import messages, tasks
 from core.paths import cli_command, utc_now
 from core.state import read_snapshot, state_path
 
-from . import chatnew, task as task_ops, tasklife
+from . import chatnew, mdtree, task as task_ops, tasklife
 from .common import CommandError
 
 OPEN, STARTED, DISMISSED = "open", "started", "dismissed"
@@ -128,8 +128,8 @@ def view(data: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
     for item in entries(data):
         if item.get("state") != OPEN:
             continue
-        out.append({"id": str(item["id"]), "name": str(item.get("name") or ""), "kind": str(item.get("kind") or ""), "from": str(item.get("from") or ""),
-                    "text": str(item.get("text") or "")[:SHOWN_TEXT], "why": str(item.get("why") or ""), "at": str(item.get("at") or "")})
+        out.append(mdtree.drawn({"id": str(item["id"]), "name": str(item.get("name") or ""), "kind": str(item.get("kind") or ""), "from": str(item.get("from") or ""),
+                    "text": str(item.get("text") or "")[:SHOWN_TEXT], "why": str(item.get("why") or ""), "at": str(item.get("at") or "")}, breaks=True))
     return out
 
 

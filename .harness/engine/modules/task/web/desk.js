@@ -293,7 +293,7 @@
     const view = SERVE.dialog([h("h2", null, item.id + " · " + item.env + " · " + (item.kind === "test" ? t("desk.evidence.kind.test", {n: item.run}) : t("desk.evidence.kind.run", {n: item.run}))),
       h("div", {class: "tk-call-facts"}, fact(t("desk.evidence.by"), item.by === "agent" ? tag(t("desk.evidence.by.agent"), "good") : tag(t("desk.evidence.by.person"), "")), item.by === "agent" ? fact(t("desk.evidence.leave"), h("span", null, leaveTags(item))) : null, fact(t("desk.evidence.at"), timeSpan(item.at)), fact(t("desk.evidence.file"), item.file), fact(t("desk.evidence.cited"), h("span", null, cited))),
       h("div", {class: "win-body"}, item.steps && item.steps.length
-        ? item.steps.map((step, index) => h("section", {class: "ev-step"}, h("h3", null, h("span", {class: "ev-step-n"}, String(index + 1)), " ", step.title), step.note ? h("p", {class: "sub"}, step.note) : null,
+        ? item.steps.map((step, index) => h("section", {class: "ev-step"}, h("h3", null, h("span", {class: "ev-step-n"}, String(index + 1)), " ", MDLITE.line(step.title)), step.note ? h("p", {class: "sub"}, MDLITE.line(step.note)) : null,
             stepCommand(step.command, step.layout), outputPane({...step, id: item.id + "#" + index})))  // a run recorded as steps (1.7.9): each command with its own output
         : [item.layout ? h("div", {class: "cmd-scroll flat"}, commandNodes(item.layout)) : h("p", {class: "sub"}, t("desk.evidence.nocommand")), outputPane(item)]),
       h("div", {class: "row win-foot"}, open, copy, close)]);
@@ -1544,12 +1544,12 @@
   function askCard() {
     const found = desk.ask;
     if (!found) return {sig: "", build: () => null};
-    const asked = (item) => h("div", {class: "tk-peek-q"}, item.title !== found.message ? h("b", null, item.title) : null, item.message && item.message !== item.title ? h("p", {class: "sub"}, item.message) : null,
-      item.options.length ? h("ul", null, item.options.map((option) => h("li", null, option.label))) : null, item.free ? h("p", {class: "sub"}, t("desk.ask.peek.free")) : null);
+    const asked = (item) => h("div", {class: "tk-peek-q"}, item.title !== found.message ? h("b", null, MDLITE.line(item.title)) : null, item.message && item.message !== item.title ? MDLITE.fill(h("div", {class: "sub"}), item.message, item.message_blocks) : null,
+      item.options.length ? h("ul", null, item.options.map((option) => h("li", null, MDLITE.line(option.label)))) : null, item.free ? h("p", {class: "sub"}, t("desk.ask.peek.free")) : null);
     return {sig: JSON.stringify(found), build: () => h("div", {class: "tk-peek"}, found.kind === "confirm"
-      ? [found.agent ? h("p", {class: "sub"}, t("board.ask.agent", {agent: found.agent})) : null, found.title ? h("b", null, found.title) : null, found.intention ? h("p", {class: "sub"}, found.intention) : null, found.judge ? h("p", {class: "sub"}, t("board.ask.judge", {reason: found.judge})) : null, h("pre", {class: "send-preview"}, found.command || "-"), h("p", {class: "sub"}, t("board.ask.call", {tool: found.tool || "-", id: found.tool_call_id}))]
+      ? [found.agent ? h("p", {class: "sub"}, t("board.ask.agent", {agent: found.agent})) : null, found.title ? h("b", null, MDLITE.line(found.title)) : null, found.intention ? h("p", {class: "sub"}, MDLITE.line(found.intention)) : null, found.judge ? h("p", {class: "sub"}, MDLITE.line(t("board.ask.judge", {reason: found.judge}))) : null, h("pre", {class: "send-preview"}, found.command || "-"), h("p", {class: "sub"}, t("board.ask.call", {tool: found.tool || "-", id: found.tool_call_id}))]
       : found.kind === "auth" ? [h("b", null, t("board.ask.card.auth")), h("p", {class: "sub"}, [found.server, found.tool].filter(Boolean).join(" \u00b7 "))]
-      : [h("b", null, found.message), (found.questions || []).map(asked)],
+      : [found.text_blocks && found.text_blocks.length ? MDLITE.fill(h("div", null), found.text, found.text_blocks) : h("b", null, MDLITE.line(found.message)), (found.questions || []).map(asked)],
     found.count > 1 ? h("p", {class: "sub"}, t("board.ask.more", {count: found.count - 1})) : null)};
   }
   function askBubble() {
@@ -1673,7 +1673,7 @@
       return;
     }
     ui.err.removeAttribute("title");
-    ui.err.replaceChildren(h("b", {class: "tk-err-h"}, t("waits.error.long")), h("p", {class: "tk-err-p"}, errorWords(desk)),
+    ui.err.replaceChildren(h("b", {class: "tk-err-h"}, t("waits.error.long")), h("p", {class: "tk-err-p"}, MDLITE.line(errorWords(desk))),
       h("div", {class: "tk-need-go"}, canRetry() ? retryButton() : null, goOnButton(desk.name)));
   }
   const cool = (node) => { if (node && node.classList) { node.classList.add("tk-cool"); node.title = t("waits.error.tip"); } return node; };
@@ -1767,11 +1767,11 @@
     if (pushed) word.title = t("desk.accept.pushed.tip." + pushed.state, {remote: pushed.remote, branch: pushed.branch, commit: pushed.commit, at: pushed.at ? new Date(pushed.at).toLocaleString() : "", error: pushed.error});
     const [details, box] = detailsToggle("accept", [h("div", {class: "tk-need-h"}, word, waitedLine()),
       h("p", {class: "hint"}, t(pushed ? "desk.accept.pushed.hint" : "desk.accept.hint")),
-      found.skipped.length ? h("div", {class: "tk-accept-skip"}, h("b", null, t("desk.accept.skipped")), h("ul", null, found.skipped.map((line) => h("li", null, line)))) : null,
-      found.todo_open ? h("p", {class: "sub"}, t("desk.accept.open", {why: found.todo_open})) : null]);
+      found.skipped.length ? h("div", {class: "tk-accept-skip"}, h("b", null, t("desk.accept.skipped")), h("ul", null, found.skipped.map((line) => h("li", null, MDLITE.line(line))))) : null,
+      found.todo_open ? h("p", {class: "sub"}, MDLITE.line(t("desk.accept.open", {why: found.todo_open}))) : null]);
     return h("section", {class: "tk-need strong tk-accept tk-one", "data-action": "accept"},
       h("div", {class: "tk-one-row"}, h("p", {class: "tk-one-s"}, t(pushed ? "desk.rw.need.pushed." + pushed.state : "desk.rw.need.accept"), " ", readLink("changes", t("desk.rw.read.changes"))), h("div", {class: "tk-one-go"}, details, not, yes)),
-      h("div", {class: "tk-accept-sum"}, h("b", null, t("desk.accept.summary")), h("div", {class: "tk-accept-text", tabindex: "0"}, found.summary)), box);
+      h("div", {class: "tk-accept-sum"}, h("b", null, t("desk.accept.summary")), h("div", {class: "tk-accept-text sa-md", tabindex: "0"}, found.blocks ? withPlaces(found.blocks) : MDLITE.line(found.summary))), box);
   }
 
   // --- a call to an outside system held in the outbox (1.7.7) -------------------------------------------------------------------------------------------------
@@ -2241,15 +2241,15 @@
         h("span", {class: "sub"}, timeSpan(item.started_at), " \u00b7 " + (item.current ? t("desk.review.current") : t("desk.review.earlier")))),
       (h("article", {class: "md"}, answer, item.answer && item.answer.cut ? h("p", {class: "sub"}, t("desk.cut")) : null)),
       (item.dropped || []).length ? h("div", {class: "dropped"}, h("p", {class: "sub"}, t("desk.review.dropped")),
-        h("ul", null, item.dropped.map((found) => h("li", null, h("b", null, found.why), " ", found.text)))) : null,
-      (item.wrong || []).length ? h("div", {class: "dropped"}, h("ul", null, item.wrong.map((found) => h("li", null, h("b", null, found.why), " ", found.text)))) : null,
+        h("ul", null, item.dropped.map((found) => h("li", null, h("b", null, found.why), " ", MDLITE.line(found.text))))) : null,
+      (item.wrong || []).length ? h("div", {class: "dropped"}, h("ul", null, item.wrong.map((found) => h("li", null, h("b", null, found.why), " ", MDLITE.line(found.text))))) : null,
       item.package ? h("details", null, h("summary", {class: "sub"}, t("desk.review.given")), h("article", {class: "md"}, blocks(item.package.blocks))) : null);
   }
 
   // TEST/defects.md: the open defects first, each with its text; the fixed ones folded. The status is what `task defects sync` wrote.
   function defects(d) {
     const one = (item, cls) => h("section", {class: "round " + cls},
-      h("div", {class: "round-head"}, h("strong", null, item.id), " ", tag(item.env, item.status === "fixed" ? "good" : "bad"), " ", item.title,
+      h("div", {class: "round-head"}, h("strong", null, item.id), " ", tag(item.env, item.status === "fixed" ? "good" : "bad"), " ", MDLITE.line(item.title),
         item.stale ? [" ", tag(t("desk.test.defects.stale", {env: item.env}), "hot long"), " ", defectSync()] : null),
       item.doc ? h("article", {class: "md"}, blocks(item.doc.blocks), item.doc.cut ? h("p", {class: "sub"}, t("desk.cut")) : null) : null);
     const parts = d.intro ? [h("article", {class: "md"}, blocks(d.intro.blocks))] : [];
@@ -3259,14 +3259,14 @@
   const CHECKER_EYE = ["M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z", "M10 8a2 2 0 1 1-4 0a2 2 0 1 1 4 0z"];
   const checkerSeconds = (said) => said.ms ? " \u00b7 " + (Number(said.ms) / 1000).toFixed(1) + " s" : "";
   function checkerMark(said) {
-    const mark = h("span", {class: "tr-chk " + ({pass: "ok", card: "card", deny: "no"}[said.outcome] || ""), title: t("desk.trace.checker.tip", {model: said.model || "-", reason: said.reason || "-"})});
+    const mark = h("span", {class: "tr-chk " + ({pass: "ok", card: "card", deny: "no"}[said.outcome] || ""), title: t("desk.trace.checker.tip", {model: said.model || "-", reason: MDLITE.flat(said.reason) || "-"})});
     mark.append(icon(CHECKER_EYE, 12), String(said.kind || "") + checkerSeconds(said));
     return [" ", mark];
   }
   function checkerBox(said) {
     const outcome = {pass: t("desk.trace.checker.pass"), card: t("desk.trace.checker.card"), deny: t("desk.trace.checker.deny")}[said.outcome] || String(said.outcome || "");
     const facts = [said.files && said.files.length ? t("desk.trace.checker.read", {files: said.files.join(", ")}) : "", said.systems && said.systems.length ? t("desk.trace.checker.systems", {systems: said.systems.join(", ")}) : "", said.model || "", checkerSeconds(said).replace(" \u00b7 ", "")].filter(Boolean);
-    return h("div", {class: "tr-chkbox"}, h("div", {class: "k"}, t("desk.trace.checker.head", {kind: said.kind || "", outcome})), said.reason ? h("div", null, said.reason) : null, facts.length ? h("div", {class: "files"}, facts.join(" \u00b7 ")) : null);
+    return h("div", {class: "tr-chkbox"}, h("div", {class: "k"}, t("desk.trace.checker.head", {kind: said.kind || "", outcome})), said.reason ? h("div", null, MDLITE.line(said.reason)) : null, facts.length ? h("div", {class: "files"}, facts.join(" \u00b7 ")) : null);
   }
   // The mark of a call to an outside system (1.8.22): the system, the environment and what the call does; a write or a run stands out. The hover says what let it through.
   function callMark(call) {

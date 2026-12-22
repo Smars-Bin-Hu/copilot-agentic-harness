@@ -23,6 +23,7 @@ Front-end rework (markdown gaps G1-G9; old pages ignore a key they do not know):
 
 from __future__ import annotations
 
+import functools
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -30,6 +31,7 @@ Block = Dict[str, Any]
 Span = Dict[str, Any]
 
 MAX_LINES = 5000
+BREAK = "\ue000"  # a private character `with_breaks` puts at a line end; `spans` draws it as a line break
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 FENCE = re.compile(r"^(\s*)(`{3,}|~{3,})\s*([\w+.-]*)")
 RULE = re.compile(r"^\s{0,3}([-*_])(\s*\1){2,}\s*$")
@@ -149,10 +151,10 @@ def spans(text: str) -> List[Span]:
             end = text.find("`" * ticks, index + ticks)
             if end != -1:
                 flush()
-                out.append({"t": "code", "v": text[index + ticks:end].strip()})
+                out.append({"t": "code", "v": text[index + ticks:end].replace(BREAK, "").strip()})
                 index = end + ticks
                 continue
-        if char == "\n":
+        if char == "\n" or char == BREAK:
             flush()
             out.append({"t": "br"})
             index += 1
@@ -480,6 +482,40 @@ def parse(text: str) -> Dict[str, Any]:
 
 
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}  # no svg: it can carry a script
+
+
+def with_breaks(text: str) -> str:
+    """The text with each line end inside a paragraph or a list item kept (as `BREAK`): a question or a message is written line by line, and was shown so before it was drawn as Markdown. Code, tables and headings are left as they are."""
+    lines, fenced = text.replace(BREAK, "").replace("\r\n", "\n").replace("\r", "\n").split("\n"), False
+    for index, line in enumerate(lines[:-1]):
+        if line.lstrip().startswith(("```", "~~~")):
+            fenced = not fenced
+            continue
+        after = lines[index + 1]
+        if fenced or not line.strip() or not after.strip() or "|" in line or line.lstrip().startswith("<!--") or starts_block(after) or (starts_block(line) and not ITEM.match(line)):
+            continue
+        lines[index] = line.rstrip() + " " + BREAK
+    return "\n".join(lines)
+
+
+@functools.lru_cache(maxsize=512)
+def _tree(text: str, breaks: bool) -> List[Block]:
+    found = parse(with_breaks(text) if breaks else text)["blocks"]
+    while found and found[-1].get("t") == "code" and not str(found[-1].get("text") or "").strip():
+        found.pop()  # a code fence left empty at the end: what stays when the proposals block was cut out of it
+    return found
+
+
+def blocks_of(text: Any, breaks: bool = False) -> List[Block]:
+    """The words of an agent as the tree the page draws, so every place that shows them draws headings, lists, code and tables. Parsed once per text: the talk and the rows are read every few seconds and their
+    words rarely change. `breaks`: keep the line ends (`with_breaks`). The list is shared: read it, never change it."""
+    return _tree(text, breaks) if isinstance(text, str) and text.strip() else []
+
+
+def drawn(entry: Dict[str, Any], key: str = "text", into: str = "blocks", breaks: bool = False) -> Dict[str, Any]:
+    """A copy of the entry with the tree of its words under `into`; the entry itself when it has no words."""
+    found = blocks_of(entry.get(key), breaks)
+    return {**entry, into: found} if found else entry
 
 
 def task_path(base: str, src: str) -> str:

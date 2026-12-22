@@ -148,7 +148,7 @@ class CommandTests(SessionCase):
         taskpropose.dismiss(self.root, TASK, self.data()["proposals"][1]["id"])
         desk = taskdesk.desk(self.root, NAME)
         self.assertEqual([item["name"] for item in desk["proposals"]], ["fix-dup-orders", "third"])
-        self.assertEqual(set(desk["proposals"][0]), {"id", "name", "kind", "from", "text", "why", "at"})
+        self.assertEqual(set(desk["proposals"][0]), {"id", "name", "kind", "from", "text", "blocks", "why", "at"})
         labels = [line["label"] for line in desk["history"]]
         self.assertIn(messages.text("event.propose"), labels)  # the history says it in words, not with the name of the event
         self.assertIn(messages.text("event.propose-dismissed"), labels)

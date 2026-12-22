@@ -157,7 +157,7 @@ const SUPERLOOP = (function () {
     return list(block.rows).filter((one) => one && typeof one === "object").slice(0, MAX_AWAY).map((one) => {
       const kindName = str(one.kind), kind = KIND[kindName] || ["super.away.kind.cleared", ""], task = str(one.task), words = awayWords(kindName, str(one.text), task);
       return h("div", {class: "sg-arow"}, h("span", {class: "sg-k " + kind[1]}, t(kind[0])), timeSpan(str(one.at), "sg-at"),
-        h("span", {class: "sg-t", title: words.more || words.text || task}, task ? [link(task), " "] : null, words.text));
+        h("span", {class: "sg-t", title: MDLITE.plain(words.more || words.text) || task}, task ? [link(task), " "] : null, MDLITE.line(words.text)));
     });
   }
   function awayNote(block) {

@@ -109,8 +109,9 @@ const COMPANION = (function () {
     }
     function card(item, at, w) {
       const asks = pop.asksPerson(item);
-      const what = h("div", {class: "cp-text" + (asks || pop.prose(item) ? " ask" : "") + (pop.prose(item) ? " prose" : ""), title: pop.fullOf(item)}, pop.mainOf(item));
-      if (asks || pop.prose(item)) { what.tabIndex = 0; what.addEventListener("click", () => what.classList.toggle("open")); }
+      const what = h("div", {class: "cp-text" + (asks || pop.prose(item) ? " ask" : "") + (pop.prose(item) ? " prose" : ""), title: pop.fullOf(item)});
+      pop.putMain(what, item);
+      if (asks || pop.prose(item)) { what.tabIndex = 0; what.addEventListener("click", (event) => { if (!event.target.closest("a, button")) what.classList.toggle("open"); }); }
       if (pop.hasCalls(item)) what.hidden = true;  // the held calls below show the command with its code
       const prev = h("button", {type: "button", class: "cp-cb", title: t("super.pop.prev"), "aria-label": t("super.pop.prev")}, "‹"), next = h("button", {type: "button", class: "cp-cb", title: t("super.pop.next"), "aria-label": t("super.pop.next")}, "›");
       prev.addEventListener("click", () => move(-1)); next.addEventListener("click", () => move(1));

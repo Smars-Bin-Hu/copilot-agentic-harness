@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Optional
 from core import messages, outbox, tasks
 from core.paths import cli_command, utc_now
 
-from . import reviewcheck, task as task_ops, tasklife
+from . import mdtree, reviewcheck, task as task_ops, tasklife
 from .common import CommandError, StateRefused
 
 DELIVER_KINDS = tasks.KINDS  # every kind (C13: a look is delivered too)
@@ -115,7 +115,7 @@ def view(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     found = data.get("deliver") if isinstance(data.get("deliver"), dict) else None
     if data.get("status") != "open" or mark.get("why") != "accept" or not found:
         return None
-    return {"summary": str(found.get("summary") or ""), "skipped": [str(line) for line in found.get("skipped") or []], "at": str(found.get("at") or ""), "todo_open": str(found.get("todo_open") or ""), "promoted": pushed_view(data)}
+    return mdtree.drawn({"summary": str(found.get("summary") or ""), "skipped": [str(line) for line in found.get("skipped") or []], "at": str(found.get("at") or ""), "todo_open": str(found.get("todo_open") or ""), "promoted": pushed_view(data)}, "summary", breaks=True)
 
 
 def pushed_view(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:

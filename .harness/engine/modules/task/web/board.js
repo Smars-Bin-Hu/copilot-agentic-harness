@@ -77,7 +77,7 @@
     const guard = live && row.status === "open" && row.chat && row.chat.guard;
     if (guard && ["off", "nostart"].includes(guard.state)) return ["waits", t("waits.notsent"), guard.reason || ""];
     if (guard && ["lost", "unjudged"].includes(guard.state)) return ["failed", stateWord("error"), guard.reason || ""];
-    if (state === "error") return ["failed", info.word, errorWords(row)];
+    if (state === "error") return ["failed", info.word, MDLITE.plain(errorWords(row))];
     if (state === "waiting") { const held = heldCall(row); return ["waits", info.word, [held ? t("board.win.rail.s.held") : "", info.promoted ? info.long : whyWord(row.waiting_why, row.promoted_wait, row.waiting_kind), info.promoted ? "" : waitText(row), waitTip(row)].filter(Boolean).join("\n"), held ? "held" : ""]; }  // 1.9.5 (step 12b): a held call is amber with a small shield, its legend word first in the hover
     if (row.status === "closed") return ["done", stateWord("closed"), t("board.state.closed")];
     if (state === "working") {  // the one clock of the work (`working_since`) is in this card; it does not start again with a new turn of the same task

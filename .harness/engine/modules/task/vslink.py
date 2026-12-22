@@ -469,6 +469,7 @@ class VsLink:
             for item in said if sent else ():
                 text = str(item.get("text") or "")
                 item["source"] = promptsource.source_of(text, text.endswith("\u2026"), item["t0"] / 1000.0 if item.get("t0") else None, sent)
+                chatlive.lay_out(item)  # the super agent's is known only here
         subs = [item for item in answer.get("items") or [] if isinstance(item, dict) and isinstance(item.get("sub"), dict)]
         if subs:
             with self.lock:

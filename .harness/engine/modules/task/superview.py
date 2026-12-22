@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import taskboard, tasklife
+from . import mdtree, taskboard, tasklife
 
 BLOCKS = ("confirm", "question", "auth", "asking", "outbox", "autorun", "error", "stuck")
 DECISIONS = ("req", "plan", "promote", "review", "recover", "accept", "propose")
@@ -77,9 +77,9 @@ def item_of(row: Dict[str, Any]) -> Dict[str, Any]:
     if why == "outbox" and "calls" in facts:
         item["calls"] = [dict(call) for call in facts["calls"] if isinstance(call, dict)]
     elif why == "asking" and facts.get("question"):
-        item["question"] = {"message": str(facts["question"].get("message") or ""), "options": list(facts["question"].get("options") or [])}
+        item["question"] = mdtree.drawn({"message": str(facts["question"].get("message") or ""), "options": list(facts["question"].get("options") or [])}, "message", breaks=True)
     elif why == "accept" and facts.get("deliver"):
-        item["deliver"] = dict(facts["deliver"])
+        item["deliver"] = mdtree.drawn(dict(facts["deliver"]), "summary", breaks=True)
     return item
 
 
@@ -93,7 +93,7 @@ def proposals_of(row: Dict[str, Any]) -> List[Dict[str, Any]]:
             continue
         out.append({"id": f"{name_of(row)}|propose|{one['id']}", "task": name_of(row), "label": str(row.get("title") or ""), "why": "propose", "since": str(one.get("at") or ""), "waited_s": one.get("waited_s"), "promoted": "",
                     "title": str(one.get("text") or ""), "detail": "", "actions": [],  # the why is on the card itself (super.js), not a second time under Details
-                    "propose": {key: str(one.get(key) or "") for key in ("id", "name", "kind", "from", "text", "why")}})
+                    "propose": mdtree.drawn({key: str(one.get(key) or "") for key in ("id", "name", "kind", "from", "text", "why")}, breaks=True)})
     return out
 
 

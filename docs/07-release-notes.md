@@ -11,6 +11,16 @@ The releases of the line `smars-beta` (2.x) are the last part of this page: [The
 
 To see which version you have: `harness --version`.
 
+## 1.9.55 (2026-12-22)
+
+### Added
+
+- **Open a task's folder from the Files tab.** A folder icon at the end of the New file row opens the task folder in Finder or File Explorer, and the one on a folder's line opens that folder. It works for a closed task and while the agent works. When the system does not open it, the page says so and offers **Copy the path**.
+
+### Fixed
+
+- **What an agent writes is drawn as Markdown across the board.** The question above the answers, task summaries, Super's cards and messages, proposals and a stopped task's last words showed raw `**` and backticks. They are drawn now, and where only plain text fits, such as a hover, the marks are left out. Commands and what you typed stay as they are.
+
 ## 1.9.54 (2026-12-22)
 
 ### Fixed
@@ -1314,6 +1324,10 @@ Your company's repositories hold skills, and you have your own on your computer.
 ## The smars-beta line
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
+
+## 2.0.32 (2026-12-22)
+
+Holds 1.9.55. On this line the Test page's checks, a skipped environment and the gate's reasons are drawn as Markdown too; a command, an error and the gate's whole text stay as they are.
 
 ## 2.0.31 (2026-12-22)
 

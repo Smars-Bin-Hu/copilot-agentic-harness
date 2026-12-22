@@ -9,6 +9,16 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.55 (2026-12-22)
+
+### Added
+
+- **Open a task's folder from the Files tab.** A folder icon at the end of the New file row opens the task folder in Finder or File Explorer, and the one on a folder's line opens that folder. It works for a closed task and while the agent works. When the system does not open it, the page says so and offers **Copy the path**.
+
+### Fixed
+
+- **What an agent writes is drawn as Markdown across the board.** The question above the answers, task summaries, Super's cards and messages, proposals and a stopped task's last words showed raw `**` and backticks. They are drawn now, and where only plain text fits, such as a hover, the marks are left out. Commands and what you typed stay as they are.
+
 ## 1.9.54 (2026-12-22)
 
 ### Fixed

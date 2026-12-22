@@ -2394,17 +2394,17 @@
     const lines = desk.test.cases_skipped || [];
     if (!lines.length || !env.verdict || desk.test.envs.length !== 1) return null;
     const said = tag(t("desk.test.cases.skipped", {n: lines.length}), "");
-    said.title = lines.join("\n");
+    said.title = MDLITE.plain(lines.join("\n"));
     return [" ", said];
   }
 
   function envResults(env) {
     const skipped = env.state === "skipped";
     const said = skipped ? tag(t("desk.test.skipped"), "") : null;
-    if (said && env.why) said.title = env.why;
+    if (said && env.why) said.title = MDLITE.plain(env.why);
     const verdict = env.verdict ? tag(env.verdict, env.verdict === "PASS" ? "good" : env.verdict === "FAIL" ? "bad" : "hot") : said || tag(env.waits ? t("desk.test.waits") : t("desk.test.noresult"), env.waits ? "hot" : "");
     const body = env.results ? h("article", {class: "md"}, env.waits ? h("p", {class: "sub"}, t("desk.test.waiting", {env: env.name})) : null /* a recorded run does not hide the case that still waits */, runTabs("env:" + env.name, env.results.blocks, env.runs, false) || blocks(env.results.blocks), env.results.cut ? h("p", {class: "sub"}, t("desk.cut")) : null, evidenceThumbs(env))
-      : h("p", {class: "sub"}, skipped ? t("desk.test.skipped.why", {why: env.why || ""}) : env.waits ? t("desk.test.waiting", {env: env.name}) : t("desk.test.running"));
+      : h("p", {class: "sub"}, skipped ? MDLITE.line(t("desk.test.skipped.why", {why: env.why || ""})) : env.waits ? t("desk.test.waiting", {env: env.name}) : t("desk.test.running"));
     return h("section", {class: "round " + (env.state === "failed" ? "fail" : env.state === "done" ? "pass" : "")},
       h("div", {class: "round-head"}, h("strong", null, env.name), " ", verdict, env.verdict && env.waits ? [" ", tag(t("desk.test.waits"), "hot")] : null, casesSkipped(env), env.file ? [" ", h("span", {class: "sub"}, "TEST/" + env.file)] : null,
         env.ignored.length ? [" ", tag(t("desk.test.ignored", {files: env.ignored.join(", ")}), "hot")] : null), body);

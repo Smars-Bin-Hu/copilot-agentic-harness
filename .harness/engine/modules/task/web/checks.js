@@ -71,20 +71,20 @@ const CHECKS = (function () {
   }
 
   function body(check, ctx) {
-    const fix = () => h("div", {class: "tp-fix"}, icon("again", 14), h("span", null, check.fix + " ", check.fix_file ? h("code", null, check.fix_file) : null));
+    const fix = () => h("div", {class: "tp-fix"}, icon("again", 14), h("span", null, MDLITE.line(check.fix), " ", check.fix_file ? h("code", null, check.fix_file) : null));
     let shown = false;
     const runs = check.runs.map((run, index) => {
       const here = check.fix && !shown && index > 0 && check.runs[index - 1].word === "FAIL" && run.word !== "FAIL";
       if (here) shown = true;
       return [here ? fix() : null, runBox(run, ctx)];
     });
-    return h("div", {class: "tp-body"}, check.expected ? h("dl", null, h("dt", null, t("desk.checks.expected")), h("dd", null, check.expected)) : null, runs, check.fix && !shown ? fix() : null);
+    return h("div", {class: "tp-body"}, check.expected ? h("dl", null, h("dt", null, t("desk.checks.expected")), h("dd", null, MDLITE.line(check.expected))) : null, runs, check.fix && !shown ? fix() : null);
   }
 
   function item(check, index, ctx) {
     const key = keyOf(check, index), can = more(check);
     const trail = check.runs.length ? check.runs.map((run, i) => [i ? "→" : null, ctx.evChip(run.e), run.found && run.word ? h("span", {class: run.word === "PASS" ? "v" : "x"}, run.word === "PASS" ? "✓" : "✕") : null]) : t("desk.checks." + check.state);
-    const line = h("summary", {style: can ? null : "cursor:default"}, mark(check.state), h("span", {class: "tp-name"}, check.name || t("desk.checks.noname")), h("span", {class: "tp-ev"}, trail), h("span", {class: "tp-got"}, lineOf(check)));
+    const line = h("summary", {style: can ? null : "cursor:default"}, mark(check.state), h("span", {class: "tp-name"}, check.name ? MDLITE.line(check.name) : t("desk.checks.noname")), h("span", {class: "tp-ev"}, trail), h("span", {class: "tp-got"}, MDLITE.line(lineOf(check))));
     line.addEventListener("click", (event) => {
       if (event.target.closest && event.target.closest(".ev")) return;  // the chip opens the run's window
       event.preventDefault();
@@ -126,7 +126,7 @@ const CHECKS = (function () {
   // What could not be read in the file, one line each.
   function notes(checks) {
     const found = (checks && checks.notes) || [];
-    return found.length ? h("ul", {class: "tp-notes"}, found.map((note) => h("li", null, t("desk.checks.note." + note.code, Object.assign({}, note, {name: note.name || t("desk.checks.noname")}))))) : null;
+    return found.length ? h("ul", {class: "tp-notes"}, found.map((note) => h("li", null, t("desk.checks.note." + note.code, Object.assign({}, note, {name: note.name ? MDLITE.plain(note.name) : t("desk.checks.noname")}))))) : null;
   }
 
   return {page, count};

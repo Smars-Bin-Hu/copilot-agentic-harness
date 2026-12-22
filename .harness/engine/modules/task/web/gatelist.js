@@ -1,7 +1,7 @@
 // Gate decisions on the Agent actions tab (gatedecisions.py): every command the gate did not let through by itself, below the pinned block of failed calls.
 // One row: the mark of the end result, the time, the command in one line, who decided (a rule, or a model with its kind and seconds), the prompt it jumps to, and the reason; it opens to the whole command, the gate,
 // the model, what it read and what became of it. Filters All / Refused / Card / Model asked with their counts (the counts are the task's: the rows may be fewer); 6 rows first, then "Show all N".
-// Needs common.js (h, t, timeSpan, timeWords). The page gives `{goPrompt(n), rule(name), redraw()}`. Which row is open, which filter is on and whether all rows show are kept here, so a new drawing shows the same.
+// Needs common.js (h, t, timeSpan, timeWords, MDLITE). The page gives `{goPrompt(n), rule(name), redraw()}`. Which row is open, which filter is on and whether all rows show are kept here, so a new drawing shows the same.
 "use strict";
 
 const GATELIST = (function () {
@@ -45,15 +45,15 @@ const GATELIST = (function () {
     const jump = h("button", {type: "button", class: "chip tr-jump", title: t("desk.trace.jump", {n: item.n})}, "#" + item.n);
     jump.addEventListener("click", (event) => { event.preventDefault(); event.stopPropagation(); ctx.goPrompt(item.n); });
     const by = item.by === "model"
-      ? h("span", {class: "gd-by", title: t("desk.gate.by.model", {reason: item.reason || "-"})}, icon("eye", 12), (item.kind || "model") + seconds(item.ms))
+      ? h("span", {class: "gd-by", title: t("desk.gate.by.model", {reason: MDLITE.plain(item.reason) || "-"})}, icon("eye", 12), (item.kind || "model") + seconds(item.ms))
       : h("span", {class: "gd-by", title: t("desk.gate.by.rule")}, icon("shield", 12), pill(item.rule, ctx));
     const summary = h("summary", null, h("span", {class: "dm-mark " + tone, title: endText(item.end)}, icon(name, 13)), timeSpan(item.at, "gd-at", true), h("span", {class: "gd-cmd"}, item.command.split("\n")[0] || item.tool), by, jump,
-      h("span", {class: "gd-why"}, item.reason));
+      h("span", {class: "gd-why"}, MDLITE.flat(item.reason)));
     const key = keyOf(item);
     const read = [item.files.length ? item.files.join(", ") : "", item.systems.length ? item.systems.join(", ") : "", item.model, seconds(item.ms).replace(" \u00b7 ", "")].filter(Boolean).join(" \u00b7 ");
     const facts = [h("dt", null, t("desk.gate.l.gate")), h("dd", null, item.by === "model" ? t("desk.gate.nofit") : ctx.rule(item.rule))];
-    if (item.by === "model") facts.push(h("dt", null, t("desk.gate.l.model")), h("dd", null, [item.kind, item.reason].filter(Boolean).join(" \u00b7 ")));
-    else facts.push(h("dt", null, t("desk.gate.l.why")), h("dd", null, item.reason));
+    if (item.by === "model") facts.push(h("dt", null, t("desk.gate.l.model")), h("dd", null, MDLITE.line([item.kind, item.reason].filter(Boolean).join(" \u00b7 "))));
+    else facts.push(h("dt", null, t("desk.gate.l.why")), h("dd", null, MDLITE.line(item.reason)));
     if (read) facts.push(h("dt", null, t("desk.gate.l.read")), h("dd", null, read));
     if (item.full && item.full !== item.reason) facts.push(h("dt", null, t("desk.gate.l.said")), h("dd", {class: "gd-said"}, item.full));
     facts.push(h("dt", null, t("desk.gate.l.end")), h("dd", null, endText(item.end)));

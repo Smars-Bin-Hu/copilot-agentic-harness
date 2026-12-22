@@ -177,13 +177,12 @@ html.lite .wz-cert .mini.ind i{animation:none}@media (prefers-reduced-motion:red
 .wz-saved{margin:10px 0 0;font-size:13px;color:var(--good)}.wz-saved:empty{display:none}  /* Settings > You: "Saved" after the page loaded again for a new language (1.8.32) */
 
 /* knowledge base */
-.wz-drop{height:210px;border:1.5px dashed var(--line2);border-radius:16px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:var(--card);text-align:center;padding:0 16px}
-.wz-drop.over{border-color:var(--ink)}
+.wz-pick{height:210px;border:1px solid var(--line);border-radius:16px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:var(--card);text-align:center;padding:0 16px}
 .wz-zip{width:46px;height:54px;border-radius:8px;border:1.5px solid var(--line2);position:relative;margin-bottom:6px}
 .wz-zip::after{content:"ZIP";position:absolute;bottom:7px;left:0;right:0;text-align:center;font:700 10px var(--mono);color:var(--faint)}
 .wz-zip::before{content:"";position:absolute;top:-1px;right:-1px;width:14px;height:14px;background:var(--bg);border-left:1.5px solid var(--line2);border-bottom:1.5px solid var(--line2);border-radius:0 7px 0 4px}
-.wz-drop b{font-size:16px}
-.wz-drop .or{font-size:13px;color:var(--faint)}
+.wz-pick b{font-size:16px}
+.wz-pick .or{font-size:13px;color:var(--faint)}
 .wz-kbcard{border:1px solid var(--line);border-radius:16px;background:var(--card);padding:20px 22px}
 .wz-kbhead{display:flex;align-items:center;gap:14px}
 .wz-kbhead>div{min-width:0}

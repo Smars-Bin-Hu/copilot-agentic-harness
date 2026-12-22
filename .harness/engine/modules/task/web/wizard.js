@@ -110,7 +110,8 @@ const WIZARD = (function () {
     F.repos = names.map((name, i) => ({path: home + name, shown: (long ? "" : "~/Developer/") + (long ? home : "") + name, name, branch: "main", picked: false}));
     if (q("inroot", "") === "1") F.repos.slice(0, 2).forEach((row) => { row.picked = true; row.in_root = true; });  // ?inroot=1: two rows found through the repositories folder
     const rows = () => [
-      {id: "python", name: "Python", required: true, found: true, path: long ? "C:\\Users\\a.very.long.user.name\\AppData\\Local\\Programs\\Python\\Python312\\python.exe" : "/opt/homebrew/bin/python3", version: "3.12.4", how: "path", download: "https://www.python.org/downloads/", blocked: ""},
+      q("py", "") === "only" ? {id: "python", name: "Python", required: true, found: false, path: "", version: "", how: "", download: "https://www.python.org/downloads/", blocked: "", note: t("setup.w.python.path")}  // ?py=only: Windows with `py` and no `python`
+      : {id: "python", name: "Python", required: true, found: true, path: long ? "C:\\Users\\a.very.long.user.name\\AppData\\Local\\Programs\\Python\\Python312\\python.exe" : "/opt/homebrew/bin/python3", version: "3.12.4", how: "path", download: "https://www.python.org/downloads/", blocked: ""},
       {id: "git", name: "Git", required: true, found: true, path: long ? "C:\\Program Files\\Git\\cmd\\git.exe" : "/usr/bin/git", version: q("git", "") === "fails" ? "" : "2.47.1", how: "path", download: "https://git-scm.com/downloads", blocked: "", trouble: q("git", "") === "fails" ? "fails" : q("git", "") === "slow" ? "slow" : "", why: q("git", "") === "fails" ? "xcode-select: note: no developer tools were found" : ""},
       {id: "vscode", name: "VS Code", required: true, found: true, path: long ? "C:\\Users\\a.very.long.user.name\\AppData\\Local\\Programs\\Microsoft VS Code\\bin\\code.cmd" : "/usr/local/bin/code", version: "1.147.0", how: "standard", download: "https://code.visualstudio.com/download", blocked: ""},
       F.ghFound ? {id: "gh", name: "GitHub CLI", required: true, found: true, path: long ? "C:\\Users\\a.very.long.user.name\\AppData\\Local\\Programs\\GitHub CLI\\gh.exe" : "/opt/homebrew/bin/gh", version: "2.105.0", how: "path", download: "https://cli.github.com/", blocked: ""}
@@ -425,6 +426,7 @@ const WIZARD = (function () {
       });
       field.addEventListener("keydown", (event) => { if (isEnter(event)) use.click(); });
       const download = row.download ? h("a", {class: "wz-btn sm primary", href: row.download, target: "_blank", rel: "noopener noreferrer"}, t("wizard.p.dl").replace("cli.github.com", new URL(row.download).host) , " \u2197") : null;
+      if (row.note) return el("div", "wz-fix", el("div", "line", row.note), download ? el("div", "line", download) : null);  // Python on Windows: a folder is no way out, and a new PATH is seen after a restart
       return el("div", "wz-fix", download ? el("div", "line", download) : null, el("div", "line", t("wizard.p.or"), field, use), say, h("div", {class: "watch", title: t("wizard.p.watch")}, spin()));
     }
     function paintRow(row) {
@@ -447,7 +449,7 @@ const WIZARD = (function () {
       const was = Boolean(M.progs && M.progs.all_found);
       M.progs = found;
       if (!was && found.all_found && !opts.bare && !ONLY) hopHead();  // (1.8.34) W7: the last program was found while the page was open
-      const sign = JSON.stringify([found.rows.map((row) => [row.id, row.found, row.path, row.blocked, row.version, row.trouble, row.why]), M.shortBusy, M.shortError]);
+      const sign = JSON.stringify([found.rows.map((row) => [row.id, row.found, row.path, row.blocked, row.version, row.trouble, row.why, row.note]), M.shortBusy, M.shortError]);
       if (sign !== shown) { shown = sign; put(list, ...found.rows.map(paintRow)); }
       opts.changed();
       const harness = found.rows.find((row) => row.id === "harness");
@@ -824,12 +826,11 @@ const WIZARD = (function () {
     }
     function paint() {
       if (k.step === "empty") {
-        const dropBox = el("div", "wz-drop", el("span", "wz-zip"), h("b", null, t("wizard.k.drop")), el("span", "or", t("wizard.k.or") + " ", link(t("wizard.k.file"), () => choose("file")), " \u00b7 ", link(t("wizard.k.folder"), () => choose("folder"))));
-        dropBox.addEventListener("dragover", (event) => { event.preventDefault(); dropBox.classList.add("over"); });
-        dropBox.addEventListener("dragleave", () => dropBox.classList.remove("over"));
-        dropBox.addEventListener("drop", (event) => { event.preventDefault(); dropBox.classList.remove("over"); k.err = t("wizard.k.nodrop"); paint(); });  // a browser gives no path of a dropped file
-        dropBox.title = t("wizard.k.skipnote");  // 1.9.5 (U-h): what skipping means is a hover (the wizard's Skip says it as well)
-        put(zone, dropBox, k.sent ? el("p", "wz-sub wz-sent", "\u2713 " + t("settings.kb.send.done")) : null, k.send ? sendBlock() : k.err ? el("p", "wz-err", k.err) : null);
+        const pickBox = el("div", "wz-pick", el("span", "wz-zip"), h("b", null, t("wizard.k.pick")), btn(t("wizard.k.file"), "primary", () => choose("file")), el("span", "or", t("wizard.k.or") + " ", link(t("wizard.k.folder"), () => choose("folder"))));
+        pickBox.addEventListener("dragover", (event) => event.preventDefault());  // no drop is invited (a browser gives no path of a dropped file); one that comes anyway must not open the file in place of the page
+        pickBox.addEventListener("drop", (event) => { event.preventDefault(); k.err = t("wizard.k.nodrop"); paint(); });
+        pickBox.title = t("wizard.k.skipnote");  // 1.9.5 (U-h): what skipping means is a hover (the wizard's Skip says it as well)
+        put(zone, pickBox, k.sent ? el("p", "wz-sub wz-sent", "\u2713 " + t("settings.kb.send.done")) : null, k.send ? sendBlock() : k.err ? el("p", "wz-err", k.err) : null);
       } else if (k.step === "replace") {
         const kb = (M.st && M.st.kb) || {}, ask = k.pending || {};
         const update = Boolean(ask.update && ask.update.state === "behind");  // a folder that is ahead of this copy updates it (what was changed here stays); any other replaces it (the old one is moved to a backup)

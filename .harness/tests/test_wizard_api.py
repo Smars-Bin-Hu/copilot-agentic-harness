@@ -188,10 +188,36 @@ class ProgramsTests(HarnessTestCase):
         self.assertEqual((rows["gh"]["found"], rows["gh"]["path"], rows["gh"]["version"], rows["gh"]["how"]), (False, "", "", ""))
         self.assertEqual(rows["gh"]["download"], "https://cli.github.com/")
         self.assertEqual((rows["vscode"]["found"], rows["vscode"]["download"]), (False, "https://code.visualstudio.com/download"))
-        self.assertTrue(rows["python"]["found"])  # this very Python is always there
-        self.assertEqual((rows["python"]["version"], rows["python"]["how"]), ("%d.%d.%d" % sys.version_info[:3], "standard"))
+        if POSIX:
+            self.assertTrue(rows["python"]["found"])  # this very Python is always there
+            self.assertEqual((rows["python"]["version"], rows["python"]["how"]), ("%d.%d.%d" % sys.version_info[:3], "standard"))
         self.assertEqual((rows["harness"]["found"], rows["harness"]["command"], rows["harness"]["required"]), (False, "run-this", False))
         self.assertFalse(found["all_found"])
+
+    def windows_rows(self, path: str) -> Dict[str, Any]:
+        with mock.patch.object(programs, "WINDOWS", True), mock.patch.object(programs, "PYTHONS", ("python.exe",)):
+            return self.rows(path)
+
+    def test_on_windows_a_board_that_py_started_does_not_prove_python(self) -> None:
+        """Every hook starts `python`: with `py` alone the page said "found" (this very Python) and every tool call was then refused."""
+        fake_program(self.bin, "py.exe", "Python 3.12.4")
+        found = self.windows_rows(str(self.bin))
+        row = self.by(found)["python"]
+        self.assertEqual((row["found"], row["path"], row["version"], row["how"]), (False, "", "", ""))
+        self.assertEqual(row["note"], messages.text("setup.w.python.path"))
+        self.assertFalse(found["all_found"])
+
+    @unittest.skipUnless(POSIX, "shell scripts stand for the programs")
+    def test_on_windows_a_real_python_is_found_and_the_store_stub_is_not(self) -> None:
+        fake_program(self.bin, "python.exe", "Python 3.12.4")
+        row = self.by(self.windows_rows(str(self.bin)))["python"]
+        self.assertEqual((row["found"], row["version"], row["trouble"], "note" in row), (True, "3.12.4", "", False))
+        stub = self.root / "WindowsApps" / "python.exe"
+        stub.parent.mkdir()
+        stub.write_text("#!/bin/sh\necho 'Python was not found' >&2\nexit 49\n", encoding="utf-8")
+        stub.chmod(0o755)
+        row = self.by(self.windows_rows(str(stub.parent)))["python"]
+        self.assertEqual((row["trouble"], row["note"]), ("fails", messages.text("setup.w.python.path")))
 
     @unittest.skipUnless(POSIX, "shell scripts stand for the programs")
     def test_a_program_in_a_folder_the_person_gave_is_found_by_it(self) -> None:

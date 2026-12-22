@@ -9,6 +9,18 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.53 (2026-12-22)
+
+### Changed
+
+- **Quick (light) in New task shows only for Other.** That is the one kind where it saves a step, the confirmation of the requirement. RCA and Design wait for no confirmation anyway, and a light task has no place for their material; a test task needs its `TEST/` folder. Tasks that are light already stay so, and `harness task new --tier light` works as before.
+- **The subagents use Claude Sonnet 5.6 and Opus 5.6** when Copilot offers them, and fall back to 5.5. This is what a mapper always runs on; a worker or a reviewer runs on it when the harness does not pick the model.
+- **The Knowledge base page of the setup guide asks for a file** ("Choose a file") and no longer invites a drop it cannot take.
+
+### Fixed
+
+- On Windows with only `py`, or only the Store's stand-in for Python, the Programs page of the setup guide now says that `python` is missing and what to do.
+
 ## 1.9.52 (2026-12-22)
 
 The gate's files changed: accept the guardrail files again after the upgrade.

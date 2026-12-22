@@ -191,11 +191,16 @@ def req_open_questions(root: Path, task: str) -> int:
 CONFIRM_KINDS = ("other",)  # 1.9.32: a kind with no fixed standard of done: the person agrees to the agent's "Done when" before the work
 
 
+FREE_KINDS = ("qa", "rca", "design")  # 2026-12-22: a fixed standard of done, from the clues to the result in one run: no requirement to confirm on ANY tier
+
+
 def needs_req(data: Dict[str, Any]) -> bool:
-    """THE rule (1.9.32): does this task stand on a requirement the person confirmed? A full task (dev, test, kb by default) and a task of kind `other` on any tier: the board waits for the confirmation,
-    and `task deliver` is refused until it is given. qa, rca and design keep their fixed standards and need none. A light task has no REQ.md (`req_state` none): nothing waits, nothing is refused.
-    A fix (2026-12-14) is full for its DEV/ but has no REQ.md and needs none: its plan names the defect, and the plan approval is the person's look."""
-    return (data.get("tier") == "full" and data.get("kind") not in NO_REQ_KINDS) or data.get("kind") in CONFIRM_KINDS
+    """THE rule (1.9.32; by the kind since 2026-12-22): does this task stand on a requirement the person confirmed? The kind says it, never the tier alone: a tier says which files a task has. An RCA
+    raised to full for autorun or for a script on a server was refused at `task deliver` for a confirmation nobody had asked for. True: a task of kind `other` on any tier, and a full task of any kind but
+    `NO_REQ_KINDS` (no REQ.md) and `FREE_KINDS`: the board waits for the confirmation, and `task deliver` and the plan approval are refused until it is given. A light task has no REQ.md (`req_state` none):
+    nothing waits. What changes a system still needs an approved plan, whatever the kind."""
+    kind = data.get("kind")
+    return kind in CONFIRM_KINDS or (data.get("tier") == "full" and kind not in NO_REQ_KINDS + FREE_KINDS)
 
 
 def req_unclear(root: Path, task: str, data: Dict[str, Any]) -> str:

@@ -70,7 +70,7 @@ const SUPERLINES = (function () {
   // ---------- the lines ----------
   const shell = (cls, text, btns, id, hover) => {
     const bad = sorry.get(id);
-    return h("div", {class: "sg-home sl-line " + cls}, h("div", {class: "sg-hrow"}, h("div", {class: "sl-txt", title: hover || null}, text), h("span", {class: "sg-btns"}, btns)), bad ? h("div", {class: "sg-skip", role: "status"}, t("super.grow.failed", {why: bad})) : null);
+    return h("div", {class: "sg-home sl-line " + cls}, h("div", {class: "sg-hrow"}, h("div", {class: "sl-txt", title: hover || null}, MDLITE.line(text)), h("span", {class: "sg-btns"}, btns)), bad ? h("div", {class: "sg-skip", role: "status"}, t("super.grow.failed", {why: bad})) : null);
   };
   // What an edited home file is, in words ("its house rules"); the file name itself goes to the hover.
   function editWhat(file) {
@@ -119,7 +119,7 @@ const SUPERLINES = (function () {
     const done = local.state === "kept" ? "super.lines.review.kept" : local.state === "dropped" ? "super.lines.review.dropped" : one.open === true && keep.op ? "" : "super.lines.review.done";
     if (!done || sorry.get(id) || typeof SUPERFOLD === "undefined") return node;
     const back = local.state === "dropped" && local.change ? button(id, id + ":back", t("super.grow.undelete"), t("super.grow.delete.tip"), false, {op: "undo", change: local.change}, () => mine.delete(id)) : null;
-    return SUPERFOLD.wrap("review:" + id, node, str(one.text) + " · " + t(done), [back], local.state ? 0 : Date.parse(str(one.at)) || 0);  // F12: a choice made here counts down; one made before is folded at once
+    return SUPERFOLD.wrap("review:" + id, node, MDLITE.flat(str(one.text)) + " · " + t(done), [back], local.state ? 0 : Date.parse(str(one.at)) || 0);  // F12: a choice made here counts down; one made before is folded at once
   }
   // The board's own tidy or count: the line of "it changed its home" with another lead (the state is read from the record each time by the server).
   // The words of a tidy or a count of the board: "Merged 2 rules. Learned a routine: name" (the sentence the server stored has counts in it, with no plural). A count (`from` "counted") keeps its own sentence.
@@ -133,7 +133,7 @@ const SUPERLINES = (function () {
   }
   function learnLine(one) {
     const items = list(one.items), state = str(one.state);
-    if (state === "gone" || !str(one.change)) return h("div", {class: "sg-home sl-line sl-learn none"}, h("div", {class: "sg-hrow"}, h("div", {class: "sl-txt"}, str(one.text))));
+    if (state === "gone" || !str(one.change)) return h("div", {class: "sg-home sl-line sl-learn none"}, h("div", {class: "sg-hrow"}, h("div", {class: "sl-txt"}, MDLITE.line(str(one.text)))));
     const count = (op) => items.filter((item) => obj(item).op === op).length;
     const home = {change: str(one.change), say: learnText(one), state: state === "undone" ? "undone" : "applied", counts: {set: count("set"), add: count("add"), drop: count("drop")}, items, skipped: []};
     return SUPERGROW.homeNode(home, LEAD[str(one.from)] || LEAD.tidy);

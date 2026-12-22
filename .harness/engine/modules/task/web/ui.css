@@ -313,6 +313,17 @@ html[data-theme="dark"] .stp li.cur .m::after{background:linear-gradient(90deg,t
 html.lite .stp li.cur .m::after{animation:none}@media (prefers-reduced-motion:reduce){.stp li.cur .m::after{animation:none}}
 .hover-card.hv-through{pointer-events:none}  /* 1.9.7 (B2) */
 html.embed .copyright{display:none}  /* 1.9.7: the board draws its own line beside the frame */
+/* An agent's words drawn from their tree (mdtree.py) in a box of any page: paragraphs, lists, headings, code, tables, compact. The box keeps its own class and gets .sa-md (common.js MDLITE.fill, super.js, live.js, rounds.js,
+   desk.js); `.sa-md.sa-md`: the box may have kept the line breaks of plain text, which would double the space between blocks */
+.sa-md{line-height:1.55;overflow-wrap:anywhere}.sa-md>:first-child{margin-top:0}.sa-md>:last-child{margin-bottom:0}
+.sa-md p{margin:.5em 0}.sa-md ul,.sa-md ol{margin:.45em 0;padding-left:1.4em}.sa-md li{margin:.15em 0}.sa-md h5{font-size:13.5px;margin:.8em 0 .3em}
+.sa-md code{font-family:var(--mono);font-size:.88em;color:var(--code-ink);background:var(--code-bg);border:1px solid var(--code-line);border-radius:5px;padding:1px 5px;overflow-wrap:anywhere}
+.sa-md pre{margin:.5em 0;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font:12px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}.sa-md pre code{color:inherit;background:none;border:0;padding:0;font-size:inherit}
+.sa-md blockquote{margin:.5em 0;padding:.1em .9em;border-left:3px solid var(--line);color:var(--soft)}
+.sa-md .hp-tw{overflow-x:auto;margin:.5em 0}.sa-md table{border-collapse:collapse;font-size:12.5px;min-width:100%}.sa-md th,.sa-md td{padding:4px 10px 4px 0;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}.sa-md th{font-weight:650}
+.sa-md a{color:var(--run)}.sa-md a.sa-place code{text-decoration:underline;text-underline-offset:2px}
+.sa-md.sa-md{white-space:normal}.sa-md .md-code,.sa-md .code-box{margin:.5em 0}.sa-md .md-code pre,.sa-md .code-box pre{margin:0}.sa-md pre{max-height:320px;overflow:auto}
+.sa-md table{overflow-wrap:normal;word-break:normal;width:max-content}.sa-md th{white-space:nowrap}.sa-md td{max-width:18em}  /* a wide table scrolls sideways: its words are never cut letter by letter */
 /* a code block of the board's own windows (common.js MDLITE: Help, Super): Copy sits in its top right corner, shown on hover or focus */
 .md-code{position:relative}.md-code .md-copy{position:absolute;top:5px;right:5px;padding:1px 8px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--soft);font:11.5px/1.5 inherit;font-family:inherit;cursor:pointer;opacity:0;transition:opacity .15s ease}
 .md-code:hover .md-copy,.md-code .md-copy:focus-visible{opacity:1}.md-code .md-copy:hover{color:var(--ink)}

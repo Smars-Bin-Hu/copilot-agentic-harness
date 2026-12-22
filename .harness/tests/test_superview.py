@@ -8,7 +8,7 @@ from typing import Any, Dict, List
 import support  # noqa: F401 - puts the engine on the path
 from test_boardserve import ServeCase, TASK
 
-from modules.task import superview, tasklife, task as task_ops
+from modules.task import mdtree, superview, tasklife, task as task_ops
 
 STOP = [{"action": "pause", "command": "harness task pause --task t"}, {"action": "close", "command": ""}]
 
@@ -233,13 +233,13 @@ class FactsOnItemsTests(unittest.TestCase):
 
     def test_an_asking_item_carries_the_question_and_an_old_mark_has_none(self) -> None:
         asked = {"question": {"message": "Which one?", "options": ["DEV only", "DEV and IST"]}}
-        self.assertEqual(superview.build(result(row("a", "asking", 5, super=asked)))["items"][0]["question"], {"message": "Which one?", "options": ["DEV only", "DEV and IST"]})
+        self.assertEqual(superview.build(result(row("a", "asking", 5, super=asked)))["items"][0]["question"], {"message": "Which one?", "options": ["DEV only", "DEV and IST"], "blocks": mdtree.blocks_of("Which one?", True)})
         self.assertNotIn("question", superview.build(result(row("a", "asking", 5)))["items"][0])
         self.assertNotIn("question", superview.build(result(row("a", "asking", 5, super={"question": {}})))["items"][0])
 
     def test_an_accept_item_carries_the_delivery(self) -> None:
         deliver = {"summary": "Added the column.", "at": "2026-11-17T08:00:00+00:00", "todo_open": ""}
-        self.assertEqual(superview.build(result(row("a", "accept", 5, super={"deliver": deliver})))["items"][0]["deliver"], deliver)
+        self.assertEqual(superview.build(result(row("a", "accept", 5, super={"deliver": deliver})))["items"][0]["deliver"], dict(deliver, blocks=mdtree.blocks_of("Added the column.", True)))
 
     def test_the_facts_of_another_wait_are_not_taken(self) -> None:
         item = superview.build(result(row("a", "plan", 5, super={"calls": [{"code": "x"}], "question": {"message": "q"}, "deliver": {"summary": "s"}})))["items"][0]

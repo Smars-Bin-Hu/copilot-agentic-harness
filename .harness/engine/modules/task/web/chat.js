@@ -1058,8 +1058,8 @@ const CHAT = (function () {
     const facts = [found.agent ? t("board.ask.agent", {agent: found.agent}) : "", t("board.ask.call", {tool: found.tool || "-", id: found.tool_call_id})].filter(Boolean).join("\n");
     const top = head(t(result ? "board.ask.result.title" : "board.action.confirm"), {tip: t(result ? "board.ask.result.hint" : "board.ask.confirm.hint"), sub: shownName(row), subTip: row.name, x: false});
     const view = SERVE.dialog([top.node,
-      found.title || found.intention ? h("p", {class: "fm-note", title: found.title && found.intention ? found.title : null}, found.intention || found.title) : null,
-      found.judge ? h("p", {class: "fm-note"}, t("board.ask.judge", {reason: found.judge})) : null,
+      found.title || found.intention ? h("p", {class: "fm-note", title: found.title && found.intention ? MDLITE.plain(found.title) : null}, MDLITE.line(found.intention || found.title)) : null,
+      found.judge ? h("p", {class: "fm-note"}, MDLITE.line(t("board.ask.judge", {reason: found.judge}))) : null,
       result ? h("pre", {class: "send-preview wc-out fm-pre" + (found.failed ? " is-fail" : "")}, (found.result_cut ? t("board.ask.result.cut") + "\n" : "") + (found.result || t("board.ask.result.none"))) : null,
       h("pre", {class: "send-preview fm-pre", title: facts}, found.command || "-"),
       h("p", {class: "fm-quiet", title: facts}, found.count > 1 ? t("board.ask.more", {count: found.count - 1}) : t("board.ask.call", {tool: found.tool || "-", id: found.tool_call_id})),
@@ -1078,7 +1078,7 @@ const CHAT = (function () {
 
   // The answers as words for a receipt: the option the person chose (its label), or what was typed, "; " between the questions.
   function answerText(found, answers) {
-    const label = (item, id) => ((item.options || []).find((option) => option.id === id) || {}).label || (id === true ? t("board.ask.yes") : id === false ? t("board.ask.no") : String(id));
+    const label = (item, id) => MDLITE.flat(((item.options || []).find((option) => option.id === id) || {}).label) || (id === true ? t("board.ask.yes") : id === false ? t("board.ask.no") : String(id));
     return (found.questions || []).map((item) => {
       const one = answers[item.id];
       if (one === undefined) return "";
@@ -1094,6 +1094,9 @@ const CHAT = (function () {
     head.addEventListener("click", () => { body.hidden = !body.hidden; head.setAttribute("aria-expanded", String(!body.hidden)); });
     return h("div", {class: "wc-other"}, h("p", {class: "sub"}, t("board.ask.other", {kind: item.was || "?"})), head, body);
   }
+
+  // `title` is the first words of `text` (several lines) on one line, as the server makes a title when the question has none.
+  const sameWords = (title, text) => /\n/.test(String(text || "").trim()) && Boolean(title) && String(text).split(/\s+/).join(" ").trim().startsWith(String(title).replace(/(\u2026|\.\.\.)$/, "").trim());
 
   // "Answer..." (B75): the agent asked a question. One control for each question (options, a box, yes or no, a number); the answers go for the one request this dialog showed.
   function question(row) {
@@ -1118,7 +1121,7 @@ const CHAT = (function () {
         return h("div", {class: "ask-options"}, list.map((option) => {
           const box = h("input", {type: "radio", name});
           box.addEventListener("change", () => { values[item.id] = item.kind === "boolean" ? option.id === "yes" : option.id; ready(); });
-          return h("label", {class: "ask-option"}, box, " " + option.label);
+          return h("label", {class: "ask-option"}, box, " ", h("span", null, MDLITE.line(option.label)));
         }), freeBox(item));
       }
       if (item.kind === "multi-select") {
@@ -1130,7 +1133,7 @@ const CHAT = (function () {
             values[item.id] = Array.from(now);
             ready();
           });
-          return h("label", {class: "ask-option"}, box, " " + option.label);
+          return h("label", {class: "ask-option"}, box, " ", h("span", null, MDLITE.line(option.label)));
         }), freeBox(item));
       }
       const number = item.kind === "number" || item.kind === "integer";
@@ -1139,14 +1142,15 @@ const CHAT = (function () {
       return input;
     };
     // (forms d37-d40) each question is a legend over its control; a required one has no star: Send answer stays dim, its hover says which one is missing.
-    const fields = found.questions.map((item) => h("fieldset", {class: "ask-field fm-q"}, h("legend", {title: item.message && item.message !== item.title ? item.message : null}, item.title),
-      item.message && item.message !== item.title ? h("div", {class: "sub ask-text"}, item.message) : null, control(item), item.kind === "other" ? otherNote(item) : null));
     const words = found.text || found.message;  // all the agent said, with its line breaks (1.6.102); `message` is the one line of a card
+    const heads = (item) => !sameWords(item.title, words) && !sameWords(item.title, item.message);  // a title that is the words of several lines put on one line is not said again: its lists and tables would be one raw line
+    const fields = found.questions.map((item) => h("fieldset", {class: "ask-field fm-q", "aria-label": heads(item) ? null : MDLITE.flat(item.title)}, !heads(item) ? null : h("legend", {title: item.message && item.message !== item.title ? MDLITE.plain(item.message) : null}, MDLITE.line(item.title)),
+      item.message && item.message !== item.title && !(!heads(item) && item.message === words) ? MDLITE.fill(h("div", {class: "sub ask-text"}), item.message, item.message_blocks) : null, control(item), item.kind === "other" ? otherNote(item) : null));
     const top = head(t("ui.form.answer.title"), {sub: shownName(row), subTip: row.name, x: false});
-    const view = SERVE.dialog([top.node, words ? h("div", {class: "ask-text ask-lead fm-said"}, words) : null, ...fields,
+    const view = SERVE.dialog([top.node, words ? MDLITE.fill(h("div", {class: "ask-text ask-lead fm-said"}), words, found.text_blocks) : null, ...fields,
       found.count > 1 ? h("p", {class: "fm-quiet"}, t("board.ask.more", {count: found.count - 1})) : null, SERVE.foot(said, [no, send])], false, {cls: "fm mid", guard: {task: row.name, why: (now) => (now.ask && now.ask.kind === "question" && now.ask.id === found.id ? "" : t("board.dialog.moved.answer"))}});  // 1.9.2 (U17): the question is gone: the window says so and its button stays off
     const plainReady = ready;
-    ready = () => { plainReady(); if (view.box.dataset.moved) send.disabled = true; const lack = found.questions.filter((item) => item.required && !(typed[item.id] || "").trim() && (values[item.id] === undefined || values[item.id] === "" || (Array.isArray(values[item.id]) && !values[item.id].length))); send.title = lack.length ? t("ui.form.answer.missing", {what: lack.map((item) => item.title).join(", ")}) : ""; };
+    ready = () => { plainReady(); if (view.box.dataset.moved) send.disabled = true; const lack = found.questions.filter((item) => item.required && !(typed[item.id] || "").trim() && (values[item.id] === undefined || values[item.id] === "" || (Array.isArray(values[item.id]) && !values[item.id].length))); send.title = lack.length ? t("ui.form.answer.missing", {what: lack.map((item) => MDLITE.flat(item.title)).join(", ")}) : ""; };
     ready();
     send.addEventListener("click", () => {
       send.disabled = true; send.textContent = t("board.serve.working");
@@ -1195,7 +1199,7 @@ const CHAT = (function () {
       no.addEventListener("click", () => decide([yes, no], "deny"));
       acts = [yes, no];
       if (ACTIONS.marked(row.name, "confirm", found.id)) acts.forEach((one) => { one.disabled = true; });  // 1.9.x: the decision is on its way (the store's mark): a card drawn again meanwhile stays off
-      details.push(h("p", null, t(result ? "board.ask.result.hint" : "board.ask.confirm.hint")), found.title ? h("p", null, found.title) : null, found.intention ? h("p", null, found.intention) : null,
+      details.push(h("p", null, t(result ? "board.ask.result.hint" : "board.ask.confirm.hint")), found.title ? h("p", null, MDLITE.line(found.title)) : null, found.intention ? h("p", null, MDLITE.line(found.intention)) : null,
         result ? h("p", {class: "sub"}, t("board.ask.result.command", {command: found.command || "-"})) : null);
     } else if (found.kind === "auth") {
       kind = "key";
@@ -1212,10 +1216,10 @@ const CHAT = (function () {
       const qs = found.questions || [];
       const single = qs.length === 1 && ["text", "other"].includes(qs[0].kind) ? qs[0] : null;
       const words = found.text || found.message;
-      if (words) body.push(h("div", {class: "wc-q"}, words));
+      if (words) body.push(MDLITE.fill(h("div", {class: "wc-q"}), words, found.text_blocks));
       if (single) {
-        if (single.title && single.title !== words) body.push(h("div", {class: "wc-q"}, single.title));
-        const box = h("textarea", {class: "send-body wc-ta", rows: 3, maxlength: 2000, placeholder: t("board.ask.card.box"), "aria-label": single.title || t("board.ask.card.question")});
+        if (single.title && single.title !== words && !sameWords(single.title, words)) body.push(h("div", {class: "wc-q"}, MDLITE.line(single.title)));
+        const box = h("textarea", {class: "send-body wc-ta", rows: 3, maxlength: 2000, placeholder: t("board.ask.card.box"), "aria-label": MDLITE.flat(single.title) || t("board.ask.card.question")});
         const go = h("button", {type: "button", class: "act hot live", disabled: "disabled"}, t("board.ask.card.answer"));
         box.addEventListener("input", () => { go.disabled = !box.value.trim(); });
         go.addEventListener("click", () => {
@@ -1230,7 +1234,7 @@ const CHAT = (function () {
         if (single.kind === "other") details.push(otherNote(single));
       } else {
         const listed = qs.filter((item) => (item.title || "").trim() && (item.title || "").trim() !== String(found.message || "").trim());  // a question whose title is the message itself is said once
-        if (listed.length) body.push(h("ul", {class: "wc-qs"}, listed.map((item) => h("li", null, item.title))));
+        if (listed.length) body.push(h("ul", {class: "wc-qs"}, listed.map((item) => h("li", null, MDLITE.line(item.title)))));
         acts = [opts.answer || null];
       }
       details.push(h("p", null, t("desk.hint.question")));

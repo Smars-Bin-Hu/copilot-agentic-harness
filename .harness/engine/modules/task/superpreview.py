@@ -18,7 +18,7 @@ from typing import Any, Dict, List
 
 from core import tasks
 
-from . import task as task_ops
+from . import mdtree, task as task_ops
 from .common import CommandError
 
 MAX_LINES = 12
@@ -158,7 +158,7 @@ def deliver(root: Any, task: str) -> Dict[str, Any]:
                 files, more = seen["files"], bool(seen["more"])
         except Exception:  # noqa: BLE001 - the files are help; the summary is the answer
             pass
-    return {"ok": True, "summary": summary[:SUMMARY_CHARS], "files": files, "more": more}
+    return mdtree.drawn({"ok": True, "summary": summary[:SUMMARY_CHARS], "files": files, "more": more}, "summary", breaks=True)
 
 
 def call(root: Any, task: str, code: Any) -> Dict[str, Any]:
@@ -183,7 +183,7 @@ def full(root: Any, task: str, kind: str) -> Dict[str, Any]:
         text = text[: text.rindex("\n")]
     if not text.strip():
         return {"ok": False, "why": "missing"}
-    return {"ok": True, "text": text, "cut": cut, "lines": len(text.splitlines())}
+    return {"ok": True, "text": text, "blocks": mdtree.parse(text)["blocks"], "cut": cut, "lines": len(text.splitlines())}
 
 
 def preview(root: Any, data: Dict[str, Any]) -> Dict[str, Any]:

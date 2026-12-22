@@ -42,20 +42,25 @@ const ROUNDS = (function () {
     if (found.who === "hx") return h("span", {class: "fc fc-kind " + size}, FACES.kindIcon(found.kind, 13));
     return FACES.personFace(size);
   }
-  function said(prompt, source, shown) {
+  // The words an agent or the super agent wrote, in the box `node`: laid out when their tree came with them (`blocks`), else the text that is there.
+  function drawnIn(node, blocks) {
+    if (st.draw && blocks && blocks.length) { node.classList.add("sa-md"); node.replaceChildren(...[st.draw(blocks)].flat(Infinity).filter(Boolean)); }
+    return node;
+  }
+  function said(prompt, source, shown, blocks) {
     const found = FACES.speaker(prompt, source), side = found.who === "ag" || found.who === "su" ? "hx" : found.who;
-    return h("div", {class: "rd-line " + side + (found.who === "su" ? " su" : "")}, faceOf(found, "sm"), h("div", {class: "rd-prompt " + side + (found.who === "su" ? " su" : ""), title: !shown && found.shown ? found.text : null}, shown || found.shown || found.text));  // W9-12: a go-on message in the page's language, as sent in the hover
+    return h("div", {class: "rd-line " + side + (found.who === "su" ? " su" : "")}, faceOf(found, "sm"), drawnIn(h("div", {class: "rd-prompt " + side + (found.who === "su" ? " su" : ""), title: !shown && found.shown ? found.text : null}, shown || found.shown || found.text), shown || !found.shown ? blocks : null));  // W9-12: a go-on message in the page's language, as sent in the hover
   }
   // 1.9.3, 1.9.5: a subagent's call (worker, reviewer, mapper) inside the round that called it: the one card the Live feed draws too (live.js `saCard`): its robot, its model and effort, its name, the words it was given,
   // then its time, credits and calls; opened, where it stands: the words it was given, then its own thoughts, calls and results in order (the stream's, drawn as the Live feed draws them), else the last thing it
   // said, as Copilot's record kept it.
   function subCard(sub, key) {
     const open = (box) => {
-      const given = sub.prompt ? h("div", {class: "sc-given"}, FACES.agentFace("sm"), h("div", {class: "sc-gb", title: t("desk.live.sa.given")}, sub.prompt)) : null;
+      const given = sub.prompt ? h("div", {class: "sc-given"}, FACES.agentFace("sm"), drawnIn(h("div", {class: "sc-gb", title: t("desk.live.sa.given")}, sub.prompt), sub.blocks)) : null;
       const steps = Array.isArray(sub.items) && sub.items.length ? LIVE.draw(sub.items, sub.turn) : null;
       box.replaceChildren(...[given, steps || (sub.texts && sub.texts.length ? h("div", {class: "rd-text"}, sub.texts.map((blocks) => h("div", {class: "rd-part"}, st.draw ? st.draw(blocks) : null))) : h("p", {class: "sub"}, t("desk.rounds.sub.none")))].filter(Boolean));
     };
-    const card = LIVE.subCard({name: sub.name || sub.head || t("desk.rounds.empty"), model: sub.model, effort: sub.effort, st: "done", words: sub.name ? sub.head || "" : "", wordsTip: sub.prompt || "", res: t("desk.live.subagent.done"),
+    const card = LIVE.subCard({name: sub.name || MDLITE.flat(sub.head) || t("desk.rounds.empty"), model: sub.model, effort: sub.effort, st: "done", words: sub.name ? MDLITE.flat(sub.head) : "", wordsTip: MDLITE.plain(sub.prompt), res: t("desk.live.subagent.done"),
       took: finite(sub.seconds) ? clock(sub.seconds) : "", aiu: finite(sub.aiu) ? sub.aiu : null, calls: sub.calls || null, open});
     card.el.dataset.call = sub.call || "";
     card.el.dataset.key = key;
@@ -82,12 +87,12 @@ const ROUNDS = (function () {
       const tools = Object.entries(found.tools).map(([name, count]) => (count > 1 ? name + " × " + count : name)).join(", ");
       if (found.compact) {  // a /compact (1.6.113): no message and no answer, only what Copilot did
         const removed = found.compact.removed;
-        body.replaceChildren(said(found.prompt, found.source, found.shown), h("p", {class: "sub"}, removed ? t("desk.rounds.compact", {n: removed}) : t("desk.rounds.compact.some")));
+        body.replaceChildren(said(found.prompt, found.source, found.shown, found.blocks), h("p", {class: "sub"}, removed ? t("desk.rounds.compact", {n: removed}) : t("desk.rounds.compact.some")));
         return;
       }
       const subs = Array.isArray(found.subs) ? found.subs : [];
       const whole = Array.isArray(found.items) && found.items.some((item) => item.k !== "me") ? LIVE.draw(found.items, found.turn, new Set(subs.map((sub) => sub.call).filter(Boolean))) : null;  // the whole round as the Live feed draws it: every text, thought and call, in order
-      body.replaceChildren(...[said(found.prompt, found.source, found.shown),
+      body.replaceChildren(...[said(found.prompt, found.source, found.shown, found.blocks),
         whole ? whole : h("div", {class: "rd-line"}, FACES.agentFace("sm"), found.texts.length ? h("div", {class: "rd-text"}, found.texts.map((blocks) => h("div", {class: "rd-part"}, st.draw ? st.draw(blocks) : null))) : h("p", {class: "sub"}, t("desk.rounds.none"))),
         ...subGroups(subs, subs.map((sub, i) => subCard(sub, n + "-s" + i))),
         tools && !whole ? h("p", {class: "sub rd-tools"}, t("desk.rounds.tools", {tools})) : null, found.cut ? h("p", {class: "sub"}, t("desk.rounds.cut")) : null].filter(Boolean));
@@ -116,7 +121,7 @@ const ROUNDS = (function () {
     face.removeAttribute("title");
     tipped(face, "rd-" + item.n + "-face", () => (su ? h("div", null, h("div", {class: "st-head"}, t("super.name")), h("div", {class: "st-tx"}, t("desk.faces.super"))) : hx ? h("div", null, h("div", {class: "st-head"}, t(ag ? "desk.faces.agent" : "desk.faces.hx")), h("div", {class: "st-tx"}, t("desk.faces.kind." + said.kind))) : h("div", null, h("div", {class: "st-head"}, personNameOf() || t("menu.you")))));
     const kind = h("span", {class: "rd-kind"}, ag ? FACES.kindIcon(said.kind, 14) : null);
-    const head = h("span", {class: "rd-head", title: !item.shown && said.shown ? said.text : null}, item.shown || said.shown || said.text || t("desk.rounds.empty"), item.subs ? h("span", {class: "rd-badge"}, t(item.subs === 1 ? "desk.rounds.sub.one" : "desk.rounds.sub.many", {n: item.subs})) : null);
+    const head = h("span", {class: "rd-head", title: !item.shown && said.shown ? said.text : null}, su || ag ? MDLITE.flat(item.shown || said.shown || said.text) || t("desk.rounds.empty") : item.shown || said.shown || said.text || t("desk.rounds.empty"), item.subs ? h("span", {class: "rd-badge"}, t(item.subs === 1 ? "desk.rounds.sub.one" : "desk.rounds.sub.many", {n: item.subs})) : null);
     const node = h("details", {class: "rd-row" + (hx ? " hx" : ""), "data-n": String(item.n)}, h("summary", null, at, dot, face, kind, head, count, back), body);
     node.addEventListener("toggle", () => { if (node.open) fill(body, item.n); });
     rec.node = node; rec.hx = hx && !su; rec.ag = ag; rec.ms = ms;  // the super agent's round is rewound as the person's own

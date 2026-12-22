@@ -27,6 +27,7 @@ class El {
   text() { return this.textContent + this.children.map((c) => c.text()).join(""); }
 }
 const root = new El("root");
+const MDLITE = {fill: (node, text) => { node.textContent = text; return node; }, line: (text) => [String(text || "")]};
 const h = (tag, attrs, ...kids) => { const e = new El(tag); e.cls = (attrs && attrs.class) || ""; e.act = (attrs && attrs["data-act"]) || ""; kids.forEach((k) => { if (typeof k === "string") { const x = new El("#text"); x.textContent = k; e.append(x); } else e.append(k); }); return e; };
 const t = (key) => key;
 const posts = [];

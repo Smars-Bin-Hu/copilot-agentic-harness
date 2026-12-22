@@ -490,25 +490,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       return String(text).split(found).map((part, at) => (at % 2 ? taskLink(part, part) : part));
     }
 
-    // The agent's words (F12): `**bold**` (also around `code`, with or without inner spaces), `code`, and [text](url) as a link when the url is http(s) or a board path; any other url is shown as text. A code fence left empty at the end
-    // (what is left when the proposals block was cut out of it) goes. One pass with one pattern: no nesting but bold around the rest, so a long text costs a long text.
-    const RICH = /\*\*([\s\S]+?)\*\*|`([^`\n]+)`|\[([^\]\n]+)\]\(([^)\s]+)\)/g;
-    const safeUrl = (url) => /^https?:\/\//i.test(url) || /^\/task\//.test(url);
-    function rich(text, plainOnly) {
-      const out = [];
-      const source = String(text || "").replace(/(^|\n)[ \t]*(```|~~~)[\w-]*\s*\2[ \t]*(?=\s*$)/, "$1").replace(/\s+$/, "");
-      let at = 0;
-      for (const found of source.matchAll(RICH)) {
-        if (found.index > at) out.push(...linked(source.slice(at, found.index)));
-        if (found[1] !== undefined) out.push(h("b", null, ...(plainOnly ? [found[1].trim()] : rich(found[1].trim(), true))));
-        else if (found[2] !== undefined) out.push(h("code", {class: "sa-ic"}, found[2]));
-        else if (safeUrl(found[4])) out.push(h("a", {href: found[4], target: "_blank", rel: "noopener", class: "sa-link"}, found[3]));
-        else out.push(found[3] + " (" + found[4] + ")");
-        at = found.index + found[0].length;
-      }
-      if (at < source.length) out.push(...linked(source.slice(at)));
-      return out;
-    }
+    // The agent's words (F12), one line or words without a tree: common.js MDLITE.line, with the task names as links. A code fence left empty at the end (what is left when the proposals block was cut out of it) goes.
+    const rich = (text) => MDLITE.line(String(text || "").replace(/(^|\n)[ \t]*(```|~~~)[\w-]*\s*\2[ \t]*(?=\s*$)/, "$1").replace(/\s+$/, ""), {words: linked, code: "sa-ic", link: "sa-link"});
     // The words with their tree (`blocks`: mdtree.py, as the Live tab of a task gets it) are drawn by common.js MDLITE: headings, lists, code with Copy, tables. Task names stay links; a link to a page of the
     // board stays a link. Words that came without a tree (an older server, a line the page made itself) are drawn by `rich`.
     const mdPlace = (text, label) => (/^\/task\//.test(text) ? h("a", {href: text, target: "_blank", rel: "noopener", class: "sa-link"}, label) : mates.some((mate) => mate.task === text) ? taskLink(text, label) : null);
@@ -1268,12 +1251,16 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const questionOf = (item) => (item.why === "asking" && item.question && item.question.message ? item.question : null);
     const summaryOf = (item) => (item.why === "accept" && item.deliver && item.deliver.summary ? String(item.deliver.summary) : "");
     const callsOf = (item) => (item.why === "outbox" && Array.isArray(item.calls) ? item.calls.filter((one) => one && one.code) : []);  // a held call with its command: the card draws it (callRow), not the one line of the board
-    const prose = (item) => Boolean(questionOf(item) || summaryOf(item) || item.why === "error");  // words, not a command: the card's text is not in the code font
-    const mainOf = (item) => (questionOf(item) ? questionOf(item).message : summaryOf(item) || (item.why === "error" ? item.detail || item.title : item.why === "stuck" && item.detail ? item.detail : asksPerson(item) ? item.detail : said(item) || item.title));
-    const fullOf = (item) => (questionOf(item) ? questionOf(item).message : asksPerson(item) ? item.detail : "");
+    const askOf = (item) => { const ask = item.why === "question" ? (rowFor(item.task) || {}).ask : null; return ask && ask.kind === "question" && ask.text ? ask : null; };  // a question of the chat: the item has its one line, the row all of it with its tree
+    const prose = (item) => Boolean(["question", "asking"].includes(item.why) || summaryOf(item) || item.why === "error");  // words, not a command: the card's text is not in the code font
+    const mainOf = (item) => (questionOf(item) ? questionOf(item).message : askOf(item) ? askOf(item).text : summaryOf(item) || (item.why === "error" ? item.detail || item.title : item.why === "stuck" && item.detail ? item.detail : asksPerson(item) ? item.detail : said(item) || item.title));
+    const verbatim = (item) => ["confirm", "outbox"].includes(item.why) && asksPerson(item);  // a command: shown as it is, no mark in it is Markdown
+    const fullOf = (item) => (questionOf(item) ? MDLITE.plain(questionOf(item).message) : asksPerson(item) ? (verbatim(item) ? item.detail : MDLITE.plain(askOf(item) ? askOf(item).text : item.detail)) : "");
+    const treeOf = (item) => (questionOf(item) ? questionOf(item).blocks : askOf(item) ? askOf(item).text_blocks : summaryOf(item) ? item.deliver.blocks : null);
+    function putMain(node, item) { if (verbatim(item)) node.textContent = mainOf(item); else fill(node, mainOf(item), treeOf(item)); return node; }
     const clampable = (item) => asksPerson(item) || prose(item);
     // 1.8.43: the card shows two lines of the task's last words, as plain text; the whole words are the task's line in the chat (`says`, drawn by sayBuild). `sumOf`: the words without Markdown marks, on one line.
-    const sumOf = (text) => String(text || "").replace(/```[\s\S]*?```/g, " ").replace(/\*\*|__|`/g, "").replace(/\[([^\]\n]+)\]\([^)\s]+\)/g, "$1").replace(/^[ \t]*(#+|[-*+]|\d+\.)[ \t]+/gm, "").split(/\s+/).join(" ").trim();
+    const sumOf = MDLITE.flat;
     const hasSay = (item) => Boolean(item && item.said) && ["stopped", "accept", "cancelled"].includes(item.why);
 
     // One item of the board: who it comes from, what it is, its buttons. Its buttons are drawn again only when the row of the task changed what they would be.
@@ -1620,7 +1607,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const files = result.files || [];  // deliver: the whole summary, then the files a promote would change
       if (!files.length && String(result.summary || "").length < 140 && !/\n/.test(String(result.summary || ""))) return null;  // the card shows a short summary whole: nothing to unfold
       return [files.length ? t(files.length === 1 && !result.more ? "super.preview.deliver.one" : "super.preview.deliver.sum", {n: files.length + (result.more ? "+" : "")}) : t("super.preview.deliver.text"),
-        [...(result.summary ? [h("li", {class: "sa-pvsum"}, String(result.summary))] : []), ...fileRows(files)], "super.preview.deliver.open"];
+        [...(result.summary ? [fill(h("li", {class: "sa-pvsum"}), String(result.summary), result.blocks)] : []), ...fileRows(files)], "super.preview.deliver.open"];
     }
     // "Read all" (a plan or a requirement): a window in this page with the whole text, which scrolls. At its foot are the card's own approve buttons (the board's `actionButton`, which opens the code window); pressing one closes
     // this window, so the code window is the only one left. The text is asked for once per open (`/api/super/preview` with `full`); a refusal is one line in the window.
@@ -1638,7 +1625,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
           return go;
         });
         const view = SERVE.dialog([h("h2", null, t(kind === "plan" ? "super.preview.all.plan" : "super.preview.all.req") + " · " + item.task),
-          h("div", {class: "win-body"}, text ? h("pre", {class: "sa-pvfull", tabindex: "0"}, text) : h("p", {class: "bad"}, t("super.preview.all.none")), result && result.cut ? h("p", {class: "sub"}, t("super.preview.all.cut")) : null),
+          h("div", {class: "win-body"}, text ? fill(h("div", {class: "sa-pvfull", tabindex: "0"}), text, result.blocks) : h("p", {class: "bad"}, t("super.preview.all.none")), result && result.cut ? h("p", {class: "sub"}, t("super.preview.all.cut")) : null),
           h("div", {class: "row win-foot sa-pvfoot"}, close, ...approve)]);
         view.box.classList.add("wide");
         close.addEventListener("click", view.close);
@@ -1679,11 +1666,11 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const out = [];
       if (item.why === "asking") {
         const options = (questionOf(item) || {}).options || [];
-        if (options.length) out.push(h("div", {class: "sa-opts"}, h("span", {class: "sa-optk"}, t("super.ask.opts") + t("board.colon").trim()), h("span", {class: "sa-optc"}, options.map((option) => String(option)).join(" / "))));  // 1.9.30 (the person): plain words. As pills they looked like buttons, and this card cannot answer
+        if (options.length) out.push(h("div", {class: "sa-opts"}, h("span", {class: "sa-optk"}, t("super.ask.opts") + t("board.colon").trim()), h("span", {class: "sa-optc"}, MDLITE.line(options.map((option) => String(option)).join(" / ")))));  // 1.9.30 (the person): plain words. As pills they looked like buttons, and this card cannot answer
         out.push(h("div", {class: "sa-vs"}, h("i", {"aria-hidden": "true"}, "⇢"), t("super.ask.vs")));
       }
-      if (proposed(item) && item.propose.why) out.push(h("div", {class: "sa-pwhy"}, t("desk.propose.why", {why: item.propose.why})));  // the reason is on the card here (the task page keeps it under Details)
-      if (item.why === "accept" && item.deliver && item.deliver.todo_open) out.push(h("div", {class: "sa-todo"}, h("i", {"aria-hidden": "true"}, "⚠"), t("super.accept.todo", {why: String(item.deliver.todo_open)})));
+      if (proposed(item) && item.propose.why) out.push(h("div", {class: "sa-pwhy"}, MDLITE.line(t("desk.propose.why", {why: item.propose.why}))));  // the reason is on the card here (the task page keeps it under Details)
+      if (item.why === "accept" && item.deliver && item.deliver.todo_open) out.push(h("div", {class: "sa-todo"}, h("i", {"aria-hidden": "true"}, "⚠"), MDLITE.line(t("super.accept.todo", {why: String(item.deliver.todo_open)}))));
       return out;
     }
     function drawExtra(entry) {
@@ -1702,7 +1689,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const openIcon = taskLink(item.task, "\u2197", "sa-openic");
       openIcon.title = t("super.open.tip");
       openIcon.setAttribute("aria-label", t("super.open"));
-      const what = h("div", {class: "sa-what"}, ...(proposed(item) ? PROPOSE.words(item.propose, "super") : [mainOf(item)]));  // 1.9.10: a task the agent proposes: its name, kind and first message
+      const what = h("div", {class: "sa-what"}, ...(proposed(item) ? PROPOSE.words(item.propose, "super") : []));
+      if (!proposed(item)) putMain(what, item);  // 1.9.10: a task the agent proposes: its name, kind and first message
       what.title = fullOf(item) || (item.why === "accept" && item.deliver && item.deliver.at ? t("super.accept.at", {at: timeWords(item.deliver.at)}) : "");
       if (callsOf(item).length) what.hidden = true;  // the held calls under it show the command, with its code
       if (prose(item)) what.classList.add("prose");
@@ -1717,7 +1705,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         what.classList.add("ask");
         what.tabIndex = 0;
         const flip = () => what.classList.toggle("open");
-        what.addEventListener("click", flip);
+        what.addEventListener("click", (event) => { if (!event.target.closest("a, button")) flip(); });  // a link or Copy in the words is not a fold
         what.addEventListener("keydown", (event) => { if (isEnter(event)) { event.preventDefault(); flip(); } });
       }
       const acts = h("div", {class: "sa-acts"});
@@ -1729,7 +1717,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       // the same words are not said twice on a card: a sentence that only repeats the word of the head (or the card's title, "waits for you") is left out
       const sameAs = (text) => String(text || "").trim().toLowerCase();
       if (!said(item) && [sameAs(whyText(item)), sameAs(item.title), sameAs(t("super.wb.st.wait"))].includes(sameAs(what.textContent))) what.hidden = true;
-      const entry = {item, node, acts, waited, what, why, xtra, xsig: "", sig: "", clicked: ""};
+      const entry = {item, main: proposed(item) ? "" : said(item) ? sumOf(said(item)) : mainOf(item), node, acts, waited, what, why, xtra, xsig: "", sig: "", clicked: ""};
       // F26: no bare reply box on the card: the Reply button (drawActs) opens the 1:1 view
       const preview = previewBox(item);
       if (preview) node.querySelector(".sa-bub").insertBefore(preview, acts);
@@ -1804,9 +1792,9 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         entry.item = item;
         entry.why.replaceChildren(...whyNodes(item));  // 1.9.7 (B7): textContent wiped the dot and would wipe the shield
         drawExtra(entry);
-        if (entry.wholeSaid && entry.wholeFor !== said(item)) { entry.wholeSaid = false; entry.what.classList.remove("sa-md"); entry.what.classList.add("sa-sum"); }  // new words: the opened ones are old, the two lines are back
+        if (entry.wholeSaid && entry.wholeFor !== said(item)) { entry.wholeSaid = false; entry.main = null; entry.what.classList.remove("sa-md"); entry.what.classList.add("sa-sum"); }  // new words: the opened ones are old, the two lines are back
         const text = proposed(item) ? "" : said(item) ? sumOf(said(item)) : mainOf(item);  // 1.9.10: a proposal's words (name, kind, first message) are drawn once, by propose.js
-        if (text && !entry.replyMode && !entry.wholeSaid && entry.what.textContent !== text) { entry.what.textContent = text; if (!said(item)) entry.what.title = fullOf(item); }
+        if (text && !entry.replyMode && !entry.wholeSaid && entry.main !== text) { entry.main = text; if (said(item)) entry.what.textContent = text; else { putMain(entry.what, item); entry.what.title = fullOf(item); } }
         drawWaited(entry);
         if (entry.sig !== sigOf(entry)) drawActs(entry);
       }
@@ -1966,7 +1954,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       drawNewsMark(entry, one.held || null);
       // In the centre a task's last words have no row of their own (`.sayrow` is hidden there): the card carries them, two lines, a click opens all of it.
       const say = SAYS_SHOWN.get(entry.item.id), full = say ? String(say.say.text || "") : String((one.note && one.note.said) || "");
-      const said_ = firstLine(full), shownNow = String(entry.what.textContent || "");
+      const said_ = firstLine(MDLITE.plain(full)), shownNow = String(entry.what.textContent || "");
       const picked = full.length > shownNow.length + 40 ? full : said_ && !shownNow.includes(said_) && !said_.includes(shownNow.trim()) ? said_ : "";
       // 1.9.5 (U-h): words that only say again what the card shows are left out: the word of the head ("to accept" under "Accept") or the line "the agent asks to run: <command>" under that command
       const plain = (text) => String(text || "").trim().toLowerCase().replace(/^to /, "").replace(/\u2026$/, "").trim();
@@ -1987,7 +1975,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       }  // 1.9.27: drawn as the super agent's own words are (`rich`: bold, code, links, task names); it showed the ** and the backticks. Drawn again only when the words change, so a selection stays
       const relay = relayRows(one.relay);
       if ((one.summary || relay) && !entry.nsum) { entry.nsum = h("div", {class: "sa-nsum"}); bub.insertBefore(entry.nsum, entry.acts); }
-      if (entry.nsum) { entry.nsum.classList.toggle("sa-told", Boolean(relay)); entry.nsum.title = relay ? t("super.relay.tip") : ""; entry.nsum.replaceChildren(...(relay || (one.summary ? [h("b", null, t("super.center.summary") + t("board.colon")), one.summary] : []))); entry.nsum.hidden = !one.summary && !relay; }
+      if (entry.nsum) { entry.nsum.classList.toggle("sa-told", Boolean(relay)); entry.nsum.title = relay ? t("super.relay.tip") : ""; entry.nsum.replaceChildren(...(relay || (one.summary ? [h("b", null, t("super.center.summary") + t("board.colon")), ...MDLITE.line(one.summary)] : []))); entry.nsum.hidden = !one.summary && !relay; }
       // 1.9.20: the super agent's advice on a requirement or plan that waits. The card and its buttons never wait for it: a line while it reads, one sentence when it is in, nothing when it failed.
       const adviceSig = one.advice ? JSON.stringify(one.advice) : "";
       if (adviceSig !== (entry.nadvSig || "")) {
@@ -2029,7 +2017,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const what = entry.what, text = entry.replyText || "", shown = entry.full ? text : text.replace(/\n[ \t]*(\n[ \t]*)+/g, "\n");  // folded, a blank line is no line of the four
       const tree = text === String(entry.item.said || "") ? entry.item.said_blocks : null;  // the reply as the server cut it: its tree is that text's
       const sig = (hasTree(tree) ? "md:" + text : shown);
-      if (entry.replySig !== sig) { entry.replySig = sig; if (hasTree(tree)) fill(what, text, tree); else { what.classList.remove("sa-md"); what.textContent = shown; } }
+      if (entry.replySig !== sig) { entry.replySig = sig; if (hasTree(tree)) fill(what, text, tree); else { fill(what, shown, null); } }
       what.classList.toggle("open", Boolean(entry.full));
       entry.more4.textContent = t(entry.full ? "super.reply.less" : "super.reply.all");
       const long = text.split("\n").length > 4 || text.length > 240 || what.scrollHeight > what.clientHeight + 2;  // the words, and the box when it is drawn (a pane that is not shown has no size)
@@ -2055,9 +2043,9 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const text = (value) => (typeof value === "string" ? value.trim() : "");
       const where = text(relay.where), asks = text(relay.asks), pick = text(relay.pick), also = Array.isArray(relay.also) ? relay.also.filter((line) => typeof line === "string" && line.trim()).slice(0, 3) : [];
       if (!where && !asks) return null;
-      const row = (label, words, dim) => [h("span", {class: "sa-told-k"}, t(label)), h("span", {class: "sa-told-v" + (dim ? " dim" : "")}, words)];
+      const row = (label, words, dim) => [h("span", {class: "sa-told-k"}, t(label)), h("span", {class: "sa-told-v" + (dim ? " dim" : "")}, MDLITE.line(words))];
       return [...(where ? row("super.relay.where", where) : []), ...(asks ? row("super.relay.asks", asks) : []), ...(asks || pick ? row("super.relay.pick", pick || t("super.relay.pick.none"), !pick) : []),
-        ...(also.length ? [h("span", {class: "sa-told-k"}, t("super.relay.also")), h("ul", {class: "sa-told-v"}, also.map((line) => h("li", null, line)))] : [])];
+        ...(also.length ? [h("span", {class: "sa-told-k"}, t("super.relay.also")), h("ul", {class: "sa-told-v"}, also.map((line) => h("li", null, MDLITE.line(line))))] : [])];
     }
     const ADVICE_KIND = {read: "super.advice.kind.read", change: "super.advice.kind.change", unclear: "super.advice.kind.unclear"};
     const ADVICE_READING_MORE = {promote: "super.advice.reading.promote", accept: "super.advice.reading.accept", confirm: "super.advice.reading.confirm"};
@@ -2069,9 +2057,9 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (why === "confirm") {
         if (!ADVICE_KIND[advice.verdict]) return null;
         return h("div", {class: "sa-adv sa-adv-pts", title: tip}, h("div", {class: "sa-adv-kind"}, h("i", {class: "sa-adv-mark k-" + advice.verdict, "aria-hidden": "true"}, advice.verdict === "read" ? "\u2713" : advice.verdict === "change" ? "!" : "?"),
-          h("span", {class: "sa-adv-line"}, h("b", null, t(ADVICE_KIND[advice.verdict]) + (reason ? t("super.advice.colon") : "")), reason)), points.length ? h("ul", null, points.map((line) => h("li", null, line))) : null);
+          h("span", {class: "sa-adv-line"}, h("b", null, t(ADVICE_KIND[advice.verdict]) + (reason ? t("super.advice.colon") : "")), MDLITE.line(reason))), points.length ? h("ul", null, points.map((line) => h("li", null, MDLITE.line(line)))) : null);
       }
-      return points.length ? h("div", {class: "sa-adv sa-adv-pts", title: tip}, h("b", null, t("super.advice.points")), h("ul", null, points.map((line) => h("li", null, line)))) : null;
+      return points.length ? h("div", {class: "sa-adv sa-adv-pts", title: tip}, h("b", null, t("super.advice.points")), h("ul", null, points.map((line) => h("li", null, MDLITE.line(line))))) : null;
     }
     function adviceNode(advice, why, key) {
       if (!advice || typeof advice !== "object") return null;
@@ -2081,14 +2069,14 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (advice.state === "reading") return h("div", {class: "sa-adv sa-adv-read", role: "status"}, h("i", {class: "sa-adv-spin"}), t(ADVICE_READING[doc]));
       if (advice.state !== "done" || (advice.verdict !== "pass" && advice.verdict !== "hold")) return null;
       const list = (value) => (Array.isArray(value) ? value.filter((line) => typeof line === "string" && line.trim()).slice(0, 4) : []);
-      const group = (label, lines) => h("div", {class: "sa-adv-grp"}, h("b", null, t(label)), lines.length ? h("ul", null, lines.map((line) => h("li", null, line))) : h("span", {class: "sa-adv-none"}, " " + t("super.advice.none")));
+      const group = (label, lines) => h("div", {class: "sa-adv-grp"}, h("b", null, t(label)), lines.length ? h("ul", null, lines.map((line) => h("li", null, MDLITE.line(line)))) : h("span", {class: "sa-adv-none"}, " " + t("super.advice.none")));
       const chars = Number(advice.chars), total = Number(advice.total), secs = Number(advice.secs);
       const tip = [Number.isFinite(secs) ? t("super.advice.tip.secs", {n: Math.round(secs)}) : "",
         Number.isFinite(chars) && Number.isFinite(total) ? t((total > chars ? ADVICE_CUT : ADVICE_WHOLE)[doc], {n: chars.toLocaleString(), total: total.toLocaleString()}) : "",
         t("super.advice.tip.draft")].filter(Boolean).join("\n");
       const reason = typeof advice.reason === "string" ? advice.reason.trim() : "";
       const head = h("summary", {title: tip}, h("i", {class: "sa-adv-mark " + advice.verdict, role: "img", "aria-label": t(ADVICE_VERDICT[advice.verdict])}, advice.verdict === "pass" ? "\u2713" : "!"),
-        h("span", {class: "sa-adv-line"}, h("b", null, t(ADVICE_VERDICT[advice.verdict]) + (reason ? t("super.advice.colon") : "")), reason), h("span", {class: "sa-adv-chev", "aria-hidden": "true"}, "\u203a"));
+        h("span", {class: "sa-adv-line"}, h("b", null, t(ADVICE_VERDICT[advice.verdict]) + (reason ? t("super.advice.colon") : "")), MDLITE.line(reason)), h("span", {class: "sa-adv-chev", "aria-hidden": "true"}, "\u203a"));
       const box = h("details", {class: "sa-adv", open: adviceOpen.has(key) ? "" : null}, head, group("super.advice.decided", list(advice.decided)), group("super.advice.left", list(advice.left)), group("super.advice.risks", list(advice.risks)));
       box.addEventListener("toggle", () => { if (box.open) adviceOpen.add(key); else adviceOpen.delete(key); });
       return box;
@@ -2096,14 +2084,14 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     // A settled note: one dim line (the avatar, the task, what it was, what happened or the task's words, how long ago) and the stop summary under it.
     function dimRow(one) {
       const mate = mates.find((item) => item.task === one.task);
-      const said_ = firstLine(one.note ? one.note.said : one.page ? one.page.line : ""), receipt = one.entry && one.entry.receipt ? one.entry.receipt : "";
+      const said_ = firstLine(one.note ? (["confirm", "outbox"].includes(one.note.why) ? one.note.said : MDLITE.plain(one.note.said)) : one.page ? one.page.line : ""), receipt = one.entry && one.entry.receipt ? one.entry.receipt : "";
       const line = receipt || said_;
       const was = (one.entry && one.entry.item && one.entry.item.why) || (one.note && one.note.why) || (one.page && one.page.why) || "";  // 1.9.30 (the person): a handled line keeps the name its card had (Requirement stays Requirement); it said "Waits for you" for every wait
       const head = h("div", {class: "sa-fw"}, taskLink(one.task, undefined, undefined, mate || {task: one.task}), h("span", {class: "sa-why"}, one.kind === "wait" && was && WHY[was] ? t(WHY[was]) : t(KIND_WORD[one.kind])),
         h("span", {class: "sa-when", title: one.at ? timeFull(one.at) || timeWords(one.at, true) : ""}, agoOf(one.at)),
         one.moved ? h("span", {class: "sa-nh sa-moved", title: t("super.moved.tip", {task: one.task}), role: "img", "aria-label": t("super.moved.tip", {task: one.task})}, uiIcon("arrow-down", 13))  // H2: the card of this task moved down with news: a mark, the words in the hover, a click goes to the card
           : one.note && !one.note.handled ? null : h("span", {class: "sa-nh"}, t("super.center.handled")));  // 1.10: a note carries the word only when the board says it is handled: Clean up takes exactly the lines that carry it
-      const bub = h("div", {class: "sa-bub nbub"}, head, line ? h("div", {class: "sa-nline", title: line}, line) : null, one.summary ? h("div", {class: "sa-nsum"}, h("b", null, t("super.center.summary") + t("board.colon")), one.summary) : null,
+      const bub = h("div", {class: "sa-bub nbub"}, head, line ? h("div", {class: "sa-nline", title: line}, line) : null, one.summary ? h("div", {class: "sa-nsum"}, h("b", null, t("super.center.summary") + t("board.colon")), MDLITE.line(one.summary)) : null,
         one.advice && one.advice.state === "done" ? adviceNode(one.advice, "", one.key) : null);  // 1.9.20: a settled requirement or plan keeps the advice it had; a line "reading" would say nothing here
       const row = h("div", {class: "sa-row note dim nk-" + one.kind + (one.moved ? " sa-movedrow" : ""), "data-task": one.task, "data-nid": one.key}, SUPERFEED.botAvatar(), bub);
       if (one.moved) row.addEventListener("click", (event) => { if (!event.target.closest("a, button, summary")) jumpTo(one.task); });
@@ -3110,7 +3098,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     // The pop-out's calls (companion.js): the same pieces as the view, never a copy of them.
     const replyFor = (item) => { const entry = item && (REPLIES(item) || SAYS(item)) ? known.get(item.id) : null; return entry && !entry.done ? replyBox(entry) : null; };
     const previewFor = (item) => previewBox(item);
-    const pop = {replyFor, previewFor, snapshot, buttonsFor, sigFor, mainOf, fullOf, asksPerson, why: whyText, extraFor: extraNodes, hasCalls: (item) => callsOf(item).length > 0, prose,
+    const pop = {replyFor, previewFor, snapshot, buttonsFor, sigFor, mainOf, putMain, fullOf, asksPerson, why: whyText, extraFor: extraNodes, hasCalls: (item) => callsOf(item).length > 0, prose,
       taskLink, chat: chatOf, rich: (text) => rich(text), words: (text, blocks) => fill(h("div", {class: "cp-bub"}), text, blocks), send: popSend, front: (task) => { if (options.front) options.front(task || ""); }, watch, subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }};
     if (popUp) {
       const reason = COMPANION.unsupported();

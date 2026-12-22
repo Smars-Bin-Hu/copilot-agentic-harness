@@ -137,7 +137,7 @@ const SUPERGROW = (function () {
     const was = typeof row.before === "string" ? row.before : "", now = typeof row.after === "string" ? row.after : "";
     const tag = tagWords(str(row.tag)), tagWas = str(row.before_tag) && str(row.before_tag) !== str(row.tag) ? tagWords(str(row.before_tag)) : "";
     const where = h("div", {class: "sg-where"}, h("i", null, OP[op] ? t(OP[op]) : op), t(SHELF[shelf] || "super.grow.shelf.rule") + (tag ? " · " + (tagWas ? tagWas + " → " : "") + tag : ""));
-    return h("div", {class: "sg-dif"}, where, was ? h("div", {class: undone ? "sg-a" : "sg-b"}, undone ? now || was : was) : null, now ? h("div", {class: undone ? "sg-b" : "sg-a"}, undone ? was || now : now) : null);
+    return h("div", {class: "sg-dif"}, where, was ? h("div", {class: undone ? "sg-a" : "sg-b"}, MDLITE.line(undone ? now || was : was)) : null, now ? h("div", {class: undone ? "sg-b" : "sg-a"}, MDLITE.line(undone ? was || now : now)) : null);
   }
   // The line for one answer's `home`: the node, or null. Drawn again each time superfeed.js draws the answer; what is open stays open.
   function line(message) {
@@ -151,7 +151,7 @@ const SUPERGROW = (function () {
     const state = change ? stateOf(change, home) : "applied", undone = state === "undone", open = opened.has(change);
     if (!change) return h("div", {class: "sg-home none"}, h("div", {class: "sg-hrow"}, h("div", {class: "sg-sum"}, h("b", null, t("super.grow.home.none"))), ), why ? skipNote(home, why) : null);
     const say = str(home.say).trim(), cnt = wordsOfCounts(obj(home.counts));
-    const sum = h("div", {class: "sg-sum", role: "button", tabindex: "0", "aria-expanded": open ? "true" : "false", title: say}, h("b", null, t(lead)), " " + (say || cnt));
+    const sum = h("div", {class: "sg-sum", role: "button", tabindex: "0", "aria-expanded": open ? "true" : "false", title: MDLITE.plain(say)}, h("b", null, t(lead)), " ", MDLITE.line(say || cnt));
     const toggle = () => { if (opened.has(change)) opened.delete(change); else opened.add(change); redraw(); };
     sum.addEventListener("click", toggle);
     sum.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(); } });
@@ -174,7 +174,7 @@ const SUPERGROW = (function () {
     if (open) out.append(h("div", {class: "sg-diff"}, items.map((one) => itemNode(one, undone))));
     if (busy || bad) return out;  // a call on its way, or one refused: the card stays open
     const keep = undone ? button("super.grow.redo", "super.grow.redo.tip", true, () => changeCall(change, "redo")) : button("super.grow.undo", "super.grow.undo.tip", false, () => changeCall(change, "undo"));
-    return typeof SUPERFOLD === "undefined" ? out : SUPERFOLD.wrap("home:" + change, out, t(lead) + " " + (say || cnt) + (undone ? " · " + t("super.grow.cnt.undone") : ""), [keep], Date.parse(str(home.at)) || 0);
+    return typeof SUPERFOLD === "undefined" ? out : SUPERFOLD.wrap("home:" + change, out, t(lead) + " " + MDLITE.flat(say || cnt) + (undone ? " · " + t("super.grow.cnt.undone") : ""), [keep], Date.parse(str(home.at)) || 0);
   }
   // A string that changes when what the line draws changes (superfeed.js adds it to the sign of an answer).
   const sig = (message) => { const home = obj(message && message.home); return JSON.stringify([home.change, home.say, home.state, home.counts, list(home.skipped).length, list(home.items).length, home.redo_of, list(home.fixed_by)]); };

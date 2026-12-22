@@ -135,7 +135,7 @@ const AUTORUN = (function () {
     const seconds = secondsOf(item.start, item.end || asOf);
     const tr = h("tr", {tabindex: "0", role: "button", title: t("desk.autorun.row.tip"), "data-call": item.call},
       h("td", {class: "n"}, item.step === null || item.step === undefined ? t("desk.autorun.row.nostep") : item.step),
-      h("td", {class: "t", title: item.text}, item.text), h("td", {class: "m opt", title: item.model}, item.model), h("td", null, resultTag(stopping && item.result === "running" ? "stopping" : item.result)),
+      h("td", {class: "t", title: MDLITE.plain(item.text)}, MDLITE.line(item.text)), h("td", {class: "m opt", title: item.model}, item.model), h("td", null, resultTag(stopping && item.result === "running" ? "stopping" : item.result)),
       h("td", {class: "num opt", title: t("desk.autorun.held.tip")}, item.held || ""), h("td", {class: "num opt", title: t("desk.autorun.denied.tip")}, item.denied || ""),
       h("td", {class: "num"}, seconds === null ? "-" : clock(seconds)), h("td", {class: "num opt"}, item.credits === null || item.credits === undefined ? "" : credits(item.credits)));
     const open = () => { if (watching.onTrace) watching.onTrace(item); };
@@ -198,7 +198,7 @@ const AUTORUN = (function () {
     const segs = segments(card);
     const count = (state) => segs.filter((seg) => seg.state === state).length;
     const words = ["done", "running", "parked", "not_verified", "dropped", "todo"].filter((state) => count(state)).map((state) => t("desk.sa.run.seg." + state, {n: count(state)})).join(", ");
-    const tip = [t("desk.sa.run.bar", {n: segs.length, words}), Array.isArray(card.steps) ? card.steps.map((step) => t("desk.sa.run.step", {n: step.n, state: step.state === "dropped" && step.reason ? t("desk.sa.run.state.dropped.why", {why: step.reason}) : t("desk.sa.run.state." + (STATES[step.state] !== undefined ? step.state : "todo"))}) + (step.needs && step.needs.length ? " · " + t("desk.sa.run.needs", {n: step.needs.join(", ")}) : "")).join("\n") : "",
+    const tip = [t("desk.sa.run.bar", {n: segs.length, words}), Array.isArray(card.steps) ? card.steps.map((step) => t("desk.sa.run.step", {n: step.n, state: step.state === "dropped" && step.reason ? t("desk.sa.run.state.dropped.why", {why: MDLITE.flat(step.reason)}) : t("desk.sa.run.state." + (STATES[step.state] !== undefined ? step.state : "todo"))}) + (step.needs && step.needs.length ? " · " + t("desk.sa.run.needs", {n: step.needs.join(", ")}) : "")).join("\n") : "",
       t("desk.autorun.n.done.tip") + t("board.colon") + (card.done || 0) + " / " + t("desk.autorun.n.parked.tip") + t("board.colon") + (card.parked || 0) + " / " + t("desk.autorun.n.left.tip") + t("board.colon") + (card.left || 0)].filter(Boolean).join("\n");
     const many = segs.length > 24;  // a long plan: one thin bar in parts, not a pill each
     return h("span", {class: "ar-segs" + (many ? " many" : ""), role: "img", tabindex: "0", "aria-label": t("desk.sa.run.bar", {n: segs.length, words}), title: tip}, segs.map((seg) => h("i", {class: STATES[seg.state] || null})));
@@ -214,15 +214,15 @@ const AUTORUN = (function () {
     const list = Array.isArray(card.questions) ? card.questions : [];
     const n = list.length ? list.filter((item) => !item.answered).length : card.questions_open || 0;
     if (!n || (!open && list.length)) return null;  // at the end the questions are listed under the head: their count is said there, once (RULES 6)
-    const asked = list.filter((item) => !item.answered), tip = [t("desk.sa.run.q.tip"), ...asked.slice(0, 8).map((item, i) => (i + 1) + " · " + whereOf(item) + t("board.colon") + oneLine(item.text, 90)), asked.length > 8 ? t("desk.aq.more", {n: asked.length - 8}) : ""].filter(Boolean).join("\n");  // 50 questions are not 50 lines of a hover
+    const asked = list.filter((item) => !item.answered), tip = [t("desk.sa.run.q.tip"), ...asked.slice(0, 8).map((item, i) => (i + 1) + " · " + whereOf(item) + t("board.colon") + oneLine(MDLITE.flat(item.text), 90)), asked.length > 8 ? t("desk.aq.more", {n: asked.length - 8}) : ""].filter(Boolean).join("\n");  // 50 questions are not 50 lines of a hover
     return h("span", {class: "ar-qm", tabindex: "0", title: tip}, h("i", {class: "qd"}), t(n === 1 ? "desk.sa.run.q.one" : "desk.sa.run.q", {n}));
   }
   const whereOf = (item) => (item.checkpoint ? t("desk.sa.run.q.check", {n: item.checkpoint}) : item.step ? t("desk.sa.run.step.short", {n: item.step}) : t("desk.sa.run.q.task"));
   function workerRow(one, card) {
     const files = Array.isArray(one.files) ? one.files : [];
-    const tip = [t("desk.sa.run.step", {n: one.step, state: one.text || ""}), [one.of ? t("desk.sa.run.worker.of", {i: one.worker || 1, n: one.of}) : "", one.model || "", typeof one.seconds === "number" ? clock(one.seconds) : ""].filter(Boolean).join(" · "),
+    const tip = [t("desk.sa.run.step", {n: one.step, state: MDLITE.flat(one.text)}), [one.of ? t("desk.sa.run.worker.of", {i: one.worker || 1, n: one.of}) : "", one.model || "", typeof one.seconds === "number" ? clock(one.seconds) : ""].filter(Boolean).join(" · "),
       files.length ? t("desk.sa.run.files", {files: files.join(", ")}) : "", one.needs && one.needs.length ? t("desk.sa.run.needs.tip", {n: one.needs.join(", ")}) : ""].filter(Boolean).join("\n");
-    return h("div", {class: "ar-row", tabindex: "0", title: tip}, h("span", {class: "dot go"}), h("span", {class: "t"}, (one.step !== undefined && one.step !== null ? one.step + " " : "") + (one.text || "")),
+    return h("div", {class: "ar-row", tabindex: "0", title: tip}, h("span", {class: "dot go"}), h("span", {class: "t"}, (one.step !== undefined && one.step !== null ? one.step + " " : ""), MDLITE.line(one.text)),
       one.needs && one.needs.length ? h("span", {class: "tag hot", title: t("desk.sa.run.needs.tip", {n: one.needs.join(", ")})}, t("desk.sa.run.needs", {n: one.needs.join(", ")})) : null,
       files.length ? h("span", {class: "sub"}, t(files.length === 1 ? "desk.sa.run.nfiles.one" : "desk.sa.run.nfiles", {n: files.length})) : null,
       h("span", {class: "tm"}, typeof one.seconds === "number" ? clock(one.seconds) : ""));
@@ -281,7 +281,7 @@ const AUTORUN = (function () {
       const list = AUTOQ.ordered(state), at = list.findIndex((item) => item.id === state.cur);
       win.nav(at, list.length);
       for (const row of rail.querySelectorAll(".qa-i")) { const item = state.items.find((one) => one.id === row.dataset.id); row.classList.toggle("done", Boolean(item) && AUTOQ.has(state.drafts[item.id])); }
-      for (const option of pick.options) { const item = state.items.find((one) => one.id === option.value); if (item) option.textContent = item.id + (AUTOQ.has(state.drafts[item.id]) ? " ✓" : "") + " · " + oneLine(item.text, 36); }
+      for (const option of pick.options) { const item = state.items.find((one) => one.id === option.value); if (item) option.textContent = item.id + (AUTOQ.has(state.drafts[item.id]) ? " ✓" : "") + " · " + oneLine(MDLITE.flat(item.text), 36); }
     }
     function paintRail() {
       const c = AUTOQ.counts(state);
@@ -295,8 +295,8 @@ const AUTORUN = (function () {
       for (const group of AUTOQ.groups(state)) {
         out.push(h("div", {class: "qa-grp"}, groupLabel(group.key)));
         for (const item of group.items) {
-          const row = h("button", {type: "button", class: "qa-i" + (item.id === state.cur ? " cur" : "") + (AUTOQ.has(state.drafts[item.id]) ? " done" : ""), "data-id": item.id, title: item.text, "aria-current": item.id === state.cur ? "true" : null},
-            h("span", {class: "qa-dot", "aria-hidden": "true"}), h("span", {class: "qa-tx"}, h("span", {class: "qa-id"}, item.id), item.text));
+          const row = h("button", {type: "button", class: "qa-i" + (item.id === state.cur ? " cur" : "") + (AUTOQ.has(state.drafts[item.id]) ? " done" : ""), "data-id": item.id, title: MDLITE.plain(item.text), "aria-current": item.id === state.cur ? "true" : null},
+            h("span", {class: "qa-dot", "aria-hidden": "true"}), h("span", {class: "qa-tx"}, h("span", {class: "qa-id"}, item.id), MDLITE.flat(item.text)));
           row.addEventListener("click", () => go(item.id));
           out.push(row);
         }
@@ -316,7 +316,7 @@ const AUTORUN = (function () {
       const draft = AUTOQ.draft(state, item.id), list = AUTOQ.ordered(state, true), at = list.findIndex((one) => one.id === item.id);
       const where = h("div", {class: "qa-where"}, h("span", {class: "tag hot", tabindex: "0", title: [whereOf(item), item.leaning && item.leaning.length ? t("desk.sa.run.leaning", {n: item.leaning.join(", ")}) : ""].filter(Boolean).join("\n")}, whereOf(item)), h("span", null, t("desk.aq.of", {id: item.id, i: at + 1, n: list.length})));
       const options = (item.options || []).map((option, index) => {
-        const chip = h("button", {type: "button", class: "chip" + (draft.option === index ? " on" : ""), role: "radio", "aria-checked": String(draft.option === index), title: option.tip || null}, option.label || String(option));
+        const chip = h("button", {type: "button", class: "chip" + (draft.option === index ? " on" : ""), role: "radio", "aria-checked": String(draft.option === index), title: MDLITE.plain(option.tip) || null}, MDLITE.line(option.label || String(option)));
         chip.addEventListener("click", () => { AUTOQ.setOption(state, item.id, index); save(); for (const c of chips.children) { const on = c === chip && c.getAttribute("aria-checked") !== "true"; c.classList.toggle("on", on); c.setAttribute("aria-checked", String(on)); } paintCounts(); });
         return chip;
       });
@@ -332,7 +332,7 @@ const AUTORUN = (function () {
         event.preventDefault();
         if (AUTOQ.move(state, 1)) { paintRail(); paintPane(true); } else send.focus();
       });
-      pane.replaceChildren(...[where, h("div", {class: "qa-q"}, item.text), item.why ? h("div", {class: "qa-why"}, t("desk.aq.why", {why: item.why})) : null, options.length ? chips : null, area,
+      pane.replaceChildren(...[where, h("div", {class: "qa-q"}, MDLITE.line(item.text)), item.why ? h("div", {class: "qa-why"}, MDLITE.line(t("desk.aq.why", {why: item.why}))) : null, options.length ? chips : null, area,
         h("div", {class: "qa-hint"}, h("span", {title: t("desk.aq.box.tip")}, h("kbd", null, "⌘/Ctrl"), "+", h("kbd", null, "↵"), " " + t("desk.aq.next.key")), used)].filter(Boolean));
       pane.scrollTop = 0;
       if (focus) { try { area.focus({preventScroll: true}); } catch (error) { /* a node that is not on screen */ } }
@@ -372,7 +372,7 @@ const AUTORUN = (function () {
       open.addEventListener("click", () => openAnswers(card.task));
       out.push(h("div", {class: "ar-qbar"}, h("b", {class: "ar-qn"}, t(list.length === 1 ? "desk.sa.run.qs.one" : "desk.sa.run.qs", {n: list.length})), c.filled ? h("span", {class: "sub ar-qf"}, t("desk.aq.filled", {n: c.filled})) : null,
         h("span", {class: "ar-prog", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": String(c.open), "aria-valuenow": String(c.filled), tabindex: "0", title: t("desk.aq.bar.tip", {n: c.filled, total: c.open})}, h("i", {style: "width:" + (c.open ? (100 * c.filled / c.open).toFixed(1) : 0) + "%"})),
-        notVerified.length ? h("span", {class: "sub ar-nv", tabindex: "0", title: notVerified.map((step) => t("desk.sa.run.nv.one", {n: step.n, text: step.text || "", needs: (step.needs || []).join(", ")})).join("\n")}, t(notVerified.length === 1 ? "desk.sa.run.nv.single" : "desk.sa.run.nv", {n: notVerified.length})) : null, open));
+        notVerified.length ? h("span", {class: "sub ar-nv", tabindex: "0", title: notVerified.map((step) => t("desk.sa.run.nv.one", {n: step.n, text: MDLITE.flat(step.text), needs: (step.needs || []).join(", ")})).join("\n")}, t(notVerified.length === 1 ? "desk.sa.run.nv.single" : "desk.sa.run.nv", {n: notVerified.length})) : null, open));
     }
     if (held.length) {
       const sent = h("div", {class: "ar-sent", "data-action": "autorun answers"}, h("span", {class: "ar-sent-t"}, t(held.length === 1 ? "desk.aq.held.one" : "desk.aq.held", {n: held.length})), h("span", {class: "ar-sp"}), h("div", {class: "dz-slot"}));
@@ -408,7 +408,7 @@ const AUTORUN = (function () {
     const view = h("button", {type: "button", class: "act hl-view", title: t("desk.autorun.blocked.view.tip")}, t("desk.autorun.blocked.view"));
     view.addEventListener("click", () => viewCommand(item));
     return h("div", {class: "hl-row"}, h("div", {class: "hl-main"}, h("span", {class: "hl-step"}, t("desk.autorun.blocked.step", {n: item.step})),
-      item.why ? h("span", {class: "hl-why"}, t("desk.autorun.blocked.why", {why: item.why})) : null, h("code", {class: "hl-cmd"}, item.command)),
+      item.why ? h("span", {class: "hl-why"}, MDLITE.line(t("desk.autorun.blocked.why", {why: item.why}))) : null, h("code", {class: "hl-cmd"}, item.command)),
       h("div", {class: "hl-go"}, view, item.ask ? askButton(card, item) : null));
   }
   function blockedNode(card) {
@@ -440,7 +440,7 @@ const AUTORUN = (function () {
       out.push(h("p", {class: "ar-warn"}, tag("⚠", "warn"), " ", Object.prototype.hasOwnProperty.call(TEXT, key) ? t(key, {seen: start.model_seen || "-", wanted: start.model_wanted || "-"}) : code));
     }
     for (const note of card.notes || []) out.push(h("p", {class: "ar-warn"}, plainWords(note)));
-    if (!on && card.stopped) out.push(h("p", {class: "ar-why"}, h("b", null, t("desk.autorun.why", {why: plainWords(card.stopped.text)})), card.stopped.detail ? h("span", {class: "sub"}, " · " + card.stopped.detail) : null));
+    if (!on && card.stopped) out.push(h("p", {class: "ar-why"}, h("b", null, t("desk.autorun.why", {why: plainWords(card.stopped.text)})), card.stopped.detail ? h("span", {class: "sub"}, " · ", MDLITE.line(card.stopped.detail)) : null));
     if (!on && card.stopping) out.push(h("p", {class: "ar-why sub"}, card.stopping.step ? t("desk.sa.run.ending", {n: card.stopping.step}) : t("desk.sa.run.ending.any")));
     if (!on && card.again) out.push(h("p", {class: "sub ar-last"}, lastNamed(card.again) ? t("desk.sa.run.last", pickWords(card.again)) : t("desk.sa.run.last.harness")));
     if (!on) { const blocked = blockedNode(card); if (blocked) out.push(blocked); }

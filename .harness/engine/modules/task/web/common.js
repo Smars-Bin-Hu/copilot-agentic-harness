@@ -295,7 +295,7 @@ function waitText(row) {
 function waitTip(row) {
   const ask = row.ask && typeof row.ask === "object" ? row.ask : null;
   const own = String(row.waiting_tip || (ask && (ask.message || ask.command)) || "").trim();
-  if (own) return own;
+  if (own) return ["question", "asking"].includes(row.waiting_why) || (ask && ask.kind === "question") ? MDLITE.plain(own) : own;  // words are shown without their marks, a command as it is
   return row.waiting_why === "asking" && Object.prototype.hasOwnProperty.call(TEXT, "desk.wait.asking") ? t("desk.wait.asking") : "";
 }
 // 1.8.5: a small turning circle (CSS, still under reduced motion), for "starting", "being created" and a button whose request has not come back.
@@ -338,7 +338,7 @@ function confirmedTag(row, live) {
   const guard = live !== false && row.status === "open" && row.chat && row.chat.guard;  // (hook extension) the board did not send, or stopped the turn: the harness could not judge the calls
   if (guard && ["off", "nostart"].includes(guard.state)) { const node = tag(t("waits.notsent"), "hot"); node.title = guard.reason || ""; return node; }  // B1, B2: the yellow card of the task page
   if (guard && ["lost", "unjudged"].includes(guard.state)) { const node = tag(t("waits.error"), "bad"); node.title = guard.reason || ""; return node; }
-  if (info.state === "error") { const node = tag(info.word, "bad"); node.title = errorWords(row); return node; }
+  if (info.state === "error") { const node = tag(info.word, "bad"); node.title = MDLITE.plain(errorWords(row)); return node; }
   if (info.state === "waiting") {
     const held = heldCall(row), node = tag(info.word, "hot" + (held ? " held" : ""));
     node.title = [held ? t("board.win.rail.s.held") : "", waitText(row), waitTip(row)].filter(Boolean).join("\n");
@@ -1006,6 +1006,50 @@ const MDLITE = (function () {
       return "";
     });
   }
-  return {blocks, spans};
+  // One line of an agent's words (a title, an option, a reason): **bold**, *italic*, _italic_, ~~strike~~, `code`, [text](url). One pass with one pattern; only a mark may stand inside a mark, so a long text costs a long
+  // text. A link is a link only for http(s) or a page of the board; any other url is shown as text. A star or an underscore inside a name, a path or `COUNT(*)` stays. `words(text)`: the nodes for the plain parts (Super links
+  // task names there); `code`, `link`: the classes. Everything is a node with textContent: no HTML passes.
+  const MARK = /\*\*([\s\S]+?)\*\*|`([^`\n]+)`|\[([^\]\n]{1,500})\]\(([^)\s]+)\)|~~(?=\S)([^\n]{1,2000}?)~~|(?<![\w*/.\\])\*(?=[^\s*).,;/])([^*\n]{0,2000}[^\s*(])\*(?![\w*])|(?<![\w/.\\*])_(?=[^\s_])([^_\n]{0,2000}[^\s_])_(?![\w/.*])/g;
+  const HEAD = /^[ \t]*#{1,6}[ \t]+/gm;
+  const safeUrl = (url) => /^https?:\/\//i.test(url) || /^\/task\//.test(url);
+  function line(text, opts, depth) {
+    const put = (opts && opts.words) || ((part) => [part]), source = String(text || "").replace(HEAD, ""), out = [];
+    const inner = (part) => (depth ? [part.trim()] : line(part.trim(), opts, 1));
+    let at = 0;
+    for (const found of source.matchAll(MARK)) {
+      if (found.index > at) out.push(...put(source.slice(at, found.index)));
+      if (found[1] !== undefined) out.push(h("b", null, ...inner(found[1])));
+      else if (found[2] !== undefined) out.push(h("code", {class: (opts && opts.code) || null}, found[2]));
+      else if (found[3] !== undefined) out.push(safeUrl(found[4]) ? h("a", {href: found[4], target: "_blank", rel: "noopener", class: (opts && opts.link) || null}, found[3]) : found[3] + (found[3] === found[4] ? "" : " (" + found[4] + ")"));
+      else if (found[5] !== undefined) out.push(h("s", null, ...inner(found[5])));
+      else out.push(h("em", null, ...inner(found[6] !== undefined ? found[6] : found[7])));
+      at = found.index + found[0].length;
+    }
+    if (at < source.length) out.push(...put(source.slice(at)));
+    return out;
+  }
+  // The same words where only plain text can stand (a hover, an <option>, a button): the marks go, the words, the lines and the code stay.
+  const unmark = (text, depth) => text.replace(HEAD, "").replace(MARK, (all, b, code, label, url, s, i, u) => { if (code !== undefined) return code; if (label !== undefined) return label; const part = [b, s, i, u].find((one) => one !== undefined); return depth ? part : unmark(part, 1); });
+  const FENCED = /^[ \t]*(```|~~~)[^\n]*\n([\s\S]*?)(?:^[ \t]*\1[ \t]*$\n?|$(?![\s\S]))/gm;
+  const RULED = /^[ \t]*\|?[ \t]*:?-{2,}:?[ \t]*(?:\|[ \t]*:?-{2,}:?[ \t]*)*\|?[ \t]*(?:\n|$)/gm;
+  const RULE1 = /\|(?:[ \t]*:?-{3,}:?[ \t]*\|)+/g;  // the same line of a table in words the server already put on one line
+  const bare = (part) => unmark(part.replace(RULED, "").replace(RULE1, "|"));
+  function plain(text) {
+    const source = String(text || ""), out = [];
+    let at = 0;
+    for (const found of source.matchAll(FENCED)) { out.push(bare(source.slice(at, found.index)), found[2]); at = found.index + found[0].length; }
+    out.push(bare(source.slice(at)));
+    return out.join("").trim();
+  }
+  // ... and on one line, for a row that is cut: list marks go, a code block is left out (unless it is all there is).
+  const flat = (text) => { const join = (one) => plain(one).replace(/^[ \t]*(?:[-*+]|\d+\.)[ \t]+/gm, "").split(/\s+/).join(" ").trim(); return join(String(text || "").replace(/```[\s\S]*?```/g, " ")) || join(text); };
+  // The words in `node`: with their tree (`tree`: mdtree.py) as blocks, else as `line` draws them. `.sa-md` (ui.css) is the look of the blocks.
+  function fill(node, text, tree, place) {
+    const has = Array.isArray(tree) && tree.length > 0;
+    node.classList.toggle("sa-md", has);
+    node.replaceChildren(...(has ? h("div", null, blocks(tree, place)).childNodes : line(text)));
+    return node;
+  }
+  return {blocks, spans, line, plain, flat, fill};
 })();
 

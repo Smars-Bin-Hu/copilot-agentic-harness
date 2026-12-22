@@ -42,7 +42,7 @@
     const total = ev.totals;
     const facts = total.facts || {};
     const nodes = [];
-    if (found && found.summary) nodes.push(h("p", {class: "pfp-summary"}, found.summary));
+    if (found && found.summary) nodes.push(h("p", {class: "pfp-summary"}, MDLITE.line(found.summary)));
     else if (review && !found) nodes.push(h("p", {class: "sub"}, t("report.perf.waiting")));
     else if (!review) nodes.push(h("p", {class: "sub"}, t("report.perf.live")));
     if (!found && total.quiet) nodes.push(h("p", {class: "sub"}, t("report.perf.quiet")));
@@ -145,9 +145,9 @@
       items.map((item) => {
         const segs = (item.segments || []).map((id) => [id, (ev.segments || {})[id]]).filter(([, seg]) => seg);
         return h("details", {class: "pf-finding"},
-          h("summary", null, tag(t("report.perf.confidence." + item.confidence), item.confidence === "certain" ? "" : "soft"), " ", h("b", null, item.title || ""),
+          h("summary", null, tag(t("report.perf.confidence." + item.confidence), item.confidence === "certain" ? "" : "soft"), " ", h("b", null, MDLITE.line(item.title)),
             segs.map(([id, seg]) => h("span", {class: "sub pf-seg", title: seg.what}, " · " + (["waste", "cold"].includes(seg.verdict) ? t("report.perf.segment", {span: seg.span || id, aiu: amount(seg.aiu), time: clock(seg.work_s)}) : seg.span || id)))),
-          item.why ? h("p", null, item.why) : null,
+          item.why ? h("p", null, MDLITE.line(item.why)) : null,
           chainOf(item.chain),
           (item.evidence || []).length ? [h("p", {class: "sub"}, t("report.perf.evidence")), evidence(item.evidence)] : null);
       }))));
@@ -160,8 +160,8 @@
       h("div", {class: "pf-crit-head"}, h("b", null, "P" + item.prompt)),
       h("div", {class: "pf-crit-grid"},
         h("span", {class: "sub"}, t("report.perf.critique.original")), h("blockquote", null, item.original),
-        h("span", {class: "sub"}, t("report.perf.critique.problem")), h("p", null, item.problem || ""),
-        h("span", {class: "sub"}, t("report.perf.critique.better")), h("blockquote", {class: "pf-better"}, item.better || "")))));
+        h("span", {class: "sub"}, t("report.perf.critique.problem")), h("p", null, MDLITE.line(item.problem)),
+        h("span", {class: "sub"}, t("report.perf.critique.better")), h("blockquote", {class: "pf-better"}, MDLITE.line(item.better))))));
   }
 
   function suggestions() {
@@ -171,9 +171,9 @@
     const groups = OWNERS.map((name) => [name, list.filter((item) => ownerOf(item.for) === name)]).filter(([, items]) => items.length);
     return card(t("report.perf.suggestions"), groups.map(([name, items]) => h("section", {class: "pf-group"}, h("h3", null, owner(name)),
       h("ol", {class: "pf-list"}, items.map((item) => h("li", null,
-        h("div", {class: "pf-line"}, tag(t("report.perf.priority." + item.priority), item.priority === "high" ? "hot" : ""), h("span", null, item.what)),
+        h("div", {class: "pf-line"}, tag(t("report.perf.priority." + item.priority), item.priority === "high" ? "hot" : ""), h("span", null, MDLITE.line(item.what))),
         item.file ? h("p", {class: "sub"}, h("code", null, item.file)) : null,
-        item.why ? h("p", {class: "sub"}, item.why) : null))))));
+        item.why ? h("p", {class: "sub"}, MDLITE.line(item.why)) : null))))));
   }
 
   function timeline() {
@@ -200,7 +200,7 @@
     const box = h("details", {class: "pf-facts"}, h("summary", null, t("report.perf.facts") + " · " + list.length, " ", h("span", {class: "sub", title: t("report.perf.facts.hint")}, "ⓘ")),
       h("ol", {class: "pf-list"}, list.map((item) => h("li", null,
         h("div", {class: "pf-line"}, tag(t("report.perf.fact." + item.fact), ["failed", "refused", "retry", "repeat", "cold"].includes(item.fact) ? "hot" : ""), h("code", null, item.id),
-          h("span", {class: "sub"}, "P" + item.prompt), item.agent ? tag(item.agent) : null, h("span", null, item.note)),
+          h("span", {class: "sub"}, "P" + item.prompt), item.agent ? tag(item.agent) : null, h("span", null, MDLITE.line(item.note))),
         item.calls.length ? evidence(item.calls) : null))));
     return card("", box);
   }

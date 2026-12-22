@@ -170,15 +170,17 @@ const reply = (path, body) => new Promise((ok, no) => posts.push({path, body, ok
 const SERVE = {post: reply, call: (path, body) => reply(path, body)};
 const document = {hidden: false, body: h("body"), addEventListener() {}, documentElement: {lang: "en"}};
 const settle = () => new Promise((r) => setImmediate(r));
+const copyCommand = () => {};
+const MDLITE = (() => { const all = fs.readFileSync(W + "/common.js", "utf8"), from = all.indexOf("const MDLITE = "); return new Function("h", "t", "copyCommand", all.slice(from, all.indexOf("\n})();", from) + 6) + "\nreturn MDLITE;")(h, t, copyCommand); })();  // the board's own
 const uiIcon = (name, size) => h("svg", {class: "ico " + name});  // 1.9.2 (R3): the result of a row is an icon
 function load(file, name, extra) {
-  const make = new Function("h", "t", "clock", "when", "SERVE", "document", "SUPERFEED", "TEXT", "Date", "uiIcon", "timeWords", "timeFull", "timeSpan", fs.readFileSync(W + "/" + file, "utf8") + "\nreturn " + name + ";");
-  return make(h, t, clock, when, SERVE, document, extra || {}, TEXT, Date, uiIcon, timeWords, timeFull, timeSpan);
+  const make = new Function("h", "t", "clock", "when", "SERVE", "document", "SUPERFEED", "TEXT", "Date", "uiIcon", "timeWords", "timeFull", "timeSpan", "MDLITE", fs.readFileSync(W + "/" + file, "utf8") + "\nreturn " + name + ";");
+  return make(h, t, clock, when, SERVE, document, extra || {}, TEXT, Date, uiIcon, timeWords, timeFull, timeSpan, MDLITE);
 }
 function loadWith(file, name, globals) {
   const names = Object.keys(globals);
-  const make = new Function("h", "t", "clock", "when", "SERVE", "document", "timeWords", "timeFull", "timeSpan", ...names, fs.readFileSync(W + "/" + file, "utf8") + "\nreturn " + name + ";");
-  return make(h, t, clock, when, SERVE, document, timeWords, timeFull, timeSpan, ...names.map((key) => globals[key]));
+  const make = new Function("h", "t", "clock", "when", "SERVE", "document", "timeWords", "timeFull", "timeSpan", "MDLITE", ...names, fs.readFileSync(W + "/" + file, "utf8") + "\nreturn " + name + ";");
+  return make(h, t, clock, when, SERVE, document, timeWords, timeFull, timeSpan, MDLITE, ...names.map((key) => globals[key]));
 }
 """
 

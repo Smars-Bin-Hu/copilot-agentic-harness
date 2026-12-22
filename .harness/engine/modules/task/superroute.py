@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import functools
 from typing import Any, Dict, List, Optional
 
 from . import mdtree
@@ -87,24 +86,7 @@ def cut(words: str, limit: int) -> str:
     return words if len(words) <= limit else words[: limit - 1].rstrip() + "…"
 
 
-@functools.lru_cache(maxsize=512)
-def _blocks(text: str) -> List[Dict[str, Any]]:
-    found = mdtree.parse(text)["blocks"]
-    while found and found[-1].get("t") == "code" and not str(found[-1].get("text") or "").strip():
-        found.pop()  # a code fence left empty at the end: what stays when the proposals block was cut out of it
-    return found
-
-
-def blocks_of(text: Any) -> List[Dict[str, Any]]:
-    """The words as the tree the page draws (mdtree, as the Live tab of a task gets it), so the super view draws headings, lists, code and tables. Parsed once per text: the talk is read every few seconds and its
-    words rarely change. The list is shared: read it, never change it."""
-    return _blocks(text) if isinstance(text, str) and text.strip() else []
-
-
-def drawn(entry: Dict[str, Any], key: str = "text", into: str = "blocks") -> Dict[str, Any]:
-    """A copy of the entry with the tree of its words under `into`; the entry itself when it has no words."""
-    found = blocks_of(entry.get(key))
-    return {**entry, into: found} if found else entry
+blocks_of, drawn = mdtree.blocks_of, mdtree.drawn  # the tree of a text, as the page draws it
 
 
 def said_of(link: Any, task: str, limit: int = MAX_SAID) -> str:

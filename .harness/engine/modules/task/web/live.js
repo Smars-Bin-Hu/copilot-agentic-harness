@@ -316,9 +316,11 @@ const LIVE = (function () {
         rec.face = FACES.agentFace();
         Status.card(rec.face, () => ({sig: rec.hx, build: () => h("div", {class: "tk-said"}, h("div", {class: "st-head"}, t(rec.ag ? "desk.faces.agent" : "desk.faces.hx")), h("div", {class: "sub"}, t("desk.faces.kind." + rec.hx)))}), t(rec.ag ? "desk.faces.agent" : "desk.faces.hx"));
         rec.face.removeAttribute("title");
-        rec.bub = h("button", {type: "button", class: "hx-bub", "aria-expanded": "false"}, h("span", {class: "hx-k"}, FACES.kindIcon(rec.hx, 14)), h("span", {class: "hx-t"}, rec.mtx));
+        rec.bub = h("div", {role: "button", tabindex: "0", class: "hx-bub", "aria-expanded": "false"}, h("span", {class: "hx-k"}, FACES.kindIcon(rec.hx, 14)), h("span", {class: "hx-t"}, rec.mtx));
         Status.card(rec.bub, () => ({sig: rec.hx, build: () => h("div", {class: "tk-said"}, h("div", {class: "st-head"}, t(rec.ag ? "desk.faces.agent" : "desk.faces.hx")), h("div", {class: "sub"}, t("desk.faces.kind." + rec.hx)), h("div", {class: "sub"}, t("desk.faces.open")))}), "");
-        rec.bub.addEventListener("click", () => { rec.mopen = !rec.mopen; paintMe(rec); });
+        const flip = () => { rec.mopen = !rec.mopen; paintMe(rec); };  // opened, the words have links and Copy buttons of their own: a press on one, or a selection, does not fold them
+        rec.bub.addEventListener("click", (event) => { if (!event.target.closest("a, button, .path") && !(rec.mopen && String(getSelection()))) flip(); });
+        rec.bub.addEventListener("keydown", (event) => { if (event.target === rec.bub && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); flip(); } });
         rec.mfiles = h("div", {hidden: ""}); rec.mall = h("span", {hidden: ""});  // the person's bubble has these; here they stay empty
         body.append(rec.bub);
         li.prepend(rec.face);
@@ -650,7 +652,10 @@ const LIVE = (function () {
       const words = typeof item.shown === "string" && item.shown ? item.shown : said.shown || said.text;  // 1.9.9: New task's first message: the person's words only; W9-12: a go-on message in the page's language
       rec.sent = !(typeof item.shown === "string" && item.shown) && said.shown ? said.text : "";  // ... and its text as sent, in the bubble's hover card
       rec.face.setAttribute("aria-label", (rec.su ? t("super.name") : rec.hx ? t(rec.ag ? "desk.faces.agent" : "desk.faces.hx") : t("menu.you")) + t("board.colon") + words.slice(0, 200));
-      setText(rec.mtx, words + (item.cut ? " \u2026" : ""));
+      rec.words = words + (item.cut ? " \u2026" : "");
+      rec.tree = (rec.su || rec.ag) && st.draw && item.blocks && (words === item.text || words === item.shown) ? item.blocks : null;  // the super agent's and an agent's words are laid out; the person's stay as typed
+      rec.mdrawn = "";
+      if (!rec.tree) { rec.mtx.classList.remove("sa-md"); setText(rec.mtx, rec.ag || rec.su ? MDLITE.plain(rec.words) : rec.words); }
       FACES.stampOf(rec.at, item.t0);
       if (rec.hx) rec.bub.title = "";
       rec.mfiles.hidden = !item.files;
@@ -697,18 +702,27 @@ const LIVE = (function () {
       rec.line.tabIndex = can ? 0 : -1;
       if (rec.open && can && rec.fetched !== JSON.stringify(item)) fetchCall(rec);  // the call changed while it is open (it ended, it failed): ask again; the page keeps what it shows meanwhile
     } else if (item.k === "err") {
-      setText(rec.tx, item.text || t("waits.error.none"));
+      rec.tx.replaceChildren(...MDLITE.line(item.text || t("waits.error.none")));
     } else if (item.k === "ask") {
       paintAsk(rec, item);
     } else if (item.k === "note") {
       const k = (n) => (n >= 1000 ? Math.round(n / 1000) + "k" : String(n));
-      setText(rec.tx, item.kind === "compact" ? (typeof item.before === "number" && typeof item.after === "number" ? t("desk.live.compact.sizes", {before: k(item.before), after: k(item.after)}) : t("desk.live.compact")) : item.text || "");
+      setText(rec.tx, item.kind === "compact" ? (typeof item.before === "number" && typeof item.after === "number" ? t("desk.live.compact.sizes", {before: k(item.before), after: k(item.after)}) : t("desk.live.compact")) : MDLITE.plain(item.text));
     } else {
       paintThought(rec, item);
     }
   }
 
+  function drawMe(rec) {  // the tree of the words: whole in the super agent's bubble; an agent's dashed bubble is one plain line until it is opened
+    const how = rec.ag && !rec.mopen ? "line" : "tree";
+    if (!rec.tree || rec.mdrawn === how) return;
+    rec.mdrawn = how;
+    rec.mtx.classList.toggle("sa-md", how === "tree");
+    if (how === "line") setText(rec.mtx, MDLITE.flat(rec.words));
+    else rec.mtx.replaceChildren(...[st.draw(rec.tree), rec.item.cut ? h("p", {class: "thk-cut"}, t("desk.live.cut")) : null].flat(Infinity).filter(Boolean));
+  }
   function paintMe(rec) {  // three lines, or all of them; the button only when there is more than three lines
+    drawMe(rec);
     if (rec.hx) {  // the harness's bubble: one line until it is clicked
       rec.el.classList.toggle("is-open", Boolean(rec.mopen));
       rec.bub.setAttribute("aria-expanded", String(Boolean(rec.mopen)));
@@ -728,8 +742,8 @@ const LIVE = (function () {
     const wait = item.st === "wait";
     for (const name of ["wait", "done", "skip"]) rec.el.classList.toggle("is-" + name, item.st === name);
     setText(rec.say, wait ? t("desk.live.ask.wait") : item.st === "skip" ? t("desk.live.ask.skip") : t("desk.live.ask.done"));
-    setText(rec.tg, item.text || (qs[0] && qs[0].title) || "");
-    rec.tg.title = item.text || "";
+    setText(rec.tg, MDLITE.flat(item.text || (qs[0] && qs[0].title)));
+    rec.tg.title = MDLITE.plain(item.text);
     const answers = qs.map((one) => one.answer).filter(Boolean);
     const line = wait ? [h("span", {class: "ask-go"}, t("desk.live.ask.go"))] : answers.length ? [h("span", {class: "ask-a"}, "\u2192 " + answers.join(" \u00b7 "))] : [];
     rec.fx.replaceChildren(...line);
@@ -741,7 +755,7 @@ const LIVE = (function () {
     rec.line.setAttribute("aria-expanded", String(open));
     rec.el.classList.toggle("is-open", open);
     rec.qa.hidden = !open;
-    if (open) rec.qa.replaceChildren(h("dl", {class: "ask-dl"}, ...qs.flatMap((one) => [h("dt", null, one.title || "-"), h("dd", null, one.answer || t("desk.live.ask.none"))])));
+    if (open) rec.qa.replaceChildren(h("dl", {class: "ask-dl"}, ...qs.flatMap((one) => [h("dt", null, MDLITE.line(one.title || "-")), h("dd", null, one.answer || t("desk.live.ask.none"))])));
   }
 
   function paintThought(rec, item) {
@@ -772,8 +786,8 @@ const LIVE = (function () {
     const key = (done ? "md:" : "tx:") + item.text.length + (item.cut ? "+" : "");
     if (rec.drawn !== key) {  // drawn only when it changed: an open thought keeps the person's selection
       rec.drawn = key;
-      if (done && st.draw && item.blocks) rec.tx.replaceChildren(...[st.draw(item.blocks), item.cut ? h("p", {class: "thk-cut"}, t("desk.live.cut")) : null].flat(Infinity).filter(Boolean));
-      else setText(rec.tx, item.text + (item.cut ? " \u2026" : ""));
+      if (st.draw && item.blocks) rec.tx.replaceChildren(...[st.draw(item.blocks), item.cut ? h("p", {class: "thk-cut"}, t("desk.live.cut")) : null].flat(Infinity).filter(Boolean));
+      else setText(rec.tx, MDLITE.plain(item.text) + (item.cut ? " \u2026" : ""));
     }
     if (done) watch(rec.fold);  // measured again each time it is shown: closed, it has no height
   }
@@ -1346,7 +1360,7 @@ const LIVE = (function () {
     const sig = JSON.stringify([me && me.text, facts, runningSince, took, st.filter]);
     if (sig !== barSig) {
       barSig = sig;
-      setText(barText, me ? firstSentence(me.text) : "");
+      setText(barText, me ? firstSentence(["super", "agent"].includes(me.source) ? MDLITE.plain(me.text) : me.text) : "");
       const parts = [];
       if (!isNaN(runningSince)) { const clockNode = h("b", null, h("span", {class: "st-time"})); parts.push(h("span", {class: "rb-st", title: t("desk.rounds.time.now")}, lineSvg(RB_ICONS.time), clockNode)); running(clockNode, runningSince); }
       else if (took !== null) parts.push(h("span", {class: "rb-st", title: t("desk.live.receipt.time", {time: clock(took / 1000)})}, lineSvg(RB_ICONS.time), h("b", null, clock(took / 1000))));

@@ -213,7 +213,7 @@ const Lobby = (function () {
   }
   // What the pointer says over a robot and what a screen reader says: the error, or what the board sent. Nothing for a calm task (its name is already there).
   function robotWords(slot, row, state) {
-    const words = state === "error" ? errorWords(row) : state === "starting" ? startingTip(row.starting) : "";
+    const words = state === "error" ? MDLITE.plain(errorWords(row)) : state === "starting" ? startingTip(row.starting) : "";
     if (words) slot.setAttribute("title", words); else slot.removeAttribute("title");
     slot.setAttribute("aria-label", state === "error" ? t("board.waits.lobby.error", {name: shownName(row)}) : state === "starting" ? t("board.waits.lobby.starting", {name: shownName(row)}) : shownName(row));
   }

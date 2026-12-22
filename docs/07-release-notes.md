@@ -9,6 +9,12 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.54 (2026-12-22)
+
+### Fixed
+
+- **Finished work is checked once, as a whole.** With independent review on and `[check]` marks in `TODO.md`, the harness called a reviewer for every marked step after all the work was done: five steps with three marks cost four checks, and only the last one counted for the promote. Without autorun it now asks for the check of the whole result only. In autorun every checkpoint is still checked on the way. To have one stage checked by itself, name it: `harness task review start --checkpoint N`.
+
 ## 1.9.53 (2026-12-22)
 
 ### Changed

@@ -1,0 +1,391 @@
+"""`systems/` in the knowledge base (smars-beta): `harness kb system` and the form that `kb check` checks."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import unittest
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+from support import SAMPLE_CONNECTIONS, HarnessTestCase, sample_kb
+
+from core import kbstd, kbsystems
+
+
+class SystemsCase(HarnessTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        english = mock.patch.dict(os.environ, {"HARNESS_LANGUAGE": "en"})
+        english.start()
+        self.addCleanup(english.stop)
+        self.kb = sample_kb(self.root)
+        self.folder = self.kb / "systems"
+
+    def facts(self, code: str = "ords") -> dict:
+        return json.loads((self.folder / code / "system.json").read_text(encoding="utf-8"))
+
+    def save(self, facts: Any, code: str = "ords") -> None:
+        (self.folder / code / "system.json").write_text(json.dumps(facts, indent=1), encoding="utf-8")
+
+    def card(self, code: str = "ords") -> str:
+        return (self.folder / code / "system.md").read_text(encoding="utf-8")
+
+    def write_card(self, text: str, code: str = "ords") -> None:
+        (self.folder / code / "system.md").write_text(text, encoding="utf-8")
+
+    def connections(self, extra: dict) -> None:
+        (self.root / ".harness" / "policies" / "connections.company.json").write_text(json.dumps({"connections": {**SAMPLE_CONNECTIONS, **extra}}), encoding="utf-8")
+
+    def result(self) -> dict:
+        return kbsystems.check_folder(self.root, self.folder)
+
+    def found(self, *parts: str, kind: str = "errors") -> str:
+        """One message of `kind` holds every part; returns it."""
+        result = self.result()
+        for text in result[kind]:
+            if all(part in text for part in parts):
+                return text
+        self.fail(f"no {kind[:-1]} with {parts}: {result}")
+
+
+class Asking(SystemsCase):
+    def test_the_list(self) -> None:
+        self.assertEqual(kbsystems.ask(self.root)["systems"], [
+            {"system": "ORDS", "name": "Orders platform", "what": "holds the orders databases and runs their nightly loads", "environments": "dev > ist > qat > prod", "domains": ["Orders"]},
+            {"system": "WHSE", "name": "Warehouse", "what": "keeps the stock and takes the orders that are ready to ship", "environments": "dev > prod", "domains": ["Orders"]}])
+
+    def test_one_system(self) -> None:
+        sql = {"version": "SQL Server 2019", "what": "the orders databases and the agent jobs that load them"}
+        plain = {"kind": "sqlserver", "what": sql["what"], "connections": [], "agent": "cannot enter: this service has no connection"}
+        found = kbsystems.ask(self.root, "ORDS")
+        self.assertIn("system.md", found.pop("next"))
+        self.assertEqual(found, {
+            "system": "ORDS", "name": "Orders platform", "what": "holds the orders databases and runs their nightly loads",
+            "from": "knowledge-base/systems/ords/system.json", "card": "knowledge-base/systems/ords/system.md", "domains": ["Orders (processing)"],
+            "servers": [
+                {"env": "dev", "server": "ORDSDEV01", "os": "Windows Server 2019 Standard", "level": "verified", "services": [
+                    {"kind": "sqlserver", "address": "ordsdev01.example.local:1450", **sql, "connections": ["ords-dev: Orders, DEV", "ords-dev-stage: Orders staging, DEV"]},
+                    {"kind": "netdrive", "what": "the folders that incoming files land in", "connections": ["ords-dev-files: ORDS"]},
+                    {"kind": "iis", "address": "ORDSDEV01:443", "what": "the orders web API; the team does not change it", "connections": [], "agent": plain["agent"]}]},
+                {"env": "ist", "server": "ORDSIST01", "os": "Windows Server 2019 Standard", "level": "verified", "services": [
+                    {"kind": "sqlserver", "address": "ordsist01.example.local:1450", **sql, "connections": ["ords-ist: Orders, IST"]}]},
+                {"env": "qat", "server": "ORDSQAT01", "level": "supported", "services": [{**plain, "address": "ORDSQAT01:1450"}]},
+                {"env": "prod", "server": "ORDSPRD01", "level": "supported", "services": [{**plain, "address": "ORDSPRD01:1450"}]}]})
+
+    def test_a_code_in_another_case(self) -> None:
+        self.assertEqual(kbsystems.ask(self.root, "oRdS"), kbsystems.ask(self.root, "ORDS"))
+
+    def test_the_servers_are_in_the_order_of_the_environments(self) -> None:
+        facts = self.facts()
+        facts["servers"].reverse()
+        self.save(facts)
+        self.assertEqual([one["env"] for one in kbsystems.ask(self.root, "ORDS")["servers"]], ["dev", "ist", "qat", "prod"])
+        self.assertEqual(kbsystems.ask(self.root)["systems"][0]["environments"], "dev > ist > qat > prod")
+
+    def test_one_environment(self) -> None:
+        self.assertEqual([one["server"] for one in kbsystems.ask(self.root, "ORDS", env="IST")["servers"]], ["ORDSIST01"])
+
+    def test_the_port_of_the_type_and_a_host_without_a_port(self) -> None:
+        self.connections({"ords-ist": {"type": "sqlserver", "env": "ist", "host": "ordsist01.example.local"}})
+        service = kbsystems.ask(self.root, "ORDS", env="ist")["servers"][0]["services"][0]
+        self.assertEqual((service["address"], service["connections"]), ("ordsist01.example.local:1433", ["ords-ist"]))
+        facts = self.facts()
+        facts["servers"][0]["services"][2] = {"kind": "iis", "host": "api.example.local", "what": "web"}
+        self.save(facts)
+        self.assertEqual(kbsystems.ask(self.root, "ORDS", env="dev")["servers"][0]["services"][2]["address"], "api.example.local")
+
+    def test_no_record_of_an_environment(self) -> None:
+        found = kbsystems.ask(self.root, "whse", env="ist")
+        self.assertEqual(found["servers"], [])
+        self.assertIn("dev, prod", found["next"])
+
+    def test_wrong_questions(self) -> None:
+        for arguments, part in ((("ORDS", "uat"), "dev, ist, qat, prod"), (("shop", ""), "ORDS, WHSE"), (("", "dev"), "ORDS, WHSE")):
+            with self.assertRaises(kbstd.KbError) as raised:
+                kbsystems.ask(self.root, *arguments)
+            self.assertIn(part, str(raised.exception))
+
+    def test_no_system_registered(self) -> None:
+        shutil.rmtree(self.folder)
+        for code in ("", "ORDS"):
+            with self.assertRaises(kbstd.KbError) as raised:
+                kbsystems.ask(self.root, code)
+            self.assertIn("generic-kb-system-learn", str(raised.exception))
+
+    def test_a_folder_elsewhere(self) -> None:
+        copy = self.root / "DEV" / "systems"
+        shutil.copytree(self.folder / "whse", copy / "whse")
+        self.assertEqual([one["system"] for one in kbsystems.ask(self.root, folder=copy)["systems"]], ["WHSE"])
+        self.assertEqual(kbsystems.ask(self.root, "whse", folder=copy)["from"], "DEV/systems/whse/system.json")
+        with self.assertRaises(kbstd.KbError):
+            kbsystems.ask(self.root, folder=self.root / "nowhere")
+
+    def test_of_a_domain_and_its_doors(self) -> None:
+        found = kbsystems.of_domain(self.root, self.kb / "domains" / "Orders")
+        self.assertEqual([(one["name"], one["role"], one["system"].code) for one in found], [("ORDS", "processing", "ORDS"), ("WHSE", "target", "WHSE")])
+        self.assertEqual(kbsystems.of_domain(self.root, self.kb / "domains" / "Sales"), [])
+        self.assertEqual(kbsystems.doors(self.root, found[0]["system"])[:2], [{"env": "dev", "server": "ORDSDEV01", "connections": ["ords-dev", "ords-dev-stage", "ords-dev-files"]},
+                                                                            {"env": "ist", "server": "ORDSIST01", "connections": ["ords-ist"]}])
+
+    def test_a_file_that_cannot_be_read_does_not_raise(self) -> None:
+        (self.folder / "ords" / "system.json").write_text("{", encoding="utf-8")
+        self.assertIn("not JSON", kbsystems.ask(self.root)["systems"][0]["problems"][0])
+        self.assertEqual(kbsystems.ask(self.root, "ords")["servers"], [])
+
+
+class Form(SystemsCase):
+    def change(self, change, *parts: str, code: str = "ords", kind: str = "errors") -> str:
+        facts = self.facts(code)
+        change(facts)
+        self.save(facts, code)
+        return self.found(*parts, kind=kind)
+
+    def server(self, facts: dict, at: int = 0) -> dict:
+        return facts["servers"][at]
+
+    def test_the_sample_is_in_the_form(self) -> None:
+        self.assertEqual(self.result(), {"domain": "systems", "objects": 2, "errors": [], "warnings": []})
+
+    def test_the_folder_and_the_code(self) -> None:
+        (self.folder / "ords").rename(self.folder / "orders")
+        self.found("ORDS: ", "`orders`", "`ords`")
+
+    def test_a_code_of_other_signs(self) -> None:
+        self.change(lambda facts: facts.update(code="OR DS"), "OR DS: ", "only letters")
+
+    def test_the_file(self) -> None:
+        path = self.folder / "ords" / "system.json"
+        for text, part in (("{", "not JSON"), ("[]", "not a JSON object"), (None, "missing")):
+            path.write_text(text, encoding="utf-8") if text else path.unlink()
+            self.found("ords: ", "system.json", part)
+
+    def test_a_mark_in_front(self) -> None:
+        path = self.folder / "ords" / "system.json"
+        path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
+        self.assertEqual(self.result()["errors"], [])
+
+    def test_unknown_keys(self) -> None:
+        self.change(lambda facts: facts.update(password="x"), "ORDS: ", "`password`", "system.json")
+        self.change(lambda facts: self.server(facts).update(account="x"), "`account`", "server 1 (dev ORDSDEV01)")
+        self.change(lambda facts: self.server(facts)["services"][0].update(user="x"), "`user`", "service 1 of server 1 (dev ORDSDEV01)")
+
+    def test_no_object_where_a_text_belongs(self) -> None:
+        self.change(lambda facts: self.server(facts).update(os={"password": "x"}), "`os`", "is a text")
+
+    def test_required_fields(self) -> None:
+        for name in ("code", "name", "what", "servers", "schema_version"):
+            facts = self.facts()
+            del facts[name]
+            self.save(facts)
+            self.found(f"`{name}`", "system.json")
+            self.save(dict(facts, **{name: ""}))
+            self.found(f"`{name}`" if name != "schema_version" else "schema_version")
+        self.save(dict(self.facts(), servers={}))
+
+    def test_the_version(self) -> None:
+        self.change(lambda facts: facts.update(schema_version=2), "schema_version", "2")
+
+    def test_the_environment_of_a_server(self) -> None:
+        self.change(lambda facts: self.server(facts, 3).update(env="uat"), "server 4 (uat ORDSPRD01)", "uat")
+
+    def test_a_server_without_a_name_or_a_service(self) -> None:
+        self.change(lambda facts: self.server(facts).update(name=""), "`name`", "server 1")
+        self.change(lambda facts: self.server(facts, 1).update(services=[]), "server 2 (ist ORDSIST01)", "no service")
+
+    def test_the_level_and_its_evidence(self) -> None:
+        self.change(lambda facts: self.server(facts).update(level="unknown"), "server 1", "`unknown`")
+        self.change(lambda facts: self.server(facts).update(level="sure"), "server 1", "`sure`")
+        self.change(lambda facts: self.server(facts, 2).pop("evidence"), "server 3 (qat ORDSQAT01)", "evidence")
+        self.change(lambda facts: self.server(facts, 3).update(level="inferred", evidence=" "), "server 4", "evidence")
+
+    def test_a_server_twice(self) -> None:
+        self.change(lambda facts: facts["servers"].append(dict(self.server(facts, 3))), "server 5 (prod ORDSPRD01)", "twice")
+
+    def test_connections_and_kind(self) -> None:
+        self.change(lambda facts: self.server(facts)["services"][0].update(kind="sqlserver"), "service 1 of server 1", "both")
+        self.change(lambda facts: self.server(facts)["services"].append({"what": "x"}), "service 4 of server 1", "neither")
+
+    def test_host_and_port_are_not_written_with_connections(self) -> None:
+        self.change(lambda facts: self.server(facts)["services"][0].update(host="a", port=1), "`host`", "service 1 of server 1")
+        self.found("`port`", "service 1 of server 1")
+
+    def test_a_service_with_no_connection_says_what_it_is_for(self) -> None:
+        self.change(lambda facts: self.server(facts)["services"][2].pop("what"), "`what`", "service 3 of server 1")
+
+    def test_ports(self) -> None:
+        for port in (0, 65536, "443", True, None):
+            self.change(lambda facts: self.server(facts)["services"][2].update(port=port), "port", json.dumps(port), "service 3 of server 1")
+
+    def test_a_connection_that_is_not_there(self) -> None:
+        self.change(lambda facts: self.server(facts)["services"][0]["connections"].append("ords-nope"), "`ords-nope`", "not in the connections", "service 1 of server 1")
+        self.assertIn("ords-nope: not in the connections", kbsystems.ask(self.root, "ORDS")["servers"][0]["services"][0]["connections"])
+
+    def test_a_connection_of_another_environment(self) -> None:
+        self.change(lambda facts: self.server(facts)["services"][1].update(connections=["ords-ist"]), "`ords-ist`", "environment ist", "server 1")
+
+    def test_connections_of_two_types(self) -> None:
+        self.change(lambda facts: self.server(facts)["services"][0]["connections"].append("ords-dev-files"), "`ords-dev-files`", "type netdrive", "`ords-dev`")
+
+    def test_connections_of_two_addresses(self) -> None:
+        for name, value in (("host", "other.example.local"), ("port", "1451")):
+            self.connections({"ords-dev-stage": {**SAMPLE_CONNECTIONS["ords-dev-stage"], name: value}})
+            self.found("`ords-dev-stage`", f"the {name} {value}", "`ords-dev`")
+
+    def test_a_connection_named_by_two_services(self) -> None:
+        self.change(lambda facts: self.server(facts)["services"].append({"connections": ["ords-dev"]}), "`ords-dev`", "named already", "service 4 of server 1")
+        shutil.rmtree(self.folder / "ords")
+        self.folder.joinpath("ords").mkdir()  # and across two systems
+        other = self.facts("whse")
+        other.update(code="ORDS")
+        self.save(other)
+        self.write_card("# ORDS\n\n## Who may get in\n\nx\n\n## Traps\n\nx\n\n## Not known\n\nx\n")
+        self.found("WHSE: ", "`whse-dev`", "named already by ORDS")
+
+    def test_a_connection_that_is_only_your_own(self) -> None:
+        (self.root / ".env").write_text("", encoding="utf-8")
+        real = kbsystems.connections.listed(self.root)
+        with mock.patch.object(kbsystems.connections, "listed", return_value={**real, "ords-ist": dict(real["ords-ist"], own=True)}):
+            self.found("ORDS: ", "`ords-ist`", "only your own", kind="warnings")
+            self.assertEqual(self.result()["errors"], [])
+
+    def test_a_template_left(self) -> None:
+        self.change(lambda facts: self.server(facts).update(os="<the operating system, without its build>"), "ORDS: ", "system.json", "<the operating system")
+
+    def test_a_less_than_is_no_template(self) -> None:
+        facts = self.facts()
+        facts["what"] = "keeps orders where age < 5 and count > 2"
+        self.save(facts)
+        self.assertEqual(self.result()["errors"], [])
+
+    def test_what_a_server_said_of_itself_is_no_template(self) -> None:
+        facts = self.facts()  # the last line of @@VERSION on Windows holds `<X64>`
+        self.server(facts)["evidence"] = "@@VERSION through ords-dev: Microsoft SQL Server 2019 (X64) on Windows Server 2019 Standard 10.0 <X64> (Build 17763: )"
+        self.save(facts)
+        self.assertEqual(self.result()["errors"], [])
+
+    def test_the_card(self) -> None:
+        good = self.card()
+        self.write_card(good.replace("## Traps\n\nNothing known.\n", ""))
+        self.found("ORDS: ", "no section `## Traps`")
+        self.write_card(good.replace("## Who may get in\n\nDEV", "## Who may get in\n\n## Other\n\nDEV"))
+        self.found("`## Who may get in`", "empty")
+        self.write_card(good.replace("## Not known\n\nNothing known.", "## Not known\n\n"))
+        self.found("`## Not known`", "empty")
+        self.write_card(good + "\n<What an agent gets wrong here.>\n")
+        self.found("system.md", "<What an agent gets wrong here.>")
+        self.write_card(good.replace("# ORDS", "# <CODE>"))
+        self.found("system.md", "# <CODE>")
+        (self.folder / "ords" / "system.md").unlink()
+        self.found("system.md is missing")
+
+    def test_a_long_card(self) -> None:
+        self.write_card(self.card() + "x\n" * 60)
+        self.found("ORDS: ", "longer than 60", kind="warnings")
+        self.assertEqual(self.result()["errors"], [])
+
+    def test_a_path_of_one_computer(self) -> None:
+        good = self.card()
+        self.write_card(good + "See /Users/somebody/notes.md\n")
+        self.found("system.md", "/Users/somebody/")
+        self.write_card(good)
+        self.change(lambda facts: facts.update(what="see C:\\Users\\somebody"), "system.json", "C:\\Users\\")
+
+    def test_extremes(self) -> None:
+        facts = self.facts("whse")
+        facts["servers"] = []
+        self.save(facts, "whse")
+        self.assertEqual(self.result()["errors"], [])
+        self.assertIn("No server", kbsystems.ask(self.root, "whse")["next"])
+        facts["servers"] = [{"env": "dev", "name": f"HOST{number:02}", "level": "verified", "services": [{"kind": "share", "what": "x"}]} for number in range(60)]
+        self.save(facts, "whse")
+        self.assertEqual(self.result()["errors"], [])
+        self.assertEqual(len(kbsystems.ask(self.root, "whse")["servers"]), 60)
+
+    def test_long_names(self) -> None:
+        code, name = "A" * 200, "n" * 200
+        (self.folder / code.lower()).mkdir()
+        self.save({"schema_version": 1, "code": code, "name": name, "what": "x", "servers": []}, code.lower())
+        self.write_card("# x\n\n## Who may get in\n\nx\n\n## Traps\n\nx\n\n## Not known\n\nx\n", code.lower())
+        self.assertEqual(self.result()["errors"], [])
+        self.assertEqual(kbsystems.ask(self.root, code.lower())["name"], name)
+
+    def test_odd_values_do_not_raise(self) -> None:
+        for value in (None, 1, "x", [], {}, [1], [None], {"a": 1}):
+            self.save({"schema_version": value, "code": value, "name": value, "what": value, "servers": value, "updated": value})
+            self.result()
+            kbsystems.ask(self.root)
+            self.save({**self.facts("whse"), "code": "ORDS", "servers": [{"env": value, "name": value, "level": value, "os": value, "services": [{"connections": value, "port": value, "what": value}, {"kind": value}]}]})
+            self.result()
+            kbsystems.ask(self.root, "ORDS")
+
+
+class Checking(SystemsCase):
+    def domain_errors(self, name: str = "Orders", folder: Path = None) -> list:
+        return kbstd.check_domain(self.root, folder or self.kb / "domains" / name)["errors"]
+
+    def test_the_sample_passes(self) -> None:
+        found = kbstd.check(self.root)
+        self.assertEqual((found["errors"], found["warnings"], found["problems"]), (0, 0, []))
+
+    def test_kb_check_reports_the_systems(self) -> None:
+        self.write_card("# ORDS\n")
+        found = kbstd.check(self.root)
+        self.assertEqual([item["domain"] for item in found["problems"]], ["systems"])
+        self.assertEqual(found["exit_code"], 1)
+
+    def test_a_system_with_no_folder(self) -> None:
+        shutil.rmtree(self.folder / "whse")
+        errors = self.domain_errors()
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("`WHSE`", errors[0])
+        self.assertIn("generic-kb-system-learn", errors[0])
+
+    def test_a_system_registered_beside_the_domain(self) -> None:
+        dev = self.root / "DEV"
+        shutil.copytree(self.kb / "domains" / "Orders", dev / "domains" / "Orders")
+        shutil.move(str(self.folder / "whse"), str(dev / "systems" / "whse"))
+        self.assertEqual(self.domain_errors(folder=dev / "domains" / "Orders"), [])
+        self.assertTrue(self.domain_errors())
+
+    def test_a_migrated_domain_parks_the_systems_nobody_registered(self) -> None:
+        domain = {"systems": [{"name": "ORDS", "role": "processing"}, {"name": "Shop Db", "type": "SQL-Server-database", "role": "target"}, {"name": None}], "open_questions": [{"id": "q-1", "level": "unknown", "note": "n"}]}
+        self.assertEqual(kbsystems.parked(self.root, domain, self.kb / "domains" / "Orders"), ["Shop Db"])
+        self.assertEqual(domain["systems"], [{"name": "ORDS", "role": "processing"}, {"name": None}])
+        self.assertEqual([item["id"] for item in domain["open_questions"]], ["q-1", "system-shop-db"])
+        self.assertIn("`Shop Db` (SQL-Server-database, target)", domain["open_questions"][1]["note"])
+        self.assertIn("generic-kb-system-learn", domain["open_questions"][1]["note"])
+        untouched = {"systems": [{"name": "WHSE"}]}
+        self.assertEqual(kbsystems.parked(self.root, untouched, self.kb / "domains" / "Orders"), [])
+        self.assertEqual(untouched, {"systems": [{"name": "WHSE"}]})
+
+    def test_a_systems_folder_elsewhere(self) -> None:
+        copy = self.root / "DEV" / "systems"
+        shutil.copytree(self.folder / "whse", copy / "whse")
+        found = kbstd.check_path(self.root, copy)
+        self.assertEqual((found["domain"], found["objects"], found["exit_code"]), ("systems", 1, 0))
+        with self.assertRaises(kbstd.KbError) as raised:
+            kbstd.check_path(self.root, copy / "whse")
+        self.assertIn(str(copy.resolve()), str(raised.exception))
+
+
+class ThroughTheCli(SystemsCase):
+    def test_kb_system(self) -> None:
+        self.assertEqual([one["system"] for one in self.cli_json("kb", "system")["systems"]], ["ORDS", "WHSE"])
+        self.assertEqual([one["server"] for one in self.cli_json("kb", "system", "ORDS", "--env", "dev")["servers"]], ["ORDSDEV01"])
+        self.assertEqual(self.cli_json("kb", "system", "whse", "--path", str(self.folder))["system"], "WHSE")
+        wrong = self.cli("kb", "system", "nope")
+        self.assertNotEqual(wrong.returncode, 0)
+        self.assertIn("ORDS, WHSE", wrong.stdout + wrong.stderr)
+
+    def test_kb_check(self) -> None:
+        self.assertEqual(self.cli_json("kb", "check")["errors"], 0)
+        self.assertEqual(self.cli_json("kb", "check", "--path", str(self.folder))["errors"], [])
+        self.write_card("# ORDS\n")
+        self.assertEqual(self.cli("kb", "check").returncode, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

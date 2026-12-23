@@ -85,7 +85,7 @@ A service is written in one of two ways:
 
 ## `system.md`
 
-`# <code>`, a few sentences of what the system is and what the team does on it, then `## Who may get in`, `## Traps`, `## Not known`. An empty section and a `<...>` left from the template are errors: write "Nothing known." where there is nothing to say.
+`# <code>`, a few sentences of what the system is and what the team does on it, then `## Who may get in`, `## Traps`, `## Not known`. An empty section and a `<...>` left from the template are errors (in `system.json`, a value that is still `<...>` as a whole; in `system.md`, a line that is only `<...>`): write "Nothing known." where there is nothing to say.
 
 - **Who may get in**: for each environment, whether the agent enters (through the connections) or only a person, and how a person gets in. Say the way (a test account, an account asked for per incident), never the account's name.
 - **Not known**: what nobody could read or say, with what would settle it. An environment with no record in `system.json` is named here.

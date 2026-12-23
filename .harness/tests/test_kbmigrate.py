@@ -119,7 +119,9 @@ class MigrateTests(HarnessTestCase):
         self.assertNotIn("core_objects", domain)
         self.assertEqual(domain["sources"], [{"repo": "shop_repo", "branch": "main", "commit": self.commit}])
         self.assertEqual(domain["entry_points"], ["job:Shop_Nightly"])
-        self.assertEqual(domain["open_questions"][0]["id"], "active-rules")
+        self.assertEqual([item["id"] for item in domain["open_questions"]], ["active-rules", "system-shop"])  # smars-beta: `Shop` is no registered system, so it is asked and not a broken link
+        self.assertEqual(domain["systems"], [])
+        self.assertIn("system Shop is not registered", " ".join(result["report"]["notes"]))
         self.assertFalse((self.dev / "objects" / "indexes.json").exists())
         self.assertFalse((self.dev / "environment.md").exists())  # no longer in the standard; what v0 said of environments is named, not lost in silence
         self.assertIn("environment_validation", result["report"]["dropped_keys"])

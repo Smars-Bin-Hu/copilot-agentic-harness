@@ -36,6 +36,7 @@
       ".harness/tests/test_render.py",
       ".harness/tests/test_kbstd.py",
       ".harness/tests/test_kbcicd.py",
+      ".harness/tests/test_kbdomain.py",
       ".harness/tests/test_kbshow.py",
       ".harness/tests/test_reqbinding.py",
       ".harness/tests/test_kbmigrate.py",

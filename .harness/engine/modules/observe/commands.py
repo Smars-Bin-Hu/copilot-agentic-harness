@@ -4,6 +4,7 @@
   kb reads             which knowledge base files the tasks read, and which nobody read
   kb check [--domain]  is each domain in the standard form (core/kbstd.py)
   kb cicd [what]       how the code gets to each environment (core/kbcicd.py)
+  kb domain <name>     the sheet of one domain: what to read first, where work starts, its code and pipelines (core/kbdomain.py)
   kb stale --domain D  which objects were learned from source files that changed since (--diff: what changed)
   kb stamp --path P    after a refresh: the sources count from the base branch now (only in a task's DEV/)
   kb survey / map      build the repository map (core/kbmap.py)
@@ -21,7 +22,7 @@ from core.lazywork import LazyModule
 from core.paths import repo_root
 
 
-kbaudit, kbcicd, kbgraph, kblearn, kbmap, kbmigrate, kbshow, kbstatus, kbstd, kbstats, prune, stats = (LazyModule(name, __package__) for name in "core.kbaudit core.kbcicd core.kbgraph core.kblearn core.kbmap core.kbmigrate core.kbshow core.kbstatus core.kbstd .kbstats .prune .stats".split())
+kbaudit, kbcicd, kbdomain, kbgraph, kblearn, kbmap, kbmigrate, kbshow, kbstatus, kbstd, kbstats, prune, stats = (LazyModule(name, __package__) for name in "core.kbaudit core.kbcicd core.kbdomain core.kbgraph core.kblearn core.kbmap core.kbmigrate core.kbshow core.kbstatus core.kbstd .kbstats .prune .stats".split())
 # What the parser shows of five of them (core/kbaudit.py and core/kblearn.py hold the values; test_cli_imports compares them)
 PER_TYPE, MIN_SCORE, BATCH, BUDGET, FLOW_DEPTH, FLOW_PATHS = 5, 0.95, 20, 1500, 6, 50
 
@@ -69,6 +70,13 @@ def cmd_cicd(args: Any) -> Dict[str, Any]:
         raise RuntimeError(str(error)) from None
 
 
+def cmd_domain(args: Any) -> Dict[str, Any]:
+    try:
+        return kbdomain.sheet(repo_root(), args.name)
+    except ValueError as error:  # KbError too
+        raise RuntimeError(str(error)) from None
+
+
 def mapped(work: Any) -> Any:
     def run(args: Any) -> Dict[str, Any]:
         try:
@@ -102,6 +110,9 @@ def register(subparsers: Any) -> None:
     way.add_argument("--stage", default="", help="with a pipeline: only what runs in this stage")
     way.add_argument("--path", default="", help="a cicd/ folder in a task's DEV/, in place of the knowledge base's")
     way.set_defaults(handler=cmd_cicd)
+    one = kb_commands.add_parser("domain", help="the sheet of one domain: the page to read first, where its work starts, the code it was learned from, the pipelines that deploy it, each with the next command")
+    one.add_argument("name", help="a domain (a folder under <knowledge base>/domains/), in any case")
+    one.set_defaults(handler=cmd_domain)
     move = kb_commands.add_parser("migrate", help="a domain of before the standard (domain.yaml with object lists + objects/indexes.json) into the standard form, into a task's DEV/; prints what it could not map")
     move.add_argument("--from", dest="source", required=True, help="the domain folder in the old form")
     move.add_argument("--to", dest="target", required=True, help="where the new form goes: inside .workspace/sandbox/tasks/<task>/DEV/; may be the same folder as --from")

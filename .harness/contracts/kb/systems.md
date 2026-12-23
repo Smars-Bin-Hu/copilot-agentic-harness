@@ -81,7 +81,7 @@ A service is written in one of two ways:
 | `host`, `port` | Only with `kind`. `host` when it is not the server's name; `port` a number |
 | `what` | One sentence: what the system uses the service for. Required with `kind` |
 | `instance` | The instance's name, when it is not the default one |
-| `version` | The product and its main version (`SQL Server 2019`), not the build |
+| `version` | The product and its main version (`SQL Server 2019`), not the build. A version with no number is an error: where nobody read it or said it, the field is left out |
 
 ## `system.md`
 

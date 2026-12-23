@@ -1693,6 +1693,7 @@
   "kbsystems.connections_list": "`connections` of {where} is a list of connection aliases, at least one.",
   "kbsystems.written_twice": "`{field}` of {where} is not written with `connections`: the connections have it.",
   "kbsystems.port": "The port {found} of {where} is no number from 1 to 65535.",
+  "kbsystems.service_version": "`version` of {where} is `{found}`, with no version number: write the product and its main version (`SQL Server 2019`), or take the field out when nobody read it or said it.",
   "kbsystems.connection_missing": "The connection `{alias}` of {where} is not in the connections.",
   "kbsystems.connection_own": "The connection `{alias}` of {where} is only your own: a colleague's copy does not have it.",
   "kbsystems.connection_env": "The connection `{alias}` of {where} is of the environment {found}, the server of {wanted}.",

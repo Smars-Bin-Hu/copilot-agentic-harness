@@ -1693,6 +1693,7 @@
   "kbsystems.connections_list": "{where} 的 `connections` 是 connection 别名的列表，至少一个。",
   "kbsystems.written_twice": "{where} 有 `connections` 时不写 `{field}`：connection 里已经有了。",
   "kbsystems.port": "{where} 的端口 {found} 不是 1 到 65535 的数字。",
+  "kbsystems.service_version": "{where} 的 `version` 是 `{found}`，没有版本号：写产品和主版本（`SQL Server 2019`）；没人读到也没人说过，就去掉这个字段。",
   "kbsystems.connection_missing": "{where} 的 connection `{alias}` 不在 connection 列表里。",
   "kbsystems.connection_own": "{where} 的 connection `{alias}` 只是你自己的：同事那边没有它。",
   "kbsystems.connection_env": "{where} 的 connection `{alias}` 属于环境 {found}，而 server 是 {wanted}。",

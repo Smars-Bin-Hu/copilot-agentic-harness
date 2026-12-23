@@ -215,6 +215,13 @@ class Form(SystemsCase):
     def test_a_service_with_no_connection_says_what_it_is_for(self) -> None:
         self.change(lambda facts: self.server(facts)["services"][2].pop("what"), "`what`", "service 3 of server 1")
 
+    def test_a_version_holds_a_number(self) -> None:
+        self.change(lambda facts: self.server(facts)["services"][0].update(version="SQL Server"), "`version`", "`SQL Server`", "no version number", "service 1 of server 1")
+
+    def test_a_version_left_from_the_template_is_one_error_not_two(self) -> None:
+        self.change(lambda facts: self.server(facts)["services"][0].update(version="<product and main version>"), "from the template")
+        self.assertEqual([text for text in self.result()["errors"] if "no version number" in text], [])
+
     def test_ports(self) -> None:
         for port in (0, 65536, "443", True, None):
             self.change(lambda facts: self.server(facts)["services"][2].update(port=port), "port", json.dumps(port), "service 3 of server 1")

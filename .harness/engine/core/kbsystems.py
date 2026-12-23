@@ -317,6 +317,9 @@ def check_connections(env: Any, aliases: List[str], where: str, listed: Dict[str
 def check_service(env: Any, service: Dict[str, Any], where: str, listed: Dict[str, Dict[str, Any]], kinds: Dict[str, Dict[str, Any]], taken: Dict[str, str], system: str) -> Tuple[List[str], List[str]]:
     errors = keys_and_texts(service, SERVICE_KEYS, ("kind", "host", "what", "instance", "version"), where)
     warnings: List[str] = []
+    version = service.get("version")
+    if isinstance(version, str) and version.strip() and not LEFT.match(version.strip()) and not any(sign.isdigit() for sign in version):
+        errors.append(say("kbsystems.service_version", where=where, found=version))  # the product alone says no version; the template's `<...>` has its own error
     entered, plain = "connections" in service, "kind" in service
     if entered == plain:
         errors.append(say("kbsystems.service_both" if entered else "kbsystems.service_neither", where=where))

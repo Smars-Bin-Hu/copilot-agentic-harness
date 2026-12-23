@@ -164,7 +164,8 @@ def system_line(root: Path, entry: Dict[str, Any]) -> str:
     if system.bad:
         return say("kbdomain.system.broken", name=cut(entry["name"]))
     roles = ", ".join(cut(role, PART_CHARS) for role in entry["roles"][:SHOWN])
-    head = " ".join(part for part in (cut(system.code, PART_CHARS), say("kbdomain.system.role", role=roles) if roles else "", cut(str(system.name or "").rstrip(". "), PART_CHARS)) if part)
+    name = str(system.name or "").rstrip(". ")
+    head = " ".join(part for part in (cut(system.code, PART_CHARS), say("kbdomain.system.role", role=roles) if roles else "", cut(name, PART_CHARS) if name.lower() != system.code.lower() else "") if part)  # a name that is only the code again is not said twice
     asked = system.code if len(system.code) <= PART_CHARS and kbsystems.CODE.match(system.code) else ""  # the next command gets the code whole or not at all: a cut code finds nothing
     found = kbsystems.doors(root, system)
     if not found:

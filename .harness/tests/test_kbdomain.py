@@ -219,6 +219,11 @@ class SheetTests(HarnessTestCase):
         self.spec(systems="systems:\n  - name: ORDS\n    role: source\n  - name: ords\n    role: target\n  - name: ORDS\n    role: source\n  - WHSE\n")
         self.assertEqual(self.system_lines(), [ORDS.replace("(processing)", "(source, target)"), WHSE.replace(" (target)", "")])
 
+    def test_a_name_that_is_only_the_code_is_not_said_twice(self) -> None:
+        self.facts("SAME", [], name="same")
+        self.name_systems("SAME")
+        self.assertEqual(self.system_lines(), ["system: SAME. No server is recorded; harness kb system SAME"])
+
     def test_a_long_name_shows_that_it_was_cut(self) -> None:
         self.facts("CUT", [], name="Orders platform for the retail stores in the north region.")
         self.name_systems("CUT")

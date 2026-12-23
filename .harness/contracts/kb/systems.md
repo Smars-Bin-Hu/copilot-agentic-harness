@@ -1,0 +1,112 @@
+# The systems and their servers: `systems/`, v0
+
+The domains say what the code does; `cicd/` says how it gets to each environment; `systems/` says where it runs: each business system, and in each environment its server, the server's operating system, the services on it, and the connections the agent enters by. A system usually serves several domains and a domain may use two systems, so `systems/` stands beside `domains/` and `cicd/`. The code is `.harness/engine/core/kbsystems.py`; `harness kb check` checks the form, `harness kb system` answers from it.
+
+**It holds what is true now, and only the structure.** Which server, which service, which port: yes. Whether a job is enabled, when it last ran, how full a disk is, the build of the last patch: no. Read those live, through the connection. No account, no password, no key, no connection string.
+
+This is v0: the form may still change after the first real system is learned.
+
+## Layout
+
+```
+<knowledge base>/systems/
+  <code>/                the system's code in lower case: one folder per business system
+    system.json          the facts: what the system is, and one record per server
+    system.md            what explains, at most 60 lines: what it is · Who may get in · Traps · Not known
+```
+
+There is no index file. The systems are few, and `harness kb system` lists them from the folders.
+
+## A system, a server, a service, a connection
+
+- A **system** is a business system, known by its code (`ORDS`).
+- In each environment it has one **server** or more: a machine with a name and an operating system.
+- On a server run **services**: a SQL Server instance on a port, a file share, a web site.
+- A **connection** (`company/tools/connections.json`) is the agent's way in to one service on one server. A service can have several connections (one per database, for one). A service with no connection is one the agent cannot enter.
+
+So a connection named `ords-dev` stands for neither the system nor the server: it is one door. What the door leads to is written here.
+
+## Reading it: stop as soon as you know enough
+
+1. `harness kb domain <domain>`: the systems of a domain, a line each, with the servers and connections of each environment.
+2. `harness kb system`: every system, a line each.
+3. `harness kb system <code>`: one system: for each environment the server, its operating system, its services and their connections. `--env ist`: one environment only.
+4. `systems/<code>/system.md`: who may get in, and the traps.
+5. `harness connections find <alias>`: the call line of a connection.
+
+Do not open `system.json` to find an address: a service that has a connection does not repeat its host and port. The command joins the two.
+
+## `system.json`
+
+```json
+{"schema_version": 1, "code": "ORDS", "name": "Orders platform", "what": "holds the orders databases and runs their nightly loads",
+ "servers": [
+  {"env": "dev", "name": "ORDSDEV01", "os": "Windows Server 2019 Standard", "level": "verified", "evidence": "SERVERPROPERTY and @@VERSION through ords-dev",
+   "services": [
+    {"connections": ["ords-dev", "ords-dev-stage"], "version": "SQL Server 2019", "what": "the orders databases and the agent jobs that load them"},
+    {"connections": ["ords-dev-files"], "what": "the folders that incoming files land in"},
+    {"kind": "iis", "port": 443, "what": "the orders web API; the team does not change it"}]},
+  {"env": "prod", "name": "ORDSPRD01", "level": "supported", "evidence": "said by the person who runs it",
+   "services": [{"kind": "sqlserver", "port": 1450, "what": "the orders databases and the agent jobs that load them"}]}]}
+```
+
+**The fields are closed.** A key this page does not name is an error of `harness kb check`, wherever it stands. That is how an account or a password stays out: there is no field for one.
+
+| Field | Rule |
+| --- | --- |
+| `schema_version` | Required: `1` |
+| `code` | Required. The code people call the system by, as they write it. Letters, digits, `-` and `_`. The folder is its lower case |
+| `name` | Required. The full name |
+| `what` | Required. One sentence: what the system is for |
+| `servers[]` | Required; may be empty for a system the team only names (another team runs it) |
+| `updated`, `generated_by` | Optional, as in `domain.yaml` |
+
+A server:
+
+| Field | Rule |
+| --- | --- |
+| `env` | Required: `dev`, `ist`, `qat` or `prod`. Two servers of one environment are two records |
+| `name` | Required. The machine's own name, as the server says it. It may differ from the host a connection dials (an alias, a full name) |
+| `os` | The operating system without its build: `Windows Server 2019 Standard`. Left out when not known |
+| `services[]` | Required, at least one |
+| `level` | Required: a level of [the standard](README.md). `verified`: read on the server through a connection. `supported`: said by a person, or read elsewhere, not on the server |
+| `evidence` | What it was read from, or who said it (a role, never a name). Required with `supported` and `inferred` |
+
+A service is written in one of two ways:
+
+| Field | Rule |
+| --- | --- |
+| `connections[]` | The aliases of the connections that enter this service. Then `kind`, `host` and `port` are not written: the connections have them. Every connection must be listed in the connections, be of the server's environment, and be of the same type as the others of the service; where the type has `host` and `port`, they must be the same too |
+| `kind` | For a service with no connection, required: one word for what it is (`sqlserver`, `iis`, `sftp`, `share`). Any word |
+| `host`, `port` | Only with `kind`. `host` when it is not the server's name; `port` a number |
+| `what` | One sentence: what the system uses the service for. Required with `kind` |
+| `instance` | The instance's name, when it is not the default one |
+| `version` | The product and its main version (`SQL Server 2019`), not the build |
+
+## `system.md`
+
+`# <code>`, a few sentences of what the system is and what the team does on it, then `## Who may get in`, `## Traps`, `## Not known`. An empty section and a `<...>` left from the template are errors: write "Nothing known." where there is nothing to say.
+
+- **Who may get in**: for each environment, whether the agent enters (through the connections) or only a person, and how a person gets in. Say the way (a test account, an account asked for per incident), never the account's name.
+- **Not known**: what nobody could read or say, with what would settle it. An environment with no record in `system.json` is named here.
+
+## The link to the domains
+
+A domain names its systems in `domain.yaml`:
+
+```yaml
+systems:
+  - name: ORDS
+    role: processing        # source | processing | target
+    level: verified
+```
+
+`name` is the code, in any case. A name with no folder under `systems/` is an error of `harness kb check`: learn the system, or take the name out. `system.json` does not list domains: `harness kb system <code>` works out which domains name it.
+
+## The link to `cicd/`
+
+None is written, and none is worked out in v0: a stage of a pipeline and an environment of a system share only a name, and not always the same one (`PRD`, `prod`). `harness kb domain` gives both, side by side.
+
+## Writing it
+
+In a task of kind `kb`, like the domains; the skill `generic-kb-system-learn` goes through it. Copy the two files of `.harness/contracts/kb/templates/systems/` to `<task>/DEV/<knowledge base>/systems/<code>/` and fill them in. `harness kb check --path <task>/DEV/<knowledge base>/systems` names what is open.

@@ -119,7 +119,7 @@ def named(spec: Dict[str, Any]) -> List[Tuple[str, str]]:
 
 def spec_of(domain_folder: Path) -> Dict[str, Any]:
     try:
-        found = miniyaml.loads((domain_folder / kbstd.DOMAIN_FILE).read_text(encoding="utf-8"))
+        found = miniyaml.loads((domain_folder / kbstd.DOMAIN_FILE).read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):  # `kb check` says what is wrong with it
         return {}
     return found if isinstance(found, dict) else {}

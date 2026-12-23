@@ -1,7 +1,9 @@
-"""The sheet of one domain (smars-beta): what to read first, where the work starts, what code it was learned from, how it gets to each environment.
+"""The sheet of one domain (smars-beta): what to read first, where the work starts, what code it was learned from, how it gets to each environment,
+and the business systems it runs on.
 
 An agent gets it from `harness kb domain <name>`, and in the answer of `task set-domain`, instead of searching the files. A sheet has a fixed size whatever the
-domain holds (`LINES`, `SHOWN`, the cuts below), and it starts no process: everything comes from the files of the knowledge base, so no git.
+domain holds (`LINES`, `SHOWN`, the cuts below), and it starts no process: everything comes from the files of the knowledge base, so no git and no look at the
+connections (whether an alias exists is `kb check`'s business).
 """
 
 from __future__ import annotations
@@ -11,12 +13,14 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List, Set, Tuple
 
-from . import domainskills, kbcicd, kbstd, messages, miniyaml
+from . import domainskills, kbcicd, kbstd, kbsystems, messages, miniyaml
 
 LINES = 10  # the most lines a sheet has
 SHOWN = 3  # names one line lists before it only counts ("+2 more")
 WHAT_CHARS = 200  # of the domain's description
 NAME_CHARS = 80  # of one id, type, repository, branch, pipeline or stage
+SYSTEM_CHARS = 440  # of one system line, its label included
+PART_CHARS = 40  # of one code, role, name, server or connection in a system line: it holds several of them
 
 
 def say(key: str, /, **values: Any) -> str:
@@ -29,10 +33,10 @@ def cut(value: Any, limit: int = NAME_CHARS) -> str:
     return text if len(text) <= limit else text[:limit - 3].rstrip() + "..."
 
 
-def listed(items: List[str], separator: str = ", ") -> str:
-    """The first `SHOWN` items, then how many more."""
-    more = [say("kbdomain.more", count=len(items) - SHOWN)] if len(items) > SHOWN else []
-    return separator.join(items[:SHOWN] + more)
+def listed(items: List[str], separator: str = ", ", shown: int = SHOWN) -> str:
+    """The first `shown` items, then how many more."""
+    more = [say("kbdomain.more", count=len(items) - shown)] if len(items) > shown else []
+    return separator.join(items[:shown] + more)
 
 
 def staged(names: List[str]) -> str:
@@ -131,6 +135,58 @@ def cicd(root: Path, rows: List[Dict[str, Any]]) -> str:
     return f"{listed(parts, '; ')}; harness kb cicd " + (f'"{name}"' if " " in name else name)
 
 
+def door(found: Dict[str, Any], shown: int) -> str:
+    """One server of one environment, and the connections into it."""
+    aliases = listed([cut(alias, PART_CHARS) for alias in found["connections"]], shown=shown) or say("kbdomain.system.no_connection")
+    where = " ".join(part for part in (cut(found["env"], PART_CHARS), cut(found["server"], PART_CHARS)) if part)
+    return say("kbdomain.system.door", where=where, connections=aliases)
+
+
+def doors_within(found: List[Dict[str, Any]], room: int) -> str:
+    """Every server in at most `room` characters. Too long: one connection a server; still too long: the first servers and the last (production is at the end)."""
+    for shown in (SHOWN, 1):
+        parts = [door(item, shown) for item in found]
+        text = " \u00b7 ".join(parts)
+        if len(text) <= room:
+            return text
+    for keep in range(len(parts) - 2, -1, -1):
+        text = " \u00b7 ".join(parts[:keep] + [say("kbdomain.more", count=len(parts) - keep - 1), parts[-1]])
+        if len(text) <= room:
+            break
+    return text
+
+
+def system_line(root: Path, entry: Dict[str, Any]) -> str:
+    """One system of `systems:`, without the label."""
+    system = entry["system"]
+    if system is None:
+        return say("kbdomain.system.unregistered", name=cut(entry["name"]))
+    if system.bad:
+        return say("kbdomain.system.broken", name=cut(entry["name"]))
+    roles = ", ".join(cut(role, PART_CHARS) for role in entry["roles"][:SHOWN])
+    head = " ".join(part for part in (cut(system.code, PART_CHARS), say("kbdomain.system.role", role=roles) if roles else "", cut(str(system.name or "").rstrip(". "), PART_CHARS)) if part)
+    asked = system.code if len(system.code) <= PART_CHARS and kbsystems.CODE.match(system.code) else ""  # the next command gets the code whole or not at all: a cut code finds nothing
+    found = kbsystems.doors(root, system)
+    if not found:
+        return say("kbdomain.system", head=head, doors=say("kbdomain.system.no_server"), code=asked).rstrip()
+    room = SYSTEM_CHARS - len(say("kbdomain.label.system") + ": " + say("kbdomain.system", head=head, doors="", code=asked))
+    return say("kbdomain.system", head=head, doors=doors_within(found, room), code=asked).rstrip()
+
+
+def systems(root: Path, folder: Path) -> List[str]:
+    """The lines of the systems the domain names, in the order of `systems:`: at most `SHOWN`, then one that says how many more.
+    A system named twice (once as a source, once as a target) is one line with both roles."""
+    found: Dict[str, Dict[str, Any]] = {}
+    for entry in kbsystems.of_domain(root, folder):
+        one = found.setdefault(entry["name"].lower(), dict(entry, roles=[]))
+        if entry["role"] and entry["role"] not in one["roles"]:
+            one["roles"].append(entry["role"])
+    lines = [system_line(root, entry) for entry in list(found.values())[:SHOWN]]
+    if len(found) > SHOWN:
+        lines.append(say("kbdomain.system.more", count=len(found) - SHOWN))
+    return lines
+
+
 def resolve(root: Path, name: str) -> Tuple[str, Path]:
     known = domainskills.domains(root)
     found = domainskills.find(known, name.strip())
@@ -145,7 +201,8 @@ def sheet(root: Path, name: str) -> Dict[str, Any]:
     spec = spec_of(folder)
     rows = kbcicd.read_lines(folder / kbstd.INDEX_FILE)[0]
     said = ((say("kbdomain.label.read_first"), read_first(root, folder, rows)), (say("kbdomain.label.starts_at"), starts_at(spec)),
-            (say("kbdomain.label.code"), code(spec, domain)), (say("kbdomain.label.cicd"), cicd(root, rows)))
+            (say("kbdomain.label.code"), code(spec, domain)), (say("kbdomain.label.cicd"), cicd(root, rows)),
+            *((say("kbdomain.label.system"), line) for line in systems(root, folder)))
     lines = [f"{label}: {text}" for label, text in said if text]
     return {"domain": domain, "what": cut(spec.get("description"), WHAT_CHARS), "lines": lines[:LINES], "next": say("kbdomain.next" if lines else "kbdomain.next.empty")}
 

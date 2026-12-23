@@ -12,9 +12,12 @@ from unittest import mock
 from support import GIT, HarnessTestCase, run_git, sample_kb
 from taskcase import SessionCase
 
-from core import gitread, kbdomain, kbstd, messages
+from core import connections, gitread, kbdomain, kbstd, messages
 
 SHOP = "shop-release (DEV > IST > PRD)"
+ORDS = ("system: ORDS (processing) Orders platform. dev ORDSDEV01: ords-dev, ords-dev-stage, ords-dev-files \u00b7 ist ORDSIST01: ords-ist \u00b7 "
+        "qat ORDSQAT01: no connection \u00b7 prod ORDSPRD01: no connection; harness kb system ORDS")
+WHSE = "system: WHSE (target) Warehouse. dev WHSEDEV01: whse-dev \u00b7 prod WHSEPRD01: no connection; harness kb system WHSE"
 
 
 def english(case: unittest.TestCase) -> None:
@@ -42,14 +45,31 @@ class SheetTests(HarnessTestCase):
     def lines(self, name: str = "Orders") -> list:
         return kbdomain.sheet(self.root, name)["lines"]
 
+    def line_of(self, label: str) -> str:
+        found = [line for line in self.lines() if line.startswith(f"{label}: ")]
+        self.assertEqual(len(found), 1, found)
+        return found[0]
+
+    def system_lines(self) -> list:
+        return [line for line in self.lines() if line.startswith("system: ")]
+
+    def name_systems(self, *names: str) -> None:
+        self.spec(systems="systems:\n" + "".join(f"  - {json.dumps(name)}\n" for name in names))
+
+    def facts(self, code: str, servers: list, name: str = "A system") -> None:
+        folder = self.kb / "systems" / code.lower()
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "system.json").write_text(json.dumps({"schema_version": 1, "code": code, "name": name, "what": "w", "servers": servers}), encoding="utf-8")
+
     def expected(self) -> list:
-        return ["read first: knowledge-base/domains/Orders/architecture.md; 3 objects: 1 job, 1 sp, 1 table; one card: harness kb show <id>",
+        return ["read first: knowledge-base/domains/Orders/architecture.md; objects: 3 (1 job, 1 sp, 1 table); one card: harness kb show <id>",
                 "starts at: job:Orders Nightly",
                 f"code: shop_db@main {self.commit}; harness kb stale --domain Orders",
-                f"cicd: {SHOP}, deploys 3 of its 3 objects; harness kb cicd shop-release"]
+                f"cicd: {SHOP}, objects deployed: 3 of 3; harness kb cicd shop-release",
+                ORDS, WHSE]
 
-    def spec(self, description: str = "d", entry_points: str = "[]") -> None:
-        (self.orders / "domain.yaml").write_text(f"schema_version: 1\ndomain: Orders\ndescription: {description}\nsources: []\nentry_points: {entry_points}\n", encoding="utf-8")
+    def spec(self, description: str = "d", entry_points: str = "[]", systems: str = "") -> None:
+        (self.orders / "domain.yaml").write_text(f"schema_version: 1\ndomain: Orders\ndescription: {description}\nsources: []\nentry_points: {entry_points}\n{systems}", encoding="utf-8")
 
     def test_the_whole_sheet(self) -> None:
         found = kbdomain.sheet(self.root, "Orders")
@@ -59,9 +79,9 @@ class SheetTests(HarnessTestCase):
         self.assertEqual(found["lines"], self.expected())
 
     def test_a_domain_without_entry_points(self) -> None:
-        self.assertEqual(self.lines("Sales"), ["read first: knowledge-base/domains/Sales/architecture.md; 1 objects: 1 table; one card: harness kb show <id>",
+        self.assertEqual(self.lines("Sales"), ["read first: knowledge-base/domains/Sales/architecture.md; objects: 1 (1 table); one card: harness kb show <id>",
                                                f"code: shop_db@main {self.commit}; harness kb stale --domain Sales",
-                                               f"cicd: {SHOP}, deploys 1 of its 1 objects; harness kb cicd shop-release"])
+                                               f"cicd: {SHOP}, objects deployed: 1 of 1; harness kb cicd shop-release"])
 
     def test_the_name_in_any_case(self) -> None:
         found = kbdomain.sheet(self.root, "orders")
@@ -75,7 +95,7 @@ class SheetTests(HarnessTestCase):
 
     def test_no_cicd_folder(self) -> None:
         (self.kb / "cicd").rename(self.kb / "gone")
-        self.assertEqual(self.lines(), self.expected()[:3])
+        self.assertEqual(self.lines(), [*self.expected()[:3], ORDS, WHSE])
 
     def test_objects_that_no_pipeline_deploys(self) -> None:
         (self.orders / "objects" / "index.jsonl").write_text(index([("table:Shop.dbo.orders", "table", "docs/a.md")]), encoding="utf-8")
@@ -84,7 +104,7 @@ class SheetTests(HarnessTestCase):
     def test_a_step_that_is_off_deploys_nothing(self) -> None:
         steps = self.kb / "cicd" / "shop-release" / "steps.jsonl"
         steps.write_text("".join(json.dumps({**json.loads(line), "off": True}) + "\n" for line in steps.read_text(encoding="utf-8").splitlines()), encoding="utf-8")
-        self.assertEqual(self.lines(), self.expected()[:3])
+        self.assertEqual(self.lines(), [*self.expected()[:3], ORDS, WHSE])
 
     def test_no_entry_points(self) -> None:
         self.spec()
@@ -92,7 +112,7 @@ class SheetTests(HarnessTestCase):
 
     def test_an_empty_index(self) -> None:
         (self.orders / "objects" / "index.jsonl").write_text("", encoding="utf-8")
-        self.assertEqual(self.lines(), ["read first: knowledge-base/domains/Orders/architecture.md", *self.expected()[1:3]])
+        self.assertEqual(self.lines(), ["read first: knowledge-base/domains/Orders/architecture.md", *self.expected()[1:3], ORDS, WHSE])
 
     def test_a_domain_with_nothing_learned(self) -> None:
         (self.kb / "domains" / "finance").mkdir()
@@ -126,17 +146,17 @@ class SheetTests(HarnessTestCase):
     def test_many_pipelines_and_stages(self) -> None:
         for n in range(4):
             self.pipeline(f"extra-{n}", ["DEV", "IST", "QAT", "PRD"], glob="shop_db/Shop/Tables/orders.sql")
-        line = self.lines()[-1]
-        self.assertEqual(line, f"cicd: {SHOP}, deploys 3 of its 3 objects; extra-0 (DEV > IST > +1 more > PRD), deploys 1 of its 3 objects; "
-                               "extra-1 (DEV > IST > +1 more > PRD), deploys 1 of its 3 objects; +2 more; harness kb cicd <pipeline>")
+        line = self.line_of("cicd")
+        self.assertEqual(line, f"cicd: {SHOP}, objects deployed: 3 of 3; extra-0 (DEV > IST > +1 more > PRD), objects deployed: 1 of 3; "
+                               "extra-1 (DEV > IST > +1 more > PRD), objects deployed: 1 of 3; +2 more; harness kb cicd <pipeline>")
 
     def test_a_pipeline_of_an_unexpected_form_is_named(self) -> None:
         folder = self.kb / "cicd" / "odd"
         folder.mkdir()
         (folder / "pipeline.json").write_text(json.dumps({"stages": [{"name": "DEV"}, {"name": "IST", "steps": "as DEV", "differs": [{"is": "added", "n": "\u00b2"}]}]}), encoding="utf-8")
         (folder / "steps.jsonl").write_text(json.dumps({"stage": "DEV", "n": "1", "step": "s"}) + "\n", encoding="utf-8")
-        line = self.lines()[-1]
-        self.assertIn("deploys 3 of its 3 objects", line)
+        line = self.line_of("cicd")
+        self.assertIn("objects deployed: 3 of 3", line)
         self.assertIn("odd cannot be read (harness kb check)", line)
 
     def test_a_big_domain_gives_a_sheet_of_the_same_size(self) -> None:
@@ -149,15 +169,82 @@ class SheetTests(HarnessTestCase):
         self.assertEqual(len(found["lines"]), 3)  # read first, starts at, cicd (no sources)
         self.assertLessEqual(len(found["lines"]), kbdomain.LINES)
         self.assertTrue(all(len(line) < 450 for line in found["lines"]), found["lines"])
-        self.assertIn("5000 objects: ", found["lines"][0])
+        self.assertIn("objects: 5000 (", found["lines"][0])
         self.assertIn("+4 more", found["lines"][0])
         self.assertIn("+197 more", found["lines"][1])
-        self.assertIn("big-1 (DEV > IST > PRD), deploys 1111 of its 5000 objects", found["lines"][2])
+        self.assertIn("big-1 (DEV > IST > PRD), objects deployed: 1111 of 5000", found["lines"][2])
         self.assertIn("+8 more; harness kb cicd <pipeline>", found["lines"][2])
+
+    def test_a_name_that_is_not_registered(self) -> None:
+        self.name_systems("NOPE", "whse")
+        self.assertEqual(self.system_lines(), ["system: NOPE: not registered under systems/; the skill generic-kb-system-learn learns it",
+                                               WHSE.replace(" (target)", "")])  # a name alone, in any case, and no role: no brackets
+
+    def test_a_domain_that_names_no_system(self) -> None:
+        self.assertFalse([line for line in self.lines("Sales") if line.startswith("system")])
+
+    def test_a_system_with_no_server(self) -> None:
+        self.facts("EMPTY", [], name="Nothing yet.")
+        self.name_systems("EMPTY")
+        self.assertEqual(self.system_lines(), ["system: EMPTY Nothing yet. No server is recorded; harness kb system EMPTY"])
+
+    def test_two_servers_in_one_environment_and_six_connections(self) -> None:
+        self.facts("MANY", [{"env": "dev", "name": "A1", "services": [{"connections": [f"c{n}" for n in range(6)]}]}, {"env": "dev", "name": "A2", "services": []}])
+        self.name_systems("MANY")
+        self.assertEqual(self.system_lines(), ["system: MANY A system. dev A1: c0, c1, c2, +3 more \u00b7 dev A2: no connection; harness kb system MANY"])
+
+    def test_a_system_json_that_is_not_json(self) -> None:
+        (self.kb / "systems" / "ords" / "system.json").write_text("{ broken", encoding="utf-8")
+        self.assertEqual(self.system_lines(), ["system: ORDS: system.json cannot be read (harness kb check)", WHSE])
+
+    def test_more_systems_than_the_sheet_shows(self) -> None:
+        self.name_systems("ORDS", "WHSE", "A", "B", "C")
+        found = self.system_lines()
+        self.assertEqual(len(found), kbdomain.SHOWN + 1)
+        self.assertEqual(found[-1], "system: 2 more not shown; harness kb system")
+        self.assertLessEqual(len(self.lines()), kbdomain.LINES)
+
+    def test_very_long_names_and_many_servers_keep_the_line_short(self) -> None:
+        long = "x" * 3000
+        servers = [{"env": env, "name": f"{env}{n}{long}", "services": [{"connections": [f"{env}{n}-{at}-{long}" for at in range(6)]}]}
+                   for env in ("dev", "ist", "qat", "prod") for n in range(20)]
+        self.facts("LONG", servers, name=long)
+        self.spec(systems=f"systems:\n  - name: LONG\n    role: {long}\n  - name: {long}\n")
+        found = self.system_lines()
+        self.assertTrue(all(len(line) < 450 for line in found), [len(line) for line in found])
+        self.assertIn("more \u00b7 prod prod19", found[0])
+        self.assertTrue(found[0].endswith("; harness kb system LONG"), found[0])
+
+    def test_a_system_named_twice_is_one_line_with_both_roles(self) -> None:
+        self.spec(systems="systems:\n  - name: ORDS\n    role: source\n  - name: ords\n    role: target\n  - name: ORDS\n    role: source\n  - WHSE\n")
+        self.assertEqual(self.system_lines(), [ORDS.replace("(processing)", "(source, target)"), WHSE.replace(" (target)", "")])
+
+    def test_a_long_name_shows_that_it_was_cut(self) -> None:
+        self.facts("CUT", [], name="Orders platform for the retail stores in the north region.")
+        self.name_systems("CUT")
+        self.assertEqual(self.system_lines(), ["system: CUT Orders platform for the retail stores.... No server is recorded; harness kb system CUT"])
+
+    def test_a_code_too_long_for_the_line_is_not_put_cut_into_the_command(self) -> None:
+        code = "orders-reporting-and-reconciliation-platform"
+        self.facts(code, [])
+        self.name_systems(code)
+        self.assertEqual(self.system_lines(), ["system: orders-reporting-and-reconciliation-p... A system. No server is recorded; harness kb system"])
+
+    def test_a_domain_yaml_with_a_byte_order_mark_still_names_its_systems(self) -> None:
+        path = self.orders / "domain.yaml"
+        path.write_text(path.read_text(encoding="utf-8"), encoding="utf-8-sig")  # what an editor on Windows may write
+        self.assertEqual(self.system_lines(), [ORDS, WHSE])
+
+    def test_a_long_line_shows_one_connection_of_each_server(self) -> None:
+        self.facts("WIDE", [{"env": env, "name": f"SERVER-{env}", "services": [{"connections": [f"orders-{env}-reporting-connection-{n}" for n in range(3)]}]} for env in ("dev", "ist", "qat", "prod")])
+        self.name_systems("WIDE")
+        line = self.system_lines()[0]
+        self.assertIn("prod SERVER-prod: orders-prod-reporting-connection-0, +2 more;", line)
+        self.assertLessEqual(len(line), kbdomain.SYSTEM_CHARS)
 
     def test_no_process_is_started(self) -> None:
         boom = AssertionError("a process was started")
-        with mock.patch.object(subprocess, "run", side_effect=boom), mock.patch.object(subprocess, "Popen", side_effect=boom), mock.patch.object(gitread, "listing", side_effect=boom):
+        with mock.patch.object(connections, "listed", side_effect=boom), mock.patch.object(subprocess, "run", side_effect=boom), mock.patch.object(subprocess, "Popen", side_effect=boom), mock.patch.object(gitread, "listing", side_effect=boom):
             self.assertEqual(self.lines(), self.expected())
             self.assertIn("harness kb domain Orders", kbdomain.pointer(self.root, ["Orders"]))
 
@@ -182,7 +269,7 @@ class CommandTests(SessionCase):
     def test_kb_domain(self) -> None:
         found = self.cli_json("kb", "domain", "Orders")
         self.assertEqual(found["domain"], "Orders")
-        self.assertEqual(len(found["lines"]), 4)
+        self.assertEqual(found["lines"][4:], [ORDS, WHSE])
         self.assertIn("Orders, Sales", self.refused("kb", "domain", "nope"))
 
     def test_set_domain_answers_with_the_sheets(self) -> None:
@@ -191,6 +278,7 @@ class CommandTests(SessionCase):
         self.assertEqual([sorted(item) for item in found["overview"]], [["domain", "lines", "what"]] * 2)
         self.assertEqual([item["domain"] for item in found["overview"]], ["Orders", "Sales"])
         self.assertEqual(found["overview"][0]["lines"], kbdomain.sheet(self.root, "Orders")["lines"])
+        self.assertEqual(found["overview"][0]["lines"][-2:], [ORDS, WHSE])
 
     def test_task_new_with_a_domain_answers_with_the_sheet(self) -> None:
         found = self.new("job-two", "--domain", "Orders")

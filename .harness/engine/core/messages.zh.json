@@ -1686,6 +1686,7 @@
   "kbsystems.env": "{where} 的 `env` 是 {found}，只能是 {known} 之一。",
   "kbsystems.level": "{where} 的 level `{found}` 不在这些里：{levels}。",
   "kbsystems.evidence": "{where} 是 `{level}`，但没有 `evidence`：从哪里读到的，或者谁说的（写角色）。",
+  "kbsystems.evidence_path": "{where} 的 `evidence` 指向任务里的文件（`{found}`）：任务文件夹不随知识库留下。写读了什么、经过哪个连接。",
   "kbsystems.server_twice": "{where} 出现了两次：`env` 和 `name` 相同。",
   "kbsystems.no_service": "{where} 没有 service。",
   "kbsystems.service_both": "{where} 同时写了 `connections` 和 `kind`：有 connection 时不写 `kind`。",

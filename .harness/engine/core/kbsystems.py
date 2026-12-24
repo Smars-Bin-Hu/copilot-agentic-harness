@@ -28,6 +28,7 @@ SERVER_KEYS = ("env", "name", "os", "services", "level", "evidence")
 SERVICE_KEYS = ("connections", "kind", "host", "port", "what", "instance", "version")
 CODE = re.compile(r"[A-Za-z0-9_-]+\Z")
 LEFT = re.compile(r"<[^<>\n]+>\Z")  # a value that is, as a whole, still the template's `<...>`; `<X64>` inside what a server said of itself is none
+TASK_FILE = re.compile(r"(?:\bRUNS|\.workspace)[/\\]\S*")  # a file of the task that wrote the record: the task's folder does not stay with the knowledge base
 LEFT_LINE = re.compile(r"^[ \t]*(?:#+[ \t]+)?<[^>\n]+>[ \t]*$", re.M)
 
 
@@ -372,6 +373,9 @@ def check_facts(facts: Dict[str, Any], folder_name: str, listed: Dict[str, Dict[
             errors.append(say("kbsystems.level", where=where, found=level, levels=", ".join(levels)))
         if level in ("supported", "inferred") and not text_of(server.get("evidence")):
             errors.append(say("kbsystems.evidence", where=where, level=level))
+        pointed = TASK_FILE.search(text_of(server.get("evidence")))
+        if pointed:
+            errors.append(say("kbsystems.evidence_path", where=where, found=pointed.group(0)))
         if env in ENVS and name:
             if (env, name.lower()) in seen:
                 errors.append(say("kbsystems.server_twice", where=where))

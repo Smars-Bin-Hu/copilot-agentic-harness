@@ -70,7 +70,7 @@ A server:
 | `os` | The operating system without its build: `Windows Server 2019 Standard`. Left out when not known |
 | `services[]` | Required, at least one |
 | `level` | Required: a level of [the standard](README.md). `verified`: read on the server through a connection. `supported`: said by a person, or read elsewhere, not on the server |
-| `evidence` | What it was read from, or who said it (a role, never a name). Required with `supported` and `inferred` |
+| `evidence` | What it was read from, or who said it (a role, never a name). Required with `supported` and `inferred`. Never a path into a task's folder (`RUNS/...`): that folder does not stay, and the check refuses it |
 
 A service is written in one of two ways:
 

@@ -1686,6 +1686,7 @@
   "kbsystems.env": "`env` of {where} is {found}; it is one of {known}.",
   "kbsystems.level": "The level `{found}` of {where} is none of: {levels}.",
   "kbsystems.evidence": "{where} is `{level}` and has no `evidence`: what it was read from, or who said it (a role).",
+  "kbsystems.evidence_path": "`evidence` of {where} names a file of the task (`{found}`): the task's folder does not stay with the knowledge base. Say what was read, and through which connection.",
   "kbsystems.server_twice": "{where} is there twice: the same `env` and `name`.",
   "kbsystems.no_service": "{where} has no service.",
   "kbsystems.service_both": "{where} has both `connections` and `kind`: with a connection, `kind` is not written.",

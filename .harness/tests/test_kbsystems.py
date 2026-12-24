@@ -201,6 +201,14 @@ class Form(SystemsCase):
         self.change(lambda facts: self.server(facts, 2).pop("evidence"), "server 3 (qat ORDSQAT01)", "evidence")
         self.change(lambda facts: self.server(facts, 3).update(level="inferred", evidence=" "), "server 4", "evidence")
 
+    def test_evidence_does_not_point_into_the_task(self) -> None:
+        for path in ("RUNS/DEV/ords-dev-server.txt", ".workspace/sandbox/tasks/learn/RUNS/a.txt", "RUNS\\DEV\\a.txt"):
+            self.change(lambda facts: self.server(facts).update(evidence=f"read through ords-dev (saved in {path})"), "`evidence`", "server 1", "file of the task")
+        facts = self.facts()
+        self.server(facts).update(evidence="SERVERPROPERTY through ords-dev; the runs/outputs were looked at")
+        self.save(facts)
+        self.assertEqual([text for text in self.result()["errors"] if "file of the task" in text], [])
+
     def test_a_server_twice(self) -> None:
         self.change(lambda facts: facts["servers"].append(dict(self.server(facts, 3))), "server 5 (prod ORDSPRD01)", "twice")
 

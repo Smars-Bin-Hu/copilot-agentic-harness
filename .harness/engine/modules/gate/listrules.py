@@ -238,8 +238,12 @@ def sensitive_glob(command: str, posix: bool = False) -> Optional[str]:
 
 
 _DATA_SINKS = frozenset(["cat", "tee"])
-_DATA_LINE = _TEXT_ONLY | frozenset("tee mkdir echo printf touch cp mv rm ln chmod true test [ pwd date diff".split())  # programs that run no file a here-document wrote (not `harness`: `harness run x.sh`)
-_TAG = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_][\w.-]*)\1")
+_DATA_LINE = _TEXT_ONLY | frozenset("tee mkdir echo printf touch cp mv rm ln chmod true test [ pwd date diff".split())  # programs that run no file a here-document wrote (`harness`: only `_DATA_HARNESS`)
+_DATA_HARNESS = frozenset([("task", "deliver"), ("task", "diff")])  # what an agent runs right after it wrote its TASK.md; they run nothing. Add one here only after a look at its code
+_HERE = re.compile(r"(?<!<)<<(?!<)")
+_TAG = re.compile(_HERE.pattern + r"-?[ \t]*(?:\0|[A-Za-z_][\w.-]*)(?=[ \t\n;&|<>)]|$)")  # over the text of `shellwords.bare`: a tag in quotes is `\0`; one with more glued to it (`<<EOF'x'` ends at `EOFx`, a `\r` too) is none
+_STREAMS = re.compile(r"[12]>&[12](?=[\s;|)]|$)")  # `2>&1`: its `&` ends no command
+_SHELL_SETS = re.compile(r"(?:PATH|PROMPT_COMMAND|BASH_ENV|ENV|PS\d|(?:LD|DYLD)_\w+)=")  # a variable that makes the shell run another program, or one later
 _RUNS_TEXT = re.compile(r"\$\(|`|<\(|>\(")
 _RUNNERS = frozenset(["source", ".", "eval", "exec", "xargs"])
 
@@ -247,25 +251,32 @@ _RUNNERS = frozenset(["source", ".", "eval", "exec", "xargs"])
 def _without_data(command: str) -> str:
     """The line without the text of a here-document that is only data (fix/gate-false-holds, W1-14, W8-04): one given to `cat` or `tee` to be written to a file or shown (`cat > NOTES.md <<'EOF'` with `**Chain`,
     `.pem` or `.*\\.csv` in its prose names no file). The whole line is read as before when a body is not only data: the shell puts the output of a command into it (an unquoted tag and a `$(`), the command
-    hands it on (`cat <<EOF | sh`), the line runs text (`$(...)`, backticks, `<(...)`) or starts an interpreter or a shell that could run the file just written (`sh run.sh`, `python3 x.py`, `source`)."""
+    hands it on (`cat <<EOF | sh`), the line runs text (`$(...)`, backticks, `<(...)`) or starts an interpreter or a shell that could run the file just written (`sh run.sh`, `python3 x.py`, `source`).
+    Nor when it is not sure that the shell sees the same here-document: a `<<` in a comment or in quotes a shell reads another way (`shellwords.bare`), a tag with more glued to it, a body whose last line ends in a
+    backslash (joined with the end line by `join_lines`, not by the shell): the lines after it are commands then."""
     if "<<" not in command:
         return command
     try:
         plain, bodies = external._heredocs(external.join_lines(command))  # noqa: SLF001
-        tags = list(_TAG.finditer(plain))
-        if not bodies or len(tags) != len(bodies) or _RUNS_TEXT.search(plain):
+        line = (shellwords.bare(plain) or ("", []))[0]
+        tags = list(_TAG.finditer(line))
+        if not bodies or not len(tags) == len(bodies) == len(_HERE.findall(line)) or _RUNS_TEXT.search(plain) or external.join_lines(external._heredocs(command)[0]) != plain:  # noqa: SLF001
             return command
-        for segment in split_segments(plain):
-            head = next((word for word in segment if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", word)), "")
-            if head and shellwords.name(head) not in _DATA_LINE:
+        for segment in split_segments(_STREAMS.sub("", plain)):
+            words = segment[next((at for at, word in enumerate(segment) if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", word)), len(segment)):]
+            if any(_SHELL_SETS.match(word) for word in segment[:len(segment) - len(words)]):
+                return command
+            if not words or (words[0] == "harness" and tuple(words[1:3]) in _DATA_HARNESS):
+                continue
+            if words[0] not in _DATA_LINE or (words[0] == "sort" and any(word.startswith("--co") for word in words)):  # the bare name: `./cat` is another program; `sort --compress-program=./x` runs x
                 return command  # K9 review: a program not known to leave a file alone may run the one just written (`./x`, `sed -f`, `sqlcmd -i`)
         kept: List[str] = []
         for tag, (body, expands) in zip(tags, bodies):
-            left = max(plain.rfind(char, 0, tag.start()) for char in ";&|(\n") + 1
-            right = min([at for at in (plain.find(char, tag.end()) for char in ";&|\n") if at != -1] or [len(plain)])
-            words = plain[left:tag.start()].split()
+            left = max(line.rfind(char, 0, tag.start()) for char in ";&|(\n") + 1
+            right = min([at for at in (line.find(char, tag.end()) for char in ";&|\n") if at != -1] or [len(line)])
+            words = line[left:tag.start()].split()
             head = next((word for word in words if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", word)), "")
-            piped = plain[right:right + 1] == "|" and plain[right + 1:right + 2] != "|"
+            piped = line[right:right + 1] == "|" and line[right + 1:right + 2] != "|"
             if piped or shellwords.name(head) not in _DATA_SINKS or (expands and _RUNS_TEXT.search(body)):
                 kept.append(body)
         return "\n".join([plain] + kept)

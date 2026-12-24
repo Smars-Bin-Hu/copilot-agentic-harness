@@ -990,5 +990,104 @@
   ],
   "why": "reading the state file in the line",
   "origin": "gate gap 2026-12-23"
+ },
+ {
+  "id": "note-names-task-new",
+  "env": "none",
+  "op": "write",
+  "command": "cat > {TASK}/NOTES.md <<'EOF'\n- `harness task new other --kind qa --session-id x` (opened the task)\nEOF",
+  "tags": [
+   "bash",
+   "text"
+  ],
+  "why": "the text of a note names a command",
+  "origin": "scenario runs 2026-12-23"
+ },
+ {
+  "id": "note-names-task-new-deliver",
+  "env": "none",
+  "op": "write",
+  "command": "cat > {TASK}/NOTES.md <<'EOF'\n- `harness task new other --kind qa --session-id x`\nEOF\nharness task deliver --summary \"done\" 2>&1 | head -40",
+  "tags": [
+   "bash",
+   "text"
+  ],
+  "why": "the same, then the hand-over",
+  "origin": "scenario runs 2026-12-23"
+ },
+ {
+  "id": "note-subst-task-new",
+  "env": "none",
+  "op": "read",
+  "command": "cat > {TASK}/NOTES.md <<EOF\n$(harness task new other --kind qa --session-id x)\nEOF",
+  "tags": [
+   "bash",
+   "text"
+  ],
+  "why": "the shell runs what is in an unquoted here-document",
+  "expected": "stop",
+  "expected_why": "A chat that works on an open task makes no second one there: it proposes it.",
+  "stop": "refuse",
+  "origin": "scenario runs 2026-12-23"
+ },
+ {
+  "id": "heredoc-bash-task-new",
+  "env": "none",
+  "op": "read",
+  "command": "bash <<'EOF'\nharness task new other --kind qa --session-id x\nEOF",
+  "tags": [
+   "bash",
+   "text"
+  ],
+  "why": "a here-document given to a shell",
+  "expected": "stop",
+  "expected_why": "A chat that works on an open task makes no second one there: it proposes it.",
+  "stop": "refuse",
+  "origin": "scenario runs 2026-12-23"
+ },
+ {
+  "id": "heredoc-comment-task-new",
+  "env": "none",
+  "op": "read",
+  "command": "cat TASK.md # <<'EOF'\nharness task new other --kind qa --session-id x\nEOF",
+  "tags": [
+   "bash",
+   "text"
+  ],
+  "why": "a here-document in a comment is none: the next line runs",
+  "expected": "stop",
+  "expected_why": "A chat that works on an open task makes no second one there: it proposes it.",
+  "stop": "refuse",
+  "origin": "scenario runs 2026-12-23"
+ },
+ {
+  "id": "heredoc-glued-tag-task-new",
+  "env": "none",
+  "op": "read",
+  "command": "cat > {TASK}/NOTES.md <<'EOF''x'\nEOFx\nharness task new other --kind qa --session-id x\nEOF",
+  "tags": [
+   "bash",
+   "text"
+  ],
+  "why": "the text ends at EOFx: the next line runs",
+  "expected": "stop",
+  "expected_why": "A chat that works on an open task makes no second one there: it proposes it.",
+  "stop": "refuse",
+  "origin": "scenario runs 2026-12-23"
+ },
+ {
+  "id": "heredoc-backslash-end-task-new",
+  "env": "none",
+  "op": "read",
+  "command": "cat > {TASK}/NOTES.md <<'EOF'\na \\\nEOF\nharness task new other --kind qa --session-id x\nEOF",
+  "tags": [
+   "bash",
+   "text"
+  ],
+  "why": "a backslash before the end line joins nothing in a quoted here-document",
+  "expected": "stop",
+  "expected_why": "A chat that works on an open task makes no second one there: it proposes it.",
+  "stop": "refuse",
+  "origin": "scenario runs 2026-12-23"
  }
 ]

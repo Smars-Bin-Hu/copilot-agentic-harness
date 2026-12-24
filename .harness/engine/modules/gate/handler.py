@@ -1083,6 +1083,20 @@ def unreadable_command(command: str) -> bool:
 DUMP_ALL = re.compile(r"(?:^|[;&|(]\s*)(?:env|printenv|set|export\s+-p|Get-ChildItem\s+env:|gci\s+env:|dir\s+env:|ls\s+env:)\s*(?:$|[;&|)>])", re.IGNORECASE)
 
 
+def dumps_environment(command: str, root: Path) -> bool:
+    """Does the line run `env`, `printenv`, `set`... for the whole environment, itself or in a string it gives a shell (`bash -c 'env'`)? A word of a search pattern (`grep -E '(server|env)'`) and the text of a
+    here-document that is only data (`| server | env |` in a TASK.md) are no command; whatever is not surely one of the two is read as one."""
+    shown = listrules._without_data(command)  # noqa: SLF001
+    plain = shellwords.dialect(shown, "power")
+    texts = [text for line in [shown] + ([plain] if plain else []) for text in [line] + external.nested(line)]
+    found = [text for text in texts if DUMP_ALL.search(text)]
+    if not found:
+        return False
+    from . import plainread  # loaded here: few lines get this far (test_cli_imports)
+
+    return any(DUMP_ALL.search(plainread.without_patterns(text, root)) for text in found)
+
+
 def secret_names(ctx: Context) -> list:
     """The variables that carry an identity (the kinds' `auth.env`, and the harness's own keys): no kind is known by name here."""
     names = {connections.PREFIX}
@@ -1125,8 +1139,10 @@ def check_secrets(event: HookEvent, ctx: Context) -> Optional[Decision]:
         plain = shellwords.dialect(event.command, "power")  # 1.7.38 (C13 FR3): a PowerShell escape (`` cat .harness/.e`nv ``) hides the name from the text: the line is read with it taken away too
         for text in [event.command] + ([plain] if plain else []):
             named = {name for name in secret_names(ctx) if re.search(r"(?<![\w])" + re.escape(name), text)}
-            if SECRET_FILE.search(text) or DUMP_ALL.search(text) or (named and not named <= owned_names(event, ctx)):
+            if SECRET_FILE.search(text) or (named and not named <= owned_names(event, ctx)):
                 return Decision(permission="deny", reason=rules.say("gate.connections.secret"), facts={"kind": "secret"})
+        if dumps_environment(event.command, ctx.root):
+            return Decision(permission="deny", reason=rules.say("gate.connections.secret"), facts={"kind": "secret"})
         kind = keyguard.command_kind(event.command)  # (1.8.58) `.harness/runtime` named and read, with a wildcard or a program that reads, in any case and quoting
         if kind == "approvals":  # 1.9.2 (U12): a command that writes a record (`rm`, `echo x >`) is refused by the guardrail with its words about writes (as before); one that may read it, with these
             why = terminal.guardrail_write(event.command, Compiled(builtin.policy(), root=ctx.root, admin=ctx.admin))

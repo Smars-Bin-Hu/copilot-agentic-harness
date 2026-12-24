@@ -1316,12 +1316,16 @@ class Board:
         for item in making:  # who VS Code says made the chat, and why it refused (1.8.7: told on the placeholder, the window closed at once)
             initiator = item.pop("initiator", "")
             item["warn"] = say("create.warn.initiator", initiator=initiator) if initiator and initiator != "vscode" else ""
-            if guarded_making(item, self.link.guard_of(str(item.get("name") or "")) if item.get("stage") == "refused" else {}):
-                pass
-            elif item.get("error"):
-                item["error"] = say("host.copilot") if item["error"] == "copilot" else say("host.never") if item["error"] == "never" else say("host.other", error="AhpError") if item["error"] in ("other", "slow") else say("host.said", words=item["error"])
+            self.making_error(item)
         return {"held_elsewhere": elsewhere, "rows": rows, "making": making, "hidden": hidden, "as_of": utc_now(), "kb_found": self._kb_found(fresh), "archive_to": taskarchive.remembered(self.root), "vscode": self.link.status(),
                 "space": self.space.view(rows)}
+
+    def making_error(self, item: Dict[str, Any]) -> None:
+        """Put the board's words on the `error` of a row of `link.making()`: its placeholder and the event's row that asked for the chat say the same."""
+        if guarded_making(item, self.link.guard_of(str(item.get("name") or "")) if item.get("stage") == "refused" else {}):
+            return
+        if item.get("error"):
+            item["error"] = say("host.copilot") if item["error"] == "copilot" else say("host.never") if item["error"] == "never" else say("host.other", error="AhpError") if item["error"] in ("other", "slow") else say("host.said", words=item["error"])
 
     def _entry(self, row: Dict[str, Any], info: Dict[str, Any], began: float) -> Dict[str, Any]:
         """What the hub keeps with a row for a partial build (`_aux`): where it stands in the folder list's order, its keys, and the wait and idle time as they were at `began`; and `due`, when the row next changes by the clock alone."""
@@ -2788,7 +2792,7 @@ class Board:
             found = tasks.read(self.root, task) or {}
             made = chatsend.prepare(self.root, task, "answer", "", "", text, "", with_drafts=False)
             pre = self.before(task)
-            went = self.placed(task, found, made, [], "send")  # (1.9) a cold, long chat goes on in a new one; a warm, full one is compacted first
+            went = self.placed(task, found, made, [], "send", person=False)  # (1.9) a cold, long chat goes on in a new one; a warm, full one is compacted first
             done, model, think = went["done"], went["model"], went["think"]
             self.begin(task, "newchat" if went["kind"] else "wake", pre)
         except vslink.Refused as error:
@@ -3309,6 +3313,7 @@ class Board:
             raise CommandError(say("create.refused.host", why=host_words(error))) from None
         skillsend.record(self.root, str(data.get("skill")), "chat", done)
         if task:
+            self.took_over(task)  # "Go on in a new chat" of a task: the person goes on with it, as with a reply
             self.begin(task, "newchat", pre)
         return {"sent": True}
 
@@ -3486,7 +3491,13 @@ class Board:
         except Exception:  # noqa: BLE001
             return False
 
-    def placed(self, task: str, found: Dict[str, Any], made: Dict[str, Any], files: List[Dict[str, Any]], job: str) -> Dict[str, Any]:
+    def stays_in_chat(self, found: Dict[str, Any], person: bool = True) -> bool:
+        """A task that runs unattended keeps its chat for a message that does not take the run over (Super's, the board's own): a new chat would have no mark of the run, and work there with cards and no time limit."""
+        from core import unattended as marks  # noqa: PLC0415 - `create` has a parameter of this name
+
+        return (not person or getattr(PRESSED, "by", "") == "super") and bool(marks.state(self.root, str(found.get("session_id") or "")))
+
+    def placed(self, task: str, found: Dict[str, Any], made: Dict[str, Any], files: List[Dict[str, Any]], job: str, person: bool = True) -> Dict[str, Any]:
         """Send a message of the board to the chat the task should use now (`thinkroute.place`): the chat it has; that chat after `/compact` (the message queued behind it: the host runs it when the
         compaction ends; when it ended first, a plain send); or a new chat made for the task, whose first message is the go-on words, the message and a head start of the task's files.
         Returns `{done, kind, text, model, think, place}`: `kind` `new-chat` and `text` the first message for a new chat. Only a plain send of an idle chat is placed; a question's answer (`say`), and any
@@ -3502,6 +3513,8 @@ class Board:
         except Exception:  # noqa: BLE001 - a helper fails open: the chat the task has
             place = {"chat": "keep", "reason": "failed"} if job == "send" else None  # recorded, so the report can count it; "keep" is what was done
         chat = (place or {}).get("chat", "keep")
+        if chat == "new" and self.stays_in_chat(found, person):
+            chat, place = "keep", dict(place or {}, chat="keep", reason="unattended")  # with no chat linked the send is refused (`unbound`)
         if chat == "new":
             with self.__dict__.setdefault("place_lock", threading.Lock()):  # two messages at once must not both make a chat
                 if self.chat_in_making(task):
@@ -3727,6 +3740,7 @@ class Board:
             raise CommandError(self.refusal(error.why)) from None  # a refusal keeps the message again (`dispatch`)
         except Exception as error:  # noqa: BLE001
             raise CommandError(ahp_scrub(error)) from None
+        self.took_over(task)  # the person's press sent it, whoever's words were kept
         try:
             tasklife.set_waiting(self.root, task, None)
         except Exception:  # noqa: BLE001

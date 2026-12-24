@@ -7,14 +7,14 @@ import json
 import unittest
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from unittest import mock
 
 from test_boardserve import ServeCase
 from test_sources import LONG, Runner, SourceCase, run
 
 from core import sources, tasks, unattended
-from modules.task import boardserve, boardtopics, chatnew, chatsend, eventbox, tasklife
+from modules.task import boardserve, boardtopics, chatnew, chatsend, eventbox, tasklife, vslink
 
 NIGHTLY = "Load orders nightly"
 NOON = datetime(2026, 12, 24, 12, 0).timestamp()
@@ -41,6 +41,16 @@ class Power:
 class Link:
     enabled = True
 
+    def __init__(self) -> None:
+        self.rows: List[Dict[str, Any]] = []  # what `making` says
+
+    def making(self) -> List[Dict[str, Any]]:
+        return [dict(one) for one in self.rows]
+
+    def dismiss_making(self, name: str) -> bool:
+        self.rows = [one for one in self.rows if one["name"] != name]
+        return True
+
     def waiting_names(self) -> List[str]:
         return []
 
@@ -63,6 +73,9 @@ class FakeBoard:
         if self.refuse:
             raise RuntimeError(self.refuse)
         return {"created": True, "pending": True}
+
+    def making_error(self, item: Dict[str, Any]) -> None:
+        item["error"] = "host: " + item["error"]
 
     def stop(self, data: Dict[str, Any]) -> Dict[str, Any]:
         self.stopped.append(data["task"])
@@ -215,7 +228,10 @@ class Rows(BoxCase):
 
     def test_a_file_that_cannot_be_read_is_put_aside_and_opens_nothing_by_itself(self) -> None:
         path = self.root / ".harness" / "runtime" / "events.json"
-        for content in (b"{half", b"\xff\xfe\x00garbage"):
+        good = {"id": "e-000001", "key": "k", "name": "n", "state": "new"}
+        shapes = [{"rows": {}, "next": 2, "events": [{name: value for name, value in good.items() if name != "key"}]}, {"rows": {}, "next": 2, "events": [dict(good, id="odd")]},
+                  {"rows": {"r": 1}, "next": 1, "events": []}, {"rows": {}, "next": 1, "events": [], "claims": []}, {"rows": {}, "next": 1, "events": [], "claims": {"day": "", "n": "x"}}]
+        for content in (b"{half", b"\xff\xfe\x00garbage", *(json.dumps(one).encode("utf-8") for one in shapes)):
             path.write_bytes(content)
             box = self.new_box()
             self.assertEqual(box.slots(), (0, 3))
@@ -447,6 +463,79 @@ class Opening(BoxCase):
         self.assertEqual((only["state"], only["count"]), ("start", 2))
 
 
+    def test_a_row_super_was_never_asked_about_takes_a_later_days_failure(self) -> None:
+        self.fail_job()
+        self.clock.now += 86400
+        self.fail_job()
+        (only,) = self.events()
+        self.assertEqual((only["state"], only["count"]), ("new", 2))
+
+
+class LateRefusal(BoxCase):
+    """`create` answered "pending" and the chat is refused afterwards."""
+
+    def test_the_row_is_held_at_the_next_pass_and_the_place_and_the_start_file_are_free(self) -> None:
+        self.policy(at_once=1)
+        self.watch([self.entry(names=["a job", "b job"])])
+        self.clock.now += 300
+        self.box.look()
+        self.fail_job("a job")
+        self.fail_job("b job")
+        self.decide()
+        first = self.events()[0]
+        tasklife.stash_start(self.root, first["planned"], {"unattended": {"event": first["id"], "deadline": first["deadline"], "limit": 5}})
+        unattended.mark(self.root, "cli", first["id"], first["deadline"], 5, task=first["planned"])
+        self.board.link.rows = [{"name": first["planned"], "stage": "asking", "error": ""}]
+        self.box.follow()
+        self.assertEqual(self.events()[0]["state"], "claimed")
+        self.board.link.rows[0].update(stage="refused", error="no such model")
+        self.box.follow()
+        self.assertEqual([(one["state"], one["why"], one["error"]) for one in self.events()], [("held", "create", "host: no such model"), ("claimed", "", "")])
+        self.assertIsNone(tasklife.kept_run(self.root, first["planned"]))
+        self.assertEqual(self.board.link.rows, [])
+        self.assertEqual(unattended.read(self.root, "cli")["ended"], "stopped")
+
+
+class StartFiles(BoxCase):
+    def held_with_a_file(self) -> Dict[str, Any]:
+        self.fail_job()
+        self.decide()
+        event = self.events()[0]
+        tasklife.stash_start(self.root, event["planned"], {"unattended": {"event": event["id"], "deadline": event["deadline"], "limit": 5}})
+        self.clock.now = event["deadline"]
+        self.box.follow()
+        self.assertEqual(tasklife.kept_run(self.root, event["planned"])["event"], event["id"])  # kept: a late chat of it is born ended
+        return event
+
+    def test_dismiss_keeps_the_files_of_every_run_and_drops_a_lost_chat(self) -> None:
+        event = self.held_with_a_file()
+        tasklife.stash_start(self.root, "other", {"unattended": {"event": "e-999999", "deadline": 0, "limit": 5}})
+        self.assertTrue(self.box.act(event["id"], "start")["ok"])
+        second = self.events()[0]["planned"]
+        tasklife.stash_start(self.root, second, {"unattended": {"event": event["id"], "deadline": 0, "limit": 5}})
+        self.clock.now = self.events()[0]["deadline"]
+        self.box.follow()
+        self.board.link.rows = [{"name": second, "stage": "lost", "error": ""}]
+        self.assertTrue(self.box.act(event["id"], "dismiss")["ok"])
+        self.assertEqual(self.board.link.rows, [])  # not made again when the connection comes back
+        self.assertEqual([tasklife.kept_run(self.root, name)["deadline"] <= self.clock.now for name in (event["planned"], second)], [True, True])  # a late chat is born ended
+
+    def test_a_row_that_is_trimmed_takes_the_files_of_every_run_and_no_other(self) -> None:
+        self.policy(list_keep=1)
+        self.watch([self.entry(names=[NIGHTLY, "b job"])])
+        self.clock.now += 300
+        self.box.look()
+        event = self.held_with_a_file()
+        tasklife.stash_start(self.root, "earlier", {"unattended": {"event": event["id"], "deadline": 0, "limit": 5}})
+        tasklife.stash_start(self.root, "other", {"unattended": {"event": "e-999999", "deadline": 0, "limit": 5}})
+        data = self.state()
+        data["events"][0].update(state="ignore", asked_day="")
+        (self.root / ".harness" / "runtime" / "events.json").write_text(json.dumps(data), encoding="utf-8")
+        self.fail_job("b job")
+        self.assertNotIn(event["id"], [one["id"] for one in self.events()])
+        self.assertEqual([tasklife.kept_run(self.root, name) is None for name in (event["planned"], "earlier", "other")], [True, True, False])
+
+
 class OneTaskForAJob(BoxCase):
     """A job's task can sit on an older row than the newest one."""
 
@@ -521,6 +610,57 @@ class OneTaskForAJob(BoxCase):
 
 
 class SuperSide(BoxCase):
+    def test_a_super_that_ended_closed_is_tried_again_at_a_look_and_not_at_a_sweep(self) -> None:
+        power = self.board.brain.power
+        power.state = "off"
+        self.fail_job()
+        self.box.follow()
+        power.state, power.why = "off", "asleep"
+        for _ in range(5):
+            self.box.follow()
+        self.assertEqual((power.opened, self.box.page()["events"][0]["why"]), (1, "events.why.super_closed"))
+        self.clock.now += sources.settings(self.root)["every_seconds"]
+        self.box.look()
+        self.box.follow()
+        self.box.follow()
+        self.assertEqual(power.opened, 2)
+
+    def test_a_row_that_waits_for_a_place_says_queued(self) -> None:
+        self.policy(at_once=1)
+        self.watch([self.entry(names=["a job", "b job"])])
+        self.clock.now += 300
+        self.box.look()
+        self.fail_job("a job")
+        self.fail_job("b job")
+        self.decide()
+        view = next(one for one in self.box.page()["events"] if one["job"] == "b job")
+        self.assertEqual((view["state"], view["why"], view["out"]), ("start", "events.why.queued", "events.out.queued"))
+
+    def test_a_queued_row_does_not_give_the_limit_as_the_reason_when_the_switch_is_off(self) -> None:
+        self.fail_job()
+        self.decide_without_follow()
+        self.policy(on=False)
+        (view,) = self.box.page()["events"]
+        self.assertEqual((view["state"], view["why"], view["out"]), ("start", "", "events.out.queued"))
+
+    def decide_without_follow(self) -> None:
+        ids = [one["id"] for one in self.box.waiting()]
+        self.box.asked(ids, "t1")
+        self.box.decided("t1", {one: {"choice": "start", "playbook": "fakejobs-rca", "reason": "r"} for one in ids})
+
+    def test_super_is_tried_again_at_a_look_when_no_watch_row_can_be_looked_at(self) -> None:
+        power = self.board.brain.power
+        power.state = "off"
+        self.fail_job()
+        self.box.follow()
+        power.state, power.why = "off", "asleep"
+        (self.company / "tools" / "watch.json").write_text("{broken", encoding="utf-8")
+        self.clock.now += sources.settings(self.root)["every_seconds"]
+        self.box.look()
+        self.box.follow()
+        self.box.follow()
+        self.assertEqual(power.opened, 2)
+
     def test_a_closed_super_is_opened_and_a_failed_turn_holds_its_rows(self) -> None:
         self.board.brain.power.state = "off"
         self.fail_job()
@@ -602,6 +742,35 @@ class Person(BoxCase):
             self.assertEqual(unattended.state(self.root, session, self.clock()), "on", name)
             getattr(board, name)({"task": task, "text": "stop, I take over", "lang": ""})
             self.assertEqual(unattended.state(self.root, session, self.clock()), "", name)
+
+    def unattended_task(self) -> Tuple[boardserve.Board, str, str]:
+        self.fail_job()
+        self.decide()
+        event = self.events()[0]
+        session = self.open_task(event, kind="rca")
+        self.box.follow()
+        return boardserve.Board(self.root, False, 1, []), f"{tasks.TASKS_DIR}/{event['planned']}", session
+
+    def test_a_steer_that_comes_after_the_turn_takes_the_run_over(self) -> None:
+        board, task, session = self.unattended_task()
+
+        def refuse(*a: Any, **k: Any) -> None:
+            raise vslink.Refused("not-busy")
+
+        board.link.dispatch = refuse  # type: ignore[method-assign]
+        board.placed = lambda *a, **k: {"done": {}, "model": None, "think": None, "kind": "", "text": "x", "place": ""}  # type: ignore[method-assign]
+        board.begin = lambda *a: None  # type: ignore[method-assign]
+        board.sent = lambda *a: {}  # type: ignore[method-assign]
+        self.assertEqual(board.steer({"task": task, "text": "I take over", "lang": ""}), {"as": "message"})
+        self.assertIsNone(unattended.read(self.root, session))
+
+    def test_turn_on_and_send_takes_the_run_over(self) -> None:
+        board, task, session = self.unattended_task()
+        board.link.guard_on = lambda *a, **k: {}  # type: ignore[method-assign]
+        board.link.take_refused = lambda name: {"text": "x", "model": None, "attachments": []}  # type: ignore[method-assign]
+        board.link.dispatch = lambda *a, **k: {"title": "x"}  # type: ignore[method-assign]
+        self.assertEqual(board.guardon({"task": task}), {"guard": "on", "sent": True})
+        self.assertIsNone(unattended.read(self.root, session))
 
     def test_the_direct_message_of_a_page_takes_the_run_over(self) -> None:
         cookie_board = boardserve.Board(self.root, False, 1, [])

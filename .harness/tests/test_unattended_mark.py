@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -13,20 +14,26 @@ from typing import Any, Dict, List
 from unittest import mock
 
 import support  # noqa: F401 - HARNESS_VSCODE_CLI=off, HARNESS_COPILOT_CLI=off
-from support import payload
+from support import payload, pre_tool
 from taskcase import SESSION, TASK, TaskCase
 
-from core import messages, tasks, unattended
-from modules.task import task as task_ops, tasklife, vslink
+from core import ahp, messages, tasks, toolpacks, unattended
+from modules.gate import commands
+from modules.task import boardserve, chatnew, superdirect, task as task_ops, tasklife, vslink
 
+import test_ticket_notes
 import test_acpbridge  # the module, not its classes: a test class imported by name runs here a second time
 import test_vslink_cli
 from test_acpbridge import BridgeCase
 from test_chatask import AskCase, CHAT, SESSION_URI, auth_item, confirm_item, question_item
 from test_chatnew import GOOD, CreateCase
+from test_connection_find import LISTED, FindCase
+from test_files_stop import FilesCase
+from test_superdirect import DirectCase
 from test_vslink import until
 
 RUN = {"event": "e-000012", "deadline": 4102444800, "limit": 3}
+ASKS = ("ask the user", "ask the person", "confirm", "approve", "approval", "wait for", "请用户", "请他", "确认", "批准")  # words that send an agent to a person
 
 
 def start_of(root: Any, name: str) -> Dict[str, Any]:
@@ -233,6 +240,11 @@ class StopTests(TaskCase):
         self.assertNotEqual(self.stop().get("decision"), "block")
         self.assertEqual(unattended.read(self.root, SESSION)["ended"], "no_task")
 
+    def test_the_stop_of_a_subagent_does_not_end_the_run(self) -> None:
+        unattended.mark(self.root, SESSION, "e-000012", RUN["deadline"], 3, task="ev-load-12")
+        self.stop(agent_id="agent-1", agent_type="worker")
+        self.assertEqual(unattended.read(self.root, SESSION)["ended"], "")
+
     def test_a_session_with_its_task_stays_on(self) -> None:
         self.new()
         unattended.mark(self.root, SESSION, "e-000012", RUN["deadline"], 3, task="job1")
@@ -297,9 +309,282 @@ class AdoptTests(TaskCase):
             self.assertTrue(self.adopt(SESSION))
         self.assertNotIn("unattended", self.data())
 
+    def test_one_mark_of_two_that_fails_keeps_the_file(self) -> None:
+        real = unattended.mark
+
+        def mark(root: Any, sid: str, *args: Any, **kwargs: Any) -> bool:
+            return sid != "sess-b" and real(root, sid, *args, **kwargs)
+
+        self.new()
+        tasklife.stash_start(self.root, "job1", {"unattended": dict(RUN)})
+        vs = vslink.VsLink(self.root)
+        vs.sdk = {SESSION_URI: {"sess-a", "sess-b"}}
+        vs.created = [{"name": "job1", "session": SESSION_URI, "chat": CHAT, "text": "go", "lang": "en", "source": "", "model": None, "permission": "default", "clock": time.monotonic()}]
+        with mock.patch.object(unattended, "mark", mark):
+            vs._adopt(mock.Mock(), [{"task": TASK, "name": "job1", "session_id": ""}])
+        self.assertEqual((unattended.state(self.root, "sess-a"), unattended.state(self.root, "sess-b")), ("on", ""))
+        self.assertTrue(tasklife.start_file(self.root, "job1").exists())
+        self.assertNotIn("unattended", self.data())
+
     def test_a_value_that_is_no_run_keeps_the_file(self) -> None:
         self.assertTrue(self.adopt(SESSION, stored="yes"))
         self.assertNotIn("unattended", self.data())
+
+
+class PickedUpTests(TaskCase):
+    """A create that lost the connection before VS Code was asked is made when it comes back, and is still a run."""
+
+    def test_the_run_goes_with_a_create_picked_up_again(self) -> None:
+        vs = vslink.VsLink(self.root)
+        vs.ready, vs.own_way = True, "cli"
+        made = {"name": "ev-load-12", "kind": "rca", "source": "", "lang": "en", "permission": "default", "model": None, "approve": "default", "text": "go", "session": "ahp-session:/s1",
+                "chat": "", "stage": "lost", "unattended": dict(RUN, task="ev-load-12")}
+        vs.created = [made]
+        link = mock.Mock()
+        link.reading.return_value = False
+        link.subscribe.side_effect = ahp.AhpError("stop after createSession")
+        done: List[Any] = []
+        with mock.patch.object(vs, "_do_alone", lambda _link, job: done.append(job)):
+            vs._resume_made(link)
+            self.assertTrue(until(lambda: done))
+        with mock.patch.object(vs, "_unguarded", return_value=""), mock.patch.object(vs, "_ext_slot"), self.assertRaises(ahp.AhpError):
+            vs._create(link, done[0])
+        method, params = link.call.call_args.args[:2]
+        self.assertEqual((method, params["harnessUnattended"]), ("createSession", dict(RUN, task="ev-load-12")))
+
+
+class EarlyMarkTests(TaskCase):
+    """VS Code way: the board's first message marks its session, so the calls before `task new` are those of a run."""
+
+    NAME = "ev-load-12"
+
+    def first_message(self) -> str:
+        plan = {"name": self.NAME, "kind": "rca", "source": "", "lang": "en", "text": "look at the event", "domains": []}
+        return chatnew.first_message(plan)
+
+    def say(self, words: str, session: str = SESSION) -> str:
+        return self.context(self.hook(payload("UserPromptSubmit", session, prompt=words)))
+
+    def keep(self, stored: Any = None) -> None:
+        tasklife.stash_start(self.root, self.NAME, {"unattended": dict(RUN) if stored is None else stored})
+
+    def test_the_first_message_marks_the_session_and_keeps_the_file_for_task_new(self) -> None:
+        self.keep()
+        said = self.say(self.first_message())
+        record = unattended.read(self.root, SESSION)
+        self.assertEqual((record["event"], record["task"], record["limit"]), ("e-000012", self.NAME, 3))
+        self.assertIn(messages.text("unattended.rules"), said)
+        self.assertTrue(tasklife.start_file(self.root, self.NAME).exists())
+        for words in ASKS:
+            self.assertNotIn(words, said.replace(messages.text("unattended.rules"), ""))
+
+    def test_no_run_kept_for_the_name_gives_no_mark(self) -> None:
+        self.say(self.first_message())
+        tasklife.stash_start(self.root, self.NAME, {"title": "x"})
+        self.say(self.first_message())
+        self.assertIsNone(unattended.read(self.root, SESSION))
+
+    def test_a_message_without_the_line_reads_no_file(self) -> None:
+        self.keep()
+        with mock.patch.object(tasklife, "kept_run", side_effect=AssertionError("read")):
+            self.say(f"what is - Task name: {self.NAME} for?")
+            self.say("- Task name: ../../elsewhere")
+        self.assertIsNone(unattended.read(self.root, SESSION))
+
+    def test_a_session_that_holds_a_task_is_not_marked(self) -> None:
+        self.new()
+        self.keep()
+        self.say(self.first_message())
+        self.assertIsNone(unattended.read(self.root, SESSION))
+
+    def test_a_mark_that_is_there_stays_as_it_is(self) -> None:
+        unattended.mark(self.root, SESSION, "e-000001", RUN["deadline"], 9, task="other")
+        self.keep()
+        self.say(self.first_message())
+        self.assertEqual(unattended.read(self.root, SESSION)["event"], "e-000001")
+
+
+class WordsTests(TaskCase):
+    """What the task module puts into a marked session sends the agent to no person."""
+
+    NAME = "ev-load-12"
+
+    def open(self, marked: bool) -> None:
+        if marked:
+            tasklife.stash_start(self.root, self.NAME, {"unattended": dict(RUN)})
+        self.answer = self.run_cli("task", "new", self.NAME, "--kind", "rca", "--session-id", SESSION)
+
+    def given(self) -> List[str]:
+        texts = [self.answer["next"], str(self.answer.get("skills", ""))]
+        for event in ("SessionStart", "UserPromptSubmit"):
+            texts.append(self.context(self.hook(payload(event, SESSION, prompt="go on"))))
+        texts.append(self.run_cli("task", "status", "--task", self.NAME)["next"])
+        texts.append(str(self.hook(payload("Stop", SESSION)).get("reason", "")))
+        return texts
+
+    def asking(self) -> List[str]:
+        rules = messages.text("unattended.rules")  # says that a call that needs a person is refused: the words that are meant to be there
+        return [words for words in ASKS for text in self.given() if words in text.replace(rules, "").lower()]
+
+    def test_a_marked_session_is_given_the_unattended_words(self) -> None:
+        self.open(True)
+        self.assertEqual(self.asking(), [])
+        for text in (self.given()[3], self.given()[4]):
+            self.assertIn(messages.text("unattended.rules"), text)
+
+    def test_the_scan_finds_them_in_an_ordinary_session(self) -> None:
+        self.open(False)
+        self.assertNotEqual(self.asking(), [])
+
+    def test_the_words_follow_the_session_spoken_to_not_the_one_the_task_names(self) -> None:
+        """The marked session made the task, then an ordinary one opened it: `task.json` names the ordinary one."""
+        self.open(True)
+        self.hook(payload("UserPromptSubmit", "sess-person", prompt="start"))
+        self.run_cli("task", "open", self.NAME, "--session-id", "sess-person")
+        self.assertEqual(self.data(f"{tasks.TASKS_DIR}/{self.NAME}")["session_id"], "sess-person")
+        marked = self.context(self.hook(payload("UserPromptSubmit", SESSION, prompt="go on")))
+        ordinary = self.context(self.hook(payload("UserPromptSubmit", "sess-person", prompt="go on")))
+        self.assertIn(messages.text("unattended.rules"), marked)
+        self.assertNotIn(messages.text("unattended.rules"), ordinary)
+
+    def test_a_run_that_has_ended_is_given_no_other_words(self) -> None:
+        self.open(True)
+        unattended.end(self.root, SESSION, "deadline")
+        self.assertEqual(self.asking(), [])
+
+
+class FindWordsTests(FindCase):
+    """`connections find` is on the list of a marked session: with its session id the answer sends it to no person."""
+
+    def found(self, *words: str, session: str = SESSION) -> str:
+        done = self.cli("connections", "find", *words, "--session-id", session)
+        self.assertIn(done.returncode, (0, 1), done.stderr)
+        return done.stdout
+
+    def answers(self) -> List[str]:
+        """Two that fit, one, none, no connection at all."""
+        out = [self.found("sales", "orders"), self.found("people"), self.found("payroll")]
+        self.company({})
+        out.append(self.found("payroll"))
+        self.company(LISTED)
+        return out
+
+    def test_no_answer_of_a_marked_session_says_to_ask(self) -> None:
+        unattended.mark(self.root, SESSION, "e-000012", RUN["deadline"], 3, task="ev-load-12")
+        answers = self.answers()
+        for text in answers:
+            self.assertEqual([words for words in ASKS if words in text.lower()], [], text)
+            self.assertIn(messages.text("connections.find.alone"), text)
+        self.assertIn("orders-dev  (SQL Server, DEV)", answers[0])  # the facts stay
+
+    def test_two_shares_of_one_kind_ask_no_one_in_a_marked_session(self) -> None:
+        shares = [{"alias": name, "type_label": "Share", "env": "dev", "about": "", "label": "Share", "drive": {"letter": "X:", "folder": "f", "server": "files01"}} for name in ("exports-a", "exports-b")]
+        asks = messages.text("drives.find.two")
+        self.assertIn(asks, commands._find_lines({"matches": shares}, {}))
+        self.assertNotIn(asks, commands._find_lines({"matches": shares}, {}, messages.text("connections.find.alone")))
+
+    def test_an_ordinary_session_keeps_its_words(self) -> None:
+        answers = self.answers()
+        self.assertIn(messages.text("connections.find.many", n=2), answers[0])
+        self.assertIn(messages.text("connections.find.one"), answers[1])
+        for text in answers:
+            self.assertNotIn(messages.text("connections.find.alone"), text)
+
+    def test_the_gate_lets_the_run_call_it_with_its_session_id(self) -> None:
+        unattended.mark(self.root, SESSION, "e-000012", RUN["deadline"], 3, task="ev-load-12")
+        command = f'harness connections find "sales" --session-id "{SESSION}"'
+        data = pre_tool(SESSION, "run_in_terminal", {"command": command, "explanation": "t", "isBackground": False})
+        data["cwd"] = str(self.root)
+        self.assertEqual(self.hook(data).get("permissionDecision"), "allow")
+
+
+class StopPushTests(FilesCase):
+    """Nobody is at the screen: the files push and the ticket notes, said for the person's sake, do not hold a marked session back. The same Stop of an ordinary one is held."""
+
+    def mark(self) -> None:
+        unattended.mark(self.root, SESSION, "e-000012", RUN["deadline"], 3, task="job1")
+
+    def files_to_push(self) -> None:
+        self.new(kind="dev")
+        self.next_prompt()
+        self.wrote("REQ.md")
+
+    def notes_owed(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        toolpacks.add(self.root, str(test_ticket_notes.make_pack(Path(folder.name) / "notepack", test_ticket_notes.SPEC)))
+        test_ticket_notes.Reminded.owe(self)
+
+    def test_the_files_push(self) -> None:
+        self.files_to_push()
+        self.mark()
+        self.assertEqual(self.stop(), {})
+
+    def test_the_files_push_of_an_ordinary_session(self) -> None:
+        self.files_to_push()
+        self.assertEqual(self.stop().get("decision"), "block")
+
+    def test_the_ticket_notes(self) -> None:
+        self.notes_owed()
+        self.mark()
+        self.assertEqual(self.stop(), {})
+
+    def test_the_ticket_notes_of_an_ordinary_session(self) -> None:
+        self.notes_owed()
+        self.assertIn("tkt note 42", str(self.stop().get("reason")))
+
+
+class GoOnTests(CreateCase):
+    def test_go_on_in_a_new_chat_is_the_person_taking_over(self) -> None:
+        board = self.served_boards[0]
+        with mock.patch.object(board.eventbox, "person_spoke") as spoke, mock.patch.object(boardserve.skillsend, "message", return_value="/harness-my-task go on"):
+            board.skill({"step": "act", "skill": "harness-my-task", "words": "go on", "task": TASK, "lang": "en"})
+        spoke.assert_called_once_with(TASK)
+
+
+class KeepsItsChatTests(DirectCase):
+    """A message that does not take a run over never moves its task to a new chat, which would have no mark."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        with task_ops.locked(self.root, TASK) as data:
+            data["session_id"] = "sess-run"
+        unattended.mark(self.root, "sess-run", "e-000012", RUN["deadline"], 3, task="job1")
+
+    def send(self, by: str, **body: Any) -> Dict[str, Any]:
+        boardserve.PRESSED.by = by
+        try:
+            return superdirect.send(self.served_boards[0], {"task": TASK, "text": "a", **body})
+        finally:
+            boardserve.PRESSED.by = ""
+
+    def test_super_writes_into_the_chat_the_task_has(self) -> None:
+        self.assertEqual(self.send("super", new_chat=True)["how"], "sent")
+        self.assertEqual(self.vs.made, [])
+
+    def test_super_makes_no_chat_for_a_task_that_has_none(self) -> None:
+        self.vs.bound_ok = False
+        self.assertEqual(self.send("super"), {"ok": False, "why": "unbound"})
+        self.assertEqual((self.vs.made, self.vs.sent), ([], []))
+
+    def test_the_person_gets_the_new_chat(self) -> None:
+        self.assertEqual(self.send("", new_chat=True)["how"], "new-chat")
+        self.assertEqual(len(self.vs.made), 1)
+
+    def test_the_boards_own_message_is_not_placed_in_a_new_chat(self) -> None:
+        board = self.served_boards[0]
+        found = tasks.read(self.root, TASK)
+        with mock.patch.object(boardserve.thinkfacts, "collect_live", return_value={}), mock.patch.object(boardserve.thinkfacts, "place_of",
+                                                                                                         return_value={"chat": "new", "reason": "cold", "history": 0.0, "reread": 0.0, "compact_line": 0.0, "new_line": 0.0}):
+            went = board.placed(TASK, found, {"text": "x", "lang": "en"}, [], "send", person=False)
+        self.assertEqual((went["kind"], went["place"]["reason"], self.vs.made), ("", "unattended", []))
+
+    def test_the_boards_wake_stays_in_the_chat_of_the_run(self) -> None:
+        board = self.served_boards[0]
+        with mock.patch.object(boardserve.thinkfacts, "collect_live", return_value={}), mock.patch.object(boardserve.thinkfacts, "place_of",
+                                                                                                         return_value={"chat": "new", "reason": "cold", "history": 0.0, "reread": 0.0, "compact_line": 0.0, "new_line": 0.0}):
+            self.assertTrue(board.wake(TASK, "go on"))
+        self.assertEqual((self.vs.made, len(self.vs.sent)), ([], 1))
 
 
 class BridgeAloneTests(BridgeCase):
@@ -369,9 +654,16 @@ class HostWayTests(AskCase):
     def test_a_held_call_is_denied(self) -> None:
         action = self.answered(confirm_item())[0]
         self.assertEqual((action["type"], action["approved"], action["selectedOptionId"]), ("chat/toolCallConfirmed", False, "skip"))
+        why = messages.text("unattended.why.approval")
+        self.assertEqual(action["reasonMessage"], messages.text("unattended.refused", why=why))
+        self.assertTrue(until(lambda: unattended.read(self.root, SESSION)["refusals"] == 1))
+        record = unattended.read(self.root, SESSION)
+        self.assertEqual([(call["tool"], call["why"]) for call in record["calls"]], [("bash", why)])
+        self.assertIn("print(41+1)", record["calls"][0]["what"])
 
     def test_a_question_is_skipped(self) -> None:
         actions = self.answered(question_item())
+        self.assertEqual(unattended.read(self.root, SESSION)["refusals"], 0)  # as on the CLI way: a question is not a refused call
         self.assertEqual(actions[0]["answer"], {"state": "skipped"})
         self.assertTrue(until(lambda: any(sent["action"]["type"] == "chat/inputCompleted" for sent in self.dispatched())))
 

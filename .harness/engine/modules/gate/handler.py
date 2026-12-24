@@ -35,6 +35,7 @@ from core.lazywork import LazyModule
 from core.logs import log_error
 
 unattended = LazyModule("core.unattended")  # loaded at the first hook call that looks for the mark of a session, not with the command line (test_cli_imports)
+strictline = LazyModule(".strictline", __package__)  # the reader of a terminal line of an unattended session
 drivegate = LazyModule(".drives", __package__)  # loaded where a call may touch a network drive
 longjobs, netdrives = LazyModule("core.longjobs"), LazyModule("core.netdrives")
 from . import approvals, askturn, builtin, external, failclosed, fallback, gitcard, gitcmd, harnesscmd, keyguard, listrules, outbox, readings, rules, scriptcheck, shellwords, superagent, targetfault, terminal
@@ -1310,10 +1311,36 @@ def _outside_task(event: HookEvent, ctx: Context, session: str) -> str:
     return ""
 
 
+def _outside_reads(event: HookEvent, ctx: Context) -> str:
+    """Why this read or search does not pass with nobody at the screen, or "": its tool and arguments are on the table (`unattended.READ_TOOLS`) and every path lies where the path rule of a terminal
+    line lets a read go. Before the other rules look: a path of another computer is not to be asked about. What passes is added to the paths of the call, so the path rules of today (guardrails, the
+    sensitive-file list) see each one, under whatever argument it came."""
+    if event.tool_name not in unattended.READ_TOOLS:
+        return messages.text("unattended.why.tool", tool=event.tool_name)
+    raw_input = (event.raw or {}).get("tool_input", (event.raw or {}).get("toolArgs"))
+    given = adapter_input.as_dict(raw_input)
+    found, unknown = unattended.read_targets(event.tool_name, given)
+    if found is None:
+        return messages.text("unattended.why.argument", tool=event.tool_name, name=unknown[:100])
+    patterns, folders = (unattended.read_targets(event.tool_name, {name: value for name, value in given.items() if (name in unattended.PATTERN_ARGS) is pattern})[0] or [] for pattern in (True, False))
+    checks = [(path, False, ()) for path in folders] + [(path, True, folders) for path in patterns]  # the folders first: a pattern is read under them once they have passed
+    bad = next((path for path, pattern, under in checks if not unattended.plain_pattern(path, pattern) or strictline.path_refusal(path, str(ctx.root), cwd=event.cwd or "", under=under)), None)
+    if bad is not None:
+        return messages.text("unattended.why.read", path=bad[:200])
+    event.paths = list(dict.fromkeys([*event.paths, *found]))
+    return ""
+
+
+def _short_why(decided: Decision) -> str:
+    """The reason of a rule, short: what it says of itself (`facts.why`), else the first sentence of its words."""
+    why = str((decided.facts or {}).get("why") or "") or re.split(r"(?<=[.!?])\s|\n|(?<=。)", str(decided.reason or "").strip(), maxsplit=1)[0]
+    return why[:200] or messages.text("unattended.why.approval")
+
+
 def _unattended(event: HookEvent, ctx: Context, session: str, state: str) -> Decision:
-    """A tool call with nobody at the screen. It only gets stricter: a refusal stays as it is; what would wait for a person, what is left to Copilot and a gate that fails are refused; the rest is an
-    explicit `allow`, so the host asks nobody. A terminal line passes only when all of it is on a list (`harnesscmd.unattended_line`): a session that may run any program can take its own mark away.
-    A run that has ended refuses everything."""
+    """A tool call with nobody at the screen. It only gets stricter: what is refused stays refused; what would wait for a person, what is left to Copilot and a gate that fails are refused; the rest is an
+    explicit `allow`, so the host asks nobody. Every refusal is counted and worded for nobody at the screen. A terminal line passes only when all of it is on a list (`strictline.refusal`): a session
+    that may run any program can take its own mark away. A file tool passes only with arguments and paths on the lists (`core.unattended`). A run that has ended refuses everything."""
     ctx.unattended = True
     judged: Optional[Dict[str, Any]] = None
     try:
@@ -1324,21 +1351,32 @@ def _unattended(event: HookEvent, ctx: Context, session: str, state: str) -> Dec
             return Decision(permission="deny", reason=messages.text("unattended.ended", why=why), facts={"kind": unattended.KIND, "why": why})
         if event.tool_kind == "ask":  # the task module says what to do instead of asking (`unattended.no_answer`); the gate only counts it
             return _refuse_unattended(event, ctx, session, messages.text("unattended.why.tool", tool=event.tool_name), ask=True)
-        why, off = "", ""  # `off`: the part of a terminal line that is on no list; the rules' own refusal comes first
+        why, off = "", ""  # `off`: why a terminal line is on no list; the rules' own refusal comes first
         if event.tool_kind == "terminal" and not unreadable_command(event.command or ""):  # a line too long to judge in time is not read here either: the gate refuses it
-            held = str(ctx.state.get("active_task") or "").rsplit("/", 1)[-1]
-            own = (str((unattended.read(ctx.root, session) or {}).get("task") or ""), held, str(ctx.root), {session, event.session_id})
-            call = harnesscmd.unattended_refusal(event.command or "", *own)
-            if call:
-                why = messages.text("unattended.why.command", call=call[:200])
-            else:
-                judged = judge_external(event, ctx)
-                off = harnesscmd.unattended_line(event.command or "", str(ctx.root), _read_programs(event.command or "", judged), lambda args: harnesscmd.unattended_call(args, *own))
+            line = event.command or ""
+            wanted = str((unattended.read(ctx.root, session) or {}).get("task") or "")
+            held = str(ctx.state.get("active_task") or "").replace("\\", "/").rstrip("/")
+            own = (wanted, held.rsplit("/", 1)[-1], str(ctx.root), {session, event.session_id})
+            judged = judge_external(event, ctx)
+            bad, what = strictline.refusal(
+                line, str(ctx.root), _read_programs(line, judged), lambda args: harnesscmd.unattended_call(args, *own), calls=len((judged.get("all") or [judged]) if judged else []),
+                task=str(ctx.root / held) if wanted and held == f"{tasks.TASKS_DIR}/{wanted}" else "",
+            )
+            if bad:
+                said_of_line = messages.text(f"unattended.line.{bad}", what=(what if what.isascii() and what.isprintable() else ascii(what))[:200])
+                if bad == "harness":  # a call of the harness that is not the run's: refused whatever the other rules say of the line
+                    why = said_of_line
+                else:
+                    off = said_of_line
         elif event.tool_name in UNATTENDED_SUBAGENTS or (event.tool_kind not in UNATTENDED_KINDS and event.tool_name not in UNATTENDED_TOOLS):
             from core import toolpacks
 
             if event.tool_kind != "other" or not toolpacks.mcp_verb(ctx.root, event.tool_name):
                 why = messages.text("unattended.why.tool", tool=event.tool_name)
+        elif event.tool_kind in ("read", "search"):
+            why = _outside_reads(event, ctx)
+        elif event.tool_kind in WRITE_KINDS and event.tool_name not in unattended.WRITE_TOOLS:
+            why = messages.text("unattended.why.tool", tool=event.tool_name)
         parts = (judged.get("all") or [judged]) if judged else []
         writes = [item for item in parts if item["action"].verb != external.READ]  # a call to a system that is not a read, whatever the task or an opened connection would allow
         if writes:
@@ -1349,25 +1387,23 @@ def _unattended(event: HookEvent, ctx: Context, session: str, state: str) -> Dec
             return _refuse_unattended(event, ctx, session, why, judged=judged)
         decided = _attended(event, ctx)
         permission = decided.permission if decided else None
-        kind = decided.facts.get("kind") if decided else ""
         if permission == "check" and not off and not writes:  # not an answer: the extension asks the checker and calls again, and that call is judged here
             return decided
-        if permission == "deny" and kind != unattended.KIND:
-            found = decided.facts.get("external")
-            if isinstance(found, dict) and found.get("decision") in ("outbox", "human"):  # nothing waits for a person in this run: the page counts it as refused, not held
-                decided.facts["external"] = dict(found, decision=external.DENY)
-            return decided
-        outside = _outside_task(event, ctx, session) if event.tool_kind in WRITE_KINDS else ""  # after the rules of today, whose refusal stays
+        outside = _outside_task(event, ctx, session) if event.tool_kind in WRITE_KINDS and permission != "deny" else ""  # after the rules of today, whose refusal stays
         if outside:
             return _refuse_unattended(event, ctx, session, outside, judged=judged)
         if permission in ("deny", "ask"):
-            return _refuse_unattended(event, ctx, session, decided.facts.get("why") or messages.text("unattended.why.approval"), judged=judged)
+            refusal = _refuse_unattended(event, ctx, session, _short_why(decided), judged=judged)
+            found = decided.facts.get("external")
+            if isinstance(found, dict):  # nothing waits for a person in this run: the page counts it as refused, not held
+                refusal.facts["external"] = dict(found, decision=external.DENY)
+            return refusal
         if permission == "leave":
             return _refuse_unattended(event, ctx, session, messages.text("unattended.why.leave"), judged=judged)
         if writes:
             return _refuse_unattended(event, ctx, session, said, judged=judged)
         if off:  # also what the checker would pass: its word does not put a line on the list
-            return _refuse_unattended(event, ctx, session, messages.text("unattended.why.line", call=off[:200]), judged=judged)
+            return _refuse_unattended(event, ctx, session, off, judged=judged)
         decided = decided or Decision()
         decided.permission = "allow"
         return decided

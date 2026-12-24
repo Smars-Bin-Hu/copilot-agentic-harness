@@ -120,6 +120,10 @@ def send(board: Any, data: Dict[str, Any]) -> Dict[str, Any]:
     if bound and confirm_waits(link, task):
         return refusal("confirm-waits")
     new = bool(data.get("new_chat")) or not bound or reopen or after  # a closed task has its old chat, if any, behind it: the reopen goes in a new chat
+    if new and board.stays_in_chat(found):  # Super writes to a task that runs unattended: into the chat it has, or not at all
+        if reopen or after or not bound:
+            return refusal("unbound")
+        new = False
     if new:
         if bound and (link.check(task, "steer") == "" or link.check(task, "say") == ""):  # the old chat works, or waits for an answer
             return refusal("not-idle")

@@ -100,6 +100,7 @@ class EventBox:
         self._mine: set = set()  # ids this process claimed: a `claimed` row of another one is from before a restart
         self._looked: Optional[List[str]] = None  # the keys of the rows of the last look
         self._super_failed = False  # the last try to open Super ended closed: the rows that wait say so
+        self._try_super = True  # one try to open Super for each look (and one before the first)
         self.version = 0  # grows at each write and at the switch: the Super page's topic is worked out again (`boardtopics.Side.mark`)
         self._data = self._fresh()
         try:
@@ -119,8 +120,10 @@ class EventBox:
         path = _file(self.root)
         try:
             found = json.loads(path.read_text(encoding="utf-8"))  # bytes that are not UTF-8 are a ValueError too
-            if not (isinstance(found, dict) and isinstance(found.get("rows"), dict) and isinstance(found.get("next"), int) and isinstance(found.get("events"), list)
-                    and all(isinstance(one, dict) and isinstance(one.get("id"), str) and isinstance(one.get("state"), str) for one in found["events"])):
+            claims = found.get("claims", {}) if isinstance(found, dict) else None
+            if not (isinstance(claims, dict) and isinstance(claims.get("n", 0), int) and isinstance(found.get("rows"), dict) and all(isinstance(one, dict) for one in found["rows"].values())
+                    and isinstance(found.get("next"), int) and isinstance(found.get("events"), list)
+                    and all(isinstance(one, dict) and all(isinstance(one.get(key), str) for key in ("id", "key", "name", "state")) and re.fullmatch(r"e-[0-9]+", one["id"]) for one in found["events"])):
                 raise ValueError("shape")
         except FileNotFoundError:
             return self._fresh()
@@ -213,6 +216,7 @@ class EventBox:
             return every
         rows = sources.watch_rows(self.root)
         self._looked = [row["key"] for row in rows if row["ok"]]
+        self._try_super = True  # whether or not a row can be looked at: the rows that wait for Super get their next try
         if targets.company_folder(self.root) is not None and not any(row["why"] == "sources.file_bad" for row in rows):
             keys = {row["key"] for row in rows}
             with self._state() as data:
@@ -291,6 +295,7 @@ class EventBox:
             if len(gone) >= over:
                 break
             if event.get("asked_day") != today and event["state"] in ("ignore", "dismissed", "done") and self._handled(event):
+                self._drop_kept(event)
                 gone.add(event["id"])
         data["events"] = [one for one in data["events"] if one["id"] not in gone]
 
@@ -329,30 +334,48 @@ class EventBox:
             self._following.release()
 
     def _open_super(self) -> None:
-        """A closed Super decides nothing: what the person's Open button does."""
+        """A closed Super decides nothing: what the person's Open button does. When the try ends closed, the next one comes with the next look, not with the next sweep."""
         power = self.board.brain.power
         if power.state == "off" and sources.settings(self.root)["on"]:
             self._super_failed = bool(getattr(power, "why", ""))  # read before `open` empties it
-            power.open()
+            if self._try_super:
+                self._try_super = False
+                power.open()
+
+    def _failed_chats(self) -> Dict[str, str]:
+        """The chats VS Code did not make, by task name, with why: how a `create` that answered "pending" fails."""
+        found = {}
+        for item in self.board.link.making():
+            if item.get("stage") == "refused":
+                self.board.making_error(item)
+                found[item["name"]] = str(item.get("error") or "")[: sources.DETAIL_CHARS]
+        return found
 
     def _follow_tasks(self, now: float) -> None:
         stop: List[str] = []
+        failed = self._failed_chats()
         with self._state() as data:
             for event in data["events"]:
                 if event["state"] in ("claimed", "started"):
-                    self._follow_one(event, now, stop)
+                    self._follow_one(event, now, stop, failed)
         for name in stop:  # the gate only refuses: ending the round is the board's. Outside the lock: it asks the chat
             try:
                 self.board.stop({"task": name})
             except Exception:  # noqa: BLE001 - no chat, no turn: the gate still refuses every call
                 pass
 
-    def _follow_one(self, event: Dict[str, Any], now: float, stop: List[str]) -> None:
+    def _follow_one(self, event: Dict[str, Any], now: float, stop: List[str], failed: Dict[str, str]) -> None:
         path, task = self._task(event)
         record = self._mark(event)
         if event["state"] == "claimed":
             if task is not None:
                 event.update(state="started", task=Path(path).name, changed_at=now)
+            elif event.get("planned") in failed:
+                if event.get("session"):  # the CLI way marks before the first message
+                    unattended.end(self.root, event["session"], "stopped", now)
+                self._hold(event, "create", now, record, failed[event["planned"]])
+                self.board.link.dismiss_making(event["planned"])  # no "Turn on" or "Try again" on its placeholder: a chat made again after the start file is gone would run unmarked
+                return
             elif event["id"] not in self._mine:  # claimed before a restart, and no task: never a second one by itself
                 why = str((record or {}).get("ended") or "restart")
                 if event.get("session"):
@@ -384,7 +407,10 @@ class EventBox:
         self._hold(event, ended, now, record)
 
     def _hold(self, event: Dict[str, Any], why: str, now: float, record: Optional[Dict[str, Any]] = None, error: str = "") -> None:
-        self._end_kept(event, now)
+        if why == "create":
+            self._drop_kept(event)
+        else:
+            self._end_kept(event, now)
         event.update(state="held", why=why, error=error, changed_at=now)
         if record and not record.get("broken"):
             event["refused"] = record["refusals"]
@@ -398,6 +424,16 @@ class EventBox:
         run = tasklife.kept_run(self.root, name) if name else None
         if run and run.get("event") == event["id"]:
             tasklife.stash_start(self.root, name, {"unattended": dict(run, deadline=now)})
+
+    def _drop_kept(self, event: Dict[str, Any]) -> None:
+        """The row leaves the list, or its chat could not be made: its start files go (of earlier runs too), or a later ordinary `task new` of such a name would be born ended.
+        A chat of it that exists all the same and calls `task new` after this is an ordinary one. Not for Dismiss: that row stays listed and its chat can still come."""
+        for path in tasklife.start_file(self.root, "any").parent.glob("*.json"):
+            if (tasklife.kept_run(self.root, path.stem) or {}).get("event") == event["id"]:
+                try:
+                    path.unlink()
+                except FileNotFoundError:
+                    pass
 
     def _start_queued(self, now: float) -> None:
         while True:
@@ -553,6 +589,8 @@ class EventBox:
                     return {"ok": False, "why": "events.act.off"}
                 event.update(state="start", by="person", why="", error="", turn="", task="", planned="", session="", changed_at=now)
             else:
+                if event.get("planned"):
+                    self.board.link.dismiss_making(event["planned"])  # a chat that was lost or refused is not made again; one still being asked stays, and its kept start file ends it
                 event.update(state="dismissed", changed_at=now)
         if op == "start":
             self.follow(now)
@@ -616,7 +654,8 @@ class EventBox:
 
     # -- the page --
 
-    def _row_view(self, event: Dict[str, Any], busy: Set[str]) -> Dict[str, Any]:
+    def _row_view(self, event: Dict[str, Any], busy: Set[str], on: bool, full: bool) -> Dict[str, Any]:
+        """`on`: the switch. `full`: as many tasks run as may run at once."""
         state, why = event["state"], event.get("why") or ""
         path, task = self._task(event)
         waits = (task or {}).get("waiting")
@@ -625,12 +664,14 @@ class EventBox:
             why = "super_closed"
         stopped = state == "started" and isinstance(waits, dict) and waits.get("why") == "stopped"
         record = self._mark(event) if state in ("claimed", "started") else None
+        if state == "start":  # the limit is given as the reason only when it is one: with the switch off, Super's row does not start whatever runs
+            why = "queued" if full and (on or event.get("by") == "person") else ""
         out = {"start": "queued", "claimed": "opening", "started": "stopped" if stopped else "working", "done": "closed" if closed else "delivered"}.get(state, state)
         need = state in NEEDS_PERSON or stopped or (state == "done" and not closed)
         view = {key: event.get(key, "") for key in ("id", "source", "label", "connection", "env", "at", "step", "message", "seen_at", "day", "state", "choice", "playbook", "reason", "by", "task", "error")}
         view.update(
             job=event.get("name", ""), more=int(event.get("count") or 1) - 1, out=f"events.out.{out}",
-            why="events.why.queued" if state == "start" else f"events.why.{why}" if why else "",
+            why=f"events.why.{why}" if why else "",
             dot="hot" if need or state in ("claimed", "new") else "ok" if state == "started" else "ring",
             hot=bool(need), dim=state in ("ignore", "dismissed") or closed, need=bool(need), stopped=stopped, taken=bool(event.get("taken")), acts=self._acts(event, busy),
             refused=record.get("refusals", 0) if record else int(event.get("refused") or 0),
@@ -671,12 +712,13 @@ class EventBox:
         with self._mutex:
             data = json.loads(json.dumps(self._data))  # the views note what they find on a row: never on the kept one
         busy = {one.get("key") for one in data["events"] if self._busy(one)}
-        events = [self._row_view(one, busy) for one in sorted(data["events"], key=lambda one: (one.get("seen_at") or 0, _number(one)), reverse=True)]
+        running = self._running(data, now)
+        events = [self._row_view(one, busy, settings["on"], running >= settings["at_once"]) for one in sorted(data["events"], key=lambda one: (one.get("seen_at") or 0, _number(one)), reverse=True)]
         today = _day(now)
         return {
             "on": settings["on"], "can": not cannot, "why": cannot,
             "sources": [self._source_view(row, data, settings, today, str((declared.get(row["source"]) or {}).get("label") or row["source"])) for row in rows],
-            "caps": {"today": self._used(data, now), "per_day": per_day, "left": left, "running": self._running(data, now), "at_once": settings["at_once"]},
+            "caps": {"today": self._used(data, now), "per_day": per_day, "left": left, "running": running, "at_once": settings["at_once"]},
             "events": events, "today": sum(1 for one in events if one["day"] == today), "need": sum(1 for one in events if one["need"]),
             "waiting_super": sum(1 for one in events if one["state"] == "new"), "list_keep": settings["list_keep"],
         }

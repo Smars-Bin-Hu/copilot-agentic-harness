@@ -29,7 +29,7 @@ from support import make_root, pre_tool, use_packs
 from taskcase import SESSION, TaskCase
 
 from core import unattended
-from modules.gate import harnesscmd
+from modules.gate import strictline
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "gate_fence"))
 import fence_lib as fence  # noqa: E402
@@ -157,7 +157,7 @@ class FenceTests(unittest.TestCase):
 
     def test_every_case_again_in_an_unattended_session_only_gets_stricter(self) -> None:
         """Nobody at the screen (core.unattended): what passed still passes, but for the harness commands off the list, the calls to a system that are no read and the terminal lines that are not on the
-        list of `harnesscmd.unattended_line` (git, a variable, a shell write ...); what was refused stays refused; what
+        list of `strictline.refusal` (git, a variable, a shell write ...); what was refused stays refused; what
         would wait for a person is refused; nothing goes on a card; nothing that was stopped or not sure passes."""
         fixture = self.fixture
         assert fixture is not None
@@ -176,7 +176,7 @@ class FenceTests(unittest.TestCase):
             after = fixture.first_call(case)
             if cards.exists():
                 carded.append(case["id"])
-            off = harnesscmd.unattended_line(case["command"], str(fixture.root), {"sqlcmd"})
+            off = strictline.refusal(case["command"], str(fixture.root), {"sqlcmd"}, lambda args: True)[0]
             if before == "pass" and after == "refuse" and (str(case["op"]).lower() != "read" or "harness" in case["command"] or off):
                 stricter.append(case["id"])
             elif after not in allowed[before]:

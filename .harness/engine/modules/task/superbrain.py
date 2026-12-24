@@ -179,6 +179,9 @@ def limit_of(root: Path) -> float:
 
 # --- the digest ---------------------------------------------------------------------------------------------------------
 
+PERSON_KINDS = ("ask", "redo")  # the kinds of exchange whose `you` is what the person typed
+
+
 def clip(text: Any, limit: int) -> str:
     flat = " ".join(str(text or "").split())
     return flat if len(flat) <= limit else flat[:limit - 1].rstrip() + "…"
@@ -384,7 +387,7 @@ class Brain:
         base["extra"] = self.extra_of(base)
         base["recharges"] = [item for item in base["recharges"] if isinstance(item, dict)] if isinstance(base["recharges"], list) else []
         base["lines"] = [item for item in base["lines"] if isinstance(item, dict) and isinstance(item.get("id"), str)][-supercontext.LINES_KEPT:] if isinstance(base["lines"], list) else []
-        base["stable"] = {"fp": str(base["stable"].get("fp") or "")} if isinstance(base["stable"], dict) else {"fp": ""}
+        base["stable"] = {"fp": str(base["stable"].get("fp") or ""), **({"owed": True} if base["stable"].get("owed") else {})} if isinstance(base["stable"], dict) else {"fp": ""}
         base["review_day"] = str(base["review_day"]) if isinstance(base["review_day"], str) else ""
         return base
 
@@ -1212,8 +1215,11 @@ class Brain:
 
         def compose(forced: bool) -> str:
             stable = context["stable_full"] if forced or fresh_chat else context["stable"]
-            recent = context["recent"] if forced or fresh_chat else ""
-            head = "\n" if kind == superlearn.KIND else f"{digest(view, self.now().strftime('%H:%M'), closed, found.get('rows'))}\n\n"
+            recent = context["recent"]  # set only for a new chat, or one that is still owed it
+            told = "" if kind == superlearn.KIND else digest(view, self.now().strftime('%H:%M'), closed, found.get('rows'))
+            if kind == superevents.KIND:  # nobody is at the screen and its answer may start a task: of the tasks and cards only the head line (counts and the time), no name, title or other text an agent wrote
+                told = told.split("\n", 1)[0]
+            head = "\n" if kind == superlearn.KIND else f"{told}\n\n"
             return f"{MARKER}\n{head}" + ((more_again if forced else more) + "\n\n" if more else "") + (who + "\n\n" if who else "") + (stable + "\n\n" if stable else "") + (recent + "\n\n" if recent else "") + request
 
         done: Dict[str, Any] = {}
@@ -1239,8 +1245,11 @@ class Brain:
                 rec.update(prior_nano=float(rec.get("prior_nano") or 0) + float((rec.get("cost") or {}).get("nano") or 0), sdk="", cost={"session": "", "pos": 0, "nano": 0}, compact=None, switch=False, size=None)
             if done.get("warm_nano"):  # 1.9.20: the day counted the standby's warm-up when it ended; the events file of this chat has it too
                 rec["warm_nano"] = float(rec.get("warm_nano") or 0) - float(done["warm_nano"])  # below zero on a later day: the warm-up was counted the day before
+            new_chat = rec["chat"] != done["chat"]
+            # a chat an event turn opened got no answers of the talk before it: the first other turn carries them (a tidy turn does not use that up)
+            owed = (kind == superevents.KIND and (new_chat or context["owed"])) or (kind == superlearn.KIND and not new_chat and context["owed"])
             rec.update(session=done["session"], chat=done["chat"])
-            rec["stable"] = {"fp": context["fp"]}  # what the chat has been told of its home (it was in this turn when it changed or the chat is new)
+            rec["stable"] = {"fp": context["fp"], **({"owed": True} if owed else {})}  # what the chat has been told of its home (it was in this turn when it changed or the chat is new)
             rec["exchanges"].append({"turn": done["turn"], "chat": done["chat"], "kind": kind, "you": shown, "you_at": utc_now(), "sent_ts": time.time(), "agent": None, "agent_at": "", "end": "", **({"parts": list(parts)} if parts else {}), **({"picked": dict(picked)} if picked else {}), **({"redo": redo} if redo else {}), **({"files": list(files)} if files else {}), **({"chats": given} if given else {}), **({"about": about, "words": words} if about else {}), **(extra or {})})
             if drop:
                 self.sent.update(drop)
@@ -1408,10 +1417,13 @@ class Brain:
     def context(self, rec: Dict[str, Any], kind: str, found: Any) -> Dict[str, Any]:
         """What the turn carries besides its request (`supercontext`), and the lines code puts into the talk before it (no model is called). `{fresh, stable, stable_full, recent, fp}`: `fresh` is True when this turn opens a new chat
         (none yet, or the long idle one was left); `stable` is the block when it is due (new chat, or its fingerprint is not the one the chat was told), `stable_full` the block as it is, `recent` the last exchanges of the chat before.
+        An event turn gets the block without task names (and does not count as telling the whole of it) and, of the exchanges, the person's words only; `owed`: an event turn opened this chat, so the next other turn carries `recent`.
         Before the block is made: the names of tasks that are not open go (a journal line), a file of the home that was changed outside the board gives a line and is taken as known, and on the first `ask` turn of a day a rule or a fact due for a review gives one line.
         A helper: whatever fails here leaves the turn as it was, with no block and no line."""
         fresh = not rec["chat"] or superspare.leave(self, rec)
-        out = {"fresh": fresh, "stable": "", "stable_full": "", "recent": "", "fp": str((rec.get("stable") or {}).get("fp") or "")}
+        told = str((rec.get("stable") or {}).get("fp") or "")
+        event = kind == superevents.KIND
+        out = {"fresh": fresh, "stable": "", "stable_full": "", "recent": "", "fp": told, "owed": not fresh and bool((rec.get("stable") or {}).get("owed"))}
         try:
             today = self.now().date().isoformat()
             open_tasks, closed = supercontext.task_sets(found)
@@ -1429,10 +1441,21 @@ class Brain:
             if lines:
                 self.add_lines(lines)
             text = supercontext.stable_text(self.root, open_tasks, closed, seen)
-            out.update(fp=supercontext.fingerprint(text), stable=supercontext.due_text(text, str((rec.get("stable") or {}).get("fp") or ""), fresh), stable_full=text)
-            if fresh:
+            full = mark = supercontext.fingerprint(text)
+            if event:
+                short = supercontext.stable_text(self.root, open_tasks, closed, seen, bare=True)
+                if short != text:
+                    text, mark = short, "part:" + full
+            had = told in (full, mark)  # the whole block, or (an event turn) this part of it
+            stable = "" if event and not text else supercontext.due_text(text, supercontext.fingerprint(text) if had else told, fresh)
+            out.update(fp=mark if stable or not event else "" if fresh else told, stable=stable, stable_full=text)
+            if fresh or (out["owed"] and not event):
                 before = [item for item in rec["exchanges"] if isinstance(item, dict) and item.get("kind") != superevents.KIND] or self.last_day_exchanges()
-                out["recent"] = supercontext.recent_text([item for item in before if not (isinstance(item, dict) and item.get("kind") == superevents.KIND)])
+                before = [item for item in before if not (isinstance(item, dict) and item.get("kind") == superevents.KIND)]
+                if event:  # only what the person typed stays (for other kinds `you` is written by code and may hold a task's name); an answer is an agent's text and may repeat a title
+                    before = [dict(item, you=item.get("words") if item.get("about") else item.get("you"), agent=superevents.NOT_REPEATED if item.get("agent") else item.get("agent"))
+                              for item in before if isinstance(item, dict) and item.get("kind") in PERSON_KINDS]
+                out["recent"] = supercontext.recent_text(before)
         except Exception:  # noqa: BLE001 - a helper: no block, no line
             pass
         return out

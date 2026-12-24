@@ -237,7 +237,7 @@ class WholePath(FlowCase):
         outside = self.call(session, "Write", {"path": str(self.root / "notes.txt"), "file_text": "x"})
         self.assertEqual(outside.get("permissionDecision"), "deny", outside)
         self.assertEqual(self.cards(), [])
-        self.assertEqual(unattended.read(self.root, session)["refusals"], 1)  # the commit; the write outside was refused by the rule of every session, which is not counted
+        self.assertEqual(unattended.read(self.root, session)["refusals"], 2)  # every refusal of such a run is counted: the commit and the write outside
 
         proposal = ["task", "propose", "fix-orders-load", "--kind", "dev", "--text", "Make the orders load skip the duplicate key.", "--why", "The nightly load fails on it."]
         judged = self.terminal(session, 'harness task propose fix-orders-load --kind dev --text "Make the orders load skip the duplicate key." --why "The nightly load fails on it."')
@@ -253,6 +253,72 @@ class WholePath(FlowCase):
         self.assertEqual((page["need"], page["events"][0]["out"], page["events"][0]["reason"]), (1, "events.out.delivered", "First failure today."))
         stop = self.hook(payload("Stop", session, stop_hook_active=False))
         self.assertNotEqual(stop.get("decision"), "block", stop)
+
+
+class NoTask(FlowCase):
+    jobs = [NIGHTLY]
+
+    def claimed(self) -> Dict[str, Any]:
+        self.switch_on()
+        self.look()
+        self.look(NIGHTLY)
+        self.super_answers(f"EVENT 1: start {BOOK} | A new failure.")
+        self.sweep()
+        [event] = self.events()
+        self.assertEqual(event["state"], "claimed", event)
+        return event
+
+    def test_a_chat_that_is_refused_after_pending_holds_the_row_at_the_next_sweep(self) -> None:
+        event = self.claimed()
+        name = event["planned"]
+        kept = self.root / ".harness" / "runtime" / "newtask" / (name + ".json")
+        self.assertTrue(kept.exists())
+        self.link.created.append({"name": name, "kind": "rca", "stage": "refused", "error": "no such model", "made_at": "", "session": "", "chat": ""})  # what the link's thread leaves behind
+        self.sweep()
+        [event] = self.events()
+        self.assertEqual((event["state"], event["why"]), ("held", "create"), event)
+        self.assertEqual(event["error"], messages.text("host.said", words="no such model"))
+        self.assertEqual((kept.exists(), self.link.making()), (False, []))
+
+    def test_after_the_deadline_every_call_is_refused_and_the_row_is_held(self) -> None:
+        """The chat itself is not stopped (there is no task to stop it by): a decision, not a gap."""
+        event = self.claimed()
+        session = "chat-of-" + event["planned"]
+        self.assertTrue(unattended.mark(self.root, session, event["id"], event["deadline"], 5, task=event["planned"]))  # the mark the chat has before `task new`
+        self.assertEqual(self.terminal(session, READ_LINE).get("permissionDecision"), "allow")
+        self.offset += sources.settings(self.root)["run_minutes"] * 60
+        self.sweep()
+        [event] = self.events()
+        self.assertEqual((event["state"], event["why"]), ("held", "deadline"), event)
+        for refused in (self.terminal(session, READ_LINE), self.call(session, "Read", {"path": str(self.root / "AGENTS.md")})):
+            self.assertEqual(refused.get("permissionDecision"), "deny", refused)
+            self.assertIn(refused.get("permissionDecisionReason"), [messages.table(lang)["unattended.ended"].format(why=messages.table(lang)["unattended.why.deadline"]) for lang in ("en", "zh")])
+        self.assertEqual(self.link.dispatched, [])
+
+
+class LateChat(FlowCase):
+    jobs = [NIGHTLY]
+
+    def test_a_chat_that_comes_after_the_person_dismissed_the_row_is_still_a_run(self) -> None:
+        self.switch_on()
+        self.look()
+        self.look(NIGHTLY)
+        self.super_answers(f"EVENT 1: start {BOOK} | A new failure.")
+        self.sweep()
+        name = self.events()[0]["planned"]
+        self.link.created.append({"name": name, "kind": "rca", "stage": "asking", "error": "", "made_at": "", "session": "", "chat": ""})  # VS Code has not answered yet
+        self.offset += sources.settings(self.root)["run_minutes"] * 60
+        self.sweep()
+        [event] = self.events()
+        self.assertEqual((event["state"], event["why"]), ("held", "deadline"), event)
+        self.assertEqual(self.box.act(event["id"], "dismiss"), {"ok": True})
+        session = "late-chat"
+        self.hook(payload("UserPromptSubmit", session, prompt=f"Start a new task.\n- Task name: {name}\n- Kind: rca\n"))
+        self.task_new(name, session)
+        commit = self.terminal(session, "git commit -m x")
+        self.assertTrue(refused_as_unattended(commit), commit)
+        self.assertEqual(self.cards(), [])
+        self.assertEqual(unattended.state(self.root, session, self.box.clock()), "ended")  # on the box's clock: the run's time is over
 
 
 class ThreeAtOnce(FlowCase):

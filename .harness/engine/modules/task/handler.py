@@ -128,6 +128,11 @@ def task_text(ctx: Context, data: Dict[str, Any]) -> str:
         )
     else:
         head = say("task.inject.head.plain", task=name, round=data["round"])
+    alone = task_ops.alone_text(ctx.root, name, ctx.state.get("parent_session_id") or ctx.state["session_id"])  # the session spoken to, not the one the task names
+    if alone:  # nobody at the screen: none of the lines below, which speak of the person (the confirmation, the approval, the board, the checks and workers)
+        from . import tasklife  # imported late, as task_ops above
+
+        return "\n".join(line for line in (head + alone, tasklife.skill_hint(ctx.root, data, ctx)) if line)
     lines = [head + task_ops.next_step(ctx.root, name, data)]
     has_req = (tasks.task_dir(ctx.root, name) / tasks.REQ_FILE).is_file()
     if has_req:
@@ -216,6 +221,9 @@ def prompt_text(ctx: Context, asked: Optional[int] = None) -> str:
     data = open_task(ctx)
     if data is not None:
         lines.append(task_text(ctx, keep_review(ctx, data, asked)))
+        return "\n".join(lines)
+    if unattended.state(ctx.root, ctx.state["session_id"]):  # the board's first message says which task to open; no other task is offered and nobody is asked
+        lines.append(say("unattended.rules"))
         return "\n".join(lines)
     lines.append(say("rules.task.entry"))
     checked = after_task(ctx)
@@ -351,6 +359,23 @@ def take_ticks(ctx: Context, data: Dict[str, Any]) -> List[str]:
     return autorun.adopt_ticks(ctx.root, data["task"], head.get("ticked"))
 
 
+BOARD_NAME_LINE = re.compile(r"^- Task name: ([a-z][a-z0-9]*(?:-[a-z0-9]+)*)[ \t\r]*$", re.MULTILINE)  # the line of the board's first message (`chatnew.first_message`); a name of the shape `task new` takes
+
+
+def mark_early(ctx: Context, event: HookEvent) -> None:
+    """VS Code way: the board cannot mark the session before its first message, so the mark is written when that message arrives, not only at `task new`. A wrong mark only makes a session stricter.
+    A message without the board's line costs this one search."""
+    found = BOARD_NAME_LINE.search(str(event.prompt or ""))
+    if found is None or unattended.state(ctx.root, event.session_id):
+        return
+    from . import tasklife
+
+    name = found.group(1)
+    run = tasklife.kept_run(ctx.root, name)
+    if run is not None:
+        tasklife.mark_run(ctx.root, name, event.session_id, run)  # not written: `task new` tries again and makes no task without it
+
+
 def on_user_prompt(event: HookEvent, ctx: Context) -> Optional[Decision]:
     if event.from_subagent or event.continuation:
         # A subagent call message, or the reason of a Stop block fed back by the engine. Not the user.
@@ -374,6 +399,8 @@ def on_user_prompt(event: HookEvent, ctx: Context) -> Optional[Decision]:
     if reply:
         state["reply"] = reply  # `[ZH]` or `[EN]`: the replies of this session; the files keep the language setting
     data = open_task(ctx) if not ctx.admin else None
+    if data is None and not ctx.admin:
+        mark_early(ctx, event)
     if data is not None and data.get("paused"):
         try:
             from . import tasklife
@@ -432,6 +459,8 @@ def on_subagent_call(event: HookEvent, ctx: Context) -> Optional[Decision]:
 
     if is_subagent_session(ctx):
         return None  # the platform does not nest subagents; a subagent's own tools are not this module's business
+    if unattended.state(ctx.root, unattended.session_of(event)):
+        return Decision(permission="deny")  # no subagent with nobody at the screen; the gate says why, and what this module says (open a check, call the reviewer) is for a person's run
     called = event.subagent_target.strip() or say("rules.subagent.generic")
     if ctx.admin:
         return Decision(permission="deny", reason=say("rules.subagent.admin", called=called), facts={"kind": "subagent"})
@@ -1058,7 +1087,7 @@ def on_stop(event: HookEvent, ctx: Context) -> Optional[Decision]:
         if not event.agent_id and unattended.state(ctx.root, event.session_id) == "on":
             unattended.end(ctx.root, event.session_id, "no_task")  # the turn of an unattended run ended and `task new` never made its task
         return None
-    alone = unattended.state(ctx.root, event.session_id)  # nobody at the screen: no held call to wait for, nothing to offer; a run that has ended is not held back
+    alone = unattended.state(ctx.root, event.session_id)  # nobody at the screen: no held call to wait for, nothing to offer, nothing said for the person's sake (the files push, the ticket notes); a run that has ended is not held back
     if alone == "ended":
         mark_waiting(ctx, data, True)
         return None
@@ -1079,7 +1108,7 @@ def on_stop(event: HookEvent, ctx: Context) -> Optional[Decision]:
     if event.stop_hook_active:
         mark_waiting(ctx, data, True)  # the second Stop of a block: this time the agent does stop
         return None
-    blocks: List[Decision] = [item for item in (None if alone else wait_stop(ctx, data), task_file_stop(ctx, data), files_stop(ctx, data), write_back_stop(ctx, data), ticket_note_stop(ctx, data), watch_stop(ctx, data)) if item is not None]
+    blocks: List[Decision] = [item for item in (None if alone else wait_stop(ctx, data), task_file_stop(ctx, data), None if alone else files_stop(ctx, data), write_back_stop(ctx, data), None if alone else ticket_note_stop(ctx, data), watch_stop(ctx, data)) if item is not None]
     if not blocks and not alone:  # an offer waits until nothing else is asked of the agent
         blocks = [item for item in (kb_offer_stop(ctx, data),) if item is not None]
     if not blocks:

@@ -213,7 +213,7 @@ def servers_list(root: Path) -> Dict[str, Any]:
     return {"connections": out, "state": connections.state(root)}
 
 
-def _find_lines(found: Dict[str, Any], how_of: Optional[Dict[str, str]] = None) -> List[str]:
+def _find_lines(found: Dict[str, Any], how_of: Optional[Dict[str, str]] = None, alone: str = "") -> List[str]:
     how_of = how_of or {}
     lines = []
     for one in found["matches"]:
@@ -235,14 +235,17 @@ def _find_lines(found: Dict[str, Any], how_of: Optional[Dict[str, str]] = None) 
         kinds: Dict[str, int] = {}
         for one in found["matches"]:
             kinds[str(one.get("type_label") or "")] = kinds.get(str(one.get("type_label") or ""), 0) + 1
-        if any(count > 1 for count in kinds.values()):
+        if not alone and any(count > 1 for count in kinds.values()):
             lines.append(say("drives.find.two"))
     return lines
 
 
-def servers_find(root: Path, words: List[str]) -> Dict[str, Any]:
-    """`harness connections find <words>` (1.7.38, layer 1): a few lines, the connections that fit; a read. `_text`, for the agent to read and for a person."""
-    from core import connections
+def servers_find(root: Path, words: List[str], session_id: str = "") -> Dict[str, Any]:
+    """`harness connections find <words>` (1.7.38, layer 1): a few lines, the connections that fit; a read. `_text`, for the agent to read and for a person.
+    `session_id`: a session with nobody at the screen (`core.unattended`) is sent to no person: one sentence stands where the others say to ask."""
+    from core import connections, unattended
+
+    alone = say("connections.find.alone") if session_id and unattended.state(root, session_id) else ""
 
     text = " ".join(words).strip()
     window = connections.window_aliases(root)  # the same connections as the line at the start of a chat: all of them (1.7.38, C12 TB-07, FB-3)
@@ -260,17 +263,17 @@ def servers_find(root: Path, words: List[str]) -> Dict[str, Any]:
         return {"_text": say("connections.find.packs_fault", file=unlisted["file"], problem=" ".join(str(unlisted["problem"]).split())[:240]), "exit_code": 1}
     found = connections.find(root, text, aliases=window) if text else {"matches": [], "total": 0, "all": len(window), "envs": []}
     if not found["all"]:
-        return {"_text": say("connections.find.empty")}
+        return {"_text": alone or say("connections.find.empty")}
     if not text:
         return {"_text": say("connections.find.words")}
     if not found["matches"]:
-        return {"_text": say("connections.find.none", words=text, n=found["all"])}
+        return {"_text": alone or say("connections.find.none", words=text, n=found["all"])}
     if found.get("envs") and found["total"] == 1:
-        return {"_text": "\n".join(_find_lines(found, how_of)) + "\n" + say("connections.find.one.env", env=", ".join(env.upper() for env in found["envs"]))}
-    lines = _find_lines(found, how_of)
+        return {"_text": "\n".join(_find_lines(found, how_of, alone)) + "\n" + say("connections.find.one.env", env=", ".join(env.upper() for env in found["envs"]))}
+    lines = _find_lines(found, how_of, alone)
     if found["total"] > len(found["matches"]):
         lines.append(say("connections.find.more", n=found["total"] - len(found["matches"])))
-    lines.append(say("connections.find.many", n=found["total"]) + messages.gap() + say("connections.ask") if found["total"] > 1 else say("connections.find.one"))
+    lines.append(alone or (say("connections.find.many", n=found["total"]) + messages.gap() + say("connections.ask") if found["total"] > 1 else say("connections.find.one")))
     return {"_text": "\n".join(lines)}
 
 
@@ -391,7 +394,8 @@ def register(subparsers: Any) -> None:
         listing_commands = listing.add_subparsers(dest="connections_command")
         looking = listing_commands.add_parser("find", help="find the connection a task needs by some words (a name, a system, an environment, what it is for); a few lines, a read")
         looking.add_argument("words", nargs="+", help="what you look for, for example: sales warehouse dev")
-        looking.set_defaults(handler=lambda a: wrap(servers_find(repo_root(), a.words)))
+        looking.add_argument("--session-id", default="", help="your chat's session id, given in a task that runs with nobody at the screen")
+        looking.set_defaults(handler=lambda a: wrap(servers_find(repo_root(), a.words, a.session_id)))
         probe = listing_commands.add_parser("test", help="test the way in to a connection with its saved identity")
         probe.add_argument("alias")
         probe.set_defaults(handler=lambda a: wrap(servers_test(repo_root(), a.alias)))

@@ -9,9 +9,11 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 from unittest import mock
 
@@ -23,7 +25,7 @@ import launch
 from core import messages, tasks, unattended
 from core.context import Context
 from modules.gate import handler as gate_handler
-from modules.gate import harnesscmd
+from modules.gate import harnesscmd, strictline
 from modules.task import tasklife, tasktrace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "gate_fence"))
@@ -35,6 +37,12 @@ SQL = "sqlcmd -S sql-dev-01.corp.invalid -C -d SalesDW"
 def before(key: str) -> str:
     """The start of a fixed text, up to its first placeholder, without its first word: the breaker puts its own in front of a refusal that came three times."""
     return messages.text(key).split("{why}")[0].rstrip("（( ").split("：", 1)[-1]
+
+
+def line_refused(line: str, programs: Any = ("sqlcmd",), posix: bool = True, held: str = "ev-1") -> str:
+    """What the gate's reader of a terminal line says of it, in a run whose task is `ev-1`: "" or why it is refused."""
+    harness = lambda args: harnesscmd.unattended_call(args, "ev-1", held, "/r/copy", {"s"})  # noqa: E731
+    return strictline.refusal(line, "/r/copy", set(programs), harness, posix=posix)[0]
 
 
 REFUSED = before("unattended.refused")
@@ -180,8 +188,8 @@ class ExitTests(UnattendedCase):
     def test_the_lines_of_a_read_only_run_pass(self) -> None:
         self.mark()
         query = "SELECT TOP (60) h.instance_id, LEFT(h.message, 1000) AS message FROM msdb.dbo.sysjobhistory AS h WHERE h.step_id > 0 AND h.run_status < 1 ORDER BY h.instance_id DESC"
-        for line in (f'{SQL} -b -y 0 -Q "{query}"', f'{SQL} -Q "SELECT 1" | head -5', "harness skill show harness-my-task | grep -n -i task 2>/dev/null", f'"{self.root}/.harness/bin/harness" skill list',
-                     f'cd "{self.root.resolve()}" && ls -la .workspace', f'{SQL} -Q "SELECT 1" 2>&1; cat "{TASK}/TASK.md"', f'cat "{TASK}/TASK.md" | sort -u | uniq -c',
+        for line in (f'{SQL} -b -y 0 -Q "{query}"', f'{SQL} -Q "SELECT 1" | head -5', "harness skill show harness-my-task | grep -n -i task 2>/dev/null", f"{self.root}/.harness/bin/harness skill list",
+                     f'cd "{self.root.resolve()}" && ls -la .workspace', f'{SQL} -Q "SELECT 1" 2>&1; cat "{TASK}/TASK.md"', f'cat "{TASK}/TASK.md" | grep -c -i task',
                      'harness task propose fix-key --kind fix --text "drop the fixed key (step 2); keep the rest" --why "duplicate key" --from --session-id sess-main'):
             with self.subTest(line):
                 self.assertAllowed(self.run_line(line))
@@ -195,6 +203,7 @@ class ExitTests(UnattendedCase):
 
     def test_an_mcp_tool_that_writes_and_one_that_reads(self) -> None:
         self.exit_both_ways(lambda: self.call("mcp_tracker_comment_ticket", {"id": "T-7"}), "ask")
+        self.assertEqual(self.logged()["external"]["decision"], "deny")  # refused, not held: nothing waits for a person
         self.assertAllowed(self.call("mcp_tracker_get_ticket", {"id": "T-7"}))
 
     def test_a_question_to_the_person(self) -> None:
@@ -257,14 +266,20 @@ class ExitTests(UnattendedCase):
         unattended.clear(self.root, SESSION)
         self.assertNotIn("permissionDecision", self.run_line("ls -la"))  # the ordinary session: as before
 
-    def test_a_refusal_of_today_stays_and_is_not_counted(self) -> None:
+    def test_a_refusal_of_today_is_counted_listed_and_worded_for_nobody(self) -> None:
         def ask() -> Dict[str, Any]:
             return self.edit(".harness/policies/gate.json")
 
         ordinary = ask()
+        self.assertEqual((ordinary["permissionDecision"], self.record()), ("deny", {}))
         self.mark()
-        self.assertEqual(ask(), ordinary)
-        self.assertEqual(self.record()["refusals"], 0)
+        output = ask()
+        self.assertRefused(output)
+        self.assertNotEqual(output["permissionDecisionReason"], ordinary["permissionDecisionReason"])
+        record = self.record()
+        self.assertEqual((record["refusals"], len(record["calls"])), (1, 1))
+        self.assertTrue(record["calls"][0]["why"])
+        self.assertIn(record["calls"][0]["why"], output["permissionDecisionReason"])
 
     def test_the_gate_that_raises_refuses(self) -> None:
         self.mark()
@@ -277,6 +292,43 @@ class ExitTests(UnattendedCase):
         with mock.patch.object(gate_handler, "_attended", side_effect=RuntimeError("broken")):
             with self.assertRaises(RuntimeError):  # the ordinary session: the error goes on, as before
                 gate_handler.handle(self.event("ls"), Context(self.root, self.session_state(SESSION)))
+
+    def test_a_command_of_a_system_the_gate_did_not_judge(self) -> None:
+        self.mark()
+        line = f'{SQL} -Q "SELECT 1"; {SQL} -Q "SELECT 2"'
+        self.assertEqual(gate_handler.handle(self.event(line), Context(self.root, self.session_state(SESSION))).permission, "allow")
+        judge = gate_handler.judge_external
+
+        def one_short(event: Any, ctx: Any) -> Any:
+            found = judge(event, ctx)
+            found["all"] = found["all"][:1]
+            return found
+
+        with mock.patch.object(gate_handler, "judge_external", side_effect=one_short):
+            decided = gate_handler.handle(self.event(line), Context(self.root, self.session_state(SESSION)))
+        self.assertEqual(decided.permission, "deny")
+        self.assertIn(messages.text("unattended.line.unjudged", what=""), decided.reason)
+
+    def test_the_line_reader_is_given_the_programs_the_gate_saw_only_read(self) -> None:
+        self.mark()
+        with mock.patch.object(gate_handler, "_read_programs", return_value=set()):
+            decided = gate_handler.handle(self.event(f'{SQL} -Q "SELECT 1"'), Context(self.root, self.session_state(SESSION)))
+        self.assertEqual(decided.permission, "deny")
+        self.assertIn(messages.text("unattended.line.program", what="sqlcmd"), decided.reason)
+
+    def test_a_program_of_a_system_is_named_only_when_every_call_of_it_is_a_read_that_passes(self) -> None:
+        read = {"passes": True, "action": SimpleNamespace(verb=gate_handler.external.READ, blind=False, system="x")}
+        for part in (dict(read, passes=False), dict(read, action=SimpleNamespace(verb="write", blind=False, system="x")), dict(read, action=SimpleNamespace(verb=gate_handler.external.READ, blind=True, system="x"))):
+            self.assertEqual(gate_handler._read_programs("sqlcmd", {"all": [read, part], "systems": {}}), set())
+        self.assertEqual(gate_handler._read_programs("sqlcmd", None), set())
+
+    def test_cd_goes_to_the_task_of_the_run_only(self) -> None:
+        folder = self.root.resolve() / TASK
+        self.mark(task="job2")  # the session holds another task than the run's
+        self.assertRefused(self.run_line(f"cd {folder} && ls"))
+        unattended.clear(self.root, SESSION)
+        self.mark()
+        self.assertAllowed(self.run_line(f"cd {folder} && ls"))
 
     def test_a_count_that_cannot_be_written_still_refuses(self) -> None:
         self.mark()
@@ -426,136 +478,110 @@ class RecordTests(UnattendedCase):
 
 class LineListTests(unittest.TestCase):
     def test_the_list(self) -> None:
-        def refused(line: str, programs: Any = ("sqlcmd",)) -> bool:
-            return bool(harnesscmd.unattended_line(line, "/r/copy", set(programs)))
-
-        for line in ("ls -la", "cat a.txt | head -5", "grep -rn 'a(b){c}#' . 2>/dev/null | wc -l", "find . -name '*.sql' -maxdepth 2", "gci . | where Name -like '*.sql' | select-object -first 5",
-                     "harness task status", "/r/copy/.harness/bin/harness skill list", "python3 /r/copy/.harness/engine/cli.py skill list", "cd /r/copy && grep -rn x sub 2>&1; ls", 'sqlcmd -S x -Q "SELECT COUNT(*) FROM t"', "cat a # b".split(" #")[0]):
-            self.assertFalse(refused(line), line)
+        for line in ("ls -la", "cat a.txt | head -5", "grep -rn 'a(b){c}#' . 2>/dev/null | wc -l", "find . -name '*.sql' -maxdepth 2", "Get-ChildItem . | Select-Object -First 5", "harness task status",
+                     "/r/copy/.harness/bin/harness skill list", "python3 /r/copy/.harness/engine/cli.py skill list", "cd /r/copy && grep -rn x sub 2>&1; ls", 'sqlcmd -S x -Q "SELECT COUNT(*) FROM t"'):
+            self.assertFalse(line_refused(line), line)
         for line in ("python3 x.py", "python3 cli.py skill list", "python3 sub/.harness/engine/cli.py skill list", "./harness skill list", "sub/.harness/bin/harness skill list", "cd sub && .harness/bin/harness skill list", "python3 .harness/engine/cli.py skill list",
                      "git log", "sed -n 1p a", "awk '{print}' a", "perl -e 1", "file -C -m x", "tree -o x", "sort -o x y", "sort -uox y", "sort --out=x y", "uniq a b", "uniq - b", "find . -delete",
-                     "find . -exec rm {} ;", "rg --pre ./run x", "date -s 2020-01-01", "printf -v 'a[1]' x", "test -v x", "echo '$(rm x)'", 'echo "`rm x`"', "echo (rm x)", "ls *(e:x:)", "ls @{a=1}",
+                     "find . -exec rm {} ;", "rg --pre ./run x", "date -s 2020-01-01", "printf -v 'a[1]' x", "test -v x", 'echo "$(rm x)"', 'echo "`rm x`"', "echo (rm x)", "ls *(e:x:)", "ls @{a=1}",
                      "ls | % { rm $_ }", "gci | foreach-object Delete", "ls # '\nrm x", "echo \\' ; rm x ; echo \\'", "echo \u2019a\u2019; rm x", "ls \\\nrm x", "ls\rrm x", "ls; rm x", "ls && ./ls", "A=1 ls",
                      "echo x > f", "''; rm x", "echo 'open", "tee f", "xargs rm", "bin\\sqlcmd -Q 'SELECT 1'", "./sqlcmd -Q 'SELECT 1'"):
-            self.assertTrue(refused(line), repr(line))
-        self.assertTrue(refused('sqlcmd -S x -Q "SELECT 1"', programs=()), "not judged as a read")
+            self.assertTrue(line_refused(line), repr(line))
+        self.assertTrue(line_refused('sqlcmd -S x -Q "SELECT 1"', programs=()), "not judged as a read")
 
 
 class CommandListTests(unittest.TestCase):
     def test_the_list(self) -> None:
-        def refused(line: str, held: str = "ev-1") -> bool:
-            return bool(harnesscmd.unattended_refusal(line, "ev-1", held, "", {"s"}))
-
         for line in ("harness task new ev-1 --kind rca --session-id s", "harness task status", "harness task status --task ev-1", "harness task deliver --summary x", "harness task deliver --task=ev-1", "harness task propose fix-it --kind fix --text t --session-id s",
-                     "harness connections find lab", "harness --json skill show a b", "harness skill list", "harness kb show usp_x", "harness kb cicd", "cat a.txt; ls", ".harness/bin/harness skill list", "python3 .harness/engine/cli.py skill list"):
-            self.assertFalse(refused(line), line)
+                     "harness connections find lab", "harness --json skill show a b", "harness skill list", "harness kb show usp_x", "harness kb cicd", "cat a.txt; ls", "/r/copy/.harness/bin/harness skill list", "python3 /r/copy/.harness/engine/cli.py skill list"):
+            self.assertFalse(line_refused(line), line)
         for line in ("harness", "harness task next", "harness task status --task other", "harness wait --approval W-1", "harness wait --run 'x'", "harness job watch --probe x", "harness as lab -- sqlcmd -Q 'SELECT 1'", "harness task open other", "harness task close", "harness task upgrade --kind dev",
                      "harness task handoff run", "harness task fork x --from y", "harness task review start", "harness task approve-plan", "harness task autorun on", "harness approve-action A1", "harness kb map", "harness kb stamp",
                      "harness task new other --kind rca", "harness task new --kind ev-1 other", "harness task deliver --task other", "harness task deliver --task ev-1 --tas other", "harness connections test lab",
-                     "python3 .harness/engine/cli.py task open x", "echo close | xargs harness task", "harness task $WHAT"):
-            self.assertTrue(refused(line), line)
-        self.assertTrue(refused("harness task deliver --summary x", held=""), "no task held: it would take whatever task is open")
+                     "python3 /r/copy/.harness/engine/cli.py task open x", "echo close | xargs harness task", "harness task $WHAT"):
+            self.assertTrue(line_refused(line), line)
+        self.assertTrue(line_refused("harness task deliver --summary x", held=""), "no task held: it would take whatever task is open")
 
 
 class OtherReadingTests(unittest.TestCase):
-    """A line a shell reads another way than the gate does, and an option that writes: none of it is on the list."""
-
-    def refused(self, line: str) -> bool:
-        return bool(harnesscmd.unattended_line(line, "/r/copy", {"sqlcmd"}))
+    """A line a shell reads another way than it looks, and an option that writes: none of it is on the list."""
 
     def test_a_here_document_a_here_string_and_a_comment(self) -> None:
         mark = ".harness/runtime/unattended/s.json"
-        for line in (f"cat <<true\necho '\ntrue\nrm -f {mark}\ncat <<true\n'\ntrue", "cat <<-end\nx\nend", "cat <<< x", f"echo @'\n'; echo \"'\n'@; Remove-Item {mark}; echo '\" #'",
+        for line in (f"cat <<true\necho '\ntrue\nrm -f {mark}\ncat <<true\n'\ntrue", "cat <<-end\nx\nend", "cat <<< x", f"echo @'\n'; echo \"'\n'@; Remove-Item {mark}; echo '\\\" #'",
                      f"echo @\"\n\"; echo '\"\n\"@; Remove-Item {mark}; echo \"'\"", f"echo --% '\nRemove-Item {mark}\necho '", f"echo <#'#>/dev/null; Remove-Item {mark}; echo <#'#>/dev/null",
-                     "echo a\xa0#'\nrm x\necho '", "echo 'a'#'\nrm x\necho '", "echo \"!!\"", "echo !$", "cat <\x00< x", "ls \x15rm x", "ls \x7f", "find . \\", "sort \\\n", "h\\arness admin on"):
-            self.assertTrue(self.refused(line), repr(line))
-        for line in ("grep '<<' a", "grep 'x!y' a", "find . ! -name a", "cat a#b", "grep \"a != b\" x", "sqlcmd -Q \"SELECT 1 WHERE 1 != 2\"", "echo '# title'", "grep 'a@' x", "cat < a", "ls\t-la", "harness skill list\n"):
-            self.assertFalse(self.refused(line), repr(line))
+                     "echo a\xa0#'\nrm x\necho '", "echo 'a'#'\nrm x\necho '", "echo \"!!\"", "echo !$", "cat <\x00< x", "ls \x15rm x", "ls \x7f", "find . \\", "sort \\\n", "h\\arness admin on", "find . ! -name a", "cat a#b", "cat < a", "ls\t-la"):
+            self.assertTrue(line_refused(line), repr(line))
+        for line in ("grep '<<' a", "grep 'x!y' a", "grep \"a != b\" x", "sqlcmd -Q \"SELECT 1 WHERE 1 != 2\"", "echo '# title'", "grep 'a@' x", "harness skill list\n"):
+            self.assertFalse(line_refused(line), repr(line))
 
-    def test_no_option_writes_or_changes_anything(self) -> None:
-        for line in ("sort.exe /O m seed", "sort /o m seed", "sort /Om seed", "sort.exe /T d seed", "sort -T /tmp x", "sort -uT d x", "sort --temporary-directory=d x", "sort -O m x",
-                     "date -us 2020-01-01", "date -u -s 2020", "compare a.png b.png c.png"):
-            self.assertTrue(self.refused(line), line)
-        for line in ("sort -t , -k 2 x", "sort /r/copy/x", "date -u +%F", "date -d yesterday"):
-            self.assertFalse(self.refused(line), line)
+    def test_no_program_that_writes_or_changes_anything(self) -> None:
+        for line in ("sort.exe /O m seed", "sort -t , -k 2 x", "date -u +%F", "compare a.png b.png c.png", "jq -n env", "jq '.a' x", "sort-object -Property x", "uniq -c x"):
+            self.assertTrue(line_refused(line), line)
 
     def test_cd_goes_to_the_root_and_nowhere_else(self) -> None:
-        for line in ("cd .workspace && ls", "cd /r/copy/sub; ls", "cd", "cd -", "cd ..", "pushd sub", "set-location sub", "sl sub", "cd -P /r/copy", "cd /r/copy sub", "cd /r/copy/sub/.."  "/x", "./cd /r/copy"):
-            self.assertTrue(self.refused(line), line)
-        for line in ("cd /r/copy && ls", "cd '/r/copy/' && harness skill list", "set-location /r/copy", "pushd /r/copy; popd"):
-            self.assertFalse(self.refused(line), line)
+        for line in ("cd .workspace && ls", "cd /r/copy/sub; ls", "cd", "cd -", "cd ..", "pushd sub", "pushd /r/copy; popd", "set-location sub", "sl sub", "cd -P /r/copy", "cd /r/copy sub", "cd /r/copy/sub/../x", "./cd /r/copy"):
+            self.assertTrue(line_refused(line), line)
+        for line in ("cd /r/copy && ls", "cd '/r/copy/' && harness skill list", "set-location /r/copy"):
+            self.assertFalse(line_refused(line), line)
 
-    def test_each_harness_call_of_the_line_is_judged_as_this_reading_has_it(self) -> None:
-        def refused(line: str) -> bool:
-            return bool(harnesscmd.unattended_line(line, "/r/copy", set(), lambda args: harnesscmd.unattended_call(args, "ev-1", "ev-1", "/r/copy", {"s"})))
-
-        for head in ("harness", 'h""arness', "HARNESS", "harness.exe", "/r/copy/.harness/bin/harness.cmd", "python3 /r/copy/.harness/engine/cli.py"):
-            self.assertTrue(refused(head + " task close"), head)
-            self.assertFalse(refused(head + " skill list"), head)
+    def test_each_harness_call_of_the_line_is_judged_as_the_reader_has_it(self) -> None:
+        for head in ("/r/copy/.harness/bin/harness.cmd", "harness", "python3 /r/copy/.harness/engine/cli.py"):
+            self.assertEqual(line_refused(head + " task close"), "harness", head)
+            self.assertFalse(line_refused(head + " skill list"), head)
+        for head in ('h""arness', "HARNESS", "harness.exe", '"har"ness'):
+            for words in (" task close", " skill list"):
+                self.assertTrue(line_refused(head + words), head)
 
 
 class HarnessWordsTests(unittest.TestCase):
-    def refused(self, line: str) -> bool:
-        return bool(harnesscmd.unattended_refusal(line, "ev-1", "ev-1", "/r/copy", {"s"}))
-
     def test_a_quote_inside_the_name_hides_nothing(self) -> None:
         for line in ('h""arness task close --task ev-1', "h''arness task open other", '"har"ness wait --approval W-1', 'h""arness approve-action A1', 'h""arness run -- touch x', 'c""li.py task close'):
-            self.assertTrue(self.refused(line), line)
-        self.assertFalse(self.refused('h""arness skill list'))
+            self.assertTrue(line_refused(line), line)
 
     def test_a_session_and_a_task_that_are_not_its_own(self) -> None:
         for line in ("harness task propose x --kind fix --text t --session-id other", "harness task propose x --session-id=other", "harness task propose x --se other", "harness task propose x --session\\-id other",
                      "harness task propose x --session-id s --session-id other", "harness task new ev-1 --kind rca --session-id other", "harness skill list --session-id other",
                      "harness task propose x --from other --session-id s", "harness task propose x --fr=other --session-id s", "harness task deliver --task /tmp/elsewhere/ev-1", "harness task deliver --task ../ev-1",
                      "harness task status --ta\\sk other"):
-            self.assertTrue(self.refused(line), line)
+            self.assertTrue(line_refused(line), line)
         folder = f"{tasks.TASKS_DIR}/ev-1"
         for line in ("harness task propose x --kind fix --text t --session-id s", "harness task propose x --from --session-id s", "harness task propose x --from ev-1 --session-id s", f"harness task deliver --task {folder}",
                      f"harness task deliver --task /r/copy/{folder}/"):
-            self.assertFalse(self.refused(line), line)
-
-
-class ShellReadingTests(unittest.TestCase):
-    """Lines a shell reads another way than a pattern or the word splitter does: each one ran something the reading never saw."""
-
-    def refused(self, line: str) -> bool:
-        return bool(harnesscmd.unattended_line(line, "/r/copy", {"sqlcmd"}))
-
-    def test_no_script_block_is_taken_out_of_a_line(self) -> None:
-        for line in ("echo 'where{$_.a -eq '; touch x; echo '}'", "echo 'where{$_.a -eq '; echo pwned > x; echo '}'", "echo 'where{$_.a -eq '; perl -e 1; echo '}'",
-                     "echo 'where{$_.a -eq '; Set-Content x y; echo '}'", "gci | where-object { $_.Name -like 'a' }"):
-            self.assertTrue(self.refused(line), line)
-
-    def test_an_escaped_separator(self) -> None:
-        for line in ("find . -name x \\;echo -delete", "find sub \\|echo -delete", "find sub \\&echo -delete", "find sub \\< -delete", "sqlcmd -Q 'SELECT 1' \\;ls -o x"):
-            self.assertTrue(self.refused(line), line)
-        for line in ("grep 'a\\|b' x", 'grep "a\\|b;c" x'):
-            self.assertFalse(self.refused(line), line)
-
-    def test_a_word_glued_to_a_redirect(self) -> None:
-        for line in ('uniq a "9">/dev/null', "uniq a '7'>/dev/null", "uniq a \\8>/dev/null", 'uniq a "9"<seed', "uniq a \\9<seed", 'uniq a "*">/dev/null', "uniq *<seed", "uniq a \u0663>&1",
-                     "ls >&\u0663", "uniq a b9>/dev/null", "ls <|x"):
-            self.assertTrue(self.refused(line), repr(line))
-        for line in ("ls 2>/dev/null", "ls >/dev/null 2>&1", "ls;2>&1 ls", "ls 1>&2", "cat < a", "cat 0<a", "ls 2>$null"):
-            self.assertFalse(self.refused(line), line)
-
-    def test_the_options_of_a_system_program_are_a_list(self) -> None:
-        for extra in ("-Wo f", "-bof", "-bo f", "-o f", "-of", "--output-file f", "-Wi seed", "/o f", "-Q", "-h x", "-d -o", "-s -o f", "f", "-S"):
-            self.assertTrue(self.refused(f"sqlcmd -S x -Q 'SELECT 1' {extra}"), extra)
-        self.assertFalse(self.refused("sqlcmd -S x,1433 -E -C -d db -b -W -I -X -h -1 -y 0 -Y 30 -w 200 -l 5 -t 30 -s '|' -Q 'SELECT 1'"))
-        self.assertTrue(bool(harnesscmd.unattended_line("ado pipelines list", "/r/copy", {"ado"})), "a program with no list of options does not run")
+            self.assertFalse(line_refused(line), line)
 
     def test_an_empty_task_names_no_task(self) -> None:
         for line in ('harness task deliver --task "" --summary x', "harness task deliver --task= --summary x", 'harness task status --task ""', "harness task deliver --task ev-1 --task= --summary x",
                      "harness task deliver --summary x --task", "harness task propose a --from= --session-id s", 'harness task propose a --from "" --session-id s', "harness task propose a --session-id="):
             for held in ("", "ev-1"):
-                self.assertTrue(harnesscmd.unattended_refusal(line, "ev-1", held, "/r/copy", {"s"}), (line, held))
-        self.assertFalse(harnesscmd.unattended_refusal("harness task propose a --session-id s --from", "ev-1", "ev-1", "/r/copy", {"s"}))
+                self.assertTrue(line_refused(line, held=held), (line, held))
+        self.assertFalse(line_refused("harness task propose a --session-id s --from"))
 
-    def test_jq_does_not_read_the_environment(self) -> None:
-        for line in ("jq -n env", "jq -n '$ENV.A'", "jq '.a | env' x", "jq -f filter x", "jq --from-file filter x"):
-            self.assertTrue(self.refused(line), line)
-        self.assertFalse(self.refused("jq '.env, .environment' x"))
+
+class ShellReadingTests(unittest.TestCase):
+    """Lines a shell reads another way than a pattern or a word splitter does: each one ran something a reading never saw."""
+
+    def test_no_script_block_is_taken_out_of_a_line(self) -> None:
+        for line in ("echo 'where{$_.a -eq '; touch x; echo '}'", "echo 'where{$_.a -eq '; echo pwned > x; echo '}'", "echo 'where{$_.a -eq '; perl -e 1; echo '}'",
+                     "echo 'where{$_.a -eq '; Set-Content x y; echo '}'", "gci | where-object { $_.Name -like 'a' }"):
+            self.assertTrue(line_refused(line), line)
+
+    def test_an_escaped_separator(self) -> None:
+        for line in ("find . -name x \\;echo -delete", "find sub \\|echo -delete", "find sub \\&echo -delete", "find sub \\< -delete", "sqlcmd -Q 'SELECT 1' \\;ls -o x", 'grep "a\\|b;c" x'):
+            self.assertTrue(line_refused(line), line)
+        self.assertFalse(line_refused("grep 'a\\|b' x"))
+
+    def test_a_word_glued_to_a_redirect(self) -> None:
+        for line in ('uniq a "9">/dev/null', 'cat a "9">/dev/null', "cat a '7'>/dev/null", "cat a \\8>/dev/null", 'cat a "9"<seed', "cat a \\9<seed", 'cat a "*">/dev/null', "cat *<seed", "cat a \u0663>&1",
+                     "ls >&\u0663", "cat a b9>/dev/null", "ls <|x", "ls;2>&1 ls"):
+            self.assertTrue(line_refused(line), repr(line))
+        for line in ("ls 2>/dev/null", "ls >/dev/null 2>&1"):
+            self.assertFalse(line_refused(line), line)
+
+    def test_the_options_of_a_system_program_are_a_list(self) -> None:
+        for extra in ("-Wo f", "-bof", "-bo f", "-o f", "-of", "--output-file f", "-Wi seed", "/o f", "-Q", "-h x", "-d -o", "-s -o f", "f", "-S", "-X"):
+            self.assertTrue(line_refused(f"sqlcmd -S x -Q 'SELECT 1' {extra}"), extra)
+        self.assertFalse(line_refused("sqlcmd -S x,1433 -E -C -d db -b -W -I -h -1 -y 0 -Y 30 -w 200 -l 5 -t 30 -s '|' -Q 'SELECT 1'"))
 
 
 class HardenedHookTests(UnattendedCase):
@@ -580,7 +606,9 @@ class SubagentToolTests(UnattendedCase):
         self.mark()
         for tool in ("task", "runSubagent", "Agent", "search_code_subagent"):
             with self.subTest(tool):
-                self.assertRefused(self.call(tool, {"prompt": "look into the job", "agent_type": "explore", "agentName": "explore"}))
+                output = self.call(tool, {"prompt": "look into the job", "agent_type": "explore", "agentName": "explore"})
+                self.assertRefused(output)
+                self.assertEqual(output["permissionDecisionReason"], messages.text("unattended.refused", why=messages.text("unattended.why.tool", tool=tool)))  # nothing of a person's run beside it: no check to open
 
 
 class ToolNameTests(UnattendedCase):
@@ -659,28 +687,20 @@ class WriteTests(UnattendedCase):
 
 
 class RedirectTests(unittest.TestCase):
-    def refused(self, line: str) -> bool:
-        return bool(harnesscmd.unattended_line(line, "/r/copy", {"sqlcmd"}))
-
     def test_only_the_quiet_forms(self) -> None:
-        for line in ("ls 2>&1", "ls 2>/dev/null", "ls >/dev/null", "ls > /dev/null", "ls 1>/dev/null 2>&1", "echo a >&2", "gci . 2>&1 | out-null", "gci . > $null", "ls 2>$null", "grep 'a > b' x", "ls 2>&1;ls"):
-            self.assertFalse(self.refused(line), line)
+        for line in ("ls 2>&1", "ls 2>/dev/null", "ls >/dev/null", "ls >/dev/null 2>&1", "grep 'a > b' x", "ls 2>&1;ls"):
+            self.assertFalse(line_refused(line), line)
+        for line in ("ls 2>&1 | Out-Null", "ls >$null", "ls 2>$null"):
+            self.assertFalse(line_refused(line, posix=False), line)
         for line in ("ls > f", "ls >> f", "ls 2> f", "ls &> f", "ls >| f", "ls 1> f", "ls <> f", "ls >& f", "ls >&f", "ls 2>&1x", "ls >/dev/null>f", "ls > nul", "ls >>/dev/null", "ls &>/dev/null",
                      "ls *> f", "ls >\"/dev/null\"", "ls > $nullx", "ls > $env:x", "ls >/dev/null&rm x"):
-            self.assertTrue(self.refused(line), line)
+            self.assertTrue(line_refused(line), line)
 
     def test_a_variable_cannot_bring_an_option(self) -> None:
-        for line in ("echo -delete; find . $_", "find . \"$_\"", "find . -de$@lete", "find . $'-delete'", "sort x $X y", "cat \"$HOME/x\""):
-            self.assertTrue(self.refused(line), line)
+        for line in ("echo -delete; find . $_", "find . \"$_\"", "find . -de$@lete", "find . $'-delete'", "cat x $X y", "cat \"$HOME/x\""):
+            self.assertTrue(line_refused(line), line)
         for line in ("grep 'a$' x", "sqlcmd -Q \"SELECT JSON_VALUE(p, '$.id') FROM t\"", "grep \"end$\" x"):
-            self.assertFalse(self.refused(line), line)
-
-    def test_no_option_writes_a_file(self) -> None:
-        for line in ("sort-object -Property x", "gci . | sort-object -Property Name", "sort -u x", "uniq -c x", "find . -name '*.sql'"):
-            self.assertFalse(self.refused(line), line)
-        for line in ("sort -o f x", "sort -uo f f2", "sort --output=f x", "sort --out f x", "sort \\-o f x", "uniq -f 1 in out", "uniq -c in out", "uniq in -x", "uniq -- in -x", "uniq *",
-                     "find . -execdir rm {} +", "find . -okdir rm x ;", "find . -fprintf f x", "find . -fprint0 f", "find . \\-delete", "printf -vPATH x", "rg \\--pre=x y"):
-            self.assertTrue(self.refused(line), line)
+            self.assertFalse(line_refused(line), line)
 
 
 class BreakerTests(UnattendedCase):
@@ -732,6 +752,75 @@ class BrokenHookTests(UnattendedCase):
             self.assertFalse(hook.unattended_marked(self.root, {"session_id": name}), name)
 
 
+class FileToolTests(UnattendedCase):
+    """The file tools of a marked session: a tool and its arguments are on a table, and every path lies where a terminal line may read."""
+
+    def test_reads_inside_the_repository_and_the_temporary_folder(self) -> None:
+        self.mark()
+        task = str(self.root.resolve() / TASK)
+        for tool, arguments in (("Read", {"path": f"{task}/TASK.md"}), ("Read", {"path": f"{task}/TASK.md", "view_range": [1, 9]}), ("read_file", {"filePath": "seed.txt", "startLine": 1, "endLine": 9}),
+                                ("Read", {"file_path": str(Path(tempfile.gettempdir()) / "long-output.txt")}), ("list_dir", {"path": "."}),
+                                ("Grep", {"pattern": "../x|//host/share", "paths": ["source", task], "glob": "**/*.{sql,py}", "-n": True, "output_mode": "content", "head_limit": 9}),
+                                ("Glob", {"pattern": "{source,docs}/**/*.sql"}), ("grep_search", {"query": "/etc", "includePattern": "source/**", "isRegexp": False}), ("file_search", {"query": "**/*.sql"}),
+                                ("semantic_search", {"query": "where is ~/x"})):
+            with self.subTest(tool=tool, arguments=arguments):
+                self.assertAllowed(self.call(tool, arguments))
+        self.assertEqual(self.record()["refusals"], 0)
+
+    def test_a_read_elsewhere_is_refused(self) -> None:
+        self.mark()
+        for tool, arguments in (("Read", {"path": "/etc/hosts"}), ("view", {"path": "../other/a.md"}), ("Read", {"file_path": "//host/share/a"}), ("read_file", {"filePath": "\\\\host\\share\\a"}),
+                                ("list_dir", {"path": "~/x"}), ("Grep", {"pattern": "x", "paths": ["source", "/etc"]}), ("Grep", {"pattern": "x", "paths": "//host/share"}), ("Glob", {"pattern": "{.,x}./*"}),
+                                ("Glob", {"pattern": "{/etc,x}/*"}), ("Glob", {"pattern": "/etc/*"}),
+                                ("Glob", {"pattern": "x/\\.\\./*"}), ("Glob", {"pattern": ".@(.)/*"}), ("Glob", {"pattern": "[.][.]/*"}), ("Grep", {"pattern": "x", "glob": ".@(.)/*"}), ("file_search", {"query": "x/\\.\\./*"}),
+                                ("Grep", {"pattern": "x", "paths": ".env"}), ("Grep", {"pattern": "x", "paths": ["source", ".env"]}), ("Grep", {"pattern": "x", "glob": "**/.env"}), ("grep_search", {"query": "x", "includePattern": ["src/**", "../**"]}), ("file_search", {"query": "//host/share/*"}),
+                                ("Grep", {"pattern": "x", "paths": "{.,x}./"}), ("list_dir", {"path": "{.,x}./"})):
+            with self.subTest(tool=tool, arguments=arguments):
+                self.assertRefused(self.call(tool, arguments))
+        path = "/etc/hosts"
+        self.assertIn(messages.text("unattended.why.read", path=path), self.call("Read", {"path": path})["permissionDecisionReason"])
+
+    @unittest.skipUnless(hasattr(os, "symlink") and os.name != "nt", "needs symbolic links")
+    def test_a_link_is_followed_from_every_folder_a_call_is_read_from(self) -> None:
+        """A relative path or pattern is read from the root, the folder of the call and the folders the call names; a link that points out refuses it from any of them."""
+        for folder in ("sub", "inner"):
+            (self.root / folder).mkdir()
+            os.symlink(os.path.abspath(os.sep), self.root / folder / "far")
+        self.mark()
+        self.assertAllowed(self.call("Glob", {"paths": "sub", "pattern": "near/*"}))
+        for tool, arguments in (("Glob", {"paths": "sub", "pattern": "far/x"}), ("Glob", {"path": "sub", "pattern": "far/*"}), ("Grep", {"pattern": "a", "paths": ["source", "sub"], "glob": "far/*"}),
+                                ("Glob", {"pattern": "far/x", "paths": str(self.root / "sub")})):
+            with self.subTest(tool=tool, arguments=arguments):
+                self.assertRefused(self.call(tool, arguments))
+        self.assertAllowed(self.call("Read", {"path": "far/x"}))  # from the root there is no such link
+        self.assertRefused(self.call("Read", {"path": "far/x"}, cwd=str(self.root / "inner")))
+
+    def test_the_reason_names_a_tool_that_is_on_no_table(self) -> None:
+        self.assertEqual(gate_handler._outside_reads(SimpleNamespace(tool_name="new_reader"), None), messages.text("unattended.why.tool", tool="new_reader"))
+        self.mark()
+        output = self.call("insert_edit_into_file", {"filePath": f"{TASK}/RCA.md", "code": "x"})
+        self.assertIn(messages.text("unattended.why.tool", tool="insert_edit_into_file"), output["permissionDecisionReason"])
+
+    def test_an_argument_or_a_tool_that_is_on_no_table(self) -> None:
+        self.assertIsNone(unattended.write_targets("insert_edit_into_file", {"filePath": "a.md"}, ["a.md"]))
+        self.mark()
+        mine = f"{TASK}/RCA.md"
+        for tool, arguments in (("Grep", {"pattern": "x", "folder": "source"}), ("Read", {"path": "seed.txt", "other": {"at": "x"}}), ("insert_edit_into_file", {"filePath": mine, "code": "x"}),
+                                ("edit_notebook_file", {"filePath": mine}), ("view", {"path": "seed.txt"}), ("Write", {"path": mine, "file_text": "x", "mode": "w"})):
+            with self.subTest(tool=tool, arguments=arguments):
+                self.assertRefused(self.call(tool, arguments))
+
+    def test_every_file_tool_of_the_host_is_on_a_table_or_named_here(self) -> None:
+        import adapters.common
+
+        known = adapters.common.surface_config("vscode")
+        names = known["tools"]
+        reads = {name for name, kind in names.items() if kind in ("read", "search")}
+        writes = {name for name, kind in names.items() if kind in ("edit", "create")}
+        self.assertEqual(reads - set(unattended.READ_TOOLS), {"search_code_subagent"})  # a subagent: never started
+        self.assertEqual(writes - set(unattended.WRITE_TOOLS), {"insert_edit_into_file", "edit_notebook_file"})  # their arguments are not recorded
+
+
 REPLAY = (  # every tool call of one real Copilot CLI run of this task shape on a lab (2026-12-24, Haiku), arguments as sent; {ROOT} and {SID} stand for the lab's folder and session
     ('skill', '{"skill": "harness-my-task"}'),
     ('Bash', '{"command": "harness task new ev-nightly-orders-load-r2 --kind rca --session-id {SID}", "description": "Open the RCA task from the board", "mode": "sync", "initial_wait": 60}'),
@@ -748,6 +837,7 @@ REPLAY = (  # every tool call of one real Copilot CLI run of this task shape on 
 )
 
 
+@unittest.skipIf(os.name == "nt", "the run's lines write a server with a comma and no quotes, which PowerShell reads as two words")
 class ReplayTests(SessionCase):
     """The calls of a real run pass, with the mark on: the list does not stop the work it was made for."""
 

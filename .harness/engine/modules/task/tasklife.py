@@ -201,8 +201,9 @@ def new(root: Path, raw_name: str, kind: str, tier: str, session_id: str, surfac
     made = add_files(root, task, tier, kind)
     result = attach(root, task, session_id, surface, kind, tier, name_domains)
     result["made"] = made
-    if unattended.state(root, session_id):  # nobody at the screen: nothing in the answer asks for a person, or names a command such a run is refused
-        result["next"] = say("unattended.next", task=task) + " " + say("unattended.rules")
+    alone = task_ops.alone_text(root, task, session_id)  # nobody at the screen: nothing in the answer asks for a person, or names a command such a run is refused
+    if alone:
+        result["next"] = alone
     if run:
         note_run(root, task, run)
     chosen = take_start(root, name)  # 1.9.2 (N2): what the person chose in the board's New task form is on the task before the agent's next call

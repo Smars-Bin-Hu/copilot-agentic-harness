@@ -30,11 +30,14 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 from urllib.parse import quote
 
 from core import approval, filecache, messages, notify, standards, targets, tasks
+from core.lazywork import LazyModule
 from core.paths import board_serve_port, cli_command, utc_now
 from core.state import admin_on, atomic_write, move_aside, session, state_lock, state_path
 
 from . import common, promote_target
 from .common import CommandError, StateRefused
+
+unattended = LazyModule("core.unattended")  # loaded when a next step is asked for, not with the command line (test_cli_imports)
 
 SCHEMA_VERSION = 1
 EVENTS_KEPT = 200
@@ -388,8 +391,18 @@ def page_url(root: Path, task: str) -> str:
     return f"http://127.0.0.1:{port}/task/{quote(name_of(task))}" if port else ""
 
 
+def alone_text(root: Path, task: str, session_id: Any) -> str:
+    """What a session with nobody at the screen (`core.unattended`, on or ended) is told in place of the next step, or "" for an ordinary session."""
+    if not unattended.state(root, str(session_id or "")):
+        return ""
+    return say("unattended.next", task=task) + " " + say("unattended.rules")
+
+
 def next_step(root: Path, task: str, data: Dict[str, Any]) -> str:
     """What the agent does next. While REQ.md still holds the template's text, that comes first (1.7.20): finish it before anyone is asked to confirm."""
+    alone = alone_text(root, task, data.get("session_id"))
+    if alone:
+        return alone
     sections = [] if data.get("kind") in tasks.NO_REQ_KINDS else req_unfilled(root, task)  # a fix confirms no requirement: a REQ.md that came with it is not to be finished
     note = say("req.unfilled.agent", req=f"{task}/{tasks.REQ_FILE}", sections=", ".join(sections)) if sections else ""
     return note + _next_step(root, task, data)

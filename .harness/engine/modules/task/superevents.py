@@ -2,7 +2,8 @@
 
   when     `step(brain)`, called by `Brain.tick`, only when `brain.events` is set (the board's `eventbox.EventBox`): Super is open, idle and ready, nothing is queued (the person's words go first) and rows wait. At most `MAX_EVENTS`
            in one turn, the rest in the next. Asleep or busy: nothing is called and the rows stay waiting. At the day's limit of Credits, and when the turn cannot be sent for another reason, the rows are held, so they never just sit.
-  turn     kind `event`: the mark and the digest as every turn and the fixed request (`request`), which holds only facts the board's code checked: never the job's error text, a step's name or an earlier conclusion.
+  turn     kind `event`: the mark, the head line of the digest (counts) and the fixed request (`request`), which holds only facts the board's code checked: never the job's error text, a step's name or an earlier conclusion.
+           No task's or card's name, title or other text goes with it, and the recent talk of a new chat keeps the person's words only (`Brain.launch`, `Brain.context`). The home block goes as in every turn.
            It carries nothing out and is no part of the conversation (`Brain.messages_of`, the recent talk of a new chat).
   answer   `read`: the first `ANSWER_CAP` characters up to a code fence or a `<harness-` tag, one pass, only lines `EVENT <n>: <choice> | <reason>`; what cannot be read is `notify`. Everything else is thrown away: no card, no note.
 
@@ -24,6 +25,7 @@ MAX_EVENTS = 10  # events in one turn
 REASON_CHARS = 160  # of the reason that is kept
 ANSWER_CAP = 4000  # of the answer that is read
 CHOICES = ("start", "notify", "ignore")
+NOT_REPEATED = "(not repeated here)"  # stands for each answer in the recent talk of a new chat that an event turn opens (`Brain.context`)
 UNSENT = "unsent-"  # with the reason: the turn that rows are marked with when no turn can carry them (`_hold`)
 LINE = re.compile(r"EVENT ([1-9][0-9]{0,2}):(.*)")  # plain digits, as the request writes them
 QUOTED = re.compile(r"```|~~~|<harness-")  # where an example or a proposal may begin: nothing from there on is read

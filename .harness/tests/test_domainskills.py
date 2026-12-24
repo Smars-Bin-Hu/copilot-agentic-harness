@@ -68,6 +68,7 @@ class DomainSkillTests(TaskCase):
     def test_task_new_takes_domains_and_refuses_a_wrong_one_before_making_the_task(self) -> None:
         result = self.run_cli("task", "new", "job2", "--kind", "qa", "--session-id", SESSION, "--domain", "sales")
         self.assertEqual(result["domains"], ["sales"])
+        self.assertNotIn("task set-domain", result["next"], "this command set the domain: its answer must not ask for it")
         self.refused("task", "new", "job3", "--kind", "qa", "--session-id", SESSION, "--domain", "nope")
         self.assertFalse((self.root / ".workspace" / "sandbox" / "tasks" / "job3").exists())
 

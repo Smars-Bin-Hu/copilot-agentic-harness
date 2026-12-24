@@ -54,9 +54,11 @@ HOOK_TESTS = (
     "test_readers", "test_taskagents", "test_rewind", "test_health", "test_wait", "test_evidence", "test_taskfork", "test_evalcheck", "test_kbstatus", "test_c12_fc", "test_autorun_spend", "test_subagents", "test_testdefects", "test_taskinbox",
     "test_jobwatch", "test_ado_pr", "test_ado_pipelines", "test_writepass", "test_assisted", "test_checker", "test_checker_credits", "test_ado_steps", "test_ado_defview", "test_ado_defhistory", "test_ado_defedit", "test_ado_why", "test_git_card", "test_terminal_card", "test_approvedrun", "test_fixkind", "test_waitforeground", "test_wrongcode", "test_page_contradictions", "test_promote_push", "test_standardscheck", "test_workerpick", "test_ado_notes", "test_ticket_notes",
     "test_unattended",  # smars-beta: the gate and the task hooks of a session with nobody at the screen (core.unattended)
+    "test_eventflow",  # smars-beta: one event from the board to the delivered result: the prompt, the writes, the refusals and the Stop of a marked session
 )
 # Not run by default, and why. `HOOKEQUIV_FILES=all` runs the routed ones of these too (about two hours with 5 at once).
 EXCLUDED: Dict[str, str] = {
+    "test_unattended_mark": "smars-beta: who writes the mark of an unattended session (the bridge, the link, `task new`); most of it is the board's side, and the hook judgements of a marked session are compared through test_unattended and test_eventflow; run it with HOOKEQUIV_FILES when the task hooks of a marked session change",
     "test_gate_security": "the whole case set of the gate (`gate_fence/cases`, 1,500 calls); run it with HOOKEQUIV_FILES=test_gate_security when the gate changes",
     "test_v197_be": "1.9.7: a held call after a Stop, the stop's file name, spend by model and the review header; it inherits the accept test class, but no hook judgement is tested",
     "test_autorun_gate": "1.9.6 (step 2): the relay and the Start order with a fake link and a fake guard; it inherits the autorun test class, but no hook judgement is tested",

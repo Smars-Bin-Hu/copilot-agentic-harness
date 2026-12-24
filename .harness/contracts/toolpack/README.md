@@ -50,6 +50,7 @@ Three words, used the same way on the board, in commands and in files:
 | `provides` | no | `{<ability>: {"skill": <skill of the pack without its name>, <match key>: [...]}}`: a general ability the harness asks a pack for. Known: `pull_request`, matched by `remotes` (host patterns of the target repository's remote, `*` allowed). The pack must be on; two match: the first in `packs.json` `use`. [docs/13, section 4](../../../docs/13-tool-packs-and-mcp.md#4-the-harness-asks-a-pack-answers-the-standard) |
 | `provides.ticket_note` | no | Notes on a linked item at the task's milestones (smars-beta). See [Ticket notes](#ticket-notes) |
 | `company_files` | no | `[{"path": <under company/>, "template": <file of the pack>, "label": <words>, "check": <program of bin/ and its words, {path} the file>}]`: files of the knowledge base the pack needs. Turning the pack on puts each template that is not there; Get ready and `doctor` say missing, not filled, wrong (`check` exits other than 0) or ok |
+| `sources` | no | (smars-beta) `{<key>: {...}}`: what the board may ask a server for, to start a task by itself. See [Sources](#sources) |
 | `mcp.tools` | no | `[{"pattern": <regular expression on the MCP tool's name>, "verb": read|write|exec|destroy}]`, first match wins: a read runs, a write or an exec makes Copilot ask the person, a destroy is refused |
 
 ## types/&lt;type&gt;.json
@@ -163,6 +164,48 @@ The gate matches the program of a listed system (`reach.cli`) in a terminal comm
 - a line with no program name at all (1.7.27, found in the retest, not chased): the name is in another file and the line only starts the file by another tool. Build and test tools (`make`, `just`, `tox`, `npm run`, `yarn`, `pnpm`, `pytest`, `coverage`, `poetry run`, `uv run`); `python3 -m <module>`, `-m pdb`, `-m runpy`, `ipython`; `python3 -c "$(cat file)"`; `find ... | xargs bash` and `find -exec bash {} \;` on a script; `parallel < file`; `setsid`, `tmux`, `screen`, `script` and `crontab` that start a script; a git hook or alias; `BASH_ENV`. Writing a program's work into a file and starting it by one of these is not seen. The next step is that the tool pack's program asks the harness before it writes.
 
 The gate stops mistakes and clear breaches of the rules. For stronger isolation (an agent you do not trust), it must be paired with an **operating-system sandbox** (a container or a restricted account that cannot reach the system at all): no check on the text of a command can promise that. The real limit is the account the session runs as.
+
+## Sources
+
+A **source** is one read the board sends at an interval, for the jobs or items a person named; a new row in its answer is an event. The pack says what to ask and which of its skills the task may follow; the company says what to watch. An engine without this feature ignores the key: it does not reject the pack, and nothing is watched.
+
+```json
+"sources": {
+  "job-failed": {
+    "label": "SQL Agent job failed",
+    "type": "sqlserver",
+    "query": "sources/job-failed.sql",
+    "command": "sqlcmd -S {host},{port} {auth} -C -b -x -y 0 -d msdb -i \"{file}\"",
+    "limit": 50,
+    "kind": "rca",
+    "playbooks": ["sqlserver-job-rca"]
+  }
+}
+```
+
+The source's whole name is `<pack>/<key>`; a key is `^[a-z][a-z0-9-]{1,30}$`. `harness toolpack check` says what is wrong, an unknown key included.
+
+| Key | What |
+|---|---|
+| `label` | words for people |
+| `type` | the connection type of the connections it may be watched on |
+| `query` | a file of the pack (a path inside it) with the read. Its only holes are `{names}` (the watched names, written as `N'...'` literals) and `{limit}` |
+| `command` | one command that runs the filled file. Holes: `{file}` (the filled query file the board writes) and the fields of the connection (`{host}`, `{port}`, `{database}`, `{auth}` ...). No `$`, backtick, line break, pipe or redirection |
+| `limit` | 1 to 200: the most rows one look returns |
+| `kind` | the kind of the task an event starts (`rca`) |
+| `playbooks` | the pack's own skills the task may follow, at least one |
+
+**The query prints one JSON array** of objects with exactly the keys `id` (a number or text that stays the same for one occurrence), `name` (the watched name), `at` (the time, shown as it is), `step` (a whole number, 0 when there is none) and `message`. Print `[]` when there is nothing: an empty output is a failed look. Cut a long `message` in the query; an output over the board's cap is a failed look, never cut. The exit code must be other than 0 on an error.
+
+**Each look is judged by the gate first** and runs only as a read, with the connection's saved sign-in. So the command must be one the pack's type judges as a read (a `-i` file of plain `SELECT`s for `sqlcmd`).
+
+**The watch list** is a file of the company, `company/tools/watch.json`, which the pack declares in `company_files` with an empty template:
+
+```json
+{"watch": [{"source": "sqlserver/job-failed", "connection": "orders-dev", "names": ["Load orders nightly"], "domain": "orders"}]}
+```
+
+A row: `source` (`<pack>/<key>`), `connection` (of the source's type), `names` (1 to 50 whole names of 1 to 128 characters, no wildcard, no control character or line break), `domain` (optional, a domain of the knowledge base). One source and connection appear in one row. A bad row is skipped on its own; no file or an empty list watches nothing.
 
 ## Ticket notes
 

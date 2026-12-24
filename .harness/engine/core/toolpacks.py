@@ -7,6 +7,7 @@ The harness knows no tool pack. A tool pack brings what the harness already read
   kinds/*.json     kinds of server (core.servers): a ticket board is a "server" with an org and a project, reached by the tool's own sign-in
   systems.json     {"systems": {...}}: systems of the tools policy written by hand; layered after the company pack's, before tools.override.json
   skills/<name>-*  skills, read where they lie (2.0: `core.skillcatalog`; before 2.0 they were copied to `.github/skills/`). Each starts with the tool pack's name, so two never clash
+  "sources" in toolpack.json {<key>: {"label", "type", "query", "command", "limit", "kind", "playbooks"}}: what the board may look at for events (`core.sources`)
   "links" in toolpack.json   {<type>: {"label", "kind", "url"}} (1.7.15): a task can name an item of the tool (`<type>:<id>`, `harness task link`);
                    `url` is filled with `{id}` and the fields of the first server of `kind` (`{org}`, `{project}`). The board shows a chip that opens it
   "mcp" in toolpack.json   {"tools": [{"pattern": <regular expression on the tool's name>, "verb": read|write|exec|destroy}]} (1.7.14): the gate
@@ -106,7 +107,7 @@ def _id_form_ok(spec: Dict[str, Any]) -> bool:
 
 def problems(root: Path, folder: Path) -> List[str]:
     """What keeps this folder from being installed here; empty when it may be."""
-    from . import connections, systems  # they read this module's installed kinds and systems
+    from . import connections, sources, systems  # they read this module's installed kinds and systems
 
     try:
         found = manifest(folder)
@@ -142,6 +143,7 @@ def problems(root: Path, folder: Path) -> List[str]:
         out.append(say("toolpack.links.bad"))
     out.extend(provides_problems(folder, found, name))
     out.extend(company_files_problems(folder, found))
+    out.extend(sources.problems_of(folder, found))
     for index, rule in enumerate((mcp.get("tools") or []) if isinstance(mcp, dict) else []):
         try:
             ok = isinstance(rule, dict) and rule.get("verb") in MCP_VERBS and bool(re.compile(str(rule.get("pattern") or "")).pattern)

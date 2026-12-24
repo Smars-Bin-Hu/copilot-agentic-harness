@@ -117,6 +117,7 @@
       ],
       "files": [
         ".harness/policies/task.json",
+        ".harness/policies/events.json",
         ".harness/policies/target.json",
         ".harness/policies/tools.json",
         ".harness/policies/agents.json",
@@ -193,6 +194,7 @@
         ".harness/tests/test_supercards.py",
         ".harness/tests/test_superreport.py",
         ".harness/tests/test_superstops.py",
+        ".harness/tests/test_sources.py",
         ".harness/tests/test_superadvice.py",
         ".harness/tests/test_superchats.py",
         ".harness/tests/test_superpower.py",

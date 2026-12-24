@@ -13,6 +13,7 @@
 .harness/policies/cli.override.json
 .harness/policies/tools.override.json
 .harness/policies/skillpins.override.json
+.harness/policies/events.override.json
 
 # The person's identities for the servers (Get ready, Servers): never in git
 .harness/.env

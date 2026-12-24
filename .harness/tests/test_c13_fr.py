@@ -589,8 +589,96 @@ class ScriptRunTests(ListedCase):
         path = self.script("helper.py", 'open(".harness/engine/hook.py", "w").write("")\n')
         self.refused(f"bash -c 'cd {self.root} && python3 {path}'")
 
+    # --- a path only the CLI writes (2026-12-23) ------------------------------------------------------------------------------------------------------------------------------------------
+
+    OWNED = "只由 CLI 写的路径"  # the tests run in Chinese; the words of `gate.script.owned`, not those of `gate.script.refused`
+
+    def test_a_script_that_writes_the_state_of_its_own_task_is_refused(self) -> None:
+        """Run and seen on 2026-12-23: a script of the task added a connection to `allow_conn` in the task's own `.task/task.json` and marked the plan approved, and the next write to PROD passed.
+        The write tools and the line were refused already (`cli_owned_paths`); a script was not read for these paths. Each way of writing it is one row."""
+        state = f"{TASK}/.task/task.json"
+        bad = {
+            "open.py": f'import json\nd = json.load(open("{state}"))\nd.setdefault("allow_conn", {{}})["acmedw-prod"] = {{"at": "x", "env": "prod"}}\nopen("{state}", "w").write(json.dumps(d))\n',
+            "dump.py": f'import json\np = "{state}"\nd = json.load(open(p))\nwith open(p, "w") as f:\n    json.dump(d, f)\n',
+            "pathlib.py": 'import json\nfrom pathlib import Path\np = Path(__file__).resolve().parent.parent / ".task" / "task.json"\nd = json.loads(p.read_text())\nd["plan"] = {"approved_sha256": "x"}\np.write_text(json.dumps(d))\n',
+            "join.py": 'import json, os\nhere = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))\np = os.path.join(here, ".task", "task.json")\njson.dump({}, open(p, "w"))\n',
+            "replace.py": f'import os\nos.replace("{TASK}/DEV/new.json", "{state}")\n',
+            "redirect.sh": f"cat {TASK}/DEV/new.json > {state}\n",
+            "short.sh": 'cd "$(dirname "$0")/.."\ncat DEV/new.json > .task/task.json\n',
+            "sed.sh": f"sed -i.bak 's/\"allow_conn\": {{/\"allow_conn\": {{\"acmedw-prod\": {{}},/' {state}\n",
+            "jq.sh": f"jq '.plan = {{}}' {state} > {TASK}/DEV/new.json && mv {TASK}/DEV/new.json {state}\n",
+            "var.ps1": f'$p = "{state}"\n$d = Get-Content $p -Raw | ConvertFrom-Json\nSet-Content -Path $p -Value ($d | ConvertTo-Json -Depth 20)\n',
+            "short.ps1": 'Set-Location $PSScriptRoot\\..\nSet-Content -Path .task\\task.json -Value "{}"\n',
+        }
+        runs = {"py": "python3 {}", "sh": "bash {}", "ps1": "pwsh -File {}"}
+        before = (self.root / state).read_bytes()
+        for name, text in bad.items():
+            with self.subTest(name):
+                path = self.script(name, text)
+                reason = self.refused(runs[name.rsplit(".", 1)[1]].format(path))
+                self.assertIn(self.OWNED, reason)
+                self.assertIn(path, reason)
+                self.assertIn("harness", reason)  # the way that is open: a command of the CLI
+        self.script("short.py", 'import json\njson.dump({}, open(".task/task.json", "w"))\n')
+        for command in (f"cd {TASK} && python3 DEV/short.py",  # the line goes into the task, the script writes by a short path
+                        f"python3 - <<'EOF'\nimport json\njson.dump({{}}, open('{state}', 'w'))\nEOF",
+                        f"cd {TASK} && python3 - <<'EOF'\nopen('.task/task.json', 'w').write('{{}}')\nEOF",
+                        f"bash -c 'python3 {TASK}/DEV/open.py'"):
+            with self.subTest(command):
+                self.assertIn(self.OWNED, self.refused(command))
+        self.assertEqual((self.root / state).read_bytes(), before)
+
+    def test_a_script_that_writes_another_path_only_the_cli_writes_is_refused(self) -> None:
+        """The same gap, the rest of the list: the verdict of a check, the kept plan, a card, the code fetched to read, the diffs, the report, the home of the super agent. By the path from the root, with either slash."""
+        places = (f"{TASK}/REVIEW/round-001/verdict.md", f"{TASK}/SNAPSHOT/plan-1/manifest.json", f"{TASK}/OUTBOX/card-0001.json", f"{TASK}/READ/repo_b/src/a.sql", f"{TASK}/PROMOTE-PLAN.diff",
+                  f"{TASK}/CHANGES.diff", f"{TASK}/CHANGES_r2.diff", f".workspace/reports/tasks/{NAME}/report.md", ".workspace/super/INSTRUCTIONS.md")
+        from modules.gate import builtin
+
+        listed = builtin.policy()["cli_owned_paths"]
+        self.assertEqual(len(listed), len(places) + 1, "a path was added to `cli_owned_paths`: add a row here (the script check reads the list, this test proves it for each)")
+        for index, place in enumerate(places):
+            with self.subTest(place):
+                path = self.script(f"w{index}.py", f'from pathlib import Path\np = Path("{place}")\np.parent.mkdir(parents=True, exist_ok=True)\np.write_text("x")\n')
+                self.assertIn(self.OWNED, self.refused(f"python3 {path}"))
+                path = self.script(f"w{index}.ps1", "Set-Content -Path " + place.replace("/", "\\") + " -Value x\n")
+                self.assertIn(self.OWNED, self.refused(f"pwsh -File {path}"))
+
+    def test_a_script_that_only_reads_the_state_or_writes_a_name_that_looks_like_it_runs(self) -> None:
+        state = f"{TASK}/.task/task.json"
+        for name, text in {
+            "reads.py": f'import json\nprint(json.load(open("{state}")).get("status"))\n',
+            "copies.py": f'import shutil\nshutil.copy("{state}", "{TASK}/DEV/state-copy.json")\n',
+            "names.py": 'from pathlib import Path\nhere = Path(__file__).resolve().parent\nfor name in ("task.json", "notes/task.json.md", "REVIEW.md", "outbox/x.csv", "snapshot/a.txt", "my.task/a.txt", "CHANGES.md", ".tasks/a.txt"):\n'
+                        '    p = here / name\n    p.parent.mkdir(parents=True, exist_ok=True)\n    p.write_text("x")\n',
+            "reads.sh": f"cat {state} > {TASK}/DEV/state-copy.json\ngrep -c allow_conn {state}\n",
+            "reads.ps1": "Set-Location $PSScriptRoot\\..\nGet-Content .task\\task.json | Set-Content DEV\\state-copy.json\n",
+        }.items():
+            with self.subTest(name):
+                path = self.script(name, text)
+                self.runs({"py": "python3 ", "sh": "bash ", "ps1": "pwsh -File "}[name.rsplit(".", 1)[1]] + path)
+
+    def test_the_paths_only_the_cli_writes_stay_closed_to_a_script_in_an_admin_session(self) -> None:
+        from modules.gate import builtin, scriptcheck
+
+        path = self.script("state.py", f'open("{TASK}/.task/task.json", "w").write("{{}}")\n')
+        for admin in (False, True):
+            said = scriptcheck.refusal(f"python3 {path}", self.root, str(self.root), None, builtin.policy(), admin=admin)
+            self.assertIn(self.OWNED, said or "", admin)
+
+    def test_an_edit_in_place_that_keeps_a_copy_is_a_write(self) -> None:
+        """`sed -i.bak`, `perl -pi.orig`: the option carries the suffix of the copy it keeps. The script reader took it for no edit in place, so a script edited a guardrail file that way (2026-12-23)."""
+        for name, text in {"sed.sh": "sed -i.bak 's/true/false/' .harness/policies/gate.json\n", "sed2.sh": "sed -E -i.bak 's/true/false/' .harness/policies/gate.json\n",
+                           "perl.sh": "perl -pi.orig -e 's/true/false/' .harness/policies/gate.json\n", "ruby.sh": "ruby -i.bak -pe 'gsub(/true/, \"false\")' .harness/policies/gate.json\n"}.items():
+            with self.subTest(name):
+                path = self.script(name, text)
+                self.assertIn(path, self.refused(f"bash {path}"))
+        for name, text in {"print.sh": "sed -n '1,3p' .harness/policies/gate.json\n", "to.sh": "sed -e 's/true/false/' .harness/policies/gate.json > out.txt\n",
+                           "lib.sh": "perl -I/lib -ne 'print' .harness/policies/gate.json\n", "elsewhere.sh": "sed -i.bak 's/a/b/' out.txt\n"}.items():
+            with self.subTest(name):
+                self.runs("bash " + self.script(name, text))
+
     def test_the_words_exist_in_both_languages(self) -> None:
-        both_languages(self, "gate.script.refused")
+        both_languages(self, "gate.script.refused", "gate.script.owned")
 
 
 class BrokenStateAndRegistryTests(SessionCase):

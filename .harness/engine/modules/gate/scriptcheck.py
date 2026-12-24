@@ -9,6 +9,9 @@ redirection names) is a guardrail path, written in it (`.harness/engine/x.py`) o
 that only reads a guardrail file, that names one in a comment, or that writes somewhere else, runs. This is best effort: a path made at run time from pieces in several statements, a script that imports another, a program
 that writes by itself pass this check. `docs/12` says so; the guardrail files themselves are checked against the list the person accepted (`integrity.py`) whatever is run, and that list lies in a folder that is guarded too
 (`core/guardrails.py`). The harness's own engine and tests are not read (they are what runs).
+
+It is refused as well when the target is a path only the CLI writes (`gate.json` `cli_owned_paths`, 2026-12-23): a script in the task folder rewrote the task's own `.task/task.json`, opened a connection the person had
+not opened and marked the plan approved, while the same write typed in the line or made with a write tool was refused. Nothing checks those files afterwards, so this list is their only guard against a script.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ import shlex
 from typing import Any, Dict, List, Optional, Tuple
 
 from core import guardrails, messages, procenv
+from core.paths import cli_command
 
 from . import external
 from . import shellvars
@@ -29,6 +33,8 @@ from .gitcmd import LEADING_KEYWORDS, join_lines, split_segments
 MAX_BYTES = 200 * 1024
 EXTRA = (r"\.harness\b", r"\.github[\\/]+hooks", r"\.copilot-harness\b", r"HARNESS_INTEGRITY_DIR")  # named whole, even when the policy lists fewer; the folder of the lists the guardrails trust (1.7.38, C13 FR2 11b) too
 EXACT = ("AGENTS.md", "Start Harness.command", "Start Harness.cmd")  # file names: the whole name, not a part of a longer one
+OWNED_SHORT = (r"\.task",)  # the folder of a task's state, by its name alone: a script in the task folder reaches it by a short path (`.task/task.json`, `Path(__file__).parent / ".task"`). The other places of the list are common words (`REVIEW`, `OUTBOX`): they count by their full path only
+SEPARATOR = r"[\\/]+"  # between two names of a path: a script on Windows writes `.vscode\settings.json`
 SHOWN = 90  # characters of the write that a refusal quotes
 SHELL_SUFFIXES = (".sh", ".bash", ".zsh", ".ps1", ".psm1", ".cmd", ".bat")
 
@@ -36,6 +42,36 @@ SHELL_SUFFIXES = (".sh", ".bash", ".zsh", ".ps1", ".psm1", ".cmd", ".bat")
 def names_of(policy: Dict[str, Any], admin: bool = False, roots: Optional[List[str]] = None) -> "re.Pattern[str]":
     """The guardrail paths as one pattern over the text of a write target: each path of the policy without its `/**`, and the names that are always guarded (`EXTRA`). In an admin session only what stays closed there.
     The programs at the root (`python.exe`...) are named in any folder, `python` and `python3` where the root is meant (`core.guardrails`); `roots` are the full paths of the workspace."""
+    return re.compile(_guard_text(policy, admin, roots) or "(?!x)x", re.IGNORECASE)
+
+
+def owned_text(policy: Dict[str, Any]) -> str:
+    """The paths only the CLI writes (`cli_owned_paths`) as the text of one pattern over a write target: each path of the list as it is written from the root, without its `/**` (a `*` is one name: the task's), and
+    the names of `OWNED_SHORT`. The same in an admin session: the write tools and the terminal rule refuse these paths there too."""
+    parts = list(OWNED_SHORT)
+    for path in (policy or {}).get("cli_owned_paths") or []:
+        plain = re.sub(r"(?:/\*\*|/\*)$", "", str(path).strip().replace("\\", "/")).strip("/")
+        names = [name for name in plain.split("/") if name and not plain.startswith("!")]
+        while names and names[0] == "**":  # `**/x`: `x` in any folder
+            names = names[1:]
+        if "**" in names:  # `a/**/b`: all of `a`. Wider than the list says, and never a pattern that reads a long path in many ways
+            names = names[:names.index("**")]
+        if names:
+            parts.append(SEPARATOR.join(_glob(name) for name in names))
+    return "(?<![\\w.-])(?:" + "|".join(parts) + ")(?![\\w.-])"
+
+
+def _glob(name: str) -> str:
+    """One name of a listed path as a pattern: `*` is any text inside the name, `?` one character of it. A name that is `*` alone has one character at least: with none, the separators on its two sides are one run, read
+    once for each place to cut it, and a path with 10 000 slashes took 4 s (measured 2026-12-23)."""
+    name = re.sub(r"\*+", "*", name)
+    if name == "*":
+        return "[^\\s\"'\\\\/]+"
+    return "".join("[^\\s\"'\\\\/]*" if char == "*" else "[^\\s\"'\\\\/]" if char == "?" else re.escape(char) for char in name)
+
+
+def _guard_text(policy: Dict[str, Any], admin: bool = False, roots: Optional[List[str]] = None) -> str:
+    """The text of the pattern of `names_of`; "" when nothing is guarded."""
     parts: List[str] = [] if admin else list(EXTRA[:2])
     parts += list(EXTRA[2:])
     exact: List[str] = [] if admin else list(EXACT)
@@ -55,7 +91,7 @@ def names_of(policy: Dict[str, Any], admin: bool = False, roots: Optional[List[s
     whole = "(?<![\\w.-])(?:" + "|".join(re.escape(item) for item in exact) + ")(?![\\w.-])" if exact else ""
     root = guardrails.root_pattern(rooted, roots or []) if rooted else ""  # files at the root of the workspace: not `src/python`
     program = guardrails.program_pattern(programs) if programs else ""
-    return re.compile("|".join(item for item in (body, whole, root, program) if item) or "(?!x)x", re.IGNORECASE)
+    return "|".join(item for item in (body, whole, root, program) if item)
 
 
 # --- reading a text: assignments, expressions, calls ---------------------------------------------------------------------------------------------------------------------------------------------------
@@ -292,7 +328,7 @@ def _shell_writes(text: str) -> List[Tuple[str, str]]:
             elif name == "dd":
                 out.append((shown, " ".join(item[3:] for item in rest if item.startswith("of="))))
             elif name in ("sed", "perl", "ruby", "gawk", "awk"):
-                if any(re.fullmatch(r"-[A-Za-z]*i[A-Za-z]*", item) or item.startswith("--in-place") or item == "inplace" for item in rest):
+                if any(re.fullmatch(r"-[A-Za-z]*i(?:[A-Za-z]*|[^A-Za-z].*)", item) or item.startswith("--in-place") or item == "inplace" for item in rest):  # `-i`, `-pi`, and with the suffix of the copy it keeps: `-i.bak`, `-pi.orig`
                     out.append((shown, " ".join(rest)))
             elif name == "git":
                 word = next((item for item in rest if not item.startswith("-")), "")
@@ -460,13 +496,22 @@ def policy_roots(root: Any) -> List[str]:
 
 
 def refusal(command: str, root: Any, cwd: str, folder: Any, policy: Dict[str, Any], admin: bool = False) -> Optional[str]:
-    """The words of the refusal when the line runs a script file or code that writes to a guardrail path; None when it runs none, or none such. In an admin session only what stays closed there counts. Never raises."""
+    """The words of the refusal when the line runs a script file or code that writes to a guardrail path, or to a path only the CLI writes; None when it runs none, or none such. In an admin session only the guardrails
+    that stay closed there count; the paths only the CLI writes count there too. Never raises."""
     try:
         if not command.strip() or root is None:
             return None
-        names = names_of(policy, admin, policy_roots(root))
+        owned = owned_text(policy)
+        names = re.compile("|".join(item for item in (_guard_text(policy, admin, policy_roots(root)), owned) if item), re.IGNORECASE)  # one reading of a script for both lists
+
+        def said(file: str, hit: Tuple[str, str]) -> str:
+            named = in_guard if hit[0] == "cd" else hit[0]
+            if re.fullmatch(owned, named, re.IGNORECASE):
+                return messages.text("gate.script.owned", file=file, path=named, write=hit[1], command=cli_command())
+            return messages.text("gate.script.refused", file=file, path=hit[0], write=hit[1])
+
         ctx = external._Ctx(root, cwd, hold=True, folder=folder, line=command)  # noqa: SLF001
-        in_guard = False
+        in_guard = ""  # the guarded folder the line went into (`cd .harness/engine && ...`), as the line names it
         plain = shellwords.dialect(command, "power")  # a PowerShell escape in the line (`` .harness/eng`ine ``): the line is read with it taken away too (1.7.38, C13 FR3)
         texts = [command] + external.nested(command) + ([plain] + external.nested(plain) if plain else [])
         for text in list(texts):  # the line with the values it sets put in (hook speed round 3): `d=.harness; python3 -c "open('$d/runtime/x','w')"`
@@ -486,13 +531,13 @@ def refusal(command: str, root: Any, cwd: str, folder: Any, policy: Dict[str, An
                         code = " ".join(tokens[index + 1:])  # `python3 -c "..."`, `node -e "..."`: the code is read as a script is
                     elif kind == "stdin":
                         for body, _expands in bodies:  # a here-document that the interpreter is given
-                            hit = written_guard(body, names, shell, in_guard)
+                            hit = written_guard(body, names, shell, bool(in_guard))
                             if hit:
-                                return messages.text("gate.script.refused", file=f"{tokens[at]} (here-document)", path=hit[0], write=hit[1])
+                                return said(f"{tokens[at]} (here-document)", hit)
                 if code is not None:
-                    hit = written_guard(code, names, False, in_guard)
+                    hit = written_guard(code, names, False, bool(in_guard))
                     if hit:
-                        return messages.text("gate.script.refused", file=" ".join(tokens[at:at + 2]) + " ...", path=hit[0], write=hit[1])
+                        return said(" ".join(tokens[at:at + 2]) + " ...", hit)
                 for path in external._runs_files(tokens, at, tokens, False):  # noqa: SLF001
                     maybe = path.startswith("?")  # a file a one-liner opens by name: it is a script only when the code runs what it reads
                     path = path[1:] if maybe else path
@@ -501,13 +546,12 @@ def refusal(command: str, root: Any, cwd: str, folder: Any, policy: Dict[str, An
                     body = _read(path, ctx)
                     if body is None:
                         continue
-                    hit = written_guard(body, names, _is_shell_script(path, body), in_guard)
+                    hit = written_guard(body, names, _is_shell_script(path, body), bool(in_guard))
                     if hit:
-                        return messages.text("gate.script.refused", file=path, path=hit[0], write=hit[1])
+                        return said(path, hit)
                 if external._name(tokens[at]) in ("cd", "pushd", "chdir", "set-location", "sl") and len(tokens) > at + 1:  # noqa: SLF001
                     ctx.dirs.append(tokens[at + 1])
-                    if _named(tokens[at + 1], names, {}):
-                        in_guard = True  # what runs after a `cd` into a guardrail folder writes there by short names
+                    in_guard = in_guard or _named(tokens[at + 1], names, {})  # what runs after a `cd` into a guarded folder writes there by short names
     except Exception:  # noqa: BLE001 - the other checks of the gate stand; this one is best effort
         return None
     return None

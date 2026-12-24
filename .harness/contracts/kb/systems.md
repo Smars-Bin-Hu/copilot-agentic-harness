@@ -28,9 +28,9 @@ So a connection named `ords-dev` stands for neither the system nor the server: i
 
 ## Reading it: stop as soon as you know enough
 
-1. `harness kb domain <domain>`: the systems of a domain, a line each, with the servers and connections of each environment.
+1. `harness kb domain <domain>`: the systems of a domain, a line each, with the servers and connections of each environment. A domain that names none says so.
 2. `harness kb system`: every system, a line each.
-3. `harness kb system <code>`: one system: for each environment the server, its operating system, its services and their connections; and who may get in (that section of `system.md`, repeated). `--env ist`: one environment only.
+3. `harness kb system <code>`: one system: for each environment the server and its operating system, under it a line per service with its address and connections; and who may get in (that section of `system.md`, repeated). `--env ist`: one environment only.
 4. `systems/<code>/system.md`: the traps, and what is not known.
 5. `harness connections find <alias>`: the call line of a connection.
 

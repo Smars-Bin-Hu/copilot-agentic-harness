@@ -34,6 +34,9 @@ def index(rows: list) -> str:
                    for ident, kind, path in rows)
 
 
+NO_SYSTEM = "system: none named in domain.yaml: where it runs is not in the knowledge base yet"
+
+
 @unittest.skipUnless(GIT, "git is not installed")
 class SheetTests(HarnessTestCase):
     def setUp(self) -> None:
@@ -82,7 +85,7 @@ class SheetTests(HarnessTestCase):
     def test_a_domain_without_entry_points(self) -> None:
         self.assertEqual(self.lines("Sales"), ["read first: knowledge-base/domains/Sales/architecture.md; objects: 1 (1 table); one card: harness kb show <id>",
                                                f"code: shop_db@main {self.commit}; harness kb stale --domain Sales",
-                                               f"cicd: {SHOP}, objects deployed: 1 of 1; harness kb cicd shop-release"])
+                                               f"cicd: {SHOP}, objects deployed: 1 of 1; harness kb cicd shop-release", NO_SYSTEM])
 
     def test_the_name_in_any_case(self) -> None:
         found = kbdomain.sheet(self.root, "orders")
@@ -192,7 +195,7 @@ class SheetTests(HarnessTestCase):
         for n in range(10):
             self.pipeline(f"big-{n}", ["DEV", "IST", "PRD"], steps=60, glob=f"shop_db/Shop/**/p{n}*.sql")
         found = kbdomain.sheet(self.root, "Orders")
-        self.assertEqual(len(found["lines"]), 3)  # read first, starts at, cicd (no sources)
+        self.assertEqual(len(found["lines"]), 4)  # read first, starts at, cicd, system (no sources)
         self.assertLessEqual(len(found["lines"]), kbdomain.LINES)
         self.assertTrue(all(len(line) < 450 for line in found["lines"]), found["lines"])
         self.assertIn("objects: 5000 (", found["lines"][0])
@@ -207,7 +210,7 @@ class SheetTests(HarnessTestCase):
                                                WHSE.replace(" (target)", "")])  # a name alone, in any case, and no role: no brackets
 
     def test_a_domain_that_names_no_system(self) -> None:
-        self.assertFalse([line for line in self.lines("Sales") if line.startswith("system")])
+        self.assertEqual([line for line in self.lines("Sales") if line.startswith("system")], [NO_SYSTEM])
 
     def test_a_system_with_no_server(self) -> None:
         self.facts("EMPTY", [], name="Nothing yet.")

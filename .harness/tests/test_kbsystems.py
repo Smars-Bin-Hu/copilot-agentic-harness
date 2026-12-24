@@ -53,14 +53,20 @@ class SystemsCase(HarnessTestCase):
 
 
 class Asking(SystemsCase):
-    def test_the_list(self) -> None:
+    def test_the_list_has_a_line_per_system(self) -> None:
         self.assertEqual(kbsystems.ask(self.root)["systems"], [
-            {"system": "ORDS", "name": "Orders platform", "what": "holds the orders databases and runs their nightly loads", "environments": "dev > ist > qat > prod", "domains": ["Orders"]},
-            {"system": "WHSE", "name": "Warehouse", "what": "keeps the stock and takes the orders that are ready to ship", "environments": "dev > prod", "domains": ["Orders"]}])
+            "ORDS Orders platform: holds the orders databases and runs their nightly loads; dev > ist > qat > prod; domains: Orders",
+            "WHSE Warehouse: keeps the stock and takes the orders that are ready to ship; dev > prod; domains: Orders"])
+        self.change_name("ORDS")  # a name that is only the code again is not said twice
+        self.assertTrue(kbsystems.ask(self.root)["systems"][0].startswith("ORDS: holds"))
+
+    def change_name(self, name: str) -> None:
+        facts = self.facts()
+        facts["name"] = name
+        self.save(facts)
 
     def test_one_system(self) -> None:
-        sql = {"version": "SQL Server 2019", "what": "the orders databases and the agent jobs that load them"}
-        plain = {"kind": "sqlserver", "what": sql["what"], "connections": [], "agent": "cannot enter: this service has no connection"}
+        does = "the orders databases and the agent jobs that load them"
         found = kbsystems.ask(self.root, "ORDS")
         self.assertIn("system.md", found.pop("next"))
         self.assertEqual(found, {
@@ -68,14 +74,27 @@ class Asking(SystemsCase):
             "from": "knowledge-base/systems/ords/system.json", "card": "knowledge-base/systems/ords/system.md", "domains": ["Orders (processing)"],
             "who_may_get_in": ["DEV and IST: the agent may enter. QAT and PROD: a person only, with an account asked for per incident."],
             "servers": [
-                {"env": "dev", "server": "ORDSDEV01", "os": "Windows Server 2019 Standard", "level": "verified", "services": [
-                    {"kind": "sqlserver", "address": "ordsdev01.example.local:1450", **sql, "connections": ["ords-dev: Orders, DEV", "ords-dev-stage: Orders staging, DEV"]},
-                    {"kind": "netdrive", "what": "the folders that incoming files land in", "connections": ["ords-dev-files: ORDS"]},
-                    {"kind": "iis", "address": "ORDSDEV01:443", "what": "the orders web API; the team does not change it", "connections": [], "agent": plain["agent"]}]},
-                {"env": "ist", "server": "ORDSIST01", "os": "Windows Server 2019 Standard", "level": "verified", "services": [
-                    {"kind": "sqlserver", "address": "ordsist01.example.local:1450", **sql, "connections": ["ords-ist: Orders, IST"]}]},
-                {"env": "qat", "server": "ORDSQAT01", "level": "supported", "services": [{**plain, "address": "ORDSQAT01:1450"}]},
-                {"env": "prod", "server": "ORDSPRD01", "level": "supported", "services": [{**plain, "address": "ORDSPRD01:1450"}]}]})
+                "dev ORDSDEV01, Windows Server 2019 Standard, verified",
+                f"- sqlserver ordsdev01.example.local:1450; SQL Server 2019; through ords-dev (Orders, DEV), ords-dev-stage (Orders staging, DEV); {does}",
+                "- netdrive; through ords-dev-files (ORDS); the folders that incoming files land in",
+                "- iis ORDSDEV01:443; no connection: the agent cannot enter; the orders web API; the team does not change it",
+                "ist ORDSIST01, Windows Server 2019 Standard, verified",
+                f"- sqlserver ordsist01.example.local:1450; SQL Server 2019; through ords-ist (Orders, IST); {does}",
+                "qat ORDSQAT01, supported",
+                f"- sqlserver ORDSQAT01:1450; no connection: the agent cannot enter; {does}",
+                "prod ORDSPRD01, supported",
+                f"- sqlserver ORDSPRD01:1450; no connection: the agent cannot enter; {does}"]})
+
+    def test_a_usual_system_fits_before_the_cut_of_an_agent(self) -> None:
+        """An agent asks with `| head -40` or more (seen with a real one, 2026-12-23: the nested form had 84 lines, and PROD and who may get in were cut off)."""
+        printed = json.dumps(kbsystems.ask(self.root, "ORDS"), indent=2).splitlines()
+        self.assertLessEqual(len(printed), 40)
+
+    def test_a_service_is_one_line(self) -> None:
+        facts = self.facts()
+        facts["servers"][1]["services"][0].update(what="one\ntwo   three", instance="MAIN")
+        self.save(facts)
+        self.assertIn("; MAIN; SQL Server 2019; through ords-ist (Orders, IST); one two three", kbsystems.ask(self.root, "ORDS", env="ist")["servers"][1])
 
     def test_a_code_in_another_case(self) -> None:
         self.assertEqual(kbsystems.ask(self.root, "oRdS"), kbsystems.ask(self.root, "ORDS"))
@@ -84,12 +103,15 @@ class Asking(SystemsCase):
         facts = self.facts()
         facts["servers"].reverse()
         self.save(facts)
-        self.assertEqual([one["env"] for one in kbsystems.ask(self.root, "ORDS")["servers"]], ["dev", "ist", "qat", "prod"])
-        self.assertEqual(kbsystems.ask(self.root)["systems"][0]["environments"], "dev > ist > qat > prod")
+        self.assertEqual([one["env"] for one in self.records()], ["dev", "ist", "qat", "prod"])
+        self.assertIn("; dev > ist > qat > prod;", kbsystems.ask(self.root)["systems"][0])
+
+    def records(self, env: str = "", code: str = "ords") -> list:
+        return kbsystems.records(self.root, kbsystems.known(self.root)[code], env)
 
     def test_one_environment(self) -> None:
         found = kbsystems.ask(self.root, "ORDS", env="IST")
-        self.assertEqual([one["server"] for one in found["servers"]], ["ORDSIST01"])
+        self.assertEqual([line.split(",")[0] for line in found["servers"] if not line.startswith("- ")], ["ist ORDSIST01"])
         self.assertEqual(len(found["who_may_get_in"]), 1)  # the page does not say it by environment: the section comes whole
 
     def test_who_may_get_in_is_bounded(self) -> None:
@@ -104,12 +126,12 @@ class Asking(SystemsCase):
 
     def test_the_port_of_the_type_and_a_host_without_a_port(self) -> None:
         self.connections({"ords-ist": {"type": "sqlserver", "env": "ist", "host": "ordsist01.example.local"}})
-        service = kbsystems.ask(self.root, "ORDS", env="ist")["servers"][0]["services"][0]
+        service = self.records("ist")[0]["services"][0]
         self.assertEqual((service["address"], service["connections"]), ("ordsist01.example.local:1433", ["ords-ist"]))
         facts = self.facts()
         facts["servers"][0]["services"][2] = {"kind": "iis", "host": "api.example.local", "what": "web"}
         self.save(facts)
-        self.assertEqual(kbsystems.ask(self.root, "ORDS", env="dev")["servers"][0]["services"][2]["address"], "api.example.local")
+        self.assertEqual(self.records("dev")[0]["services"][2]["address"], "api.example.local")
 
     def test_no_record_of_an_environment(self) -> None:
         found = kbsystems.ask(self.root, "whse", env="ist")
@@ -132,7 +154,7 @@ class Asking(SystemsCase):
     def test_a_folder_elsewhere(self) -> None:
         copy = self.root / "DEV" / "systems"
         shutil.copytree(self.folder / "whse", copy / "whse")
-        self.assertEqual([one["system"] for one in kbsystems.ask(self.root, folder=copy)["systems"]], ["WHSE"])
+        self.assertEqual([line.split()[0] for line in kbsystems.ask(self.root, folder=copy)["systems"]], ["WHSE"])
         self.assertEqual(kbsystems.ask(self.root, "whse", folder=copy)["from"], "DEV/systems/whse/system.json")
         with self.assertRaises(kbstd.KbError):
             kbsystems.ask(self.root, folder=self.root / "nowhere")
@@ -146,8 +168,10 @@ class Asking(SystemsCase):
 
     def test_a_file_that_cannot_be_read_does_not_raise(self) -> None:
         (self.folder / "ords" / "system.json").write_text("{", encoding="utf-8")
-        self.assertIn("not JSON", kbsystems.ask(self.root)["systems"][0]["problems"][0])
-        self.assertEqual(kbsystems.ask(self.root, "ords")["servers"], [])
+        self.assertEqual(kbsystems.ask(self.root)["systems"][0], "ords; domains: Orders; its files cannot be read: `harness kb system ords` says why")
+        found = kbsystems.ask(self.root, "ords")
+        self.assertEqual(found["servers"], [])
+        self.assertIn("not JSON", found["problems"][0])
 
 
 class Form(SystemsCase):
@@ -281,7 +305,7 @@ class Form(SystemsCase):
 
     def test_a_connection_that_is_not_there(self) -> None:
         self.change(lambda facts: self.server(facts)["services"][0]["connections"].append("ords-nope"), "`ords-nope`", "not in the connections", "service 1 of server 1")
-        self.assertIn("ords-nope: not in the connections", kbsystems.ask(self.root, "ORDS")["servers"][0]["services"][0]["connections"])
+        self.assertIn("ords-nope (not in the connections)", kbsystems.ask(self.root, "ORDS")["servers"][1])
 
     def test_a_connection_of_another_environment(self) -> None:
         self.change(lambda facts: self.server(facts)["services"][1].update(connections=["ords-ist"]), "`ords-ist`", "environment ist", "server 1")
@@ -362,7 +386,7 @@ class Form(SystemsCase):
         facts["servers"] = [{"env": "dev", "name": f"HOST{number:02}", "level": "verified", "services": [{"kind": "share", "what": "x"}]} for number in range(60)]
         self.save(facts, "whse")
         self.assertEqual(self.result()["errors"], [])
-        self.assertEqual(len(kbsystems.ask(self.root, "whse")["servers"]), 60)
+        self.assertEqual(len(kbsystems.ask(self.root, "whse")["servers"]), 120)  # a line per server and one per service
 
     def test_long_names(self) -> None:
         code, name = "A" * 200, "n" * 200
@@ -449,8 +473,8 @@ class Checking(SystemsCase):
 
 class ThroughTheCli(SystemsCase):
     def test_kb_system(self) -> None:
-        self.assertEqual([one["system"] for one in self.cli_json("kb", "system")["systems"]], ["ORDS", "WHSE"])
-        self.assertEqual([one["server"] for one in self.cli_json("kb", "system", "ORDS", "--env", "dev")["servers"]], ["ORDSDEV01"])
+        self.assertEqual([line.split()[0] for line in self.cli_json("kb", "system")["systems"]], ["ORDS", "WHSE"])
+        self.assertTrue(self.cli_json("kb", "system", "ORDS", "--env", "dev")["servers"][0].startswith("dev ORDSDEV01, "))
         self.assertEqual(self.cli_json("kb", "system", "whse", "--path", str(self.folder))["system"], "WHSE")
         wrong = self.cli("kb", "system", "nope")
         self.assertNotEqual(wrong.returncode, 0)

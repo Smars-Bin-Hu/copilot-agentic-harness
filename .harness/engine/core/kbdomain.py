@@ -184,12 +184,15 @@ def system_line(root: Path, entry: Dict[str, Any]) -> str:
 
 def systems(root: Path, folder: Path) -> List[str]:
     """The lines of the systems the domain names, in the order of `systems:`: at most `SHOWN`, then one that says how many more.
-    A system named twice (once as a source, once as a target) is one line with both roles."""
+    A system named twice (once as a source, once as a target) is one line with both roles. None named: a line says so. A line that is only missing sends an agent
+    searching the files for it (seen with a real one, 2026-12-23)."""
     found: Dict[str, Dict[str, Any]] = {}
     for entry in kbsystems.of_domain(root, folder):
         one = found.setdefault(entry["name"].lower(), dict(entry, roles=[]))
         if entry["role"] and entry["role"] not in one["roles"]:
             one["roles"].append(entry["role"])
+    if not found:
+        return [say("kbdomain.system.none")] if (folder / kbstd.DOMAIN_FILE).is_file() else []
     lines = [system_line(root, entry) for entry in list(found.values())[:SHOWN]]
     if len(found) > SHOWN:
         lines.append(say("kbdomain.system.more", count=len(found) - SHOWN))

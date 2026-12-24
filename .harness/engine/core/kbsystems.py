@@ -229,7 +229,7 @@ def shown_service(server: Dict[str, Any], service: Dict[str, Any], listed: Dict[
     for alias in aliases:
         item = listed.get(alias)
         label = say("kbsystems.unlisted") if item is None else str(item.get("label") or item.get("system") or "")  # a network drive has a `system`, not a label
-        doors_in.append(f"{alias}: {label}" if label else alias)
+        doors_in.append(f"{alias} ({label})" if label else alias)
     out["connections"] = doors_in
     if not aliases:
         out["agent"] = say("kbsystems.no_entry")
@@ -245,6 +245,28 @@ def who(system: System, card: str) -> List[str]:
     lines = [line.strip() for line in sections_of(text).get(SECTIONS[0], "").splitlines() if line.strip()]
     shown = [line if len(line) <= WHO_CHARS else line[:WHO_CHARS - 1].rstrip() + "\u2026" for line in lines[:WHO_LINES]]
     return shown + ([say("kbsystems.who.more", count=len(lines) - WHO_LINES, card=card)] if len(lines) > WHO_LINES else [])
+
+
+def records(root: Path, system: System, env: str = "") -> List[Dict[str, Any]]:
+    """The servers of a system, or those of one environment, each with its services as a reader needs them: the address and the kind come from the connection."""
+    listed, kinds = connections.listed(root), connections.types(root)
+    return [{"env": text_of(server.get("env")), "server": text_of(server.get("name")), "os": text_of(server.get("os")), "level": text_of(server.get("level")),
+             "services": [shown_service(server, service, listed, kinds) for service in dicts(server.get("services"))]} for server in system.servers if not env or server.get("env") == env]
+
+
+def told(server: Dict[str, Any]) -> List[str]:
+    """A server in one line, then a line per service. Lines, not nested records: an agent cuts a long answer (`| head -80`), and what stands last (PROD, who may get in) is what it then does not see."""
+    out = [", ".join(part for part in (f"{server['env']} {server['server']}".strip(), server["os"], server["level"]) if part)]
+    for service in server["services"]:
+        door = say("kbsystems.through", connections=", ".join(service["connections"])) if service["connections"] else service["agent"]
+        out.append("- " + "; ".join(" ".join(part.split()) for part in (f"{service['kind']} {service.get('address', '')}".strip(), *(text_of(service.get(key)) for key in ("instance", "version")), door, text_of(service.get("what"))) if part))
+    return out
+
+
+def listed_line(system: System, domains: List[str]) -> str:
+    name = system.name if system.name.lower() != system.code.lower() else ""
+    head = f"{system.code} {name}".strip() + (f": {system.what}" if system.what else "")
+    return "; ".join(part for part in (head, " > ".join(system.environments()), say("kbsystems.domains", domains=", ".join(domains)) if domains else "", say("kbsystems.broken", code=system.code) if system.bad else "") if part)
 
 
 def ask(root: Path, code: str = "", env: str = "", folder: Optional[Path] = None) -> Dict[str, Any]:
@@ -266,19 +288,11 @@ def ask(root: Path, code: str = "", env: str = "", folder: Optional[Path] = None
         if wanted:
             raise kbstd.KbError(say("kbsystems.which", env=wanted, known=codes))
         used = domains_of(root)
-        return {"systems": [{"system": system.code, "name": system.name, "what": system.what, "environments": " > ".join(system.environments()),
-                             "domains": [domain for domain, _role in used.get(key, [])], **({"problems": system.bad} if system.bad else {})} for key, system in sorted(systems.items())],
-                "next": say("kbsystems.list.next")}
+        return {"systems": [listed_line(system, [domain for domain, _role in used.get(key, [])]) for key, system in sorted(systems.items())], "next": say("kbsystems.list.next")}
     system = systems.get(code.strip().lower())
     if system is None:
         raise kbstd.KbError(say("kbsystems.no_system", code=code, known=codes))
-    listed, kinds = connections.listed(root), connections.types(root)
-    servers = []
-    for server in system.servers:
-        if wanted and server.get("env") != wanted:
-            continue
-        servers.append({"env": text_of(server.get("env")), "server": text_of(server.get("name")), **({"os": server["os"]} if server.get("os") else {}), "level": text_of(server.get("level")),
-                        "services": [shown_service(server, service, listed, kinds) for service in dicts(server.get("services"))]})
+    servers = [line for server in records(root, system, wanted) for line in told(server)]
     card = domainskills.shown_path(root, system.folder / CARD)
     if wanted and not servers:
         after = say("kbsystems.no_record", env=wanted, code=system.code, known=", ".join(system.environments()) or "-", card=card)

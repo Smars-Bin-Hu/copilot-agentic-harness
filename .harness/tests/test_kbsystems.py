@@ -74,15 +74,15 @@ class Asking(SystemsCase):
             "from": "knowledge-base/systems/ords/system.json", "card": "knowledge-base/systems/ords/system.md", "domains": ["Orders (processing)"],
             "who_may_get_in": ["DEV and IST: the agent may enter. QAT and PROD: a person only, with an account asked for per incident."],
             "servers": [
-                "dev ORDSDEV01, Windows Server 2019 Standard, verified",
+                "dev ORDSDEV01, Windows Server 2019 Standard, level verified",
                 f"- sqlserver ordsdev01.example.local:1450; SQL Server 2019; through ords-dev (Orders, DEV), ords-dev-stage (Orders staging, DEV); {does}",
                 "- netdrive; through ords-dev-files (ORDS); the folders that incoming files land in",
                 "- iis ORDSDEV01:443; no connection: the agent cannot enter; the orders web API; the team does not change it",
-                "ist ORDSIST01, Windows Server 2019 Standard, verified",
+                "ist ORDSIST01, Windows Server 2019 Standard, level verified",
                 f"- sqlserver ordsist01.example.local:1450; SQL Server 2019; through ords-ist (Orders, IST); {does}",
-                "qat ORDSQAT01, supported",
+                "qat ORDSQAT01, level supported",
                 f"- sqlserver ORDSQAT01:1450; no connection: the agent cannot enter; {does}",
-                "prod ORDSPRD01, supported",
+                "prod ORDSPRD01, level supported",
                 f"- sqlserver ORDSPRD01:1450; no connection: the agent cannot enter; {does}"]})
 
     def test_a_usual_system_fits_before_the_cut_of_an_agent(self) -> None:
@@ -94,7 +94,7 @@ class Asking(SystemsCase):
         facts = self.facts()
         facts["servers"][1]["services"][0].update(what="one\ntwo   three", instance="MAIN")
         self.save(facts)
-        self.assertIn("; MAIN; SQL Server 2019; through ords-ist (Orders, IST); one two three", kbsystems.ask(self.root, "ORDS", env="ist")["servers"][1])
+        self.assertIn("; instance MAIN; SQL Server 2019; through ords-ist (Orders, IST); one two three", kbsystems.ask(self.root, "ORDS", env="ist")["servers"][1])
 
     def test_a_code_in_another_case(self) -> None:
         self.assertEqual(kbsystems.ask(self.root, "oRdS"), kbsystems.ask(self.root, "ORDS"))
@@ -168,7 +168,8 @@ class Asking(SystemsCase):
 
     def test_a_file_that_cannot_be_read_does_not_raise(self) -> None:
         (self.folder / "ords" / "system.json").write_text("{", encoding="utf-8")
-        self.assertEqual(kbsystems.ask(self.root)["systems"][0], "ords; domains: Orders; its files cannot be read: `harness kb system ords` says why")
+        line = kbsystems.ask(self.root)["systems"][0]  # the reason itself: a command to ask for it would read the knowledge base, not the folder of `--path`
+        self.assertTrue(line.startswith("ords; domains: Orders; its files cannot be read: system.json is not JSON: "), line)
         found = kbsystems.ask(self.root, "ords")
         self.assertEqual(found["servers"], [])
         self.assertIn("not JSON", found["problems"][0])
@@ -383,6 +384,7 @@ class Form(SystemsCase):
         self.save(facts, "whse")
         self.assertEqual(self.result()["errors"], [])
         self.assertIn("No server", kbsystems.ask(self.root, "whse")["next"])
+        self.assertIn("; no server is recorded; domains: Orders", kbsystems.ask(self.root)["systems"][1])
         facts["servers"] = [{"env": "dev", "name": f"HOST{number:02}", "level": "verified", "services": [{"kind": "share", "what": "x"}]} for number in range(60)]
         self.save(facts, "whse")
         self.assertEqual(self.result()["errors"], [])

@@ -256,17 +256,18 @@ def records(root: Path, system: System, env: str = "") -> List[Dict[str, Any]]:
 
 def told(server: Dict[str, Any]) -> List[str]:
     """A server in one line, then a line per service. Lines, not nested records: an agent cuts a long answer (`| head -80`), and what stands last (PROD, who may get in) is what it then does not see."""
-    out = [", ".join(part for part in (f"{server['env']} {server['server']}".strip(), server["os"], server["level"]) if part)]
+    out = [", ".join(part for part in (f"{server['env']} {server['server']}".strip(), server["os"], server["level"] and f"level {server['level']}") if part)]  # `supported` alone reads as "this server is supported"
     for service in server["services"]:
         door = say("kbsystems.through", connections=", ".join(service["connections"])) if service["connections"] else service["agent"]
-        out.append("- " + "; ".join(" ".join(part.split()) for part in (f"{service['kind']} {service.get('address', '')}".strip(), *(text_of(service.get(key)) for key in ("instance", "version")), door, text_of(service.get("what"))) if part))
+        out.append("- " + "; ".join(" ".join(part.split()) for part in (f"{service['kind']} {service.get('address', '')}".strip(), text_of(service.get("instance")) and f"instance {text_of(service['instance'])}", text_of(service.get("version")), door, text_of(service.get("what"))) if part))
     return out
 
 
 def listed_line(system: System, domains: List[str]) -> str:
     name = system.name if system.name.lower() != system.code.lower() else ""
     head = f"{system.code} {name}".strip() + (f": {system.what}" if system.what else "")
-    return "; ".join(part for part in (head, " > ".join(system.environments()), say("kbsystems.domains", domains=", ".join(domains)) if domains else "", say("kbsystems.broken", code=system.code) if system.bad else "") if part)
+    where = " > ".join(system.environments()) or ("" if system.bad or system.facts.get("servers") else say("kbsystems.no_servers"))
+    return "; ".join(part for part in (head, where, say("kbsystems.domains", domains=", ".join(domains)) if domains else "", say("kbsystems.broken", why=system.bad[0]) if system.bad else "") if part)
 
 
 def ask(root: Path, code: str = "", env: str = "", folder: Optional[Path] = None) -> Dict[str, Any]:

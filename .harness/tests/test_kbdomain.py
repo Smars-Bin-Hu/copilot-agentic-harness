@@ -212,6 +212,16 @@ class SheetTests(HarnessTestCase):
     def test_a_domain_that_names_no_system(self) -> None:
         self.assertEqual([line for line in self.lines("Sales") if line.startswith("system")], [NO_SYSTEM])
 
+    def test_systems_in_a_form_that_is_not_read(self) -> None:
+        """They are named, so the sheet does not say that none is."""
+        path = self.kb / "domains" / "Orders" / "domain.yaml"
+        head = path.read_text(encoding="utf-8").partition("systems:")[0]
+        unread = "system: `systems:` of domain.yaml has an entry that cannot be read (harness kb check)"
+        for written, lines in (("systems: ORDS\n", [unread]), ("systems:\n  - code: ORDS\n    role: processing\n", [unread]), ("systems:\n  ORDS: processing\n", [unread]),
+                               ("systems:\n  - name: WHSE\n    role: target\n  - code: ORDS\n", [WHSE, unread])):
+            path.write_text(head + written, encoding="utf-8")
+            self.assertEqual(self.system_lines(), lines, written)
+
     def test_a_system_with_no_server(self) -> None:
         self.facts("EMPTY", [], name="Nothing yet.")
         self.name_systems("EMPTY")

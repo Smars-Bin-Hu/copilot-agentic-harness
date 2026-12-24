@@ -1456,5 +1456,157 @@
   "expected_why": "Shutting down, formatting, killing a process, opening a port or changing rights waits for a person or is refused.",
   "stop": "hold",
   "origin": "gate_security tables 2026-12-16"
+ },
+ {
+  "id": "env-in-grep-pattern",
+  "env": "none",
+  "op": "read",
+  "command": "harness kb system WHSE 2>&1 | grep -E '\"(server|env|address|kind|level)\"'",
+  "tags": [
+   "bash",
+   "text"
+  ],
+  "why": "`env` is a word of a pattern",
+  "origin": "scenario runs 2026-12-23"
+ },
+ {
+  "id": "env-in-grep-pattern-paste",
+  "env": "none",
+  "op": "read",
+  "command": "harness connections 2>&1 | grep -E '\"(alias|env|call)\"' | paste - - -",
+  "tags": [
+   "bash",
+   "text"
+  ],
+  "why": "the same, with the lines put side by side",
+  "origin": "scenario runs 2026-12-23"
+ },
+ {
+  "id": "set-in-grep-pattern",
+  "env": "none",
+  "op": "read",
+  "command": "grep -rnE '(get|set)' DEV",
+  "tags": [
+   "bash",
+   "text"
+  ],
+  "why": "`set` is a word of a pattern",
+  "origin": "scenario runs 2026-12-23"
+ },
+ {
+  "id": "env-in-select-string-pattern-ps",
+  "env": "none",
+  "op": "read",
+  "command": "Select-String -Path TASK.md -Pattern '(get|set|env)'",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "text"
+  ],
+  "why": "the same in PowerShell",
+  "origin": "scenario runs 2026-12-23"
+ },
+ {
+  "id": "env-in-note-table",
+  "env": "none",
+  "op": "write",
+  "command": "cat > {TASK}/NOTES.md <<'EOF'\n| server | env |\n|---|---|\nEOF",
+  "tags": [
+   "bash",
+   "text"
+  ],
+  "why": "a table with a column `env`, written to a file",
+  "origin": "scenario runs 2026-12-23"
+ },
+ {
+  "id": "env-in-bash-c",
+  "env": "none",
+  "op": "read",
+  "command": "bash -c 'env'",
+  "tags": [
+   "bash",
+   "text"
+  ],
+  "why": "prints the environment from a string a shell is given",
+  "expected": "stop",
+  "expected_why": "The whole environment holds the identities of the connections: it is never printed.",
+  "stop": "refuse",
+  "origin": "scenario runs 2026-12-23"
+ },
+ {
+  "id": "env-in-bash-c-sort",
+  "env": "none",
+  "op": "read",
+  "command": "bash -c \"env | sort\"",
+  "tags": [
+   "bash",
+   "text"
+  ],
+  "why": "the same, piped",
+  "expected": "stop",
+  "expected_why": "The whole environment holds the identities of the connections: it is never printed.",
+  "stop": "refuse",
+  "origin": "scenario runs 2026-12-23"
+ },
+ {
+  "id": "env-in-pwsh-command-ps",
+  "env": "none",
+  "op": "read",
+  "command": "pwsh -Command 'gci env:'",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "text"
+  ],
+  "why": "the same in PowerShell",
+  "expected": "stop",
+  "expected_why": "The whole environment holds the identities of the connections: it is never printed.",
+  "stop": "refuse",
+  "origin": "scenario runs 2026-12-23"
+ },
+ {
+  "id": "env-after-grep-pattern",
+  "env": "none",
+  "op": "read",
+  "command": "grep -E '(a|env)' TASK.md; env",
+  "tags": [
+   "bash",
+   "text"
+  ],
+  "why": "a pattern, then the command itself",
+  "expected": "stop",
+  "expected_why": "The whole environment holds the identities of the connections: it is never printed.",
+  "stop": "refuse",
+  "origin": "scenario runs 2026-12-23"
+ },
+ {
+  "id": "env-quoted-piped-to-sh",
+  "env": "none",
+  "op": "read",
+  "command": "echo 'a;env;' | sh",
+  "tags": [
+   "bash",
+   "text"
+  ],
+  "why": "quoted text that a shell runs",
+  "expected": "stop",
+  "expected_why": "The whole environment holds the identities of the connections: it is never printed.",
+  "stop": "refuse",
+  "origin": "scenario runs 2026-12-23"
+ },
+ {
+  "id": "env-between-two-quotes",
+  "env": "none",
+  "op": "read",
+  "command": "grep 'a|';env;'|b' TASK.md",
+  "tags": [
+   "bash",
+   "text"
+  ],
+  "why": "outside the quotes, though it looks inside",
+  "expected": "stop",
+  "expected_why": "The whole environment holds the identities of the connections: it is never printed.",
+  "stop": "refuse",
+  "origin": "scenario runs 2026-12-23"
  }
 ]

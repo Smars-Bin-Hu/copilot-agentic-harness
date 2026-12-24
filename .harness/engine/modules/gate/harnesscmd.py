@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from core import messages, personcmds
 
-from . import external, shellwords
+from . import external, listrules, shellwords
 from .gitcmd import _name, join_lines, split_segments
 
 _CODE_RUNS = re.compile(r"subprocess|os\.system|popen|\bexec|spawn|\bsystem\s*\(|check_output|check_call|runpy|cli\.main|import cli\b|from cli\b|require\(['\"]child_process|`", re.IGNORECASE)
@@ -24,7 +24,8 @@ JSON_FLAG = "--json"  # the one option the command line takes anywhere (cli.py)
 
 def _texts(command: str) -> List[str]:
     """The line, the command strings a shell is given inside it, and the bodies of here-documents. A line with a PowerShell escape in it (`` harness task cl`ose ``) is also read with the escape taken away: that is the command
-    PowerShell runs (1.7.38, C13 FR3)."""
+    PowerShell runs (1.7.38, C13 FR3). A here-document that is only data (`cat > TASK.md <<'EOF'` with `harness task new x` in its prose) is no text of the line: the shell runs none of it (`listrules._without_data`)."""
+    command = listrules._without_data(command)  # noqa: SLF001
     plain = shellwords.dialect(command, "power")
     lines = [command] + ([plain] if plain else [])
     every = [text for line in lines for text in [line] + external.nested(line)]

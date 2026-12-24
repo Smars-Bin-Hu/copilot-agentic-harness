@@ -46,7 +46,7 @@ task-kind: kb
 ## Gotchas
 
 - **The map is the base branch as committed**, like `task fetch`. Work not merged is not in it.
-- **`dynamic` objects run SQL known only at run time** (`EXEC(@sql)`, `sp_executesql`, a package from a variable). Their uses are missing from the map. List them; ask the user what they run.
+- **`dynamic` objects do something the map cannot read**: SQL known only at run time (`EXEC(@sql)`, `sp_executesql`, a package from a variable), or a script or a command line they run. Their uses are missing from the map. List them; ask the user what they run.
 - **No caller is not "unused".** `unused` and `unreached` objects may be run by hand, by another system, or by a job not in these repositories. Ask before calling anything dead.
 - **`external` names are other systems** (another database, a linked server): boundaries of the domains. **`missing` names look like this system's but have no file**: deleted, retired, or never committed. List them as questions for the user; `harness kb gaps` gives the details.
 - **Shared objects are learned once**, in `shared/`, not in every domain that uses them.

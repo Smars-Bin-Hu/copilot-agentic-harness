@@ -211,8 +211,9 @@ class GateTests(ConnectionsCase):
 
     def test_the_agent_cannot_read_or_print_an_identity(self) -> None:
         connections.save(self.root, "db-dev", {"account": "alice", "password": "right"})
-        for command in ("cat .harness/.env", "type .harness\\.env", "echo $FAKEDB_PASS", "printenv", "env", "Get-ChildItem env:", "grep HARNESS_CONNECTION_ x"):
+        for command in ("cat .harness/.env", "type .harness\\.env", "echo $FAKEDB_PASS", "printenv", "env", "Get-ChildItem env:", "grep HARNESS_CONNECTION_ x", "(env)", "x; printenv", "bash -c 'env'", 'bash -c "env | sort"'):
             self.assertEqual(self.term(command).get("permissionDecision"), "deny", command)
+        self.assertEqual(self.term("harness kb system WHSE 2>&1 | grep -E '\"(server|env|address|kind|level)\"'"), {})  # a pattern that names the word
         read = pre_tool(SESSION, "read_file", {"filePath": str(self.root / ".harness" / ".env")})
         read["cwd"] = str(self.root)
         self.assertEqual(self.hook(read).get("permissionDecision"), "deny")

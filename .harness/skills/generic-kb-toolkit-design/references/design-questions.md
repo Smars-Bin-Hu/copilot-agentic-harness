@@ -39,6 +39,7 @@ The table of what the map can and cannot see: [map.md](../../../../.harness/cont
 ## Blind spots
 
 - Known only at run time: dynamic SQL, a name in a variable, reflection, injection by configuration, URLs from settings. Mark the object `dynamic`.
+- Kept where no extractor looks: a script or a command line a job step runs, a script inside a package. Mark the object `dynamic`.
 - Outside the repositories: scheduler settings, rows of configuration tables kept only in production, another team's code. Name them.
 - Retired code kept in folders (`obsolete/`, `archive/`): `obsolete` globs.
 

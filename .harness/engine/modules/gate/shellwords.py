@@ -123,6 +123,26 @@ def quote(token: str) -> str:
     return "'" + token.replace("'", "'\"'\"'") + "'" if re.search(r"[\s;&|()$`<>\"'\\]", token) or not token else token
 
 
+_STRING = re.compile(r"'[^']*'|\"(?:[^\"$`]|\$(?=\w|\{\w+\}))*\"")
+_ODD = re.compile(r"[\"'`#]|[\\$@]\0|\$(?!\w|\{\w+\})")  # outside the strings: a quote left open, a comment, `\'`, `$'...'`, `@'...'@`, `$(`, `$[`, `${x:-...}`
+_SMART = re.compile("[\u2018-\u201f]")  # PowerShell takes these for quotes, a POSIX shell for letters
+
+
+def bare(text: str) -> Optional[Tuple[str, List[str]]]:
+    """The line with `\\0` in the place of each quoted string, and the strings. None when the quotes are not plain ones, so that a shell may run what this would take for text (or the other way round):
+    the caller then reads the line as written. It is asked only to let a text in quotes or in a here-document pass, so None is always the strict answer."""
+    strings: List[str] = []
+
+    def keep(found: "re.Match[str]") -> str:
+        strings.append(found.group(0))
+        return "\0"
+
+    line = _STRING.sub(keep, text)
+    if "\0" in text or _ODD.search(line) or _SMART.search(text) or any(item.endswith('\\"') for item in strings):  # `"a\"`: the end of the string to PowerShell, not to a POSIX shell
+        return None
+    return line, strings
+
+
 _POWER_ESCAPE = re.compile(r"`(\r?\n|.)", re.DOTALL)
 _CMD_ESCAPE = re.compile(r"\^(\r?\n|.)", re.DOTALL)
 

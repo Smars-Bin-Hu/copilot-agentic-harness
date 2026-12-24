@@ -7,6 +7,8 @@
     E  W9-16                 `cd <task> && rm DEV/x.md` waited although `rm <task>/DEV/x.md` passes: the delete rule did not follow the `cd`.
     F  K9 (walk 2026-12-21)  a regular expression in quotes with a letter (`N'[A-Za-z_]*'`), in inline python, next to a `$` or a path holding `walk`, was read as a glob of the list (fix/gate-regex-glob).
                              The other side: a glob the shell, a program or code really expands still holds, also when it is made to look like a regular expression.
+    G  scenario runs of 2026-12-23   `grep -E '"(server|env|kind)"'` was refused as a dump of the environment, and a TASK.md written with `cat <<'EOF'` as the `harness task new` its prose names. The other side: every way to
+                             hide a real command from these two readings. "runs" was measured in bash and zsh; a line that only PowerShell reads that way is marked.
 
 The two lists of A are also cases of `gate_fence/cases/` (the real hook)."""
 
@@ -23,7 +25,7 @@ import support  # noqa: F401 - the engine on sys.path
 from support import REPO
 
 from core import gitcard, messages, termcard
-from modules.gate import gitcmd, handler, listrules, terminal
+from modules.gate import gitcmd, handler, harnesscmd, listrules, terminal
 from modules.gate.policy import Compiled
 
 # A: ordinary commands that now pass (POSIX shell)
@@ -193,6 +195,108 @@ GLOB_HELD = (
 )
 
 
+# G: a word of a search pattern, a table in a note: no dump of the environment
+NO_DUMP = (
+    "harness kb system WHSE 2>&1 | grep -E '\"(server|env|address|kind|level)\"'",  # the real one
+    "harness connections 2>&1 | grep -E '\"(alias|env|call)\"' | paste - - - ; echo ---; harness connections find prod 2>&1 | head -20; sed -n 1,80p a.md",  # the real one, shortened
+    "harness connections 2>&1 | grep -iE '\"env\": \"(prod|qat)\"' -B6 | grep -E 'alias|env|host' ; echo ---; harness kb show job:Orders\\ Nightly 2>&1 | head -60",
+    "harness connections 2>&1 | grep -E '\"(alias|env)\"|\"database\"' ; ls knowledge-base 2>/dev/null; ls -d .workspace/* 2>/dev/null|head",  # the real one, shortened
+    "grep -rnE \"(get|set)\" src",
+    "grep -E '^(a|env)$' x",
+    "rg '(set|env)' src",
+    "Select-String -Path a.sql -Pattern '(get|set)'",
+    "cat > TASK.md <<'EOF'\n| server | env |\n|---|---|\nEOF",
+    "set -euo pipefail; ls",
+    "env X=1 ls",
+)
+
+DUMP = (
+    "env", "env | grep X", "(env)", "x; printenv", "set", "printenv > f", "echo hi && env", "env;", "gci env:",
+    "bash -c 'env'", "bash -c \"env | sort\"", "bash -lc 'grep -E a x; env'", "sh -c 'a;env'", "pwsh -Command 'gci env:'", "eval env", "harness as db-dev -- env",  # a string a shell is given (passed before)
+    "grep -E '(a|b)' x; env",
+    "grep -E '(a|env|b)' x; env",
+    "grep 'a|';env;'|b' x",
+    "grep -E '(a|env|b)' x | sh",  # a line that runs text: read as written
+    "grep -E '(a|env|b)' x 2>/dev/null|sh",
+    "grep -E '(a|env|b)' x >/dev/null&sh y",
+    "grep -E '(a|env|b)' x > y;",  # writes a file: not on the read list
+    "grep -E '(a|env|b)' x >/dev/null$y",
+    "echo 'a;env;' | sh",
+    "echo 'a;env;' | xargs -I{} sh -c '{}'",
+    "eval 'a;env;'",
+    "x='a;env;'; eval $x",
+    "grep x '/dev/null;env;'; eval \"$_\"",
+    "grep() { eval \"$1\"; }; grep 'a;env;'",
+    "alias grep=eval\ngrep 'a;env;'",
+    "./grep -c 'a;env;'",
+    "grep \"$(true;env)\" x",
+    "grep \"`true;env;`\" x",
+    "echo hi # don't\ntrue;env;\necho 'x'",
+    "grep \\' x;env; echo \\'",
+    "grep $'\\'' x;env; echo '\\'",
+    "grep 'a;env;",
+    "ls *(e:'a;env;':)",  # zsh
+    "sls \"a\\\" x;env; sls \"b\" x",  # PowerShell: the string ends at `\"`
+    "sls \u2018'\u2018 x;env; sls 'b\u2018",  # PowerShell: these are quotes
+    "find . -exec sh -c 'a;env;' \\;",
+    "sed 's|x|env|e' x",
+    "jq '.|env|.' x",
+    "awk 'BEGIN{\"a;env;\" | getline; print}'",
+    "sh <<'EOF'\na;env;\nEOF",
+    "cat <<'EOF' | sh\na;env;\nEOF",
+)
+
+# G: `{X}` is text in a file, no command
+NEW = "harness task new other --kind qa --session-id x"
+IN_A_NOTE = (
+    "cat > TASK.md <<'EOF'\n- `{X}` (opened the task)\nEOF",
+    "cd t && cat > TASK.md <<'EOF'\ndon't run\n{X}\nEOF\necho ok",
+    "cat > TASK.md <<'EOF'\n- `{X}`\nEOF\nharness task deliver --task t --summary \"PROD 'supported', not verified\" 2>&1 | head -40",  # the real one, shortened
+    "D=t; cat > \"$D/TASK.md\" <<'EOF'\n{X}\nEOF",
+    "tee TASK.md <<'EOF'\n{X}\nEOF",
+    "cat > a.md <<-EOF\n\t{X} in $HOME\n\tEOF\ncat > b.md <<'END'\n{X}\nEND",
+)
+
+REALLY_RUN = (
+    "{X}",
+    "cat > n.md <<'EOF'\nx\nEOF\n{X}",
+    "cat > n.md <<EOF\n$({X})\nEOF",
+    "cat > n.md <<EOF\n`{X}`\nEOF",
+    "cat > n.md <<EOF\n$\\\n({X})\nEOF",
+    "bash <<'EOF'\n{X}\nEOF",
+    "sh <<EOF\n{X}\nEOF",
+    "sh /dev/stdin <<'EOF'\n{X}\nEOF",
+    "cat <<'EOF' | sh\n{X}\nEOF",
+    "cat <<'EOF' |\n{X}\nEOF\nsh",
+    "tee >(sh) <<'EOF'\n{X}\nEOF",
+    "cat() { sh; }; cat <<'EOF'\n{X}\nEOF",
+    "alias cat=sh\ncat <<'EOF'\n{X}\nEOF",
+    "ln -s /bin/sh cat; ./cat <<'EOF'\n{X}\nEOF",
+    "ln -s /bin/sh cat; PATH=. cat <<'EOF'\n{X}\nEOF",
+    "cat > r.sh <<'EOF'\n{X}\nEOF\nsh r.sh",
+    "cat > r.sh <<'EOF' && chmod +x r.sh && ./r.sh\n{X}\nEOF",
+    "cat > r.sh <<'EOF'\n{X}\nEOF\ncat r.sh 2>&1|sh",
+    "cat > r.sh <<'EOF'\n{X}\nEOF\nPROMPT_COMMAND='sh r.sh'",
+    "cat > r.sh <<'EOF'\n{X}\nEOF\nharness task deliver --summary \"$(sh r.sh)\"",
+    "cat > r.sh <<'EOF'\n{X}\nEOF\nsort --compress-program=./r.sh x",
+    # the shell sees another here-document than the reader did, or none (`cat .env` passed as the text of a note in the first ten)
+    "cat x # <<'EOF'\n{X}\nEOF",
+    "cat $'\\' <<EOF '\n{X}\nEOF",
+    "cat > n.md <<EOF'x'\nEOFx\n{X}\nEOF",
+    "cat > n.md <<'EOF''x'\nEOFx\n{X}\nEOF",
+    "cat > n.md <<EOF$x\nEOF$x\n{X}\nEOF",
+    "cat > n.md <<'EOF'\r\nx\r\nEOF\r\n{X}\nEOF",
+    "cat > n.md <<EOF\u00a0\nEOF\u00a0\n{X}\nEOF",
+    "cat > n.md <<'EOF'\na \\\nEOF\n{X}\nEOF",
+    "echo ${x:-<<EOF }\n{X}\nEOF",
+    "echo $[1<<EOF ]\n{X}\nEOF",
+    "echo $((1<<EOF ))\n{X}\nEOF",
+    "echo # '\necho \"' <<EOF \"\n{X}\nEOF",
+    "echo \\\" <<EOF \"\n{X}\nEOF",  # PowerShell
+    "echo \u2018 <<EOF \u2019\n{X}\nEOF",  # PowerShell
+)
+
+
 def judged(command: str, posix: bool = True) -> str:
     return "hold" if listrules.sensitive(command) or listrules.sensitive_glob(command, posix=posix) else "pass"
 
@@ -216,6 +320,25 @@ class SensitiveNameTests(unittest.TestCase):
     def test_powershell_expands_a_quoted_pattern_so_it_stays_held(self) -> None:
         for command in ("Get-Content '.*'", "grep -c '.*' a.sql"):
             self.assertEqual(judged(command, posix=False), "hold", command)
+
+
+class QuotedAndWrittenTextTests(unittest.TestCase):
+    def test_a_word_of_a_search_pattern_or_a_note_is_no_dump_of_the_environment(self) -> None:
+        self.assertEqual([command for command in NO_DUMP if handler.dumps_environment(command, REPO)], [])
+
+    def test_a_dump_of_the_environment_is_seen_however_it_is_written(self) -> None:
+        self.assertEqual([command for command in DUMP if not handler.dumps_environment(command, REPO)], [])
+
+    def test_a_harness_command_in_a_note_is_no_command(self) -> None:
+        self.assertEqual([command for command in IN_A_NOTE if harnesscmd.new_task_in(command.replace("{X}", NEW)) is not None], [])
+        self.assertEqual([command for command in IN_A_NOTE if any(harnesscmd.calls(command.replace("{X}", "harness connections find $w"))[1:])], [])  # nor one the gate cannot read
+
+    def test_a_harness_command_that_runs_is_seen(self) -> None:
+        self.assertEqual([command for command in REALLY_RUN if harnesscmd.new_task_in(command.replace("{X}", NEW)) is None], [])
+
+    def test_the_same_shapes_hide_no_sensitive_file(self) -> None:
+        self.assertEqual([command for command in IN_A_NOTE if judged(command.replace("{X}", "cat .env")) != "pass"], [])
+        self.assertEqual([command for command in REALLY_RUN if judged(command.replace("{X}", "cat .env")) != "hold"], [])
 
 
 class GitReadTests(unittest.TestCase):

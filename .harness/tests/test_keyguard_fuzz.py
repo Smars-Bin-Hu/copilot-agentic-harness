@@ -24,7 +24,7 @@ import support  # noqa: F401 - the engine on sys.path
 from support import make_root, payload, pre_tool
 
 import hook
-from core import redact
+from core import guardrails, redact
 from modules.gate import builtin, handler, keyguard, policy as gate_policy, scriptcheck, terminal
 
 LIMIT = 2.0  # seconds, on the development Mac; the same inputs on a slow computer take longer, but never minutes
@@ -46,6 +46,20 @@ def words() -> Dict[str, str]:
         "pwd": "$PWD/" * 2000 + "python", "pwd braces": "${PWD}/" * 1500 + "python", "harness": ".harness/" * 1000, "runtime": ".harness/runtime/" * 600 + "*", "python.exe": "python.exe." * 1000, "python": "python" * 2000,
         "percent": "%41" * 3000, "file url": "file:///" + "%2e" * 3000, "root path": "/work/x/proj/" * 700, "tilde": "~" * 10000, "equals": "=" * 10000, "commas only": "," * 10000, "mixed": "*?[{a,b}]**/.." * 700,
     }
+
+
+def listed_words() -> Dict[str, str]:
+    """Words made from the two lists a script's writes are read for (the guardrails, and the paths only the CLI writes): each listed path cut after each of its names, then 10 000 of one character. A pattern made from a
+    list is slow where two of its parts can read the same run: `tasks/` and 10 000 slashes took 4 s when the name of the task could be empty (2026-12-23)."""
+    policy = builtin.policy()
+    out: Dict[str, str] = {}
+    for path in list(policy.get("cli_owned_paths", [])) + list(guardrails.guardrail_paths(policy)):
+        names = [name.replace("*", "x") for name in str(path).split("/") if name]
+        for cut in range(1, len(names) + 1):
+            head = "/".join(names[:cut])
+            for fill in ("/", "\\", "a"):
+                out[f"{head} + {fill!r}"] = head + fill * 10000
+    return out
 
 
 def lines() -> Dict[str, str]:
@@ -112,6 +126,23 @@ class KeyguardTimeTests(unittest.TestCase):
                 self.quick(f"guard_write {name} {shape}", terminal.guardrail_write, text, compiled)
                 self.quick(f"names_of {name} {shape}", names.search, text)
                 self.quick(f"owned/git/tree {name} {shape}", lambda one: (terminal.owned_write(one, compiled), terminal.git_write(one, compiled), terminal.tree_write(one, compiled)), text)
+
+    def test_the_patterns_a_script_is_read_with_and_a_long_path_of_their_own_lists(self) -> None:
+        """2026-12-23: a script's writes are read for the paths only the CLI writes too. A hook that takes too long is a call that runs, so the pattern of a list is timed on the paths of that list."""
+        policy = builtin.policy()
+        self.assertTrue(policy["cli_owned_paths"])
+        names = scriptcheck.names_of(policy, False, gate_policy.root_texts(self.root))
+        owned = re.compile(scriptcheck.owned_text(policy), re.IGNORECASE)
+        for name, word in {**words(), **listed_words()}.items():
+            for shape in ("{}", "echo x > {}", "python3 -c \"open('{}','w')\""):
+                text = shape.replace("{}", word)
+                self.quick(f"names_of {name} {shape}", names.search, text)
+                self.quick(f"owned_text {name} {shape}", owned.search, text)
+        for listed in (["a/**/b/*/c"], ["**/x/*/*/y"], ["a/**", "a/***/b", "*/*/*/*"]):  # a `**` in the middle of a listed path is cut there, never read as a pattern
+            made = re.compile(scriptcheck.owned_text({"cli_owned_paths": listed}), re.IGNORECASE)
+            for word in ("a" + "/" * 10000, "a/" * 5000, "a/b" + "/" * 10000, "x" + "/" * 10000 + "y", "/" * 10000, "a/" + "b" * 10000):
+                self.quick(f"owned_text of {listed} {word[:12]}", made.search, "echo x > " + word)
+        self.assertTrue(re.compile(scriptcheck.owned_text({"cli_owned_paths": ["a/**/b"]})).search("open('a/x/y/b', 'w')"))  # all of `a`: wider than the list says, not narrower
 
     def test_the_root_names_have_one_way_to_be_read(self) -> None:
         """The first version of the pattern for `$PWD/python` could be read in 2^n ways (the red team of this change, found by this test)."""

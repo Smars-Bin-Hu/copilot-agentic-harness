@@ -71,7 +71,7 @@ def document(root: Any, task: str, why: str) -> Optional[Tuple[str, int, str]]:
         return None
     if not whole.strip():
         return None
-    return whole[:DOC_CHARS], len(whole), shown_path(root, path)
+    return superstops.fenced(whole[:DOC_CHARS]), len(whole), shown_path(root, path)  # the agent wrote the document: it goes between the marks like the rest
 
 
 def listed(files: List[Dict[str, Any]], more: bool) -> str:
@@ -87,7 +87,7 @@ def material(root: Any, row: Dict[str, Any], why: str) -> Optional[Tuple[str, in
     if why == "confirm":
         command = str(row.get("waiting_tip") or "").strip()
         whole = f"{str(row.get('waiting') or '').strip()}\n{command}".strip() if command else ""
-        return (fenced(whole[:DOC_CHARS]), len(whole) + (1 if len(command) >= TIP_CHARS else 0), "") if whole else None  # a row holds 600 characters of a command: at the limit the end may be missing, and the turn is told so
+        return (superstops.fenced(whole[:DOC_CHARS]), len(whole) + (1 if len(command) >= TIP_CHARS else 0), "") if whole else None  # a row holds 600 characters of a command: at the limit the end may be missing, and the turn is told so
     parts: List[str] = []
     if why == "promote":
         plan, files = superpreview.plan(root, task), superpreview.changes(root, task)
@@ -108,15 +108,10 @@ def material(root: Any, row: Dict[str, Any], why: str) -> Optional[Tuple[str, in
         if found.get("files"):
             parts.append("The files it changed:\n" + listed(found["files"], bool(found.get("more"))))
     whole = "\n\n".join(parts)
-    return (fenced(whole[:DOC_CHARS]), len(whole), "") if whole.strip() else None
+    return (superstops.fenced(whole[:DOC_CHARS]), len(whole), "") if whole.strip() else None
 
 
 TIP_CHARS = 600  # what a row keeps of a held command (`tasklife.apply_ask`)
-
-
-def fenced(text: str) -> str:
-    """Text of a task that goes between the marks: it cannot close them."""
-    return text.replace(">>>", "> >").replace("<<<", "< <")
 
 
 def request(name: str, why: str, brief: str, text: str, total: int, path: str) -> str:

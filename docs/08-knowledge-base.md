@@ -94,7 +94,7 @@ No map of code is complete, and the harness cannot promise yours is. It can meas
 
 The audit reads a sample **blind**: the agent writes down every use it finds in the code before it looks at the map. Every difference is then looked up again at its line. A misreading is corrected, and only what is left counts against the map. The bar is 0.95 for both, per type. Below it, the differences are the examples the toolkit is fixed with.
 
-**What no map sees**: SQL built at run time (`EXEC(@sql)`), a package chosen by a variable, configuration rows kept only in production, synonyms and linked servers it was not taught. These are marked `dynamic` or `outside`, and become open questions, not guesses.
+**What no map sees**: SQL built at run time (`EXEC(@sql)`), a package chosen by a variable, a script or a command line a job step runs, configuration rows kept only in production, synonyms and linked servers it was not taught. These are marked `dynamic` or `outside`, and become open questions, not guesses.
 
 ### When the map finds too little: work started by name
 

@@ -5,7 +5,7 @@
                       do not go back to a repository (an RCA, a design) are written at the top of the task folder and need no plan
   task fetch          a file of a target repository as its base branch has it, copied to DEV/<repo>/<path>; the same
                       bytes are kept under .task/base/ so a diff needs no look into the repository
-  task delete         a fetched file is to be deleted in the repository
+  task delete         a fetched file is to be deleted in the repository; a file the task made is taken out of DEV/
   task diff           what DEV/ changes against the fetched versions, written to CHANGES.diff
   task promote        checked for every repository, approved by the person, written to a new branch (`promote_target`).
                       A file directly in DEV/ (not under a repository name) is not written back; the plan lists it
@@ -898,31 +898,77 @@ def fetch_by_hand(root: Path, raw_task: str, specs: List[str], source: str, over
     return result
 
 
+def _on_base(found: targets.Targets, data: Dict[str, Any], key: str) -> Tuple[List[Tuple[str, str]], str]:
+    """((mode, path in the repository) of what the base branch has at `key`: that file, or every file under that folder; the name of that branch). Asked the way `task fetch`
+    reads: at the commit the task fixed for the repository, else at what the branch is now. So "fetch it first" is said only of a file that `task fetch` will find."""
+    name, _, relative = key.partition("/")
+    repo = common.target_repo(found, name)
+    try:
+        commit = str(((data.get("targets") or {}).get(name) or {}).get("base_commit") or "") or targets.ref_commit(repo, found.timeout)
+        return [(mode, path) for mode, _blob, path in targets.tracked_files(repo, commit, relative, found.timeout)] if commit else [], repo.base_ref
+    except targets.TargetError as error:
+        raise CommandError(str(error)) from error
+
+
 def delete(root: Path, raw_task: str, specs: List[str]) -> Dict[str, Any]:
+    """A file fetched from the base branch is marked: the promote deletes it in the repository. A file the task made itself (the base branch does not have it) is only taken out of
+    `DEV/`, so it is no longer written back; `task fetch` cannot take such a file, and the two commands used to send the agent to each other. Every path is checked first: a bad one changes nothing."""
     if not specs:
         raise CommandError(say("delete.empty"))
     task = resolve(root, raw_task)
+    dev = tasks.dev_dir(root, task)
     with locked(root, task) as data:
         require_open(data)
         require_plan(root, task, data)
         if not data.get("target_mode"):
             raise CommandError(say("delete.no_target"))
         found = common.load_targets(root)
+        wanted: Dict[str, str] = {}  # key -> the path as it was given
+        made: Optional[set] = None  # the result files of DEV/ by their names on disk, as the diff and the promote list them; read at the first path that was not fetched
         for spec in specs:
             key = common.relative_name(spec, "delete.what")
             common.check_target_output(found, key, "delete")
             if key not in data["target_files"]:
-                raise CommandError(say("delete.not_fetched", key=key))
-            copy = tasks.dev_dir(root, task) / key
+                there, base_ref = _on_base(found, data, key)
+                if (dev / key).is_dir() or any(path.startswith(key.partition("/")[2] + "/") for _mode, path in there):  # a fetch of the folder takes its files: "fetch it first" would be said again after it
+                    raise CommandError(say("delete.folder", key=key))
+                if any(mode not in targets.REGULAR_FILE_MODES for mode, _path in there):  # `task fetch` refuses it as well
+                    raise CommandError(say("promote.file.not_regular", key=key, base_ref=base_ref))
+                if there:  # the task does not hold the version it would delete
+                    raise CommandError(say("delete.not_fetched", key=key, base_ref=base_ref))
+                made = {name for name, _path in dev_files(root, task)} if made is None else made
+                if key not in made:  # not `is_file()`: where letter case does not count, a path in other letters is a fetched file, and a linked folder leads out of DEV/
+                    raise CommandError(say("delete.no_file", key=key, base_ref=base_ref))
+                if data["promote"]["state"] in ("done", "partial"):  # it is written back already: out of DEV/ would not be out of the repository
+                    raise CommandError(say("fetch.promoted"))
+            wanted.setdefault(key, spec)
+        marked: List[str] = []
+        removed: List[str] = []
+        for key, spec in wanted.items():
+            copy = dev / key
+            if key not in data["target_files"]:  # in the list of DEV/: a file, or a link (the link goes; what it points at is not touched)
+                if not copy.is_symlink():
+                    common.writable(copy)
+                copy.unlink()
+                removed.append(key)
+                continue
             if copy.is_file():
                 common.writable(copy)
                 copy.unlink()
+            marked.append(spec)
             if key not in data["deletes"]:
                 data["deletes"].append(key)
         if data["promote"]["state"] == "dry_run":
             data["promote"] = {"state": "none"}
-        note(data, "delete", messages.joined(specs))
-    return {"task": task, "deletes": data["deletes"], "next": say("delete.next")}
+        if marked:
+            note(data, "delete", messages.joined(marked))
+    result: Dict[str, Any] = {"task": task, "deletes": data["deletes"]}
+    if marked:
+        result["next"] = say("delete.next")
+    if removed:
+        result["removed"] = removed
+        result["removed_note"] = say("delete.removed")
+    return result
 
 
 def dev_files(root: Path, task: str) -> List[Tuple[str, Path]]:

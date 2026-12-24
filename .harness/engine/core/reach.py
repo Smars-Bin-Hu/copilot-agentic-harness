@@ -7,7 +7,7 @@ probe for it; the hooks can, because VS Code starts them and they inherit its id
     that answered well in the last FRESH_MINUTES is not run again; a VS Code started again with another identity is probed by its first chat anyway
     when the last answer was not good;
   - after a call of a listed system (PostToolUse) the hook reads what the terminal printed: the pack's `needs.denied` pattern means the identity is wrong,
-    an answer means the way in works. No process is started for it.
+    a command that ended with 0 and printed no word of a failure means the way in works. No process is started for it.
 
 The state is `.harness/runtime/state/reach.json`: `{"<system>:<env>": {state, at, why, who, source}}`. `state`: ok, denied (the identity is not let in: the
 launch sentence helps), failed (the server did not answer: down, or this computer is off its network; a new identity would not help), unknown.
@@ -193,9 +193,15 @@ def start(root: Path, listed: Dict[str, Any]) -> bool:
     return True
 
 
+ENDED_WELL = re.compile(r"<shellId: \S+ completed with exit code 0>\s*$")  # the last line the host puts under a command that ended with 0. One that ended with another code comes as PostToolUse too, and one that still runs has another line
+
+
 def note_call(root: Path, system_name: str, system: Dict[str, Any], env: str, answer: str, failed: bool) -> None:
-    """After a call of a listed system: what the terminal printed says whether the way in works. A denial counts; an answer counts as ok only when the
-    environment was not known to be ok already (it keeps the `who` of the probe). A call that failed for another reason says nothing about the way in."""
+    """After a call of a listed system: what the terminal printed says whether the way in works. A denial counts, and so does no answer. It counts as ok only when
+    the host says the command ended with 0 and no word any program uses for "cannot reach" is in it (`connlayers.NETWORK`: a pipe or an `; echo` hides the exit code, and a type's
+    `down` may miss a wording); a line that is ok already stays (it keeps the `who` of the probe). Anything else says nothing about the way in: the line stays as it was."""
+    from . import connlayers  # it reads the messages, which read this module
+
     needs = system.get("needs") or {}
     key = f"{system_name}:{env}"
     with _NOTING:
@@ -205,7 +211,7 @@ def note_call(root: Path, system_name: str, system: Dict[str, Any], env: str, an
             found[key] = {"state": DENIED, "at": utc_now(), "why": "identity", "who": "", "source": "call"}
         elif needs.get("down") and re.search(needs["down"], answer or "", re.IGNORECASE):
             found[key] = {"state": FAILED, "at": utc_now(), "why": "no-answer", "who": line.get("who", ""), "source": "call"}  # the server did not answer: no word on the identity
-        elif not failed and answer.strip() and line.get("state") != OK:
+        elif not failed and line.get("state") != OK and ENDED_WELL.search(answer or "") and not connlayers.NETWORK.search(answer):
             found[key] = {"state": OK, "at": utc_now(), "why": "", "who": line.get("who", ""), "source": "call"}
         else:
             return

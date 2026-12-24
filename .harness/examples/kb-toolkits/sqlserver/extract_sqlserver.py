@@ -22,6 +22,12 @@ The contract is `.harness/contracts/kb/map.md`. This file uses the standard libr
 A job or a package started by its name in a string (`sp_start_job @job_name = N'X'`, or a team's own wrapper named in
 `by_name` of the rule in toolkit.json) is a use of that job or package. When the name is a variable, the object is
 marked `dynamic`, like `EXEC(@sql)`, `sp_executesql` or a package from a variable: known only at run time.
+
+`dynamic` also marks a job or a package that does something these functions do not read, so that the map never shows
+less than the code does without saying so: a job step that is a command line or PowerShell, a Script task, SQL kept in
+a file or set by an expression, a task of a kind not listed in KNOWN_TASKS. The lists are short on purpose: add what
+your own files hold. Not read at all, and not marked: the order of steps and tasks and their conditions, whether a
+job, a step or a task is switched off, what a schedule says, which database a connection of a package points at.
 Written from the public documentation of these formats: check it against your own files (facts.jsonl) and change it.
 """
 
@@ -36,8 +42,10 @@ PART = r"(?:\[[^\]\n]+\]|\"[^\"\n]+\"|[A-Za-z_#@][\w$#@]*)"
 NAME = rf"{PART}(?:\s*\.\s*(?:{PART})?){{0,3}}"
 GO = re.compile(r"^[ \t]*GO[ \t]*(?:\d+[ \t]*)?$", re.IGNORECASE | re.MULTILINE)
 DEFINITION = re.compile(rf"\A\s*(?:CREATE(?:\s+OR\s+ALTER)?|ALTER)\s+(PROC(?:EDURE)?|VIEW|FUNCTION|TABLE|TRIGGER|SYNONYM)\s+({NAME})", re.IGNORECASE)
-CALL = re.compile(rf"\bEXEC(?:UTE)?\s+(?:@\w+\s*=\s*)?({NAME})", re.IGNORECASE)
-DYNAMIC = re.compile(r"\bEXEC(?:UTE)?\s*\(|\bsp_executesql\b|\bEXEC(?:UTE)?\s+@\w+(?!\s*=)", re.IGNORECASE)
+# `EXEC p`; `EXEC @rc = p` and `EXEC ? = p` (the return value); `{call p(?)}` and `{? = call p(?)}` (the ODBC form).
+CALL = re.compile(rf"(?:\bEXEC(?:UTE)?\s+(?:(?:@\w+|\?)\s*=\s*)?|\{{\s*(?:\?\s*=\s*)?CALL\s+)({NAME})", re.IGNORECASE)
+DYNAMIC = re.compile(r"\bEXEC(?:UTE)?\s*\(|\bsp_executesql\b|\bEXEC(?:UTE)?\s+@\w+\b(?!\s*=)", re.IGNORECASE)
+FIRST = re.compile(rf"\A\s*({NAME})")
 WRITES = (
     re.compile(rf"\bINTO\s+({NAME})", re.IGNORECASE),  # INSERT INTO, MERGE INTO, SELECT ... INTO
     re.compile(rf"\bINSERT\s+(?!INTO\b)({NAME})", re.IGNORECASE),
@@ -163,8 +171,19 @@ def usable(raw: str) -> bool:
 # --- T-SQL ------------------------------------------------------------------------------------------
 
 
-def sql_refs(text: str, db: str, offset_line: int = 0, skip: str = "") -> Tuple[List[Dict[str, Any]], bool]:
-    """(the uses in a piece of SQL, does it run SQL only known at run time). `text` has comments and strings blanked."""
+def calls(text: str, batch: bool = False) -> List[Any]:
+    """The calls in a piece of SQL with comments and strings blanked, as matches whose group 1 is the name.
+    `batch`: the text is a batch of its own (a job step, an Execute SQL task), where the first statement may call a
+    procedure without EXEC. Only a name with a schema or in brackets is taken for one: a bare word may be a keyword."""
+    first = FIRST.match(text) if batch else None
+    if first and not (parts(first.group(1))[-1] and ("." in first.group(1) or first.group(1)[0] in "[\"")):
+        first = None  # `SELECT .5`: the dot is not a part of a name
+    return ([first] if first else []) + list(CALL.finditer(text))
+
+
+def sql_refs(text: str, db: str, offset_line: int = 0, skip: str = "", batch: bool = False) -> Tuple[List[Dict[str, Any]], bool]:
+    """(the uses in a piece of SQL, does it run SQL only known at run time). `text` has comments and strings blanked.
+    `batch`: see `calls`."""
     ctes = {match.group(1).lower() for match in CTE.finditer(text)}
     aliases: Dict[str, str] = {}
     refs: List[Dict[str, Any]] = []
@@ -188,7 +207,7 @@ def sql_refs(text: str, db: str, offset_line: int = 0, skip: str = "") -> Tuple[
         alias = match.group(3)
         if alias and alias.lower() not in NOT_ALIAS:
             aliases[alias.lower()] = match.group(2)
-    for match in CALL.finditer(text):
+    for match in calls(text, batch):
         add("calls", match.group(1), match.start(1))
     for pattern in WRITES:
         for match in pattern.finditer(text):
@@ -205,37 +224,48 @@ def wrappers(context: Dict[str, Any]) -> List[Dict[str, Any]]:
     return BY_NAME + [item for item in rule.get("by_name") or [] if isinstance(item, dict) and item.get("call") and item.get("as")]
 
 
-def named_calls(raw: str, clean: str, db: str, rules: List[Dict[str, Any]], offset_line: int = 0) -> Tuple[List[Dict[str, Any]], bool]:
+def arguments(raw: str, clean: str, at: int) -> List[Tuple[str, str]]:
+    """The arguments of the call whose list starts at `at`, in order: (the name in lower case or "", the value as
+    written). Found in `clean`, so a comment between two is passed over, and the walk ends with the call: the text
+    after it belongs to other statements."""
+    found = []
+    while True:
+        arg = ARGS.match(clean, at)
+        if not arg:
+            return found
+        found.append(((arg.group(1) or "").lower(), raw[arg.start(2):arg.end(2)]))
+        if not arg.group(3):
+            return found
+        at = arg.end()
+
+
+def quoted(value: str) -> Optional[str]:
+    """The text of a string literal as written (`N'it''s'` -> `it's`); None when the value is not one."""
+    literal = re.fullmatch(r"N?'((?:[^']|'')*)'", value, re.IGNORECASE)
+    return literal.group(1).replace("''", "'") if literal else None
+
+
+def named_calls(raw: str, clean: str, db: str, rules: List[Dict[str, Any]], offset_line: int = 0, batch: bool = False) -> Tuple[List[Dict[str, Any]], bool]:
     """(what a piece of SQL runs by name through a wrapper, is a name only known at run time). `raw` is the SQL as
     written, `clean` the same with comments and strings blanked: a call is found in `clean`, its arguments read in `raw`."""
     refs: List[Dict[str, Any]] = []
     dynamic = False
-    for match in CALL.finditer(clean):
+    for match in calls(clean, batch):
         called = [piece.lower() for piece in parts(match.group(1))]
         for rule in rules:
             wanted = [piece.lower() for piece in parts(str(rule["call"]))]
             if called[-len(wanted):] != wanted:
                 continue
-            value, position, at = None, 0, match.end(1)
-            while True:
-                arg = ARGS.match(raw, at)
-                if not arg:
-                    break
-                position += 1
-                name, given = (arg.group(1) or "").lower(), arg.group(2)
+            value = None
+            for position, (name, given) in enumerate(arguments(raw, clean, match.end(1)), 1):
                 if (name and name == str(rule.get("param") or "").lower()) or (not name and position == int(rule.get("position") or 0)):
                     value = given
                     break
-                if not arg.group(3):
-                    break
-                at = arg.end()
-            if value is None:
-                continue
-            literal = re.fullmatch(r"N?'((?:[^']|'')*)'", value, re.IGNORECASE)
-            if not literal or not literal.group(1).strip():
+            target = quoted(value or "")
+            if not target or not target.strip():  # started by an id, a name in a variable, arguments that cannot be read
                 dynamic = True
                 continue
-            target = literal.group(1).replace("''", "'").strip().replace("\\", "/").strip("/")
+            target = target.strip().replace("\\", "/").strip("/")
             if rule["as"] == "package" and target.lower().endswith(".dtsx"):
                 target = target[:-5]
             refs.append({"kind": str(rule.get("kind") or "runs"), "name": target, "db": db, "line": offset_line + line_at(clean, match.start()), "as": str(rule["as"])})
@@ -244,10 +274,10 @@ def named_calls(raw: str, clean: str, db: str, rules: List[Dict[str, Any]], offs
 
 def tsql(text: str, context: Dict[str, Any]) -> List[Dict[str, Any]]:
     """The objects a `.sql` file defines: one per batch (`GO`) that starts with CREATE or ALTER."""
-    if JOB.search(text):
+    clean = blank(text)
+    if JOB.search(clean):  # not in a comment or a string
         return sqlagent(text, context, wrappers(context))
     db = str(context.get("db") or "")
-    clean = blank(text)
     found = []
     start = 0
     bounds = [match.start() for match in GO.finditer(clean)] + [len(clean)]
@@ -286,7 +316,7 @@ def argument(text: str, name: str) -> str:
 
 def package_ref(command: str) -> Optional[str]:
     """`/ISSERVER "\\"\\SSISDB\\Folder\\Project\\Load.dtsx\\""` -> `Project/Load`; `/FILE "...\\Load.dtsx"` -> `Load`."""
-    match = PACKAGE.search(command)
+    match = PACKAGE.search(command) if ".dtsx" in command.lower() else None  # asked first: the search is slow on a long line
     if not match:
         return None
     before = re.split(r"[\\/]+", command[:match.start()].replace("\\\"", "").replace("\"", ""))
@@ -296,40 +326,59 @@ def package_ref(command: str) -> Optional[str]:
     return match.group(1)
 
 
+def held(clean: str, name: str) -> bool:
+    """Is the argument given, but not as a string: a variable, an expression. What it holds cannot be read."""
+    return bool(re.search(rf"@{name}\s*=(?!\s*N?')", clean, re.IGNORECASE))
+
+
 def sqlagent(text: str, context: Dict[str, Any], rules: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
-    """A SQL Agent job script (as SSMS scripts it): the job, and what each step runs."""
+    """A SQL Agent job script (as SSMS scripts it): the job, and what each step runs.
+
+    What cannot be read marks the job `dynamic`, so that the map never shows less than the job does without saying so:
+    a step that is not T-SQL and names no package (a command line, PowerShell), a command or a kind of step held in a
+    variable. A job whose name is held in a variable is named by its file and marked: its steps are its own, never
+    those of the job before it. A step that names its job (`@job_name = N'X'`) is that job's, wherever it stands."""
     jobs: List[Dict[str, Any]] = []
-    marks = sorted([(match.start(), "job") for match in JOB.finditer(text)] + [(match.start(), "step") for match in STEP.finditer(text)])
+    job: Optional[Dict[str, Any]] = None  # the job the next steps belong to
+    unnamed: Optional[Dict[str, Any]] = None  # the one object for the jobs of this file whose name is not a string
+    clean = blank(text)  # a job or a step named in a comment or inside a string is not one
+    marks = sorted([(match.start(), "job") for match in JOB.finditer(clean)] + [(match.start(), "step") for match in STEP.finditer(clean)])
     for number, (position, what) in enumerate(marks):
         end = marks[number + 1][0] if number + 1 < len(marks) else len(text)
-        chunk = text[position:end]
+        chunk, tidy = text[position:end], clean[position:end]
+        line = line_at(text, position)
         if what == "job":
             name = argument(chunk, "job_name")
-            if name:
-                jobs.append({"id": f"job:{name}", "type": "job", "name": name, "line": line_at(text, position), "dynamic": False, "refs": [], "scheduled": False})
+            if name or (not unnamed and context.get("path")):
+                job = {"id": f"job:{name or context['path']}", "type": "job", "name": name or context["path"], "line": line, "dynamic": not name, "refs": [], "scheduled": False}
+                jobs.append(job)
+                unnamed = unnamed if name else job
+            else:
+                job = unnamed
             continue
-        if not jobs:
+        # The job a step names is read from its own call only: the calls after it (a schedule, a start) name jobs too.
+        named = next((quoted(value) or "" for key, value in arguments(chunk, tidy, STEP.match(tidy).end()) if key == "@job_name"), "").lower()
+        owner = next((item for item in jobs if named and item["name"].lower() == named), job)
+        if owner is None:
             continue
-        job = jobs[-1]
-        subsystem = argument(chunk, "subsystem").upper()
+        subsystem = argument(chunk, "subsystem").upper() or ("" if held(tidy, "subsystem") else "TSQL")  # left out: T-SQL, as SQL Agent takes it
         command = argument(chunk, "command")
-        line = line_at(text, position)
-        if subsystem == "TSQL":
+        if subsystem == "TSQL" and not held(tidy, "command"):
             database = argument(chunk, "database_name")
-            refs, dynamic = sql_refs(blank(command), database)
-            more, unknown = named_calls(command, blank(command), database, rules or BY_NAME)
+            refs, dynamic = sql_refs(blank(command), database, batch=True)
+            more, unknown = named_calls(command, blank(command), database, rules or BY_NAME, batch=True)
             refs += more
             dynamic = dynamic or unknown
             for ref in refs:
                 ref["line"] = line
-            job["refs"] += refs
-            job["dynamic"] = job["dynamic"] or dynamic
-        elif subsystem == "SSIS" or ".dtsx" in command.lower():
+            owner["refs"] += refs
+            owner["dynamic"] = owner["dynamic"] or dynamic
+        else:
             package = package_ref(command)
             if package:
-                job["refs"].append({"kind": "runs", "name": package, "db": "", "line": line, "as": "package"})
+                owner["refs"].append({"kind": "runs", "name": package, "db": "", "line": line, "as": "package"})
             else:
-                job["dynamic"] = True
+                owner["dynamic"] = True
     for job in jobs:
         job["scheduled"] = bool(SCHEDULE.search(text))
     return jobs
@@ -349,8 +398,31 @@ def attribute(element: ElementTree.Element, name: str) -> str:
     return ""
 
 
+# Kinds of task, as a part of `DTS:ExecutableType` in lower case. The first row is read below (SQL, data flows, child
+# packages, and the containers around them). The second uses nothing a map holds: a variable, a mail, a file. A task of
+# any other kind (Script, Execute Process, Bulk Insert, a bought one) may run or write what is not seen here.
+KNOWN_TASKS = ("executesqltask", "pipeline", "executepackagetask", ".package", "stock:sequence", "stock:forloop", "stock:foreachloop",
+               "expressiontask", "sendmailtask", "filesystemtask")
+TABLE_PROPERTIES = ("OpenRowset", "TableOrViewName")  # OLE DB; ADO.NET
+RUN_TIME_PROPERTIES = ("OpenRowsetVariable", "SqlCommandVariable")
+READ = ("SqlStatementSource", "SqlCommand", "PackageName") + TABLE_PROPERTIES  # what an expression may replace at run time
+
+
+def flow_kind(component: ElementTree.Element, label: str) -> str:
+    """`writes` for a destination, `reads` for a source. `label` is the component's class and `UserComponentTypeName`
+    in lower case: the class says which (`Microsoft.OLEDBDestination`), and an ADO.NET component says it in the second
+    (its class is the managed host). The 2008 format has only a GUID: there a component that takes rows in is a
+    destination."""
+    if "destination" in label or "source" in label:
+        return "writes" if "destination" in label else "reads"
+    return "writes" if any(local(item.tag) == "input" for item in component.iter()) else "reads"
+
+
 def ssis(text: str, context: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """A package: one object, with the SQL its tasks run and the tables its data flows read and write."""
+    """A package: one object, with the SQL its tasks run and the tables its data flows read and write.
+
+    What cannot be read marks the package `dynamic`: SQL from a variable or a file, a property an expression sets at
+    run time, a child package not named in the file, a script, and a task of a kind not in KNOWN_TASKS."""
     project = context.get("project") or context.get("folder")
     name = f"{project}/{context['stem']}" if project else context["stem"]
     package = {"id": f"package:{name}", "type": "package", "name": name, "line": 1, "dynamic": False, "refs": []}
@@ -360,6 +432,7 @@ def ssis(text: str, context: Dict[str, Any]) -> List[Dict[str, Any]]:
         package["dynamic"] = True
         return [package]
     seen = set()
+    rules = wrappers(context)
 
     def add(kind: str, raw: str, as_type: str = "") -> None:
         key = (kind, raw.lower())
@@ -367,32 +440,47 @@ def ssis(text: str, context: Dict[str, Any]) -> List[Dict[str, Any]]:
             seen.add(key)
             package["refs"].append({"kind": kind, "name": raw, "db": "", "line": 1, **({"as": as_type} if as_type else {})})
 
+    def sql(raw: str) -> None:
+        """A statement that is a batch of its own: its uses, and the jobs and packages it starts by name."""
+        clean = blank(raw)
+        refs, dynamic = sql_refs(clean, "", batch=True)
+        more, unknown = named_calls(raw, clean, "", rules, batch=True)
+        for ref in refs + more:
+            add(ref["kind"], ref["name"], ref.get("as", ""))
+        package["dynamic"] = package["dynamic"] or dynamic or unknown
+
     for element in tree.iter():
         tag = local(element.tag)
+        kind = attribute(element, "ExecutableType").lower()
+        if tag == "Executable" and kind and not any(word in kind for word in KNOWN_TASKS):
+            package["dynamic"] = True
+        if tag == "PropertyExpression" and attribute(element, "Name").rstrip("]").endswith(READ):
+            package["dynamic"] = True
         source = attribute(element, "SqlStatementSource")
         if source:
-            if attribute(element, "SqlStatementSourceType").lower() == "variable":
+            if attribute(element, "SqlStmtSourceType").lower() not in ("", "directinput"):  # a variable, a file
                 package["dynamic"] = True
             else:
-                refs, dynamic = sql_refs(blank(source), "")
-                for ref in refs:
-                    add(ref["kind"], ref["name"])
-                package["dynamic"] = package["dynamic"] or dynamic
+                if attribute(element, "IsStoredProc").lower() == "true":  # the statement is the procedure's name
+                    first = FIRST.match(blank(source))
+                    if first and first.group(1).lower() not in ("exec", "execute"):
+                        add("calls", first.group(1))
+                sql(source)
         if tag == "component":
-            kind = "writes" if "destination" in attribute(element, "componentClassID").lower() else "reads"
+            values: Dict[str, str] = {}
             for prop in element.iter():
-                if local(prop.tag) != "property":
-                    continue
-                label, value = attribute(prop, "name"), (prop.text or "").strip()
-                if label == "OpenRowset" and value:
-                    add(kind, value)
-                elif label == "SqlCommand" and value:
-                    refs, dynamic = sql_refs(blank(value), "")
-                    for ref in refs:
-                        add(ref["kind"], ref["name"])
-                    package["dynamic"] = package["dynamic"] or dynamic
-                elif label == "OpenRowsetVariable" and value:
-                    package["dynamic"] = True
+                if local(prop.tag) == "property":
+                    values.setdefault(attribute(prop, "name"), (prop.text or "").strip())  # the component's own come first
+            label = f"{attribute(element, 'componentClassID')} {values.get('UserComponentTypeName', '')}".lower()
+            for key in TABLE_PROPERTIES:
+                if values.get(key):
+                    add(flow_kind(element, label), values[key])
+            if values.get("SqlCommand"):
+                sql(values["SqlCommand"])
+            if "scriptcomponent" in label or any(values.get(key) for key in RUN_TIME_PROPERTIES):
+                package["dynamic"] = True
+        if tag == "ExecutePackageTask" and not any(local(item.tag) == "PackageName" and (item.text or "").strip() for item in element):
+            package["dynamic"] = True  # the child is named by a connection or an expression
         if tag == "PackageName" and (element.text or "").strip():
             child = (element.text or "").strip()
             add("runs", child[:-5] if child.lower().endswith(".dtsx") else child, "package")

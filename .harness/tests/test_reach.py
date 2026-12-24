@@ -10,12 +10,21 @@ from pathlib import Path
 from unittest import mock
 
 import support  # noqa: F401 - puts the engine on the path
+from support import HarnessTestCase, post_tool, put_type
 
 from core import reach, systems as outside
 
 GOOD = f"{sys.executable} -c \"print('CORP\\\\me')\""
 SYSTEMS = {"sql": {"reach": {"cli": "sqlcmd"}, "env_from": [{"pattern": "dev", "env": "dev"}, {"pattern": "ist", "env": "ist"}],
                    "needs": {"probes": {"dev": GOOD, "ist": GOOD}, "expect": r"^(CORP\\\S+)", "denied": "Login failed|TCP Provider", "launch": "Start VS Code with start-vscode.cmd."}}}
+
+ROWS = "n\n-\n4\n(1 row affected)"
+TYPES = Path(__file__).resolve().parents[1] / "toolpacks"
+
+
+def ended(output: str, code: int = 0) -> str:
+    """What the hook gets of a terminal call: the output, then the host's line with the exit code (recorded, PostToolUse.Bash.exit1.json)."""
+    return f"{output}\n<shellId: 5 completed with exit code {code}>"
 
 
 def run(command: str):
@@ -47,10 +56,28 @@ class ReachTests(unittest.TestCase):
     def test_a_call_of_the_agent_updates_the_state_without_a_probe(self) -> None:
         reach.note_call(self.root, "sql", SYSTEMS["sql"], "dev", "Sqlcmd: Error: TCP Provider: No connection could be made", False)
         self.assertEqual(self.states()["dev"][0], "denied")
-        reach.note_call(self.root, "sql", SYSTEMS["sql"], "dev", "n\n-\n4\n(1 row affected)", False)
+        reach.note_call(self.root, "sql", SYSTEMS["sql"], "dev", ended(ROWS), False)
         self.assertEqual(self.states()["dev"][0], "ok")
         reach.note_call(self.root, "sql", SYSTEMS["sql"], "ist", "", True)  # a failed call with no answer says nothing about the way in
         self.assertEqual(self.states()["ist"][0], "unknown")
+
+    def test_a_call_counts_as_reached_only_when_that_is_sure(self) -> None:
+        unsure = {
+            "another exit code, in words no list has": ended("Sqlcmd:  unknown flag: --no-such-option", 1),
+            "still running": "<command with shellId: 7 is still running after 30 seconds. The command is still running but hasn't produced output yet.>",
+            "no word of the host about its end": ROWS,
+            "a pipe hides the exit code, and the type has no word for it": ended("lookup sql-ist.example.local: no such host\nexit 0"),
+            "nothing": "",
+        }
+        for title, answer in unsure.items():
+            with self.subTest(title):
+                reach.note_call(self.root, "sql", SYSTEMS["sql"], "ist", answer, False)
+                self.assertEqual(self.states()["ist"][0], "unknown")
+        reach.record(self.root, "sql:ist", reach.FAILED, "no-answer")
+        reach.note_call(self.root, "sql", SYSTEMS["sql"], "ist", unsure["still running"], False)
+        self.assertEqual(self.states()["ist"][0], "failed", "what is not sure leaves the line as it was")
+        reach.note_call(self.root, "sql", SYSTEMS["sql"], "ist", ended(ROWS), False)
+        self.assertEqual(self.states()["ist"][0], "ok")
 
     def test_a_chat_start_probes_in_the_background_and_not_again_while_fresh(self) -> None:
         with mock.patch.object(reach.subprocess, "Popen") as started:
@@ -84,6 +111,56 @@ class ReachTests(unittest.TestCase):
         self.assertTrue(any("not an environment" in error for error in outside.validate(bad_env)))
 
 
+class NoAnswerWords(unittest.TestCase):
+    """What the programs of the shipped types print when the server is not reached, as they printed it (go sqlcmd 1.10.0, ODBC sqlcmd 18, ado 0.6.0; 2026-12-24): each type's `down` knows it."""
+
+    PRINTED = {
+        "sqlserver/types/sqlserver.json": (
+            "lookup ordsist01.example.local: no such host",
+            "unable to open tcp connection with host '192.0.2.1:1433': dial tcp 192.0.2.1:1433: i/o timeout",
+            "no instance matching 'inst' returned from host 'nohost'",
+            "Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : TCP Provider: Error code 0x2AFA.",
+            "Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : SQL Server Network Interfaces: Error Locating Server/Instance Specified [xFFFFFFFF]. .\nSqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login timeout expired.",
+        ),
+        "ado/types/azure-devops.json": ("ado: cannot reach https://tfs.example.local/tfs: [Errno 8] nodename nor servname provided, or not known",),
+    }
+
+    def test_each_type_knows_its_programs_words(self) -> None:
+        for file, printed in self.PRINTED.items():
+            kind = json.loads((TYPES / file).read_text(encoding="utf-8"))
+            for output in printed:
+                with self.subTest(output[:60]):
+                    self.assertEqual(reach._judge(kind, 1, output)[:2], (reach.FAILED, "no-answer"))  # noqa: SLF001
+
+
+class CallsThroughTheHook(HarnessTestCase):
+    """A call of the shipped sqlserver type, as the host hands it to the hook: a server whose name does not resolve was kept as reached (`"state": "ok", "source": "call"`), seen with two real agents on 2026-12-24."""
+
+    CALL = 'sqlcmd -S ordsist01.example.local,1450 -E -C -Q "SELECT name FROM sys.databases"'
+    NO_HOST = "lookup ordsist01.example.local: no such host\nlookup ordsist01.example.local: no such host"
+
+    def setUp(self) -> None:
+        super().setUp()
+        put_type(self.root, json.loads((TYPES / "sqlserver" / "types" / "sqlserver.json").read_text(encoding="utf-8")), pack="sqlserver")
+        (self.root / ".harness" / "policies" / "connections.company.json").write_text(json.dumps({"connections": {
+            "ords-ist": {"type": "sqlserver", "env": "ist", "auth": "windows", "host": "ordsist01.example.local", "port": "1450"}}}), encoding="utf-8")
+
+    def line_after(self, command: str, answer: str):
+        self.hook(post_tool("reach-call", "Bash", {"command": command}, answer))
+        line = reach.read(self.root).get("ords-ist:ist") or {}
+        return line.get("state"), line.get("why"), line.get("source")
+
+    def test_a_name_that_does_not_resolve_is_no_answer_whatever_the_exit_code_says(self) -> None:
+        self.assertEqual(self.line_after(self.CALL, ended(self.NO_HOST, 1)), ("failed", "no-answer", "call"))
+        reach.record(self.root, "ords-ist:ist", reach.OK)  # reached before: this call says it is not now
+        self.assertEqual(self.line_after(self.CALL + ' 2>&1 | tee run.txt; echo "exit $?"', ended(self.NO_HOST + "\nexit 0")), ("failed", "no-answer", "call"))
+
+    def test_an_answer_is_reached_and_a_refused_login_is_denied(self) -> None:
+        self.assertEqual(self.line_after(self.CALL, ended(ROWS)), ("ok", "", "call"))
+        self.assertEqual(self.line_after(self.CALL, ended("mssql: login error: Login failed for user 'reader'.", 1)), ("denied", "identity", "call"))
+        self.assertEqual(self.line_after(self.CALL + " 2>&1 | head -40", ended(ROWS)), ("ok", "", "call"))
+
+
 class SharedFileTests(unittest.TestCase):
     """(hook concurrency) The board judges calls of several sessions in threads of one process: calls of listed systems that end together each keep their line, and the file is never a mixed text."""
 
@@ -99,7 +176,7 @@ class SharedFileTests(unittest.TestCase):
 
         def one(env: str) -> None:
             try:
-                reach.note_call(root, "sql", SYSTEMS["sql"], env, "n\n-\n4\n(1 row affected)", False)
+                reach.note_call(root, "sql", SYSTEMS["sql"], env, ended(ROWS), False)
             except BaseException as error:  # noqa: BLE001
                 errors.append(error)
 

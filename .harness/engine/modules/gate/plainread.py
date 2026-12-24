@@ -48,11 +48,14 @@ def _unquoted(text: str) -> str:
 
 
 def _redirects_ok(text: str, root: Any = None, cwd: str = "") -> bool:
-    """No output into a file; with `root`, a plain file inside the workspace is allowed too."""
-    for found in _REDIRECT.finditer(_unquoted(text)):
-        target = found.group(3)
-        if target not in ("/dev/null", "&1", "&2", "$null", "nul", "NUL") and not (found.group(1) == "&" and target.startswith("/dev/null")) and not (root is not None and _inside(target, root, cwd)):
-            return False
+    """No output into a file; with `root`, a plain file inside the workspace is allowed too. The text is read as written and with every redirect written as `>` (`shellwords.plain_redirects`): `>& ~/x` and `>! ~/x`
+    write `~/x`, and read as written their file was `&` or `!`, a name inside the workspace."""
+    plain = _unquoted(text)
+    for reading in dict.fromkeys((plain, shellwords.plain_redirects(plain))):
+        for found in _REDIRECT.finditer(reading):
+            target = found.group(3)
+            if target not in ("/dev/null", "&1", "&2", "$null", "nul", "NUL") and not (found.group(1) == "&" and target.startswith("/dev/null")) and not (root is not None and _inside(target, root, cwd)):
+                return False
     return True
 
 

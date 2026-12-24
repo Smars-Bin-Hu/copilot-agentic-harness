@@ -260,6 +260,10 @@ def _shell_writes(text: str) -> List[Tuple[str, str]]:
     """The writes of the shell commands in a text: `(the command, the words that name what it writes)`. A redirection names its file; `rm`, `mv`, `tee`, `touch`... name all their words; `cp`, `install`, `ln`... their
     destination; `sed -i` and `perl -i` their files; `git checkout` and the like what they are given; `curl -o`, `wget -O`... their file."""
     out: List[Tuple[str, str]] = []
+    plain = shellwords.plain_redirects(text)
+    if plain != text:  # `>& x`, `>! x`, `>&| x`, `>; x`, `1<> x`: the same write as `> x`. One reading more: the lines below are read as written
+        for line in _LINES.split(plain):
+            out.extend(_redirects(line))
     for line in _LINES.split(text.replace(">|", "> ")):
         out.extend(_redirects(line))
         try:

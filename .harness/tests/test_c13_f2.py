@@ -1238,6 +1238,19 @@ class BrokenGatePolicyTests(TaskCase):
             self.assertEqual(out.get("permissionDecision"), "deny", line)
             self.assertIn("gate.json", out["permissionDecisionReason"], line)
 
+    def test_a_redirect_outside_the_task_folder_is_refused_in_any_spelling(self) -> None:
+        """The strict part cut a line at `&`, `|` and `;`: after `>&`, `>|`, `>!` and `>;` it read no file, and `echo hi >& notes.md` ran."""
+        self.break_it()
+        for sign in (">", ">>", ">|", ">&", ">!", ">>&", ">>!", ">&|", ">&!", "&>", "&>>", "1>&", "1<>", ">;"):
+            for line in (f"echo hi {sign} notes.md", f"echo hi {sign}notes.md", f"echo hi {sign} ../x.md", f"cd docs && echo hi {sign} x.md"):
+                out = self.term(line)
+                self.assertEqual(out.get("permissionDecision"), "deny", line)
+                self.assertIn("gate.json", out["permissionDecisionReason"], line)
+        for line in ("echo hi >&2", "echo hi 1>&2", "ls 2>&1 | head", "ls > /dev/null 2>&1", "ls >& /dev/null", f"echo hi >| {TASK}/notes.md", f"echo hi >&{TASK}/notes.md", f"echo hi >& {TASK}/notes.md", f"echo hi &> {TASK}/notes.md",
+                     f"echo hi 1<> {TASK}/notes.md", f"cd {TASK} && echo hi >& notes.md", f"cd {TASK} && echo hi >| notes.md"):
+            self.assertEqual(self.term(line), {}, line)
+        self.assertEqual(self.term(f"echo hi >! {TASK}/notes.md").get("permissionDecision"), "deny")  # as before: to bash this writes a file named `!` where the terminal is
+
     def test_shell_writes_inside_the_task_folder_and_reads_stay_free(self) -> None:
         self.break_it()
         for line in (f"echo hi > {TASK}/notes.md", f"cat a >> {TASK}/log.txt", f"cp README.md {TASK}/copy.md", f"mkdir {TASK}/out", f"touch {TASK}/x", f"sed -i 's/a/b/' {TASK}/a.md", f"cd {TASK} && echo hi > x.md",

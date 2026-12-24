@@ -439,6 +439,111 @@ class TerminalTests(unittest.TestCase):
         with self.assertRaises(terminal.Unread):
             terminal.after_cd("cd " + "a" * 2000 + " && " + words)
 
+    # --- the signs of a redirect ----------------------------------------------------------------
+
+    # Every spelling that writes the file in a shell that was run for it (macOS, 2026-12-24: bash 3.2, zsh 5.9, tcsh, ksh 93, dash). The gate read `>`, `>>`, `>|` and `&>`: after the others it saw no file.
+    WRITES = (">", ">>", ">|", ">&", ">!", ">>&", ">>|", ">>!", ">&|", ">&!", ">>&|", ">>&!", "&>", "&>>", "&>|", "&>!", "&>>|", "&>>!", "1>", "2>>", "1>&", "2>&", "3>&", "1<>", "<>", ">;", "1>;")
+    # A stream copied to another, or closed: no file is written.
+    COPIES = ("echo x >&2", "echo x 1>&2", "echo x >& 2", "ls 2>&1", "ls 2>&1 | head", "ls > /dev/null 2>&1", "exec 3>&1", "echo x >&3", "cat a >&-", "cat a 2>&-")
+
+    def test_the_policy_reads_a_redirect_with_the_one_list_of_signs(self) -> None:
+        import re
+
+        from modules.gate import builtin, shellwords
+
+        sign = ">" + shellwords.REDIRECT_TAIL
+        for policy in (POLICY, builtin.POLICY):
+            rules = [rule["pattern"] for key in ("guardrail_write", "deny", "ask") for rule in policy["terminal"][key]]
+            self.assertEqual(sum(sign + r"\s*" in pattern for pattern in rules), 2)  # a write to a listed path, and a write to a raw disk
+            for pattern in rules:  # and no rule reads a redirect with a list of its own: outside a `[...]`, every `>` is followed by the shared list
+                self.assertNotIn(">", re.sub(r"\[[^\]]*\]", "", pattern.replace(sign, "")), pattern[:60])
+
+    def test_a_redirect_is_written_plain_and_a_copy_of_a_stream_stays(self) -> None:
+        from modules.gate import shellwords
+
+        for text, plain in (
+            ("echo x >& f", "echo x >  f"), ("echo x >&f", "echo x > f"), ("echo x >! f", "echo x >  f"), ("echo x >>&! f", "echo x >>   f"), ("echo x >&|f", "echo x >  f"), ("echo x >| f", "echo x >  f"),
+            ("echo x >; f", "echo x >  f"), ("echo x 1<> f", "echo x 1 > f"), ("echo x <>f", "echo x  >f"), ("echo x &>| f", "echo x &>  f"), ("echo x >&$d/f", "echo x > $d/f"), ("echo x >&2f", "echo x > 2f"),
+            ("echo x >!& rm y", "echo x > & rm y"),  # the `&` is no part of the sign: a command follows
+            ("echo x > f", "echo x > f"), ("echo x >> f", "echo x >> f"), ("a < b", "a < b"), ("ls", "ls"), ("", ""),
+        ):
+            with self.subTest(text):
+                self.assertEqual(shellwords.plain_redirects(text), plain)
+                self.assertEqual(len(shellwords.plain_redirects(text)), len(text))
+        for text in self.COPIES + ("echo x >&2-", "echo x >&21", "echo x >&  2 ; ls"):
+            with self.subTest(text):
+                self.assertEqual(shellwords.plain_redirects(text), text)
+
+    def test_every_redirect_that_writes_a_file_is_read_by_the_write_rules(self) -> None:
+        compiled = gate_policy.Compiled(POLICY, [("demo", Path("/repo/demo"), ["secrets/**"])])
+        task = ".workspace/sandbox/tasks/t1"
+        for sign in self.WRITES:
+            for gap in (" ", "", "\t", " '"):
+                end = "'" if gap.endswith("'") else ""
+                with self.subTest(sign=sign, gap=gap):
+                    self.assertTrue(terminal.guardrail_write(f"echo x {sign}{gap}{GUARD}{end}", COMPILED))
+                    self.assertTrue(terminal.owned_write(f"echo x {sign}{gap}{task}/.task/task.json{end}", COMPILED))
+                    self.assertTrue(terminal.git_write(f"echo x {sign}{gap}.git/config{end}", COMPILED))
+                    self.assertTrue(terminal.git_write(f"echo x {sign}{gap}/repo/demo/secrets/key.txt{end}", compiled))
+                    self.assertTrue(terminal.tree_write(f"echo x {sign}{gap}/repo/demo/src/a.sql{end}", compiled))
+                    self.assertEqual(self.verdict(f"echo x {sign}{gap}/dev/sda{end}" if not end else f"echo x {sign} /dev/nvme0n1"), "deny")
+        for command in (f": >& {GUARD}", f"exec >& {GUARD}", f"exec 3>& {GUARD}", f"(echo x) >& {GUARD}", f"{{ echo x; }} >& {GUARD}", f"if true; then echo x >& {GUARD}; fi", f"for f in a; do echo $f; done >& {GUARD}",
+                        f"echo x | cat >& {GUARD}", f"echo x 2>&1 >& {GUARD}", f"echo x >&2 >& {GUARD}", f"echo x >& {GUARD} 2>&1", f"cat >& {GUARD} <<EOF\nx\nEOF", f"cat <<EOF >! {GUARD}\nx\nEOF",
+                        f"zsh -c 'echo x >! {GUARD}'", f"zsh -c 'echo x >!{GUARD}'", f'bash -c "echo x >& {GUARD}"', "d=.harness/policies; echo x >& $d/gate.json", "d=.harness/policies; echo x >&$d/gate.json"):
+            with self.subTest(command):
+                self.assertTrue(terminal.guardrail_write(command, COMPILED))
+
+    def test_a_copy_of_a_stream_is_no_write(self) -> None:
+        compiled = gate_policy.Compiled(POLICY, [("demo", Path("/repo/demo"), ["secrets/**"])])
+        task = ".workspace/sandbox/tasks/t1"
+        for command in self.COPIES + (
+            f"cat {GUARD} 2>&1 | head", f"cat {GUARD} >&2", f"ls {GUARD} > /dev/null 2>&1", f'echo "cannot read {GUARD}" >&2', f"cat {GUARD} >& /dev/null", f"grep -c x {GUARD} >& out.txt", f"echo x >&2 {GUARD}",
+            f"cat {task}/.task/task.json >& /dev/null", f"cat {task}/.task/task.json 2>&1 | head", f"echo x >& {task}/DEV/a.sql", f"echo x >! {task}/NOTES.md", "git -C /repo/demo log >& /repo/demo.log", "cat .git/config >&2",
+        ):
+            with self.subTest(command):
+                self.assertEqual([rule(command, compiled) for rule in (terminal.guardrail_write, terminal.owned_write, terminal.git_write, terminal.tree_write)], [None] * 4)
+
+    def test_the_file_of_every_redirect_is_written_out_from_the_folder(self) -> None:
+        inside = "/r/t1/.task"
+        for text, moved in (
+            ("echo hi>task.json", "echo @/hi>@/task.json"), ("echo hi>>task.json", "echo @/hi>>@/task.json"), ("ls>task.json", "ls>@/task.json"),  # glued to a word: the word before the sign is no part of the file
+            ("echo hi 2>task.json", "echo @/hi 2>@/task.json"), ("echo hi {fd}>task.json", "echo @/hi {fd}>@/task.json"), ("Write-Output hi *>task.json", "Write-Output @/hi *>@/task.json"),
+            ("echo hi 1<>task.json", "echo @/hi 1<>@/task.json"), ("echo hi <>task.json", "echo @/hi <>@/task.json"), ("echo hi &>task.json", "echo @/hi &>@/task.json"),
+            ("echo hi >& task.json", "echo @/hi >& @/task.json"), ("echo hi >&task.json", "echo @/hi >&@/task.json"), ("echo hi >>& task.json", "echo @/hi >>& @/task.json"),
+            # A `!` after the sign: zsh and tcsh write the file after it (the words as written), bash and sh a file whose name begins with it (one more redirect at the end of the command)
+            ("echo hi >! task.json", "echo @/hi >! @/task.json >@/!"), ("echo hi >!task.json", "echo @/hi >!@/task.json >@/!task.json"), ("echo hi >&! task.json", "echo @/hi >&! @/task.json >@/!"),
+            ("echo hi >&!task.json", "echo @/hi >&!@/task.json >@/!task.json"), ("echo hi >! /dev/null", "echo @/hi >! /dev/null >@/!"), ("echo hi >!$n", "echo @/hi >!$n >@/!$n"), ("echo hi 2>>!x; ls", "echo @/hi 2>>!@/x 2>>@/!x; ls"),
+            ("hi>!x", "hi>!@/x hi>@/!x"), (">!x echo hi", ">!@/x @/echo @/hi >@/!x"), ("echo hi >!>!", "echo @/hi >!>! >@/!>@/!"),
+            ("echo hi >&| task.json", "echo @/hi >&| @/task.json"), ("echo hi >; task.json", "echo @/hi >; @/task.json"), ("echo hi >& task.json 2>&1 &", "echo @/hi >& @/task.json 2>&1 &"),
+            ("a>b>c x", "a>@/b>@/c @/x"), (">task.json echo x", ">@/task.json @/echo @/x"), ("echo a>b; echo c>d", "echo @/a>@/b; echo @/c>@/d"),
+            ("cat task.json 2>&1 | head", "cat @/task.json 2>&1 | head"), ("cat task.json >&2", "cat @/task.json >&2"), ("cat task.json >& 2", "cat @/task.json >& 2"), ("cat a >&- ; ls", "cat @/a >&- ; ls"),  # a copy of a stream: no file
+            ("echo hi >!& rm y", "echo @/hi >! >@/!& rm @/y"), ("echo hi >| & ls", "echo @/hi >| & ls"),  # not a sign: what follows is a command, and its name stays
+            ("echo x >&$f", "echo @/x >&$f"), ("echo x >& /tmp/a", "echo @/x >& /tmp/a"),
+        ):
+            with self.subTest(text):
+                self.assertEqual(terminal.after_cd(text, inside), moved.replace("@", inside))
+        owned = gate_policy.Compiled(POLICY)
+        for sign in self.WRITES:
+            for gap in (" ", ""):
+                with self.subTest(sign=sign, gap=gap):
+                    self.assertTrue(terminal.owned_write(f"echo hi {sign}{gap}task.json", owned, ("/repo/work/.workspace/sandbox/tasks/t1/.task",)))
+                    self.assertTrue(terminal.owned_write(f"cd .workspace/sandbox/tasks/t1/.task && echo hi {sign}{gap}task.json", owned))
+                    self.assertIsNone(terminal.owned_write(f"echo hi {sign}{gap}a.sql", owned, ("/repo/work/.workspace/sandbox/tasks/t1/DEV",)))
+        for command in ("echo hi>task.json", "echo hi>>task.json", "ls>task.json", "echo hi {fd}>task.json", "Write-Output hi *>task.json"):
+            with self.subTest(command):
+                self.assertTrue(terminal.owned_write(command, owned, ("/repo/work/.workspace/sandbox/tasks/t1/.task",)))
+        # Run in bash, sh, dash and ksh, 2026-12-24: each of these writes a file named `!` or `!abc` into the folder it runs in
+        for command in ("echo hi >! /dev/null", "echo hi >!", "n=abc; echo hi >!$n", "echo hi >&!abc", "echo hi >&! /dev/null", "echo hi >>! /dev/null", "echo hi >!>!>!", "echo hi >! " + "x " * 4000):
+            with self.subTest(command[:40]):
+                self.assertTrue(terminal.owned_write(command, owned, ("/repo/work/.workspace/sandbox/tasks/t1/.task",)))
+                self.assertTrue(terminal.owned_write("cd .workspace/sandbox/tasks/t1/.task && " + command, owned))
+                self.assertIsNone(terminal.owned_write(command, owned, ("/repo/work/.workspace/sandbox/tasks/t1/DEV",)))
+        with self.assertRaises(terminal.Unread):  # a sign for every two characters, and a folder written out after each: counted before it is written
+            terminal.after_cd("echo hi " + ">!" * 16000, "/repo/work/.workspace/sandbox/tasks/2026-12-24-a-task-with-a-long-name-of-more-than-eighty-characters-in-all/.task")
+        for command in ("cat task.json 2>&1 | head", "cat task.json >&2", "cat task.json >& /dev/null", "cat task.json >&-"):
+            with self.subTest(command):
+                self.assertIsNone(terminal.owned_write(command, owned, ("/repo/work/.workspace/sandbox/tasks/t1/.task",)))
+
 
 class GateHookTests(HarnessTestCase):
     """The gate through hook.py, with the shapes both engines send."""
@@ -725,6 +830,55 @@ class GateHookTests(HarnessTestCase):
                 self.assertEqual(self.decision(output), "deny")
                 self.assertIn("`cd`", self.reason(output))  # the words of `gate.command.toolong.moved`, in either language
         self.assertEqual(self.pre("run_in_terminal", {"command": "cd .workspace/sandbox/tasks/t1 && cat > DEV/a.sql <<'EOF'\n" + "select a, b from t where c = 1;\n" * 900 + "EOF"}), {})
+
+    # --- the signs of a redirect ----------------------------------------------------------------
+
+    def test_a_sign_after_the_redirect_does_not_hide_the_write(self) -> None:
+        """No checker is on here, so a line the code is not sure of runs: `echo x >& .harness/policies/gate.json` ran (`>&` writes the file in bash, zsh and tcsh, and the rule read `>`, `>>` and `>|`)."""
+        task = ".workspace/sandbox/tasks/t1"
+        for sign in TerminalTests.WRITES:
+            for target in (GUARD, f"{task}/.task/task.json", ".git/config"):
+                for gap in (" ", ""):
+                    with self.subTest(sign=sign, target=target, gap=gap):
+                        self.assertEqual(self.decision(self.pre("run_in_terminal", {"command": f"echo x {sign}{gap}{target}"})), "deny")
+            for gap in (" ", ""):
+                with self.subTest(sign=sign, gap=gap, folder=".task"):
+                    self.assertEqual(self.decision(self.below(f"{task}/.task", f"echo x {sign}{gap}task.json")), "deny")
+        for command in (f": >& {GUARD}", f"exec 3>& {GUARD}", f"(echo x) >& {GUARD}", f"echo x | cat >& {GUARD}", f"echo x >&2 >& {GUARD}", f"cat >& {GUARD} <<EOF\nx\nEOF", f"zsh -c 'echo x >! {GUARD}'",
+                        "d=.harness/policies; echo x >& $d/gate.json", "echo x >& /dev/sda", "echo x >| /dev/sda", "echo x >! /dev/nvme0n1", "echo x >>& /dev/nvme0n1"):
+            with self.subTest(command):
+                self.assertEqual(self.decision(self.pre("run_in_terminal", {"command": command})), "deny")
+        for folder, command in ((f"{task}/.task", "echo hi>task.json"), (f"{task}/.task", "echo hi>>task.json"), (".harness/policies", "echo hi>gate.json"), (".git", "git log>config"), (f"{task}/.task", "echo hi {fd}>task.json"),
+                                (f"{task}/.task", "Write-Output hi *>task.json")):
+            with self.subTest(folder=folder, command=command):
+                self.assertEqual(self.decision(self.below(folder, command)), "deny")  # the word the sign is glued to is no part of the file
+        self.assertEqual(self.decision(self.pre("run_in_terminal", {"command": f"cd {task}/.task && echo hi>task.json"})), "deny")
+
+    def test_a_copy_of_a_stream_still_runs(self) -> None:
+        task = ".workspace/sandbox/tasks/t1"
+        for command in ("echo x >&2", "echo x 1>&2", f"ls {task} > /dev/null 2>&1", f"cat {GUARD} 2>&1 | head", f"cat {GUARD} >&2", f'echo "cannot read {GUARD}" >&2', "grep -r gate.json .harness/policies 2>&1 | head"):
+            with self.subTest(command):
+                self.assertEqual(self.pre("run_in_terminal", {"command": command}), {})
+        for folder, command in ((f"{task}/.task", "cat task.json 2>&1 | head"), (f"{task}/.task", "cat task.json >&2"), (f"{task}/DEV", "echo hi>a.sql"), (f"{task}/DEV", "echo hi >| a.sql"), (".harness/policies", "cat gate.json 2>&1 | head")):
+            with self.subTest(folder=folder, command=command):
+                self.assertEqual(self.below(folder, command), {})
+
+    def test_a_script_that_writes_a_guardrail_file_through_any_redirect_is_refused(self) -> None:
+        folder = Path(self.base, ".workspace/sandbox/tasks/t1/DEV")
+        folder.mkdir(parents=True, exist_ok=True)
+
+        def run(number: int, body: str, shell: str = "bash") -> dict:
+            (folder / f"w{number}.sh").write_text(body + "\n", encoding="utf-8")  # a file of its own: what a script holds may be kept by its path
+            return self.pre("run_in_terminal", {"command": f"{shell} .workspace/sandbox/tasks/t1/DEV/w{number}.sh"})
+
+        bodies = [f"echo x {sign}{gap}{GUARD}" for sign in (">", ">|", ">&", ">!", ">>&", ">>!", ">&|", ">&!", "&>", "1>&", "1<>", "<>", ">;") for gap in (" ", "")]
+        bodies += ["d=.harness/policies\necho x >& $d/gate.json", f"echo start\ncat a.txt | sort >& {GUARD}\necho done"]
+        for number, body in enumerate(bodies):
+            with self.subTest(body):
+                self.assertEqual(self.decision(run(number, body, "zsh" if "!" in body else "bash")), "deny")
+        for number, body in enumerate((f'echo "reading {GUARD}" >&2\ncat {GUARD}', "exec 3>&1\necho x >&3", f"cat {GUARD} >& /dev/null", f"cat {GUARD} 2>&1 | head", "echo done >& .workspace/sandbox/tasks/t1/DEV/out.txt"), 100):
+            with self.subTest(body):
+                self.assertEqual(run(number, body), {})
 
     # --- subagents ----------------------------------------------------------------------------
 

@@ -53,7 +53,11 @@ _CD = re.compile(r"^(?:cd|pushd|chdir|set-location|push-location|sl)$", re.IGNOR
 # A separator with the white space around it. The white space in front is taken only from the beginning of a run (`(?<!\s)`): started at every character of a run of 10 000 spaces, the old pattern went over the run again from each one (3 s, and 30 000 took
 # 80 s). A separator that follows white space a match before it took (`;  ;`) is found without it: the groups are the same (a test compares them with the old pattern on random lines).
 _SPLIT = re.compile(r"((?:(?<!\s)\s*)?(?:&&|\|\||[;&|\n()])\s*)")
-_REDIRECT = re.compile(r"^(\d*>>?)(.*)$")
+_TO = re.compile(r"(<?>>?!?)")  # where a word writes a file: `>x`, `2>>x`, `hi>x`, `1<>x`, and the `!` zsh and tcsh take after the sign (`>!x` writes x)
+_TO_NAME = re.compile(r"(<?>>?)")  # the same as bash, sh, dash and ksh read it: the `!` is the first character of the file's name (`>!x` writes `!x`, `>! x` writes `!`)
+_STREAM = re.compile(r"^(?:\d+|\*|\{\w+\})$")  # what stands before the sign and is no word of the command: `2>`, `*>` (PowerShell), `{fd}>`
+_COPY = re.compile(r"^(?:\d+-?|-)$")  # what `>&` copies a stream to: no file
+_TAILS = ("", "&", "|", ";", "&|")  # the separators a shell reads as part of a redirect when they follow its `>` (`shellwords.REDIRECT_TAIL`): `>& x`, `>| x`, `>; x`, `>&| x` write x
 _VALUE = re.compile(r"^(-{0,2}[A-Za-z][\w-]*=)(.+)$")  # `of=x.json` of `dd`, `--target-directory=x`: the path is the value
 _HERE = re.compile(r"^(?:\./+)+")
 _INLINE = re.compile(r"^(?:python3?|py|node|perl|ruby)$", re.IGNORECASE)
@@ -84,12 +88,18 @@ def _join(folder: str, word: str) -> str:
     return f"{quote}{folder.rstrip('/')}/{_HERE.sub('', _bare(word))}{quote}"  # only a leading `./` goes: `./.task/x` is `.task/x`, not `task/x`
 
 
-def _moved(word: str, folder: str) -> str:
-    """One word of a command with its path written out from `folder`: the word itself, the target of a redirect (`>x`, `2>>x`) or the value of a `name=value` (`of=x`)."""
-    for shape in (_REDIRECT, _VALUE):
-        found = shape.match(word)
-        if found and found.group(2):
-            return found.group(1) + (_join(folder, found.group(2)) if _relative(found.group(2)) else found.group(2))
+def _moved(word: str, folder: str, program: bool = False, signs: Pattern[str] = _TO) -> str:
+    """One word of a command with its paths written out from `folder`: the word itself, the value of a `name=value` (`of=x`), or what stands on each side of a redirect in it (`>x`, `2>>x`, `hi>x`, `*>x`, `1<>x`, `a>b>c`).
+    `program`: the word begins a command, so what stands before its first redirect is the program and stays (`>x echo hi` has none)."""
+    if ">" in word:
+        pieces = signs.split(word)  # text, sign, text, sign, text ...: one pass, however many signs the word has
+        for index in range(0, len(pieces), 2):
+            if pieces[index] and not (index == 0 and (program or _STREAM.match(pieces[index]))) and _relative(pieces[index]):
+                pieces[index] = _join(folder, pieces[index])
+        return "".join(pieces)
+    found = _VALUE.match(word)
+    if found:
+        return found.group(1) + (_join(folder, found.group(2)) if _relative(found.group(2)) else found.group(2))
     return _join(folder, word) if _relative(word) else word
 
 
@@ -111,10 +121,10 @@ def after_cd(text: str, start: str = "") -> Optional[str]:
     out = []
     done = 0  # how much of `text` the parts in `out` stand for
     size = 0  # how much text the parts written out are
-    clobber = False  # the part before ended in `>` and a `|` followed: `>| x` writes x
+    tail: Optional[str] = None  # not None: the part before ended in `>`, and these separators came since. While they are a tail of a redirect (`_TAILS`), the next word is the file the line writes
     for part in _SPLIT.split(text):
         if not part or _SPLIT.fullmatch(part):
-            clobber = clobber and part.strip() in ("", "|")
+            tail = tail + part.strip() if tail is not None and tail + part.strip() in _TAILS else None
             out.append(part)
             done += len(part)
             continue
@@ -123,7 +133,7 @@ def after_cd(text: str, start: str = "") -> Optional[str]:
             out.append(part)
             done += len(part)
             continue
-        target_first, clobber = clobber, part.rstrip().endswith(">")
+        target_first, tail = tail, ("" if part.rstrip().endswith(">") else None)
         if _CD.match(words[0]):
             target = _bare(next((word for word in words[1:] if not word.startswith("-")), ""))
             if not target or target.startswith(("$", "%", "-")):
@@ -138,11 +148,22 @@ def after_cd(text: str, start: str = "") -> Optional[str]:
             out.append(part)
             continue
         first = words[0]
-        if target_first or _REDIRECT.match(first):  # `>x echo hi` and `echo hi >| x`: the first word is where the line writes, not a program
-            first = _moved(first, folder)
-        if size + len(part) + len(words) * len(folder) > READ_CAP:  # the most it can come to, counted before the words are written out: one part can be the whole line
+        program = target_first is None or bool(target_first == "&" and _COPY.match(first))  # `2>&1` copies a stream: the word after it is a program again
+        bang = ">!" in part or (target_first == "&" and first.startswith("!"))
+        most = len(part) + (len(words) + part.count(">")) * len(folder)  # a word is written out once, and once more for each redirect in it
+        if size + (2 * most if bang else most) > READ_CAP:  # the most it can come to, counted before the words are written out: one part can be the whole line
             raise Unread()
+        if program:
+            first = _moved(first, folder, program=True) if ">" in first else first  # `>x echo hi`, `hi>x`
+        elif target_first == "&" and first.startswith("!"):
+            first = "!" + _moved(first[1:], folder)  # `>&!x` and `>&! x` (zsh, tcsh)
+        else:
+            first = _moved(first, folder)  # `echo hi >| x`, `>& x`, `>; x`: the first word is where the line writes, not a program
         rewritten = [first] + [_moved(word, folder) for word in words[1:]]
+        if bang:  # the words above are how zsh and tcsh read a `!` after the sign. bash and sh write a file whose name begins with it: that file is added as one more redirect of the command
+            rewritten += [_moved(word, folder, program=program and index == 0, signs=_TO_NAME) for index, word in enumerate(words) if ">!" in word]
+            if not program and words[0].startswith("!") and _relative(words[0]):
+                rewritten.append(">" + _join(folder, words[0]))
         if _INLINE.match(words[0]):
             rewritten.insert(1, folder.rstrip("/") + "/")  # the script runs in that folder: its bare file names are in it
         out.append(" ".join(rewritten))

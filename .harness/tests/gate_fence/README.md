@@ -21,7 +21,7 @@ Layer 1 may be unsure, but must not be **wrong**: it stops a safe case, passes a
 
 | File | What |
 |---|---|
-| `cases/*.json` | the cases, split by area: `files`, `git`, `database`, `scripts`, `shares`, `drives`, `harness`, `system`, `folder` (the terminal is in a folder below the root, and the `..` of a path) |
+| `cases/*.json` | the cases, split by area: `files`, `git`, `database`, `scripts`, `shares`, `drives`, `harness`, `system`, `folder` (the terminal is in a folder below the root, and the `..` of a path), `redirect` (every sign a shell reads as a redirect that writes a file) |
 | `known.json` | the cases layer 1 gets wrong today, each with a reason (`{id: {"wrong": ..., "why": ...}}`) |
 | `fence_lib.py` | what the runner and the test share: loading, the rule, the lab state, how a call is judged |
 | `run.py` | the runner |

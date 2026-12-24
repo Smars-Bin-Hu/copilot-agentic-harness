@@ -44,6 +44,20 @@ class PlainRead(unittest.TestCase):
             self.assertFalse(plainread.plain(line, self.ROOT, self.ROOT), line)
 
 
+    def test_the_output_of_an_owned_read_stays_inside_through_any_redirect(self) -> None:
+        """`sqlcmd -Q "SELECT 1" >& ~/.profile` passed with no checker: the file read after `>` was `&`, a name inside the workspace. The text is also read with the sign written as `>`."""
+        root = Path(self.ROOT)
+        for sign in (">", ">>", ">|", ">&", ">!", ">>&", ">>!", ">&|", ">&!", "1>&", "1<>", ">;"):
+            for gap in (" ", ""):
+                for target in ("~/.profile", "../../x.csv", "/tmp/x.csv", "$HOME/x.csv"):
+                    self.assertFalse(plainread._redirects_ok(f"q {sign}{gap}{target}", root, self.ROOT), f"{sign}{gap}{target}")  # noqa: SLF001
+                self.assertFalse(plainread._redirects_ok(f"q {sign}{gap}out/x.csv"), f"{sign}{gap}out/x.csv")  # noqa: SLF001 - with no workspace given, any file
+        for text in ("q > out/x.csv", "q >> out/x.csv", "q >& out/x.csv", "q >! out/x.csv", "q >&out/x.csv", "q 2>&1", "q >&2", "q > /dev/null 2>&1", "q &> /dev/null", "q 2>/dev/null | head", "q > out/x.csv 2>&1"):
+            self.assertTrue(plainread._redirects_ok(text, root, self.ROOT), text)  # noqa: SLF001
+        for text in ("q 2>&1", "q >&2", "q > /dev/null 2>&1", "q 2>/dev/null | head", 'q "a >& b"'):
+            self.assertTrue(plainread._redirects_ok(text), text)  # noqa: SLF001
+
+
 class Files(unittest.TestCase):
     def test_it_reads_the_script_and_what_the_script_names_one_level_more(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

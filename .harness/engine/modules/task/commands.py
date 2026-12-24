@@ -329,7 +329,7 @@ def register_task(subparsers: Any) -> None:
     fetch.add_argument("--overwrite", action="store_true", help="take the base version again over a file already changed in DEV/")
     fetch.add_argument("--rebase", action="store_true", help="the file changed on main since it was fetched: take main as it is now (your changes in DEV/ to it are dropped; make them again)")
     fetch.add_argument("--read", action="store_true", help="only to read it: copied to READ/<repo>/<path>, never promoted, no plan needed (the code a knowledge base card is written from)")
-    delete = add("delete", "a fetched file is to be deleted in the repository", lambda a: task.delete(repo_root(), a.task, a.paths))
+    delete = add("delete", "a fetched file is to be deleted in the repository; a file the task made (not on the base branch) is taken out of DEV/", lambda a: task.delete(repo_root(), a.task, a.paths))
     delete.add_argument("paths", nargs="+", help="<repo>/<path>")
     add("diff", "what DEV/ changes against the fetched versions; writes CHANGES.diff", lambda a: task.diff(repo_root(), a.task))
     branch = add("set-branch", "set the feature branch name", lambda a: task.set_branch(repo_root(), a.task, a.branch))

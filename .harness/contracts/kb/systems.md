@@ -15,7 +15,7 @@ This is v0: the form may still change after the first real system is learned.
     system.md            what explains, at most 60 lines: what it is · Who may get in · Traps · Not known
 ```
 
-There is no index file. The systems are few, and `harness kb system` lists them from the folders.
+There is no index file. The systems are few, and `harness kb system` lists them from the folders. A system's folder holds these two files and nothing else: another file there is an error of the check.
 
 ## A system, a server, a service, a connection
 
@@ -78,7 +78,7 @@ A service is written in one of two ways:
 | --- | --- |
 | `connections[]` | The aliases of the connections that enter this service. Then `kind`, `host` and `port` are not written: the connections have them. Every connection must be listed in the connections, be of the server's environment, and be of the same type as the others of the service; where the type has `host` and `port`, they must be the same too |
 | `kind` | For a service with no connection, required: one word for what it is (`sqlserver`, `iis`, `sftp`, `share`). Any word |
-| `host`, `port` | Only with `kind`. `host` when it is not the server's name; `port` a number |
+| `host`, `port` | Only with `kind`. `host` when it is not the server's name: the name or the address alone, with no account, port or path; `port` a number |
 | `what` | One sentence: what the system uses the service for. Required with `kind` |
 | `instance` | The instance's name, when it is not the default one |
 | `version` | The product and its main version (`SQL Server 2019`), not the build. A version with no number is an error: where nobody read it or said it, the field is left out |

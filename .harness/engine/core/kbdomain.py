@@ -73,7 +73,11 @@ def read_first(root: Path, folder: Path, rows: List[Dict[str, Any]]) -> str:
 
 
 def starts_at(spec: Dict[str, Any]) -> str:
-    return listed([cut(item) for item in kbcicd.words(spec.get("entry_points")) if item.strip()])
+    found = [item.strip() for item in kbcicd.words(spec.get("entry_points")) if item.strip()]
+    if not found:
+        return ""
+    one = found[0] if len(found) == 1 and len(found[0]) <= NAME_CHARS and '"' not in found[0] else ""  # the command gets the id whole or not at all: a cut id finds nothing
+    return say("kbdomain.starts", ids=listed([cut(item) for item in found]), id=(f'"{one}"' if re.search(r"\s", one) else one) or "<id>")
 
 
 def code(spec: Dict[str, Any], domain: str) -> str:
@@ -105,6 +109,9 @@ def deployed(root: Path, rows: List[Dict[str, Any]]) -> Tuple[List[Tuple[str, Li
     found: List[Tuple[str, List[str], int]] = []
     broken: List[str] = []
     for pipe in (pipe for place in places for pipe in kbcicd.load(place)[0]):
+        if pipe.bad or not pipe.facts:  # its files cannot be read: what it deploys cannot be counted, and saying nothing would read as "no pipeline"
+            broken.append(pipe.name)
+            continue
         try:
             globs: Dict[str, Set[str]] = {}
             for step in pipe.steps:

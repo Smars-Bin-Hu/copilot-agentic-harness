@@ -63,7 +63,7 @@ class SheetTests(HarnessTestCase):
 
     def expected(self) -> list:
         return ["read first: knowledge-base/domains/Orders/architecture.md; objects: 3 (1 job, 1 sp, 1 table); one card: harness kb show <id>",
-                "starts at: job:Orders Nightly",
+                'starts at: job:Orders Nightly; harness kb show "job:Orders Nightly"',
                 f"code: shop_db@main {self.commit}; harness kb stale --domain Orders",
                 f"cicd: {SHOP}, objects deployed: 3 of 3; harness kb cicd shop-release",
                 ORDS, WHSE]
@@ -134,7 +134,7 @@ class SheetTests(HarnessTestCase):
         self.assertEqual(len(found["what"]), 200)
         self.assertTrue(found["what"].endswith("..."))
         self.assertIn("+5 more", found["lines"][0])
-        self.assertTrue(found["lines"][1].endswith("+5 more"))
+        self.assertTrue(found["lines"][1].endswith("+5 more; harness kb show <id>"))
         self.assertTrue(all(len(line) < 450 for line in found["lines"]), [len(line) for line in found["lines"]])
 
     def pipeline(self, name: str, stages: list, steps: int = 1, glob: str = "shop_db/Shop/**") -> None:
@@ -158,6 +158,26 @@ class SheetTests(HarnessTestCase):
         line = self.line_of("cicd")
         self.assertIn("objects deployed: 3 of 3", line)
         self.assertIn("odd cannot be read (harness kb check)", line)
+
+    def test_a_pipeline_whose_files_cannot_be_read_is_named(self) -> None:
+        folder = self.kb / "cicd" / "shop-release"
+        steps, facts = (folder / "steps.jsonl").read_text(encoding="utf-8"), (folder / "pipeline.json").read_text(encoding="utf-8")
+        for name, text in (("steps.jsonl", "garbage\n"), ("pipeline.json", "{bad"), ("pipeline.json", "[]")):
+            (folder / name).write_text(text, encoding="utf-8")
+            self.assertEqual(self.line_of("cicd"), "cicd: shop-release cannot be read (harness kb check); harness kb cicd <pipeline>", name)
+            (folder / "steps.jsonl").write_text(steps, encoding="utf-8")
+            (folder / "pipeline.json").write_text(facts, encoding="utf-8")
+        self.assertIn("objects deployed: 3 of 3", self.line_of("cicd"))
+
+    def test_the_entry_points_end_in_their_command(self) -> None:
+        self.spec(entry_points='["sp:Shop.dbo.load_orders"]')
+        self.assertEqual(self.line_of("starts at"), "starts at: sp:Shop.dbo.load_orders; harness kb show sp:Shop.dbo.load_orders")
+        self.spec(entry_points='["job:Orders Nightly", "sp:Shop.dbo.load_orders"]')
+        self.assertEqual(self.line_of("starts at"), "starts at: job:Orders Nightly, sp:Shop.dbo.load_orders; harness kb show <id>")
+        self.spec(entry_points=json.dumps(["job:" + "n" * 200]))  # a cut id finds nothing: the command does not carry it
+        self.assertTrue(self.line_of("starts at").endswith("; harness kb show <id>"))
+        self.spec(entry_points=json.dumps(['job:say "hi"']))
+        self.assertTrue(self.line_of("starts at").endswith("; harness kb show <id>"))
 
     def test_a_big_domain_gives_a_sheet_of_the_same_size(self) -> None:
         rows = [(f"sp:Shop.dbo.p{n}", f"type{n % 7}", f"Shop/Procs/p{n}.sql") for n in range(5000)]

@@ -201,6 +201,25 @@ class Form(SystemsCase):
         self.change(lambda facts: self.server(facts, 2).pop("evidence"), "server 3 (qat ORDSQAT01)", "evidence")
         self.change(lambda facts: self.server(facts, 3).update(level="inferred", evidence=" "), "server 4", "evidence")
 
+    def test_the_folder_holds_the_two_files_and_nothing_else(self) -> None:
+        (self.folder / "ords" / ".DS_Store").write_text("x", encoding="utf-8")
+        self.assertEqual(self.result()["errors"], [])
+        (self.folder / "ords" / "system.md.new").write_text("placeholder", encoding="utf-8")
+        (self.folder / "ords" / "notes").mkdir()
+        self.found("ORDS: ", "`notes`, `system.md.new`", "`system.json`", "`system.md`")
+
+    def test_a_host_is_a_name_and_nothing_else(self) -> None:
+        def host(value: str):
+            return lambda facts: self.server(facts, 2)["services"][0].update(host=value)
+        for value in ("sa:hunter2@ordsqat01", "ordsqat01:1450", "ordsqat01/share", "ords qat"):
+            text = self.change(host(value), "`host`", "server 3 (qat ORDSQAT01)")
+            self.assertNotIn("hunter2", text)
+        for value in ("ordsqat01.example.local", "10.20.30.40", "ORDS-QAT_01"):
+            facts = self.facts()
+            host(value)(facts)
+            self.save(facts)
+            self.assertEqual(self.result()["errors"], [], value)
+
     def test_evidence_does_not_point_into_the_task(self) -> None:
         for path in ("RUNS/DEV/ords-dev-server.txt", ".workspace/sandbox/tasks/learn/RUNS/a.txt", "RUNS\\DEV\\a.txt"):
             self.change(lambda facts: self.server(facts).update(evidence=f"read through ords-dev (saved in {path})"), "`evidence`", "server 1", "file of the task", f"(`{path}`)")
@@ -358,6 +377,22 @@ class Checking(SystemsCase):
         self.assertIn("`WHSE`", errors[0])
         self.assertIn("generic-kb-system-learn", errors[0])
 
+    def test_a_systems_list_that_cannot_be_read(self) -> None:
+        spec = self.kb / "domains" / "Orders" / "domain.yaml"
+        whole = spec.read_text(encoding="utf-8")
+        head = whole[:whole.index("systems:")]  # the sample writes `systems:` last
+        tail = ""
+        for block, said in (("systems: NOPE\n", "is not a list"), ("systems:\n  name: NOPE\n", "is not a list"), ("systems:\n  - code: NOPE\n    role: source\n", "Entry 1"),
+                            ("systems:\n  - name: ORDS\n  - system: NOPE\n", "Entry 2"), ("systems:\n  - name: 123\n", "Entry 1")):
+            spec.write_text(head + block + tail, encoding="utf-8")
+            errors = self.domain_errors()
+            self.assertEqual(len(errors), 1, (block, errors))
+            self.assertIn(said, errors[0], block)
+            self.assertIn("- name: <code>", errors[0], block)
+        for block in ("systems: []\n", "systems:\n", "systems:\n  - ORDS\n  - name: WHSE\n    role: target\n", ""):
+            spec.write_text(head + block + tail, encoding="utf-8")
+            self.assertEqual(self.domain_errors(), [], block)
+
     def test_a_system_registered_beside_the_domain(self) -> None:
         dev = self.root / "DEV"
         shutil.copytree(self.kb / "domains" / "Orders", dev / "domains" / "Orders")
@@ -368,7 +403,7 @@ class Checking(SystemsCase):
     def test_a_migrated_domain_parks_the_systems_nobody_registered(self) -> None:
         domain = {"systems": [{"name": "ORDS", "role": "processing"}, {"name": "Shop Db", "type": "SQL-Server-database", "role": "target"}, {"name": None}], "open_questions": [{"id": "q-1", "level": "unknown", "note": "n"}]}
         self.assertEqual(kbsystems.parked(self.root, domain, self.kb / "domains" / "Orders"), ["Shop Db"])
-        self.assertEqual(domain["systems"], [{"name": "ORDS", "role": "processing"}, {"name": None}])
+        self.assertEqual(domain["systems"], [{"name": "ORDS", "role": "processing"}])  # the entry with no name goes: the check would refuse it
         self.assertEqual([item["id"] for item in domain["open_questions"]], ["q-1", "system-shop-db"])
         self.assertIn("`Shop Db` (SQL-Server-database, target)", domain["open_questions"][1]["note"])
         self.assertIn("generic-kb-system-learn", domain["open_questions"][1]["note"])

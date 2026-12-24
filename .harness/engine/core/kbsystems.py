@@ -28,6 +28,7 @@ SERVER_KEYS = ("env", "name", "os", "services", "level", "evidence")
 SERVICE_KEYS = ("connections", "kind", "host", "port", "what", "instance", "version")
 CODE = re.compile(r"[A-Za-z0-9_-]+\Z")
 LEFT = re.compile(r"<[^<>\n]+>\Z")  # a value that is, as a whole, still the template's `<...>`; `<X64>` inside what a server said of itself is none
+HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")  # a name or an address, nothing with it
 TASK_FILE = re.compile(r"(?:\bRUNS|\.workspace)[/\\]\S*")  # a file of the task that wrote the record: the task's folder does not stay with the knowledge base
 LEFT_LINE = re.compile(r"^[ \t]*(?:#+[ \t]+)?<[^>\n]+>[ \t]*$", re.M)
 
@@ -150,6 +151,21 @@ def unregistered(root: Path, spec: Dict[str, Any], beside: Optional[Path] = None
     return list(dict.fromkeys(name for name in listed if name.lower() not in have))
 
 
+def unread(spec: Dict[str, Any]) -> List[str]:
+    """What `systems:` of a loaded domain.yaml holds that `named` cannot read, as errors: left alone, such an entry is a link that is silently lost."""
+    listed = spec.get("systems")
+    if listed in (None, "", []):
+        return []
+    if not isinstance(listed, list):
+        return [say("kbsystems.systems_form")]
+    return [say("kbsystems.systems_entry", number=number) for number, item in enumerate(listed, 1) if not text_of(item.get("name") if isinstance(item, dict) else item)]
+
+
+def of_domain_errors(root: Path, spec: Dict[str, Any], beside: Optional[Path] = None) -> List[str]:
+    """For the check of a domain: what is wrong with its `systems:`."""
+    return unread(spec) + [say("kbsystems.unregistered", name=name) for name in unregistered(root, spec, beside)]
+
+
 def parked(root: Path, domain: Dict[str, Any], folder: Path) -> List[str]:
     """For `kb migrate`: the form before the standard named systems freely. One that no folder registers leaves `systems:` of the migrated domain.yaml and becomes an
     open question: the domain passes the check, and the name is not lost. The names that were moved."""
@@ -161,8 +177,10 @@ def parked(root: Path, domain: Dict[str, Any], folder: Path) -> List[str]:
             said = ", ".join(part for part in (text_of(item.get("type")), text_of(item.get("role"))) if part)
             note = f"The form before the standard named the system `{name}`" + (f" ({said})" if said else "") + ". No folder under systems/ registers it: learn the system (skill `generic-kb-system-learn`), then name it in `systems:`."
             domain.setdefault("open_questions", []).append({"id": "system-" + (re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "unnamed"), "level": "unknown", "note": note})
-    if gone:
-        domain["systems"] = [item for item in domain["systems"] if not (isinstance(item, dict) and text_of(item.get("name")).lower() in gone)]
+    if isinstance(domain.get("systems"), list):  # an entry with no name goes too: it carries nothing the standard can keep, and the check refuses it
+        kept = [item for item in domain["systems"] if isinstance(item, dict) and text_of(item.get("name")) and text_of(item.get("name")).lower() not in gone]
+        if len(kept) != len(domain["systems"]):
+            domain["systems"] = kept
     return out
 
 
@@ -337,6 +355,9 @@ def check_service(env: Any, service: Dict[str, Any], where: str, listed: Dict[st
         port = service.get("port")
         if "port" in service and (not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535):
             errors.append(say("kbsystems.port", where=where, found=json.dumps(port)))
+        host = text_of(service.get("host"))
+        if host and not LEFT.match(host) and not HOST.match(host):
+            errors.append(say("kbsystems.host", where=where))  # what was written is not shown: it may hold an account
     return errors, warnings
 
 
@@ -420,6 +441,9 @@ def check_system(system: System, listed: Dict[str, Dict[str, Any]], kinds: Dict[
             errors.append(say("kbsystems.left", where=FACTS, found=left))
     found, told = check_card(system.folder / CARD)
     errors, warnings = errors + found, warnings + told
+    other = sorted(item.name for item in system.folder.iterdir() if item.name not in (FACTS, CARD) and not item.name.startswith("."))
+    if other:  # nothing reads it, and it would be written back with the two files
+        errors.append(say("kbsystems.other_file", found=", ".join(f"`{name[:60]}`" for name in other[:3]) + (" ..." if len(other) > 3 else ""), facts=FACTS, card=CARD))
     for name in (FACTS, CARD):
         path = system.folder / name
         if not path.is_file():

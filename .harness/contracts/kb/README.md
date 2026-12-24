@@ -97,7 +97,7 @@ Fixed sections, in this order, at most 300 lines: **Purpose** (what goes in, wha
 ## What does not go in
 
 - **What happened on one day**: a run, a failure, one RCA after another, who answered what. The knowledge base says what is true now. What an RCA found that stays true (a trap, a rule) goes to the card or to Traps of `architecture.md`.
-- **The state of an environment** (is a job enabled, its schedule there, the rows of a rule table). Its structure (servers, services, connections) is in [`systems/`](systems.md); its state still has no place: a task asks the user and keeps the answer in its own files.
+- **The state of an environment** (is a job enabled, its schedule there, the rows of a rule table). Its structure (servers, services, connections) is in [`systems/`](systems.md); its state is not in the knowledge base: a task reads it live through a connection, and where the agent has none (QAT, PROD) it asks the user; either way the answer stays in the task's own files.
 
 A knowledge base from before may still hold `environment.md`, `requests.md`, `exam.md` or `tasks/` in a domain. Nothing reads them; `kb check` warns while a `requests.md` has rows without an answer.
 

@@ -148,8 +148,13 @@ class SheetTests(HarnessTestCase):
         for n in range(4):
             self.pipeline(f"extra-{n}", ["DEV", "IST", "QAT", "PRD"], glob="shop_db/Shop/Tables/orders.sql")
         line = self.line_of("cicd")
-        self.assertEqual(line, f"cicd: {SHOP}, objects deployed: 3 of 3; extra-0 (DEV > IST > +1 more > PRD), objects deployed: 1 of 3; "
-                               "extra-1 (DEV > IST > +1 more > PRD), objects deployed: 1 of 3; +2 more; harness kb cicd <pipeline>")
+        self.assertEqual(line, f"cicd: {SHOP}, objects deployed: 3 of 3; extra-0 (DEV > IST > QAT > PRD), objects deployed: 1 of 3; "
+                               "extra-1 (DEV > IST > QAT > PRD), objects deployed: 1 of 3; +2 more; harness kb cicd <pipeline>")
+
+    def test_the_four_environments_are_all_named(self) -> None:
+        for names, shown in ((["DEV"], "DEV"), (["DEV", "IST", "QAT", "PRD"], "DEV > IST > QAT > PRD"), (["DEV", "IST", "QAT", "PRE", "PRD"], "DEV > IST > +2 more > PRD"),
+                             ([f"s{n}" for n in range(30)], "s0 > s1 > +27 more > s29")):
+            self.assertEqual(kbdomain.staged(names), shown)
 
     def test_a_pipeline_of_an_unexpected_form_is_named(self) -> None:
         folder = self.kb / "cicd" / "odd"

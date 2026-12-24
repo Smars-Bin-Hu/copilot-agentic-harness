@@ -17,6 +17,7 @@ from . import domainskills, kbcicd, kbstd, kbsystems, messages, miniyaml
 
 LINES = 10  # the most lines a sheet has
 SHOWN = 3  # names one line lists before it only counts ("+2 more")
+STAGES = 4  # stages of a pipeline it names: the four environments fit whole
 WHAT_CHARS = 200  # of the domain's description
 NAME_CHARS = 80  # of one id, type, repository, branch, pipeline or stage
 SYSTEM_CHARS = 440  # of one system line, its label included
@@ -41,8 +42,8 @@ def listed(items: List[str], separator: str = ", ", shown: int = SHOWN) -> str:
 
 def staged(names: List[str]) -> str:
     """The stages in their order. Too many: the first ones and the last (production is at the end), and how many are between."""
-    if len(names) > SHOWN:
-        names = names[:SHOWN - 1] + [say("kbdomain.more", count=len(names) - SHOWN), names[-1]]
+    if len(names) > STAGES:
+        names = names[:STAGES - 2] + [say("kbdomain.more", count=len(names) - STAGES + 1), names[-1]]
     return " > ".join(names)
 
 

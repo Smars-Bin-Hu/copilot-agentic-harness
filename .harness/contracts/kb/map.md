@@ -54,7 +54,7 @@ def tsql(text: str, context: dict) -> list[dict]:
 | `refs[].kind` | `calls`, `runs`, `reads`, `writes`, or a kind of the stack (`uses`, `imports`) |
 | `refs[].name` | The name as written in the file. The map resolves it over all files of all repositories |
 | `refs[].as` | Optional: the type the name must have (`package`) |
-| `dynamic` | True when the object does something known only at run time (`EXEC(@sql)`, reflection): its uses are incomplete |
+| `dynamic` | True when the object does something the extractor cannot read: known only at run time (`EXEC(@sql)`, reflection), or kept where it does not look (a command line, a script). Its uses are incomplete |
 
 An extractor that raises is counted under `failed`, and the file is left out; the map goes on.
 

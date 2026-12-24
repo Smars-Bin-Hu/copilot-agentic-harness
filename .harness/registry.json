@@ -39,6 +39,7 @@
       ".harness/tests/test_reqbinding.py",
       ".harness/tests/test_kbmigrate.py",
       ".harness/tests/test_kbmap.py",
+      ".harness/tests/test_kbmap_unseen.py",
       ".harness/tests/test_kblearn.py",
       ".harness/tests/test_thinklevel.py",
       ".harness/tests/test_thinkfacts.py",

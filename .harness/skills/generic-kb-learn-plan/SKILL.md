@@ -45,7 +45,7 @@ The aim is a **base**, not a perfect knowledge base: every card says which commi
    - `shared`: used by other domains too. Learned once in `shared/`. Ask whether it is there already.
    - `stopped_at`, `outside`: boundaries. Each gets a line in `boundaries` of `domain.yaml`.
    - `missing`: used but defined in no file. `harness kb gaps` tells whether git had it once. Each is an open question: where is its code.
-   - `dynamic`: SQL or a call known only at run time. Each object gets one open question: what value, and a read-only query the user can run (from the toolkit's `inventory/` when it has one).
+   - `dynamic`: SQL or a call known only at run time, or a script or a command line the map does not read. Each object gets one open question: what value or what it runs, and a read-only query the user can run (from the toolkit's `inventory/` when it has one).
    - `obsolete`: retired code still used. Ask whether to learn it.
    - `cycles`: objects that use each other. They are learned in one batch; say so.
    - `large`: objects of 400 lines or more. Each is a batch of its own and is read in parts; name them in the plan, they take the longest.

@@ -1,4 +1,4 @@
-"""promote can delete files: `task delete`, the plan, the run, the saved copy and the recovery."""
+"""promote can delete files: `task delete`, the plan, the run, the saved copy and the recovery. A file the task made itself is only taken out of `DEV/`."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from typing import Any, List
 
 import support  # noqa: F401  (puts the engine on sys.path)
 from modules.task import promote_target, task as task_ops
+from test_kb import KbCase
 from test_promote import BRANCH, PromoteCase, porcelain
 from support import run_git
 
@@ -108,6 +109,167 @@ class PlanAndRunTests(DeleteCase):
         self.end(first)
         two = self.dry_run(self.delete_flow(["repo_b/src/b.sql"], outputs={"repo_b/src/c.sql": "select 2;\n"}, branch="feature/other"))["plan_sha256"]
         self.assertNotEqual(one, two)
+
+
+STRAY = "repo_b/docs/system.md.new"  # a file the agent made by mistake: main does not have it
+
+
+class NewFileTests(DeleteCase):
+    """`task delete` of a file the task made itself. It used to answer "fetch it first", and `task fetch` answered "main does not have it: a new file needs no fetch"."""
+
+    def actions(self, result: Any) -> List[Any]:
+        return sorted((item["path"], item["action"]) for item in result["files"])
+
+    def test_a_file_the_task_made_is_taken_out_of_dev(self) -> None:
+        task = self.flow({"repo_b/src/a.sql": "select 1, 2;\n", STRAY: "draft\n"}, fetched=["repo_b/src/a.sql"])
+        self.assertIn((STRAY, "create"), self.actions(self.run_cli("task", "diff", "--task", task)))
+        result = self.run_cli("task", "delete", "--task", task, STRAY)
+        self.assertEqual(result["removed"], [STRAY])
+        self.assertIn("任务自己新建的文件", result["removed_note"])
+        self.assertEqual(result["deletes"], [])  # nothing is deleted in the repository
+        self.assertNotIn("next", result)  # the hint is about a rename: for a file marked for deletion only
+        self.assertFalse(self.dev(STRAY, task=task).exists())
+        self.assertEqual(self.data(task)["deletes"], [])
+        self.assertEqual([event for event in self.data(task)["events"] if event["what"] == "delete"], [])  # "marked for deletion" in the report: not said of it
+        self.assertEqual(self.actions(self.run_cli("task", "diff", "--task", task)), [("repo_b/src/a.sql", "modify")])
+        self.assertEqual(self.actions(self.dry_run(task)), [("repo_b/src/a.sql", "modify")])
+        self.assert_untouched(self.repo_b)
+
+    def test_a_fetched_file_is_marked_as_before(self) -> None:
+        task = self.flow({}, fetched=["repo_b/src/b.sql"])
+        result = self.run_cli("task", "delete", "--task", task, "repo_b/src/b.sql")
+        self.assertEqual(sorted(result), ["deletes", "next", "task"])
+        self.assertEqual((result["task"], result["deletes"]), (task, ["repo_b/src/b.sql"]))
+        self.assertIn("改名或移动", result["next"])
+        self.assertFalse(self.dev("repo_b/src/b.sql", task=task).exists())
+        self.assertEqual(self.data(task)["deletes"], ["repo_b/src/b.sql"])
+        self.assertEqual([event["detail"] for event in self.data(task)["events"] if event["what"] == "delete"], ["repo_b/src/b.sql"])
+        self.assertEqual(self.actions(self.dry_run(task)), [("repo_b/src/b.sql", "delete")])
+
+    def test_a_new_file_and_a_fetched_one_in_one_call(self) -> None:
+        task = self.flow({STRAY: "draft\n"}, fetched=["repo_b/src/b.sql"])
+        result = self.run_cli("task", "delete", "--task", task, STRAY, "repo_b/src/b.sql", STRAY)
+        self.assertEqual((result["removed"], result["deletes"]), ([STRAY], ["repo_b/src/b.sql"]))
+        self.assertIn("next", result)
+        self.assertEqual([event["detail"] for event in self.data(task)["events"] if event["what"] == "delete"], ["repo_b/src/b.sql"])
+        self.assertEqual(self.actions(self.dry_run(task)), [("repo_b/src/b.sql", "delete")])
+
+    def test_a_file_main_has_and_the_task_did_not_fetch_is_still_sent_to_fetch(self) -> None:
+        task = self.flow({"repo_b/docs/x.md": "by hand\n"}, fetched=["repo_b/src/a.sql"])
+        refused = self.refused("task", "delete", "--task", task, "repo_b/docs/x.md")
+        self.assertIn("还没有从 main 取过", refused)
+        self.assertIn("task fetch repo_b/docs/x.md", refused)
+        self.assertEqual(self.dev("repo_b/docs/x.md", task=task).read_text(encoding="utf-8"), "by hand\n")
+        self.fetch("repo_b/docs/x.md", "--overwrite", task=task)  # what the answer says to do works
+        self.assertEqual(self.run_cli("task", "delete", "--task", task, "repo_b/docs/x.md")["deletes"], ["repo_b/docs/x.md"])
+
+    def test_a_path_that_is_nowhere_is_not_sent_to_fetch(self) -> None:
+        task = self.flow({STRAY: "draft\n"}, fetched=["repo_b/src/a.sql"])
+        refused = self.refused("task", "delete", "--task", task, "repo_b/docs/nothing.md")
+        self.assertIn("没有可删的", refused)
+        self.assertNotIn("task fetch", refused)
+
+    def test_a_folder_is_not_sent_to_fetch(self) -> None:
+        """It was: "fetch it first", the fetch took the files of the folder, and the same answer came again."""
+        task = self.flow({"repo_b/newdir/one.md": "x\n"}, fetched=["repo_b/docs"])
+        for folder in ("repo_b/docs", "repo_b/src", "repo_b/newdir"):  # main has it and its files are fetched; main has it; the task made it
+            refused = self.refused("task", "delete", "--task", task, folder)
+            self.assertIn("是文件夹", refused, folder)
+            self.assertNotIn("task fetch", refused, folder)
+        self.assertTrue(self.dev("repo_b/docs/x.md", task=task).is_file())
+        self.assertEqual(self.run_cli("task", "delete", "--task", task, "repo_b/newdir/one.md", "repo_b/docs/x.md")["removed"], ["repo_b/newdir/one.md"])
+        self.assertEqual(self.data(task)["deletes"], ["repo_b/docs/x.md"])
+
+    def test_a_repository_the_task_has_not_read_yet(self) -> None:
+        task = self.flow({"repo_a/stray.sql": "x\n", "repo_a/a.sql": "select 9, 1;\n"}, fetched=[])
+        self.assertEqual(self.data(task)["targets"], {})  # no commit is fixed: main is asked as it is now
+        self.assertIn("还没有从 main 取过", self.refused("task", "delete", "--task", task, "repo_a/a.sql"))
+        self.assertTrue(self.dev("repo_a/a.sql", task=task).is_file())
+        self.assertEqual(self.run_cli("task", "delete", "--task", task, "repo_a/stray.sql")["removed"], ["repo_a/stray.sql"])
+        self.assertEqual(self.data(task)["targets"], {})  # and the look fixes none
+
+    def test_one_bad_path_changes_nothing(self) -> None:
+        task = self.flow({STRAY: "draft\n"}, fetched=["repo_b/src/b.sql"])
+        self.assertIn("没有可删的", self.refused("task", "delete", "--task", task, "repo_b/src/b.sql", STRAY, "repo_b/docs/nothing.md"))
+        self.assertTrue(self.dev("repo_b/src/b.sql", task=task).is_file())
+        self.assertTrue(self.dev(STRAY, task=task).is_file())
+        self.assertEqual(self.data(task)["deletes"], [])
+
+    def test_a_dry_run_made_before_no_longer_stands(self) -> None:
+        task = self.flow({"repo_b/src/a.sql": "select 1, 2;\n", STRAY: "draft\n"}, fetched=["repo_b/src/a.sql"])
+        self.assertIn((STRAY, "create"), self.actions(self.dry_run(task)))
+        self.run_cli("task", "delete", "--task", task, STRAY)
+        self.assertEqual(self.request(task)["promote"]["state"], "none")  # the plan the person would approve listed the file
+
+    def test_a_fetched_file_named_in_other_letters_is_not_taken_for_a_new_one(self) -> None:
+        """A Mac and Windows find `docs/X.md` when the file is `docs/x.md`: the copy of a fetched file, with the work in it, would go as "a file the task made"."""
+        task = self.flow({"repo_b/docs/x.md": "the work\n"}, fetched=["repo_b/docs/x.md"])
+        self.assertIn("没有可删的", self.refused("task", "delete", "--task", task, "repo_b/docs/X.md"))
+        self.assertEqual(self.dev("repo_b/docs/x.md", task=task).read_text(encoding="utf-8"), "the work\n")
+        self.assertEqual(self.data(task)["deletes"], [])
+
+    def test_after_the_write_back_a_new_file_stays(self) -> None:
+        """It is committed on the branch by then: "no longer written back" would not be true."""
+        task = self.flow({"repo_b/src/a.sql": "select 1, 2;\n", STRAY: "draft\n"}, fetched=["repo_b/src/a.sql"])
+        self.promote_for_real(task)
+        self.assertEqual(self.request(task)["promote"]["state"], "done")
+        self.assertIn("已经 promote 过", self.refused("task", "delete", "--task", task, STRAY))
+        self.assertTrue(self.dev(STRAY, task=task).is_file())
+
+    def test_what_main_has_as_a_link_is_not_sent_to_fetch(self) -> None:
+        """`task fetch` refuses a link or a submodule: "fetch it first" was a circle here too."""
+        try:
+            (self.repo_b / "src" / "link.sql").symlink_to("a.sql")
+        except (OSError, NotImplementedError):
+            self.skipTest("this machine makes no links")
+        run_git(self.repo_b, "add", "-A")
+        run_git(self.repo_b, "commit", "-qm", "a link")
+        task = self.flow({"repo_b/src/link.sql": "by hand\n"}, fetched=[])
+        refused = self.refused("task", "delete", "--task", task, "repo_b/src/link.sql")
+        self.assertIn("不是普通文件", refused)
+        self.assertNotIn("task fetch", refused)
+        self.assertTrue(self.dev("repo_b/src/link.sql", task=task).is_file())
+
+    def test_a_link_in_dev_goes_and_what_it_points_at_stays(self) -> None:
+        task = self.flow({"repo_b/src/new.sql": "select 3;\n"}, fetched=[])
+        outside = self.root / "outside.txt"
+        outside.write_text("keep\n", encoding="utf-8")
+        outside.chmod(0o444)
+        self.addCleanup(outside.chmod, 0o644)  # the folder of the test is deleted afterwards
+        try:
+            self.dev("repo_b/to-file", task=task).symlink_to(outside)
+            self.dev("repo_b/to-nothing", task=task).symlink_to(self.root / "nothing-there")
+        except (OSError, NotImplementedError):
+            self.skipTest("this machine makes no links")
+        result = self.run_cli("task", "delete", "--task", task, "repo_b/to-file", "repo_b/to-nothing")
+        self.assertEqual(result["removed"], ["repo_b/to-file", "repo_b/to-nothing"])
+        for name in ("repo_b/to-file", "repo_b/to-nothing"):
+            self.assertFalse(self.dev(name, task=task).is_symlink(), name)
+        self.assertEqual(outside.read_text(encoding="utf-8"), "keep\n")
+        self.assertEqual(outside.stat().st_mode & 0o222, 0)  # still read-only: nothing was done through the link
+
+    def test_a_link_out_of_dev_is_not_followed(self) -> None:
+        task = self.flow({"repo_b/src/new.sql": "select 3;\n"}, fetched=[])
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "victim.txt").write_text("keep\n", encoding="utf-8")
+        try:
+            self.dev("repo_b/out", task=task).symlink_to(outside, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("this machine makes no links")
+        self.assertIn("没有可删的", self.refused("task", "delete", "--task", task, "repo_b/out/victim.txt"))
+        self.assertEqual((outside / "victim.txt").read_text(encoding="utf-8"), "keep\n")
+
+
+class KnowledgeBaseTests(KbCase):
+    def test_a_stray_file_of_a_kb_task_is_taken_out(self) -> None:
+        """Where it was seen: a `kb` task, the knowledge base as the repository."""
+        stray = "kb/systems/ords/system.md.new"
+        self.kb_task({"kb/orders/delay.md": "new\n", stray: "placeholder\n"}, ["kb/orders/delay.md"])
+        self.assertEqual(self.run_cli("task", "delete", stray)["removed"], [stray])
+        self.assertFalse(self.dev(stray).exists())
+        plan = self.run_cli("task", "promote", "--dry-run")
+        self.assertEqual([(item["path"], item["action"]) for item in plan["files"]], [("kb/orders/delay.md", "modify")])
 
 
 class RecoveryTests(DeleteCase):

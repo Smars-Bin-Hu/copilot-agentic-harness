@@ -1325,6 +1325,29 @@ Your company's repositories hold skills, and you have your own on your computer.
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
 
+## 2.0.33 (2026-12-24)
+
+Holds 1.9.55, and the fixes on main since then that have no 1.x release yet. The gate's files changed: accept the guardrail files again after the upgrade.
+
+After the upgrade, run `harness kb check`: a `domain.yaml` that names a system nobody registered is an error now. Learn the system, or take its line out.
+
+### Added
+
+- **Systems in the knowledge base.** A system is one business system: which server it has in each environment, the operating system, the services on it with their ports, the connection that reaches each one, and who may get in. Say "learn the system ORDS" to the agent: it reads the servers it can enter with one read-only query each, asks you for the rest, and writes the record after your approval. `harness kb system` lists them; `harness kb system <code> [--env ist]` shows one ([the form](../.harness/contracts/kb/systems.md)).
+- **One page to start from for a domain.** `harness kb domain <domain>` answers in about ten lines: its pages, repositories, pipelines, systems and connections, each line with the command that goes one level deeper. `task set-domain` and `task new --domain` give the same lines, and opening a task with a domain points at them.
+- `harness kb check` reads the systems too: a system that is not registered, a connection that does not exist or belongs to another environment, a field the form does not have.
+
+### Fixed
+
+- **`harness kb show` with several objects of one name** gives ids you can ask again as they stand. They carried the domain's name, so asking again found nothing.
+- **A connection that failed is no longer shown as reached**, and a failure word in the data of a good answer (a job message "Login failed ...") no longer counts as a failure.
+- **Two false refusals of the gate**: a word such as `env` in a quoted search pattern, and a `harness` command mentioned in a note the agent writes. `bash -c 'env'` is refused now.
+- **A script can no longer write the files only the harness writes**, such as a task's own approvals, or a guardrail file named with backslashes.
+- `harness task delete` removes a file the task made itself by mistake, instead of sending the agent to `task fetch` and back.
+- `harness task new --domain` no longer asks for the domains it just set.
+- The sample SQL Server toolkit no longer loses what some job steps and packages do, or puts it on the wrong job. What it cannot read is marked.
+- A task's text can no longer pass for instructions to the super agent.
+
 ## 2.0.32 (2026-12-22)
 
 Holds 1.9.55. On this line the Test page's checks, a skipped environment and the gate's reasons are drawn as Markdown too; a command, an error and the gate's whole text stay as they are.

@@ -94,7 +94,19 @@ class Show(HarnessTestCase):
             self.assertEqual([item["id"] for item in self.show(name)["objects"]], ["sp:Shop.dbo.load_orders"], name)
         self.assertEqual(self.show("dbo.run_rule_12")["objects"][0]["id"], "family:rules")
         found = self.show("load")
-        self.assertEqual((found["objects"], found["several"][0]["total"], found["several"][0]["ids"]), ([], 2, ["sp:Shop.dbo.load_orders (orders)", "sp:Shop.dbo.load_all (orders)"]))
+        self.assertEqual((found["objects"], found["several"][0]["total"], found["several"][0]["ids"]), ([], 2, {"sp:Shop.dbo.load_orders": "orders", "sp:Shop.dbo.load_all": "orders"}))
+
+    def test_an_id_of_the_answer_is_asked_as_it_stands(self) -> None:
+        """An agent copied `sp:Shop.dbo.load_orders (Orders)` out of the answer, was told there is no such card, and searched the files."""
+        stock = self.folder.parent / "stock"
+        (stock / "objects").mkdir(parents=True)
+        (stock / "domain.yaml").write_text("schema_version: 1\ndomain: stock\n", encoding="utf-8")
+        rows = [self.row("sp:Shop.dbo.load_orders", "a/load orders.sql"), {**self.row("sp:Shop.dbo.load_all", "a/all.sql"), "id": "sp:Stock.dbo.load_orders"}]
+        (stock / "objects" / "index.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        ids = self.show("load_orders")["several"][0]["ids"]
+        self.assertEqual(ids, {"sp:Shop.dbo.load_orders": "orders, stock", "sp:Stock.dbo.load_orders": "stock"})
+        for ident in ids:
+            self.assertEqual({item["id"] for item in self.show(ident)["objects"]}, {ident})
 
     def test_several_names_and_one_that_is_not_there(self) -> None:
         found = self.show("load_all", "nope", "load_orders")

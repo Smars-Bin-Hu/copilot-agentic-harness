@@ -143,7 +143,7 @@ def check_session(root: Path, session_id: str, surface: str) -> None:
             raise CommandError(say("task.session.admin"))
 
 
-def next_text(root: Path, task: str, data: Dict[str, Any], left: str) -> str:
+def next_text(root: Path, task: str, data: Dict[str, Any], left: str, name_domains: bool = True) -> str:
     tier = data.get("tier") or "medium"
     text = say("task.next.fix" if data.get("kind") == "fix" else "task.next.test", task=task) if data.get("kind") in tasks.NO_REQ_KINDS else say(f"task.next.{tier}", task=task)  # a fix and a test have their own words (no REQ.md)
     if data.get("kind") == "qa" and tier == "light":  # a Q&A ends when it is answered: no task left waiting on the board
@@ -156,7 +156,7 @@ def next_text(root: Path, task: str, data: Dict[str, Any], left: str) -> str:
         text += say("task.next.switched", other=left, other_name=task_ops.name_of(left))
     text += attached_note(root, task)
     if not data.get("domains"):
-        known = domainskills.domains(root)
+        known = domainskills.domains(root) if name_domains else []  # `task new --domain` sets them in the same command: its answer does not ask for them
         if known:  # the knowledge base has domains: the agent names the task's, so their skills reach it
             text += say("domain.next.name", domains=", ".join(known), task=task_ops.name_of(task))
     return text
@@ -176,15 +176,15 @@ def attached_note(root: Path, task: str) -> str:
     return say("task.next.attached", paths=paths)
 
 
-def attach(root: Path, task: str, session_id: str, surface: str, kind: str = "", tier: str = "") -> Dict[str, Any]:
+def attach(root: Path, task: str, session_id: str, surface: str, kind: str = "", tier: str = "", name_domains: bool = True) -> Dict[str, Any]:
     result = task_ops.attach(root, task, session_id, surface, kind=kind, tier=tier)
     data = task_ops.read(root, task)
-    result["next"] = next_text(root, task, data, result.get("left_open", ""))
+    result["next"] = next_text(root, task, data, result.get("left_open", ""), name_domains)
     result["read_first"] = f"{task}/{tasks.TASK_FILE}"
     return result
 
 
-def new(root: Path, raw_name: str, kind: str, tier: str, session_id: str, surface: str = "vscode") -> Dict[str, Any]:
+def new(root: Path, raw_name: str, kind: str, tier: str, session_id: str, surface: str = "vscode", name_domains: bool = True) -> Dict[str, Any]:
     name = clean_name(raw_name)
     tier = board_tier(root, name, kind) or tier or tasks.DEFAULT_TIER[kind]  # the person's Quick switch in New task wins over the agent's --tier
     task = f"{tasks.TASKS_DIR}/{name}"
@@ -193,7 +193,7 @@ def new(root: Path, raw_name: str, kind: str, tier: str, session_id: str, surfac
     check_session(root, session_id, surface)
     tasks.task_dir(root, task).mkdir(parents=True)
     made = add_files(root, task, tier, kind)
-    result = attach(root, task, session_id, surface, kind, tier)
+    result = attach(root, task, session_id, surface, kind, tier, name_domains)
     result["made"] = made
     chosen = take_start(root, name)  # 1.9.2 (N2): what the person chose in the board's New task form is on the task before the agent's next call
     if chosen:

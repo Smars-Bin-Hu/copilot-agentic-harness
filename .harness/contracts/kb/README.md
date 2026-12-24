@@ -13,6 +13,7 @@ The form every domain of a knowledge base takes, so that code can check it and f
   company/                   the company's own content, not for one domain: company.json, standards/, skills/, instructions/, tools/ (`packs.json` names the factory tool packs it turns on; `connections.json`; `computer.json`, the recipe for each colleague's computer; `packs/<name>/` for packs it wrote, never named like a factory pack) (`harness company`; 03 Configure). Skills are read where they are kept, not copied to `.github/skills/` (`.github/instructions/skills.instructions.md`): `<prefix>-<name>` is a company SOP in `company/skills/`; a pack's skills keep the pack's name (`<pack>-<name>`) in the pack
   shared/                    what several domains use (a framework, shared tables), written once
   cicd/                      how the code gets to each environment, one folder per pipeline: [cicd.md](cicd.md)
+  systems/                   where it runs, one folder per business system: the server of each environment, its services and connections: [systems.md](systems.md)
   domains/<domain>/
     domain.yaml              who the domain is (below). It lists no objects
     architecture.md          read first by every task of the domain (below)
@@ -47,8 +48,8 @@ shared: [<file under shared/>, ...]
 excluded:                     # left out on purpose
   - name: <id or name>
     note: <why>
-systems:                      # optional
-  - name: <system>
+systems:                      # optional; each name is the code of a system registered in systems/ ([systems.md](systems.md)): `harness kb check` reports another as an error
+  - name: <system code>
     role: source | processing | target
     level: <level>
 files:                        # name -> path in the domain folder
@@ -96,7 +97,7 @@ Fixed sections, in this order, at most 300 lines: **Purpose** (what goes in, wha
 ## What does not go in
 
 - **What happened on one day**: a run, a failure, one RCA after another, who answered what. The knowledge base says what is true now. What an RCA found that stays true (a trap, a rule) goes to the card or to Traps of `architecture.md`.
-- **The state of an environment** (is a job enabled, its schedule there, the rows of a rule table). There is no place for it in this version: a task asks the user and keeps the answer in its own files.
+- **The state of an environment** (is a job enabled, its schedule there, the rows of a rule table). Its structure (servers, services, connections) is in [`systems/`](systems.md); its state is not in the knowledge base: a task reads it live through a connection, and where the agent has none (QAT, PROD) it asks the user; either way the answer stays in the task's own files.
 
 A knowledge base from before may still hold `environment.md`, `requests.md`, `exam.md` or `tasks/` in a domain. Nothing reads them; `kb check` warns while a `requests.md` has rows without an answer.
 

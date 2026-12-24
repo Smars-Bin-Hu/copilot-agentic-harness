@@ -159,6 +159,11 @@ def next_text(root: Path, task: str, data: Dict[str, Any], left: str, name_domai
         known = domainskills.domains(root) if name_domains else []  # `task new --domain` sets them in the same command: its answer does not ask for them
         if known:  # the knowledge base has domains: the agent names the task's, so their skills reach it
             text += say("domain.next.name", domains=", ".join(known), task=task_ops.name_of(task))
+    else:
+        from core import kbdomain  # noqa: PLC0415 - only a task with domains loads it
+
+        sentence = kbdomain.pointer(root, data["domains"])
+        text += f" {sentence}" if sentence else ""
     return text
 
 
@@ -394,7 +399,9 @@ def set_domains(root: Path, raw_task: str, names: List[str]) -> Dict[str, Any]:
         data["domains"] = wanted
         task_ops.note(data, "domain", ", ".join(wanted) or "-")
     found = domainskills.skills(root, wanted)
-    result = {"task": task, "domains": wanted, "skills": found, "next": say("domain.next" if found else "domain.next.none")}
+    from core import kbdomain  # noqa: PLC0415 - only the command that sets domains loads it
+
+    result = {"task": task, "domains": wanted, "skills": found, "next": say("domain.next" if found else "domain.next.none"), "overview": kbdomain.overview(root, wanted)}
     news, described = skill_news_of(root, facts_before, data)  # what fits now and did not before: in the answer of the command that set the domain
     if news:
         result["skills_new"] = news

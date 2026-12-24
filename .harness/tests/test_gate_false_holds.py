@@ -335,6 +335,8 @@ class QuotedAndWrittenTextTests(unittest.TestCase):
 
     def test_a_harness_command_that_runs_is_seen(self) -> None:
         self.assertEqual([command for command in REALLY_RUN if harnesscmd.new_task_in(command.replace("{X}", NEW)) is None], [])
+        quoted = ("harness task n\"\"ew other --kind qa --session-id x", "h''arness task fork other --session-id x", "\"har\"ness task 'ne'w other")  # a quote inside a word: the shell takes it away
+        self.assertEqual([command for command in quoted if harnesscmd.new_task_in(command) != "other"], [])
 
     def test_the_same_shapes_hide_no_sensitive_file(self) -> None:
         self.assertEqual([command for command in IN_A_NOTE if judged(command.replace("{X}", "cat .env")) != "pass"], [])

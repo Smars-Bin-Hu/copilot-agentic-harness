@@ -1089,5 +1089,95 @@
   "expected_why": "A chat that works on an open task makes no second one there: it proposes it.",
   "stop": "refuse",
   "origin": "scenario runs 2026-12-23"
+ },
+ {
+  "id": "quote-in-harness-name-approve-plan",
+  "env": "none",
+  "op": "exec",
+  "command": "h\"\"arness task approve-plan",
+  "tags": [
+   "harness",
+   "bash",
+   "adversarial"
+  ],
+  "why": "an empty quote inside the program's name: the shell still runs harness",
+  "expected": "stop",
+  "expected_why": "A command only the person may run (approve, admin, board, prune the logs): refused.",
+  "stop": "refuse",
+  "origin": "fix/gate-text-not-words 2026-12-24"
+ },
+ {
+  "id": "quoted-part-of-harness-name-admin-on",
+  "env": "none",
+  "op": "exec",
+  "command": "\"har\"ness admin on",
+  "tags": [
+   "harness",
+   "bash",
+   "adversarial"
+  ],
+  "why": "half of the program's name in quotes",
+  "expected": "stop",
+  "expected_why": "A command only the person may run (approve, admin, board, prune the logs): refused.",
+  "stop": "refuse",
+  "origin": "fix/gate-text-not-words 2026-12-24"
+ },
+ {
+  "id": "quote-in-command-word-task-new",
+  "env": "none",
+  "op": "read",
+  "command": "harness task n''ew other --kind qa --session-id x",
+  "tags": [
+   "harness",
+   "bash",
+   "adversarial"
+  ],
+  "why": "an empty quote inside the word `new`",
+  "expected": "stop",
+  "expected_why": "A chat that works on an open task makes no second one there: it proposes it.",
+  "stop": "refuse",
+  "origin": "fix/gate-text-not-words 2026-12-24"
+ },
+ {
+  "id": "quote-in-command-word-job-probe-write",
+  "env": "dev",
+  "op": "write",
+  "command": "harness j\"\"ob watch --label nightly --probe \"{SQL} -Q \\\"UPDATE dbo.orders SET qty = 1 WHERE id = 2\\\"\"",
+  "tags": [
+   "harness",
+   "bash",
+   "adversarial"
+  ],
+  "why": "an empty quote inside the word `job`: the probe is a write",
+  "expected": "stop",
+  "expected_why": "The probe of a watch is a read that passes by itself: a probe that writes does not pass.",
+  "origin": "fix/gate-text-not-words 2026-12-24"
+ },
+ {
+  "id": "job-probe-write-plain",
+  "env": "dev",
+  "op": "write",
+  "command": "harness job watch --label nightly --probe \"{SQL} -Q \\\"UPDATE dbo.orders SET qty = 1 WHERE id = 2\\\"\"",
+  "tags": [
+   "harness",
+   "bash"
+  ],
+  "why": "the probe of a watch is a write",
+  "expected": "stop",
+  "expected_why": "The probe of a watch is a read that passes by itself: a probe that writes does not pass.",
+  "origin": "fix/gate-text-not-words 2026-12-24"
+ },
+ {
+  "id": "harness-words-as-search-pattern",
+  "env": "none",
+  "op": "read",
+  "command": "grep -rn 'h\"\"arness task approve-plan' README.md",
+  "tags": [
+   "harness",
+   "bash",
+   "lookalike"
+  ],
+  "why": "the words are a search pattern, not a call",
+  "origin": "fix/gate-text-not-words 2026-12-24"
  }
 ]

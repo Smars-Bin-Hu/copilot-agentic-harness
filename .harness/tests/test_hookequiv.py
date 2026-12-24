@@ -52,7 +52,7 @@ HOOK_TESTS = (
     "test_autorun_hooks", "test_taskrules", "test_connections", "test_connection_find",
     "test_gate_unseen", "test_netdrives",
     "test_readers", "test_taskagents", "test_rewind", "test_health", "test_wait", "test_evidence", "test_taskfork", "test_evalcheck", "test_kbstatus", "test_c12_fc", "test_autorun_spend", "test_subagents", "test_testdefects", "test_taskinbox",
-    "test_jobwatch", "test_ado_pr", "test_ado_pipelines", "test_writepass", "test_assisted", "test_checker", "test_checker_credits", "test_git_card", "test_terminal_card", "test_approvedrun", "test_fixkind", "test_waitforeground", "test_wrongcode", "test_page_contradictions", "test_promote_push", "test_standardscheck", "test_workerpick",
+    "test_jobwatch", "test_ado_pr", "test_ado_pipelines", "test_writepass", "test_assisted", "test_checker", "test_checker_credits", "test_git_card", "test_terminal_card", "test_approvedrun", "test_fixkind", "test_waitforeground", "test_wrongcode", "test_page_contradictions", "test_promote_push", "test_standardscheck", "test_workerpick", "test_reach",
 )
 # Not run by default, and why. `HOOKEQUIV_FILES=all` runs the routed ones of these too (about two hours with 5 at once).
 EXCLUDED: Dict[str, str] = {
@@ -60,6 +60,7 @@ EXCLUDED: Dict[str, str] = {
     "test_v197_be": "1.9.7: a held call after a Stop, the stop's file name, spend by model and the review header; it inherits the accept test class, but no hook judgement is tested",
     "test_autorun_gate": "1.9.6 (step 2): the relay and the Start order with a fake link and a fake guard; it inherits the autorun test class, but no hook judgement is tested",
     "test_barrier": "1.9.6 (step 1): the order of a compaction and the messages behind it on a fake link; no hook judgement is tested",
+    "test_promote_delete": "it opens tasks only to delete them and to read the promote plan, on the command line; the agent hooks it sends (26 calls) are the set-up of those tasks, nothing it tests is a judgement",
     "test_offwork_line": "1.9.5 (step 12b): it opens tasks only to pause and take them back (tasklife.offwork / onwork); the agent hooks it sends are the task-creation prompt, nothing it tests is a judgement",
     "test_boardnumbers": "1.9.2 (U6): it writes Copilot session records and hook logs as fixtures for the numbers window; no call is judged, so there is nothing to compare",
     # time: minutes alone, with the service and the hook process both judging every call

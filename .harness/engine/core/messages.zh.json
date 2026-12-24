@@ -6059,6 +6059,7 @@
   "gate.external.unpinned.why.unknown": "`{value}` 不是任何连接的地址。gate 把这几种写法当作同一台服务器：大小写不同、前面加 `tcp:`、`host:port` 写成 `host,port`、主机名后面多一个点、端口前面多几个 0、没写端口（默认端口）。别的名字、IP 数字写法、用 `localhost` 代替有名字的主机、管道名、共享内存名，它不当作同一台。",
   "gate.external.same_line": "这一行里的另一条命令可能改动这条调用读的脚本文件（`-i`），所以 gate 不知道调用实际会执行什么。把改文件和 sqlcmd 分成两次调用：这样 gate 读到的就是 sqlcmd 运行时的文件。",
   "gate.external.blocked": "这条调用被拒绝。{reason}\n命令：{call}\n照上面那句说的做是允许的，也是期望的。不要去找这里没写的办法。如果不适用，就停下来告诉用户原因：由用户决定。",
+  "gate.external.joined": "gate 读不出 `{word}`：它把几个选项连写在一个词里，其中可能有指定服务器、文件或语句的选项。把每个选项单独写成一个词（写 `-W -o out.txt`，不写 `-Wo out.txt`），选项的值写在空格后面（写 `-d SalesDW`，不写 `-dSalesDW`）。",
   "gate.external.hidden.iex": "`Invoke-Expression`（`iex`）会运行这一行里看不到的文字，gate 没法判断。把命令本身写明白，直接写在这一行里。",
   "gate.external.hidden.pipe": "这一行把文字通过管道交给 shell 或解释器（或者用了 `source <( ... )`），gate 读不到那段文字，比如 `base64 -d | sh`。把命令本身写明白，直接写在这一行里，一次一条。",
   "gate.external.hidden.start": "`Start-Process {program}` 把 `{program}` 的调用藏了起来，而 gate 要判断这个程序。直接运行 `{program}`，写明白在这一行里。",

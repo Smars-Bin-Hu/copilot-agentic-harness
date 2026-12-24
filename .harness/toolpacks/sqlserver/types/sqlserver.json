@@ -81,8 +81,8 @@
   "test": "sqlcmd -S {host},{port} {auth} -C -l 5 -h -1 -W -Q \"SET NOCOUNT ON; SELECT SUSER_SNAME()\"",
   "call": "sqlcmd -S {host},{port} {auth} -C -d {database} -Q \"<statement>\"",
   "expect": "^\\s*(\\S+)\\s*$",
-  "denied": "Login failed|Cannot generate SSPI context|The login is from an untrusted domain",
-  "down": "TCP Provider|Named Pipes Provider|Login timeout expired|Cannot open server|network-related or instance-specific error|unable to open tcp connection|no such host|no instance matching|unable to get instances from|connection refused|i/o timeout",
+  "denied": "(?:Sqlcmd: Error:|mssql:)[\\s\\S]{0,120}?(?:Login failed|Cannot generate SSPI context|The login is from an untrusted domain)|Msg 18456,",
+  "down": "Sqlcmd: Error:[\\s\\S]{0,120}?(?:TCP Provider|Named Pipes Provider|Login timeout expired|Cannot open server|network-related or instance-specific error)|mssql:[\\s\\S]{0,120}?Cannot open server|unable to open tcp connection with host|(?:read|write) tcp \\S+ i/o timeout|lookup \\S+(?: on \\S+)?: (?:no such host|i/o timeout|server misbehaving)|no instance matching '|unable to get instances from Sql Server Browser|TLS Handshake failed: |(?:^|\\n)EOF\\r?\\nEOF",
   "verbs": [
     {
       "pattern": "\\btruncate[\\s\\x00-\\x20]+table[\\s\\x00-\\x20]+(?!#\\w)|\\bdrop[\\s\\x00-\\x20]+(?!(?:procedure|proc|view|function|trigger|synonym)\\b)(?!table[\\s\\x00-\\x20]+(?:if[\\s\\x00-\\x20]+exists[\\s\\x00-\\x20]+)?#\\w+[\\s\\x00-\\x20]*(?:;|$))\\w+|\\b(?:kill|shutdown|restore)\\b",

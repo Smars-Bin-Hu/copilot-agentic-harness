@@ -84,7 +84,7 @@ def _guard_text(policy: Dict[str, Any], admin: bool = False, roots: Optional[Lis
         elif plain in guardrails.ROOT_ONLY_GUARDRAILS:
             rooted.append(plain)
         elif plain and not plain.startswith(("*", "!")) and "*" not in plain:
-            (parts if "/" in plain or plain.startswith(".") else exact).append(re.escape(plain).replace(r"\/", r"[\\/]+"))
+            (parts if "/" in plain or plain.startswith(".") else exact).append(re.escape(plain).replace("/", SEPARATOR))  # `re.escape` leaves `/` as it is: the old `.replace(r"\/", ...)` changed nothing, and `.vscode\settings.json` in a script was not seen (2026-12-23)
     for folder in guardrails.home_folders():  # a folder `HARNESS_INTEGRITY_DIR` names, written by its full path
         parts.append(re.escape(folder).replace(r"\/", r"[\\/]+"))
     body = "(?:" + "|".join(parts) + ")(?![\\w-])" if parts else ""

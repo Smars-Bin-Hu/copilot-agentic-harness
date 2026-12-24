@@ -677,6 +677,21 @@ class ScriptRunTests(ListedCase):
             with self.subTest(name):
                 self.runs("bash " + self.script(name, text))
 
+    def test_a_guardrail_path_written_with_backslashes_is_seen(self) -> None:
+        """`re.escape` leaves `/` as it is, so the script reader's `.replace(r"\\/", ...)` changed nothing: a guardrail path with a folder in it that `EXTRA` does not name (`.vscode\\settings.json`, `.vscode\\mcp.json`,
+        `.github\\extensions\\...`) was not seen when a script wrote it the Windows way (2026-12-23)."""
+        from modules.gate import builtin, scriptcheck
+
+        for index, place in enumerate((".vscode\\settings.json", ".vscode\\mcp.json", ".github\\extensions\\harness\\extension.mjs", ".github\\hooks\\harness.json", ".harness\\policies\\gate.json")):
+            with self.subTest(place):
+                path = self.script(f"b{index}.ps1", f"Set-Content -Path {place} -Value x\n")
+                self.assertIn(path, self.refused(f"pwsh -File {path}"))
+                path = self.script(f"b{index}.py", f'open(r"{place}", "w").write("x")\n')
+                self.assertIn(path, self.refused(f"python3 {path}"))
+        names = scriptcheck.names_of(builtin.policy())
+        for place in (".vscode\\launch.json", ".vscode\\settings.jsonc", ".github\\workflows\\ci.yml", "src\\.vscode-notes\\a.txt"):
+            self.assertIsNone(scriptcheck.written_guard(f"Set-Content -Path {place} -Value x\n", names, True), place)
+
     def test_the_words_exist_in_both_languages(self) -> None:
         both_languages(self, "gate.script.refused", "gate.script.owned")
 

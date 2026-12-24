@@ -30,8 +30,8 @@ So a connection named `ords-dev` stands for neither the system nor the server: i
 
 1. `harness kb domain <domain>`: the systems of a domain, a line each, with the servers and connections of each environment.
 2. `harness kb system`: every system, a line each.
-3. `harness kb system <code>`: one system: for each environment the server, its operating system, its services and their connections. `--env ist`: one environment only.
-4. `systems/<code>/system.md`: who may get in, and the traps.
+3. `harness kb system <code>`: one system: for each environment the server, its operating system, its services and their connections; and who may get in (that section of `system.md`, repeated). `--env ist`: one environment only.
+4. `systems/<code>/system.md`: the traps, and what is not known.
 5. `harness connections find <alias>`: the call line of a connection.
 
 Do not open `system.json` to find an address: a service that has a connection does not repeat its host and port. The command joins the two.

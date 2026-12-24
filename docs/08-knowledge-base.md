@@ -41,7 +41,7 @@ The form is fixed and checked by `harness kb check`: the [standard](../.harness/
 
 `harness kb domain <domain>` is one sheet of a domain: the page to read first, where its work starts, the code it was learned from, the pipelines that deploy it, and its systems with the server and the connections of each environment. Each line ends in the next command where there is one, so the agent goes deeper only when the work needs it. The sheet comes with the answer when a task's domains are set.
 
-`harness kb system` lists the systems; `harness kb system <code>` gives, for each environment (`--env` for one), the server, its operating system, its services and the connections into them. `systems/` holds only the structure, not the state of an environment. The skill `generic-kb-system-learn` writes it, in a `kb` task. A name under `systems:` of a `domain.yaml` is the code of a system registered there: `harness kb check` reports a name nobody registered as an error. The form: [systems.md](../.harness/contracts/kb/systems.md).
+`harness kb system` lists the systems; `harness kb system <code>` gives, for each environment (`--env` for one), the server, its operating system, its services and the connections into them, and who may get in. `systems/` holds only the structure, not the state of an environment. The skill `generic-kb-system-learn` writes it, in a `kb` task. A name under `systems:` of a `domain.yaml` is the code of a system registered there: `harness kb check` reports a name nobody registered as an error. The form: [systems.md](../.harness/contracts/kb/systems.md).
 
 ## The road, step by step
 

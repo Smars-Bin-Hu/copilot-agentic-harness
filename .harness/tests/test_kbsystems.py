@@ -65,6 +65,7 @@ class Asking(SystemsCase):
         self.assertEqual(found, {
             "system": "ORDS", "name": "Orders platform", "what": "holds the orders databases and runs their nightly loads",
             "from": "knowledge-base/systems/ords/system.json", "card": "knowledge-base/systems/ords/system.md", "domains": ["Orders (processing)"],
+            "who_may_get_in": ["DEV and IST: the agent, through the connections. QAT and PROD: a person only, with an account asked for per incident."],
             "servers": [
                 {"env": "dev", "server": "ORDSDEV01", "os": "Windows Server 2019 Standard", "level": "verified", "services": [
                     {"kind": "sqlserver", "address": "ordsdev01.example.local:1450", **sql, "connections": ["ords-dev: Orders, DEV", "ords-dev-stage: Orders staging, DEV"]},
@@ -86,7 +87,19 @@ class Asking(SystemsCase):
         self.assertEqual(kbsystems.ask(self.root)["systems"][0]["environments"], "dev > ist > qat > prod")
 
     def test_one_environment(self) -> None:
-        self.assertEqual([one["server"] for one in kbsystems.ask(self.root, "ORDS", env="IST")["servers"]], ["ORDSIST01"])
+        found = kbsystems.ask(self.root, "ORDS", env="IST")
+        self.assertEqual([one["server"] for one in found["servers"]], ["ORDSIST01"])
+        self.assertEqual(len(found["who_may_get_in"]), 1)  # the page does not say it by environment: the section comes whole
+
+    def test_who_may_get_in_is_bounded(self) -> None:
+        lines = [f"- ENV{n}: " + "w" * 500 for n in range(40)]
+        self.write_card("# ORDS\n\ntext\n\n## Who may get in\n\n" + "\n".join(lines) + "\n\n## Traps\n\nNothing known.\n\n## Not known\n\nNothing known.\n")
+        said = kbsystems.ask(self.root, "ORDS")["who_may_get_in"]
+        self.assertEqual(len(said), kbsystems.WHO_LINES + 1)
+        self.assertTrue(all(len(line) <= kbsystems.WHO_CHARS for line in said), said)
+        self.assertEqual(said[-1], "+32 more lines in knowledge-base/systems/ords/system.md")
+        (self.folder / "ords" / "system.md").unlink()
+        self.assertEqual(kbsystems.ask(self.root, "ORDS")["who_may_get_in"], [])
 
     def test_the_port_of_the_type_and_a_host_without_a_port(self) -> None:
         self.connections({"ords-ist": {"type": "sqlserver", "env": "ist", "host": "ordsist01.example.local"}})

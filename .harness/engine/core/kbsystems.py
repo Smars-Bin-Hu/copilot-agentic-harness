@@ -21,6 +21,8 @@ from . import connections, domainskills, kbstd, messages, miniyaml, targets
 FOLDER, FACTS, CARD = "systems", "system.json", "system.md"
 ENVS = ("dev", "ist", "qat", "prod")
 CARD_LINES = 60
+WHO_LINES = 8  # of `## Who may get in` that `kb system <code>` repeats
+WHO_CHARS = 240  # of one of them
 SECTIONS = ("Who may get in", "Traps", "Not known")
 # The fields are closed: a key that is not here is an error, and that is how an account or a password stays out.
 SYSTEM_KEYS = ("schema_version", "code", "name", "what", "servers", "updated", "generated_by")
@@ -234,6 +236,17 @@ def shown_service(server: Dict[str, Any], service: Dict[str, Any], listed: Dict[
     return out
 
 
+def who(system: System, card: str) -> List[str]:
+    """`## Who may get in` of the system's page, a line each: the question "can I, can a person, how" is answered without opening the page. Bounded: a page is written by an agent."""
+    try:
+        text = (system.folder / CARD).read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return []
+    lines = [line.strip() for line in sections_of(text).get(SECTIONS[0], "").splitlines() if line.strip()]
+    shown = [line if len(line) <= WHO_CHARS else line[:WHO_CHARS - 1].rstrip() + "\u2026" for line in lines[:WHO_LINES]]
+    return shown + ([say("kbsystems.who.more", count=len(lines) - WHO_LINES, card=card)] if len(lines) > WHO_LINES else [])
+
+
 def ask(root: Path, code: str = "", env: str = "", folder: Optional[Path] = None) -> Dict[str, Any]:
     """`harness kb system`."""
     if folder is not None:
@@ -273,7 +286,7 @@ def ask(root: Path, code: str = "", env: str = "", folder: Optional[Path] = None
         after = say("kbsystems.next" if servers else "kbsystems.no_server", card=card)
     return {"system": system.code, "name": system.name, "what": system.what, "from": domainskills.shown_path(root, system.folder / FACTS), "card": card,
             "domains": [f"{domain} ({role})" if role else domain for domain, role in domains_of(root).get(system.code.lower(), [])],
-            "servers": servers, **({"problems": system.bad} if system.bad else {}), "next": after}
+            "servers": servers, "who_may_get_in": who(system, card), **({"problems": system.bad} if system.bad else {}), "next": after}
 
 
 # --- the form ---------------------------------------------------------------------------------------
@@ -415,16 +428,22 @@ def check_facts(facts: Dict[str, Any], folder_name: str, listed: Dict[str, Dict[
     return errors, warnings
 
 
+def sections_of(text: str) -> Dict[str, str]:
+    """`## <heading>` -> the text under it, of a system's page."""
+    found: Dict[str, str] = {}
+    for part in re.split(r"^## ", text, flags=re.M)[1:]:
+        heading, _, body = part.partition("\n")
+        found[heading.strip()] = body.strip()
+    return found
+
+
 def check_card(card: Path) -> Tuple[List[str], List[str]]:
     if not card.is_file():
         return [say("kbsystems.file_missing", file=CARD)], []
     whole = card.read_text(encoding="utf-8-sig", errors="replace")
     warnings = [say("kbsystems.card_long", file=CARD, limit=CARD_LINES)] if len(whole.splitlines()) > CARD_LINES else []
     text = re.sub(r"```.*?```", "x", whole, flags=re.S)
-    sections: Dict[str, str] = {}
-    for part in re.split(r"^## ", text, flags=re.M)[1:]:
-        heading, _, body = part.partition("\n")
-        sections[heading.strip()] = body.strip()
+    sections = sections_of(text)
     errors = [say("kbsystems.section_missing" if name not in sections else "kbsystems.section_empty", file=CARD, section=name) for name in SECTIONS if not sections.get(name)]
     left = LEFT_LINE.search(text)
     if left:

@@ -41,3 +41,4 @@ While you work, watch for knowledge that is **wrong** (the code or a run shows o
 - A source is `<repo>/<path inside the repository>`, never a path of one computer.
 - No secrets, connection strings, personal data, production rows or copied source code.
 - After a change: `harness kb check --domain <d>` until it reports no error.
+- A system (`systems/<code>/`: its servers, services and connections) is written in a task of kind `kb` with the skill `generic-kb-system-learn`, from the two templates of [systems.md](../../.harness/contracts/kb/systems.md): structure only, no state, no account. Then `harness kb check --path <task folder>/DEV/<knowledge base>/systems` until it reports no error, and name the system under `systems:` of the domains that use it.

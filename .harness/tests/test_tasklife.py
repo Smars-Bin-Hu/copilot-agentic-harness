@@ -1477,6 +1477,7 @@ class MessageTests(unittest.TestCase):
             "br.group.", "br.sort.", "br.needs.", "br.all.",
             # companytab.js builds these `dock.co.` keys: `head(key)`, `kinds(rows, key)`, `"dock.co.tools." + group`, `"dock.co.miss." + code`, `"dock.co.file." + state`, `"dock.co." + row.kind + ".one"`
             "dock.sk.place.", "dock.sk.when.", "dock.sk.path.", "dock.sk.keeper.", "dock.sk.by.", "dock.sk.card.",  # 2.0: companytab.js builds the key of a place of the Skills tab, and of a line of a skill's card, from the place's key, the owner or the attribute
+            "events.why.", "events.out.", "events.gate.",  # events: eventbox.py builds the key from why a row is held, from what became of it, and from why the gate did not run a source's query
             "ui.form.kind.",  # front-end rework (forms): chat.js builds the short word of a kind chip from the kind  # front-end rework: board.js builds the group tip, the sort word and the Needs you / All tips from a key
             "report.cause.", "report.makeup.", "report.owner.", "report.part.tip.",  # report rebuild: the Credits card builds the key from the cause, the part of the input side, its owner; the time card from the part of the time
             "report.perf.owner.","report.perf.confidence.", "report.perf.metric.", "report.perf.origin.", "report.perf.why.", "report.perf.chain.", "report.perf.priority.", "report.perf.outcome.", "report.perf.fact.",  # 1.7.41: the review page builds the key from an owner, an origin, a fact and so on (perfpage.js)

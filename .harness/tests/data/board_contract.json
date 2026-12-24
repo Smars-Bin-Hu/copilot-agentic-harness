@@ -851,6 +851,15 @@
      "desk.js"
     ]
    },
+   "/api/events": {
+    "no_caller": "the event inbox: its page (web/events.js) is not built yet; when it is, this entry names it"
+   },
+   "/api/events/act": {
+    "no_caller": "the event inbox: its page (web/events.js) is not built yet; when it is, this entry names it"
+   },
+   "/api/events/switch": {
+    "no_caller": "the event inbox: its page (web/events.js) is not built yet; when it is, this entry names it"
+   },
    "/api/export": {
     "callers": [
      "task.js"

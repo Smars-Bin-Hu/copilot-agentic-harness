@@ -13,7 +13,7 @@ import os
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from core import messages, personcmds
+from core import messages, personcmds, tasks
 
 from . import external, listrules, shellwords
 from .gitcmd import _name, join_lines, split_segments
@@ -206,111 +206,235 @@ def runs_wait(command: str) -> bool:
 
 
 # What an unattended session (core.unattended) may run of the harness: a list, no cleverness. Everything else is refused, and so is a line that cannot be read.
-UNATTENDED = frozenset({("task", "new"), ("task", "next"), ("task", "deliver"), ("task", "propose"), ("connections", "find"), ("skill", "show"), ("skill", "list")})
+UNATTENDED = frozenset({("task", "new"), ("task", "status"), ("task", "deliver"), ("task", "propose"), ("connections", "find"), ("skill", "show"), ("skill", "list")})
 UNATTENDED_KB = frozenset({"reads", "check", "cicd", "show", "stale", "near", "status"})  # the `kb` commands that only read
 
 
-def unattended_refusal(command: str, task: str, held: str) -> str:
-    """The first harness call of the line that an unattended session does not run, or "". `task` is the name the board gave the run, `held` the task the chat holds. `task new` only makes the one of the
-    board's name; `task next` and `task deliver` only work on one of the two (with none named, only in a chat that holds a task: else the command takes whatever task is open)."""
-    if not re.search(r"harness|cli|\bpython|\bnode|perl|ruby|xargs", command, re.IGNORECASE):
-        return ""
+def _path(value: str) -> str:
+    return value.replace("\\", "/").rstrip("/")
+
+
+def _own_task(value: str, names: Any, root: str) -> bool:
+    """Is `value` one of the run's own tasks: its name, its folder from the root, or the folder's full path?"""
+    text = _path(value)
+    return any(text in (name, f"{tasks.TASKS_DIR}/{name}") or bool(root) and _rooted(text, root, f"{tasks.TASKS_DIR}/{name}") for name in names)
+
+
+def _listed(args: List[str]) -> bool:
+    """Is the subcommand of this harness call on the list of an unattended session?"""
+    head = tuple([word for word in args if word != JSON_FLAG][:2])
+    return head in UNATTENDED or (len(head) == 2 and head[0] == "kb" and head[1] in UNATTENDED_KB)
+
+
+def unattended_call(args: List[str], task: str, held: str, root: str = "", sessions: Any = ()) -> bool:
+    """Does an unattended session run this harness call (`args`: the words after `harness`)? The subcommand is on the list; `task new` makes the one of the board's name; `task status` and `task deliver`
+    work on one of the run's tasks (with none named, only in a chat that holds a task: else the command takes whatever task is open); a task named with `--from` is one of them too; a `--session-id`
+    is the chat's own. Options are read as bash and argparse read them: a backslash is nothing, and a long option may be cut short."""
+    words = [word for word in args if word != JSON_FLAG]
+    if not _listed(words):
+        return False
+    names = {name for name in (task, held) if name}
+    given: Dict[str, List[str]] = {"--task": [], "--from": [], "--session-id": []}
+    for index, word in enumerate(words):
+        option, equals, value = word.partition("=")
+        option = option.replace("\\", "")
+        for full, values in given.items():
+            if len(option) > 2 and full.startswith(option):
+                after = words[index + 1:index + 2]
+                if full == "--from" and not equals and (not after or after[0].startswith("-")):
+                    continue  # `--from` may stand alone: this chat's own task
+                values.append(value if equals else "".join(after))
+    head = tuple(words[:2])
+    if head == ("task", "new") and not (len(words) > 2 and words[2] in names):
+        return False
+    if head in (("task", "status"), ("task", "deliver")) and not (given["--task"] or held):
+        return False
+    return all(value in sessions for value in given["--session-id"]) and all(_own_task(value, names, root) for value in given["--task"] + given["--from"])  # an empty value is no name: the command would take the one open task
+
+
+def unattended_refusal(command: str, task: str, held: str, root: str = "", sessions: Any = ()) -> str:
+    """The first harness call of the line that an unattended session does not run (`unattended_call`), or "". No look at the text first: a quote inside a word hides it from a search."""
     made, lost = call_words(command)
     if lost:
         return lost
-    names = {name for name in (task, held) if name}
     for args in made:
-        words = [word for word in args if word != JSON_FLAG]
-        head = tuple(words[:2])
-        fine = head in UNATTENDED or (len(head) == 2 and head[0] == "kb" and head[1] in UNATTENDED_KB)
-        if fine and head == ("task", "new"):
-            fine = len(words) > 2 and words[2] in names
-        if fine and head in (("task", "next"), ("task", "deliver")):
-            given = []
-            for index, word in enumerate(words):
-                option, equals, value = word.partition("=")
-                if len(option) > 2 and "--task".startswith(option):
-                    given.append(value if equals else "".join(words[index + 1:index + 2]))
-            fine = all(value.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1] in names for value in given) if given else bool(held)
-        if not fine:
-            return "harness " + " ".join(words)
+        if not unattended_call(args, task, held, root, sessions):
+            return "harness " + " ".join(word for word in args if word != JSON_FLAG)
     return ""
 
 
 # What else a terminal line of an unattended session may hold. A session that may run any program can take its own mark away (`perl -e 'unlink ...'`), so the line is a list too, and a narrower one than
-# `plainread`: that one spares a model call, this one holds the mark. Not on it, each for what it can run or write: git (the `config` of a folder), sed, awk, gawk, foreach-object, file, tree, mkdir.
+# `plainread`: that one spares a model call, this one holds the mark. Not on it, each for what it can run or write: git (the `config` of a folder), sed, awk, gawk, foreach-object, file, tree, mkdir,
+# compare (ImageMagick's writes a file). `cd` is judged by where it goes (`CHANGES_FOLDER`).
 UNATTENDED_READS = frozenset(
-    """cd pushd popd set-location sl ls cat head tail grep egrep fgrep rg wc echo printf pwd jq sort uniq cut tr diff cmp od hexdump stat du df which type basename dirname realpath readlink column nl true false test [ sleep
+    """popd ls cat head tail grep egrep fgrep rg wc echo printf pwd jq sort uniq cut tr diff cmp od hexdump stat du df which type basename dirname realpath readlink column nl true false test [ sleep
     whoami id uname printenv md5 md5sum shasum sha1sum sha256sum date find get-content gc get-childitem gci dir select-string sls get-item gi test-path get-location gl write-output write-host
     measure-object measure select-object select sort-object format-table ft format-list fl out-string convertfrom-json convertto-json get-date where-object where get-itemproperty gp get-filehash
-    get-acl resolve-path rvpa import-csv ipcsv compare-object compare findstr""".split()
+    get-acl resolve-path rvpa import-csv ipcsv compare-object findstr out-null""".split()
 )
 
 
-def _unattended_text(command: str) -> str:
-    """The part of the line that no unattended session runs, or "": a substitution (quoted or not: `printf` of zsh and `test -v` evaluate it), a quote that could be read two ways, and outside
-    quotes a group, a block or a comment."""
-    for mark in ("$(", "`", "\\'", '\\"', "\\\n", "\u2018", "\u2019", "\u201a", "\u201b", "\u201c", "\u201d", "\u201e"):
-        if mark in command:
-            return mark
-    quote, before = "", " "
-    for char in command:
+# The shell of a terminal tool keeps its folder from one call to the next, and `harness` takes the engine of the folder it is in (bin/harness looks upward): a `cd` goes to the root and nowhere else.
+CHANGES_FOLDER = frozenset(("cd", "pushd", "set-location", "sl"))
+
+
+# The redirects an unattended line may hold, whole: a stream into another (`2>&1`), and output thrown away. Every other one is refused, `> nul` too (on macOS it is a file of that name).
+_REDIRECT_FOUND = re.compile(r"((?<![0-9])[0-9]+|&|\*)?(<>|>>|>\||>&|>|<)[ \t]*([^\s;|&<>]*)")  # the look behind keeps a long row of digits from being read once per digit
+_DISCARDS = re.compile(r">[ \t]*\$null(?![\w:])", re.IGNORECASE)
+_EXPANDS = re.compile(r"\$[\w@*#?$!{(\[\-~=^+]")  # a `$` the shell would expand; a `$` before anything else (`'$.id'` in SQL) is a character
+
+
+def _quiet_redirects(command: str) -> bool:
+    """No redirect but the listed ones, and nothing glued to a redirect but the number of a stream. The reader of the line drops such a number; `"9">x` or `a9<x` is a word to the shell, which would be an
+    operand the reading never saw."""
+    from . import plainread  # it imports this module
+
+    text = plainread._unquoted(command)  # noqa: SLF001
+    for found in _REDIRECT_FOUND.finditer(text):
+        stream, how, target = found.group(1) or "", found.group(2), found.group(3)
+        if found.start() and text[found.start() - 1] not in " \t\n;|&":
+            return False
+        if how == "<" and target and stream != "*":  # input
+            continue
+        if how == ">&" and re.fullmatch(r"[0-9]*", stream) and re.fullmatch(r"[0-9]+", target):
+            continue
+        if how == ">" and stream in ("", "1", "2") and (target == "/dev/null" or target.lower() == "$null"):
+            continue
+        return False
+    return True
+
+
+def _expansion(command: str) -> str:
+    """"$" when the line holds a variable the shell would expand: outside quotes or in double quotes (`$_` of bash is the last word of the command before, `$@` is nothing: `-de$@lete` is `-delete`)."""
+    text, quote = _DISCARDS.sub(">", command), ""
+    for index, char in enumerate(text):
+        if char == "$" and quote != "'" and (_EXPANDS.match(text, index) or (not quote and text[index + 1:index + 2] in ("'", '"'))):
+            return "$"
         if quote:
             quote = "" if char == quote else quote
         elif char in "\"'":
             quote = char
-        elif char in "(){}" or (char == "#" and before in " \t\n;&|"):
+    return ""
+
+
+def _unattended_text(command: str) -> str:
+    """The part of the line that no unattended session runs, or "": whatever makes a shell read the line another way than it is read here. A substitution (quoted or not: `printf` of zsh and `test -v`
+    evaluate it), a quote that could be read two ways, a control character (a terminal acts on it), a backslash at the end (the next call is glued on), a `!` of the history; outside quotes a group,
+    a block, a here-document, a here-string of PowerShell, its `--%`, and a `#` that could start a comment."""
+    for mark in ("$(", "`", "\\'", '\\"', "\\\n", "\u2018", "\u2019", "\u201a", "\u201b", "\u201c", "\u201d", "\u201e"):
+        if mark in command:
+            return mark
+    if any((char < " " and char not in "\t\n") or char == "\x7f" for char in command):
+        return "a control character"
+    if command.rstrip(" \t\n").endswith("\\"):
+        return "\\"
+    quote, before = "", " "
+    for index, char in enumerate(command):
+        if char == "!" and quote != "'" and command[index + 1:index + 2] not in ("", " ", "\t", "\n", "=", '"'):
             return char
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "\"'":
+            if before == "@":
+                return "@" + char
+            quote = char
+        elif char == "\\" and command[index + 1:index + 2] in (";", "|", "&", "<", ">"):
+            return command[index:index + 2]  # a character of the word to the shell, a separator or a redirect to the reader: `find . \;x -delete`
+        elif char in "(){}" or (char == "#" and not (before.isalnum() or before == "_")):
+            return char
+        elif char == "<" and before == "<":
+            return "<<"
+        elif char == "-" and command.startswith("--%", index):
+            return "--%"
         before = char
     return quote
 
 
+def _operands(args: List[str]) -> List[str]:
+    """The words a program without GNU's reordering reads as files: from the first one that is no option on, every word (BSD `uniq in -x` writes `-x`), and every word after `--`."""
+    for index, word in enumerate(args):
+        if word == "--":
+            return args[index + 1:]
+        if word == "-" or not word.startswith("-"):
+            return args[index:]
+    return []
+
+
 def _unattended_read(program: str, args: List[str]) -> bool:
     """A program of `UNATTENDED_READS` with no option that writes a file or runs a program."""
+    args = [word.replace("\\", "") for word in args]  # bash reads `\-delete` as `-delete`
     if program == "find":
         return not any(word in ("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fls") or word.startswith("-fprint") for word in args)
-    if program == "sort":  # `sort-object` has no option that writes a file
-        return not any(word.startswith(("--o", "--co")) or (word[:1] == "-" and word[1:2] != "-" and "o" in word) for word in args)
-    if program == "uniq":  # `uniq in out` writes out
-        return len([word for word in args if word == "-" or not word.startswith("-")]) <= 1
+    if program == "sort":  # -o writes a file and -T takes a folder for its own; `sort.exe` of Windows has /O and /T. `sort-object` has no option that writes a file
+        return not any(word.startswith(("--o", "--co", "--t")) or (word[:1] == "-" and word[1:2] != "-" and re.search("[oOT]", word)) or word.lower().startswith(("/o", "/t")) for word in args)
+    if program == "uniq":  # `uniq in out` writes out, and a pattern may be two files
+        operands = _operands(args)
+        return len(operands) <= 1 and not any(mark in word for word in operands for mark in "*?[")
     if program == "rg":
         return not any(word.startswith(("--pre", "--hostname-bin")) for word in args)
-    if program == "date":
-        return not any(word.startswith(("-s", "--s")) for word in args)
+    if program == "date":  # `-s` sets the clock, also behind the flags that take no value (`-us`)
+        return not any(re.match(r"-[uRjn]*s|--s", word) for word in args)
+    if program == "jq":  # `env` and `$ENV` print every variable, the password of a connection too; a filter in a file is not seen
+        return not any(word.startswith(("-f", "--from-file")) or re.search(r"(?<![\w.])env\b|\$ENV", word) for word in args)
     if program in ("test", "[", "printf"):
-        return "-v" not in args
+        return not any(word.startswith("-v") for word in args)  # `printf -vNAME` sets a variable too
+    return True
+
+
+# What the program of a system may be given in an unattended run, each option as its own word: (the flags, the options whose value is the next word, those of them that take a number). A list, so a
+# grouped spelling (`-Wo file`) is not read for what it might hold. A program with no list here does not run.
+UNATTENDED_OPTIONS = {"sqlcmd": (frozenset("-b -C -E -I -W -X".split()), frozenset("-S -d -Q -s".split()), frozenset("-h -l -t -w -y -Y".split()))}
+
+
+def _listed_options(program: str, args: List[str]) -> bool:
+    if program not in UNATTENDED_OPTIONS:
+        return False
+    flags, texts, numbers = UNATTENDED_OPTIONS[program]
+    words = iter(args)
+    for word in words:
+        if word in flags:
+            continue
+        value = next(words, None)
+        if value is None or not (word in texts and not value.startswith("-") or word in numbers and re.fullmatch(r"-?[0-9]+", value)):
+            return False
     return True
 
 
 def _rooted(word: str, root: str, *files: str) -> bool:
     """Is `word` the full path of one of these files of the root?"""
-    return os.path.isabs(word) and os.path.realpath(word) in [os.path.realpath(os.path.join(root, name)) for name in files]
+    return os.path.isabs(word) and os.path.normcase(os.path.realpath(word)) in [os.path.normcase(os.path.realpath(os.path.join(root, name))) for name in files]
 
 
-def unattended_line(command: str, root: str, programs: Any) -> str:
-    """The first thing of a terminal line that an unattended session does not run, or "". Every command of the line is a harness call (which one: `unattended_refusal`), a read of the list, or a
+def unattended_line(command: str, root: str, programs: Any, harness: Any = _listed) -> str:
+    """The first thing of a terminal line that an unattended session does not run, or "". Every command of the line is a harness call that `harness` takes (asked with the words this reading found, so the
+    two readers of a line cannot differ: the gate gives `unattended_call`), a `cd` to the root, a read of the list, or a
     program of `programs` (the calls of this line that only read a system). The program is named bare (`./cat` and `.\\sqlcmd` are files anybody can write), nothing is set before it, and no output
     goes into a file."""
-    from . import plainread  # it imports this module
-
-    text = plainread.unblocked(command.replace("\r\n", "\n").replace("\r", "\n"))
-    if text is None:
-        return "{ }"
-    found = _unattended_text(text)
+    text = command.replace("\r\n", "\n").replace("\r", "\n")  # no script block is taken out first: a pattern that does not follow the quotes can take out code (`echo 'where{$_.a -eq '; touch x; echo '}'`)
+    found = _unattended_text(text) or _expansion(text)
     if found:
         return found
-    if not plainread._redirects_ok(re.sub(r"([;|])", r" \1 ", text)):  # noqa: SLF001 - `2>&1;` is `2>&1` and the next command
+    if not _quiet_redirects(text):
         return ">"
     for words in split_segments(join_lines(text), plain=True):
         head = words[0].replace("\\", "/")
         program = head.lower()[:-4] if head.lower().endswith(".exe") else head.lower()
         args = words[1:]
         # the harness by its name or by the root's full path: a relative `.harness/...` can be a file of another folder
+        own: Optional[List[str]] = None
         if program == "harness" or _rooted(head, root, ".harness/bin/harness", ".harness/bin/harness.cmd"):
-            continue
-        if program in ("python", "python3") and args and _rooted(args[0].replace("\\", "/"), root, ".harness/engine/cli.py"):
-            continue
-        if "/" not in head and (program in programs or (program in UNATTENDED_READS and _unattended_read(program, args))):
+            own = args
+        elif program in ("python", "python3") and args and _rooted(args[0].replace("\\", "/"), root, ".harness/engine/cli.py"):
+            own = args[1:]
+        if own is not None:
+            if harness(own):
+                continue
+            return " ".join(words)
+        if "/" not in head and program in CHANGES_FOLDER:
+            if len(args) == 1 and _rooted(args[0], root, "."):
+                continue
+            return " ".join(words)
+        if "/" not in head and (program in programs and _listed_options(program, args) or program in UNATTENDED_READS and _unattended_read(program, args)):
             continue
         return " ".join(words) or "''"  # never "": an empty first word must not end the look
     return ""

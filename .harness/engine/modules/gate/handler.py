@@ -28,6 +28,7 @@ from core import gitcard as gitcard_core
 from core import termcard
 from core import systems as systems_mod
 from core.paths import board_serve_port, hook_serve_file, hook_serve_port
+from adapters import common as adapter_input
 from core.context import Context
 from core.events import Decision, HookEvent, merge
 from core.lazywork import LazyModule
@@ -1272,8 +1273,9 @@ def wrapped_context(ctx: Context) -> Optional[Decision]:
     return Decision(context="\n".join(parts)) if parts else None
 
 
-UNATTENDED_KINDS = ("terminal", "read", "edit", "create", "search", "skill", "subagent", "meta")  # meta: the host's own bookkeeping (task_complete, tool_search_tool), nothing leaves the computer
+UNATTENDED_KINDS = ("terminal", "read", "edit", "create", "search", "skill", "meta")  # meta: the host's own bookkeeping (task_complete, tool_search_tool), nothing leaves the computer
 UNATTENDED_ENDED = {"deadline": "unattended.why.deadline", "refusals": "unattended.why.refusals", "broken": "unattended.why.broken", "no_task": "unattended.why.no_task", "stopped": "unattended.why.stopped", "restart": "unattended.why.restart"}
+UNATTENDED_SUBAGENTS = ("task", "search_code_subagent")  # they start a session of their own too, under a name of another kind: a child that is not mapped to the mark would be judged as an ordinary chat
 UNATTENDED_TOOLS = ("read_bash", "read_powershell", "read_agent", "list_bash", "stop_bash")  # no kind of their own: the output of a command the agent started, the answer of a subagent it called, its own commands listed or stopped. Not `write_bash`: what it types into a running program is read by nobody
 
 
@@ -1284,6 +1286,28 @@ def _read_programs(command: str, judged: Optional[Dict[str, Any]]) -> set:
         return set()
     systems = judged["systems"]
     return {program.lower() for item in parts for program in (*external.clis(systems[item["action"].system]), *external.by_address(systems[item["action"].system]))}
+
+
+def _of_the_run(hits: list) -> bool:
+    """Is a file, at these places inside the task folder, one the run writes? Not the record of the task (`task.json`, `.task/`), and nothing under a `.harness`: `harness` would take an engine there."""
+    named = [hit for hit in hits if hit != "."]
+    return bool(named) and not any({".harness", ".task"} & set(hit.casefold().split("/")) or hit.casefold() == "task.json" for hit in named)
+
+
+def _outside_task(event: HookEvent, ctx: Context, session: str) -> str:
+    """Why this write does not pass with nobody at the screen, or "": every file it names lies inside the folder of the run's task, which this session holds (`task new` made it under the board's name).
+    Each reading of a path (as written, through links) must be inside."""
+    wanted = str((unattended.read(ctx.root, session) or {}).get("task") or "")
+    held = str(ctx.state.get("active_task") or "").replace("\\", "/").rstrip("/")
+    raw_input = (event.raw or {}).get("tool_input", (event.raw or {}).get("toolArgs"))
+    targets = unattended.write_targets(event.tool_name, adapter_input.as_dict(raw_input), event.paths)
+    if not wanted or held != f"{tasks.TASKS_DIR}/{wanted}" or tasks.read(ctx.root, held) is None or not targets:
+        return messages.text("unattended.why.outside", path=", ".join(targets or event.paths)[:200] or event.tool_name)
+    for raw in targets:
+        readings = repo_paths.resolve(raw, ctx.root, event.cwd) if unattended.plain_target(raw) else []
+        if not readings or not all(_of_the_run(repo_paths.inside(reading, ctx.root / held)) for reading in readings):
+            return messages.text("unattended.why.outside", path=raw[:200])
+    return ""
 
 
 def _unattended(event: HookEvent, ctx: Context, session: str, state: str) -> Decision:
@@ -1303,13 +1327,14 @@ def _unattended(event: HookEvent, ctx: Context, session: str, state: str) -> Dec
         why, off = "", ""  # `off`: the part of a terminal line that is on no list; the rules' own refusal comes first
         if event.tool_kind == "terminal" and not unreadable_command(event.command or ""):  # a line too long to judge in time is not read here either: the gate refuses it
             held = str(ctx.state.get("active_task") or "").rsplit("/", 1)[-1]
-            call = harnesscmd.unattended_refusal(event.command or "", str((unattended.read(ctx.root, session) or {}).get("task") or ""), held)
+            own = (str((unattended.read(ctx.root, session) or {}).get("task") or ""), held, str(ctx.root), {session, event.session_id})
+            call = harnesscmd.unattended_refusal(event.command or "", *own)
             if call:
                 why = messages.text("unattended.why.command", call=call[:200])
             else:
                 judged = judge_external(event, ctx)
-                off = harnesscmd.unattended_line(event.command or "", str(ctx.root), _read_programs(event.command or "", judged))
-        elif event.tool_kind not in UNATTENDED_KINDS and event.tool_name not in UNATTENDED_TOOLS:
+                off = harnesscmd.unattended_line(event.command or "", str(ctx.root), _read_programs(event.command or "", judged), lambda args: harnesscmd.unattended_call(args, *own))
+        elif event.tool_name in UNATTENDED_SUBAGENTS or (event.tool_kind not in UNATTENDED_KINDS and event.tool_name not in UNATTENDED_TOOLS):
             from core import toolpacks
 
             if event.tool_kind != "other" or not toolpacks.mcp_verb(ctx.root, event.tool_name):
@@ -1332,6 +1357,9 @@ def _unattended(event: HookEvent, ctx: Context, session: str, state: str) -> Dec
             if isinstance(found, dict) and found.get("decision") in ("outbox", "human"):  # nothing waits for a person in this run: the page counts it as refused, not held
                 decided.facts["external"] = dict(found, decision=external.DENY)
             return decided
+        outside = _outside_task(event, ctx, session) if event.tool_kind in WRITE_KINDS else ""  # after the rules of today, whose refusal stays
+        if outside:
+            return _refuse_unattended(event, ctx, session, outside, judged=judged)
         if permission in ("deny", "ask"):
             return _refuse_unattended(event, ctx, session, decided.facts.get("why") or messages.text("unattended.why.approval"), judged=judged)
         if permission == "leave":

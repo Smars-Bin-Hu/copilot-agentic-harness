@@ -78,6 +78,9 @@ def super_view(board: Any) -> Dict[str, Any]:
     view["closed"] = superview.closed_of(result.get("rows") or [])  # 1.8.17: the closed tasks the board lists (the newest `closed_shown`), to open again with `/api/super/send`
     view["closed_more"] = int(result.get("hidden") or 0)  # the older closed tasks the board does not list: the Closed button says "N+"
     view["making"] = (result.get("making") or []) + superview.handed_of(result.get("rows") or [])  # 1.8.5: chats the board made whose task is not there yet; 1.8.50: and closed tasks just handed to an agent
+    box = getattr(board, "eventbox", None)
+    if box is not None:
+        view["events"] = box.brief()  # the event inbox's small object: the poll and the stream both carry it
     return view
 
 
@@ -151,15 +154,15 @@ class Side:
         self._sums: Dict[Any, str] = {}  # the stop summaries the notes were last joined with (by the `says` id)
         self.lags: "deque[Dict[str, Any]]" = deque(maxlen=64)  # per new note: when the work saw the item, when its topic was ready, when a reader was sent it (`lag`)
 
-    def mark(self) -> Tuple[Any, str]:
-        """(the hub's number, the chats' pulse): both from memory."""
+    def mark(self) -> Tuple[Any, str, int]:
+        """(the hub's number, the chats' pulse, the event inbox's number): all from memory."""
         hub = getattr(self.board, "hub", None)
         seq = hub.current()["seq"] if hub is not None else 0
         try:
             pulse = self.board.link.pulse()
         except Exception:  # noqa: BLE001
             pulse = ""
-        return seq, pulse
+        return seq, pulse, getattr(getattr(self.board, "eventbox", None), "version", 0)
 
     def current(self) -> Tuple[int, int, Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
         """(the queue's number, the talk's number, the queue, the talk). Worked out here when due; the readers that come together share one work."""

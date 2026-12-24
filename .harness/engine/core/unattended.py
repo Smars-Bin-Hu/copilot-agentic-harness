@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from . import config
 from .state import atomic_write, state_lock
@@ -34,6 +34,72 @@ def session_of(event: Any, parent: str = "") -> str:
     """The session whose mark judges a hook event. `parent` is `parent_session_id` of the session state: a subagent that runs in a session of its own (VS Code) is judged by the session that called it.
     Copilot CLI already names the parent's session on a subagent's call."""
     return str(parent or event.session_id or "")
+
+
+_PATH_KEY = re.compile(r"path|uri|destination", re.IGNORECASE)  # an argument of a write tool that may name a file
+_PATCH_LINE = re.compile(r"\*\*\* (?:(?:Add File|Update File|Delete File|Move to):[ \t]*(\S.*?)|Begin Patch|End Patch|End of File)[ \t]*")
+_PATCH_MARK = re.compile(r"\s*\*\*\*")
+TARGET_DEPTH = 4
+
+
+def _patch_targets(text: str) -> Optional[List[str]]:
+    """The files a patch adds, updates, deletes or moves to; None when a line looks like a header and is none that is known."""
+    found: List[str] = []
+    for line in text.splitlines():
+        if _PATCH_MARK.match(line):
+            header = _PATCH_LINE.fullmatch(line)
+            if header is None:
+                return None
+            if header.group(1):
+                found.append(header.group(1))
+    return found
+
+
+def write_targets(tool: str, arguments: Dict[str, Any], paths: List[str]) -> Optional[List[str]]:
+    """Every file a write call names: the paths the adapter read, every argument that may name one (at any depth) and the headers of a patch. None when one of them cannot be read, or nothing is named."""
+    found: List[str] = [str(item) for item in paths]
+    patched = False
+
+    def walk(value: Any, key: str, depth: int) -> bool:
+        nonlocal patched
+        if isinstance(value, (dict, list)):
+            if depth > TARGET_DEPTH:
+                return False
+            items = value.items() if isinstance(value, dict) else ((key, item) for item in value)
+            return all(walk(item, str(name), depth + 1) for name, item in items)
+        if _PATH_KEY.search(key):
+            if not isinstance(value, str) or not value:
+                return False
+            found.append(value)
+        elif isinstance(value, str) and (value.lstrip().startswith("*** Begin Patch") or (key in ("input", "patch") and "***" in value)):
+            named = _patch_targets(value.lstrip())
+            if not named:
+                return False
+            patched = True
+            found.extend(named)
+        return True
+
+    if not walk(arguments, "", 0) or (tool == "apply_patch" and not patched):
+        return None
+    return found or None
+
+
+def plain_target(raw: str) -> bool:
+    """A path that can be read one way only: no `..`, no variable or `~`, no control character, no spelling Windows reads as another name, no file name that a pattern would turn into an option."""
+    if not raw or raw != raw.strip() or raw[0] in "\"'~" or any(mark in raw for mark in "$%`") or any(ord(char) < 32 for char in raw):
+        return False
+    text = raw.replace("\\", "/")
+    if text.lower().startswith("file://"):
+        text = text[7:].lstrip("/")
+    parts = text.split("/")
+    for index, part in enumerate(parts):
+        if part in ("", "."):
+            continue
+        if re.fullmatch(r"[A-Za-z]:", part) and index <= 1:
+            continue
+        if part == ".." or part[-1] in ". " or ":" in part or part.startswith("-"):
+            return False
+    return True
 
 
 def _number(value: Any) -> bool:

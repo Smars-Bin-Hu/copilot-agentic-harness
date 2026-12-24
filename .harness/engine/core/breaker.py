@@ -56,5 +56,11 @@ def apply(root: Path, state: Dict[str, Any], event: HookEvent, decision: Decisio
     count = counts[key]
     tripped = limit > 0 and count >= limit
     if tripped:
-        decision.reason = stop_text(count, decision.reason)
+        from . import unattended
+
+        marked = unattended.state(root, unattended.session_of(event, state.get("parent_session_id") or ""))
+        if not marked:
+            decision.reason = stop_text(count, decision.reason)
+        elif marked == "on":  # nobody comes: no "wait for the user". An ended run keeps its own words (they say to end the turn)
+            decision.reason = messages.text("unattended.stop", count=count, reason=_PREFIX.sub("", decision.reason, count=1))
     return {"reason_hash": key, "count": count, "tripped": tripped}

@@ -20,6 +20,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -356,6 +357,7 @@ TEXTS = {
     "hook.emergency": "The harness engine cannot decide, so nothing that runs a command or changes a file is allowed until it is repaired: {why}\nYou may still read. Tell the user what is wrong, and do not try to repair it or to go round it. The user puts the file back from the zip the harness came from, and checks it with `harness doctor`.",
     "hook.integrity": "A guardrail file is not what the user accepted: {why}\nNothing that runs a command or changes a file is allowed until the user has looked at it. You may still read. Tell the user which files changed, and do not try to repair it or to go round it. The person looks at the files and decides on the board: the setup part shows them with the button \"Accept these files\". If the change was not on purpose, they put the files back from the zip the harness came from. There is nothing to ask.",
     "hook.integrity.upgrade": "A new version of the harness was put in this folder, and the board has not been started since: {why}\nNothing that runs a command or changes a file is allowed until the board accepts the new version. You may still read. Tell the user to start the board with the Start Harness icon: it accepts the new version when it starts. Do not try to repair it or to go round it.",
+    "unattended.emergency": "Refused: nobody is at the screen and the harness cannot judge this call: {why}\nThis is final: do not send it again, and do not reach the same thing another way. Write nothing more; end your turn.",
     "hook.busy": "The harness was busy with another call of this session and could not decide: {why}\nRun the same call again.",
 }
 
@@ -457,6 +459,12 @@ def may_pass(name: str, given: Any) -> bool:
     return name in SAFE_TOOLS
 
 
+def unattended_marked(root: Path, payload: Dict[str, Any]) -> bool:
+    """Has the session of this call the mark of a run with nobody at the screen (`core.unattended`: the same folder and shape of id, a test keeps them together)? One look for a file, with no engine."""
+    session = payload.get("session_id") or payload.get("sessionId")
+    return isinstance(session, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,80}", session) is not None and os.path.exists(str(root / ".harness" / "runtime" / "unattended" / (session + ".json")))
+
+
 SUBAGENT_TOOLS = frozenset("Agent runSubagent".split())  # the tools of kind `subagent` (adapters/tool_kinds.json; a test keeps the two together)
 
 
@@ -469,6 +477,8 @@ def emergency(root: Path, raw: str, why: str, kind: str = "hook.emergency", agen
         text = _say(root, kind, why)
         if event == "PreToolUse":
             name, given = tool_of(payload)
+            if unattended_marked(root, payload):  # nobody is at the screen: a call that cannot be judged does not pass, a read neither
+                return {"permissionDecision": "deny", "permissionDecisionReason": _say(root, kind if kind == "hook.busy" else "unattended.emergency", why)}
             return {} if may_pass(name, given) and (agents or name not in SUBAGENT_TOOLS) else {"permissionDecision": "deny", "permissionDecisionReason": text}
         if event in ("UserPromptSubmit", "SessionStart"):
             return {"additionalContext": text}

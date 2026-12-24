@@ -36,7 +36,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, Optional, Set, Tuple
 
-from . import acp, ahp, byokcost
+from . import acp, ahp, byokcost, messages, unattended
 
 SESSION_PREFIX = "ahp-session:/"
 CHAT_PREFIX = "ahp-chat:/"
@@ -584,6 +584,15 @@ class Bridge:
         try:
             result = self.agent.call("session/new", {"cwd": str(self.root), "mcpServers": []})
             sid = str(result["sessionId"])
+            run = params.get("harnessUnattended")  # nobody at the screen: the mark is on the session before anything is sent to it
+            if run is not None:
+                try:
+                    marked = unattended.mark(self.root, sid, run["event"], run["deadline"], run["limit"], task=run["task"])
+                except Exception:  # noqa: BLE001 - not marked: the first message does not go
+                    marked = False
+                if not marked:
+                    self._answer(ident, error="createSession failed: the mark of the unattended run was not written")
+                    return
             self._keep_models(result)
             config = params.get("config") if isinstance(params.get("config"), dict) else {}
             agent = params.get("agent") if isinstance(params.get("agent"), dict) else {}
@@ -1250,6 +1259,13 @@ class Bridge:
                         one.unguarded = True
             self.agent.respond(message["id"], {"outcome": {"outcome": "selected", "optionId": deny}} if deny else {"outcome": {"outcome": "cancelled"}})
             return
+        if unattended.state(self.root, one.sid):  # nobody at the screen: the person's no, at once, and no card
+            self.agent.respond(message["id"], {"outcome": {"outcome": "selected", "optionId": deny}})
+            try:
+                unattended.refused(self.root, one.sid, {"tool": str(call.get("kind") or ""), "what": str(raw.get("command") or call.get("title") or ""), "why": messages.text("unattended.why.approval")})
+            except Exception:  # noqa: BLE001 - refused all the same
+                pass
+            return
         with self.lock:
             known = one.calls.get(ident)
             if known is None:
@@ -1277,7 +1293,7 @@ class Bridge:
         params = message.get("params") or {}
         with self.lock:
             one = self.by_sid.get(str(params.get("sessionId") or ""))
-            if one is None or params.get("mode", "form") != "form":
+            if one is None or params.get("mode", "form") != "form" or unattended.state(self.root, one.sid):  # an unattended session: nobody answers a question
                 self.agent.respond(message["id"], {"action": "decline"})
                 return
             questions = questions_of(params.get("requestedSchema"))

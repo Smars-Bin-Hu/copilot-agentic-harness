@@ -29,7 +29,8 @@ def answer(raw, why):
         try: given = json.loads(given) if isinstance(given, str) else given
         except ValueError: pass
         if event == "PreToolUse":
-            safe = tool in SAFE and not (isinstance(given, dict) and isinstance(given.get("command"), str))
+            sid, root = str(data.get("session_id") or data.get("sessionId") or ""), os.environ.get("HARNESS_ROOT") or os.path.dirname(os.path.dirname(HERE))  # a marked session (`hook.unattended_marked`: nobody at the screen) passes nothing
+            safe = not (sid.replace("-", "").replace("_", "").isalnum() and len(sid) <= 80 and os.path.exists(os.path.join(root, ".harness", "runtime", "unattended", sid + ".json"))) and tool in SAFE and not (isinstance(given, dict) and isinstance(given.get("command"), str))
             return {} if safe else {"permissionDecision": "deny", "permissionDecisionReason": WORDS % why}
         if event in ("UserPromptSubmit", "SessionStart"):
             return {"additionalContext": WORDS % why}

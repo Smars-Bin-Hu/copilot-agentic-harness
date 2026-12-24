@@ -75,6 +75,7 @@ from core.procrun import pid_alive  # noqa: F401 - moved to core (1.9, the long 
 from core import company, programs as core_programs, reinstall, setup as core_setup, shortcmd, skillboard, wizard as core_wizard
 
 from . import chatrounds
+from . import eventbox
 from . import boardlook, boardstream, boardtopics, hookserve, judgeguard, taskparts
 from . import boardnumbers, kbview
 from . import thinkfacts, thinklevel, modelwords
@@ -102,7 +103,7 @@ HEADER = "X-Harness-Board"
 KNOWN_POST = frozenset((
     "/api/act", "/api/answer", "/api/archive", "/api/autorun/answers", "/api/autorun/on", "/api/autorun/stop", "/api/batch", "/api/bgstop", "/api/board", "/api/callrecord", "/api/cancel",
     "/api/chatconfig", "/api/close", "/api/compact", "/api/company", "/api/confirm", "/api/connections", "/api/copilot-account", "/api/create",
-    "/api/desk", "/api/doctor-again", "/api/draft", "/api/export", "/api/extend", "/api/file", "/api/fileop", "/api/folder", "/api/gh", "/api/guardon", "/api/held", "/api/hook-ack", "/api/host", "/api/inbox",
+    "/api/desk", "/api/doctor-again", "/api/draft", "/api/events", "/api/events/act", "/api/events/switch", "/api/export", "/api/extend", "/api/file", "/api/fileop", "/api/folder", "/api/gh", "/api/guardon", "/api/held", "/api/hook-ack", "/api/host", "/api/inbox",
     "/api/intake", "/api/integrity", "/api/jobwatch", "/api/kb", "/api/language", "/api/live", "/api/machine", "/api/making", "/api/meter", "/api/pair", "/api/propose/dismiss", "/api/propose/start", "/api/queue",
     "/api/reach", "/api/ready", "/api/reboard", "/api/reopen", "/api/report/save", "/api/resume", "/api/retake", "/api/rewind", "/api/rounds", "/api/run", "/api/send", "/api/setting",
     "/api/setup", "/api/shutdown", "/api/skill", "/api/skills", "/api/status", "/api/storage", "/api/steer", "/api/stop", "/api/subagents", "/api/super", "/api/super/ask", "/api/super/clean", "/api/super/history",
@@ -110,9 +111,9 @@ KNOWN_POST = frozenset((
     "/api/super/settings", "/api/super/day", "/api/super/stop", "/api/super/talk", "/api/super/undo", "/api/super/unqueue", "/api/tell", "/api/term", "/api/title", "/api/undo", "/api/unqueue", "/api/update", "/api/verdict", "/api/void",
     "/api/stream", "/api/state", "/api/notice", "/api/numbers", "/api/part", "/api/look",
 ))  # 1.9.x: the POST paths the handler answers; the meter names any other path `http POST other` (test_meter checks this list against the handler)
-READ_ONLY = frozenset((
+READ_ONLY = frozenset((  # (`/api/events` is here though its `page()` runs `follow()` first, which may move rows and open a chat: a chat it makes touches the hub itself)
     "/api/board", "/api/callrecord", "/api/cancel", "/api/company", "/api/connections", "/api/copilot-account", "/api/desk", "/api/doctor-again", "/api/extend", "/api/file", "/api/folder", "/api/gh", "/api/held", "/api/kb", "/api/live", "/api/machine", "/api/meter",
-    "/api/look", "/api/notice", "/api/numbers", "/api/pair", "/api/part", "/api/reach", "/api/ready", "/api/reopen", "/api/rounds", "/api/shutdown", "/api/state", "/api/status", "/api/stream", "/api/super", "/api/super/history", "/api/super/preview",
+    "/api/events", "/api/look", "/api/notice", "/api/numbers", "/api/pair", "/api/part", "/api/reach", "/api/ready", "/api/reopen", "/api/rounds", "/api/shutdown", "/api/state", "/api/status", "/api/stream", "/api/super", "/api/super/history", "/api/super/preview",
     "/api/super/pulse", "/api/super/talk", "/api/super/seen", "/api/super/day", "/api/term",
 ))  # 1.9.x: the POST paths that change no task file, approval, queue or chat (they read, or change a setting of the person): the board calls `hub.touch()` after every other POST.
 # A path missing here costs a rebuild of every task each time it is called, so a path the pages poll (/api/desk, /api/super, /api/super/talk, /api/super/pulse) must never be missing.
@@ -539,6 +540,7 @@ class Board:
         self.checker = reachcheck.Checker(root)  # the board looks at the outside connections itself, in the background (1.7.19)
         self.help = helpchat.Help(root, self.link)  # 1.9.8: the Help window's chat (`/api/skill` step `help`); it reads and starts nothing until a question is asked
         self.brain = superbrain.Brain(root, self.link, self.rows, served=lambda: self.served, opened=False)  # 1.8.1: the super agent chat (`/api/super/ask`, `/api/super/talk`)
+        self.brain.events = self.eventbox = eventbox.EventBox(self)  # the event inbox: Super decides its rows (`superevents`); its thread starts where the board starts serving
         self.loops = superloops.Loops(root)  # step 21: what the person waits for (`loops.json`); the topic's work checks it, the runner opens it
         self.away = superday.Away(root)  # step 21: the last time the Super page was seen, and the block "while you were away"
         self.brain.loops, self.brain.away = self.loops, self.away
@@ -1571,6 +1573,10 @@ class Board:
         wait = wait or self.sweeping.wait
         while not wait(self.SWEEP_EVERY):
             with meter.timed("bg.sweep"):
+                try:
+                    self.eventbox.follow()  # the events: start what may start, follow the unattended tasks, end them at their deadline
+                except Exception:  # noqa: BLE001 - a helper: the next look tries again
+                    pass
                 try:
                     self.apply_local()  # H5: Local settings changed while a chat worked: the host is restarted once none works
                 except Exception:  # noqa: BLE001 - a helper: the next look tries again
@@ -3530,6 +3536,11 @@ class Board:
         except Exception:  # noqa: BLE001
             pass
 
+    def took_over(self, task: str) -> None:
+        """Words went to the chat of `task`: a person's words take an unattended run over, Super's do not. Every way a paired page has to say something to a task's chat calls this."""
+        if getattr(PRESSED, "by", "") != "super":
+            self.eventbox.person_spoke(task)
+
     def send(self, data: Dict[str, Any]) -> Dict[str, Any]:
         task, found = self.target(data)
         made = self.message(task, found, data)
@@ -3545,6 +3556,7 @@ class Board:
             raise Fallback(ahp_scrub(error), made["text"]) from None
         chatsend.drop_drafts(self.root, task, made["draft_ids"])
         chatsend.drop_owed(self.root, task, made.get("owed_ids") or [])  # they went with the message (1.9.2, U12)
+        self.took_over(task)
         try:
             tasklife.set_waiting(self.root, task, None)  # the person answered: the card goes now, not when the hook of the new turn has run
         except Exception:  # noqa: BLE001 - the message went; that hook takes the mark away too
@@ -3600,6 +3612,7 @@ class Board:
             took = {**took, **{str(name): value for name, value in done["parts"].items()}}  # lane, gate, look, dispatch: where the call spent its time
             took.pop("wait", None)
         log_slow("steer.slow", time.monotonic() - began, took, kind=job)
+        self.took_over(task)
         extra = {"model": model or {}, "files": chatsend.listed(files), **({"think": think} if think else {})}
         chatsend.drop_owed(self.root, task, owed_ids)
         if job == "say":
@@ -3624,6 +3637,7 @@ class Board:
             raise Fallback(ahp_scrub(error), text) from None
         done, model, think = went["done"], went["model"], went["think"]
         chatsend.drop_owed(self.root, task, owed_ids)
+        self.took_over(task)
         try:
             tasklife.set_waiting(self.root, task, None)  # the person answered: the card goes now
         except Exception:  # noqa: BLE001
@@ -4082,8 +4096,13 @@ class Board:
         except Exception:  # noqa: BLE001 - the panel then says there is no connection
             return []
 
-    def create(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        """`step` options: what the dialog offers. `preview`: the first message, whole, and whether it can go now. `act`: make the chat in VS Code and send it. Every field is checked here again."""
+    def create(self, data: Dict[str, Any], unattended: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """`step` options: what the dialog offers. `preview`: the first message, whole, and whether it can go now. `act`: make the chat in VS Code and send it. Every field is checked here again.
+        `unattended` (`{event, deadline, limit}`): the run has nobody at the screen (`core.unattended`). Only code inside this process passes it; nothing a page sends becomes a mark."""
+        if unattended is not None:
+            event, deadline, limit = (unattended.get(key) for key in ("event", "deadline", "limit")) if isinstance(unattended, dict) and set(unattended) == {"event", "deadline", "limit"} else (None, None, None)
+            if not (isinstance(event, str) and event and isinstance(deadline, (int, float)) and not isinstance(deadline, bool) and isinstance(limit, int) and not isinstance(limit, bool) and limit > 0):
+                raise ValueError("unattended: {event: str, deadline: number, limit: int}")
         step = str(data.get("step", "act"))
         if step == "options":
             return dict(self.create_options())
@@ -4094,6 +4113,10 @@ class Board:
         if why:
             raise CommandError(self.create_refusal(why))
         plan = chatnew.validate(self.root, data, self.link.model_list(), self.link.waiting_names())
+        if isinstance(plan.get("start"), dict):
+            plan["start"].pop("unattended", None)  # the mark of an unattended run comes from the argument only, never from the request
+        if unattended is not None:
+            plan["start"] = {**(plan.get("start") or {}), "unattended": dict(unattended)}  # into the start file for `task new`, and with the plan into `link.create`
         thinkfacts.plan_new(self.root, self.link, plan, data.get("think"))  # (1.9) the harness picks the model of the first message from the level, unless the person picks models
         text = chatnew.first_message(plan)
         files = self.files_of(data)
@@ -4899,6 +4922,17 @@ def handler_for(board: Board) -> type:
                     except Exception:  # noqa: BLE001 - a note about the hub must not break the meter
                         pass
                 return self.answer(200, {"result": meter.snapshot(), **extra})
+            if path in ("/api/events", "/api/events/act", "/api/events/switch"):  # the event inbox: the list (a read), a person's Start or Dismiss ({id, op}), the switch ({on}). The paired browser only
+                if not board.paired(self.token()):
+                    return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
+                try:
+                    if path == "/api/events/act":
+                        return self.answer(200, board.eventbox.act(str(data.get("id") or ""), str(data.get("op") or "")))
+                    if path == "/api/events/switch":
+                        return self.answer(200, board.eventbox.switch(data["on"]) if isinstance(data.get("on"), bool) else {"ok": False, "why": "outside"})
+                    return self.answer(200, {"ok": True, **board.eventbox.page()})
+                except Exception as error:  # noqa: BLE001 - the page keeps what it shows
+                    return self.answer(500, {"error": str(error)})
             if path == "/api/super/ask":  # the super agent chat (1.8.1): the person's words, or a request for the summary; {ok: true} or {ok: false, why: asleep | limit | busy | empty | long | timeout | error}. It spends Credits and sends to a chat: the paired browser only
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
@@ -4992,6 +5026,7 @@ def handler_for(board: Board) -> type:
                 try:
                     result = superdirect.send(board, data)
                     if result.get("ok"):
+                        board.took_over(str(result.get("task", "")))
                         print(say("serve.did", action="super send " + str(result.get("how")), task=str(result.get("task", ""))), flush=True)
                     return self.answer(200, result)
                 except Exception as error:  # noqa: BLE001 - the page shows the refusal
@@ -5533,6 +5568,7 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
     board.clean.start()
     board.start_sweeper()  # a promoted task closes by itself, with no page open (1.7.38)
     board.start_watcher()  # 1.9: the watched jobs of the tasks (`harness job watch`) are looked at and their chats woken, with no page open
+    board.eventbox.start()  # the sources of the watch list are looked at; with the switch off no query is sent
     hooks = hookserve.HookService(root) if found["hook_service"] else None  # 1.8.58: the judging service for hook calls; started below, with the board listening, and stopped with it
     path = board_serve_file(root)
     board.serve_path = path

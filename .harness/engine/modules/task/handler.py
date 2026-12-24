@@ -1055,6 +1055,8 @@ def on_stop(event: HookEvent, ctx: Context) -> Optional[Decision]:
         return None  # a subagent finishing; admin mode has no task
     data = open_task(ctx)
     if data is None:
+        if not event.agent_id and unattended.state(ctx.root, event.session_id) == "on":
+            unattended.end(ctx.root, event.session_id, "no_task")  # the turn of an unattended run ended and `task new` never made its task
         return None
     alone = unattended.state(ctx.root, event.session_id)  # nobody at the screen: no held call to wait for, nothing to offer; a run that has ended is not held back
     if alone == "ended":

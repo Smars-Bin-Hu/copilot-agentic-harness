@@ -8416,5 +8416,22 @@
   "desk.autorun.blocked.other": "{n} more were refused, and the workers finished those steps another way. Nothing to do. (hover for the list)",
   "desk.autorun.blocked.other.one": "1 more was refused, and the worker finished that step another way. Nothing to do. (hover for the list)",
   "ui.form.code.autorun": "Switch autorun on",
-  "ui.form.code.autorun.tip": "After the approval, the task's Subagents window opens with Autorun ticked; you check the picks and press Start. The agent is not woken."
+  "ui.form.code.autorun.tip": "After the approval, the task's Subagents window opens with Autorun ticked; you check the picks and press Start. The agent is not woken.",
+  "unattended.refused": "Refused: nobody is at the screen to approve this call. This is final: do not send it again, and do not reach the same thing another way. Go on with the rest of the work and list this call under \"Refused calls\" in your result. ({why})",
+  "unattended.ended": "Refused: this unattended run has ended ({why}). Every call is refused from now on. Write nothing more; end your turn. A person takes over by replying on the board.",
+  "unattended.no_answer": "Nobody is at the screen: no question will be answered. Decide by yourself with a reasonable assumption, write the assumption down in your result, and go on.",
+  "unattended.rules": "This task runs unattended. Read-only work only. A call that would need a person is refused at once; that is final. In the terminal only these run: the harness commands of this task, read-only calls to a system with its own program, and plain reads (cat, ls, head, tail, grep, rg, wc, jq, find). No git, no script, no $( ) or backtick, no output into a file: read, search and write files with the file tools. Order: RCA.md, then one fix proposal with \"harness task propose\", then \"harness task deliver\".",
+  "unattended.why.approval": "it needs a person's approval",
+  "unattended.why.write": "it is not a read on {system}",
+  "unattended.why.command": "an unattended run does not run \"{call}\"",
+  "unattended.why.tool": "an unattended run does not use the tool {tool}",
+  "unattended.why.leave": "the harness has no rule for it, so nobody vouches for it",
+  "unattended.why.line": "an unattended run runs only plain reads, its harness commands and read calls to a system, not \"{call}\"",
+  "unattended.why.error": "the gate could not judge it",
+  "unattended.why.deadline": "its time is up",
+  "unattended.why.refusals": "it reached the limit of refused calls",
+  "unattended.why.broken": "its record cannot be read",
+  "unattended.why.no_task": "the agent ended its turn without opening the task",
+  "unattended.why.stopped": "it was stopped",
+  "unattended.why.restart": "the board started again"
 }

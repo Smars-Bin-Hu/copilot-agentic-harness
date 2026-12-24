@@ -34,12 +34,14 @@ from typing import Any, Dict, List, Optional
 from core import autorunfiles, guardrails, messages, repo_paths, tasks
 from core.context import Context
 from core.events import Decision, HookEvent
+from core.lazywork import LazyModule
 from core.paths import cli_command, utc_now
 from core.state import atomic_write, state_lock
 
 from . import commitmsg, filesstop, readers
 from .policy import POLICY_NAME, validate_policy
 
+unattended = LazyModule("core.unattended")  # loaded at the first hook call that looks for the mark, not with the command line (test_cli_imports)
 NAME = "task"
 OPEN_TASKS_SHOWN = 5
 DOC_WRITES_KEPT = 100  # the moments REQ.md and PLAN.md were written, newest last
@@ -998,7 +1000,10 @@ def autorun_goes_on(ctx: Context, data: Dict[str, Any]) -> bool:
 
 def on_ask_call(event: HookEvent, ctx: Context) -> Optional[Decision]:
     """The question tool in a task in autorun. Refused while TODO.md has an open step, and always for the worker; not a gate refusal and never a reason to stop.
-    Let through when no step is open (a run has no time limit: the time a person takes moves nothing)."""
+    Let through when no step is open (a run has no time limit: the time a person takes moves nothing). In an unattended session nobody answers: always refused (a run that has ended has the gate's words)."""
+    state = unattended.state(ctx.root, unattended.session_of(event, ctx.state.get("parent_session_id") or ""))
+    if state:
+        return Decision(permission="deny", reason=say("unattended.no_answer") if state == "on" else "", facts={"kind": unattended.KIND})
     if ctx.admin:
         return None
     data = open_task(ctx)
@@ -1051,6 +1056,10 @@ def on_stop(event: HookEvent, ctx: Context) -> Optional[Decision]:
     data = open_task(ctx)
     if data is None:
         return None
+    alone = unattended.state(ctx.root, event.session_id)  # nobody at the screen: no held call to wait for, nothing to offer; a run that has ended is not held back
+    if alone == "ended":
+        mark_waiting(ctx, data, True)
+        return None
     if in_ask_turn(ctx):
         end_ask_turn(ctx, data)
         return None  # the end of a question turn: the task waits for what it waited for, and nothing is asked of the agent
@@ -1068,8 +1077,8 @@ def on_stop(event: HookEvent, ctx: Context) -> Optional[Decision]:
     if event.stop_hook_active:
         mark_waiting(ctx, data, True)  # the second Stop of a block: this time the agent does stop
         return None
-    blocks: List[Decision] = [item for item in (wait_stop(ctx, data), task_file_stop(ctx, data), files_stop(ctx, data), write_back_stop(ctx, data), ticket_note_stop(ctx, data), watch_stop(ctx, data)) if item is not None]
-    if not blocks:  # an offer waits until nothing else is asked of the agent
+    blocks: List[Decision] = [item for item in (None if alone else wait_stop(ctx, data), task_file_stop(ctx, data), files_stop(ctx, data), write_back_stop(ctx, data), ticket_note_stop(ctx, data), watch_stop(ctx, data)) if item is not None]
+    if not blocks and not alone:  # an offer waits until nothing else is asked of the agent
         blocks = [item for item in (kb_offer_stop(ctx, data),) if item is not None]
     if not blocks:
         mark_waiting(ctx, data, True)

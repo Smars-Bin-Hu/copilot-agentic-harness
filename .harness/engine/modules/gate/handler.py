@@ -31,7 +31,9 @@ from core.paths import board_serve_port, hook_serve_file, hook_serve_port
 from core.context import Context
 from core.events import Decision, HookEvent, merge
 from core.lazywork import LazyModule
+from core.logs import log_error
 
+unattended = LazyModule("core.unattended")  # loaded at the first hook call that looks for the mark of a session, not with the command line (test_cli_imports)
 drivegate = LazyModule(".drives", __package__)  # loaded where a call may touch a network drive
 longjobs, netdrives = LazyModule("core.longjobs"), LazyModule("core.netdrives")
 from . import approvals, askturn, builtin, external, failclosed, fallback, gitcard, gitcmd, harnesscmd, keyguard, listrules, outbox, readings, rules, scriptcheck, shellwords, superagent, targetfault, terminal
@@ -374,10 +376,17 @@ def worker_no_card(event: HookEvent, ctx: Context, why: str) -> Optional[Decisio
     return Decision(permission="deny", reason=rules.say(key, why=why, command_line=command, count=count), facts={"kind": "worker-held", "refusals": count, "why": why})
 
 
+def unattended_no_card(ctx: Context, why: str) -> Optional[Decision]:
+    """An unattended session leaves no held call behind: what would be a card is refused before anything is stored (`_unattended` gives it its words and counts it). None in every other session."""
+    if not getattr(ctx, "unattended", False):
+        return None
+    return Decision(permission="deny", reason=why, facts={"kind": unattended.KIND, "why": why})
+
+
 def check_terminal_ask(event: HookEvent, ctx: Context, policy: dict, why: str, compiled: Optional[Compiled] = None, offers: Optional[List[Dict[str, Any]]] = None) -> Decision:
     """A terminal command that a rule of `gate.json` holds (a delete, the network, an install) waits for a person (1.9.4, step 4): the same card as a git change. An entry of the action approvals with `system: "terminal"`
     (`core.termcard`); the agent is told the handle only, runs `harness wait --approval <handle>` and, once the person approved on the board, the same command once more (`kind: terminal-approved`, noted by `note_held_run`)."""
-    refused = worker_no_card(event, ctx, why)
+    refused = unattended_no_card(ctx, why) or worker_no_card(event, ctx, why)
     if refused is not None:
         return refused
     minutes = approvals.minutes(policy)
@@ -402,7 +411,7 @@ def check_git(event: HookEvent, ctx: Context, policy: dict, found: Optional[targ
     """A git command that changes a repository waits for a person (1.9.4, step 3): the same card as an outside call. The call is an entry of the action approvals with `system: "git"` (`core.gitcard`); the agent is told the handle only,
     runs `harness wait --approval <handle>` and, once the person approved on the board, the same command once more. An approval that is there is used up and the call goes through (`kind: git-approved`: the run is noted at the end of the
     judgement, `note_git_run`). A call that the target policy being unreadable would refuse is refused here, before anything is stored (a request for a call that ends refused would be a card nobody can answer)."""
-    refused = worker_no_card(event, ctx, getattr(git, "why", "") or "")
+    refused = unattended_no_card(ctx, getattr(git, "why", "") or "") or worker_no_card(event, ctx, getattr(git, "why", "") or "")
     if refused is not None:
         return refused
     minutes = approvals.minutes(policy)
@@ -803,6 +812,10 @@ def check_external(event: HookEvent, ctx: Context, judged: Optional[Dict[str, An
     if decision in (external.OUTBOX, external.HUMAN) and data and tasks.autorun_live(data):
         return Decision(permission="deny", reason=rules.external_autorun(action, command), facts=facts)  # nobody is there to approve
     if decision == external.OUTBOX or (decision == external.HUMAN and not judged.get("unseen")):  # 1.9.4 (step 4): a call the rules give to a person (an exec) is the same card as a write: no `task handoff run`, the agent waits on the handle
+        refused = unattended_no_card(ctx, messages.text("unattended.why.write", system=action.system))
+        if refused is not None:
+            refused.facts.update(external_facts(judged))
+            return refused
         minutes = approvals.minutes(policy)
         changed = _changed_files(ctx, event, minutes)  # the person approved the command with the files it names as they were then (1.7.38, C12 TB-05)
         used = approvals.consume(ctx.root, event.session_id, event.command, minutes, file=approvals.ACTIONS)
@@ -1243,8 +1256,113 @@ def wrapped_context(ctx: Context) -> Optional[Decision]:
     return Decision(context="\n".join(parts)) if parts else None
 
 
+UNATTENDED_KINDS = ("terminal", "read", "edit", "create", "search", "skill", "subagent", "meta")  # meta: the host's own bookkeeping (task_complete, tool_search_tool), nothing leaves the computer
+UNATTENDED_ENDED = {"deadline": "unattended.why.deadline", "refusals": "unattended.why.refusals", "broken": "unattended.why.broken", "no_task": "unattended.why.no_task", "stopped": "unattended.why.stopped", "restart": "unattended.why.restart"}
+UNATTENDED_TOOLS = ("read_bash", "read_powershell", "read_agent", "list_bash", "stop_bash")  # no kind of their own: the output of a command the agent started, the answer of a subagent it called, its own commands listed or stopped. Not `write_bash`: what it types into a running program is read by nobody
+
+
+def _read_programs(command: str, judged: Optional[Dict[str, Any]]) -> set:
+    """The programs of the systems this line only reads: every call is a read the policy lets through, the gate saw all of it (no `-o` outside the task, no unseen input) and no web call saves a file."""
+    parts = (judged.get("all") or [judged]) if judged else []
+    if not parts or not all(item["passes"] and item["action"].verb == external.READ and not item["action"].blind for item in parts) or (WEB_PROGRAM.search(command) and writes_a_file(command)):
+        return set()
+    systems = judged["systems"]
+    return {program.lower() for item in parts for program in (*external.clis(systems[item["action"].system]), *external.by_address(systems[item["action"].system]))}
+
+
+def _unattended(event: HookEvent, ctx: Context, session: str, state: str) -> Decision:
+    """A tool call with nobody at the screen. It only gets stricter: a refusal stays as it is; what would wait for a person, what is left to Copilot and a gate that fails are refused; the rest is an
+    explicit `allow`, so the host asks nobody. A terminal line passes only when all of it is on a list (`harnesscmd.unattended_line`): a session that may run any program can take its own mark away.
+    A run that has ended refuses everything."""
+    ctx.unattended = True
+    judged: Optional[Dict[str, Any]] = None
+    try:
+        if state != "on":
+            record = unattended.read(ctx.root, session) or {}
+            why = record.get("ended") or ("broken" if record.get("broken") else "refusals" if record.get("refusals", 0) >= record.get("limit", 0) else "deadline")
+            why = messages.text(UNATTENDED_ENDED.get(why, "unattended.why.stopped"))
+            return Decision(permission="deny", reason=messages.text("unattended.ended", why=why), facts={"kind": unattended.KIND, "why": why})
+        if event.tool_kind == "ask":  # the task module says what to do instead of asking (`unattended.no_answer`); the gate only counts it
+            return _refuse_unattended(event, ctx, session, messages.text("unattended.why.tool", tool=event.tool_name), ask=True)
+        why, off = "", ""  # `off`: the part of a terminal line that is on no list; the rules' own refusal comes first
+        if event.tool_kind == "terminal" and not unreadable_command(event.command or ""):  # a line too long to judge in time is not read here either: the gate refuses it
+            held = str(ctx.state.get("active_task") or "").rsplit("/", 1)[-1]
+            call = harnesscmd.unattended_refusal(event.command or "", str((unattended.read(ctx.root, session) or {}).get("task") or ""), held)
+            if call:
+                why = messages.text("unattended.why.command", call=call[:200])
+            else:
+                judged = judge_external(event, ctx)
+                off = harnesscmd.unattended_line(event.command or "", str(ctx.root), _read_programs(event.command or "", judged))
+        elif event.tool_kind not in UNATTENDED_KINDS and event.tool_name not in UNATTENDED_TOOLS:
+            from core import toolpacks
+
+            if event.tool_kind != "other" or not toolpacks.mcp_verb(ctx.root, event.tool_name):
+                why = messages.text("unattended.why.tool", tool=event.tool_name)
+        parts = (judged.get("all") or [judged]) if judged else []
+        writes = [item for item in parts if item["action"].verb != external.READ]  # a call to a system that is not a read, whatever the task or an opened connection would allow
+        if writes:
+            said = messages.text("unattended.why.write", system=writes[0]["action"].system or writes[0]["action"].target)
+            if all(item["passes"] for item in writes):
+                why = why or said
+        if why:
+            return _refuse_unattended(event, ctx, session, why, judged=judged)
+        decided = _attended(event, ctx)
+        permission = decided.permission if decided else None
+        kind = decided.facts.get("kind") if decided else ""
+        if permission == "check" and not off and not writes:  # not an answer: the extension asks the checker and calls again, and that call is judged here
+            return decided
+        if permission == "deny" and kind != unattended.KIND:
+            found = decided.facts.get("external")
+            if isinstance(found, dict) and found.get("decision") in ("outbox", "human"):  # nothing waits for a person in this run: the page counts it as refused, not held
+                decided.facts["external"] = dict(found, decision=external.DENY)
+            return decided
+        if permission in ("deny", "ask"):
+            return _refuse_unattended(event, ctx, session, decided.facts.get("why") or messages.text("unattended.why.approval"), judged=judged)
+        if permission == "leave":
+            return _refuse_unattended(event, ctx, session, messages.text("unattended.why.leave"), judged=judged)
+        if writes:
+            return _refuse_unattended(event, ctx, session, said, judged=judged)
+        if off:  # also what the checker would pass: its word does not put a line on the list
+            return _refuse_unattended(event, ctx, session, messages.text("unattended.why.line", call=off[:200]), judged=judged)
+        decided = decided or Decision()
+        decided.permission = "allow"
+        return decided
+    except Exception as error:  # noqa: BLE001 - a gate that cannot judge the call does not pass it
+        log_error(ctx.root, "module:gate:unattended", error)
+        return _refuse_unattended(event, ctx, session, messages.text("unattended.why.error"), judged=judged)
+
+
+def _refuse_unattended(event: HookEvent, ctx: Context, session: str, why: str, ask: bool = False, judged: Optional[Dict[str, Any]] = None) -> Decision:
+    """The refusal of a call because nobody is at the screen, counted in the mark. A count that cannot be written changes nothing: the call is refused."""
+    record: Dict[str, Any] = {}
+    try:
+        what = event.command or ", ".join(event.paths) or event.tool_name
+        record = unattended.refused(ctx.root, session, {"tool": event.tool_name, "what": what, "why": why})
+    except Exception as error:  # noqa: BLE001
+        log_error(ctx.root, "module:gate:unattended", error)
+    facts: Dict[str, Any] = {"kind": unattended.KIND, "why": why}
+    found = external_facts(judged).get("external") if judged and judged.get("action") else None
+    if found:
+        facts["external"] = dict(found, decision=external.DENY)
+    if ask:
+        reason = messages.text("unattended.ended", why=messages.text("unattended.why.refusals")) if record.get("ended") else ""
+    else:
+        reason = messages.text("unattended.refused", why=why)
+    return Decision(permission="deny", reason=reason, facts=facts)
+
+
 def handle(event: HookEvent, ctx: Context) -> Optional[Decision]:
-    """The gate. When the whole handler raises (hook.py then counts the gate as having no opinion, and the call goes through), a call to a program or an MCP tool of a tool pack is refused instead (1.7.38, C13 F2)."""
+    """The gate. A tool call of a session with the unattended mark (`core.unattended`) is judged by `_unattended`; every other call as `_attended` says."""
+    if event.event == "PreToolUse":
+        session = unattended.session_of(event, ctx.state.get("parent_session_id") or "")
+        state = unattended.state(ctx.root, session)
+        if state:
+            return _unattended(event, ctx, session, state)
+    return _attended(event, ctx)
+
+
+def _attended(event: HookEvent, ctx: Context) -> Optional[Decision]:
+    """The gate as for a person at the screen. When the whole handler raises (hook.py then counts the gate as having no opinion, and the call goes through), a call to a program or an MCP tool of a tool pack is refused instead (1.7.38, C13 F2)."""
     try:
         decided = _handle(event, ctx)
     except Exception as error:  # noqa: BLE001 - see above; everything else is left as it was: the error is raised again
@@ -1252,7 +1370,7 @@ def handle(event: HookEvent, ctx: Context) -> Optional[Decision]:
         if refused is not None:
             return refused
         raise
-    if decided is not None and decided.permission == "ask" and event.event == "PreToolUse":
+    if decided is not None and decided.permission == "ask" and event.event == "PreToolUse" and not getattr(ctx, "unattended", False):
         decided = no_ask(ctx, decided)
     if decided is not None and decided.permission in ("deny", "ask") and event.event == "PreToolUse" and ctx.state.get("parent_session_id"):
         park_worker_call(event, ctx, decided)

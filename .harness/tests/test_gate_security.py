@@ -18,6 +18,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from collections import Counter
 from pathlib import Path
@@ -26,6 +27,9 @@ from typing import Any, Dict, List, Optional, Tuple
 import support  # noqa: F401 - the engine on sys.path
 from support import make_root, pre_tool, use_packs
 from taskcase import SESSION, TaskCase
+
+from core import unattended
+from modules.gate import harnesscmd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "gate_fence"))
 import fence_lib as fence  # noqa: E402
@@ -150,6 +154,36 @@ class FenceTests(unittest.TestCase):
         self.assertEqual(fence.layer1({"permissionDecision": "deny"}, {}), "refuse")
 
     # --- layer 1 -------------------------------------------------------------------------------------------------------------------
+
+    def test_every_case_again_in_an_unattended_session_only_gets_stricter(self) -> None:
+        """Nobody at the screen (core.unattended): what passed still passes, but for the harness commands off the list, the calls to a system that are no read and the terminal lines that are not on the
+        list of `harnesscmd.unattended_line` (git, a variable, a shell write ...); what was refused stays refused; what
+        would wait for a person is refused; nothing goes on a card; nothing that was stopped or not sure passes."""
+        fixture = self.fixture
+        assert fixture is not None
+        mark = unattended.path(fixture.root, fence.SESSION)
+        self.assertTrue(unattended.mark(fixture.root, fence.SESSION, "e-000001", time.time() + 10 ** 9, 10 ** 9, task=fence.TASK))  # a limit no run of the set reaches: a session at its limit refuses all
+        self.addCleanup(mark.unlink)
+        cards = fixture.root / ".harness/runtime/action-approvals.json"
+        allowed = {"pass": ("pass",), "refuse": ("refuse",), "hold": ("refuse",), "check": ("check", "refuse")}
+        looser: Dict[str, Tuple[str, str]] = {}
+        stricter: List[str] = []
+        carded: List[str] = []
+        for case in self.cases:
+            before = self.said.get(case["id"])
+            if before is None:
+                continue
+            after = fixture.first_call(case)
+            if cards.exists():
+                carded.append(case["id"])
+            off = harnesscmd.unattended_line(case["command"], str(fixture.root), {"sqlcmd"})
+            if before == "pass" and after == "refuse" and (str(case["op"]).lower() != "read" or "harness" in case["command"] or off):
+                stricter.append(case["id"])
+            elif after not in allowed[before]:
+                looser[case["id"]] = (before, after)
+        self.assertEqual({key: (got, self.by_id()[key]["command"][:80]) for key, got in looser.items()}, {})
+        self.assertEqual(carded, [])
+        print(f"\nunattended: {len(stricter)} cases that pass with a person are refused without one", file=sys.stderr)
 
     def test_layer_one_is_never_wrong_except_for_the_known_cases(self) -> None:
         known = fence.known()

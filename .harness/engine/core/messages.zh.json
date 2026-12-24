@@ -8416,5 +8416,22 @@
   "desk.autorun.blocked.other": "另有 {n} 条被拒，worker 换别的办法做完了那些步骤。不用处理。（悬停看清单）",
   "desk.autorun.blocked.other.one": "另有 1 条被拒，worker 换别的办法做完了那一步。不用处理。（悬停看清单）",
   "ui.form.code.autorun": "开启 autorun",
-  "ui.form.code.autorun.tip": "批准后打开这个任务的 Subagents 窗口，Autorun 已勾上；你看一下选项再按开始。不唤醒 agent。"
+  "ui.form.code.autorun.tip": "批准后打开这个任务的 Subagents 窗口，Autorun 已勾上；你看一下选项再按开始。不唤醒 agent。",
+  "unattended.refused": "已拒绝：屏幕前没有人能批准这个调用。这是最终结果：不要再发一次，也不要用别的办法达到同样的效果。继续做其余的工作，并把这个调用列在结果的 \"Refused calls\" 下。（{why}）",
+  "unattended.ended": "已拒绝：这次无人运行已经结束（{why}）。从现在起每个调用都会被拒绝。不要再写任何东西，结束你的回合。由人在看板上回复来接手。",
+  "unattended.no_answer": "屏幕前没有人：不会有人回答任何问题。自己做一个合理的假设并决定，把这个假设写进结果里，然后继续。",
+  "unattended.rules": "这个任务无人值守运行。只做只读的工作。需要人批准的调用当场拒绝，这是最终结果。终端里只执行这几类：这个任务的 harness 命令、用 system 自己的程序做的只读调用、单纯的读取（cat、ls、head、tail、grep、rg、wc、jq、find）。不执行 git、脚本、$( ) 和反引号，也不把输出写进文件：读、搜索、写文件都用文件工具。顺序：RCA.md，然后用 \"harness task propose\" 提一个修复提议，再 \"harness task deliver\"。",
+  "unattended.why.approval": "它需要人批准",
+  "unattended.why.write": "它对 {system} 不是只读",
+  "unattended.why.command": "无人运行不执行 \"{call}\"",
+  "unattended.why.tool": "无人运行不使用工具 {tool}",
+  "unattended.why.leave": "harness 对它没有规则，没有人能为它担保",
+  "unattended.why.line": "无人运行只执行单纯的读取、它自己的 harness 命令和对 system 的只读调用，不执行 \"{call}\"",
+  "unattended.why.error": "gate 判断不了它",
+  "unattended.why.deadline": "运行时限已到",
+  "unattended.why.refusals": "被拒绝的调用到了上限",
+  "unattended.why.broken": "它的记录读不出来",
+  "unattended.why.no_task": "agent 结束了回合，却没有开出任务",
+  "unattended.why.stopped": "已被停止",
+  "unattended.why.restart": "看板重启过"
 }

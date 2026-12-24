@@ -9,6 +9,7 @@ command out in full. It reads the same lines through `bash -c`, `pwsh -Command`,
 
 from __future__ import annotations
 
+import os
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -201,6 +202,117 @@ def runs_wait(command: str) -> bool:
         if positional and positional[0].lower() == "wait":
             return True
     return False
+
+
+# What an unattended session (core.unattended) may run of the harness: a list, no cleverness. Everything else is refused, and so is a line that cannot be read.
+UNATTENDED = frozenset({("task", "new"), ("task", "next"), ("task", "deliver"), ("task", "propose"), ("connections", "find"), ("skill", "show"), ("skill", "list")})
+UNATTENDED_KB = frozenset({"reads", "check", "cicd", "show", "stale", "near", "status"})  # the `kb` commands that only read
+
+
+def unattended_refusal(command: str, task: str, held: str) -> str:
+    """The first harness call of the line that an unattended session does not run, or "". `task` is the name the board gave the run, `held` the task the chat holds. `task new` only makes the one of the
+    board's name; `task next` and `task deliver` only work on one of the two (with none named, only in a chat that holds a task: else the command takes whatever task is open)."""
+    if not re.search(r"harness|cli|\bpython|\bnode|perl|ruby|xargs", command, re.IGNORECASE):
+        return ""
+    made, lost = call_words(command)
+    if lost:
+        return lost
+    names = {name for name in (task, held) if name}
+    for args in made:
+        words = [word for word in args if word != JSON_FLAG]
+        head = tuple(words[:2])
+        fine = head in UNATTENDED or (len(head) == 2 and head[0] == "kb" and head[1] in UNATTENDED_KB)
+        if fine and head == ("task", "new"):
+            fine = len(words) > 2 and words[2] in names
+        if fine and head in (("task", "next"), ("task", "deliver")):
+            given = []
+            for index, word in enumerate(words):
+                option, equals, value = word.partition("=")
+                if len(option) > 2 and "--task".startswith(option):
+                    given.append(value if equals else "".join(words[index + 1:index + 2]))
+            fine = all(value.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1] in names for value in given) if given else bool(held)
+        if not fine:
+            return "harness " + " ".join(words)
+    return ""
+
+
+# What else a terminal line of an unattended session may hold. A session that may run any program can take its own mark away (`perl -e 'unlink ...'`), so the line is a list too, and a narrower one than
+# `plainread`: that one spares a model call, this one holds the mark. Not on it, each for what it can run or write: git (the `config` of a folder), sed, awk, gawk, foreach-object, file, tree, mkdir.
+UNATTENDED_READS = frozenset(
+    """cd pushd popd set-location sl ls cat head tail grep egrep fgrep rg wc echo printf pwd jq sort uniq cut tr diff cmp od hexdump stat du df which type basename dirname realpath readlink column nl true false test [ sleep
+    whoami id uname printenv md5 md5sum shasum sha1sum sha256sum date find get-content gc get-childitem gci dir select-string sls get-item gi test-path get-location gl write-output write-host
+    measure-object measure select-object select sort-object format-table ft format-list fl out-string convertfrom-json convertto-json get-date where-object where get-itemproperty gp get-filehash
+    get-acl resolve-path rvpa import-csv ipcsv compare-object compare findstr""".split()
+)
+
+
+def _unattended_text(command: str) -> str:
+    """The part of the line that no unattended session runs, or "": a substitution (quoted or not: `printf` of zsh and `test -v` evaluate it), a quote that could be read two ways, and outside
+    quotes a group, a block or a comment."""
+    for mark in ("$(", "`", "\\'", '\\"', "\\\n", "\u2018", "\u2019", "\u201a", "\u201b", "\u201c", "\u201d", "\u201e"):
+        if mark in command:
+            return mark
+    quote, before = "", " "
+    for char in command:
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "\"'":
+            quote = char
+        elif char in "(){}" or (char == "#" and before in " \t\n;&|"):
+            return char
+        before = char
+    return quote
+
+
+def _unattended_read(program: str, args: List[str]) -> bool:
+    """A program of `UNATTENDED_READS` with no option that writes a file or runs a program."""
+    if program == "find":
+        return not any(word in ("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fls") or word.startswith("-fprint") for word in args)
+    if program == "sort":  # `sort-object` has no option that writes a file
+        return not any(word.startswith(("--o", "--co")) or (word[:1] == "-" and word[1:2] != "-" and "o" in word) for word in args)
+    if program == "uniq":  # `uniq in out` writes out
+        return len([word for word in args if word == "-" or not word.startswith("-")]) <= 1
+    if program == "rg":
+        return not any(word.startswith(("--pre", "--hostname-bin")) for word in args)
+    if program == "date":
+        return not any(word.startswith(("-s", "--s")) for word in args)
+    if program in ("test", "[", "printf"):
+        return "-v" not in args
+    return True
+
+
+def _rooted(word: str, root: str, *files: str) -> bool:
+    """Is `word` the full path of one of these files of the root?"""
+    return os.path.isabs(word) and os.path.realpath(word) in [os.path.realpath(os.path.join(root, name)) for name in files]
+
+
+def unattended_line(command: str, root: str, programs: Any) -> str:
+    """The first thing of a terminal line that an unattended session does not run, or "". Every command of the line is a harness call (which one: `unattended_refusal`), a read of the list, or a
+    program of `programs` (the calls of this line that only read a system). The program is named bare (`./cat` and `.\\sqlcmd` are files anybody can write), nothing is set before it, and no output
+    goes into a file."""
+    from . import plainread  # it imports this module
+
+    text = plainread.unblocked(command.replace("\r\n", "\n").replace("\r", "\n"))
+    if text is None:
+        return "{ }"
+    found = _unattended_text(text)
+    if found:
+        return found
+    if not plainread._redirects_ok(re.sub(r"([;|])", r" \1 ", text)):  # noqa: SLF001 - `2>&1;` is `2>&1` and the next command
+        return ">"
+    for words in split_segments(join_lines(text), plain=True):
+        head = words[0].replace("\\", "/")
+        program = head.lower()[:-4] if head.lower().endswith(".exe") else head.lower()
+        args = words[1:]
+        # the harness by its name or by the root's full path: a relative `.harness/...` can be a file of another folder
+        if program == "harness" or _rooted(head, root, ".harness/bin/harness", ".harness/bin/harness.cmd"):
+            continue
+        if program in ("python", "python3") and args and _rooted(args[0].replace("\\", "/"), root, ".harness/engine/cli.py"):
+            continue
+        if "/" not in head and (program in programs or (program in UNATTENDED_READS and _unattended_read(program, args))):
+            continue
+        return " ".join(words) or "''"  # never "": an empty first word must not end the look
+    return ""
 
 
 def check(command: str, compiled: Any) -> Optional[str]:

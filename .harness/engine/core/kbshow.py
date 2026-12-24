@@ -143,9 +143,9 @@ def show(root: Path, names: List[str], domain: str = "") -> Dict[str, Any]:
                 continue
         if len({str(row["id"]).lower() for _where, _folder, row in hits}) > 1:
             ids: Dict[str, str] = {}  # id -> its domains: an id stands alone, because it is copied into the next question as it is
-            for where, _folder, row in hits[:MATCHES]:
+            for where, _folder, row in hits:
                 ids[str(row["id"])] = ", ".join(filter(None, (ids.get(str(row["id"])), where)))
-            several.append({"asked": name, "total": len(hits), "ids": ids})
+            several.append({"asked": name, "total": len(ids), "ids": {ident: ids[ident] for ident in list(ids)[:MATCHES]}})
         elif hits:
             objects += [one(root, where, folder, row) for where, folder, row in hits]
         else:

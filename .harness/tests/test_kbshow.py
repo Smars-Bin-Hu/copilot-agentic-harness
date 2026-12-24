@@ -108,6 +108,17 @@ class Show(HarnessTestCase):
         for ident in ids:
             self.assertEqual({item["id"] for item in self.show(ident)["objects"]}, {ident})
 
+    def test_more_objects_than_are_listed(self) -> None:
+        """The first 20 ids, each with all its domains, and how many there are."""
+        rows = [{**self.rows[0], "id": f"sp:D{number:02}.dbo.load"} for number in range(25)]
+        for name, held in (("a", rows), ("b", rows[:1])):
+            folder = self.folder.parent / name / "objects"
+            folder.mkdir(parents=True)
+            (folder.parent / "domain.yaml").write_text(f"schema_version: 1\ndomain: {name}\n", encoding="utf-8")
+            (folder / "index.jsonl").write_text("".join(json.dumps(row) + "\n" for row in held), encoding="utf-8")
+        found = self.show("dbo.load")["several"][0]
+        self.assertEqual((found["total"], len(found["ids"]), found["ids"]["sp:D00.dbo.load"], found["ids"]["sp:D19.dbo.load"]), (25, 20, "a, b", "a"))
+
     def test_several_names_and_one_that_is_not_there(self) -> None:
         found = self.show("load_all", "nope", "load_orders")
         self.assertEqual(([item["id"] for item in found["objects"]], found["no_card"]), (["sp:Shop.dbo.load_all", "sp:Shop.dbo.load_orders"], ["nope"]))

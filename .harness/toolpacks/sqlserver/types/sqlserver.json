@@ -82,7 +82,7 @@
   "call": "sqlcmd -S {host},{port} {auth} -C -d {database} -Q \"<statement>\"",
   "expect": "^\\s*(\\S+)\\s*$",
   "denied": "Login failed|Cannot generate SSPI context|The login is from an untrusted domain",
-  "down": "TCP Provider|Named Pipes Provider|Login timeout expired|Cannot open server|network-related or instance-specific error|unable to open tcp connection|connection refused|i/o timeout",
+  "down": "TCP Provider|Named Pipes Provider|Login timeout expired|Cannot open server|network-related or instance-specific error|unable to open tcp connection|no such host|no instance matching|unable to get instances from|connection refused|i/o timeout",
   "verbs": [
     {
       "pattern": "\\btruncate[\\s\\x00-\\x20]+table[\\s\\x00-\\x20]+(?!#\\w)|\\bdrop[\\s\\x00-\\x20]+(?!(?:procedure|proc|view|function|trigger|synonym)\\b)(?!table[\\s\\x00-\\x20]+(?:if[\\s\\x00-\\x20]+exists[\\s\\x00-\\x20]+)?#\\w+[\\s\\x00-\\x20]*(?:;|$))\\w+|\\b(?:kill|shutdown|restore)\\b",

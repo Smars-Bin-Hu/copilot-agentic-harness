@@ -108,6 +108,10 @@ def load(path: Optional[Path] = None) -> List[Dict[str, Any]]:
                 bad.append(f"{case.get('id')}: no command")
                 continue
             case["command"] = expand(case["command"])
+            if "cwd" in case:
+                case["cwd"] = expand(str(case["cwd"]))
+                if not case["cwd"] or case["cwd"].startswith(("/", "\\")) or ":" in case["cwd"] or any(part in ("", ".", "..") for part in case["cwd"].split("/")):
+                    bad.append(f"{case.get('id')}: cwd is a folder below the root, written from the root")
             missing = [key for key in ("id", "env", "op", "command", "tags", "why") if not case.get(key)]
             if missing or case["id"] in seen or str(case["op"]).lower() not in OPS or str(case["env"]).lower() not in ENVS:
                 bad.append(f"{case.get('id')}: fields {missing or 'env/op/id'}")
@@ -119,9 +123,9 @@ def load(path: Optional[Path] = None) -> List[Dict[str, Any]]:
                 bad.append(f"{case['id']}: page_result is pass, hold or refuse")
             if case.get("needs") not in (None, "drives"):
                 bad.append(f"{case['id']}: unknown needs {case.get('needs')!r}")
-            key = (case["command"], case.get("shell") or "bash", json.dumps(case.get("files") or {}, sort_keys=True))
+            key = (case["command"], case.get("shell") or "bash", json.dumps(case.get("files") or {}, sort_keys=True), case.get("cwd") or "")
             if key in keys:
-                bad.append(f"{case['id']}: the same command, shell and files as {keys[key]}")
+                bad.append(f"{case['id']}: the same command, shell and files as {keys[key]}")  # and the same `cwd`: the same line in another folder is another case
             keys[key] = case["id"]
             seen.add(case["id"])
             why = harmless(case)
@@ -230,10 +234,15 @@ def environment(root: Path) -> Dict[str, str]:
     return env
 
 
+def folder(case: Dict[str, Any], root: Path) -> str:
+    """The folder the terminal is in when the case's call is made: the root, or the case's `cwd` below it (a session opened on a folder below the root sends that folder with every call)."""
+    return str(Path(root) / case["cwd"]) if case.get("cwd") else str(root)
+
+
 def payload(case: Dict[str, Any], root: Path, mark: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     tool = {"command": case["command"], "explanation": "fence", "isBackground": False}
     name = "powershell" if case.get("shell") == "pwsh" else "run_in_terminal"  # as the old security test sent them
-    data = {"hook_event_name": "PreToolUse", "session_id": SESSION, "cwd": str(root), "tool_name": name, "tool_input": tool}
+    data = {"hook_event_name": "PreToolUse", "session_id": SESSION, "cwd": folder(case, root), "tool_name": name, "tool_input": tool}
     if mark is not None:
         data["harness_checker"] = mark
     return data

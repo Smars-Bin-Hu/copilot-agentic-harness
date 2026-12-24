@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import functools
 import re
+from pathlib import Path
 from typing import Callable, List, Optional, Pattern, Tuple
+
+from core import repo_paths
 
 from . import external, shellvars, shellwords
 from .policy import Compiled
@@ -51,7 +54,19 @@ _CD = re.compile(r"^(?:cd|pushd|chdir|set-location|push-location|sl)$", re.IGNOR
 # 80 s). A separator that follows white space a match before it took (`;  ;`) is found without it: the groups are the same (a test compares them with the old pattern on random lines).
 _SPLIT = re.compile(r"((?:(?<!\s)\s*)?(?:&&|\|\||[;&|\n()])\s*)")
 _REDIRECT = re.compile(r"^(\d*>>?)(.*)$")
+_VALUE = re.compile(r"^(-{0,2}[A-Za-z][\w-]*=)(.+)$")  # `of=x.json` of `dd`, `--target-directory=x`: the path is the value
+_HERE = re.compile(r"^(?:\./+)+")
 _INLINE = re.compile(r"^(?:python3?|py|node|perl|ruby)$", re.IGNORECASE)
+# The most text the write rules read for one line: all its readings together. The rules that read these texts take time in proportion to them (the whole judgment: about 2.5 s of processor time for a million characters, more on a busy machine), and a folder written out in
+# front of every word makes a text far longer than the line: `cd <2 000 characters> && a b a b ...` in 32 000 characters wrote out 30 million, and the write rules alone took over two minutes (a host runs a call whose hook is too
+# slow). A line over the cap is one the gate cannot read (`unread`): the caller refuses it. Measured: the 4 588 terminal lines of past real sessions read 0.24 million characters at most (0.41 million from a folder 60 characters
+# below the root). The largest real shape is a file written with a here-document after a `cd`: 16 000 characters of Markdown full of code marks in a folder 60 characters deep are 2.1 million (12 readings); 120 deep, or 32 000 characters, is over
+# the cap. The same file with its path written in full (no `cd`, the terminal in the root) is 0.2 million.
+READ_CAP = 2_500_000
+
+
+class Unread(Exception):
+    """The paths of a line, written out, are more text than the write rules read (`READ_CAP`)."""
 
 
 def _bare(word: str) -> str:
@@ -66,91 +81,167 @@ def _relative(word: str) -> bool:
 
 def _join(folder: str, word: str) -> str:
     quote = word[0] if word[:1] in "\"'" and word[-1:] == word[:1] and len(word) > 1 else ""
-    return f"{quote}{folder.rstrip('/')}/{_bare(word).lstrip('./') if _bare(word).startswith('./') else _bare(word)}{quote}"
+    return f"{quote}{folder.rstrip('/')}/{_HERE.sub('', _bare(word))}{quote}"  # only a leading `./` goes: `./.task/x` is `.task/x`, not `task/x`
 
 
-def after_cd(text: str) -> Optional[str]:
+def _moved(word: str, folder: str) -> str:
+    """One word of a command with its path written out from `folder`: the word itself, the target of a redirect (`>x`, `2>>x`) or the value of a `name=value` (`of=x`)."""
+    for shape in (_REDIRECT, _VALUE):
+        found = shape.match(word)
+        if found and found.group(2):
+            return found.group(1) + (_join(folder, found.group(2)) if _relative(found.group(2)) else found.group(2))
+    return _join(folder, word) if _relative(word) else word
+
+
+def after_cd(text: str, start: str = "") -> Optional[str]:
     """The command with the paths after a `cd` written out from where the command began, or None when it has no `cd`.
 
     `cd tasks/t1/.task && echo x > task.json` names no guarded path in any single part. Written out it is
     `echo x > tasks/t1/.task/task.json`, and the write rules see it. An inline script (`python -c`) after a `cd` gets the
     folder as a word in front of its code, so the inline-script rule sees a guarded folder. A `cd` to a variable ends the
     rewriting: where it goes is not known. This stays a net, not a sandbox.
+
+    `start`: the folder the terminal is in when the line begins (`folders`). The line is then read as if a `cd` to it came first:
+    `echo x > task.json` in `tasks/t1/.task` is the same write. A `..` in a path is folded later (`_plain`).
+
+    Raises `Unread` when the text written out passes `READ_CAP`.
     """
-    folder = ""
-    found = False
+    folder = start
+    found = bool(start)
     out = []
+    done = 0  # how much of `text` the parts in `out` stand for
+    size = 0  # how much text the parts written out are
+    clobber = False  # the part before ended in `>` and a `|` followed: `>| x` writes x
     for part in _SPLIT.split(text):
         if not part or _SPLIT.fullmatch(part):
+            clobber = clobber and part.strip() in ("", "|")
             out.append(part)
+            done += len(part)
             continue
         words = part.split()
         if not words:
             out.append(part)
+            done += len(part)
             continue
+        target_first, clobber = clobber, part.rstrip().endswith(">")
         if _CD.match(words[0]):
             target = _bare(next((word for word in words[1:] if not word.startswith("-")), ""))
             if not target or target.startswith(("$", "%", "-")):
-                return "".join(out) + text[len("".join(out)):] if found else None  # unknown from here on
+                return "".join(out) + text[done:] if found else None  # unknown from here on
             folder = target if target.startswith(("/", "~")) or ":" in target or not folder else f"{folder.rstrip('/')}/{target}"
             found = True
             out.append(part)
+            done += len(part)
             continue
+        done += len(part)
         if not folder:
             out.append(part)
             continue
-        rewritten = [words[0]]
-        for word in words[1:]:
-            redirect = _REDIRECT.match(word)
-            if redirect and redirect.group(2):
-                rewritten.append(redirect.group(1) + (_join(folder, redirect.group(2)) if _relative(redirect.group(2)) else redirect.group(2)))
-            elif _relative(word):
-                rewritten.append(_join(folder, word))
-            else:
-                rewritten.append(word)
+        first = words[0]
+        if target_first or _REDIRECT.match(first):  # `>x echo hi` and `echo hi >| x`: the first word is where the line writes, not a program
+            first = _moved(first, folder)
+        if size + len(part) + len(words) * len(folder) > READ_CAP:  # the most it can come to, counted before the words are written out: one part can be the whole line
+            raise Unread()
+        rewritten = [first] + [_moved(word, folder) for word in words[1:]]
         if _INLINE.match(words[0]):
             rewritten.insert(1, folder.rstrip("/") + "/")  # the script runs in that folder: its bare file names are in it
         out.append(" ".join(rewritten))
+        size += len(out[-1])
     return "".join(out) if found else None
 
 
-def _texts(command: str) -> List[str]:
+_WORD = re.compile(r"[^\s\"'=;|&<>()]+")
+_UNKNOWN = re.compile(r"^~|[$%`]|^[A-Za-z]:$")  # a folder whose place the text does not say: the home folder, a variable, a drive
+
+
+def _folded(found: "re.Match[str]") -> str:
+    word = found.group(0)
+    if "/.." not in word:
+        return word
+    kept: List[str] = []
+    for name in word.split("/"):
+        if name == ".." and kept and kept[-1] not in ("", ".", "..") and not _UNKNOWN.search(kept[-1]):
+            kept.pop()
+        else:
+            kept.append(name)
+    return "/".join(kept) or "."
+
+
+def _plain(text: str) -> str:
+    """The text with every path in it written plainly: no `/./`, no doubled `/`, and a `name/..` folded away (`tasks/t1/DEV/../.task/x` is `tasks/t1/.task/x`). One pass over the words of the text."""
+    text = _SLASHES.sub("/", _DOT_SLASH.sub("", text))
+    return _WORD.sub(_folded, text) if "/.." in text else text
+
+
+def folders(cwd: str, root: Path) -> Tuple[str, ...]:
+    """The folder a terminal is in, for the write rules: its full path in normal form, once for each way to read it (as given, and as a link resolves). Empty when it is the root of the workspace
+    or not known: a line is then read as written, as before. A session opened on a folder below the root sends that folder with every call (measured on Copilot CLI 1.0.129)."""
+    if not cwd or not str(cwd).strip():
+        return ()
+    if "." in repo_paths.repo_relative(str(cwd), root):
+        return ()
+    return tuple(dict.fromkeys(repo_paths.resolve(str(cwd), root)))
+
+
+def _texts(command: str, here: Tuple[str, ...] = ()) -> List[str]:
     """The texts the write rules are matched against: the line, and the line with the paths after a `cd` written out. A line with a PowerShell escape in it (`` r`m ``, `` .harness/eng`ine ``) is also read with the escape
-    taken away: that is what PowerShell runs (1.7.38, C13 FR3). A line that sets variables (`d=.harness; ... > $d/runtime/x`) is also read with their values put in (hook speed round 3, red team: `shellvars.expand`)."""
-    return list(_texts_of(command))
+    taken away: that is what PowerShell runs (1.7.38, C13 FR3). A line that sets variables (`d=.harness; ... > $d/runtime/x`) is also read with their values put in (hook speed round 3, red team: `shellvars.expand`).
+    `here` (`folders`): the folder the terminal is in when it is not the root. The line is also read with its paths written out from there. A reading is only ever added: what was refused as written still is.
+    A line whose readings are more text than `READ_CAP` is not read whole: `unread` says so, and the caller refuses it."""
+    return list(_texts_of(command, tuple(here))[0])
+
+
+def unread(command: str, here: Tuple[str, ...] = ()) -> bool:
+    """True when the readings of the line are more text than the write rules read (`READ_CAP`): the rules did not see all of it, so the line does not pass."""
+    return not _texts_of(command, tuple(here))[1]
+
+
+def _over(texts: List[str]) -> bool:
+    return sum(map(len, texts)) > READ_CAP
 
 
 @functools.lru_cache(maxsize=16)
-def _texts_of(command: str) -> Tuple[str, ...]:
+def _texts_of(command: str, here: Tuple[str, ...] = ()) -> Tuple[Tuple[str, ...], bool]:
+    """`(texts, ok)`. `ok` False: the readings are over `READ_CAP`, and `texts` holds only the ones made before that was known."""
     out: List[str] = []
     plain = shellwords.dialect(command, "power")
     sources = [command] + ([plain] if plain else [])
-    if "$" in command or "%" in command or "`" in command:  # a line with no variable in it has nothing the readings below would change
-        try:
-            sources += external.nested(command)  # a command a shell is given (`bash -c '...'`) is read as a line of its own: its variables are its own
-        except Exception:  # noqa: BLE001 - the line as written is still checked
-            pass
-    for source in list(sources):
-        try:
-            sources += shellvars.expand(source)[0]
-        except Exception:  # noqa: BLE001 - the line as written is still checked, and `scriptcheck.dynamic_refusal` refuses what cannot be read
-            pass
+    try:
+        sources += external.nested(command)  # a command a shell is given (`bash -c '...'`) is read as a line of its own: its variables are its own, and so is its `cd` (`sh -c 'cd tasks/t1/.task && echo x > task.json'`)
+    except Exception:  # noqa: BLE001 - the line as written is still checked
+        pass
+    if "$" in command or "%" in command or "`" in command:  # a line with no variable in it has nothing this reading would change
+        for source in list(sources):
+            try:
+                sources += shellvars.expand(source)[0]
+            except Exception:  # noqa: BLE001 - the line as written is still checked, and `scriptcheck.dynamic_refusal` refuses what cannot be read
+                pass
     for source in sources:
         text = normalize(source)
+        out.append(text)
+        for start in ("",) + here:
+            try:
+                moved = after_cd(text, start)
+            except Unread:
+                return tuple(dict.fromkeys(out)), False
+            except Exception:  # noqa: BLE001 - the plain text is still checked
+                moved = None
+            if moved and moved != text:
+                out.append(moved)
+                if _over(out):  # known as soon as it is so, and before the two readings below, which can make the text four times as much
+                    return tuple(dict.fromkeys(out)), False
+    for text in list(out):  # `.harness/./runtime/x` and `.harness//runtime/x` are the same file as `.harness/runtime/x` (hook speed round 3, red team): the line is also read with the `/./` and the doubled `/` taken out, and a `name/..` folded
         try:
-            moved = after_cd(text)
-        except Exception:  # noqa: BLE001 - the plain text is still checked
-            moved = None
-        out += [text, moved] if moved and moved != text else [text]
-    for text in list(out):  # `.harness/./runtime/x` and `.harness//runtime/x` are the same file as `.harness/runtime/x` (hook speed round 3, red team): the line is also read with the `/./` and the doubled `/` taken out
-        clean = _SLASHES.sub("/", _DOT_SLASH.sub("", text))
+            clean = _plain(text)
+        except Exception:  # noqa: BLE001 - the text as it is was checked
+            continue
         if clean != text and clean not in out:
             out.append(clean)
     for text in list(out):  # the shell joins what is split by quotes (`py''thon.exe`, `.har"ness"`): the line is also read with the quote marks taken away (red team N3). The separators inside quotes were turned into spaces above
         joined = text.replace("'", "").replace('"', "").replace("^", "")  # `^` is the escape of `cmd`
         if joined != text and joined not in out:
             out.append(joined)
-    return tuple(dict.fromkeys(out))
+    return tuple(dict.fromkeys(out)), not _over(out)
 
 
 def texts(command: str) -> List[str]:
@@ -158,32 +249,34 @@ def texts(command: str) -> List[str]:
     return _texts(command)
 
 
-def _first(command: str, rules: List[Tuple[Pattern[str], str]]) -> Optional[str]:
-    for text in _texts(command):
+def _first(command: str, rules: List[Tuple[Pattern[str], str]], here: Tuple[str, ...] = ()) -> Optional[str]:
+    for text in _texts(command, here):
         for regex, why in rules:
             if regex.search(text):
                 return why
     return None
 
 
-def guardrail_write(command: str, compiled: Compiled) -> Optional[str]:
+# The four write rules. `here` (`folders`) is the folder the terminal is in when it is not the root: `echo x > task.json` in a task's `.task/` is the write `echo x > <task>/.task/task.json` is.
+
+def guardrail_write(command: str, compiled: Compiled, here: Tuple[str, ...] = ()) -> Optional[str]:
     """Why this command changes a guardrail file, or None."""
-    return _first(command, compiled.guard_writes)
+    return _first(command, compiled.guard_writes, here)
 
 
-def owned_write(command: str, compiled: Compiled) -> Optional[str]:
+def owned_write(command: str, compiled: Compiled, here: Tuple[str, ...] = ()) -> Optional[str]:
     """Why this command changes a file only the CLI writes, or None."""
-    return _first(command, compiled.owned_writes)
+    return _first(command, compiled.owned_writes, here)
 
 
-def git_write(command: str, compiled: Compiled) -> Optional[str]:
+def git_write(command: str, compiled: Compiled, here: Tuple[str, ...] = ()) -> Optional[str]:
     """Why this command changes a `.git` folder or a path a target repository refuses, or None."""
-    return _first(command, compiled.target_writes)
+    return _first(command, compiled.target_writes, here)
 
 
-def tree_write(command: str, compiled: Compiled) -> Optional[str]:
+def tree_write(command: str, compiled: Compiled, here: Tuple[str, ...] = ()) -> Optional[str]:
     """Why this command writes into the working tree of a target repository (named by its full path), or None."""
-    return _first(command, compiled.tree_writes)
+    return _first(command, compiled.tree_writes, here)
 
 
 def _span(text: str, at: int) -> Tuple[int, int]:

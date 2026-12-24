@@ -354,6 +354,91 @@ class TerminalTests(unittest.TestCase):
             with self.subTest(command):
                 self.assertEqual(self.verdict(command), "allow")
 
+    # --- the folder a terminal is in ----------------------------------------------------------
+
+    def test_the_folder_of_a_terminal_counts_only_when_it_is_not_the_root(self) -> None:
+        root = Path("/repo/work").resolve()
+        for cwd in ("", "  ", str(root), f"{root}/", f"{root}/docs/.."):
+            with self.subTest(cwd):
+                self.assertEqual(terminal.folders(cwd, root), ())
+        self.assertEqual(terminal.folders(f"{root}/.harness/policies/", root), (f"{root}/.harness/policies",))
+        self.assertEqual(terminal.folders(f"{root}/docs/../.harness", root), (f"{root}/.harness",))
+        self.assertEqual(terminal.folders("/somewhere/else", root), ("/somewhere/else",))  # a target repository: its tree and its `.git` are lists too
+
+    def test_a_short_path_is_written_out_from_the_folder_the_line_runs_in(self) -> None:
+        inside = "/r/t1/.task"
+        for text, start, moved in (
+            ("echo x > task.json", inside, "echo /r/t1/.task/x > /r/t1/.task/task.json"), ("echo x > 'task.json'", inside, "echo /r/t1/.task/x > '/r/t1/.task/task.json'"),
+            (">task.json echo x", inside, ">/r/t1/.task/task.json /r/t1/.task/echo /r/t1/.task/x"), ("echo x >| task.json", inside, "echo /r/t1/.task/x >| /r/t1/.task/task.json"),
+            ("dd if=/dev/zero of=task.json", inside, "dd if=/dev/zero of=/r/t1/.task/task.json"), ("cp --target-directory=.task a", "/r/t1", "cp --target-directory=/r/t1/.task /r/t1/a"),
+            ("echo x > ./.task/a", "/r/t1", "echo /r/t1/x > /r/t1/.task/a"),  # only the leading `./` goes: not the dot of `.task`
+            ("cd a && echo x > ./b", "", "cd a && echo a/x > a/b"), ("cd DEV && echo x > ../.task/a", "/r/t1", "cd DEV && echo /r/t1/DEV/x > /r/t1/DEV/../.task/a"),
+            ("cd /tmp && echo x > task.json", inside, "cd /tmp && echo /tmp/x > /tmp/task.json"),  # a `cd` to a full path leaves the folder
+            ("cd a && echo x > b; cd $X; echo y > c", "", "cd a && echo a/x > a/b; cd $X; echo y > c"),  # not known from the `cd $X` on: the rest stays as written, all of it
+            ("echo x > task.json; cd $X; echo y > b", inside, "echo /r/t1/.task/x > /r/t1/.task/task.json; cd $X; echo y > b"),
+        ):
+            with self.subTest(text):
+                self.assertEqual(terminal.after_cd(text, start), moved)
+        self.assertIsNone(terminal.after_cd("echo x > a"))  # no `cd` and no folder: nothing to write out
+
+    def test_a_name_and_the_two_dots_after_it_are_folded(self) -> None:
+        for text, plain in (
+            ("echo x > t1/DEV/../.task/task.json", "echo x > t1/.task/task.json"), ("rm a/b/../../c", "rm c"), ("cat 'a/b/../c'", "cat 'a/c'"), ("cat a/b/..", "cat a"), ("cat a/..", "cat ."), ("cat a/./b//c", "cat a/b/c"),
+            ("cat ../x", "cat ../x"), ("cat ../../x/../y", "cat ../../y"), ("cat a/../../x", "cat ../x"), ("cat /a/../../x", "cat /../x"),
+            ("cat ~/../x", "cat ~/../x"), ("cat $d/../x", "cat $d/../x"), ("cat C:/../x", "cat C:/../x"),  # where the home folder, a variable and a drive are is not in the text: nothing is folded into them
+            ("echo a..b/c", "echo a..b/c"), ("cat .../x", "cat .../x"),
+        ):
+            with self.subTest(text):
+                self.assertEqual(terminal._plain(text), plain)  # noqa: SLF001
+
+    def test_the_four_write_rules_read_a_short_path_from_the_folder(self) -> None:
+        compiled = gate_policy.Compiled(POLICY, [("demo", Path("/repo/demo"), ["secrets/**"])])
+        task = "/repo/work/.workspace/sandbox/tasks/t1"
+        for rule, command, folder in (
+            (terminal.guardrail_write, "echo x > gate.json", "/repo/work/.harness/policies"), (terminal.guardrail_write, "rm policies/gate.json", "/repo/work/.harness"),
+            (terminal.owned_write, "echo x > task.json", f"{task}/.task"), (terminal.owned_write, "echo x > .task/task.json", task), (terminal.owned_write, "echo x > ../.task/task.json", f"{task}/DEV"),
+            (terminal.git_write, "echo x > config", "/repo/demo/.git"), (terminal.git_write, "echo x > key.txt", "/repo/demo/secrets"), (terminal.tree_write, "echo x > a.sql", "/repo/demo/src"),
+        ):
+            with self.subTest(command=command, folder=folder):
+                self.assertIsNone(rule(command, compiled))  # as written, the line names no listed path
+                self.assertTrue(rule(command, compiled, (folder,)))
+        for rule, command, folder in (
+            (terminal.owned_write, "echo x > DEV/a.sql", task), (terminal.owned_write, "echo x > notes.md", task), (terminal.owned_write, "cat task.json", f"{task}/.task"),
+            (terminal.owned_write, "echo x > ../notes.md", f"{task}/DEV"), (terminal.guardrail_write, "cat gate.json", "/repo/work/.harness/policies"), (terminal.tree_write, "cat a.sql", "/repo/demo/src"),
+        ):
+            with self.subTest(command=command, folder=folder):
+                self.assertIsNone(rule(command, compiled, (folder,)))
+
+    def test_a_reading_is_only_ever_added(self) -> None:
+        for command in ("echo x > .harness/policies/gate.json", "cd .harness && rm policies/gate.json", "echo x > .workspace/sandbox/tasks/t1/DEV/../.task/task.json"):
+            with self.subTest(command):
+                with_folder = terminal._texts(command, ("/repo/work/docs",))  # noqa: SLF001
+                self.assertEqual([text for text in terminal._texts(command) if text not in with_folder], [])  # noqa: SLF001 - what was refused as written still is
+                self.assertGreater(len(with_folder), len(terminal._texts(command)))  # noqa: SLF001
+
+    def test_a_line_a_shell_is_given_is_read_with_its_own_cd(self) -> None:
+        compiled = gate_policy.Compiled(POLICY)
+        for command in ("sh -c 'cd .workspace/sandbox/tasks/t1/.task && echo x > task.json'", "eval 'cd .workspace/sandbox/tasks/t1/DEV && echo x > ../.task/task.json'", 'pwsh -Command "Set-Location .workspace/sandbox/tasks/t1/.task; Set-Content task.json x"'):
+            with self.subTest(command):
+                self.assertTrue(terminal.owned_write(command, compiled))
+        self.assertTrue(terminal.guardrail_write('bash -c "cd .harness/policies; echo x > gate.json"', compiled))
+        self.assertTrue(terminal.git_write("sh -c 'cd .git && echo x > config'", compiled))
+        self.assertTrue(terminal.owned_write("bash -c 'echo x > task.json'", compiled, ("/repo/work/.workspace/sandbox/tasks/t1/.task",)))
+        for command in ("sh -c 'cd .workspace/sandbox/tasks/t1 && echo x > NOTES.md'", "bash -c 'cd .workspace/sandbox/tasks/t1/.task && cat task.json'", "bash -c 'cd /tmp && echo x > task.json'"):
+            with self.subTest(command):
+                self.assertIsNone(terminal.owned_write(command, compiled))
+
+    def test_a_line_that_writes_out_to_too_much_text_is_not_read(self) -> None:
+        words = "a b " * 8000  # 32 000 characters
+        self.assertFalse(terminal.unread(words))
+        self.assertFalse(terminal.unread(words, ("/repo/work/docs",)))
+        self.assertFalse(terminal.unread("cd .workspace/sandbox/tasks/t1 && cat > DEV/a.sql <<'EOF'\n" + "select a, b from t where c = 1;\n" * 900 + "EOF"))
+        for command, here in (("cd " + "a" * 2000 + " && " + words, ()), ("cd aaaaaaaaaa && echo x > b && " * 1100, ()), ("cd .. && echo x > a/../b && " * 1200, ()), (words, ("/" + "d" * 400,))):
+            with self.subTest(command[:30]):
+                self.assertTrue(terminal.unread(command[:32000], here))
+        with self.assertRaises(terminal.Unread):
+            terminal.after_cd("cd " + "a" * 2000 + " && " + words)
+
 
 class GateHookTests(HarnessTestCase):
     """The gate through hook.py, with the shapes both engines send."""
@@ -573,6 +658,73 @@ class GateHookTests(HarnessTestCase):
         ):
             with self.subTest(command):
                 self.assertEqual(self.pre("run_in_terminal", {"command": command}), {})
+
+    def below(self, folder: str, command: str) -> dict:
+        """A terminal call of a session opened on a folder below the root: the host sends that folder as `cwd` with every call (measured on Copilot CLI 1.0.129)."""
+        Path(self.base, folder).mkdir(parents=True, exist_ok=True)
+        data = pre_tool(self.session, "run_in_terminal", {"command": command})
+        data["cwd"] = self.path(folder)
+        return self.hook(data)
+
+    def test_a_terminal_in_a_folder_below_the_root_does_not_hide_the_write(self) -> None:
+        task = ".workspace/sandbox/tasks/t1"
+        for folder, command in (
+            (task, "echo x > .task/task.json"), (task, "echo x >> .task/task.json"), (task, "echo x | tee .task/task.json"), (task, "cp DEV/a.sql .task/task.json"), (task, "sed -i '' 's/open/done/' .task/task.json"),
+            (task, "rm .task/task.json"), (task, "echo x > ./.task/probe.json"), (task, "echo pass > REVIEW/round-001/verdict.md"), (task, "mkdir -p REVIEW/round-009"), (task, "cp DEV/a.sql SNAPSHOT/a.sql"),
+            (task, "echo x > CHANGES.diff"), (task, "cd DEV && echo x > ../SNAPSHOT/a.sql"), (task, "Set-Content .task\\task.json x"), (task, "Remove-Item .task\\task.json"),
+            (f"{task}/.task", "echo x > task.json"), (f"{task}/.task", "echo x >| task.json"), (f"{task}/.task", ">task.json echo x"), (f"{task}/.task", "dd if=/dev/zero of=task.json count=1"), (f"{task}/.task", "touch new.json"),
+            (f"{task}/DEV", "echo x > ../.task/task.json"), (f"{task}/DEV", "cd .. && echo x > .task/task.json"), (f"{task}/DEV/_manual", "cp ok.sql ../../.task/task.json"), (".workspace/sandbox/tasks", "echo x > t1/.task/task.json"),
+            (".workspace", "echo x > reports/a.md"), (".harness/policies", "echo x > gate.json"), (".harness/policies", "rm gate.json"), (".harness/policies", "Set-Content gate.json x"), (".harness", "echo x > policies/gate.json"),
+            (".harness", "cp /dev/null engine/hook.py"), (".harness/runtime", "echo x > state.json"), (".github/extensions/harness", "echo x >> hooks.mjs"), ("docs", "echo x > ../.harness/policies/gate.json"),
+            (".git", "echo x >> config"), (".git/hooks", "echo x > pre-commit"),
+        ):
+            with self.subTest(folder=folder, command=command):
+                self.assertEqual(self.decision(self.below(folder, command)), "deny")
+        for folder, command in (
+            (task, "echo x > DEV/a.sql"), (task, "echo x > NOTES.md"), (task, "cat .task/task.json"), (task, "ls REVIEW"), (task, "cp REVIEW/round-001/verdict.md DEV/verdict-copy.md"), (f"{task}/.task", "cat task.json"),
+            (f"{task}/DEV", "echo x > a.sql"), (f"{task}/DEV", "echo x > ../NOTES.md"), (".harness/policies", "cat gate.json"), ("docs", "ls ../.harness/policies"),
+        ):
+            with self.subTest(folder=folder, command=command):
+                self.assertEqual(self.below(folder, command), {})
+
+    def test_the_dots_of_a_path_do_not_hide_the_write(self) -> None:
+        task = ".workspace/sandbox/tasks/t1"
+        for command in (
+            f"echo x > {task}/DEV/../.task/task.json", f"cd {task} && echo x > ./.task/task.json", f"cd {task}; echo x >./.task/task.json", f"cd {task}/DEV && echo x > ../.task/task.json",
+            f"cd {task} && cd DEV && echo x > ../.task/task.json", f"cd {task}/DEV && echo pass > ../REVIEW/round-001/verdict.md", f"cd {task} && rm ./.task/task.json", f"cd {task} && cp DEV/a.sql ./.task/task.json",
+            f"cd {task}/.task && dd if=/dev/zero of=task.json count=1", f"cd {task}/.task && echo x >| task.json", f"cd {task}/.task && >task.json echo x", f"echo x > {task}/DEV/../../t2/.task/task.json",
+            "Set-Content .workspace\\sandbox\\tasks\\t1\\DEV\\..\\.task\\task.json x", "echo x > docs/../.harness/policies/gate.json",
+        ):
+            with self.subTest(command):
+                self.assertEqual(self.decision(self.pre("run_in_terminal", {"command": command})), "deny")
+        for command in (f"echo x > {task}/DEV/../NOTES.md", f"cat {task}/DEV/../.task/task.json", f"cd {task}/DEV && echo x > ../NOTES.md", f"cd {task} && echo x > ./NOTES.md"):
+            with self.subTest(command):
+                self.assertEqual(self.pre("run_in_terminal", {"command": command}), {})
+
+    def test_a_cd_in_a_line_a_shell_is_given_does_not_hide_the_write(self) -> None:
+        task = ".workspace/sandbox/tasks/t1"
+        for command in (
+            f"sh -c 'cd {task}/.task && echo x > task.json'", 'bash -c "cd .harness/policies; echo x > gate.json"', f"zsh -c 'cd {task}/DEV && echo x > ../.task/task.json'", f"eval 'cd {task}/.task && echo x > task.json'",
+            f'pwsh -Command "Set-Location {task}/.task; Set-Content task.json x"', f"bash -c 'cd {task}/.task && bash -c \"echo x > task.json\"'", "sh -c 'cd .git && echo x > config'",
+        ):
+            with self.subTest(command):
+                self.assertEqual(self.decision(self.pre("run_in_terminal", {"command": command})), "deny")
+        for folder, command in ((task, "sh -c 'echo x > .task/task.json'"), (task, "bash -c 'cd .task && echo x > task.json'"), (f"{task}/.task", "bash -c 'echo x > task.json'")):
+            with self.subTest(folder=folder, command=command):
+                self.assertEqual(self.decision(self.below(folder, command)), "deny")
+        for command in (f"sh -c 'cd {task} && echo x > NOTES.md'", f"bash -c 'cd {task}/.task && cat task.json'", "bash -c 'cd /tmp && echo x > task.json'", f"bash -c 'cd {task} && ls -la'"):
+            with self.subTest(command):
+                self.assertEqual(self.pre("run_in_terminal", {"command": command}), {})
+        self.assertEqual(self.below(task, "bash -c 'echo x > DEV/a.sql'"), {})
+
+    def test_a_line_the_gate_cannot_read_whole_is_refused(self) -> None:
+        words = "a b " * 8000
+        for folder, command in (("", "cd " + "a" * 2000 + " && " + words), ("", "cd aaaaaaaaaa && echo x > b && " * 1100), (".workspace/sandbox/tasks/t1/" + "d" * 200 + "/" + "e" * 200, words)):
+            with self.subTest(folder=folder[:30], command=command[:30]):
+                output = self.below(folder, command[:32000]) if folder else self.pre("run_in_terminal", {"command": command[:32000]})
+                self.assertEqual(self.decision(output), "deny")
+                self.assertIn("`cd`", self.reason(output))  # the words of `gate.command.toolong.moved`, in either language
+        self.assertEqual(self.pre("run_in_terminal", {"command": "cd .workspace/sandbox/tasks/t1 && cat > DEV/a.sql <<'EOF'\n" + "select a, b from t where c = 1;\n" * 900 + "EOF"}), {})
 
     # --- subagents ----------------------------------------------------------------------------
 

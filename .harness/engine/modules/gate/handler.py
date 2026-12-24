@@ -135,16 +135,20 @@ def _within(relative: str, folder: str) -> bool:
 
 
 def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: dict, found: Optional[targets.Targets] = None, judged: Optional[Dict[str, Any]] = None, unreadable: Optional[BaseException] = None) -> Optional[Decision]:
-    why = terminal.guardrail_write(event.command, compiled)
+    here = terminal.folders(event.cwd or "", ctx.root)  # the terminal's folder when it is not the root (a session opened on a folder below it): a short path is the file it names from there
+    absolute = targetfault._absolute(event.command, event, ctx.root) if compiled.tree_writes else ""  # noqa: SLF001 - W8-08: a relative path (`source/...`, `./source/...`) is read from the terminal's folder too
+    if terminal.unread(event.command, here) or (absolute and terminal.unread(absolute)):  # with its paths written out from the folders it runs in, the line is more text than the write rules read: it cannot be judged in time, so it does not pass
+        return Decision(permission="deny", reason=rules.say("gate.command.toolong.moved"), facts={"kind": "command-length"})
+    why = terminal.guardrail_write(event.command, compiled, here)
     if why:
         return Decision(permission="deny", reason=rules.admin_locked_terminal(why) if ctx.admin else rules.guardrail_terminal(why))
-    why = terminal.owned_write(event.command, compiled)
+    why = terminal.owned_write(event.command, compiled, here)
     if why:
         return Decision(permission="deny", reason=rules.cli_owned_terminal(why))
-    why = terminal.git_write(event.command, compiled)
+    why = terminal.git_write(event.command, compiled, here)
     if why:
         return Decision(permission="deny", reason=rules.git_folder_terminal(why))
-    why = terminal.tree_write(event.command, compiled) or (terminal.tree_write(targetfault._absolute(event.command, event, ctx.root), compiled) if compiled.tree_writes else None)  # noqa: SLF001 - W8-08: a relative path (`source/...`, `./source/...`) is read from the terminal's folder too
+    why = terminal.tree_write(event.command, compiled, here) or (terminal.tree_write(absolute, compiled) if absolute else None)
     if why:
         return Decision(permission="deny", reason=rules.target_tree_terminal(why))
     protect = functools.partial(_protected, found)  # the protected branches of the repository a command runs in (`found` is the target policy: bound now, the name is used again below)

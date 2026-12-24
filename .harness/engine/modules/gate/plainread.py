@@ -19,7 +19,7 @@ from .gitcmd import join_lines, split_segments
 
 # programs that only read or print, whatever their words are (the options that write or run are refused below, per program)
 READS = frozenset(
-    """ls cat head tail grep egrep fgrep rg wc echo printf pwd cd pushd popd jq sort uniq cut tr diff cmp od hexdump file stat du df which type basename
+    """ls cat head tail grep egrep fgrep rg wc echo printf pwd cd pushd popd jq sort uniq cut paste tr diff cmp od hexdump file stat du df which type basename
     dirname realpath readlink tree column nl true false test [ sleep whoami id uname printenv md5 md5sum shasum sha1sum sha256sum date find sed awk gawk
     get-content gc get-childitem gci dir select-string sls get-item gi test-path get-location gl write-output write-host measure-object measure
     select-object select sort-object format-table ft format-list fl out-string convertfrom-json convertto-json get-date where-object where foreach-object
@@ -27,7 +27,7 @@ READS = frozenset(
 )
 GIT_READS = frozenset("status log diff show rev-parse ls-files blame grep shortlog describe cat-file ls-tree reflog".split())
 _UNSAFE_TEXT = ("$(", "<(", ">(", "<<", "`")
-_REDIRECT = re.compile(r"(\d*|&)(>>?|>\|)\s*(\S*)")
+_REDIRECT = re.compile(r"(\d*|&)(>>?|>\|)\s*(&?[^\s;|&)]*)")  # the target ends where the command does (`2>/dev/null; ls`)
 _SED_WRITES = re.compile(r"(?:^|[;{}\s/])[wWe](?:\s|$)|(?:^|[;{}\s])[wW]\s*\S")
 
 
@@ -166,3 +166,22 @@ def plain(command: Any, root: Any, cwd: str = "") -> bool:
     except Exception:  # noqa: BLE001 - a line it cannot read is no plain read
         return False
     return bool(segments) and all(_command(words, Path(str(root)), cwd) for words in segments)
+
+
+_SEARCH = re.compile(r"\s*(?:grep|egrep|fgrep|rg|select-string|sls|findstr)(?:\.exe)?\s", re.IGNORECASE)
+
+
+def without_patterns(command: str, root: Any) -> str:
+    """The line without the quoted words of its searches (`grep -E '"(server|env|kind)"'`: the `|env|` is a pattern, no command). As written when a program of the line is not on the read list
+    (it may run the text: `| sh`, `eval`) or the quotes are not plain (`shellwords.bare`). The words of any other program stay: `jq '.|env'` prints the environment, `sed 's|x|env|e'` runs it."""
+    found = shellwords.bare(command) if "'" in command or '"' in command else None
+    if found is None or not plain(command, root):
+        return command
+    line, strings = found
+    out: List[str] = []
+    for part in re.split(r"([;&|()\n])", line):
+        words, strings = strings[:part.count("\0")], strings[part.count("\0"):]
+        for word in words:
+            part = part.replace("\0", "''" if _SEARCH.match(part) else word, 1)
+        out.append(part)
+    return "".join(out)

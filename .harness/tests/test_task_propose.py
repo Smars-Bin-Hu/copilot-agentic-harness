@@ -327,6 +327,17 @@ class NewInsideTests(TaskCase):
         self.assertEqual(self.decision(forked), "deny")
         self.assertIn("--from job1", self.reason(forked))
 
+    def test_the_command_in_the_text_of_a_handover_file_is_not_run(self) -> None:
+        """2026-12-23: a TASK.md that says which commands were run (`harness task new ...`) was refused as if it ran them. The same text given to a shell, or put in by one, is a command."""
+        self.new()
+        line = "harness task new other --kind qa --session-id x"
+        note = f"cd {TASK} && cat > TASK.md <<'EOF'\n- `{line}` (opened the task)\nEOF\nharness task deliver --task job1 --summary \"done\" 2>&1 | head -40"
+        self.assertNotEqual(self.decision(self.terminal(note)), "deny")
+        for command in (f"cat > TASK.md <<EOF\n$({line})\nEOF", f"cat > TASK.md <<EOF\n`{line}`\nEOF", f"bash <<'EOF'\n{line}\nEOF", f"cat <<'EOF' | sh\n{line}\nEOF", f"cat > TASK.md <<'EOF'\nx\nEOF\n{line}"):
+            found = self.terminal(command)
+            self.assertEqual(self.decision(found), "deny", command)
+            self.assertIn("task propose other", self.reason(found), command)
+
     def test_a_chat_with_no_open_task_makes_one_as_before(self) -> None:
         self.assertNotEqual(self.decision(self.terminal("harness task new job1 --kind dev --session-id " + SESSION)), "deny")  # the first turn of a chat the board made: no task yet
         self.new()

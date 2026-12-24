@@ -10,7 +10,8 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from support import SAMPLE_CONNECTIONS, HarnessTestCase, sample_kb
+from kbsample import SAMPLE_CONNECTIONS, sample_kb
+from support import HarnessTestCase
 
 from core import kbstd, kbsystems
 
@@ -65,7 +66,7 @@ class Asking(SystemsCase):
         self.assertEqual(found, {
             "system": "ORDS", "name": "Orders platform", "what": "holds the orders databases and runs their nightly loads",
             "from": "knowledge-base/systems/ords/system.json", "card": "knowledge-base/systems/ords/system.md", "domains": ["Orders (processing)"],
-            "who_may_get_in": ["DEV and IST: the agent, through the connections. QAT and PROD: a person only, with an account asked for per incident."],
+            "who_may_get_in": ["DEV and IST: the agent may enter. QAT and PROD: a person only, with an account asked for per incident."],
             "servers": [
                 {"env": "dev", "server": "ORDSDEV01", "os": "Windows Server 2019 Standard", "level": "verified", "services": [
                     {"kind": "sqlserver", "address": "ordsdev01.example.local:1450", **sql, "connections": ["ords-dev: Orders, DEV", "ords-dev-stage: Orders staging, DEV"]},
@@ -220,6 +221,18 @@ class Form(SystemsCase):
         (self.folder / "ords" / "system.md.new").write_text("placeholder", encoding="utf-8")
         (self.folder / "ords" / "notes").mkdir()
         self.found("ORDS: ", "`notes`, `system.md.new`", "`system.json`", "`system.md`")
+
+    def test_a_kind_is_one_word(self) -> None:
+        def kind(value: str):
+            return lambda facts: self.server(facts, 3)["services"][0].update(kind=value)
+        for value in ("Server=ordsprd01;User Id=sa;Password=Hunter2!", "sql server", "sqlserver:1450"):
+            text = self.change(kind(value), "`kind`", "server 4 (prod ORDSPRD01)")
+            self.assertNotIn("Hunter2", text)
+        for value in ("sqlserver", "sftp", "file-share", "iis_10"):
+            facts = self.facts()
+            kind(value)(facts)
+            self.save(facts)
+            self.assertEqual(self.result()["errors"], [], value)
 
     def test_a_host_is_a_name_and_nothing_else(self) -> None:
         def host(value: str):

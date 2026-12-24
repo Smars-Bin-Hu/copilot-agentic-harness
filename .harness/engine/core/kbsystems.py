@@ -368,9 +368,11 @@ def check_service(env: Any, service: Dict[str, Any], where: str, listed: Dict[st
         port = service.get("port")
         if "port" in service and (not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535):
             errors.append(say("kbsystems.port", where=where, found=json.dumps(port)))
-        host = text_of(service.get("host"))
+        host, kind = text_of(service.get("host")), text_of(service.get("kind"))
         if host and not LEFT.match(host) and not HOST.match(host):
             errors.append(say("kbsystems.host", where=where))  # what was written is not shown: it may hold an account
+        if kind and not LEFT.match(kind) and not HOST.match(kind):
+            errors.append(say("kbsystems.kind_word", where=where))  # one word; not shown either, for the same reason
     return errors, warnings
 
 

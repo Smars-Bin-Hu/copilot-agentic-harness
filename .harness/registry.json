@@ -82,6 +82,7 @@
       ".harness/skills/harness-rookie-new-knowledgebase/",
       ".github/skills/harness-reinstall/",
       ".harness/tests/support.py",
+      ".harness/tests/kbsample.py",
       ".harness/tests/taskcase.py",
       ".harness/tests/test_adapters.py",
       ".harness/tests/test_copilot_sdk.py",

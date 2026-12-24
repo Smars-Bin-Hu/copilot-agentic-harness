@@ -215,6 +215,18 @@ def sheet(root: Path, name: str) -> Dict[str, Any]:
     return {"domain": domain, "what": cut(spec.get("description"), WHAT_CHARS), "lines": lines[:LINES], "next": say("kbdomain.next" if lines else "kbdomain.next.empty")}
 
 
+def overview(root: Path, names: List[str]) -> List[Dict[str, Any]]:
+    """The sheet of each domain, for the answer of the command that sets a task's domains. One that cannot be made says why in its place: the domains are set all the same."""
+    out: List[Dict[str, Any]] = []
+    for name in names:
+        try:
+            found = sheet(root, name)
+            out.append({key: found[key] for key in ("domain", "what", "lines")})
+        except Exception as error:  # noqa: BLE001 - a broken knowledge base file must not fail the command
+            out.append({"domain": name, "what": "", "lines": [say("kbdomain.failed", why=cut(error, WHAT_CHARS))]})
+    return out
+
+
 def pointer(root: Path, names: List[str]) -> str:
     """One sentence for a task whose domains are set already: it names `harness kb domain <d>` for each known one. "" when none is known."""
     known = domainskills.domains(root)

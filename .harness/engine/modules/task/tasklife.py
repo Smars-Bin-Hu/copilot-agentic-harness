@@ -399,26 +399,14 @@ def set_domains(root: Path, raw_task: str, names: List[str]) -> Dict[str, Any]:
         data["domains"] = wanted
         task_ops.note(data, "domain", ", ".join(wanted) or "-")
     found = domainskills.skills(root, wanted)
-    result = {"task": task, "domains": wanted, "skills": found, "next": say("domain.next" if found else "domain.next.none"), "overview": overview(root, wanted)}
+    from core import kbdomain  # noqa: PLC0415 - only the command that sets domains loads it
+
+    result = {"task": task, "domains": wanted, "skills": found, "next": say("domain.next" if found else "domain.next.none"), "overview": kbdomain.overview(root, wanted)}
     news, described = skill_news_of(root, facts_before, data)  # what fits now and did not before: in the answer of the command that set the domain
     if news:
         result["skills_new"] = news
         result["skills"] = [item for item in found if item["name"] not in described]  # a skill is told once in the answer: in `skills_new`, or here
     return result
-
-
-def overview(root: Path, names: List[str]) -> List[Dict[str, Any]]:
-    """The sheet of each domain (core/kbdomain.py). One that cannot be made says why in its place: the domains are set all the same."""
-    from core import kbdomain  # noqa: PLC0415 - only the command that sets domains loads it
-
-    out: List[Dict[str, Any]] = []
-    for name in names:
-        try:
-            found = kbdomain.sheet(root, name)
-            out.append({key: found[key] for key in ("domain", "what", "lines")})
-        except Exception as error:  # noqa: BLE001 - a broken knowledge base file must not fail the command
-            out.append({"domain": name, "what": "", "lines": [say("kbdomain.failed", why=kbdomain.cut(error, kbdomain.WHAT_CHARS))]})
-    return out
 
 
 def known_domains(root: Path, names: List[str], new_ok: bool = False) -> List[str]:

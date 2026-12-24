@@ -77,7 +77,7 @@ A service is written in one of two ways:
 | Field | Rule |
 | --- | --- |
 | `connections[]` | The aliases of the connections that enter this service. Then `kind`, `host` and `port` are not written: the connections have them. Every connection must be listed in the connections, be of the server's environment, and be of the same type as the others of the service; where the type has `host` and `port`, they must be the same too |
-| `kind` | For a service with no connection, required: one word for what it is (`sqlserver`, `iis`, `sftp`, `share`). Any word |
+| `kind` | For a service with no connection, required: one word for what it is (`sqlserver`, `iis`, `sftp`, `share`). Any word, but one: letters, digits, `.`, `_`, `-`; the rest goes under `what` |
 | `host`, `port` | Only with `kind`. `host` when it is not the server's name: the name or the address alone, with no account, port or path; `port` a number |
 | `what` | One sentence: what the system uses the service for. Required with `kind` |
 | `instance` | The instance's name, when it is not the default one |
@@ -85,9 +85,9 @@ A service is written in one of two ways:
 
 ## `system.md`
 
-`# <code>`, a few sentences of what the system is and what the team does on it, then `## Who may get in`, `## Traps`, `## Not known`. An empty section and a `<...>` left from the template are errors (in `system.json`, a value that is still `<...>` as a whole; in `system.md`, a line that is only `<...>`): write "Nothing known." where there is nothing to say.
+`# <code>`, a few sentences of what the team does on the system (what it is stands under `what` of `system.json` and is not said again), then `## Who may get in`, `## Traps`, `## Not known`. An empty section and a `<...>` left from the template are errors (in `system.json`, a value that is still `<...>` as a whole; in `system.md`, a line that is only `<...>`): write "Nothing known." where there is nothing to say.
 
-- **Who may get in**: for each environment, whether the agent enters (through the connections) or only a person, and how a person gets in. Say the way (a test account, an account asked for per incident), never the account's name.
+- **Who may get in**: the rule of each environment: whether the agent may enter at all or only a person, and how a person gets in. Say the way (a test account, an account asked for per incident), never the account's name. No list of the connections: `system.json` holds them, and `harness kb system <code>` shows them beside this section.
 - **Not known**: what nobody could read or say, with what would settle it. An environment with no record in `system.json` is named here.
 
 ## The link to the domains

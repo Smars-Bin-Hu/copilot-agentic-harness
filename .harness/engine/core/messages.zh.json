@@ -1713,6 +1713,7 @@
   "kbsystems.systems_entry": "domain.yaml 的 `systems:` 第 {number} 项没有写出 system：写成 `- name: <code>`（全是数字的代号要加引号）。",
   "kbsystems.other_file": "文件夹里还有 {found}：一个 system 只有 `{facts}` 和 `{card}`，没有别的。把它拿掉。",
   "kbsystems.host": "{where} 的 `host` 不是主机名或地址：只写名字，不带账号、端口、路径。",
+  "kbsystems.kind_word": "{where} 的 `kind` 不是一个词：用一个词写这个服务是什么（`sqlserver`、`iis`、`sftp`），其余写在 `what` 里。",
   "kbsystems.whole_folder": "要给 systems 文件夹：`--path {folder}`。",
   "kbsystems.no_folder": "没有文件夹 {folder}。",
   "kbsystems.none": "知识库里还没有登记任何 system（systems/ 下没有文件夹）。用 skill `generic-kb-system-learn` 学一个。",

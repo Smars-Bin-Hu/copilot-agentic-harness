@@ -1,10 +1,10 @@
 # <CODE>
 
-<A few sentences: what the system is, and what the team does on it.>
+<A few sentences: what the team does on this system. What it is stands in system.json: not again here.>
 
 ## Who may get in
 
-<For each environment: the agent through the connections, or only a person, and how a person gets in. The way, never an account's name.>
+<For each environment: may the agent enter at all, or only a person, and how a person gets in. The way, never an account's name. No list of connections: system.json holds them.>
 
 ## Traps
 

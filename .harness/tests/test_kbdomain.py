@@ -9,7 +9,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from support import GIT, HarnessTestCase, run_git, sample_kb
+from kbsample import sample_kb
+from support import GIT, HarnessTestCase, run_git
 from taskcase import SessionCase
 
 from core import connections, gitread, kbdomain, kbstd, messages

@@ -1713,6 +1713,7 @@
   "kbsystems.systems_entry": "Entry {number} of `systems:` in domain.yaml names no system: write `- name: <code>` (a code of digits only goes in quotes).",
   "kbsystems.other_file": "The folder also holds {found}: a system is `{facts}` and `{card}` and nothing else. Take it out.",
   "kbsystems.host": "`host` of {where} is not a host name or an address: write the name alone, with no account, no port and no path.",
+  "kbsystems.kind_word": "`kind` of {where} is not one word: write what the service is in one word (`sqlserver`, `iis`, `sftp`), and the rest under `what`.",
   "kbsystems.whole_folder": "Give the systems folder: `--path {folder}`.",
   "kbsystems.no_folder": "There is no folder {folder}.",
   "kbsystems.none": "No system is registered in the knowledge base yet (no folder under systems/). The skill `generic-kb-system-learn` learns one.",

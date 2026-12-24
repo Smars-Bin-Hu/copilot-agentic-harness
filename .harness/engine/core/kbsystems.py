@@ -375,7 +375,7 @@ def check_facts(facts: Dict[str, Any], folder_name: str, listed: Dict[str, Dict[
             errors.append(say("kbsystems.evidence", where=where, level=level))
         pointed = TASK_FILE.search(text_of(server.get("evidence")))
         if pointed:
-            errors.append(say("kbsystems.evidence_path", where=where, found=pointed.group(0)))
+            errors.append(say("kbsystems.evidence_path", where=where, found=pointed.group(0).rstrip(").,;:'\"")))
         if env in ENVS and name:
             if (env, name.lower()) in seen:
                 errors.append(say("kbsystems.server_twice", where=where))

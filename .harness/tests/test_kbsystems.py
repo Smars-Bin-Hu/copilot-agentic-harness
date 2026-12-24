@@ -203,7 +203,7 @@ class Form(SystemsCase):
 
     def test_evidence_does_not_point_into_the_task(self) -> None:
         for path in ("RUNS/DEV/ords-dev-server.txt", ".workspace/sandbox/tasks/learn/RUNS/a.txt", "RUNS\\DEV\\a.txt"):
-            self.change(lambda facts: self.server(facts).update(evidence=f"read through ords-dev (saved in {path})"), "`evidence`", "server 1", "file of the task")
+            self.change(lambda facts: self.server(facts).update(evidence=f"read through ords-dev (saved in {path})"), "`evidence`", "server 1", "file of the task", f"(`{path}`)")
         facts = self.facts()
         self.server(facts).update(evidence="SERVERPROPERTY through ords-dev; the runs/outputs were looked at")
         self.save(facts)

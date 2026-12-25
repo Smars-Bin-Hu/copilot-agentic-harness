@@ -29,7 +29,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from . import clip, filecache, messages, netonly, pace
+from . import clip, connhosts, filecache, messages, netonly, pace
 from . import systems as outside
 from .paths import utc_now
 from . import procrun
@@ -42,7 +42,7 @@ ALIAS = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 IDENTITIES = ("env", "netonly", "keyfile", "tool", "token")  # tool (1.7.13): the program keeps its own sign-in (`az login`); the harness keeps no account, only who the test answered
 SECRET_FIELDS = ("password", "token")
 IDENTITY_FIELDS = ("account", "password", "keyfile", "token")
-OWN_FIELDS = ("type", "env", "auth", "label", "about", "access")  # what a server of the person's own has besides the kind's fields (1.7.38: `about`, one line the agent finds it by; 1.8.51: `access`, `read-only` when its account only reads)
+OWN_FIELDS = ("type", "env", "auth", "label", "about", "access", connhosts.FIELD)  # what a server of the person's own has besides the kind's fields (1.7.38: `about`, one line the agent finds it by; 1.8.51: `access`, `read-only` when its account only reads)
 TEST_SECONDS = 15
 TOOL_TEST_SECONDS = 60  # a program that keeps its own sign-in (`az`) is slow to start; a type may set `test.timeout` itself (1.7.19)
 VIAS = ("cli", "mcp", "drive")  # how a connection of the type is reached: a program in the terminal, or an MCP server VS Code runs (1.7.17); `drive` (winserver pack): a network drive, reached with any command through its letter
@@ -394,7 +394,18 @@ def faults(root: Path) -> List[Dict[str, str]]:
             config.load_policy(root, POLICY)  # the layers must merge too
         except Exception as error:  # noqa: BLE001 - a fault is a fault, whatever it raises
             found.append({"file": f"{POLICY}*.json", "problem": f"{type(error).__name__}: {error}"})
+            return found
+        company = company_connections(config.policy_or_empty(root, POLICY))
+        if any(server.get(connhosts.FIELD) for server in company.values()):  # the other addresses of a server: one that would make two servers one is a fault of the list
+            found += [{"file": f"{POLICY}*.json", "problem": f"connection {alias}: {problem}"} for alias, problem in connhosts.problems(company, types(root, guard=True))]
     return found
+
+
+def own_hosts_problem(root: Path, alias: str, own: Dict[str, Any]) -> str:
+    """What is wrong with the other addresses of a connection of one's own that is about to be kept, held against every connection there is; "" when nothing is."""
+    if not own.get(connhosts.FIELD):
+        return ""
+    return next((problem for name, problem in connhosts.problems({**{key: item for key, item in listed(root).items() if key != alias}, alias: own}, types(root)) if name == alias), "")
 
 
 def broken_systems(root: Path) -> Dict[str, Any]:
@@ -581,6 +592,13 @@ def _quote(value: str) -> str:
     return subprocess.list2cmdline([value]) if os.name == "nt" else shlex.quote(value)
 
 
+def _reach(match: str, values: Dict[str, Any], others: List[str]) -> str:
+    """The pattern that knows a call of a connection: its type's `match` with the connection's values, `{host}` being any address of its server."""
+    if not others:
+        return _fill(match, values, escape=True)
+    return _fill(match, {**{key: re.escape(str(value)) for key, value in values.items()}, "host": connhosts.pattern([str(values.get("host") or ""), *others])})
+
+
 def command(kind: Dict[str, Any], server: Dict[str, Any], identity: Dict[str, str], alias: str = "") -> str:
     """The test command of a server with this identity, ready to run (the password never in it). `{conn}` is the name of the connection (1.7.21)."""
     auth = (kind.get("auth") or {}).get(server.get("auth") or next(iter(kind.get("auth") or {"": {}})), {}) or {}
@@ -643,7 +661,9 @@ def derived(root: Path, tools_policy: Dict[str, Any]) -> Dict[str, Dict[str, Any
     known, env, wrapped = types(root, guard=True), read_env(root), set(state(root).get("wrap") or [])
     on = toolpacks.active(root)
     out: Dict[str, Dict[str, Any]] = {}
-    for alias, server in listed(root).items():
+    servers = listed(root)
+    others = connhosts.others(servers, known)
+    for alias, server in servers.items():
         kind = known.get(str(server.get("type")))
         if not kind or not kind.get("cli") or not kind.get("match") or type_problems(kind) or server.get("env") not in ENVS:
             continue
@@ -652,7 +672,7 @@ def derived(root: Path, tools_policy: Dict[str, Any]) -> Dict[str, Dict[str, Any
         if alias in wrapped:
             probe = f"{_quote(sys.executable)} {_quote(str(root / '.harness' / 'engine' / 'cli.py'))} as {alias} -- {probe}"
         system: Dict[str, Any] = {
-            "reach": {"cli": kind["cli"], "when": _fill(kind["match"], values, escape=True)},
+            "reach": {"cli": kind["cli"], "when": _reach(kind["match"], values, others.get(alias, []))},
             "env": server["env"],
         }
         if str(kind.get("toolpack") or "") in on:
@@ -847,15 +867,35 @@ def window_aliases(root: Path) -> List[str]:
     return [one["alias"] for one in calls(root, every=True)]
 
 
+def _at(server: Dict[str, Any], kinds: Dict[str, Dict[str, Any]], others: List[str], host: str, port: str) -> bool:
+    """Is this address one of the connection's server? The first part of a full name is enough; a port, when one is given, is the connection's."""
+    _type, own, own_port = connhosts.place(server, kinds)
+    return bool(own) and (not port or port == own_port) and any(connhosts.same(host, name) for name in [own, *others])
+
+
 def find(root: Path, text: str, limit: int = FIND_LIMIT, aliases: Optional[List[str]] = None) -> Dict[str, Any]:
     """Layer 1 (1.7.38): the connections that fit some words (`sales warehouse dev`). A word fits when it is, or starts, a word of the name, the type, the sentence `about`, the label, the `repos` or
     the `domains` of a connection; an environment must be the word itself (`dev` is not `devops`). The connection that fits the most words comes first, then the name counts, then the order of the
     list. `{matches: [describe...], total, all, envs}`: `total` fitted, `all` connections there are. An environment word (`dev`, `ist`, `qat`, `prod`) filters (1.7.38, C12 TB-06): a connection of another
-    environment is left out, even when it fits the other words; one with no environment (a ticket board) is kept when it fits another word. `envs`: the environments asked for. `aliases`: only these connections."""
+    environment is left out, even when it fits the other words; one with no environment (a ticket board) is kept when it fits another word. `envs`: the environments asked for. `aliases`: only these connections.
+    A word that is an address of a listed server (its `host` or one of its `other_hosts`) leaves only the connections of that server."""
     words = list(dict.fromkeys(_WORD.findall(str(text or "").lower())))
     asked = [word for word in words if word in ENVS and word != "none"]
     servers, kinds = listed(root), types(root)
-    rows = [describe(root, alias, servers, kinds) for alias in servers if aliases is None or alias in aliases]
+    others = connhosts.others(servers, kinds)
+    rows = [dict(describe(root, alias, servers, kinds), other_hosts=others.get(alias, [])) for alias in servers if aliases is None or alias in aliases]
+    everything = len(rows)
+    for piece in str(text or "").split():  # an address of a server (`sql01.example.local,1450`, `sql01`) says which connections by itself: its parts are no words, or the `dev` in `sales-dev-next` would ask for DEV
+        host, port = connhosts.bare(piece)
+        there = [row for row in rows if host and row["alias"] != host.lower() and _at(servers[row["alias"]], kinds, row["other_hosts"], host, port)]
+        if there:
+            rows = there
+            words = list(dict.fromkeys(_WORD.findall(" ".join(one for one in str(text).split() if one != piece).lower())))
+            asked = [word for word in words if word in ENVS and word != "none"]
+            at_address = True
+            break
+    else:
+        at_address = False
     scored = []
     for position, row in enumerate(rows):
         if asked and row["env"] not in ("", "none") and row["env"] not in asked:
@@ -871,10 +911,10 @@ def find(root: Path, text: str, limit: int = FIND_LIMIT, aliases: Optional[List[
                 here = (3 if fits(name) else 0) or (2 if fits(kind) else 0) or (1 if fits(other) else 0)
             if here:
                 hit, weight = hit + 1, weight + here
-        if hit:
+        if hit or at_address:
             scored.append((-hit, -weight, position, row))
     scored.sort(key=lambda item: item[:3])
-    return {"matches": [item[3] for item in scored[:limit]], "total": len(scored), "all": len(rows), "envs": asked}
+    return {"matches": [item[3] for item in scored[:limit]], "total": len(scored), "all": everything, "envs": asked}
 
 
 # --- a test of the way in ----------------------------------------------------------------------------------------------------------------------------------

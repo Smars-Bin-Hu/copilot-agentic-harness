@@ -371,6 +371,7 @@ class RunTests(PromoteCase):
         self.dry_run(request_id)
         self.approve(request_id)
         self.promote_now(request_id)
+        run_git(self.repo_b, "switch", "-q", BRANCH)  # it was switched back to main
         self.assertEqual((self.repo_b / "src" / "a.sql").read_bytes(), b"x\n")
 
     def test_the_result_and_a_patch_are_saved_in_the_task_dev_folder(self) -> None:

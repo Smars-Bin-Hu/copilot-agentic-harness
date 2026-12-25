@@ -597,7 +597,10 @@ def run_result(
 
 def switch_back(handle: targets.Repo, repo: Dict[str, Any], branch: str, timeout: int) -> str:
     """After every repository is written, committed and pushed: back to the branch the repository was on, so that what is read in its folder is not the work of this task. A knowledge base goes to its
-    base branch. git refuses when it would lose something: then the repository stays, and that is no failure of the promote. Returns the branch it is on now."""
+    base branch. git refuses when it would lose something: then the repository stays, and that is no failure of the promote. So it does when nothing was committed: the files would come along, and
+    nobody could tell whose they are (`task queue` goes by the branch). Returns the branch it is on now."""
+    if not repo.get("commit"):
+        return branch
     was = repo["current_branch"]
     targets.run_step(handle.path, ["switch", "--quiet", handle.base_ref if handle.knowledge_base or was == "(detached)" else was], timeout)
     try:

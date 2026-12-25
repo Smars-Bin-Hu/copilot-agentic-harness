@@ -303,7 +303,7 @@ class FetchDiffTests(TaskCase):
 
     def test_delete_needs_a_fetched_file_and_fetching_it_again_takes_the_delete_back(self) -> None:
         self.ready()
-        self.assertIn("不是这个任务从 main 取过的文件", self.run_cli("task", "delete", "repo_b/src/b.sql", ok=False)["stderr"])
+        self.assertIn("还没有从 main 取过", self.run_cli("task", "delete", "repo_b/src/b.sql", ok=False)["stderr"])
         self.run_cli("task", "fetch", "repo_b/src/b.sql")
         self.assertEqual(self.run_cli("task", "delete", "repo_b/src/b.sql")["deletes"], ["repo_b/src/b.sql"])
         self.run_cli("task", "fetch", "repo_b/src/b.sql")
@@ -392,8 +392,8 @@ class PromoteTests(TaskCase):
         self.assertEqual(run_git(self.repo_b, "symbolic-ref", "--short", "HEAD"), "main")
         self.assertEqual(porcelain(self.repo_b), [])  # 1.9.4: committed on the branch
         self.assertEqual(run_git(self.repo_b, "rev-parse", f"{self.branch()}~1"), self.main_commit(self.repo_b))  # one commit on top of main
-        self.assertEqual(sorted(run_git(self.repo_b, "show", "--name-status", "--format=", "HEAD").splitlines()), ["A\tsrc/new/c.sql", "D\tsrc/b.sql", "M\tsrc/a.sql"])
-        self.assertEqual((self.repo_b / "src" / "a.sql").read_text(encoding="utf-8"), "select 1, 2;\n")
+        self.assertEqual(sorted(run_git(self.repo_b, "show", "--name-status", "--format=", self.branch()).splitlines()), ["A\tsrc/new/c.sql", "D\tsrc/b.sql", "M\tsrc/a.sql"])
+        self.assertEqual(run_git(self.repo_b, "show", f"{self.branch()}:src/a.sql"), "select 1, 2;")
         self.assertEqual(porcelain(self.repo_a), [])
         data = self.data()
         self.assertEqual(data["promote"]["state"], "done")
@@ -419,7 +419,8 @@ class PromoteTests(TaskCase):
         self.approve_promote()
         self.run_cli("task", "promote")
         self.assertEqual(porcelain(self.repo_b), [])  # committed (1.9.4)
-        self.assertEqual((self.repo_b / "src" / "a.sql").read_bytes(), b"select 1, 2;\n")
+        self.assertEqual(run_git(self.repo_b, "show", "--name-only", "--format=", self.branch()), "src/a.sql")
+        self.assertEqual(run_git(self.repo_b, "show", f"{self.branch()}:src/a.sql"), "select 1, 2;")
         self.assertEqual((self.repo_b / "src" / "b.sql").read_bytes(), b"select 2;\r\n")
 
     def test_the_checks_of_the_l3_promote_apply(self) -> None:

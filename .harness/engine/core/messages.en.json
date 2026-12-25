@@ -918,7 +918,7 @@
   "delete.not_fetched": "This task has not fetched `{key}` from {base_ref}. Run `task fetch {key}` first, then `task delete {key}`.",
   "delete.folder": "`{key}` is a folder. `task delete` takes files: give the path of each file to delete.",
   "delete.no_file": "DEV/ has no file `{key}`, and {base_ref} as this task reads it has none either: there is nothing to delete.",
-  "delete.removed": "Taken out of DEV/: the task made these files itself (they were not fetched from the base branch). They are no longer written back, and nothing is deleted in a repository.",
+  "delete.removed": "Taken out of DEV/: the task made these files itself (they were not fetched from the base branch). They are not part of the promote any more, and nothing is deleted in a repository.",
   "delete.next": "To rename or move: create the file at its new path under DEV/.",
   "diff.header": "# Task {task}, round {round}: what DEV/ changes against the versions on main when the files were fetched. Changed lines only, with 3 lines of context each.",
   "diff.binary": "(binary file, no diff shown)",

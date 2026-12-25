@@ -7860,7 +7860,7 @@
   "super.head.paused": "{n} paused",
   "super.head.paused.tip": "{n} put aside (Paused in the list). Resting tasks that are quiet or have no session are not counted here.",
   "board.ready.restart.title": "The agent host is restarting",
-  "board.ready.restart.sub": "This takes up to a minute. There is nothing to do.",
+  "board.ready.restart.sub": "This takes up to a minute, longer on a slow computer. There is nothing to do.",
   "board.dialog.moved.answer": "The agent is not asking now. Nothing is waiting for this answer.",
   "board.dialog.moved.approve": "This is not waiting for you any more.",
   "br.word.starting": "Starting",

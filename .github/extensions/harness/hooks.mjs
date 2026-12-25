@@ -19,7 +19,7 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 export const DUE = 540; // seconds from the call: when the hook process would answer by itself (the same as hookclient.ENDS)
 export const QUEUE = 180; // seconds the service may take to begin the call
 const MIN_LOCAL = 3; // seconds: with less left before the deadline of the call, the hook process is not started
-const WINDOW = 5000; // ms for the hello and for the line that says `queued`
+const WINDOW = 15000; // ms for the hello and for the line that says `queued` (the person, 2026-12-25: 5 s; the same as hookclient.MOST)
 const BEAT_MS = 2000;
 export const DENIED = "The harness could not judge this call (the extension got no answer from the board and the hook process gave none). Run it again, and tell the user if it keeps happening.";
 

@@ -1384,8 +1384,10 @@ class TimeTests(Rig):
     """What the hook process waits for, and for how long (Windows review F1, F2; red team F5): it must be able to judge the call itself well before Copilot gives up on the hook."""
 
     def test_the_limits(self) -> None:
-        self.assertEqual((hookclient.CONNECT, hookclient.MOST, hookclient.QUEUE, hookclient.LOCAL, hookclient.AFTER), (1.0, 5.0, 180.0, 120.0, 15.0))  # the start line: at most 180 s, and 120 s before `due` stay for the local judgment; the answer: until 15 s after `due`
+        self.assertEqual((hookclient.CONNECT, hookclient.MOST, hookclient.QUEUE, hookclient.LOCAL, hookclient.AFTER), (1.0, 15.0, 180.0, 120.0, 15.0))  # the start line: at most 180 s, and 120 s before `due` stay for the local judgment; the answer: until 15 s after `due`
         self.assertFalse(hasattr(hookclient, "TOTAL"))
+        self.assertEqual((hookserve.HELLO_SECONDS, hookserve.WAIT), (15.0, 15.0))  # (the person, 2026-12-25) both sides wait as long: 2 to 5 s sent a slow computer to judge the call by itself
+        self.assertIn("const WINDOW = 15000;", (Path(__file__).resolve().parents[2] / ".github" / "extensions" / "harness" / "hooks.mjs").read_text(encoding="utf-8"))
         seen: List[Any] = []
 
         def refuse(*args: Any, **kwargs: Any) -> Any:

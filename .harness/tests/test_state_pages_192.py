@@ -370,13 +370,13 @@ assert.strictEqual(follows, 1); assert.strictEqual(shifting, ""); assert.deepStr
 class HostRestartTests(unittest.TestCase):
     def test_the_first_minute_of_a_starting_host_is_a_neutral_note_not_the_red_alarm(self) -> None:
         bar = source("readybar.js")
-        self.assertIn('const SOFT = ["host-starting", "connecting", "models", "host-failed"], SOFT_FOR = 60000;', bar)
+        self.assertIn('const SOFT = ["host-starting", "connecting", "models"], SOFT_FOR = 60000 * Math.max(1, Number(DATA.pace) || 1);', bar)
         self.assertIn("problem.key === \"copilot\" && SOFT.includes(problem.code)", bar)
         self.assertIn('h("section", {class: "rd-bar rd-soft", role: "status", title: t("board.ready.restart.sub")', bar)  # a status, not an alert; 1.9.2 (R2): its second line is the hover
         self.assertNotIn('h("div", {class: "rd-grp"}, t("board.ready.restart.sub"))', bar)
         self.assertIn("calm ? restarting() : red(required)", bar)
-        # every other problem (signed out, no gh, switched off, a failed doctor) is red at once
-        for code in ("signin", "refused", "no-gh", "gh-broken", "no-code", "off"):
+        # every other problem (signed out, no gh, switched off, a host that failed, a failed doctor) is red at once
+        for code in ("signin", "refused", "no-gh", "gh-broken", "no-code", "off", "host-failed"):
             self.assertNotIn(f'"{code}"', bar.split("const SOFT = ", 1)[1].split(";", 1)[0])
 
 

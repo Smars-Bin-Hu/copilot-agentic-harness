@@ -26,9 +26,9 @@ const READYBAR = (function () {
     return h("section", {class: "rd-bar rd-red", role: "alert"}, h("h3", null, dot("red"), t("board.ready.red.title")), h("div", {class: "rd-grp"}, t("board.enter.g.required") + " · " + t("board.enter.tag.required")), ...rows);
   }
 
-  // 1.9.2 (F7): the agent host restarts after a connection is saved, and starts again after an update; for its first minute that is not an error. When every line that is not ok is Copilot's own and says the host is starting,
-  // connecting, listing the models or starting again, the block is a neutral note with a turning circle ("restarting"), no alarm and no button; after SOFT_FOR ms of the same, it is the red block it was.
-  const SOFT = ["host-starting", "connecting", "models", "host-failed"], SOFT_FOR = 60000;
+  // 1.9.2 (F7): the agent host restarts after a connection is saved, and starts again after an update; for its first minute (longer on a slow computer) that is not an error. When every line that is not ok is Copilot's own and says the host is starting,
+  // connecting or listing the models, the block is a neutral note with a turning circle ("restarting"), no alarm and no button; after SOFT_FOR ms of the same, it is the red block it was. A host that failed is red at once (the person, 2026-12-25): it does not start again by itself.
+  const SOFT = ["host-starting", "connecting", "models"], SOFT_FOR = 60000 * Math.max(1, Number(DATA.pace) || 1);
   let softSince = 0, softTimer = 0;
   const soft = (required) => required.length > 0 && required.every((problem) => problem.key === "copilot" && SOFT.includes(problem.code));
   function restarting() {

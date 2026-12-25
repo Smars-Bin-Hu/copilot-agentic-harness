@@ -1100,7 +1100,7 @@ class ServiceLifeTests(HarnessTestCase):
         service = hookserve.HookService(self.root)
         self.assertTrue(service.start())
         self.addCleanup(service.stop)
-        self.assertEqual(json.loads(hookserve.file_of(self.root).read_text(encoding="utf-8"))["wait"], 12.0)
+        self.assertEqual(json.loads(hookserve.file_of(self.root).read_text(encoding="utf-8"))["wait"], 60.0)  # 15 s for the first words, times 4
 
     def test_the_board_setting(self) -> None:
         from modules.task import boardserve
@@ -1446,6 +1446,9 @@ class FloodTests(Rig):
 
     def test_connections_over_the_cap_are_closed_at_once(self) -> None:
         self.service.stop()
+        short = mock.patch.object(hookserve, "HELLO_SECONDS", 2.0)  # the two idle ones are let go while the call is judged here
+        short.start()
+        self.addCleanup(short.stop)
         with mock.patch.object(hookserve, "SLOTS", 2):
             self.service = hookserve.HookService(self.root, engine=self.watch)
             self.assertTrue(self.service.start())

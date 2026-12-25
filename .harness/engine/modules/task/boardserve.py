@@ -65,7 +65,7 @@ from urllib.request import Request, urlopen
 
 from core import ahp, approvals, company, config, messages, netdrives, outbox, reach, registry, state, targets, tasks, toolpacks, user
 from core import agenthost, copilotacct, filecache, ghauth, launchenv, meter, notify, pace, treewatch, watches
-from core import updateapply, updatecheck, updatestate
+from core import connhosts, updateapply, updatecheck, updatestate
 from core import connections as conn_core
 from core.logs import session_log_path
 from core.state import state_path as session_state_path
@@ -411,7 +411,7 @@ def servers_view(root: Path, vscode_open: bool) -> Dict[str, Any]:
         saved = conn_core.identity_of(env, alias, kind, server)
         reached = (seen.get(f"{alias}:{server.get('env', '')}") or {}).get("state", "")
         tool = conn_core.tool_program(auth) if auth.get("identity") == "tool" else ""
-        rows.append({"alias": alias, "label": server.get("label", ""), "about": str(server.get("about") or ""), "type": server.get("type", ""), "type_label": kind.get("label", server.get("type", "")), "toolpack": kind.get("toolpack", ""), "known": bool(kind), "guard": toolpacks.guard_of(root, str(server.get("type")), faulty) if server.get("type") and not kind else None, "via": kind.get("via", "cli"), "login": auth.get("login", ""),
+        rows.append({"alias": alias, "label": server.get("label", ""), "about": str(server.get("about") or ""), "other_hosts": ", ".join(connhosts.written(server)), "type": server.get("type", ""), "type_label": kind.get("label", server.get("type", "")), "toolpack": kind.get("toolpack", ""), "known": bool(kind), "guard": toolpacks.guard_of(root, str(server.get("type")), faulty) if server.get("type") and not kind else None, "via": kind.get("via", "cli"), "login": auth.get("login", ""),
                      "env": server.get("env", ""), "auth": server.get("auth", ""), "auth_label": auth.get("label", ""), "identity": auth.get("identity", ""), "own": bool(server.get("own")),
                      "fields": {field: server.get(field, spec.get("default", "")) for field, spec in (kind.get("fields") or {}).items()},
                      "tool": tool,  # 1.7.38: the program whose own sign-in this connection uses; one sign-in per computer, shared
@@ -2856,6 +2856,9 @@ class Board:
                 raise ValueError(say("connections.own.env.none"))
             if own.get("type") == netdrives.TYPE:  # a network drive is not added by hand: the harness finds it (`net use`, then Settings, Connections, Windows network drives)
                 raise ValueError(say("drives.add.no"))
+            bad_hosts = conn_core.own_hosts_problem(self.root, alias, own)
+            if bad_hosts:
+                raise ValueError(bad_hosts)
         stamp = hashlib.sha256(json.dumps([alias, given, own], sort_keys=True).encode("utf-8")).hexdigest()
         if step.startswith("drive-"):
             return self.drive_step(step, data)

@@ -230,6 +230,8 @@ def _find_lines(found: Dict[str, Any], how_of: Optional[Dict[str, str]] = None) 
         lines.append(f"{one['alias']}  ({one['type_label']}{where})" + (f"  {about}" if about else ""))
         if how:
             lines.append("  " + say("connections.find.call", call=how))
+        if one.get("other_hosts"):
+            lines.append("  " + say("connections.find.other_hosts", hosts=", ".join(one["other_hosts"])))
     if any(one.get("drive") for one in found["matches"]):
         lines.append(say("drives.find.which"))  # a SQL Server connection and a drive are two ways to one system: which one is by what the work is
         kinds: Dict[str, int] = {}

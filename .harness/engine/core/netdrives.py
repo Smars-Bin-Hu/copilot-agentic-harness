@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from . import messages, pace, procenv, winnet
+from . import connhosts, messages, pace, procenv, winnet
 from .paths import utc_now
 
 TYPE = "netdrive"
@@ -682,7 +682,7 @@ def same_server(root: Path, net: Any, server: str) -> Optional[Dict[str, str]]:
         if not host or str(item.get("type") or "") == TYPE:
             continue
         _name, theirs = _address(net, host)
-        if set(mine) & set(theirs):
+        if set(mine) & set(theirs) or any(connhosts.same(server, connhosts.bare(other)[0]) for other in connhosts.written(item)):
             env = str(item.get("env") or "")
             return {"from": alias, "system": _system_of(alias, env), "env": env if env in ("dev", "ist", "qat", "prod") else "", "host": host}
     return None

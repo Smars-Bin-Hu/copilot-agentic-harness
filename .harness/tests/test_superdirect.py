@@ -538,7 +538,7 @@ class PageWords(unittest.TestCase):
     def test_a_done_control_stays_pending_until_its_card_is_drawn_again(self) -> None:
         """Item 4: Stop, Steer, Accept, Reopen only, Retry hold their pending look after `done`; the board's own held buttons say `data-settle`; window buttons follow the store's mark."""
         page, serve = self.source("super.js"), self.source("serve.js")
-        self.assertIn("const SETTLE_MS = 3000;", page)
+        self.assertIn("const SETTLE_MS = 3000 * Math.max(1, Number(DATA.pace) || 1);", page)
         self.assertIn('if (typeof STORE === "undefined" || !STORE.on()) { then(); return; }', page)  # a page with no store: as it always was
         self.assertIn("restWhenSettled(node, () => { busy = false; });", page)
         self.assertEqual(page.count("button.dataset.settle = String(SETTLE_MS);"), 2)

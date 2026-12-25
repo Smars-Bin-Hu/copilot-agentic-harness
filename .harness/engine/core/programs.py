@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from . import ahp, ghauth, launchenv, procrun, registry, toolpacks
+from . import ahp, ghauth, launchenv, pace, procrun, registry, toolpacks
 
 PROBE_WAIT = 8.0  # seconds a `--version` may take (a work computer takes about 1.5 s only to start a process)
 FAILED_FOR = 60.0  # seconds a probe that failed is not run again (the wizard asks every 3 s; a blocked program must not be started each time)
@@ -55,7 +55,7 @@ def check(path: str, run: Callable[..., Any] = procrun.run) -> Dict[str, str]:
         return {"version": "", "state": "fails", "why": why}
 
     try:
-        done = run([path, "--version"], timeout=PROBE_WAIT, stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0)
+        done = run([path, "--version"], timeout=pace.scaled(PROBE_WAIT), stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0)
     except subprocess.TimeoutExpired:  # `procrun.run` ended the whole tree before it raised
         return {"version": "", "state": "slow", "why": ""}
     except (OSError, subprocess.SubprocessError, ValueError) as error:
@@ -130,7 +130,7 @@ def rows(root: Path, installed: Dict[str, Any], short: Dict[str, Any], say: Call
     for thread in threads:
         thread.start()
     for thread in threads:
-        thread.join(PROBE_WAIT + 0.5)
+        thread.join(pace.scaled(PROBE_WAIT) + 0.5)
     search = os.pathsep.join(folders + [base])
     out = [row(program, place[program][0], place[program][1], search, versions.get(program, ""), trouble=trouble.get(program, ("", ""))[0], why=trouble.get(program, ("", ""))[1]) for program in ("python", "git", "vscode", "gh")]
     if WINDOWS and (not out[0]["found"] or out[0]["trouble"] == "fails"):  # only `py`, or the Store stub: a folder named here reaches the agent host but not doctor or VS Code, so the page says what to do in place of asking for one

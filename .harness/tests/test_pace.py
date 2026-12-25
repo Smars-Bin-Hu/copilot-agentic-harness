@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import subprocess
 import tempfile
@@ -80,6 +81,56 @@ class PaceTests(unittest.TestCase):
             pace.file_of(self.root).write_text(text, encoding="utf-8")
             pace.forget()
             self.assertEqual(pace.factor(self.root), 1.0, text)
+
+
+class LimitsGrowTests(unittest.TestCase):
+    """(2026-12-24) Limits written after 1.8.15 that were not multiplied: a check of a program, a download or a page's wait ended early on a slow computer and told a failure."""
+
+    ENGINE = Path(__file__).resolve().parents[1] / "engine"
+    PYTHON = {"core/netway.py": ["WAIT_S"], "core/programs.py": ["PROBE_WAIT"], "core/launchenv.py": ["LOOK_WAIT_S"], "core/updateapply.py": ["NET_SECONDS", "GIT_SECONDS"],
+              "core/netdrives.py": ["CONNECT_SECONDS", "TEST_SECONDS", "LOOK_SECONDS", "STARTING_SECONDS"], "modules/task/ready.py": ["MODELS_GRACE"], "modules/task/boardserve.py": ["STOP_DEADLINE"],
+              "modules/task/superpower.py": ["AGENT_WAIT", "BIND_WAIT"], "modules/task/superrun.py": ["WAIT_RULES", "WAIT_UNPAUSED"]}
+    PAGES = {"actions.js": ["WAIT_MS = 150000"], "desk.js": ["LOCAL_MS = 8000"], "wizard.js": ["setTimeout(done, 15000", "look(100"], "chat.js": ["state.tries < 20"], "help.js": ["LOST_AFTER = 4"],
+             "store.js": ["REMOTE_MS = 160000"], "super.js": ["SETTLE_MS = 3000", "tries < 30", "++tries > 14", "++tries > 30", "Date.now() + 90000"]}
+
+    def test_every_use_of_these_limits_is_multiplied(self) -> None:
+        for name, words in self.PYTHON.items():
+            tree = ast.parse((self.ENGINE / name).read_text(encoding="utf-8"))
+            grown = {id(inner) for call in ast.walk(tree) if isinstance(call, ast.Call) and getattr(call.func, "attr", getattr(call.func, "id", "")) in ("scaled", "_grown") for inner in ast.walk(call)}
+            for word in words:
+                uses = [node for node in ast.walk(tree) if isinstance(node, ast.Name) and node.id == word and isinstance(node.ctx, ast.Load)]
+                self.assertTrue(uses, (name, word))
+                self.assertEqual([node.lineno for node in uses if id(node) not in grown], [], (name, word))
+        for name, texts in self.PAGES.items():
+            lines = (self.ENGINE / "modules" / "task" / "web" / name).read_text(encoding="utf-8").splitlines()
+            for text in texts:
+                self.assertEqual([line for line in lines if text in line and text + " * Math.max(1, Number(DATA.pace) || 1)" not in line], [], (name, text))
+                self.assertTrue(any(text in line for line in lines), (name, text))
+
+    def test_the_grown_limit_is_what_the_call_gets(self) -> None:
+        from core import agenthost, netway, programs, updateapply
+
+        got: dict = {}
+
+        def run(_command, **options):
+            got["probe"] = options["timeout"]
+            raise subprocess.TimeoutExpired("x", options["timeout"])
+
+        def connect(_address, timeout=None, **_options):
+            got["connect"] = timeout
+            raise OSError("no")
+
+        for factor in (1.0, 5.0):
+            with mock.patch.object(pace, "factor", return_value=factor):
+                self.assertEqual(programs.check(__file__, run=run)["state"], "slow")
+                self.assertEqual(got["probe"], programs.PROBE_WAIT * factor)
+                with mock.patch.object(netway.launchenv, "proxy_found", return_value=("", "")), mock.patch.object(netway.speednet, "_try", side_effect=OSError("no")) as tried:
+                    self.assertEqual(netway.way(Path("."), fresh=True)["state"], "fail")
+                self.assertEqual(tried.call_args[0][3], netway.WAIT_S * factor)  # the limit that is handed on, not a clock: a busy computer runs this test too
+                with mock.patch.object(agenthost.socket, "create_connection", side_effect=connect):
+                    self.assertFalse(agenthost._answers(1))
+                self.assertEqual(got["connect"], 2.0 * factor)
+                self.assertEqual(updateapply._grown(updateapply.GIT_SECONDS, Path(".")), updateapply.GIT_SECONDS * factor)
 
 
 class GuardrailsTests(unittest.TestCase):

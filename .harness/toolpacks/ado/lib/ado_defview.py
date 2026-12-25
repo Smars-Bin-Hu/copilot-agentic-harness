@@ -5,7 +5,7 @@ that say six times nearly the same, and an inline script is never whole. This co
 
   ado release-steps <definition>                    one block per stage: how it starts, who approves, how many steps; a stage whose steps equal an earlier
                                                     stage's says so, one that differs a little lists only the differences
-  ado release-steps <definition> --stage NAME       the steps of one stage, numbered per job (`#N`, as `step-set --step` counts them); the steps that are
+  ado release-steps <definition> --stage NAME       the steps of one stage, numbered per job (`#N`); the steps that are
                                                     turned off are one line (--all lists them like the others); --inputs adds each input, cut at 160 characters
   ado release-steps <definition> --stage NAME --step '#N'   one step whole: its task, its condition and every input, not cut (an inline script in full);
                                                     a task group with the steps inside it

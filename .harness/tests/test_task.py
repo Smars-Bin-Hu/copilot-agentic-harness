@@ -241,17 +241,17 @@ class FetchDiffTests(TaskCase):
         self.run_cli("task", "fetch", "--overwrite", "repo_b/src/a.sql")
         self.assertEqual(self.dev("repo_b/src/a.sql").read_text(encoding="utf-8"), "select 1;\n")
 
-    def test_the_skill_every_board_task_loads_names_fetch_read(self) -> None:
-        """F2: an agent that never opened the workspace rules must still find --read."""
+    def test_the_skill_every_board_task_loads_says_a_fetch_is_for_a_change(self) -> None:
+        """An agent that never opened the workspace rules must still know that it reads a file where it is (the person, 2026-12-25: it copied the knowledge base to read it)."""
         skill = Path(__file__).resolve().parents[2] / ".github" / "skills" / "harness-my-task" / "SKILL.md"
-        self.assertIn("task fetch --read", skill.read_text(encoding="utf-8"))
+        self.assertIn("Fetch is for a change, not for reading", skill.read_text(encoding="utf-8"))
 
     def test_fetch_to_read_copies_the_base_version_into_read_needs_no_plan_and_is_nothing_promote_sees(self) -> None:
         """1.7.42: the code a card is written from. READ/, not DEV/: a copy only read never holds a write-back back. The commit is fixed as for any fetch, so later reads have the same lines."""
         self.new()  # no plan approved
         refusal = self.run_cli("task", "fetch", "repo_b/src/a.sql", ok=False)["stderr"]
         self.assertIn("计划", refusal)  # a fetch to change still needs the plan
-        self.assertIn("fetch --read --task " + TASK, refusal)  # F2: and the refusal names the way to only read
+        self.assertIn("target list", refusal)  # F2: and the refusal names the way to only read: where the file is
         result = self.run_cli("task", "fetch", "--read", "repo_b/src/a.sql")
         self.assertEqual(result["read"], [f"{TASK}/READ/repo_b/src/a.sql"])
         self.assertEqual((self.task / "READ" / "repo_b" / "src" / "a.sql").read_text(encoding="utf-8"), "select 1;\n")
@@ -303,7 +303,7 @@ class FetchDiffTests(TaskCase):
 
     def test_delete_needs_a_fetched_file_and_fetching_it_again_takes_the_delete_back(self) -> None:
         self.ready()
-        self.assertIn("不是这个任务从 main 取过的文件", self.run_cli("task", "delete", "repo_b/src/b.sql", ok=False)["stderr"])
+        self.assertIn("还没有从 main 取过", self.run_cli("task", "delete", "repo_b/src/b.sql", ok=False)["stderr"])
         self.run_cli("task", "fetch", "repo_b/src/b.sql")
         self.assertEqual(self.run_cli("task", "delete", "repo_b/src/b.sql")["deletes"], ["repo_b/src/b.sql"])
         self.run_cli("task", "fetch", "repo_b/src/b.sql")
@@ -389,11 +389,11 @@ class PromoteTests(TaskCase):
         self.assertIn("会被删除", screen.getvalue())
         result = self.run_cli("task", "promote")
         self.assertEqual(result["dry_run"], False)
-        self.assertEqual(run_git(self.repo_b, "symbolic-ref", "--short", "HEAD"), self.branch())
+        self.assertEqual(run_git(self.repo_b, "symbolic-ref", "--short", "HEAD"), "main")
         self.assertEqual(porcelain(self.repo_b), [])  # 1.9.4: committed on the branch
-        self.assertEqual(run_git(self.repo_b, "rev-parse", "HEAD~1"), self.main_commit(self.repo_b))  # one commit on top of main
-        self.assertEqual(sorted(run_git(self.repo_b, "show", "--name-status", "--format=", "HEAD").splitlines()), ["A\tsrc/new/c.sql", "D\tsrc/b.sql", "M\tsrc/a.sql"])
-        self.assertEqual((self.repo_b / "src" / "a.sql").read_text(encoding="utf-8"), "select 1, 2;\n")
+        self.assertEqual(run_git(self.repo_b, "rev-parse", f"{self.branch()}~1"), self.main_commit(self.repo_b))  # one commit on top of main
+        self.assertEqual(sorted(run_git(self.repo_b, "show", "--name-status", "--format=", self.branch()).splitlines()), ["A\tsrc/new/c.sql", "D\tsrc/b.sql", "M\tsrc/a.sql"])
+        self.assertEqual(run_git(self.repo_b, "show", f"{self.branch()}:src/a.sql"), "select 1, 2;")
         self.assertEqual(porcelain(self.repo_a), [])
         data = self.data()
         self.assertEqual(data["promote"]["state"], "done")
@@ -419,7 +419,8 @@ class PromoteTests(TaskCase):
         self.approve_promote()
         self.run_cli("task", "promote")
         self.assertEqual(porcelain(self.repo_b), [])  # committed (1.9.4)
-        self.assertEqual((self.repo_b / "src" / "a.sql").read_bytes(), b"select 1, 2;\n")
+        self.assertEqual(run_git(self.repo_b, "show", "--name-only", "--format=", self.branch()), "src/a.sql")
+        self.assertEqual(run_git(self.repo_b, "show", f"{self.branch()}:src/a.sql"), "select 1, 2;")
         self.assertEqual((self.repo_b / "src" / "b.sql").read_bytes(), b"select 2;\r\n")
 
     def test_the_checks_of_the_l3_promote_apply(self) -> None:

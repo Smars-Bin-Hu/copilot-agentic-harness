@@ -574,6 +574,7 @@ def run_result(
         done.append(repo["name"])
     wanted = approval.get("push", True) is not False  # the person's choice on the approval window: off keeps every commit local (docs/13, section 4)
     pushes = {repo["name"]: push_repo(repo, branch, found.timeout, wanted) for repo in result["repos"] if not repo.get("direct")}  # after every repository was written: a failure above leaves nothing on a remote
+    left_on = {repo["name"]: repo["base_ref"] if repo.get("direct") else switch_back(found.repos[repo["name"]], repo, branch, found.timeout) for repo in result["repos"]}
     record = {
         "state": "done",
         "plan_sha256": result["plan_sha256"],
@@ -582,7 +583,7 @@ def run_result(
         "at": utc_now(),
         "branch": branch,
         "repos": {
-            repo["name"]: {"path": repo["path"], "base_commit": repo["base_commit"], "current_branch": repo["base_ref"] if repo.get("direct") else branch, **({"commit": repo["commit"]} if repo.get("commit") else {}), **pushes.get(repo["name"], {})}
+            repo["name"]: {"path": repo["path"], "base_commit": repo["base_commit"], "current_branch": left_on[repo["name"]], **({"commit": repo["commit"]} if repo.get("commit") else {}), **pushes.get(repo["name"], {})}
             for repo in result["repos"]
         },
         **summary_of(result["repos"], pushes),
@@ -592,6 +593,20 @@ def run_result(
         **saved,
     }
     return record, ""
+
+
+def switch_back(handle: targets.Repo, repo: Dict[str, Any], branch: str, timeout: int) -> str:
+    """After every repository is written, committed and pushed: back to the branch the repository was on, so that what is read in its folder is not the work of this task. A knowledge base goes to its
+    base branch. git refuses when it would lose something: then the repository stays, and that is no failure of the promote. So it does when nothing was committed: the files would come along, and
+    nobody could tell whose they are (`task queue` goes by the branch). Returns the branch it is on now."""
+    if not repo.get("commit"):
+        return branch
+    was = repo["current_branch"]
+    targets.run_step(handle.path, ["switch", "--quiet", handle.base_ref if handle.knowledge_base or was == "(detached)" else was], timeout)
+    try:
+        return targets.current_branch(handle, timeout)
+    except targets.TargetError:
+        return branch
 
 
 def push_repo(repo: Dict[str, Any], branch: str, timeout: int, wanted: bool = True) -> Dict[str, Any]:

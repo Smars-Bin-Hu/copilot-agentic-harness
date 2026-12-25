@@ -209,6 +209,18 @@ def resolve(root: Path, name: str) -> Tuple[str, Path]:
     return found, known[found]
 
 
+def every(root: Path) -> Dict[str, Any]:
+    """`harness kb domain` with no name: a line per domain, what it is for behind its name. Which domains there are is read here, not asked of the user."""
+    lines = []
+    for domain, folder in domainskills.domains(root).items():
+        try:
+            what = cut(spec_of(folder).get("description"), WHAT_CHARS)
+        except Exception:  # noqa: BLE001 - one broken domain.yaml must not hide the others
+            what = say("kbdomain.list.broken")
+        lines.append(f"{domain}: {what}" if what else domain)
+    return {"domains": lines, "next": say("kbdomain.list.next" if lines else "kbdomain.list.none")}
+
+
 def sheet(root: Path, name: str) -> Dict[str, Any]:
     """`harness kb domain <name>`: {"domain", "what", "lines", "next"}. `name` in any case. A line with nothing to say is left out."""
     domain, folder = resolve(root, name)

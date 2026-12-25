@@ -73,7 +73,7 @@ def cmd_cicd(args: Any) -> Dict[str, Any]:
 
 def cmd_domain(args: Any) -> Dict[str, Any]:
     try:
-        return kbdomain.sheet(repo_root(), args.name)
+        return kbdomain.sheet(repo_root(), args.name) if args.name.strip() else kbdomain.every(repo_root())
     except ValueError as error:  # KbError too
         raise RuntimeError(str(error)) from None
 
@@ -119,7 +119,7 @@ def register(subparsers: Any) -> None:
     way.add_argument("--path", default="", help="a cicd/ folder in a task's DEV/, in place of the knowledge base's")
     way.set_defaults(handler=cmd_cicd)
     one = kb_commands.add_parser("domain", help="the sheet of one domain: the page to read first, where its work starts, the code it was learned from, the pipelines that deploy it, each with the next command")
-    one.add_argument("name", help="a domain (a folder under <knowledge base>/domains/), in any case")
+    one.add_argument("name", nargs="?", default="", help="a domain (a folder under <knowledge base>/domains/), in any case; nothing: every domain, a line each")
     one.set_defaults(handler=cmd_domain)
     place = kb_commands.add_parser("system", help="where the code runs, from the learned systems: the systems; the system a server name belongs to; or one system with, for each environment, its server, the services on it and the connections into them")
     place.add_argument("code", nargs="?", default="", help="a system's code, or a host name of a server (its name, an alias, what a connection dials; a port behind it is left out); nothing: the systems")

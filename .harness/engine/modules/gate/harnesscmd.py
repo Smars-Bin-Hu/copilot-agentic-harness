@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from core import messages, personcmds
+from core import messages, once, personcmds
 
 from . import external, listrules, shellwords
 from .gitcmd import _name, join_lines, split_segments
@@ -84,7 +84,12 @@ def calls(command: str) -> Tuple[List[str], str]:
 
 
 def call_words(command: str) -> Tuple[List[List[str]], str]:
-    """`calls`, each call as its words (after `harness`), so a value with a space stays one word."""
+    """`calls`, each call as its words (after `harness`), so a value with a space stays one word. The gate asks this several times of one line (`check`, `runs_wait`, `new_task_in`, the two job checks): the line is read
+    once in a judgment (`core/once.py`), and no caller changes what it gets. No caller looks for a word in the text of the line first: a quote inside a word (`h""arness`, `w''ait`) is a text no such look finds."""
+    return once.value(("harness-calls", command), lambda: _call_words(command))
+
+
+def _call_words(command: str) -> Tuple[List[List[str]], str]:
     found: List[List[str]] = []
     for text in _texts(command):
         variables: dict = {}
@@ -160,10 +165,6 @@ def job_task_refusal(command: str, bound: str, root: Any = None) -> Optional[str
 def job_probe_refusal(command: str, root: Any, folder: Any = None) -> Optional[Dict[str, str]]:
     """A `harness job watch` whose `--probe` is a write, or a read the policy holds for the person, is refused here: the command takes only a read that passes by itself, so an approval (what the gate asks for
     otherwise) would lead nowhere. The message key and the system; None when the probe is fine or cannot be told here (the gate and the command then judge it as before)."""
-    if "job" not in command:
-        return None
-    from core import watches
-
     words, _unreadable = call_words(command)
     for args in words:
         positional = [item for item in args if not item.startswith("-")]
@@ -173,6 +174,8 @@ def job_probe_refusal(command: str, root: Any, folder: Any = None) -> Optional[D
             value = args[index + 1] if word == "--probe" and index + 1 < len(args) else word[len("--probe="):] if word.startswith("--probe=") else None
             if value is None:
                 continue
+            from core import watches  # loaded here: only a probe needs it
+
             ok, system, _env, why = watches.judge(root, value, folder)
             if not ok and why in ("job.not_read", "job.not_allowed"):
                 return {"key": why, "system": system or "-"}
@@ -182,8 +185,6 @@ def job_probe_refusal(command: str, root: Any, folder: Any = None) -> Optional[D
 def new_task_in(command: str) -> Optional[str]:
     """1.9.13: the name of the task a line makes with `harness task new <name>` or `harness task fork <name>`, or None. A chat that works on an open task makes no second one there (the gate asks only then): the chat would move to the
     new task and leave the first one without its chat. The way is `harness task propose`: the person starts the new task in a chat of its own with one click."""
-    if not re.search(r"new|fork", command, re.IGNORECASE):
-        return None
     found, _lost = call_words(command)
     for args in found:
         positional = [item for item in args if not item.startswith("-")]
@@ -194,8 +195,6 @@ def new_task_in(command: str) -> Optional[str]:
 
 def runs_wait(command: str) -> bool:
     """1.9.4 (D4): does the line run `harness wait ...` (the program spelled any way `call_words` reads, in bash or pwsh)? Only `wait`; the other harness commands are not asked about here."""
-    if not re.search(r"wait", command, re.IGNORECASE):
-        return False
     found, _lost = call_words(command)
     for args in found:
         positional = [item for item in args if not item.startswith("-")]
@@ -206,8 +205,6 @@ def runs_wait(command: str) -> bool:
 
 def check(command: str, compiled: Any) -> Optional[str]:
     """The text of a refusal when the line runs a harness command that only a person may run, or one the gate cannot read; None when it does not. `compiled.deny` is the deny list of `gate.json`."""
-    if not re.search(r"harness|cli|\bpython|\bnode|perl|ruby|xargs", command, re.IGNORECASE):
-        return None  # a line that names none of the ways to start it
     made, lost = calls(command)
     if lost:
         return messages.text("gate.harness.unreadable", call=lost)

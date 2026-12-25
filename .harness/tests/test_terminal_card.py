@@ -27,10 +27,12 @@ class TerminalCardCase(TaskCase):
     def setUp(self) -> None:
         super().setUp()
         self.new()
+        self.lab = self.root / "lab"  # where the held lines run. Not a target repository: a delete or a write there is refused, never held (only a promote writes a target repository)
+        self.lab.mkdir()
 
     def term(self, command: str, session: str = SESSION, cwd: Any = None) -> Dict[str, Any]:
         data = pre_tool(session, "run_in_terminal", {"command": command, "explanation": "t", "isBackground": False})
-        data["cwd"] = str(cwd or self.repo_b)
+        data["cwd"] = str(cwd or self.lab)
         return self.hook(data)
 
     def entries(self) -> List[Dict[str, Any]]:
@@ -56,7 +58,7 @@ class HoldTests(TerminalCardCase):
         self.assertNotIn(found["code"], reason, "the code is the person's: the agent never reads it")
         for text in ("approve-command", "approve-action", "终端"):
             self.assertNotIn(text, reason)
-        self.assertEqual((found["system"], found["verb"], found["task"], found["folder"]), ("terminal", "rm", TASK, "repo_b"))
+        self.assertEqual((found["system"], found["verb"], found["task"], found["folder"]), ("terminal", "rm", TASK, "lab"))
         self.assertEqual(found["why"], "删除文件", "the rule's reason, in the language of the hook that held it")
         self.assertEqual(found["handle"], handle)
 
@@ -72,12 +74,22 @@ class HoldTests(TerminalCardCase):
         self.term("cat a.txt; wget https://example.com/y")
         self.assertEqual(sorted(one["verb"] for one in self.entries()), ["curl", "wget"])
 
+    def test_a_delete_or_a_write_in_a_target_repository_is_refused_and_is_no_card(self) -> None:
+        """A terminal opened in a target repository: `rm -r build` there is the same delete as `rm -r ./build` or `cd <repo> && rm -r build`, and only a promote writes a target repository. It was held as a card, and `echo x > a.txt` ran, while the gate read a short path from the root."""
+        for command in ("rm -r build", "rm -r ./build", "rm src/a.sql", "echo x > src/a.sql"):
+            refused = self.term(command, cwd=self.repo_b)
+            self.assertEqual(refused["permissionDecision"], "deny", command)
+            self.assertNotIn("wait --approval", refused["permissionDecisionReason"], command)
+            self.assertIn("promote", refused["permissionDecisionReason"], command)
+        self.assertEqual(self.entries(), [])
+        self.assertEqual(self.term("git status", cwd=self.repo_b), {})
+
     def test_the_card_says_what_it_does_and_where(self) -> None:
         self.term("rm -r build")
         (card,) = taskdesk.outbox_view(self.root, TASK)
         self.assertEqual((card["system"], card["verb"], card["batch"], card["draft"]), ("terminal", "rm", "never", ""))
         self.assertEqual(card["say"], "删除文件")
-        self.assertEqual(card["term"], {"title": "删除文件", "line": "删除文件 · repo_b", "verb": "rm", "folder": "repo_b", "why": "删除文件"})
+        self.assertEqual(card["term"], {"title": "删除文件", "line": "删除文件 · lab", "verb": "rm", "folder": "lab", "why": "删除文件"})
         self.assertEqual(termcard.title({"why": "it does something"}), "It does something", "an English reason gets a capital")
         self.assertEqual(termcard.title({"why": "it deletes files"}), "删除文件", "a reason a hook wrote in English is said in the language of the page (W8-14)")
         self.assertEqual(card["command"], "rm -r build")
@@ -211,7 +223,7 @@ class WaitingWordTests(TerminalCardCase):
         if not GIT:
             self.skipTest("git is not installed")
         run_git(self.repo_b, "checkout", "-q", "-b", "feature/x")
-        self.term("git pull origin main")
+        self.term("git pull origin main", cwd=self.repo_b)
         row = self.row()
         self.assertEqual((row["waiting_kind"], row["waiting"]), ("git", messages.text("task.waiting.outbox.git")))
 
@@ -219,14 +231,14 @@ class WaitingWordTests(TerminalCardCase):
     def test_a_mix_of_kinds_keeps_the_plain_word(self) -> None:
         run_git(self.repo_b, "checkout", "-q", "-b", "feature/x")
         self.term("rm -r build")
-        self.term("git pull origin main")
+        self.term("git pull origin main", cwd=self.repo_b)
         self.assertEqual(len(self.entries()), 2)
         self.assertEqual((self.row()["waiting_kind"], self.row()["waiting"]), ("", messages.text("task.waiting.outbox")))
 
     def test_the_super_row_says_what_the_command_does_then_the_folder(self) -> None:
         self.term("rm -r build")
         (call,) = superfacts.calls_of(self.root, TASK)
-        self.assertEqual(call["title"], "删除文件 · repo_b")
+        self.assertEqual(call["title"], "删除文件 · lab")
         self.assertEqual(call["system"], "terminal")
         self.assertEqual(self.row()["waiting"], messages.text("task.waiting.outbox.terminal"))
 

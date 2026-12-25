@@ -98,6 +98,7 @@ class EventBox:
         self._mutex = threading.RLock()
         self._following = threading.Lock()
         self._mine: set = set()  # ids this process claimed: a `claimed` row of another one is from before a restart
+        self._owed: set = set()  # names whose start file `_drop_kept` left, the link still listing the chat. Memory only, as that list is
         self._looked: Optional[List[str]] = None  # the keys of the rows of the last look
         self._super_failed = False  # the last try to open Super ended closed: the rows that wait say so
         self._try_super = True  # one try to open Super for each look (and one before the first)
@@ -262,7 +263,7 @@ class EventBox:
                 self._add(data, row, spec, run, now)
             state["today"] = counts
             state["recent"] = (list(state.get("recent") or []) + [found])[-LOOKS_KEPT:]
-            self._trim(data, settings["list_keep"], today)
+            self._trim(data, settings["list_keep"], today, now)
 
     def _add(self, data: Dict[str, Any], row: Dict[str, Any], spec: Dict[str, Any], run: Dict[str, Any], now: float) -> None:
         key = f"{row['key']}|{run['name'].casefold()}"
@@ -285,8 +286,9 @@ class EventBox:
             "turn": "", "asked_day": "", "session": "", "task": "", "planned": "", "claimed_at": 0, "deadline": 0, "changed_at": now,
         })
 
-    def _trim(self, data: Dict[str, Any], keep: int, today: str) -> None:
-        """Only finished rows leave, the oldest first: one whose task is open stays, dismissed or not. One asked today stays: its job is not asked again today."""
+    def _trim(self, data: Dict[str, Any], keep: int, today: str, now: float) -> None:
+        """Only finished rows leave, the oldest first: one whose task is open stays, dismissed or not. One asked today stays: its job is not asked again today.
+        One whose chat can still arrive stays too (`_drop_kept`), and the next oldest leaves in its place."""
         over = len(data["events"]) - keep
         if over <= 0:
             return
@@ -294,8 +296,7 @@ class EventBox:
         for event in data["events"]:
             if len(gone) >= over:
                 break
-            if event.get("asked_day") != today and event["state"] in ("ignore", "dismissed", "done") and self._handled(event):
-                self._drop_kept(event)
+            if event.get("asked_day") != today and event["state"] in ("ignore", "dismissed", "done") and self._handled(event) and self._drop_kept(event, now):
                 gone.add(event["id"])
         data["events"] = [one for one in data["events"] if one["id"] not in gone]
 
@@ -318,7 +319,7 @@ class EventBox:
     # -- the cheap pass --
 
     def follow(self, now: Optional[float] = None) -> None:
-        if not (self._live or self._new):
+        if not (self._live or self._new or self._owed):
             return
         if not self._following.acquire(blocking=False):  # a pass that is making a chat: the next one sees the rest
             return
@@ -327,6 +328,8 @@ class EventBox:
             if self._new:
                 self._open_super()
                 self.board.brain.nudge()  # nothing else wakes Super's thread when no page is open; it does nothing unless a turn is due
+            if self._owed:
+                self._drop_owed()
             if self._live:
                 self._follow_tasks(now)
                 self._start_queued(now)
@@ -374,7 +377,6 @@ class EventBox:
                 if event.get("session"):  # the CLI way marks before the first message
                     unattended.end(self.root, event["session"], "stopped", now)
                 self._hold(event, "create", now, record, failed[event["planned"]])
-                self.board.link.dismiss_making(event["planned"])  # no "Turn on" or "Try again" on its placeholder: a chat made again after the start file is gone would run unmarked
                 return
             elif event["id"] not in self._mine:  # claimed before a restart, and no task: never a second one by itself
                 why = str((record or {}).get("ended") or "restart")
@@ -408,7 +410,8 @@ class EventBox:
 
     def _hold(self, event: Dict[str, Any], why: str, now: float, record: Optional[Dict[str, Any]] = None, error: str = "") -> None:
         if why == "create":
-            self._drop_kept(event)
+            self.board.link.dismiss_making(event["planned"])  # no "Turn on" or "Try again" on its placeholder, and then its start file may go
+            self._drop_kept(event, now)
         else:
             self._end_kept(event, now)
         event.update(state="held", why=why, error=error, changed_at=now)
@@ -417,23 +420,44 @@ class EventBox:
             if not event.get("task"):  # no task to show them on: the row keeps them
                 event["calls"] = record["calls"]
 
-    def _end_kept(self, event: Dict[str, Any], now: float) -> None:
+    def _end_kept(self, event: Dict[str, Any], now: float, name: str = "") -> None:
         """A held row leaves no run that can still come up "on": the start file a late `task new` reads (on the VS Code host way there is no mark before it) gets a deadline that has passed.
         The file is not removed: that chat would then run as an ordinary session. A write that fails raises, so the row is not written as held and the next pass tries again."""
-        name = event.get("planned")
+        name = name or event.get("planned")
         run = tasklife.kept_run(self.root, name) if name else None
         if run and run.get("event") == event["id"]:
             tasklife.stash_start(self.root, name, {"unattended": dict(run, deadline=now)})
 
-    def _drop_kept(self, event: Dict[str, Any]) -> None:
+    def _drop_kept(self, event: Dict[str, Any], now: float) -> bool:
         """The row leaves the list, or its chat could not be made: its start files go (of earlier runs too), or a later ordinary `task new` of such a name would be born ended.
-        A chat of it that exists all the same and calls `task new` after this is an ordinary one. Not for Dismiss: that row stays listed and its chat can still come."""
+        A file goes only when its chat can no longer arrive: the link no longer lists the name, or the task exists. Until then it stays, its deadline passed: without it that chat would
+        run as an ordinary session. True: no file of the row is left. Not for Dismiss: that row stays listed and its chat can still come."""
+        listed = self._listed()
+        gone = True
         for path in tasklife.start_file(self.root, "any").parent.glob("*.json"):
-            if (tasklife.kept_run(self.root, path.stem) or {}).get("event") == event["id"]:
-                try:
-                    path.unlink()
-                except FileNotFoundError:
-                    pass
+            run = tasklife.kept_run(self.root, path.stem) or {}
+            if run.get("event") != event["id"]:
+                continue
+            if path.stem in listed and not tasks.find(self.root, path.stem):
+                gone = False
+                self._owed.add(path.stem)
+                if (run.get("deadline") or 0) > now:
+                    self._end_kept(event, now, path.stem)
+                continue
+            path.unlink(missing_ok=True)
+        return gone
+
+    def _listed(self) -> Set[str]:
+        """The task names the link still makes a chat for, as the start files are named."""
+        return {str(item.get("name") or "").lower() for item in self.board.link.making()}
+
+    def _drop_owed(self) -> None:
+        """A file `_drop_kept` left goes at the first sweep after its chat can no longer arrive: its row may never be trimmed."""
+        with self._mutex:
+            listed = self._listed()
+            for name in [one for one in self._owed if one not in listed or tasks.find(self.root, one)]:
+                tasklife.start_file(self.root, name).unlink(missing_ok=True)
+                self._owed.discard(name)
 
     def _start_queued(self, now: float) -> None:
         while True:

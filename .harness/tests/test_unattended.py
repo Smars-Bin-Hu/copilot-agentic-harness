@@ -780,6 +780,26 @@ class FileToolTests(UnattendedCase):
         path = "/etc/hosts"
         self.assertIn(messages.text("unattended.why.read", path=path), self.call("Read", {"path": path})["permissionDecisionReason"])
 
+    def test_an_input_that_is_no_object_is_refused(self) -> None:
+        """A list or a number would be read as no argument at all, and no path judged."""
+        odd = (["/etc/hosts"], "/etc/hosts", 7)
+        empty = (("Read", {}), ("Grep", {"pattern": "x"}))
+        for value in odd:
+            with self.subTest(ordinary=value):
+                self.assertNotEqual(self.call("Read", {}, tool_input=value).get("permissionDecision"), "deny")
+        for tool, arguments in empty:
+            with self.subTest(ordinary=arguments):
+                self.assertNotIn(self.call(tool, arguments).get("permissionDecision"), ("deny", "ask"))
+        self.mark()
+        for value in odd:
+            with self.subTest(value=value):
+                output = self.call("Read", {}, tool_input=value)
+                self.assertRefused(output)
+                self.assertIn(messages.text("unattended.why.argument", tool="Read", name="input"), output["permissionDecisionReason"])
+        for tool, arguments in empty:
+            with self.subTest(tool=tool, arguments=arguments):
+                self.assertAllowed(self.call(tool, arguments))
+
     @unittest.skipUnless(hasattr(os, "symlink") and os.name != "nt", "needs symbolic links")
     def test_a_link_is_followed_from_every_folder_a_call_is_read_from(self) -> None:
         """A relative path or pattern is read from the root, the folder of the call and the folders the call names; a link that points out refuses it from any of them."""

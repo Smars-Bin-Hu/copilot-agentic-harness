@@ -10,13 +10,14 @@ import time
 import unittest
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from unittest import mock
 
 from support import payload, pre_tool
 from test_sources import Runner, SourceCase, run
 from test_superbrain import FakeLink
 
 from core import messages, sources, tasks, unattended
-from modules.task import boardserve, vslink
+from modules.task import boardserve, tasklife, vslink
 
 NIGHTLY, HOURLY, WEEKLY = "Load orders nightly", "Refresh stock hourly", "Send invoices weekly"
 BOOK = "fakejobs-rca"
@@ -319,6 +320,87 @@ class LateChat(FlowCase):
         self.assertTrue(refused_as_unattended(commit), commit)
         self.assertEqual(self.cards(), [])
         self.assertEqual(unattended.state(self.root, session, self.box.clock()), "ended")  # on the box's clock: the run's time is over
+
+
+class LateChatAfterAFailedStart(FlowCase):
+    """An earlier run's chat is still being made, the person presses Start and the new chat cannot be made: the earlier one must still arrive as a run that is over."""
+
+    jobs = [NIGHTLY]
+
+    def late_chat(self, stage: str, how: str) -> None:
+        self.switch_on()
+        self.look()
+        self.look(NIGHTLY)
+        self.super_answers(f"EVENT 1: start {BOOK} | A new failure.")
+        self.sweep()
+        name = self.events()[0]["planned"]
+        text = self.link.made_chats[0]["text"]
+        self.link.created.append({"name": name, "kind": "rca", "stage": stage, "error": "", "made_at": "", "session": "", "chat": ""})
+        self.offset += sources.settings(self.root)["run_minutes"] * 60
+        self.sweep()
+        [event] = self.events()
+        self.assertEqual((event["state"], event["why"]), ("held", "deadline"), event)
+        if how == "raises":
+            with mock.patch.object(self.link, "create_blocked", lambda: "not-ready"):
+                self.assertEqual(self.box.act(event["id"], "start"), {"ok": True})
+        else:
+            self.assertEqual(self.box.act(event["id"], "start"), {"ok": True})
+            second = self.events()[0]["planned"]
+            self.assertNotEqual(second, name)
+            self.link.created.append({"name": second, "kind": "rca", "stage": "refused", "error": "x", "made_at": "", "session": "", "chat": ""})
+            self.sweep()
+            self.assertIsNone(tasklife.kept_run(self.root, second))
+        [event] = self.events()
+        self.assertEqual((event["state"], event["why"]), ("held", "create"), event)
+        self.assertEqual([one["name"] for one in self.link.making()], [name])
+        session = "late-chat"
+        self.hook(payload("UserPromptSubmit", session, prompt=text))
+        self.task_new(name, session)
+        self.assertEqual(unattended.state(self.root, session, self.box.clock()), "ended")
+        commit = self.terminal(session, "git commit -m x")
+        self.assertTrue(refused_as_unattended(commit), commit)
+        written = self.call(session, "Write", {"path": str(self.root / "notes.txt"), "file_text": "x"})
+        self.assertEqual(written.get("permissionDecision"), "deny", written)
+        self.assertEqual(self.cards(), [])
+
+    def test_lost_chat_and_a_create_that_raises(self) -> None:
+        self.late_chat("lost", "raises")
+
+    def test_asking_chat_and_a_create_that_raises(self) -> None:
+        self.late_chat("asking", "raises")
+
+    def test_lost_chat_and_a_create_that_is_refused_after_pending(self) -> None:
+        self.late_chat("lost", "refused")
+
+    def test_asking_chat_and_a_create_that_is_refused_after_pending(self) -> None:
+        self.late_chat("asking", "refused")
+
+
+class TrimmedRow(FlowCase):
+    def test_the_name_of_a_trimmed_run_is_an_ordinary_one_only_after_its_chat_is_gone(self) -> None:
+        self.switch_on()
+        path = self.root / ".harness" / "policies" / "events.override.json"
+        path.write_text(json.dumps(dict(json.loads(path.read_text(encoding="utf-8")), list_keep=1)), encoding="utf-8")
+        self.look()
+        self.look(NIGHTLY)
+        self.super_answers(f"EVENT 1: start {BOOK} | A new failure.")
+        self.sweep()
+        name = self.events()[0]["planned"]
+        self.link.created.append({"name": name, "kind": "rca", "stage": "asking", "error": "", "made_at": "", "session": "", "chat": ""})
+        self.offset += sources.settings(self.root)["run_minutes"] * 60
+        self.sweep()
+        self.assertEqual(self.box.act(self.events()[0]["id"], "dismiss"), {"ok": True})
+        self.offset += 86400
+        self.look(HOURLY)
+        self.assertEqual([one["name"] for one in self.events()], [NIGHTLY, HOURLY])
+        self.assertIsNotNone(tasklife.kept_run(self.root, name))
+        self.link.created.clear()  # the link drops the chat
+        self.look()
+        self.assertEqual([one["name"] for one in self.events()], [HOURLY])
+        self.assertIsNone(tasklife.kept_run(self.root, name))
+        self.hook(payload("UserPromptSubmit", "ordinary-chat", prompt=f"Start a new task.\n- Task name: {name}\n- Kind: rca\n"))
+        self.task_new(name, "ordinary-chat")
+        self.assertIsNone(unattended.read(self.root, "ordinary-chat"))
 
 
 class ThreeAtOnce(FlowCase):

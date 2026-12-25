@@ -1262,13 +1262,16 @@ def check_wrapped(event: HookEvent, ctx: Context, judged: Optional[Dict[str, Any
 def wrapped_context(ctx: Context) -> Optional[Decision]:
     """At the start of a chat: one line with the kinds of connection and how many of each (1.7.38; before it listed every name), all of them (C12 FB-3), and which go through `harness as`
     (H6: the agent host holds every saved identity it can; a second Windows account goes through the prefix).
-    The connection a task needs is found with `harness connections find` (layer 1); its details come when a prompt names it (`named_servers`) or at the first call that reaches it (`first_reach`)."""
+    The connection a task needs is found with `harness connections find` (layer 1); its details come when a prompt names it (`named_servers`) or at the first call that reaches it (`first_reach`).
+    A session already marked as unattended is not told to ask: the sentence of `connections find` for a run stands where that one does."""
     try:
         found = connections.calls(ctx.root, every=True)
     except Exception:  # noqa: BLE001 - a server list that cannot be read must not stop the chat
         found = []
     wrapped = connections.state(ctx.root).get("wrap") or []
     parts = [rules.say("connections.kinds.context", kinds=connections.kind_counts(ctx.root, [one["alias"] for one in found]))] if found else []  # layer 0 (1.7.38): kinds and counts, not names
+    if parts and unattended.state(ctx.root, str(ctx.state.get("parent_session_id") or ctx.state.get("session_id") or "")):
+        parts = [parts[0].replace(rules.say("connections.kinds.ask"), "").rstrip() + messages.gap() + rules.say("connections.find.alone")]
     if wrapped:
         parts.append(rules.say("connections.wrap.context", aliases=", ".join(wrapped), first=wrapped[0]))
     return Decision(context="\n".join(parts)) if parts else None
@@ -1320,6 +1323,8 @@ def _outside_reads(event: HookEvent, ctx: Context) -> str:
     raw_input = (event.raw or {}).get("tool_input", (event.raw or {}).get("toolArgs"))
     given = adapter_input.as_dict(raw_input)
     found, unknown = unattended.read_targets(event.tool_name, given)
+    if not (raw_input is None or isinstance(raw_input, dict) or isinstance(raw_input, str) and raw_input):  # `as_dict` reads a list or a number as {}: no path would be judged (another text comes out as `input`, on no table)
+        found, unknown = None, "input"
     if found is None:
         return messages.text("unattended.why.argument", tool=event.tool_name, name=unknown[:100])
     patterns, folders = (unattended.read_targets(event.tool_name, {name: value for name, value in given.items() if (name in unattended.PATTERN_ARGS) is pattern})[0] or [] for pattern in (True, False))

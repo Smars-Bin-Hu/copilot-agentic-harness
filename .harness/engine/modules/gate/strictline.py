@@ -13,7 +13,9 @@ with the same words, or fail on the line. `cmd.exe` is not one of them (a single
                 in single quotes: no backslash before a backslash or at the end (fish reads `\\'` as a quote that goes on). Not `posix`: no `"` (Windows PowerShell 5.1 does not escape it
                 when it hands the words to a program: the program would read other words than these)
                 in double quotes: no `"`, no backtick, no backslash; `$` only before `.` or at the end; `!` only before `=` or a space (the history of a shell that is typed into)
-  between       `;`, `&&`, `|`, each with a command on both sides. A line feed outside quotes is refused
+  between       `;`, `&&`, `|`, each with a command on both sides. A line feed outside quotes is refused. After a `|`: no command of `FED` (PowerShell gives it what comes down the pipe as
+                its path: `echo '~' | Get-ChildItem` lists the home folder), not `posix` none of `ALSO` either, and no `Select-String` once a `Get-ChildItem` without `-Name` stands before
+                it in that pipe (it is handed files, not text, and reads each one, also through a link that points out); all measured on PowerShell 7.7
   a redirect    a whole word of `REDIRECTS`, after the words of its command
   a command     its first word is bare and names the harness, a `cd` to the root or to the folder of the task, the program of a system this line only reads (`SYSTEMS`), or a read (`READS`, `SAYS`); every option is on the list
                 of that program, each as its own word
@@ -40,13 +42,14 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .harnesscmd import rooted
 
-Word = Tuple[str, str]  # (kind, text): "b" bare, "s" in single quotes, "d" in double quotes, "r" a redirect
+Word = Tuple[str, str]  # (kind, text): "b" bare, "s" in single quotes, "d" in double quotes, "r" a redirect; ("r", "|") as the last word of a command: its output goes to the next one
 
 LIMIT = 8000  # characters of a line that is read; a longer one is refused (the longest of 1,987 real lines: 2,595)
 _ALNUM = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
 _BARE = _ALNUM | frozenset("_./:=+-")
 _PATH = _ALNUM | frozenset("_.-")
 _PLAIN = _BARE | frozenset(",\\ ")  # what the path of a read is written with in a terminal line
+_NAMES = _PATH | frozenset("*? ")  # what a pattern of names is written with: nothing that names a folder
 _CUT = re.compile(r"-[A-Za-z_]")  # how a bare word begins that PowerShell takes for a parameter
 _ENDS = ("", " ", ";", "|", "&")  # what may follow a word
 REDIRECTS = {True: ("2>/dev/null", ">/dev/null", "2>&1"), False: ("2>$null", ">$null", "2>&1")}  # by `posix`: the null device of the other family is a file name here
@@ -71,7 +74,7 @@ def words(command: str, posix: bool = True) -> Tuple[Optional[List[List[Word]]],
     """(the commands of the line, each a list of words, ("", "")), or (None, (why, what)) for a line that is not on the lists. `why`: char, quote, glue, between, redirect, long."""
     if len(command) > LIMIT:
         return None, ("long", "")
-    command = command.replace("\r\n", "\n").strip(" \n")
+    command = command.strip(" \n" if posix else " \r\n")  # a carriage return ends a line of PowerShell; to bash it is one more character of the last word, and inside a line it is no character of the lists
     found: List[List[Word]] = [[]]
     index, size = 0, len(command)
     while index < size:
@@ -96,6 +99,8 @@ def words(command: str, posix: bool = True) -> Tuple[Optional[List[List[Word]]],
             width = 2 if char == "&" else 1
             if not found[-1] or command[index + width:index + width + 1] in (";", "|", "&"):
                 return None, ("between", command[index:index + width + 1])
+            if char == "|":
+                found[-1].append(("r", "|"))
             found.append([])
             index += width
             continue
@@ -132,7 +137,8 @@ def words(command: str, posix: bool = True) -> Tuple[Optional[List[List[Word]]],
 
 
 # What a program may be given. The kinds of a value: "n" a number, "t" a text that does not begin with `-`, "p" a path (a text; a colon only after a drive letter: `env:NAME` is a variable to
-# PowerShell), "q" the text of a query (a `$` only before `.` or at its end: sqlcmd puts a variable of the environment where `$(NAME)` stands), "" no value.
+# PowerShell), "q" the text of a query (a `$` only before `.` or at its end: sqlcmd puts a variable of the environment where `$(NAME)` stands), "f" a pattern of names (no `/`, `\\`, `:` and
+# no `..`: to PowerShell 7.7 the value of `-Filter` may hold a folder, and `-Filter '../*'` lists the one above, measured), "" no value.
 #   letters   the flags of one letter, alone or grouped (`-la`)
 #   valued    an option by its exact spelling, with the kind of its value: the next word
 #   glued     those of `valued` whose number may follow at once (`-A3`)
@@ -141,23 +147,25 @@ def words(command: str, posix: bool = True) -> Tuple[Optional[List[List[Word]]],
 #   operands  the kind of a word that is no option, or None when the program takes none
 #   pattern   the option that names what to look for; without it the first operand is that, and no path
 #   once      no option twice
+#   ordered   every option stands before the first word that is none: such a program may stop reading options there and take the rest for files (`grep x a -e /etc/hosts` reads that file
+#             when `POSIXLY_CORRECT` is set, measured on macOS; `cat` and `ls` of macOS always do)
 # An option that is on none of these is refused; nothing is cut short and nothing is guessed.
 class Spec:
-    def __init__(self, letters: str = "", valued: Optional[Dict[str, str]] = None, glued: Any = (), digits: bool = False, named: Optional[Dict[str, str]] = None, operands: Optional[str] = None, pattern: Any = (), once: bool = False) -> None:
-        self.letters, self.valued, self.glued, self.digits, self.named, self.operands, self.pattern, self.once = frozenset(letters), dict(valued or {}), frozenset(glued), digits, dict(named or {}), operands, tuple(pattern), once
+    def __init__(self, letters: str = "", valued: Optional[Dict[str, str]] = None, glued: Any = (), digits: bool = False, named: Optional[Dict[str, str]] = None, operands: Optional[str] = None, pattern: Any = (), once: bool = False, ordered: bool = False) -> None:
+        self.letters, self.valued, self.glued, self.digits, self.named, self.operands, self.pattern, self.once, self.ordered = frozenset(letters), dict(valued or {}), frozenset(glued), digits, dict(named or {}), operands, tuple(pattern), once, ordered
 
 
 _CONTENT = {"-path": "p", "-literalpath": "p", "-totalcount": "n", "-head": "n", "-first": "n", "-tail": "n", "-raw": "", "-encoding": "t"}
-_ITEMS = {"-path": "p", "-literalpath": "p", "-filter": "t", "-force": "", "-name": "", "-file": "", "-directory": ""}  # no `-Recurse` and no `-Depth`, which is one
+_ITEMS = {"-path": "p", "-literalpath": "p", "-filter": "f", "-force": "", "-name": "", "-file": "", "-directory": ""}  # no `-Recurse` and no `-Depth`, which is one
 _FIRST = {"-first": "n", "-last": "n", "-skip": "n"}
-_LINES = Spec(valued={"-n": "n", "-c": "n"}, glued=("-n", "-c"), digits=True, operands="p")
+_LINES = Spec(valued={"-n": "n", "-c": "n"}, glued=("-n", "-c"), digits=True, operands="p", ordered=True)
 READS: Dict[str, Spec] = {
-    "cat": Spec(letters="n", named=_CONTENT, operands="p"),
-    "ls": Spec(letters="laARdh1trSFp", named=_ITEMS, operands="p"),
+    "cat": Spec(letters="n", operands="p", ordered=True),
+    "ls": Spec(letters="laARdh1trSFp", operands="p", ordered=True),
     "head": _LINES,
     "tail": _LINES,
-    "grep": Spec(letters="cniErlhvoFHIwxsq", valued={"-A": "n", "-B": "n", "-C": "n", "-m": "n", "-e": "t", "--include": "t", "--exclude": "t", "--exclude-dir": "t"}, glued=("-A", "-B", "-C", "-m"), operands="p", pattern=("-e",)),
-    "wc": Spec(letters="lcwm", operands="p"),
+    "grep": Spec(letters="cniErlhvoFHIwxsq", valued={"-A": "n", "-B": "n", "-C": "n", "-m": "n", "-e": "t", "--include": "t", "--exclude": "t", "--exclude-dir": "t"}, glued=("-A", "-B", "-C", "-m"), operands="p", pattern=("-e",), ordered=True),
+    "wc": Spec(letters="lcwm", operands="p", ordered=True),
     "find": Spec(
         valued={"-type": "t", "-name": "t", "-iname": "t", "-path": "t", "-ipath": "t", "-maxdepth": "n", "-mindepth": "n", "-mtime": "n", "-newer": "p", "-size": "t", "-not": "", "-o": "", "-a": "", "-prune": "", "-print": "", "-empty": ""},
         operands="p",
@@ -172,10 +180,14 @@ READS: Dict[str, Spec] = {
     "get-location": Spec(),
     "out-null": Spec(),
 }
-WINDOWS: Dict[str, Spec] = {"ls": Spec(letters="laAh1tFp", named=_ITEMS, operands="p")}  # not `posix`, in place of the one of `READS`: without the letters that are `-Recurse` and `-Depth` to PowerShell
+# Not `posix`, in place of the one of `READS`: to PowerShell these two names are cmdlets with parameters (`ls` without the letters that are `-Recurse` and `-Depth` there). `posix` they are
+# the real programs, which take a parameter for a row of flags and its value for one more path: `ls -Filter ..` lists the folder above (measured on macOS).
+WINDOWS: Dict[str, Spec] = {"cat": Spec(letters="n", named=_CONTENT, operands="p", ordered=True), "ls": Spec(letters="laAh1tFp", named=_ITEMS, operands="p", ordered=True)}
 SAYS = frozenset(("echo", "write-output"))  # any words; a bare one that begins with `-` is a row of `-` and `=` (`echo ---`); not `posix`: not `--` (PowerShell takes the first one away)
 CASED = frozenset(("cat", "ls", "head", "tail", "grep", "wc", "find", "pwd", "echo", "cd"))  # named as written here; every other name of this file whatever the case, as PowerShell takes it
 GOES = frozenset(("cd", "set-location"))
+FED = frozenset(("get-content", "get-childitem", "test-path", "set-location"))  # none of these after a `|`: PowerShell gives them what comes down the pipe as their path (whatever the reading: only it runs these names)
+ALSO = frozenset(("cat", "ls", "cd"))  # not `posix`: the names PowerShell of Windows has for the same cmdlets; on a POSIX system they are the programs, which read text from a pipe or nothing
 # The program of a system: each option by its exact spelling, as its own word, once. No operand. `-X` is not here: sqlcmd of this Mac (the Go one) then takes no query and waits for typing.
 SYSTEMS: Dict[str, Spec] = {
     "sqlcmd": Spec(valued={**{name: "" for name in "-b -C -E -I -W".split()}, **{name: "q" for name in "-S -d -Q -s".split()}, **{name: "n" for name in "-h -l -t -w -y -Y".split()}}, once=True),
@@ -198,7 +210,12 @@ def _inside(path: str, folders: Any) -> bool:
 
 def _path(text: str, folders: Any, posix: bool, bases: Any = (), plain: bool = True) -> bool:
     """May a read be given this path? `bases`: the folders a relative one is read from; from each of them it must end inside, also through a link. `plain`: it is a word of a terminal
-    line (a file tool takes a pattern of paths: `core.unattended.plain_pattern` is the list of what that is written with)."""
+    line (a file tool takes a pattern of paths: `core.unattended.plain_pattern` is the list of what that is written with). Not `posix`: a backslash is a separator to PowerShell, and bash
+    drops it from a bare word (a dot, a backslash and a dot are the folder above to Git Bash); which of the two reads the line is not known here, so the path is inside both ways."""
+    if not posix and "\\" in text:
+        flat = text.replace("\\", "")
+        if not _path(flat[2:] if re.match(r"[A-Za-z]:", flat) else flat, folders, posix, bases, plain):  # `C:\a\b` is `C:ab` to bash: the name `ab` in the folder it stands in
+            return False
     parts = text.replace("\\", "/").split("/")
     if ".." in parts or (plain and not _PLAIN.issuperset(text)):
         return False
@@ -231,12 +248,15 @@ def _value(kind: str, word: Optional[Word], folders: Any, posix: bool, bases: An
         return False  # a value that looks like an option: which of the two it is depends on the program
     if kind == "q":
         return not re.search(r"\$(?!\.|$)", text)
+    if kind == "f":
+        return _NAMES.issuperset(text) and ".." not in text
     return kind != "p" or _path(text, folders, posix, bases)
 
 
 def options(spec: Spec, args: List[Word], folders: Any = (), posix: bool = True, bases: Any = ()) -> Tuple[str, str]:
     """("", ""), or why the program is not given these words and the first word that it is not given: ("option", word), or ("path", word) for a path a read may not be given."""
     seen: set = set()
+    begun = False  # a word that is no option has been read
     named = {text.lower() if text.lower() in spec.named else text for kind, text in args if kind == "b"}  # a flag is told apart by its case (`grep -E` is not `-e`), a parameter of PowerShell is not
     first = bool(spec.pattern) and not any(name in named for name in spec.pattern)  # the first operand is what to look for
     rest = iter(args)
@@ -246,13 +266,14 @@ def options(spec: Spec, args: List[Word], folders: Any = (), posix: bool = True,
         if not text.startswith("-") or text == "-":
             if spec.operands is None:
                 return "option", text
+            begun = True
             if first:
                 first = False
             elif spec.operands == "p" and not _path(text, folders, posix, bases):
                 return "path", text
             continue
-        if kind != "b":
-            return "option", text  # a quoted word that begins with `-`: the program would take it as an option, and the reading here must not differ
+        if kind != "b" or (begun and spec.ordered):
+            return "option", text  # a quoted word that begins with `-`: the program would take it as an option, and the reading here must not differ; so may one after the other words
         need = spec.valued.get(text, spec.named.get(text.lower()))
         if need is not None:
             value = next(rest, None) if need else None
@@ -275,7 +296,7 @@ def refusal(command: str, root: str, programs: Any, harness: Callable[[List[str]
 
     `programs`: the programs of the systems this line only reads, as the gate judged them; `calls`: how many calls to a system the gate judged in this line (a command of the line that it did
     not judge is refused). `harness`: does the session run this harness call (the words after `harness`)? `task`: the folder of the task of this run, once it is there: the one place besides
-    the root that `cd` may go to. `why`: char, quote, glue, between, redirect, long, program, option, path, harness, cd, unjudged."""
+    the root that `cd` may go to. `why`: char, quote, glue, between, pipe, redirect, long, program, option, path, harness, cd, unjudged."""
     posix = os.name != "nt" if posix is None else posix
     found, why = words(command, posix)
     if found is None:
@@ -283,6 +304,7 @@ def refusal(command: str, root: str, programs: Any, harness: Callable[[List[str]
     folders = _folders(root)
     bases = [base for base in (root, task) if base]
     judged = 0
+    piped = files = False  # of the command before: its output goes to this one; what it sends may be files (PowerShell hands on objects, and `Get-ChildItem` without `-Name` makes files)
     for one in found:
         kind, head = one[0]
         args = one[1:]
@@ -290,6 +312,10 @@ def refusal(command: str, root: str, programs: Any, harness: Callable[[List[str]
         if kind != "b":
             return "program", head
         name = head.lower()
+        if piped and (name in FED or (not posix and name in ALSO) or (files and name == "select-string")):
+            return "pipe", head
+        piped = one[-1] == ("r", "|")
+        files = piped and (files or ((name == "get-childitem" or (not posix and name == "ls")) and "-name" not in [text.lower() for text in texts]))
         own: Optional[List[str]] = None
         if head == "harness" or rooted(head, root, ".harness/bin/harness", ".harness/bin/harness.cmd"):
             own = texts

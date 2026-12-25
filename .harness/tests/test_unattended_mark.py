@@ -10,11 +10,11 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 from unittest import mock
 
 import support  # noqa: F401 - HARNESS_VSCODE_CLI=off, HARNESS_COPILOT_CLI=off
-from support import payload, pre_tool
+from support import payload, pre_tool, use_packs
 from taskcase import SESSION, TASK, TaskCase
 
 from core import ahp, messages, tasks, toolpacks, unattended
@@ -496,6 +496,87 @@ class FindWordsTests(FindCase):
         data = pre_tool(SESSION, "run_in_terminal", {"command": command, "explanation": "t", "isBackground": False})
         data["cwd"] = str(self.root)
         self.assertEqual(self.hook(data).get("permissionDecision"), "allow")
+
+
+TO_ASK = ("ask the user", "ask the person", "ask which", ": ask.", "问用户", "问人", "去问", "请用户")  # how the messages tell an agent to ask a person
+WITHDRAWS = {"en": "No instruction to ask the user or a person applies in this run", "zh": "问用户或问人的话，在这次运行里都不适用"}  # what takes back the asks that stay: a skill, `connections find` with no session
+KINDS_AT_0741 = {  # the line of an ordinary chat as it was before a marked one got its own
+    "en": "Connections here: {kinds}. To find the one a task needs, run `harness connections find <words>` (a name, a system, an environment, what it is for). If you are not sure which connection or environment, ask the user; never guess.",
+    "zh": "这里的连接：{kinds}。要找任务用的那个，运行 `harness connections find <词>`（名字、系统、环境、用途）。如果不确定是哪个连接或哪个环境，问用户；绝不要猜。",
+}
+
+
+class ScanTests(TaskCase):
+    """Everything the hooks and commands give a marked session, with SQL Server and ADO connections: only `unattended.rules`, which withdraws it, speaks of asking a person."""
+
+    NAME = "ev-load-12"
+    RUN_SESSION = "sess-run"
+
+    def setUp(self) -> None:
+        super().setUp()
+        use_packs(self.root, "sqlserver", "ado")
+        (self.root / ".harness" / "policies" / "connections.company.json").write_text(json.dumps({"connections": LISTED}), encoding="utf-8")
+
+    def speak(self, language: str) -> None:
+        self.env[messages.ENVIRONMENT] = language
+        patch = mock.patch.dict(os.environ, {messages.ENVIRONMENT: language})
+        patch.start()
+        self.addCleanup(messages.reset)
+        self.addCleanup(patch.stop)
+        messages.reset()
+
+    def said(self, event: str) -> str:
+        data = payload(event, self.RUN_SESSION, prompt="go on")
+        data["cwd"] = str(self.root)
+        return self.context(self.hook(data))
+
+    def given(self, marked: bool) -> Dict[str, str]:
+        if marked:
+            self.assertTrue(unattended.mark(self.root, self.RUN_SESSION, "e-000012", RUN["deadline"], 3, task=self.NAME))  # before SessionStart, as the CLI way does
+        texts = {"start": self.said("SessionStart"), "prompt": self.said("UserPromptSubmit")}
+        made = self.run_cli("task", "new", self.NAME, "--kind", "rca", "--session-id", self.RUN_SESSION)
+        texts["new"] = f"{made['next']}\n{made.get('skills', '')}"
+        texts["prompt with a task"] = self.said("UserPromptSubmit")
+        texts["start with a task"] = self.said("SessionStart")
+        texts["status"] = self.run_cli("task", "status", "--task", self.NAME)["next"]
+        for words in ("sales orders", "people", "payroll"):
+            texts[f"find {words}"] = self.cli("connections", "find", words, "--session-id", self.RUN_SESSION).stdout
+        return texts
+
+    def asking(self, texts: Dict[str, str]) -> List[Tuple[str, str]]:
+        rules = messages.text("unattended.rules")
+        return [(name, words) for name, text in texts.items() for words in TO_ASK if words in text.replace(rules, "").lower()]
+
+    def check_marked(self, language: str) -> None:
+        self.speak(language)
+        texts = self.given(True)
+        self.assertIn(WITHDRAWS[language], messages.text("unattended.rules"))
+        self.assertIn(messages.text("unattended.rules"), texts["prompt"])
+        self.assertEqual(self.asking(texts), [])
+        self.assertIn("SQL Server", texts["start"])
+        self.assertIn(messages.text("connections.find.alone"), texts["start"])
+        self.assertTrue(all(texts.values()), texts)
+
+    def test_a_marked_session_is_told_to_ask_nobody(self) -> None:
+        self.check_marked("en")
+
+    def test_a_marked_session_is_told_to_ask_nobody_in_chinese(self) -> None:
+        self.check_marked("zh")
+
+    def test_the_scan_finds_it_in_an_ordinary_session(self) -> None:
+        for language in ("en", "zh"):
+            with self.subTest(language=language):
+                self.speak(language)
+                self.assertTrue(any(words in self.said("SessionStart").lower() for words in TO_ASK))
+
+    def test_the_line_of_an_ordinary_session_is_unchanged(self) -> None:
+        for language, literal in KINDS_AT_0741.items():
+            with self.subTest(language=language):
+                self.speak(language)
+                self.assertEqual(messages.table(language)["connections.kinds.context"], literal)
+                told = self.said("SessionStart")
+                self.assertIn(literal.format(kinds="3 SQL Server, 1 Azure DevOps"), told.split("\n"))
+                self.assertNotIn(messages.text("connections.find.alone"), told)
 
 
 class StopPushTests(FilesCase):

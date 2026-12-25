@@ -48,8 +48,9 @@ class Link:
         return [dict(one) for one in self.rows]
 
     def dismiss_making(self, name: str) -> bool:
-        self.rows = [one for one in self.rows if one["name"] != name]
-        return True
+        before = len(self.rows)
+        self.rows = [one for one in self.rows if one["name"] != name or one.get("stage") not in ("refused", "lost")]  # as the real link: one being asked stays
+        return len(self.rows) < before
 
     def waiting_names(self) -> List[str]:
         return []
@@ -534,6 +535,91 @@ class StartFiles(BoxCase):
         self.fail_job("b job")
         self.assertNotIn(event["id"], [one["id"] for one in self.events()])
         self.assertEqual([tasklife.kept_run(self.root, name) is None for name in (event["planned"], "earlier", "other")], [True, True, False])
+
+
+    def test_a_row_whose_chat_can_still_come_is_not_trimmed_and_holds_no_other_row_back(self) -> None:
+        self.policy(list_keep=1)
+        self.watch([self.entry(names=[NIGHTLY, "b job", "c job"])])
+        self.clock.now += 300
+        self.box.look()
+        event = self.held_with_a_file()
+        self.board.link.rows = [{"name": event["planned"], "stage": "asking", "error": ""}]
+        self.assertTrue(self.box.act(event["id"], "dismiss")["ok"])
+        self.fail_job("b job")
+        data = self.state()
+        data["events"][1].update(state="ignore")
+        (self.root / ".harness" / "runtime" / "events.json").write_text(json.dumps(data), encoding="utf-8")
+        self.clock.now += 86400
+        self.fail_job("c job")
+        self.assertEqual([one["name"] for one in self.events()], [NIGHTLY, "c job"])  # the newer finished row left in its place
+        self.assertLessEqual(tasklife.kept_run(self.root, event["planned"])["deadline"], self.clock.now)
+        self.board.link.rows = []
+        self.clock.now += 300
+        self.box.look()
+        self.assertEqual([one["name"] for one in self.events()], ["c job"])
+        self.assertIsNone(tasklife.kept_run(self.root, event["planned"]))
+
+    def test_a_create_that_fails_after_the_chat_was_handed_over_keeps_the_file_with_a_passed_deadline(self) -> None:
+        def create(data: Dict[str, Any], unattended: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+            tasklife.stash_start(self.root, data["name"], {"unattended": dict(unattended or {})})
+            self.board.link.rows = [{"name": data["name"], "stage": "asking", "error": ""}]
+            raise RuntimeError("after the hand-over")
+
+        self.board.create = create  # type: ignore[method-assign]
+        self.fail_job()
+        self.decide()
+        (event,) = self.events()
+        self.assertEqual((event["state"], event["why"]), ("held", "create"))
+        self.assertLessEqual(tasklife.kept_run(self.root, event["planned"])["deadline"], self.clock.now)
+
+
+    def held_after_a_failed_start(self) -> str:
+        """A held row whose earlier chat is still being made; the person's Start cannot make a chat. The earlier run's name."""
+        event = self.held_with_a_file()
+        self.board.link.rows = [{"name": event["planned"], "stage": "asking", "error": ""}]
+        self.board.refuse = "no host"
+        self.assertTrue(self.box.act(event["id"], "start")["ok"])
+        (row,) = self.events()
+        self.assertEqual((row["state"], row["why"]), ("held", "create"))
+        self.assertIsNotNone(tasklife.kept_run(self.root, event["planned"]))
+        return event["planned"]
+
+    def test_a_file_left_for_a_held_row_goes_at_the_sweep_after_the_link_drops_the_chat(self) -> None:
+        name = self.held_after_a_failed_start()
+        self.box.follow()
+        self.assertIsNotNone(tasklife.kept_run(self.root, name))  # still listed
+        self.board.link.rows = []
+        self.box.follow()
+        self.assertIsNone(tasklife.kept_run(self.root, name))
+        self.assertEqual([one["state"] for one in self.events()], ["held"])
+
+    def test_a_file_left_goes_at_the_sweep_after_the_task_of_its_name_exists(self) -> None:
+        name = self.held_after_a_failed_start()
+        self.open_task(dict(self.events()[0], planned=name))  # the late chat arrived, its file not taken
+        self.box.follow()
+        self.assertIsNone(tasklife.kept_run(self.root, name))
+
+    def test_after_a_restart_no_sweep_takes_a_file_the_new_link_does_not_know(self) -> None:
+        name = self.held_after_a_failed_start()
+        self.board.link.rows = []
+        self.box = self.new_box()
+        self.box.follow()
+        self.assertIsNotNone(tasklife.kept_run(self.root, name))
+
+    def test_a_listed_name_whose_task_exists_holds_neither_the_file_nor_the_row(self) -> None:
+        self.policy(list_keep=1)
+        self.watch([self.entry(names=[NIGHTLY, "b job"])])
+        self.clock.now += 300
+        self.box.look()
+        event = self.held_with_a_file()
+        self.board.link.rows = [{"name": event["planned"], "stage": "asking", "error": ""}]
+        self.open_task(event, status="closed")  # it is there: its chat has arrived
+        data = self.state()
+        data["events"][0].update(state="ignore", asked_day="")
+        (self.root / ".harness" / "runtime" / "events.json").write_text(json.dumps(data), encoding="utf-8")
+        self.fail_job("b job")
+        self.assertNotIn(event["id"], [one["id"] for one in self.events()])
+        self.assertIsNone(tasklife.kept_run(self.root, event["planned"]))
 
 
 class OneTaskForAJob(BoxCase):

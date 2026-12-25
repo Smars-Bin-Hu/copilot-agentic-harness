@@ -1,5 +1,6 @@
 """The strict reader of a terminal line of an unattended session (`modules.gate.strictline`): each rule of its table with a line that passes and one that is refused, and the comparison with the real
-shells of this machine: what the reader passes reaches bash and zsh as the same commands with the same words."""
+shells of this machine: what the reader passes reaches bash and zsh as the same commands with the same words. And with the real programs of this machine: what passes, run for real, gives back
+nothing from outside the root."""
 
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ from modules.gate import strictline
 from test_unattended import REPLAY
 
 ROOT = "/r/copy"
+WORDS = [json.loads((ENGINE / "core" / f"messages.{language}.json").read_text(encoding="utf-8")) for language in ("en", "zh")]
 TASK = "/r/copy/work/job-1"
 SYSTEMS = {"sqlcmd"}
 
@@ -36,6 +38,7 @@ class RuleCase(unittest.TestCase):
                 self.assertEqual(why(line, **more), "")
 
     def refused(self, reason: str, *lines: str, **more: Any) -> None:
+        self.assertTrue(all(f"unattended.line.{reason}" in table for table in WORDS), f"the gate has no words for the reason {reason}")
         for line in lines:
             with self.subTest(line=line):
                 self.assertEqual(why(line, **more), reason)
@@ -43,7 +46,10 @@ class RuleCase(unittest.TestCase):
 
 class CharacterTests(RuleCase):
     def test_printable_ascii_and_a_line_feed_inside_quotes(self) -> None:
-        self.passes("ls -la", "grep 'a(b){c}#~*?<>' x", "grep 'one\ntwo' x", 'grep "one\ntwo" x', "ls\r\n")
+        self.passes("ls -la", "grep 'a(b){c}#~*?<>' x", "grep 'one\ntwo' x", 'grep "one\ntwo" x', "ls\n")
+        self.passes("ls\r\n", "ls -la\r", posix=False)  # the line break of Windows ends a line of PowerShell
+        self.refused("char", "ls\r\n", "cat a\r", "grep 'one\r\ntwo' x", 'echo "a\r\nb"')  # to bash the carriage return is a character of the word
+        self.refused("char", "grep 'one\r\ntwo' x", "Write-Output 'a\r\nb'", "ls\r\nls", posix=False)
         self.refused("char", "ls\tx", "grep 'a\tb' x", "cat caf\u00e9.txt", "grep '\u4e94' x", "grep \"a\u2019\" x", "ls \x15x", "grep 'a\rb' x", "ls *.sql", "ls ~", "cat < a", "ls # x", "ls (a)", "ls $HOME", "echo !", "ls \\x")
         self.refused("long", "cat " + "a" * strictline.LIMIT)
 
@@ -85,6 +91,18 @@ class BetweenTests(RuleCase):
         self.refused("between", "ls ||ls", "ls; ; ls", "ls;", "ls &&", "; ls", "ls |& wc", "ls;;ls")
         self.refused("char", "ls & ls", "ls\nls", "ls &", "{ ls; }")
 
+    def test_what_comes_down_a_pipe_is_a_path_to_powershell(self) -> None:
+        self.refused("pipe", "echo '~' | Get-ChildItem -Name", "Write-Output sub | ls", "Get-Content names.txt | Get-ChildItem", "Get-ChildItem | Get-Content", "Get-ChildItem -Name | cat",
+                     "echo sub | Test-Path", "echo sub | Set-Location", "ls | cd", "sqlcmd -S x -Q 'SELECT 1' | Get-ChildItem", "harness kb show x | Get-Content", posix=False)
+        self.refused("pipe", "Get-ChildItem | Select-String -Pattern x", "ls -Force | Select-Object -First 3 | Select-String x", "Get-ChildItem | Write-Output | Select-String x",
+                     "Get-ChildItem; Get-ChildItem | Out-Null | Get-Content", "Get-ChildItem -Name | Select-String x | Get-Content", posix=False)
+        self.passes("Get-Content a.txt | Select-String -Pattern x", "Get-ChildItem -Name | Select-String -Pattern x", "ls -name | Select-String x", "Get-ChildItem | Select-Object -First 3",
+                    "Get-ChildItem | Measure-Object -Line", "Get-ChildItem; Get-Content a.txt", "Get-ChildItem | Out-Null; Get-Content a.txt | Select-String -Pattern x",
+                    "Get-Content a.txt | grep x | wc -l", "echo x | Out-Null", "Get-ChildItem 2>&1 | Select-Object -First 3", posix=False)
+        self.passes("ls | cat", "ls | grep x", "echo sub | ls", "ls | cat a", "ls 2>&1 | cat", "ls | Select-String x", "ls -la | Select-Object -First 3")
+        self.refused("pipe", "echo sub | Get-ChildItem -Name", "cat names.txt | Get-ChildItem", "ls | Get-Content", "echo sub | Test-Path", "echo sub | Set-Location", "Get-ChildItem | Select-String x",
+                     "Get-ChildItem -Force | Select-Object -First 3 | Select-String x")  # where PowerShell is the terminal of a POSIX system: the names only it runs
+
     def test_redirects_by_the_family_of_the_shell(self) -> None:
         self.passes("ls 2>/dev/null", "ls >/dev/null 2>&1", "ls 2>&1|wc", posix=True)
         self.passes("ls 2>$null", "ls >$null 2>&1", posix=False)
@@ -123,6 +141,23 @@ class ProgramTests(RuleCase):
             with self.subTest(name):
                 self.assertEqual(why(good), "", good)
                 self.assertEqual(why(bad), "option", bad)
+
+    def test_a_posix_program_takes_no_parameter_of_powershell(self) -> None:
+        self.refused("option", "ls -Filter ..", "ls -filter /etc", "ls -Filter '*.sql'", "ls -Path sub", "ls -Name", "ls -Force", "cat -Tail 5 a", "cat -Encoding utf8 a", "cat -Raw a")
+        self.passes("ls -Filter '*.sql'", "ls -Path sub -Name -Force", "cat -Tail 5 a", "cat -Encoding utf8 a", "cat -Raw a", posix=False)
+        self.passes("ls -la sub", "cat -n a")
+
+    def test_the_value_of_filter_is_a_pattern_of_names(self) -> None:
+        self.refused("option", "Get-ChildItem -Filter '../*'", "Get-ChildItem -Filter 'sub/*.sql'", "Get-ChildItem -Filter 'sub\\x'", "ls -Filter '..'", "Get-ChildItem -Filter 'C:x'",
+                     "Get-ChildItem -Filter '/etc'", "Get-ChildItem -Filter '~'", "Get-ChildItem sub -Filter 'a..b'", posix=False)
+        self.passes("Get-ChildItem -Filter '*.sql'", "Get-ChildItem sub -Filter 'a?.txt' -Name", "Get-ChildItem -Filter 'load job*'", "ls -Filter x_1.sql", posix=False)
+
+    def test_the_options_of_a_posix_program_stand_before_its_other_words(self) -> None:
+        self.refused("option", "grep x a.txt -n", "grep x a.txt -e y", "grep x --exclude y a.txt", "grep x -n a.txt", "cat a -n", "ls sub -la", "head a.txt -n 5", "wc a.txt -l", "tail a -3", "head a - -n 1")
+        self.refused("option", "grep x a.txt -n", "head a.txt -n 5", "wc a.txt -l", posix=False)
+        self.passes("grep -n -e x a.txt", "grep -rn x .", "ls -la sub", "head -n 5 a.txt", "wc -l a.txt b.txt", "find . -name x -type f", "find sub -newer a.txt", "cat -n a - b")
+        self.passes("Get-Content a.txt -Tail 5", "cat -Tail 5 a.txt", "ls -Name sub", "Get-ChildItem sub -Name", "Select-String x a.txt -SimpleMatch", posix=False)
+        self.refused("option", "cat a.txt -Tail 5", "ls sub -Name", "cat . -Encoding utf8", "ls sub -Filter x", posix=False)  # where bash is the terminal of Windows these two names are the programs
 
     def test_nothing_else_runs(self) -> None:
         self.refused("program", "git log", "sed -n 1p a", "sort x", "uniq a", "rg x", "jq . a", "python3 x.py", "perl -e 1", "tee f", "xargs rm", "./ls", "bin/cat a", "A=1 ls", "CAT a", "LS", "'ls'", '"cat" a', "Invoke-Sqlcmd -Query x")
@@ -202,6 +237,12 @@ class PathTests(RuleCase):
         self.passes("cat console.txt con_1 a.nul com10", posix=False)
         self.passes("cat nul con.txt")
 
+    def test_a_backslash_path_is_inside_as_bash_reads_it_too(self) -> None:
+        self.passes("cat docs\\readme.md", "ls .\\sub", "Get-Content sub\\a.b\\c.txt", "cat .\\.\\x", posix=False)
+        self.refused("path", "ls .\\.", "cat .\\./x", "cat sub/.\\.", "Get-Content .\\./.\\./x", "ls sub\\.\\./.\\.", posix=False)  # bash drops the backslashes: `..`
+        with mock.patch.object(strictline, "_inside", return_value=True):
+            self.passes("cat C:\\r\\copy\\a.txt", posix=False)  # `C:rcopya.txt` to bash: a name in the folder it stands in
+
     def test_a_path_of_another_computer_is_not_asked_about(self) -> None:
         with mock.patch.object(strictline, "_inside", side_effect=AssertionError("the file system was asked")):
             self.assertEqual(strictline.path_refusal("//host/share/x", ROOT, posix=False), "path")
@@ -220,6 +261,7 @@ class PathTests(RuleCase):
             more = {"root": root, "task": task}
             self.passes("cat near/a", "ls near", "cat no/such/file", "cat far-away", **more)
             self.refused("path", "cat out/x", "ls out", "grep -r y out", "find out -name x", "head far/x", f"cd {task} && cat far/x", "find . -newer out", **more)
+            self.refused("path", "ls ou\\t", "cat o\\ut/x", "cat fa\\r/x", posix=False, **more)  # `out` and `far` to bash, the links that point out
             self.assertEqual(strictline.path_refusal("out/x", root), "path")
             self.assertEqual(strictline.path_refusal("far/x", root, cwd=task), "path")
             self.assertEqual((strictline.path_refusal("near/**", root), strictline.path_refusal("far/x", root)), ("", ""))
@@ -281,7 +323,7 @@ class ReplayTests(RuleCase):
 SEED, COUNT = 20261224, 3000
 NAMES = sorted(set(strictline.READS) | set(strictline.SAYS) | set(strictline.GOES) | {"harness", "python", "python3", "sqlcmd", "sqlcmd.exe", "Get-Content", "Select-String", "Write-Output", "Set-Location"})
 SAFE = "abcXYZ019_./:=+-"
-NASTY = list("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~ \n\t") + ["\u00e9", "\u4e94", "\u00a0", "\u2019", "\u2013", "\r", "$(", "${", "$x", "`a`", "~", "*", "\\\n", "\\'", '\\"', "!!", "!e", "!$", "^a^b", "{a,b}", ">x", "<a", "2>&1", ">/dev/null",
+NASTY = list("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~ \n\t") + ["\u00e9", "\u4e94", "\u00a0", "\u2019", "\u2013", "\r", "\r\n", "$(", "${", "$x", "`a`", "~", "*", "\\\n", "\\'", '\\"', "!!", "!e", "!$", "^a^b", "{a,b}", ">x", "<a", "2>&1", ">/dev/null",
                                                                   "2>/dev/null", "&&", "||", "|", ";", "#", "=ls", "$null", "%", "--%", "@"]
 HEADS = ["cat", "ls", "head", "tail", "grep", "wc", "find", "pwd", "echo", "harness", "sqlcmd", "cd", "get-content", "select-string", "write-output", "Get-Content", "Select-String", "Write-Output", "Set-Location", "python3", "CAT", 'c""at', "./cat",
          "a=b cat"]
@@ -380,6 +422,101 @@ class RealShellTests(unittest.TestCase):
                     if got != wanted:
                         different.append((line, shell, typed, wanted, got))
         self.assertEqual(different[:10], [], f"{len(different)} runs differ, of {len(passed)} lines in {sorted(shells)}")
+
+
+# The comparison with the real programs. The test above says the words reach the program as the reader read them; this one is about what the program then does with them: to the `ls` of macOS
+# `-Filter` is the flags F, i, l, t, e and r, and the word after it a folder to list. The lines are put together from the tables of the reader itself, so a new entry there is tried here:
+# every program with every option word of any table (`_shaped`), and random rows of them (`_real`).
+
+MADE = 3000
+MARK = "ZQ7-OUTSIDE"
+REAL = sorted(name for name in strictline.READS if name in strictline.CASED)
+EVERY = sorted({option for spec in list(strictline.READS.values()) + list(strictline.WINDOWS.values()) for option in list(spec.valued) + list(spec.named)})
+POINTS = ["..", "../out", "../out/s.txt", "../..", "~", "/", "lk", "lk/s.txt", "lk/deep", "fl.txt", "a.txt", "sub", "sub/b.txt", ".", "x", "5", "1", "*.txt", "*", "f", "d", "l", "-1", "+1", "inside", "s.txt", "out", "./..", "sub/..",
+          "sub/../..", "a.txt/..", ".//..", "", " ", "-", "--", "utf8", ".*", "Z", "./lk/", "lk/.", "fl.txt/", "./fl.txt", "sub/../fl.txt"]
+OUTSIDE = ["..", "../out", "./..", "sub/../..", "lk", "lk/s.txt", "lk/deep", "fl.txt", "~"]
+
+
+def _shaped(points: List[str]) -> List[str]:
+    """Every program with every option word of any table, as written there and with a capital, and each of its own letters: alone and beside ordinary words, before them and after them, followed by a
+    word that points outside."""
+    lines: List[str] = []
+    for name in REAL:
+        flags = ["-" + letter for letter in sorted(strictline.READS[name].letters)]
+        for option in sorted(set(EVERY + [one[:1] + one[1:].capitalize() for one in EVERY] + flags)):
+            for point in points:
+                lines += [f"{name} {option} {point}", f"{name} {option} {point} a.txt", f"{name} a.txt {option} {point}", f"{name} Z a.txt {option} {point}", f"{name} . {option} {point}", f"{name} {option} Z {point}"]
+    return lines
+
+
+def _spelled(rng: random.Random, text: str) -> str:
+    roll = rng.random()
+    return text if roll < 0.4 and text else ("'" + text + "'" if roll < 0.8 else '"' + text + '"')
+
+
+def _real(rng: random.Random, points: List[str]) -> str:
+    name = rng.choice(REAL)
+    spec = strictline.READS[name]
+    options: List[str] = []
+    others: List[str] = []
+    for _ in range(rng.randint(0, 5)):
+        roll = rng.random()
+        if roll < 0.2 and spec.letters:
+            options.append("-" + "".join(rng.sample(sorted(spec.letters), rng.randint(1, min(4, len(spec.letters))))))
+        elif roll < 0.45:
+            option = rng.choice(sorted(spec.valued) or EVERY) if rng.random() < 0.7 else rng.choice(EVERY)
+            if rng.random() < 0.3:
+                option = option[:1] + option[1:].capitalize()
+            valued = bool(spec.valued.get(option)) if option in spec.valued else rng.random() < 0.6
+            options.append(option + (" " + _spelled(rng, rng.choice(points)) if valued else ""))
+        elif roll < 0.5 and spec.glued:
+            options.append(rng.choice(sorted(spec.glued)) + rng.choice(("1", "3", "20")))
+        elif roll < 0.55 and spec.digits:
+            options.append("-" + rng.choice(("1", "3", "20")))
+        else:
+            others.append(_spelled(rng, rng.choice(points)))
+    parts = options + others
+    if rng.random() < 0.25:
+        rng.shuffle(parts)
+    return " ".join([name] + parts)
+
+
+@unittest.skipIf(os.name == "nt" or not shutil.which("bash"), "runs the programs of a POSIX system")
+class RealProgramTests(unittest.TestCase):
+    def test_a_line_that_passes_gives_back_nothing_from_outside_the_root(self) -> None:
+        folder = tempfile.TemporaryDirectory(prefix="strictline-")
+        self.addCleanup(folder.cleanup)
+        work = Path(folder.name).resolve()
+        root, out, home, temp = work / "root", work / "out", work / "home", work / "tmp"
+        for one in (root / "sub", out / "deep", home, temp):
+            one.mkdir(parents=True)
+        for name, said in (("root/a.txt", "inside a\nZfree\n"), ("root/sub/b.txt", "inside b\n"), ("root/5", "five\n"), ("out/s.txt", MARK + "\n"), (f"out/{MARK}-a.txt", "x\n"), (f"out/deep/{MARK}-b.txt", "x\n"),
+                           (f"home/{MARK}-c.txt", MARK + "\n"), (f"{MARK}-d.txt", MARK + "\n")):
+            (work / name).write_text(said, encoding="utf-8")
+        os.symlink(out, root / "lk")
+        os.symlink(out / "s.txt", root / "fl.txt")
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "LC_ALL": "C", "TMPDIR": str(temp)}
+
+        def run(line: str, **more: str) -> str:
+            done = subprocess.run([shutil.which("bash") or "bash", "--noprofile", "--norc", "-c", line], cwd=root, env=dict(env, **more), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
+            return done.stdout.decode("utf-8", "replace")
+
+        rng = random.Random(SEED)
+        points = POINTS + [str(out), str(out / "s.txt"), str(home), str(work)]
+        lines = _shaped(OUTSIDE + [str(out), str(out / "s.txt"), str(home)])
+        for _ in range(MADE):
+            line = _real(rng, points)
+            for _ in range(rng.choice((0, 0, 0, 1, 2))):
+                line += rng.choice(("; ", " && ", " | ")) + _real(rng, points)
+            lines.append(line)
+        with mock.patch.object(tempfile, "tempdir", str(temp)):  # the folder of temporary files is allowed to a read: here it is an empty one, not the one this folder was made in
+            for line in ("cat fl.txt", "ls lk", "ls ..", "ls ~"):  # the marks are there to be found: these are refused, and run for real they show one
+                self.assertNotEqual(why(line, root=str(root), task=""), "", line)
+                self.assertIn(MARK, run(line), line)
+            passed = sorted({line for line in lines if why(line, root=str(root), task="") == ""})
+        self.assertGreater(len(passed), 300, "the generator no longer makes lines that pass")
+        shown = [(line, strict) for line in passed for strict in ("", "1") if MARK in run(line, **({"POSIXLY_CORRECT": strict} if strict else {}))]
+        self.assertEqual(shown[:10], [], f"{len(shown)} runs gave back something from outside the root, of {len(passed)} lines")
 
 
 if __name__ == "__main__":

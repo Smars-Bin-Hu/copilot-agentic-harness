@@ -69,7 +69,7 @@ A server:
 | `env` | Required: `dev`, `ist`, `qat` or `prod`. Two servers of one environment are two records |
 | `name` | Required. The machine's own name, as the server says it. It may differ from the host a connection dials (an alias, a full name) |
 | `aliases[]` | The other host names that lead to this server: a DNS alias (`ords-dev`), the name with its domain (`ordsdev01.corp.example`). The name alone: a port stands with the service or its connection (`ords-dev,1450` is the alias `ords-dev`). The host a connection dials needs no entry: the command knows it. A name leads to one server only. Left out when there is none |
-| `status` | `coming`: built, not in use yet. `retiring`: another server takes its place. Left out for a server that is in use. With an old and a new server in one environment, one of the two has it, and "Traps" says which replaces which |
+| `status` | `coming`: built, not in use yet. `retiring`: another server takes its place. Left out for a server that is in use. With an old and a new server in one environment, one of the two has it: the answers then say which one the environment means, and "Traps" says which replaces which |
 | `os` | The operating system without its build: `Windows Server 2019 Standard`. Left out when not known |
 | `services[]` | Required, at least one |
 | `level` | Required: a level of [the standard](README.md). `verified`: read on the server through a connection. `supported`: said by a person, or read elsewhere, not on the server |

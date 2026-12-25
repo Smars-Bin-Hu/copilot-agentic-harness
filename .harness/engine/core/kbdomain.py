@@ -154,7 +154,7 @@ def cicd(root: Path, rows: List[Dict[str, Any]]) -> str:
 def door(found: Dict[str, Any], shown: int) -> str:
     """One server of one environment, and the connections into it."""
     aliases = listed([cut(alias, PART_CHARS) for alias in found["connections"]], shown=shown) or say("kbdomain.system.no_connection")
-    where = " ".join(part for part in (cut(found["env"], PART_CHARS), cut(found["server"], PART_CHARS), cut(found["status"], PART_CHARS)) if part)
+    where = " ".join(part for part in (cut(found["env"], PART_CHARS), cut(found["server"], PART_CHARS), found["status"] and f"[{found['status']}]") if part)
     return say("kbdomain.system.door", where=where, connections=aliases)
 
 

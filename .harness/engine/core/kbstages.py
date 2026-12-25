@@ -48,11 +48,11 @@ class Places:
         self.hosts: Dict[str, str] = {}
 
     def status(self, name: str) -> str:
-        return next((kbsystems.text_of(server.get("status")) for _system, server in self.found.get(name.lower(), []) if server.get("status")), "")
+        return next((said for system, server in self.found.get(name.lower(), []) for said in [kbsystems.status_said(server, system.servers)] if said), "")
 
     def short(self, name: str) -> str:
-        """For a line that holds several: the name, and that the server is on its way in or out."""
-        return " ".join(part for part in (name, self.status(name)) if part)
+        """For a line that holds several: the name, and whether the server is in use where another of its environment is not."""
+        return f"{name} [{self.status(name)}]" if self.status(name) else name
 
     def whole(self, name: str) -> str:
         """The name with its environment and its system: what the next question needs."""

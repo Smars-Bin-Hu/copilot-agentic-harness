@@ -70,9 +70,30 @@ def read_facts(path: Path) -> Tuple[Dict[str, Any], List[str]]:
     return found, []
 
 
-def env_order(server: Dict[str, Any]) -> int:
-    env = server.get("env")
-    return ENVS.index(env) if env in ENVS else len(ENVS)
+def env_order(server: Dict[str, Any]) -> Tuple[int, int]:
+    """By environment; within one the server in use first, the one on its way out last: a reader takes the first."""
+    env, status = server.get("env"), text_of(server.get("status"))
+    return ENVS.index(env) if env in ENVS else len(ENVS), STATUS.index(status) + 1 if status in STATUS else 0
+
+
+def status_said(server: Dict[str, Any], beside: List[Dict[str, Any]]) -> str:
+    """What `status` means, in words; of a server without one, `in use` when another of its environment has one. `retiring` alone was read past: an agent answered with the old server,
+    which still had the connection (seen 2026-12-25)."""
+    status = text_of(server.get("status"))
+    if status in STATUS:
+        return say("kbsystems.status.retiring" if status == "retiring" else "kbsystems.status.coming")
+    return say("kbsystems.status.in_use") if any(one.get("env") == server.get("env") and text_of(one.get("status")) in STATUS for one in beside) else ""
+
+
+def which(servers: List[Dict[str, Any]]) -> List[str]:
+    """A line per environment with a server in use and another that is not: which one a question about the environment means."""
+    out = []
+    for env in ENVS:
+        here = [server for server in servers if server.get("env") == env]
+        used, others = ([text_of(server.get("name")) for server in here if (text_of(server.get("status")) in STATUS) is wanted] for wanted in (False, True))
+        if used and others:
+            out.append(say("kbsystems.which_server", env=env, used=", ".join(used), others="; ".join(f"{text_of(one.get('name'))}: {status_said(one, here)}" for one in here if text_of(one.get("status")) in STATUS)))
+    return out
 
 
 class System:
@@ -143,7 +164,7 @@ def aliases_of(server: Dict[str, Any]) -> List[str]:
 
 
 def doors(root: Path, system: System) -> List[Dict[str, Any]]:
-    return [{"env": text_of(server.get("env")), "server": text_of(server.get("name")), "status": text_of(server.get("status")), "connections": aliases_of(server)} for server in system.servers]
+    return [{"env": text_of(server.get("env")), "server": text_of(server.get("name")), "status": status_said(server, system.servers), "connections": aliases_of(server)} for server in system.servers]
 
 
 def unregistered(root: Path, spec: Dict[str, Any], beside: Optional[Path] = None) -> List[str]:
@@ -308,11 +329,11 @@ def who(system: System, card: str) -> List[str]:
 def records(root: Path, system: System, env: str = "") -> List[Dict[str, Any]]:
     """The servers of a system, or those of one environment, each with its services as a reader needs them: the address and the kind come from the connection."""
     listed, kinds = connections.listed(root), connections.types(root)
-    return [shown_server(server, listed, kinds) for server in system.servers if not env or server.get("env") == env]
+    return [shown_server(server, listed, kinds, status_said(server, system.servers)) for server in system.servers if not env or server.get("env") == env]
 
 
-def shown_server(server: Dict[str, Any], listed: Dict[str, Dict[str, Any]], kinds: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
-    return {"env": text_of(server.get("env")), "server": text_of(server.get("name")), "aliases": words(server.get("aliases")), "status": text_of(server.get("status")), "os": text_of(server.get("os")), "level": text_of(server.get("level")),
+def shown_server(server: Dict[str, Any], listed: Dict[str, Dict[str, Any]], kinds: Dict[str, Dict[str, Any]], status: str = "") -> Dict[str, Any]:
+    return {"env": text_of(server.get("env")), "server": text_of(server.get("name")), "aliases": words(server.get("aliases")), "status": status, "os": text_of(server.get("os")), "level": text_of(server.get("level")),
             "services": [shown_service(server, service, listed, kinds) for service in dicts(server.get("services"))]}
 
 
@@ -372,7 +393,7 @@ def ask(root: Path, code: str = "", env: str = "", folder: Optional[Path] = None
         if called:
             listed, kinds = connections.listed(root), connections.types(root)
             found = list(dict.fromkeys(item.code for item, _server in called))
-            return {"asked": code.strip(), "systems": found, "servers": [line for item, server in called for line in told({**shown_server(server, listed, kinds), "env": f"{item.code} {text_of(server.get('env'))}".strip()}, stages_into(root, folder)[0].get(text_of(server.get("name")).lower()))],
+            return {"asked": code.strip(), "systems": found, "servers": [line for item, server in called for line in told({**shown_server(server, listed, kinds, status_said(server, item.servers)), "env": f"{item.code} {text_of(server.get('env'))}".strip()}, stages_into(root, folder)[0].get(text_of(server.get("name")).lower()))],
                     "next": say("kbsystems.called.next", code=found[0])}
         holds = [item for key, item in sorted(systems.items()) if code.strip().lower() in {repo.lower() for repo in repos_of(root).get(key, {})}]
         if holds:
@@ -383,6 +404,7 @@ def ask(root: Path, code: str = "", env: str = "", folder: Optional[Path] = None
     shown = records(root, system, wanted)
     servers = [line for server in shown for line in told(server, stages.get(server["server"].lower()))]
     left = open_stages if any(server["server"].lower() not in stages for server in shown) else []
+    choice = which([server for server in system.servers if not wanted or server.get("env") == wanted])
     card = domainskills.shown_path(root, system.folder / CARD)
     if wanted and not servers:
         after = say("kbsystems.no_record", env=wanted, code=system.code, known=", ".join(system.environments()) or "-", card=card)
@@ -391,6 +413,7 @@ def ask(root: Path, code: str = "", env: str = "", folder: Optional[Path] = None
     return {"system": system.code, "name": system.name, "what": system.what, "from": domainskills.shown_path(root, system.folder / FACTS), "card": card,
             "domains": [f"{domain} ({role})" if role else domain for domain, role in domains_of(root).get(system.code.lower(), [])],
             "repos": [say("kbsystems.repo_shared", repo=repo, others=", ".join(systems[one].code if one in systems else one for one in others)) if others else repo for repo, others in repos_of(root).get(system.code.lower(), {}).items()],
+            **({"which_server": choice} if choice else {}),
             "servers": servers, **({"stages_not_known": [say("kbsystems.stages_not_known", stages="; ".join(left))]} if left else {}), "who_may_get_in": who(system, card), **({"problems": system.bad} if system.bad else {}), "next": after}
 
 

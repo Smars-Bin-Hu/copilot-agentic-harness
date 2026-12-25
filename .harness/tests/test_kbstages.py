@@ -44,24 +44,26 @@ class MovedCase(HarnessTestCase):
 
 
 class AskingTests(MovedCase):
-    CHAIN = "DEV: ORDSDEV01 > IST: ORDSIST01 retiring > IST Next: ORDSIST02 > PRD: ORDSPRD01"
+    CHAIN = "DEV: ORDSDEV01 > IST: ORDSIST01 [old, being replaced] > IST Next: ORDSIST02 [in use] > PRD: ORDSPRD01"
 
     def test_the_sheet_of_the_domain_has_the_servers(self) -> None:
         lines = kbdomain.sheet(self.root, "Orders")["lines"]
         self.assertIn(f"cicd: shop-release ({self.CHAIN}), objects deployed", next(line for line in lines if line.startswith("cicd")))
-        self.assertIn("ist ORDSIST01 retiring: ords-ist \u00b7 ist ORDSIST02: no connection", next(line for line in lines if line.startswith("system: ORDS")))
+        self.assertIn("ist ORDSIST02 [in use]: no connection \u00b7 ist ORDSIST01 [old, being replaced]: ords-ist", next(line for line in lines if line.startswith("system: ORDS")))
 
     def test_a_pipeline_and_an_object(self) -> None:
         found = kbcicd.ask(self.root, "shop-release")
-        self.assertEqual([(one["stage"], one["servers"]) for one in found["stages"]][1:3], [("IST", ["ORDSIST01 (ist ORDS), retiring"]), ("IST Next", ["ORDSIST02 (ist ORDS)"])])
+        self.assertEqual([(one["stage"], one["servers"]) for one in found["stages"]][1:3], [("IST", ["ORDSIST01 (ist ORDS), old, being replaced"]), ("IST Next", ["ORDSIST02 (ist ORDS), in use"])])
         self.assertNotIn("not recorded", found["next"])
         self.assertEqual(kbcicd.ask(self.root, "sp:Shop.dbo.load_orders")["servers"], {"shop-release": self.CHAIN})
 
     def test_a_system_names_the_stages_that_reach_each_server(self) -> None:
         found = kbsystems.ask(self.root, "ORDS", env="ist")
         self.assertEqual([line for line in found["servers"] if not line.startswith("- ")],
-                         ["ist ORDSIST01, retiring, Windows Server 2019 Standard, level verified, deployed to by shop-release IST",
-                          "ist ORDSIST02 (also called ords-ist.corp.example), level supported, deployed to by shop-release IST Next"])
+                         ["ist ORDSIST02 (also called ords-ist.corp.example), in use, level supported, deployed to by shop-release IST Next",
+                          "ist ORDSIST01, old, being replaced, Windows Server 2019 Standard, level verified, deployed to by shop-release IST"])
+        self.assertTrue(found["which_server"][0].startswith("ist means ORDSIST02, the server in use"), found["which_server"])
+        self.assertNotIn("which_server", kbsystems.ask(self.root, "ORDS", env="dev"))
         self.assertNotIn("stages_not_known", found)
         self.assertIn("deployed to by shop-release IST Next", kbsystems.ask(self.root, "ords-ist.corp.example,1450")["servers"][0])
 
@@ -86,7 +88,7 @@ class AskingTests(MovedCase):
             (beside / part).parent.mkdir(parents=True, exist_ok=True)
             (beside / part).write_text((self.kb / part).read_text(encoding="utf-8"), encoding="utf-8")
         self.change(beside / "cicd/shop-release/pipeline.json", lambda facts: facts["stages"][2].update(servers=["ORDSIST02"], servers_from="said"))
-        self.assertIn("IST Next", kbsystems.ask(self.root, "ORDS", env="ist", folder=beside / "systems")["servers"][2])
+        self.assertIn("IST Next", kbsystems.ask(self.root, "ORDS", env="ist", folder=beside / "systems")["servers"][0])
 
 
 class RepositoryTests(MovedCase):

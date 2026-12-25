@@ -320,13 +320,13 @@ class RunTests(PromoteCase):
         self.approve(request_id)
         result = self.promote_now(request_id)
         self.assertIn(BRANCH, result["next"])
-        self.assertEqual(run_git(self.repo_b, "symbolic-ref", "--short", "HEAD"), BRANCH)
-        self.assertEqual(run_git(self.repo_b, "rev-parse", "HEAD~1"), main)  # one commit on top of main (1.9.4)
+        self.assertEqual(run_git(self.repo_b, "symbolic-ref", "--short", "HEAD"), "main")  # back where it was
+        self.assertEqual(run_git(self.repo_b, "rev-parse", f"{BRANCH}~1"), main)  # one commit on top of main (1.9.4)
         self.assertEqual(self.main_commit(self.repo_b), main)
         self.assertEqual(porcelain(self.repo_b), [])
-        self.assertEqual(sorted(run_git(self.repo_b, "show", "--name-only", "--format=", "HEAD").split()), ["src/a.sql", "src/new.sql"])
-        self.assertEqual(run_git(self.repo_b, "log", "-1", "--format=%s"), "Add a column to a.sql")
-        self.assertEqual((self.repo_b / "src" / "a.sql").read_text(encoding="utf-8"), "select 1, 2;\n")
+        self.assertEqual(sorted(run_git(self.repo_b, "show", "--name-only", "--format=", BRANCH).split()), ["src/a.sql", "src/new.sql"])
+        self.assertEqual(run_git(self.repo_b, "log", "-1", "--format=%s", BRANCH), "Add a column to a.sql")
+        self.assertEqual(run_git(self.repo_b, "show", f"{BRANCH}:src/a.sql"), "select 1, 2;")
         self.assertEqual(run_git(self.repo_b, "show", "main:src/a.sql"), "select 1;")
         self.assert_untouched(self.repo_a)
         record = self.request(request_id)["promote"]
@@ -334,15 +334,26 @@ class RunTests(PromoteCase):
         self.assertEqual(record["repos"]["repo_b"]["base_commit"], main)
         self.assertEqual(sorted(f["path"] for f in record["files"]), ["repo_b/src/a.sql", "repo_b/src/new.sql"])
 
-    def test_the_record_names_the_branch_the_repository_is_left_on(self) -> None:
-        """W1-13 / W9-09: the record said `current_branch: main` (read at plan time) while promote leaves the repository on the task's branch (it never switches back)."""
+    def test_the_repository_goes_back_to_the_branch_it_was_on(self) -> None:
+        """(2026-12-25) promote left the repository on the task's branch: what was read in its folder afterwards was not main. The record names the branch it is on (W1-13 / W9-09)."""
         request_id = self.flow({"repo_b/src/a.sql": "select 1, 2;\n"}, fetched=["repo_b/src/a.sql"])
         self.dry_run(request_id)
         self.approve(request_id)
         self.promote_now(request_id)
         record = self.request(request_id)["promote"]
         self.assertEqual(record["repos"]["repo_b"]["current_branch"], run_git(self.repo_b, "symbolic-ref", "--short", "HEAD"))
-        self.assertEqual(record["repos"]["repo_b"]["current_branch"], BRANCH)
+        self.assertEqual(record["repos"]["repo_b"]["current_branch"], "main")
+        self.assertEqual(run_git(self.repo_b, "show", f"{BRANCH}:src/a.sql"), "select 1, 2;")  # the work is on the branch
+        self.assertEqual((self.repo_b / "src" / "a.sql").read_text(encoding="utf-8"), "select 1;\n")
+
+    def test_a_branch_of_the_person_is_what_the_repository_goes_back_to(self) -> None:
+        run_git(self.repo_b, "switch", "-q", "-c", "mine")
+        request_id = self.flow({"repo_b/src/a.sql": "select 1, 2;\n"}, fetched=["repo_b/src/a.sql"])
+        self.dry_run(request_id)
+        self.approve(request_id)
+        self.promote_now(request_id)
+        self.assertEqual(run_git(self.repo_b, "symbolic-ref", "--short", "HEAD"), "mine")
+        self.assertEqual(self.request(request_id)["promote"]["repos"]["repo_b"]["current_branch"], "mine")
 
     def test_two_repositories_go_onto_the_same_branch_name(self) -> None:
         request_id = self.flow({"repo_b/src/a.sql": "select 1, 2;\n", "repo_a/a.sql": "select 9, 9;\n"})
@@ -350,9 +361,9 @@ class RunTests(PromoteCase):
         self.approve(request_id)
         self.promote_now(request_id)
         for repo, name in ((self.repo_b, "src/a.sql"), (self.repo_a, "a.sql")):
-            self.assertEqual(run_git(repo, "symbolic-ref", "--short", "HEAD"), BRANCH)
+            self.assertEqual(run_git(repo, "symbolic-ref", "--short", "HEAD"), "main")
             self.assertEqual(porcelain(repo), [])  # committed (1.9.4)
-            self.assertEqual(run_git(repo, "show", "--name-only", "--format=", "HEAD"), name)
+            self.assertEqual(run_git(repo, "show", "--name-only", "--format=", BRANCH), name)
 
     def test_the_bytes_are_written_as_they_are(self) -> None:
         request_id = self.flow({"repo_b/src/a.sql": "x\n"})

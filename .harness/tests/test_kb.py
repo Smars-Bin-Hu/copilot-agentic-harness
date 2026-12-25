@@ -104,8 +104,8 @@ class PromoteTests(KbCase):
         self.approve_promote()
         result = self.run_cli("task", "promote")
         self.assertEqual(self.main_commit(self.repo_b), main)  # main is untouched; the work is committed on the branch
-        self.assertEqual(run_git(self.repo_b, "symbolic-ref", "--short", "HEAD"), self.branch())
-        self.assertEqual(run_git(self.repo_b, "show", "HEAD:src/a.sql"), "select 1, 2;")
+        self.assertEqual(run_git(self.repo_b, "symbolic-ref", "--short", "HEAD"), "main")  # back where it was
+        self.assertEqual(run_git(self.repo_b, "show", f"{self.branch()}:src/a.sql"), "select 1, 2;")
         self.assertEqual(run_git(self.kb, "symbolic-ref", "--short", "HEAD"), "main")
         self.assertEqual(run_git(self.kb, "show", "HEAD:orders/delay.md"), "new")
         self.assertIn("已提交到分支", result["next"])

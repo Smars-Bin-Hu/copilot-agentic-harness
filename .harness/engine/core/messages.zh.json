@@ -918,7 +918,7 @@
   "delete.not_fetched": "这个任务还没有从 {base_ref} 取过 `{key}`。先 `task fetch {key}`，再 `task delete {key}`。",
   "delete.folder": "`{key}` 是文件夹。`task delete` 只收文件：把要删的每个文件的路径写上。",
   "delete.no_file": "DEV/ 下没有 `{key}` 这个文件，这个任务读到的 {base_ref} 上也没有：没有可删的。",
-  "delete.removed": "已从 DEV/ 里删掉：这些是任务自己新建的文件（不是从基线分支取来的）。它们不再写回，仓库里也不会删除任何东西。",
+  "delete.removed": "已从 DEV/ 里删掉：这些是任务自己新建的文件（不是从基线分支取来的）。它们不再进 promote，仓库里也不会删除任何东西。",
   "delete.next": "改名或移动：新路径的文件直接建在 DEV/ 下。",
   "diff.header": "# 任务 {task} 第 {round} 轮：DEV/ 和取文件时 main 上版本的差异。只列改动的行，每处带 3 行上下文。",
   "diff.binary": "（二进制文件，不显示差异）",

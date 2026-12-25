@@ -1,4 +1,4 @@
-"""ado release-steps (smars-beta, ado 0.6.0-smars.2): a classic release definition read in parts: an overview that folds the stages with the same steps,
+"""ado release-steps: a classic release definition read in parts: an overview that folds the stages with the same steps,
 the steps of one stage, one step whole. A stand-in server answers; the gate test shows the command is a read."""
 
 from __future__ import annotations

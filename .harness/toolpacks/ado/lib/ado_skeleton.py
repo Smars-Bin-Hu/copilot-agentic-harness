@@ -1,4 +1,4 @@
-"""A release definition as the files of `cicd/` in a knowledge base (smars-beta): `ado release-skeleton`.
+"""A release definition as the files of `cicd/` in a knowledge base: `ado release-skeleton`.
 
   ado release-skeleton <definition> --out <task>/DEV/<knowledge base>/cicd
 

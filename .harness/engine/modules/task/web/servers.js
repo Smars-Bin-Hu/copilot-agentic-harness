@@ -161,6 +161,7 @@ const SERVERS = (function () {
     const lines = [row.alias + (row.label && row.label !== row.alias ? " (" + row.label + ")" : ""), t("connections.card.kind") + t("board.colon") + (row.type_label || row.type || "-"), t("connections.card.way") + t("board.colon") + (row.auth_label || row.auth || "-")];
     if (row.about) lines.push(t("connections.card.for") + t("board.colon") + row.about);
     for (const [name, value] of Object.entries(row.fields || {})) if (value) lines.push(((kind.fields || {})[name] || {}).label + t("board.colon") + value);
+    if (row.other_hosts) lines.push(t("connections.card.other_hosts") + t("board.colon") + row.other_hosts);
     lines.push(row.own ? t("connections.card.yours") : t("connections.card.company", {pack: row.toolpack || "-"}));
     return lines.join("\n");
   }
@@ -303,7 +304,7 @@ const SERVERS = (function () {
     if (disks) { const at = offered.findIndex(([, label]) => label.localeCompare(t("drives.kind")) > 0); offered.splice(at < 0 ? offered.length : at, 0, [DRIVE_KIND, t("drives.kind")]); }
     const taken = new Set(found.connections.map((one) => one.alias));
     const own = new Set(found.connections.filter((one) => one.own).map((one) => one.alias));
-    const orig = edit ? {type: row.type, env: row.env || "", auth: row.auth || "", about: row.about || "", fields: Object.assign({}, row.fields || {}), account: row.account || ""} : null;
+    const orig = edit ? {type: row.type, env: row.env || "", auth: row.auth || "", about: row.about || "", other_hosts: row.other_hosts || "", fields: Object.assign({}, row.fields || {}), account: row.account || ""} : null;
     const kind = h("select", {class: "su-in", disabled: edit ? "" : null}, h("option", {value: ""}, t("connections.own.env.pick")), offered.map(([name, label]) => h("option", {value: name}, label)));  // no kind chosen for you (1.7.38)
     // 1.9.5 (U-m): no kind to choose from: the list says what is missing and where to turn it on (a kind comes with a tool pack, and the packs the company uses are kept in its knowledge base)
     const noKinds = edit || offered.length ? null : h("p", {class: "su-note bad"}, t(!(found.kb && found.kb.has) ? "connections.form.nokinds.nokb" : !found.kb.company ? "connections.form.nokinds.nocompany" : "connections.form.nokinds"));
@@ -316,6 +317,8 @@ const SERVERS = (function () {
     const authField = field(t("connections.own.auth"), auth, t("connections.own.auth.tip"));
     const about = h("input", {class: "su-in", autocomplete: "off", spellcheck: "false", maxlength: "120", placeholder: t("connections.own.about.ph")});
     const moreBox = h("details", {class: "sv-moreform"}, h("summary", {class: "sub"}, t("connections.form.more")), field(t("connections.own.about"), about, t("connections.own.about.tip")));
+    const otherHosts = h("input", {class: "su-in su-mono", autocomplete: "off", spellcheck: "false", placeholder: t("connections.own.other_hosts.ph")});  // one server, a server name and a host name: both are this connection
+    const otherField = field(t("connections.own.other_hosts") + " " + t("connections.optional"), otherHosts, t("connections.own.other_hosts.tip"));
     const fields = h("div", {class: "sv-fields"});
     const signPart = h("div", {class: "sv-signpart"});
     const diff = h("div", {class: "sv-diff"});
@@ -327,18 +330,19 @@ const SERVERS = (function () {
     const nameRow = h("div", {class: "sv-two"}, h("div", null, field(t("connections.own.name"), alias, edit ? t("connections.edit.name.tip") : t("connections.own.name.tip")), aliasErr), envField);
     const view = SERVE.dialog([h("div", {class: "sv-fhead"}, title),
       h("div", {class: "sv-form"}, field(t("connections.own.kind"), kind, edit ? t("connections.edit.kind.tip") : t("connections.own.kind.tip")), noKinds,
-        nameRow, prodNote, fields, authField, signPart, moreBox, disks && disks.node, diff, outcome),
+        nameRow, prodNote, fields, otherField, authField, signPart, moreBox, disks && disks.node, diff, outcome),
       h("div", {class: "row sv-ffoot"}, cancel, h("span", {class: "sv-grow"}), testBtn, saveBtn)]);
     view.box.classList.add("sv-formwin");
     cancel.addEventListener("click", view.close);
     let inputs = {}, ident = {}, passed = null, testing = false, termDone = false;
     if (edit) {
-      kind.value = row.type; alias.value = row.alias; envSel.value = row.env || ""; about.value = row.about || "";
+      kind.value = row.type; alias.value = row.alias; envSel.value = row.env || ""; about.value = row.about || ""; otherHosts.value = row.other_hosts || "";
       if (row.about) moreBox.open = true;
     }
     const spec = () => kinds[kind.value];
+    const hasHost = () => Boolean(spec() && (spec().fields || {}).host);
     const way = () => ((spec() || {}).auth || {})[auth.value] || {};
-    const values = () => ({type: kind.value, env: envSel.value, auth: auth.value, about: about.value.trim(), ...Object.fromEntries(Object.entries(inputs).map(([key, input]) => [key, input.value.trim()]))});
+    const values = () => ({type: kind.value, env: envSel.value, auth: auth.value, about: about.value.trim(), other_hosts: hasHost() ? otherHosts.value.trim() : "", ...Object.fromEntries(Object.entries(inputs).map(([key, input]) => [key, input.value.trim()]))});
     const given = () => ({account: ident.account ? ident.account.value.trim() : "", password: ident.password ? ident.password.value : "", keyfile: ident.keyfile ? ident.keyfile.value.trim() : ""});
     const sameWay = () => edit && auth.value === orig.auth;
     function drawKind() {
@@ -346,6 +350,7 @@ const SERVERS = (function () {
       for (const node of [nameRow, fields, signPart, moreBox]) node.hidden = onDisk();
       if (disks) disks.node.hidden = !onDisk();
       envField.hidden = !kindNow || kindNow.env === "none";
+      otherField.hidden = onDisk() || !hasHost();
       authField.hidden = !kindNow || Object.keys(kindNow.auth || {}).length < 2;  // one way in only: nothing to choose
       inputs = {};
       if (onDisk()) { ident = {}; return; }
@@ -371,7 +376,7 @@ const SERVERS = (function () {
           const name = alias.value.trim() || "new", made = values();
           const word = (text) => (/^[\w.:@\/-]+$/.test(text) ? text : '"' + String(text).replace(/"/g, "") + '"');
           go.disabled = true; note.textContent = t("connections.signin.term");
-          TERM.run(["harness connections login", word(name), "--type", word(made.type), ...Object.entries(made).filter(([key, value]) => !["type", "env", "about", "auth"].includes(key) && value).map(([key, value]) => "--set " + word(key + "=" + value))].join(" "), () => { termDone = true; go.disabled = false; go.textContent = t("connections.menu.signin.again"); note.textContent = t("connections.tool.retest"); passed = null; refresh(); }, (text) => { if (CERT.test(text)) note.textContent = t("connections.signin.cert"); });
+          TERM.run(["harness connections login", word(name), "--type", word(made.type), ...Object.entries(made).filter(([key, value]) => !["type", "env", "about", "auth", "other_hosts"].includes(key) && value).map(([key, value]) => "--set " + word(key + "=" + value))].join(" "), () => { termDone = true; go.disabled = false; go.textContent = t("connections.menu.signin.again"); note.textContent = t("connections.tool.retest"); passed = null; refresh(); }, (text) => { if (CERT.test(text)) note.textContent = t("connections.signin.cert"); });
         });
         signPart.replaceChildren(h("p", {class: "sub"}, t(edit && orig.auth === auth.value && row.signed ? "connections.tool.saved" : "connections.tool.hint", {account: (row && (row.account || row.who)) || ""})), h("div", {class: "sv-acts"}, go, note));
         return;
@@ -394,6 +399,7 @@ const SERVERS = (function () {
       if (now.auth !== orig.auth) out.push(t("connections.form.way", {from: ((kindNow.auth || {})[orig.auth] || {}).label || orig.auth || "-", to: way().label || now.auth}));
       else if (ident.account && ident.account.value.trim() !== orig.account) out.push(t("connections.form.account", {from: orig.account || "-", to: ident.account.value.trim() || "-"}));
       if (ident.password && ident.password.value) out.push(t("connections.form.password"));
+      if ((now.other_hosts || "") !== (orig.other_hosts || "")) out.push(t("connections.form.other_hosts", {from: orig.other_hosts || "-", to: now.other_hosts || "-"}));
       if ((now.about || "") !== (orig.about || "")) out.push(t("connections.form.about", {from: orig.about || "-", to: now.about || "-"}));
       return out;
     }
@@ -436,6 +442,7 @@ const SERVERS = (function () {
     };
     alias.addEventListener("input", () => { aliasErr.textContent = ""; changed(); });
     about.addEventListener("input", changed);
+    otherHosts.addEventListener("input", changed);
     envSel.addEventListener("change", changed);
     kind.addEventListener("change", () => { auth.value = ""; drawKind(); changed(); });
     auth.addEventListener("change", () => { drawSign(); changed(); });

@@ -1,4 +1,4 @@
-"""The `cicd/` part of the knowledge base (smars-beta): how the code gets to each environment.
+"""The `cicd/` part of the knowledge base: how the code gets to each environment.
 
   <knowledge base>/cicd/
     index.jsonl              one line per pipeline

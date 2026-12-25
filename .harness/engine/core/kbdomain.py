@@ -1,4 +1,4 @@
-"""The sheet of one domain (smars-beta): what to read first, where the work starts, what code it was learned from, how it gets to each environment,
+"""The sheet of one domain: what to read first, where the work starts, what code it was learned from, how it gets to each environment,
 and the business systems it runs on.
 
 An agent gets it from `harness kb domain <name>`, and in the answer of `task set-domain`, instead of searching the files. A sheet has a fixed size whatever the

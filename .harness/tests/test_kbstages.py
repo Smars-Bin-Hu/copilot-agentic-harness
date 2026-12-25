@@ -1,4 +1,4 @@
-"""The server each stage of a pipeline deploys to (smars-beta): what the questions say of it, what `kb check` says, and how `ado release-skeleton` finds it."""
+"""The server each stage of a pipeline deploys to: what the questions say of it, what `kb check` says, and how `ado release-skeleton` finds it."""
 
 from __future__ import annotations
 

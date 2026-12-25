@@ -1,4 +1,4 @@
-"""A classic release definition, read in parts (smars-beta): `ado release-steps`.
+"""A classic release definition, read in parts: `ado release-steps`.
 
 `ado release-def --inputs` prints every step of every stage with each input cut at 160 characters: a definition of six stages and 390 steps is thousands of lines
 that say six times nearly the same, and an inline script is never whole. This command gives the same definition in the parts a reader needs:

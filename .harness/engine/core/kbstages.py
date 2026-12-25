@@ -1,4 +1,4 @@
-"""Which server each stage of a pipeline deploys to (smars-beta): the link between `cicd/` and `systems/` of the knowledge base.
+"""Which server each stage of a pipeline deploys to: the link between `cicd/` and `systems/` of the knowledge base.
 
 A stage and an environment share only a name, and not always the same one: after a move, the stage `IST` may deploy to the old server and `IST Next` to the new one. So a stage in
 `pipeline.json` names its `servers` (each as `name` has it in a `system.json`), and the environment, the system and the connections come from there. A stage without the field is
@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import connections, kbsystems, messages
+from . import connections, connhosts, kbsystems, messages
 
 KEYS = ("servers", "servers_from", "servers_check")  # the fields of a stage this file knows
 WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -68,10 +68,11 @@ class Places:
         return f"{stage.get('name')}: " + (say("kbstages.not_known") if servers is None else ", ".join(map(self.short, servers)) or say("kbstages.none"))
 
     def names(self) -> Dict[str, str]:
-        """{a host name in lower case: the server it leads to}: its own name, its aliases, what its connections dial, and of a full name that looks like a machine's the first part."""
+        """{a host name in lower case: the server it leads to}: its own name, its aliases, what its connections dial and their other addresses, and of a full name that looks like a machine's the first part."""
         if not self.hosts:
             listed, kinds = connections.listed(self.root), connections.types(self.root)
-            called = [(host, kbsystems.text_of(server.get("name"))) for there in self.found.values() for _system, server in there for host in kbsystems.names_of(server, listed, kinds)]
+            more = connhosts.others(listed, kinds)
+            called = [(host, kbsystems.text_of(server.get("name"))) for there in self.found.values() for _system, server in there for host in kbsystems.names_of(server, listed, kinds, more)]
             self.hosts = {host: name for host, name in reversed(called)}
             for host, name in called:
                 first = host.split(".")[0]

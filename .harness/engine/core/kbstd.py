@@ -213,7 +213,7 @@ def check_domain(root: Path, folder: Path) -> Dict[str, Any]:
             hit = LOCAL_PATH.search(text)
             if hit:
                 errors.append(say("kb.local_path", file=path.relative_to(folder).as_posix(), found=hit.group(0)))
-    if data:  # smars-beta: a system the domain names has a folder under systems/, in the knowledge base or beside the domain (a task's DEV/)
+    if data:  # a system the domain names has a folder under systems/, in the knowledge base or beside the domain (a task's DEV/)
         errors += _systems().of_domain_errors(root, data, folder.resolve().parent.parent / _systems().FOLDER)
     return {"domain": folder.name, "objects": len(rows), "errors": errors, "warnings": warnings}
 

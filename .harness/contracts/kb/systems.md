@@ -31,7 +31,7 @@ So a connection named `ords-dev` stands for neither the system nor the server: i
 1. `harness kb domain <domain>`: the systems of a domain, a line each, with the servers and connections of each environment. A domain that names none says so.
 2. `harness kb system`: every system, a line each.
 3. `harness kb system <code>`: one system: for each environment the server, its operating system and its level, under it a line per service with its address and connections; and who may get in (that section of `system.md`, repeated). `--env ist`: one environment only.
-4. `harness kb system <host name>`: which system and environment a server name belongs to, by its own name, an alias or the host a connection dials, as it stands in code or a connection string (`ords-dev,1450`, `ORDSDEV01\INST`; in a shell, in quotes).
+4. `harness kb system <host name>`: which system and environment a server name belongs to, by its own name, an alias or an address of one of its connections, as it stands in code or a connection string (`ords-dev,1450`, `ORDSDEV01\INST`; in a shell, in quotes).
 5. `systems/<code>/system.md`: the traps, and what is not known.
 6. `harness connections find <alias>`: the call line of a connection.
 
@@ -68,7 +68,7 @@ A server:
 | --- | --- |
 | `env` | Required: `dev`, `ist`, `qat` or `prod`. Two servers of one environment are two records |
 | `name` | Required. The machine's own name, as the server says it. It may differ from the host a connection dials (an alias, a full name) |
-| `aliases[]` | The other host names that lead to this server: a DNS alias (`ords-dev`), the name with its domain (`ordsdev01.corp.example`). The name alone: a port stands with the service or its connection (`ords-dev,1450` is the alias `ords-dev`). The host a connection dials needs no entry: the command knows it. A name leads to one server only. Left out when there is none |
+| `aliases[]` | What else people and code call this server: a short name or a DNS alias (`ords-dev`), the name with its domain (`ordsdev01.corp.example`). The name alone: a port stands with the service or its connection (`ords-dev,1450` is the alias `ords-dev`). The addresses of its connections need no entry, neither the `host` nor the `other_hosts` ([connections.md](../toolpack/connections.md#one-server-several-addresses)): the command knows them. An address a call should be able to dial belongs there, not here: an alias opens nothing. A name leads to one server only. Left out when there is none |
 | `status` | `coming`: built, not in use yet. `retiring`: another server takes its place. Left out for a server that is in use. With an old and a new server in one environment, one of the two has it: the answers then say which one the environment means, and "Traps" says which replaces which |
 | `os` | The operating system without its build: `Windows Server 2019 Standard`. Left out when not known |
 | `services[]` | Required, at least one |

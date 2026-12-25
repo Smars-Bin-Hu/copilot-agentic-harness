@@ -1,6 +1,4 @@
-"""A knowledge base with domains, a pipeline, systems and connections, for the tests of `harness kb domain` and `harness kb system` (smars-beta).
-
-Its own file, and not in support.py: main has that file too, and this sample belongs to an ability only this line has."""
+"""A knowledge base with domains, a pipeline, systems and connections, for the tests of `harness kb domain` and `harness kb system`."""
 
 from __future__ import annotations
 

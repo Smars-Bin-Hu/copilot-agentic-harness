@@ -1,4 +1,4 @@
-"""`systems/` in the knowledge base (smars-beta): `harness kb system` and the form that `kb check` checks."""
+"""`systems/` in the knowledge base: `harness kb system` and the form that `kb check` checks."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from unittest import mock
 from kbsample import SAMPLE_CONNECTIONS, sample_kb
 from support import HarnessTestCase
 
-from core import kbstd, kbsystems
+from core import kbstages, kbstd, kbsystems
 
 
 class SystemsCase(HarnessTestCase):
@@ -174,6 +174,34 @@ class Asking(SystemsCase):
         found = kbsystems.ask(self.root, "ords")
         self.assertEqual(found["servers"], [])
         self.assertIn("not JSON", found["problems"][0])
+
+
+class OtherAddresses(SystemsCase):
+    """A connection with `other_hosts`: a server name beside the host name. The systems do not repeat them."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.connections({"ords-ist": {**SAMPLE_CONNECTIONS["ords-ist"], "other_hosts": ["db-orders-next.example.local"]}})
+
+    def test_the_server_is_found_by_every_address_of_its_connection(self) -> None:
+        for name in ("db-orders-next.example.local", "db-orders-next.example.local,1450", "tcp:DB-ORDERS-NEXT.example.local,1450", "db-orders-next", "ordsist01.example.local", "ORDSIST01"):
+            found = kbsystems.ask(self.root, name)
+            self.assertEqual([line.split(",")[0] for line in found["servers"] if not line.startswith("- ")], ["ORDS ist ORDSIST01"], name)
+
+    def test_the_answer_names_them_beside_the_address(self) -> None:
+        self.assertTrue(kbsystems.ask(self.root, "ORDS", env="ist")["servers"][1].startswith("- sqlserver ordsist01.example.local:1450 (also called db-orders-next.example.local); SQL Server 2019;"))
+        self.assertNotIn("also called", " ".join(kbsystems.ask(self.root, "ORDS", env="dev")["servers"]))
+
+    def test_a_stage_that_names_the_other_address_deploys_to_the_registered_server(self) -> None:
+        places = kbstages.Places(self.root)
+        for text in ("Data Source=db-orders-next.example.local,1450;Initial Catalog=orders", "db-orders-next"):
+            self.assertEqual(places.named_in(text), ["ORDSIST01"], text)
+
+    def test_the_check_passes_and_a_name_two_servers_claim_leads_to_none(self) -> None:
+        self.assertEqual(self.result()["errors"], [])
+        self.connections({name: {**SAMPLE_CONNECTIONS[name], "port": "1450", "other_hosts": "shared.example.local"} for name in ("ords-ist", "whse-dev")})
+        with self.assertRaises(kbstd.KbError):
+            kbsystems.ask(self.root, "shared.example.local")
 
 
 class Form(SystemsCase):

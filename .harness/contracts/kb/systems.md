@@ -31,8 +31,9 @@ So a connection named `ords-dev` stands for neither the system nor the server: i
 1. `harness kb domain <domain>`: the systems of a domain, a line each, with the servers and connections of each environment. A domain that names none says so.
 2. `harness kb system`: every system, a line each.
 3. `harness kb system <code>`: one system: for each environment the server, its operating system and its level, under it a line per service with its address and connections; and who may get in (that section of `system.md`, repeated). `--env ist`: one environment only.
-4. `systems/<code>/system.md`: the traps, and what is not known.
-5. `harness connections find <alias>`: the call line of a connection.
+4. `harness kb system <host name>`: which system and environment a server name belongs to, by its own name, an alias or the host a connection dials, as it stands in code or a connection string (`ords-dev,1450`, `ORDSDEV01\INST`; in a shell, in quotes).
+5. `systems/<code>/system.md`: the traps, and what is not known.
+6. `harness connections find <alias>`: the call line of a connection.
 
 Do not open `system.json` to find an address: a service that has a connection does not repeat its host and port. The command joins the two.
 
@@ -41,7 +42,7 @@ Do not open `system.json` to find an address: a service that has a connection do
 ```json
 {"schema_version": 1, "code": "ORDS", "name": "Orders platform", "what": "holds the orders databases and runs their nightly loads",
  "servers": [
-  {"env": "dev", "name": "ORDSDEV01", "os": "Windows Server 2019 Standard", "level": "verified", "evidence": "SERVERPROPERTY and @@VERSION through ords-dev",
+  {"env": "dev", "name": "ORDSDEV01", "aliases": ["ords-dev", "ordsdev01.corp.example"], "os": "Windows Server 2019 Standard", "level": "verified", "evidence": "SERVERPROPERTY and @@VERSION through ords-dev",
    "services": [
     {"connections": ["ords-dev", "ords-dev-stage"], "version": "SQL Server 2019", "what": "the orders databases and the agent jobs that load them"},
     {"connections": ["ords-dev-files"], "what": "the folders that incoming files land in"},
@@ -67,6 +68,7 @@ A server:
 | --- | --- |
 | `env` | Required: `dev`, `ist`, `qat` or `prod`. Two servers of one environment are two records |
 | `name` | Required. The machine's own name, as the server says it. It may differ from the host a connection dials (an alias, a full name) |
+| `aliases[]` | The other host names that lead to this server: a DNS alias (`ords-dev`), the name with its domain (`ordsdev01.corp.example`). The name alone: a port stands with the service or its connection (`ords-dev,1450` is the alias `ords-dev`). The host a connection dials needs no entry: the command knows it. A name leads to one server only. Left out when there is none |
 | `os` | The operating system without its build: `Windows Server 2019 Standard`. Left out when not known |
 | `services[]` | Required, at least one |
 | `level` | Required: a level of [the standard](README.md). `verified`: read on the server through a connection. `supported`: said by a person, or read elsewhere, not on the server |

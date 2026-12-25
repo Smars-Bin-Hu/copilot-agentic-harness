@@ -26,10 +26,11 @@ WHO_CHARS = 240  # of one of them
 SECTIONS = ("Who may get in", "Traps", "Not known")
 # The fields are closed: a key that is not here is an error, and that is how an account or a password stays out.
 SYSTEM_KEYS = ("schema_version", "code", "name", "what", "servers", "updated", "generated_by")
-SERVER_KEYS = ("env", "name", "os", "services", "level", "evidence")
+SERVER_KEYS = ("env", "name", "aliases", "os", "services", "level", "evidence")
 SERVICE_KEYS = ("connections", "kind", "host", "port", "what", "instance", "version")
 CODE = re.compile(r"[A-Za-z0-9_-]+\Z")
 LEFT = re.compile(r"<[^<>\n]+>\Z")  # a value that is, as a whole, still the template's `<...>`; `<X64>` inside what a server said of itself is none
+ADDRESS = re.compile(r"[0-9.]+\Z")
 HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")  # a name or an address, nothing with it
 TASK_FILE = re.compile(r"(?:\bRUNS|\.workspace)[/\\]\S*")  # a file of the task that wrote the record: the task's folder does not stay with the knowledge base
 LEFT_LINE = re.compile(r"^[ \t]*(?:#+[ \t]+)?<[^>\n]+>[ \t]*$", re.M)
@@ -201,6 +202,39 @@ def field(server: Dict[str, Any], kinds: Dict[str, Dict[str, Any]], name: str) -
     return str(fields[name].get("default") or "").strip()
 
 
+# --- the names of a server --------------------------------------------------------------------------
+
+
+def host_asked(text: str) -> str:
+    """The host in what people and code write for a server (`tcp:ords-dev,5150`, `ORDSDEV01\\INST`, `ords-dev:5150`), in lower case."""
+    return re.split(r"[,:\\]", re.sub(r"^(?:tcp|np|lpc|admin):", "", text.strip().strip("\\/").lower()), maxsplit=1)[0].strip()
+
+
+def names_of(server: Dict[str, Any], listed: Dict[str, Dict[str, Any]], kinds: Dict[str, Dict[str, Any]]) -> List[str]:
+    """Every host name that leads to this server, in lower case: its own, its `aliases`, and what its connections dial."""
+    dialed = [field(listed[alias], kinds, "host") for alias in aliases_of(server) if alias in listed]
+    return list(dict.fromkeys(name.lower() for name in [text_of(server.get("name")), *words(server.get("aliases")), *dialed] if name))
+
+
+def same_host(one: str, other: str) -> bool:
+    """One name, or a name and the same name with its DNS domain behind it. Two full names of different domains are two hosts, and so are two addresses."""
+    if one == other:
+        return True
+    if ADDRESS.match(one) or ADDRESS.match(other) or ("." in one) == ("." in other):
+        return False
+    return one.split(".")[0] == other.split(".")[0]
+
+
+def servers_called(root: Path, systems: Dict[str, System], name: str) -> List[Tuple[System, Dict[str, Any]]]:
+    """The servers a host name leads to. An exact name wins over one that differs by its DNS domain."""
+    host = host_asked(name)
+    if not host:
+        return []
+    listed, kinds = connections.listed(root), connections.types(root)
+    every = [(system, server, names_of(server, listed, kinds)) for _key, system in sorted(systems.items()) for server in system.servers]
+    return [(system, server) for system, server, names in every if host in names] or [(system, server) for system, server, names in every if any(same_host(host, item) for item in names)]
+
+
 # --- the question -----------------------------------------------------------------------------------
 
 
@@ -250,13 +284,17 @@ def who(system: System, card: str) -> List[str]:
 def records(root: Path, system: System, env: str = "") -> List[Dict[str, Any]]:
     """The servers of a system, or those of one environment, each with its services as a reader needs them: the address and the kind come from the connection."""
     listed, kinds = connections.listed(root), connections.types(root)
-    return [{"env": text_of(server.get("env")), "server": text_of(server.get("name")), "os": text_of(server.get("os")), "level": text_of(server.get("level")),
-             "services": [shown_service(server, service, listed, kinds) for service in dicts(server.get("services"))]} for server in system.servers if not env or server.get("env") == env]
+    return [shown_server(server, listed, kinds) for server in system.servers if not env or server.get("env") == env]
+
+
+def shown_server(server: Dict[str, Any], listed: Dict[str, Dict[str, Any]], kinds: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+    return {"env": text_of(server.get("env")), "server": text_of(server.get("name")), "aliases": words(server.get("aliases")), "os": text_of(server.get("os")), "level": text_of(server.get("level")),
+            "services": [shown_service(server, service, listed, kinds) for service in dicts(server.get("services"))]}
 
 
 def told(server: Dict[str, Any]) -> List[str]:
     """A server in one line, then a line per service. Lines, not nested records: an agent cuts a long answer (`| head -80`), and what stands last (PROD, who may get in) is what it then does not see."""
-    out = [", ".join(part for part in (f"{server['env']} {server['server']}".strip(), server["os"], server["level"] and f"level {server['level']}") if part)]  # `supported` alone reads as "this server is supported"
+    out = [", ".join(part for part in (" ".join(word for word in (server["env"], server["server"], server["aliases"] and say("kbsystems.also", names=", ".join(server["aliases"]))) if word), server["os"], server["level"] and f"level {server['level']}") if part)]  # `supported` alone reads as "this server is supported"
     for service in server["services"]:
         door = say("kbsystems.through", connections=", ".join(service["connections"])) if service["connections"] else service["agent"]
         out.append("- " + "; ".join(" ".join(part.split()) for part in (f"{service['kind']} {service.get('address', '')}".strip(), text_of(service.get("instance")) and f"instance {text_of(service['instance'])}", text_of(service.get("version")), door, text_of(service.get("what"))) if part))
@@ -292,6 +330,12 @@ def ask(root: Path, code: str = "", env: str = "", folder: Optional[Path] = None
         return {"systems": [listed_line(system, [domain for domain, _role in used.get(key, [])]) for key, system in sorted(systems.items())], "next": say("kbsystems.list.next")}
     system = systems.get(code.strip().lower())
     if system is None:
+        called = servers_called(root, systems, code)  # a host name says its environment itself: `--env` adds nothing
+        if called:
+            listed, kinds = connections.listed(root), connections.types(root)
+            found = list(dict.fromkeys(item.code for item, _server in called))
+            return {"asked": code.strip(), "systems": found, "servers": [line for item, server in called for line in told({**shown_server(server, listed, kinds), "env": f"{item.code} {text_of(server.get('env'))}".strip()})],
+                    "next": say("kbsystems.called.next", code=found[0])}
         raise kbstd.KbError(say("kbsystems.no_system", code=code, known=codes))
     servers = [line for server in records(root, system, wanted) for line in told(server)]
     card = domainskills.shown_path(root, system.folder / CARD)
@@ -391,7 +435,30 @@ def check_service(env: Any, service: Dict[str, Any], where: str, listed: Dict[st
     return errors, warnings
 
 
-def check_facts(facts: Dict[str, Any], folder_name: str, listed: Dict[str, Dict[str, Any]], kinds: Dict[str, Dict[str, Any]], taken: Dict[str, str], system: str) -> Tuple[List[str], List[str]]:
+def check_aliases(server: Dict[str, Any], where: str, hosts: Dict[str, Tuple[Any, str]]) -> List[str]:
+    """`hosts`: one for the whole folder, {a name in lower case: (environment, name) of the server it leads to}. One name leads to one server; that server may stand in two systems."""
+    env, name, given = server.get("env"), text_of(server.get("name")), server.get("aliases")
+    if given is not None and (not isinstance(given, list) or not given or len(words(given)) != len(given)):
+        return [say("kbsystems.aliases_list", where=where)]
+    errors = []
+    mine = {name.lower()} if name else set()
+    for alias in words(given):
+        if LEFT.match(alias.strip()):
+            continue  # it has its own error
+        if not HOST.match(alias):
+            errors.append(say("kbsystems.alias_host", where=where))  # what was written is not shown: it may hold an account
+        elif alias.lower() in mine:
+            errors.append(say("kbsystems.alias_twice", alias=alias, where=where))
+        mine.add(alias.lower())
+    this = (env, name.lower())
+    for item in sorted(mine):
+        other = hosts.setdefault(item, this)
+        if other != this and name:
+            errors.append(say("kbsystems.alias_other", alias=item, where=where, other=f"{other[0]} {other[1]}"))
+    return errors
+
+
+def check_facts(facts: Dict[str, Any], folder_name: str, listed: Dict[str, Dict[str, Any]], kinds: Dict[str, Dict[str, Any]], taken: Dict[str, str], hosts: Dict[str, Tuple[Any, str]], system: str) -> Tuple[List[str], List[str]]:
     errors = keys_and_texts(facts, SYSTEM_KEYS, ("code", "name", "what", "updated", "generated_by"), FACTS)
     warnings: List[str] = []
     errors += missing(facts, ("schema_version", "code", "name", "what", "servers"), FACTS)
@@ -416,6 +483,7 @@ def check_facts(facts: Dict[str, Any], folder_name: str, listed: Dict[str, Dict[
         where = say("kbsystems.at.server", number=number, named=f" ({label})" if label else "")
         errors += keys_and_texts(server, SERVER_KEYS, ("name", "os", "level", "evidence"), where)
         errors += missing(server, ("name", "level"), where)
+        errors += check_aliases(server, where, hosts)
         if env not in ENVS:
             errors.append(say("kbsystems.env", where=where, found=json.dumps(env), known=", ".join(ENVS)))
         level = text_of(server.get("level"))
@@ -468,10 +536,10 @@ def check_card(card: Path) -> Tuple[List[str], List[str]]:
     return errors, warnings
 
 
-def check_system(system: System, listed: Dict[str, Dict[str, Any]], kinds: Dict[str, Dict[str, Any]], taken: Dict[str, str]) -> Tuple[List[str], List[str]]:
+def check_system(system: System, listed: Dict[str, Dict[str, Any]], kinds: Dict[str, Dict[str, Any]], taken: Dict[str, str], hosts: Dict[str, Tuple[Any, str]]) -> Tuple[List[str], List[str]]:
     errors, warnings = list(system.bad), []
     if not system.bad:
-        errors, warnings = check_facts(system.facts, system.folder.name, listed, kinds, taken, system.code)
+        errors, warnings = check_facts(system.facts, system.folder.name, listed, kinds, taken, hosts, system.code)
         left = next((text.strip() for text in values(system.facts) if LEFT.match(text.strip())), "")
         if left:
             errors.append(say("kbsystems.left", where=FACTS, found=left))
@@ -497,10 +565,11 @@ def check_folder(root: Path, folder: Path) -> Dict[str, Any]:
     systems = load(folder)
     listed, kinds = connections.listed(root), connections.types(root)
     taken: Dict[str, str] = {}
+    hosts: Dict[str, Tuple[Any, str]] = {}
     errors: List[str] = []
     warnings: List[str] = []
     for system in systems:
-        found, told = check_system(system, listed, kinds, taken)
+        found, told = check_system(system, listed, kinds, taken, hosts)
         errors += [f"{system.code}: {text}" for text in found]
         warnings += [f"{system.code}: {text}" for text in told]
     return {"domain": FOLDER, "objects": len(systems), "errors": errors, "warnings": warnings}

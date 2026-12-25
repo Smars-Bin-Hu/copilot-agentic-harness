@@ -1,6 +1,6 @@
 ---
 name: generic-kb-system-learn
-description: 'Learn one business system into systems/ of the knowledge base: in each environment its server, operating system, services, ports and the connections into them, in a kb task. Use when the user asks to learn a system or to register its servers ("learn the system ORDS", "register the servers of ORDS", "学 system ORDS"). Not for a question about a system (harness kb system), not for a pipeline (ado-release-learn). Keywords: system, server, environment, operating system, port, service, connection.'
+description: 'Learn one business system into systems/ of the knowledge base: in each environment its server and the server aliases, operating system, services, ports and the connections into them, in a kb task; or change one that is learned. Use when the user asks to learn a system, to register its servers or to correct them ("learn the system ORDS", "add the server aliases of ORDS", "学 system ORDS"). Not for a question about a system (harness kb system), not for a pipeline (ado-release-learn). Keywords: system, server, alias, environment, operating system, port, service, connection.'
 argument-hint: 'The code of the system'
 type: workflow
 specificTo: generic
@@ -14,6 +14,7 @@ task-kind: kb
 ## When to Use This Skill
 
 - "Learn the system ORDS", "register the servers of ORDS", "学 system ORDS": one system, in one task of kind `kb`.
+- "Add the server aliases of ORDS", "the port of ORDS in QAT is wrong": a learned system, a part of it. See [Change a learned system](#change-a-learned-system).
 - Only a question about a system: `harness kb system <code>`. A pipeline: `ado-release-learn`.
 
 **Who starts it: offer.** Asked for by name or in words like those above: go on. The task itself (opening it, `REQ.md`, the approval of the plan, the write-back) goes as the skill `harness-my-task` says. `REQ.md` says which system to learn. Its "Done when" is the check of step 9, never that a server answers: one that cannot be read is asked about. Its "Not clear yet" stays empty unless the code itself is in doubt. What the reads show, what step 6 asks and what the user answers belong to the system's files: do not change `REQ.md` for them (a `REQ.md` changed after the user confirmed it needs the confirmation, and the approval of the plan, again).
@@ -22,20 +23,20 @@ task-kind: kb
 
 `<code>` is the system's code, `<kb>` the name of the knowledge base among the target repositories (`harness target list`: the one with `knowledge_base: true`), `<task folder>` is `.workspace/sandbox/tasks/<task>`, and `<systems>` is `<task folder>/DEV/<kb>/systems`.
 
-1. **Is it learned already?** `harness kb system <code>` (any case). "No system ... is registered": go on. It shows the system: this task changes it. Read its two files (`harness task fetch --task <task> --read <kb>/systems/<code in lower case>/system.json <kb>/systems/<code in lower case>/system.md`); the plan reads its servers again, and you change only what differs.
+1. **Is it learned already?** `harness kb system <code>` (any case). "No system ... is registered": go on. It shows the system: this task changes it. Read its two files (`harness task fetch --task <task> --read <kb>/systems/<code in lower case>/system.json <kb>/systems/<code in lower case>/system.md`); the plan reads its servers again, and you change only what differs. The user wants one part added or corrected, not the whole learned again: go on with [Change a learned system](#change-a-learned-system) instead.
 2. **Find its doors.** `harness connections find <code> <env>`, once for each of `dev`, `ist`, `qat`, `prod`. An answer names at most five connections, with the call line of each, and may include other systems' connections of that environment: keep the ones whose name or label says this system. A doubtful one is named in the plan as doubtful; the user's word on the plan settles it, and you do not call through it before. Nothing found for any environment: `harness connections` lists them all. Connections of the same type with the same host and port (in their call lines) are one service.
 3. **Write `PLAN.md`**: the system; per environment the connections you keep, and the doubtful ones; which servers you will read (one read-only query each) and where you have no way in; what step 6 will ask, after the reads. The user approves it.
 4. **Start the files**, after the approval. Read the form first: `.harness/contracts/kb/systems.md` (the fields, an example). Not learned yet: copy `system.json` and `system.md` from `.harness/contracts/kb/templates/systems/` to `<systems>/<code in lower case>/`. Learned already: fetch the two files there (step 1's command without `--read`). In `system.json`, one server record for each server of an environment, with its services; a service lists its `connections`, and never repeats their host or port. Steps 5 and 6 give the rest.
 5. **Read each server you can enter, once.** Through one SQL Server connection of the server: its call line as `harness connections find` gives it, with `-W` added (it cuts the padding of the columns) and nothing else added or taken out (no time limit of your own), and this statement:
    `SET NOCOUNT ON; SELECT CAST(SERVERPROPERTY('MachineName') AS nvarchar(128)) AS machine, CAST(SERVERPROPERTY('InstanceName') AS nvarchar(128)) AS instance, @@VERSION AS version`
-   - `machine` is the server's `name`. `instance` is written only when it is not NULL.
+   - `machine` is the server's `name`. The host the connection dials may be another name of it: leave that one out of `aliases`, the command knows it from the connection. `instance` is written only when it is not NULL.
    - `version` starts with the product (`Microsoft SQL Server 2019 ...`): the service's `version` is `SQL Server 2019`. Its last line ends in "on <operating system> ...": the `os` is what follows "on", up to the `<` and without a bare version number before it ("on Windows Server 2019 Standard 10.0 <X64> (Build 17763: )" gives `Windows Server 2019 Standard`).
    - The server record then has `level: verified`, and its `evidence` says what you ran through which connection (no path into the task folder: it does not stay, and `kb check` refuses one).
    - The call fails (no answer, no login) or the gate holds it: do not try again, do not wait for an approval. That server is one of step 6; its service keeps its `connections`.
    - A server with no SQL Server connection is not read: step 6.
 6. **Ask the user once, for all that could not be read**, in one message:
-   - per server you could not read: its name, its operating system, its services with their ports, and how a person gets in there;
-   - on the servers you did read: other services the team uses there (a file share, a web site), with their ports;
+   - per server you could not read: its name, its other names, its operating system, its services with their ports, and how a person gets in there;
+   - on the servers you did read: other host names people or code use for them (a DNS alias, the name with its domain), which go to `aliases`, without a port; other services the team uses there (a file share, a web site), with their ports;
    - the system's full name (its `name`), what it is for (`what`), and what the team does on it;
    - which domains use it, each in which role: `source`, `processing` or `target`.
 
@@ -45,11 +46,23 @@ task-kind: kb
 9. **Check it as a reader, after your last change to a file.** `harness kb check --path <systems>`, and `harness kb check --path <task folder>/DEV/<kb>/domains/<d>` for each domain you changed, until no error. Then `harness kb system <code> --path <systems>`: does each environment show the server, the services and the right connections? Its `domains` still come from the knowledge base as it is, not from your `DEV/`.
 10. **Tell the user** in a few lines: which servers are `verified` and which are only said, what is not known, which domains now name the system. Then hand over as `harness-my-task` says (`harness task diff`, `harness task promote --dry-run`; the write-back waits for the user). A check or a dry run made before a later change does not count: run it again.
 
+## Change a learned system
+
+For a part of a learned system: the aliases, a port, a new connection, who may get in. Still a task of kind `kb`; no server is read again for a fact that is not on it.
+
+1. `harness kb system <code>` shows what is there. Fetch the two files into `DEV/` (`harness task fetch --task <task> <kb>/systems/<code in lower case>`) and change only the fields asked for; every other line stays as it is.
+2. **Look first, then ask.** The connections: `harness connections find <code> <env>` for each environment; a host that is not the server's `name` is another name of it. What they do not say, ask the user once, in one message, for all environments. For aliases: "which other host names lead to each server?", with the server names you have. An answer like `ords-dev,1450` is the alias `ords-dev` and the port 1450: the port is compared with the one the service or its connection has, and a difference is asked about, not written over.
+3. `level` and `evidence` of the server stay when only aliases are added: they are about the server's own record. A correction of `name`, `os` or a service takes the `level` and `evidence` of where the new value is from.
+4. "No other name" is an answer: leave `aliases` out. "I do not know" goes to "Not known" of `system.md`.
+5. Then steps 9 and 10 above. For an alias also `harness kb system <alias> --path <systems>`: it names this system and the right environment.
+
+A record without `aliases` stays valid: nothing has to be changed because the field exists.
+
 ## Gotchas
 
 - **Structure, not state.** Never write whether a job is on, a schedule, a last run, a build number, how full a disk is. Those are read live.
 - **Never an account's name, a password, a key.** "Who may get in" says the way. `system.json` has no field for any of them, and `kb check` refuses a field the form does not name.
-- **The server's name is what the server says**, not the host a connection dials: that may be an alias.
+- **The server's name is what the server says**, not the host a connection dials: that may be an alias. An alias is a name only: `ords-dev,1450` is written `ords-dev`.
 - **One call per server** (two SQL Server services of one server on different ports: one call each). Do not list its databases, logins or linked servers: this version does not record them.
 - **No way in means ask, not try.** Where there is no connection, do not look for another way to reach the server.
 - **Do not write a script** to read the connections or fill the files: the commands give the facts, you write the lines.

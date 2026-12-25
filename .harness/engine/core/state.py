@@ -75,7 +75,7 @@ PENDING_PROMPT_MAX = 8
 # After a Stop block the SDK engine sends the reason back as a new UserPromptSubmit, within moments. (hook concurrency) The time is counted to when Copilot SENT that prompt (`sent_at`: the `timestamp` of the payload), not
 # to when its hook is judged: a hook may now be judged up to 540 s after Copilot started it (`hookdeadline.py`), and a window that long would take a short prompt the person types minutes later for the harness's own.
 CONTINUATION_TTL_SECONDS = 120.0
-# A subagent session sends its first UserPromptSubmit within moments of its SubagentStart.
+# A subagent session sends its first UserPromptSubmit within moments of its SubagentStart. Only for a Copilot that gives no id of the subagent (before 2026-11): with an id nothing is guessed (`claim_child`).
 CHILD_CLAIM_SECONDS = 10.0
 CHILD_SCAN_FILES = 30
 CHILD_SCAN_AGE_SECONDS = 600.0
@@ -425,14 +425,16 @@ def track_before(state: Dict[str, Any], event: HookEvent) -> None:
         subagents["pending_prompts"] = []
         breaker.reset(state)
     elif name == "SubagentStart":
-        # The payload has no agent id. The subagent runs in a session of its own, which claims this entry.
+        # The subagent runs in a session of its own, which claims this entry: by `copilot_id`, the id of that session, where Copilot gives it.
         subagents["active"].append(
-            {"agent_id": f"{event.agent_type}@{now:.3f}", "agent_type": event.agent_type, "at": now, "awaiting_child": True, **({"checker": True} if event.checker else {})}  # kept for the checker too: its session claims it
+            {"agent_id": f"{event.agent_type}@{now:.3f}", "agent_type": event.agent_type, "at": now, "awaiting_child": True, **({"copilot_id": event.agent_id} if event.agent_id else {}), **({"checker": True} if event.checker else {})}  # kept for the checker too: its session claims it
         )
     elif name == "SubagentStop":
         active = subagents["active"]
-        # The payload reports the child's session id, not the id made up at SubagentStart, so match by agent name.
-        index = next((i for i, a in enumerate(active) if a["agent_type"] == event.agent_type), None)
+        # The payload reports the child's session id. An entry that has it is the one; without one (an older Copilot) the agent name is all there is.
+        index = next((i for i, a in enumerate(active) if event.agent_id and a.get("copilot_id") == event.agent_id), None)
+        if index is None:
+            index = next((i for i, a in enumerate(active) if a["agent_type"] == event.agent_type and not (event.agent_id and a.get("copilot_id"))), None)
         if index is not None:
             del active[index]
     elif name == "Stop":
@@ -458,13 +460,23 @@ def track_before(state: Dict[str, Any], event: HookEvent) -> None:
 def claim_child(root: Path, surface: str, event: HookEvent) -> Optional[Dict[str, Any]]:
     """A subagent runs in its own session. Is this new session one?
 
-    Called for the first UserPromptSubmit of a session that has no state yet. A parent that just reported a
-    SubagentStart is waiting for its child. Match by the call message first, then by time. On a match the parent's
+    Called for the first UserPromptSubmit of a session that has no state yet. Copilot says it (measured 2026-12-25: 134 of 134
+    subagents since 2026-11): the prompt of a subagent carries its id, which is its session id, and the id of the session that
+    started it. Nothing is guessed then, and no time counts. An older Copilot gives no id: a parent that just reported a
+    SubagentStart is waiting for its child; match by the call message first, then by time. On a match the parent's
     entry is marked as claimed, and the task it holds is returned for the child to inherit.
     """
     directory = state_dir(root, surface)
     if not directory.is_dir():
         return None
+    if event.agent_id and event.parent_agent_id:
+        path = state_path(root, surface, event.parent_agent_id)
+        if event.parent_agent_id == event.session_id or not path.is_file():
+            return None
+        try:
+            return _claim(path, surface, event.parent_agent_id, event)
+        except (OSError, ValueError, KeyError, TypeError):  # the parent's state cannot be read: no parent, as below
+            return None
     now = time.time()
     own = safe_session_id(event.session_id)
     files = sorted(
@@ -480,7 +492,7 @@ def claim_child(root: Path, surface: str, event: HookEvent) -> Optional[Dict[str
                 continue
             with path.open(encoding="utf-8") as handle:
                 parent = json.load(handle)
-            waiting = [a for a in parent["subagents"]["active"] if a.get("awaiting_child") and now - a["at"] <= CHILD_CLAIM_SECONDS]
+            waiting = [a for a in parent["subagents"]["active"] if a.get("awaiting_child") and str(a.get("copilot_id") or "") == event.agent_id and now - a["at"] <= CHILD_CLAIM_SECONDS]
         except (OSError, ValueError, KeyError, TypeError):
             continue
         if not waiting:
@@ -491,22 +503,20 @@ def claim_child(root: Path, surface: str, event: HookEvent) -> Optional[Dict[str
             best = (score, path, parent["session_id"])
     if best is None:
         return None
-    _, path, parent_id = best
-    claimed: Dict[str, Any] = {}
+    return _claim(best[1], surface, best[2], event)
 
-    def mark(parent: Dict[str, Any]) -> None:
+
+def _claim(path: Path, surface: str, parent_id: str, event: HookEvent) -> Dict[str, Any]:
+    """Mark the entry of this subagent in its parent's state (none left when the parent stopped first: a subagent in the background runs on), and tell what the child inherits."""
+    with state_lock(path):
+        parent = read_state(path, surface, parent_id)
         for entry in parent["subagents"]["active"]:
-            if entry.get("awaiting_child"):
+            if entry.get("awaiting_child") and str(entry.get("copilot_id") or "") == event.agent_id:
                 entry["awaiting_child"] = False
                 entry["child_session_id"] = event.session_id
+                atomic_write(path, parent)
                 break
-        claimed.update(parent_session_id=parent["session_id"], active_task=parent.get("active_task"))
-
-    with state_lock(path):
-        parent_state = read_state(path, surface, parent_id)
-        mark(parent_state)
-        atomic_write(path, parent_state)
-    return claimed
+        return {"parent_session_id": parent["session_id"], "active_task": parent.get("active_task")}
 
 
 def track_after(state: Dict[str, Any], event: HookEvent, decision: Decision) -> None:

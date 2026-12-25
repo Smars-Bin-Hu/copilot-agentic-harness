@@ -1100,7 +1100,7 @@ class ServiceLifeTests(HarnessTestCase):
         service = hookserve.HookService(self.root)
         self.assertTrue(service.start())
         self.addCleanup(service.stop)
-        self.assertEqual(json.loads(hookserve.file_of(self.root).read_text(encoding="utf-8"))["wait"], 12.0)
+        self.assertEqual(json.loads(hookserve.file_of(self.root).read_text(encoding="utf-8"))["wait"], 60.0)  # 15 s for the first words, times 4
 
     def test_the_board_setting(self) -> None:
         from modules.task import boardserve
@@ -1384,8 +1384,10 @@ class TimeTests(Rig):
     """What the hook process waits for, and for how long (Windows review F1, F2; red team F5): it must be able to judge the call itself well before Copilot gives up on the hook."""
 
     def test_the_limits(self) -> None:
-        self.assertEqual((hookclient.CONNECT, hookclient.MOST, hookclient.QUEUE, hookclient.LOCAL, hookclient.AFTER), (1.0, 5.0, 180.0, 120.0, 15.0))  # the start line: at most 180 s, and 120 s before `due` stay for the local judgment; the answer: until 15 s after `due`
+        self.assertEqual((hookclient.CONNECT, hookclient.MOST, hookclient.QUEUE, hookclient.LOCAL, hookclient.AFTER), (1.0, 15.0, 180.0, 120.0, 15.0))  # the start line: at most 180 s, and 120 s before `due` stay for the local judgment; the answer: until 15 s after `due`
         self.assertFalse(hasattr(hookclient, "TOTAL"))
+        self.assertEqual((hookserve.HELLO_SECONDS, hookserve.WAIT), (15.0, 15.0))  # (the person, 2026-12-25) both sides wait as long: 2 to 5 s sent a slow computer to judge the call by itself
+        self.assertIn("const WINDOW = 15000;", (Path(__file__).resolve().parents[2] / ".github" / "extensions" / "harness" / "hooks.mjs").read_text(encoding="utf-8"))
         seen: List[Any] = []
 
         def refuse(*args: Any, **kwargs: Any) -> Any:
@@ -1444,6 +1446,9 @@ class FloodTests(Rig):
 
     def test_connections_over_the_cap_are_closed_at_once(self) -> None:
         self.service.stop()
+        short = mock.patch.object(hookserve, "HELLO_SECONDS", 2.0)  # the two idle ones are let go while the call is judged here
+        short.start()
+        self.addCleanup(short.stop)
         with mock.patch.object(hookserve, "SLOTS", 2):
             self.service = hookserve.HookService(self.root, engine=self.watch)
             self.assertTrue(self.service.start())

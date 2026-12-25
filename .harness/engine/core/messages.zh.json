@@ -7869,7 +7869,7 @@
   "super.head.paused": "{n} 个已暂停",
   "super.head.paused.tip": "{n} 个被搁置（列表里的已暂停）。安静的或没有会话的休息中任务不算在这里。",
   "board.ready.restart.title": "agent host 正在重启",
-  "board.ready.restart.sub": "最多一分钟，不用做什么。",
+  "board.ready.restart.sub": "最多一分钟，慢的电脑上更久，不用做什么。",
   "board.dialog.moved.answer": "agent 现在没有在问，没有等这个回答的事。",
   "board.dialog.moved.approve": "这件事已经不再等你了。",
   "br.word.starting": "启动中",

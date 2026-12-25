@@ -3051,7 +3051,7 @@
   "super.act.why.checks": "这里不允许这个检查数。",
   "super.act.why.ref": "工单名要 1 到 200 个字符，不能有空格。",
   "super.act.why.title": "标题要 1 到 200 个字符。",
-  "super.act.why.resume.timeout": "15 秒内任务没有离开搁置。",
+  "super.act.why.resume.timeout": "等到时限，任务还没有离开搁置。",
   "super.act.steps": "这一步会：",
   "super.act.step.resume": "Resume（恢复）",
   "super.act.step.new-chat": "New chat（新 chat）",

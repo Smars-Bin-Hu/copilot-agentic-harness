@@ -78,6 +78,16 @@ def _is_url(place: str) -> bool:
     return place.lower().startswith(("https://", "http://"))
 
 
+def _grown(seconds: float, root: Path) -> float:
+    """A limit of this file, grown on a slow computer (`pace`, read late like the rest); as written when the factor cannot be told."""
+    try:
+        from . import pace
+
+        return pace.scaled(seconds, root)
+    except Exception:
+        return seconds
+
+
 def _opener(root: Path) -> urllib.request.OpenerDirector:
     """An opener with the proxy and the CA bundle of this computer (`launchenv`)."""
     proxies: Dict[str, str] = dict(urllib.request.getproxies())
@@ -99,7 +109,7 @@ def _opener(root: Path) -> urllib.request.OpenerDirector:
 
 def _download(root: Path, url: str, part: Path, progress: Progress) -> None:
     try:
-        with _opener(root).open(url, timeout=NET_SECONDS) as response, part.open("wb") as out:
+        with _opener(root).open(url, timeout=_grown(NET_SECONDS, root)) as response, part.open("wb") as out:
             total = int(response.headers.get("Content-Length") or 0)
             done = 0
             last: Optional[int] = -1
@@ -249,7 +259,7 @@ def _stage_from_git(root: Path, repo: str, version: str, stage: Path) -> None:
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
     try:
         done = subprocess.run(["git", "clone", "--quiet", "--depth", "1", "--branch", version, "--", repo, str(folder)], capture_output=True, env=environment,
-                              timeout=GIT_SECONDS, creationflags=flags, stdin=subprocess.DEVNULL)
+                              timeout=_grown(GIT_SECONDS, root), creationflags=flags, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         _rmtree(folder)
         raise UpdateError("timeout", "git") from None

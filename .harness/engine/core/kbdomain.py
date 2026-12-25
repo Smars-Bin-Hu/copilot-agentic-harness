@@ -13,11 +13,11 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List, Set, Tuple
 
-from . import domainskills, kbcicd, kbstd, kbsystems, messages, miniyaml
+from . import domainskills, kbcicd, kbstages, kbstd, kbsystems, messages, miniyaml
 
 LINES = 10  # the most lines a sheet has
 SHOWN = 3  # names one line lists before it only counts ("+2 more")
-STAGES = 4  # stages of a pipeline it names: the four environments fit whole
+STAGES = 8  # stages of a pipeline it names: the four environments fit whole, each with an old and a new server
 WHAT_CHARS = 200  # of the domain's description
 NAME_CHARS = 80  # of one id, type, repository, branch, pipeline or stage
 SYSTEM_CHARS = 440  # of one system line, its label included
@@ -91,7 +91,14 @@ def code(spec: Dict[str, Any], domain: str) -> str:
     return say("kbdomain.code", sources=listed(found), domain=domain) if found else ""
 
 
-def deployed(root: Path, rows: List[Dict[str, Any]]) -> Tuple[List[Tuple[str, List[str], int]], List[str], int]:
+def with_servers(stages: List[Dict[str, Any]], places: kbstages.Places) -> str:
+    """The stages in their order, each with the server it deploys to. Where nobody wrote it the line says so: a stage's name does not say its server."""
+    if len(kbstages.not_known(stages)) == len(stages):
+        return say("kbdomain.stages.bare", stages=staged([cut(stage.get("name")) for stage in stages]) or "?")
+    return staged([cut(places.said(stage)) for stage in stages])
+
+
+def deployed(root: Path, rows: List[Dict[str, Any]]) -> Tuple[List[Tuple[str, List[Dict[str, Any]], int]], List[str], int]:
     """([(pipeline, its stages, how many of the domain's objects it deploys)], the pipelines that could not be read, how many objects the domain has).
 
     The paths a step deploys are matched with the paths in the domain's own index: no file of a repository is listed."""
@@ -107,7 +114,7 @@ def deployed(root: Path, rows: List[Dict[str, Any]]) -> Tuple[List[Tuple[str, Li
     if not idents or not places:
         return [], [], len(idents)
     files = kbcicd.Files(root)  # only for the names of the registered repositories
-    found: List[Tuple[str, List[str], int]] = []
+    found: List[Tuple[str, List[Dict[str, Any]], int]] = []
     broken: List[str] = []
     for pipe in (pipe for place in places for pipe in kbcicd.load(place)[0]):
         if pipe.bad or not pipe.facts:  # its files cannot be read: what it deploys cannot be counted, and saying nothing would read as "no pipeline"
@@ -127,7 +134,7 @@ def deployed(root: Path, rows: List[Dict[str, Any]]) -> Tuple[List[Tuple[str, Li
                     if rule.match(path):
                         hit |= owners
             if hit:
-                found.append((pipe.name, [cut(stage.get("name")) for stage in pipe.stages()], len(hit)))
+                found.append((pipe.name, pipe.stages(), len(hit)))
         except (AttributeError, KeyError, TypeError, ValueError):  # a file of a form nothing expects: the other pipelines still count
             broken.append(pipe.name)
     return sorted(found, key=lambda item: (-item[2], item[0].lower())), broken, len(idents)
@@ -135,7 +142,8 @@ def deployed(root: Path, rows: List[Dict[str, Any]]) -> Tuple[List[Tuple[str, Li
 
 def cicd(root: Path, rows: List[Dict[str, Any]]) -> str:
     found, broken, total = deployed(root, rows)
-    parts = [say("kbdomain.deploys", pipeline=cut(name), stages=staged(stages) or "?", count=count, total=total) for name, stages, count in found]
+    places = kbstages.Places(root) if found else None
+    parts = [say("kbdomain.deploys", pipeline=cut(name), stages=with_servers(stages, places), count=count, total=total) for name, stages, count in found]
     parts += [say("kbdomain.pipeline.broken", pipeline=cut(name)) for name in broken]
     if not parts:
         return ""
@@ -146,7 +154,7 @@ def cicd(root: Path, rows: List[Dict[str, Any]]) -> str:
 def door(found: Dict[str, Any], shown: int) -> str:
     """One server of one environment, and the connections into it."""
     aliases = listed([cut(alias, PART_CHARS) for alias in found["connections"]], shown=shown) or say("kbdomain.system.no_connection")
-    where = " ".join(part for part in (cut(found["env"], PART_CHARS), cut(found["server"], PART_CHARS)) if part)
+    where = " ".join(part for part in (cut(found["env"], PART_CHARS), cut(found["server"], PART_CHARS), cut(found["status"], PART_CHARS)) if part)
     return say("kbdomain.system.door", where=where, connections=aliases)
 
 

@@ -39,9 +39,23 @@ The form is fixed and checked by `harness kb check`: the [standard](../.harness/
 
 ## Reading a domain, and where it runs
 
-`harness kb domain` lists the domains; `harness kb domain <domain>` is one sheet of a domain: the page to read first, where its work starts, the code it was learned from, the pipelines that deploy it, and its systems with the server and the connections of each environment. Each line ends in the next command where there is one, so the agent goes deeper only when the work needs it. The sheet comes with the answer when a task's domains are set.
+`harness kb domain` lists the domains; `harness kb domain <domain>` is one sheet of a domain: the page to read first, where its work starts, the code it was learned from, the pipelines that deploy it with the server of each stage, and its systems with the server and the connections of each environment. Each line ends in the next command where there is one, so the agent goes deeper only when the work needs it. The sheet comes with the answer when a task's domains are set.
 
 `harness kb system` lists the systems; `harness kb system <code>` gives, for each environment (`--env` for one), the server, its operating system, its services and the connections into them, and who may get in; `harness kb system <server name or alias>` says which system a server belongs to. `systems/` holds only the structure, not the state of an environment. The skill `generic-kb-system-learn` writes it, in a `kb` task, and changes a part of a learned one ("add the server aliases of ORDS"). A name under `systems:` of a `domain.yaml` is the code of a system registered there: `harness kb check` reports a name nobody registered as an error. The form: [systems.md](../.harness/contracts/kb/systems.md).
+
+### How the parts are tied together
+
+| From | To | Where it stands |
+| --- | --- | --- |
+| A domain | Its systems | `systems:` of `domain.yaml` |
+| A domain | The pipelines that deploy it | Worked out: the files a step deploys, against the objects of the domain |
+| A stage of a pipeline | The servers it deploys to | `servers` of the stage in `pipeline.json` |
+| A server | Its environment, its system, its connections | `system.json` |
+| A system | Its repositories | Worked out from the domains |
+
+An environment has no page of its own: it is a field of a server. A stage's name is not taken for an environment: a stage without `servers` is answered with "server not known".
+
+To fill an empty knowledge base, learn in this order: the systems, then the pipelines (they find the registered servers), then the domains (they name the systems).
 
 ## The road, step by step
 

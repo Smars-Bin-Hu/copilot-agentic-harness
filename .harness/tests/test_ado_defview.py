@@ -56,6 +56,8 @@ TASK_GROUP = {"id": "tg-9", "name": "deploy-dacpac-group", "revision": 3, "tasks
     {"displayName": "Publish dacpac", "enabled": True, "task": {"id": "dac-1", "versionSpec": "1.*", "definitionType": "task"}, "inputs": {"dacpac": "orders.dacpac"}},
     {"displayName": "Run smoke SQL", "enabled": False, "task": {"id": "py-1", "versionSpec": "0.*", "definitionType": "task"}, "inputs": {"arguments": "--sql smoke.sql"}}]}
 
+GROUPS: list = []  # the variable groups the server knows: a test fills it
+
 
 class Server:
     def __init__(self) -> None:
@@ -74,6 +76,8 @@ class Server:
                     self.answer(DEFINITION)
                 elif path.endswith("/distributedtask/taskgroups/tg-9"):
                     self.answer({"count": 1, "value": [TASK_GROUP]})
+                elif path.endswith("/distributedtask/variablegroups") and GROUPS:
+                    self.answer({"count": len(GROUPS), "value": GROUPS})
                 else:
                     self.answer({"message": "no such path " + path}, 404)
 

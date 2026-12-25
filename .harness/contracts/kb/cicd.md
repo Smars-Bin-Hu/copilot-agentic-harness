@@ -61,17 +61,20 @@ A step names **paths**; a domain's `objects/index.jsonl` names the path of each 
 ```json
 {"name": "orders-release", "definition": 7, "revision": 14,
  "artifacts": [{"alias": "_orders", "built_by": "orders-build", "packs": [{"file": "drop/Orders.dacpac", "from": ["orders-db/Orders/**"]}], "level": "verified"}, {"alias": "_framework", "repo": "deploy-framework"}],
- "stages": [{"name": "DEV", "starts": "when a release starts", "steps": "own"}, {"name": "PRD", "starts": "after DEV", "approval": "Release Owner", "steps": "as DEV", "differs": [{"n": "4", "step": "Back up", "is": "added"}]}],
+ "stages": [{"name": "DEV", "starts": "when a release starts", "servers": ["ORDSDEV01"], "servers_from": "variable SqlServer", "steps": "own"}, {"name": "PRD", "starts": "after DEV", "approval": "Release Owner", "servers": ["ORDSPRD01"], "servers_from": "said by the person who runs it", "steps": "as DEV", "differs": [{"n": "4", "step": "Back up", "is": "added"}]}],
  "uses": ["taskgroup:deploy-dacpac"], "variables": ["SqlServer"], "secrets": ["Key"]}
 ```
 
-You write `packs`, `level`, `evidence` and, when the repository is registered under another name, `repo`. Everything else in this file is the program's: a rerun writes it again.
+You write `packs`, `level`, `evidence` and, when the repository is registered under another name, `repo`; and `servers` with `servers_from` of a stage where the program did not find it. Everything else in this file is the program's: a rerun writes it again.
 
 | Field | What it holds |
 | --- | --- |
 | `name`, `definition`, `revision` | Which definition, as it was when it was learned. The folder keeps its name when the definition gets another |
 | `artifacts[]` | `alias`; `repo` (files straight from a repository: its registered name), `built_by` (a build) or `source` (anything else, such as a package feed); `packs`: `[{"file": "drop/Orders.dacpac", "from": ["orders-db/Orders/**"]}]`, which folders a built file comes from; `level`, `evidence`; `check`, written by the program when the artifact is from another build or repository now |
 | `stages[]` | `name`, `starts`, `approval` (who, when somebody must), `steps`: `own`, `same as <stage>` or `as <stage>` with `differs`: `[{"n": "4", "step": "...", "is": "added"}]`; `is` is `added`, `gone`, `on`, `off` or `changed`; `n` is the number in this stage (for `gone`: in the other), `of` the number in the other stage when it is not the same; `job` when the stage has several; `what` says what changed |
+| `stages[].servers` | The servers the stage deploys to, each by the `name` it has in a [`system.json`](systems.md) (not an alias, no port). `[]`: it deploys to none (it sends a mail, it asks for an approval). Left out: not known, and every answer says so. **Never taken from the stage's name**: after a move `IST` may deploy to the old server and `IST Next` to the new one |
+| `stages[].servers_from` | Required with a server: the variable or input that names it, as the program writes it, or who said it (a role, never a name) |
+| `stages[].servers_check` | Written by the program when the definition names another server now: correct `servers` and `servers_from`, take it out |
 | `uses[]` | Ids of `shared.jsonl`: `taskgroup:<name>`, `vargroup:<name>` |
 | `variables[]`, `secrets[]` | Names only |
 

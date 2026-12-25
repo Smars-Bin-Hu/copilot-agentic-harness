@@ -9,7 +9,7 @@ specificTo: generic
 
 Find the connection first: `harness connections find <words>` (system and environment). If two fit, ask the user which; never guess. **Do not use `az rest`, `az pipelines` or `az devops`**: use `ado`.
 
-`ado release-skeleton` writes everything the definition says: stages, steps, how the stages differ, the files a step names. Your part is what it cannot know: what a step does, what it changes, whether it may run twice, and which folders a build packs. The form of every field is in `.harness/contracts/kb/cicd.md`: read it once before you write.
+`ado release-skeleton` writes everything the definition says: stages, steps, how the stages differ, the files a step names. Your part is what it cannot know: what a step does, what it changes, whether it may run twice, which folders a build packs, and the server of a stage whose settings do not name it. The form of every field is in `.harness/contracts/kb/cicd.md`: read it once before you write.
 
 ## When to Use This Skill
 
@@ -33,6 +33,7 @@ The task itself (opening it, `REQ.md`, the approval of the plan, the write-back)
 - **L4. Fetch what is there.** The knowledge base has a `cicd/` already (other pipelines): `harness task fetch --task <task> <kb>/cicd/index.jsonl <kb>/cicd/shared.jsonl`, before L5. Else the write-back is refused at the end.
 - **L5. Write the skeleton:** `ado release-skeleton <definition> --out <cicd>`. It needs the approved plan. Its last lines say what is left to write.
 - **L6. Artifacts.** For each with `built_by`: `ado pipeline <that name> --yaml` (a build that is not YAML: `ado --json pipeline <that name>`) says which folders it packs. Write `packs` (per file only the folders that end up in it: a folder beside them makes every lookup name a wrong step), `level` and `evidence` into `pipeline.json`: without `packs` nobody can say which objects a step deploys. Then run L5 again: it keeps what you wrote and brings `index.jsonl` in order.
+- **L6a. The server of each stage.** L5 writes `servers` where the settings of a stage name one server that a system of the knowledge base registers, and lists the other stages under "server not known", with the servers they name. Several named: open the step that deploys (`ado release-steps <definition> --stage <stage> --step '#N'`) and see which variable it deploys to; a source or a log server is none. None named: ask the user once, for all stages in one message. Write `servers` (the server's `name`; `[]` for a stage that deploys to none) and `servers_from` into the stage in `pipeline.json`. **Never take the server from the name of the stage.** "No system is registered": tell the user that the system is learned first (skill `generic-kb-system-learn`), and go on; the stages stay not known.
 - **L7. Each batch, script by script, not step by step.** Many steps run one script with other arguments.
   - Read a script once: `harness task fetch --task <task> --read <repository>/<path>` puts it into `<task folder>/READ/`. An inline script, or the inputs of a step: `ado release-steps <definition> --stage <stage> --step '#N'` (`--job <job>` when the line has a `job`). Follow it one level down, to the SQL or the program it calls.
   - Fill in the lines of all steps that run it in `steps.jsonl`, with your edit tool: `does`, `changes`, `rerun`, `why`, `level`, `evidence`; correct `runs` and `deploys` (a step that only unpacks or moves files on the agent's machine brings nothing: take its `deploys` out). Leave a step with `off` as it is.
@@ -43,19 +44,24 @@ The task itself (opening it, `REQ.md`, the approval of the plan, the write-back)
 
 ## Refresh a learned pipeline
 
-- **R1.** `harness task fetch --task <task> --read <kb>/cicd/_snapshots/<pipeline>.json` (needs no approval), then `ado release-steps <definition> --since <task folder>/READ/<kb>/cicd/_snapshots/<pipeline>.json`. `nothing changed`: say so and stop.
+- **R1.** `harness task fetch --task <task> --read <kb>/cicd/_snapshots/<pipeline>.json` (needs no approval), then `ado release-steps <definition> --since <task folder>/READ/<kb>/cicd/_snapshots/<pipeline>.json`. `nothing changed` and the same revision: say so and stop, unless a stage has no server yet (`harness kb cicd <pipeline>`): see below. `nothing changed` with a new revision: go on, the value of a variable may be another server now.
 - **R2.** What changed goes into `PLAN.md`.
 - **R3.** Fetch for the change, without `--read`: the two files of L4, `<kb>/cicd/<pipeline>/pipeline.md`, `pipeline.json` and `steps.jsonl` there, and `<kb>/cicd/_snapshots/<pipeline>.json`. **Without them the skeleton starts empty.**
 - **R4.** L5. It keeps what was written and puts `check` on each step to read again. The text of a step that is gone is printed once: move what still holds to its new place now.
 - **R5.** Read only the steps with `check` and the new ones, as in L7. `check` says which files the step names now: `runs` and `deploys` are still the old ones, correct them. Then take `check` out.
+- **R5a.** A stage with `servers_check`: the definition names another server now. Correct `servers` and `servers_from`, take `servers_check` out.
 - **R6.** Read `pipeline.md` against the change, then L9 and L10.
+
+### A learned pipeline without servers
+
+It was learned before its system, or before stages had a server. Nothing of it is learned again: R2 (the plan: the server of each stage, nothing else), R3, L5, L6a, `harness kb check --path <cicd>`, then the write-back. Steps that L5 marks with `check` on the way are named to the user, not read, unless the user wants the refresh too.
 
 ## Gotchas
 
 - **`rerun` needs a reason from the script or the definition**: it deletes before it inserts, it commits in batches, it checks what is there. That a rerun once went well is no reason. No reason found: `unknown`.
 - **`verified` means you opened the script.** From the name of a step, or with a script in a repository you cannot read, it is `inferred`, with what you infer it from in `evidence`. A script you did read stays `verified`; what is open around it (who fills its source table) goes into "Not known". A step's name or a comment in a script says what somebody once meant: where `rerun` rests on one ("creates it when it is not there"), open the file that does it.
 - **Do not write a script to read or fill the files.** The commands give the structure; you write lines. A helper script that names `ado` or `sqlcmd` is held by the gate too.
-- **Never write a variable's value**, a server name or a secret: names of variables only.
-- **What the program wrote** (`stage`, `n`, `step`, `differs`, the snapshot) is not corrected by hand: the next run writes it again.
+- **Never write a variable's value or a secret**: names of variables only. The one exception is the `name` of a registered server in `servers` of a stage; no port, no connection string.
+- **What the program wrote** (`starts`, `stage`, `n`, `step`, `differs`, the snapshot) is not corrected by hand: the next run writes it again.
 - "matches no file": look where the build takes the file from, or under which name it is on the base branch now. Do not delete the path to silence the check; a script that is in no repository goes into "Not known".
 - A long learn goes on in a new chat after two or three batches: `TODO.md` says which batch is next.

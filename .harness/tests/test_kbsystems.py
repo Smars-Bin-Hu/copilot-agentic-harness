@@ -72,17 +72,18 @@ class Asking(SystemsCase):
         self.assertEqual(found, {
             "system": "ORDS", "name": "Orders platform", "what": "holds the orders databases and runs their nightly loads",
             "from": "knowledge-base/systems/ords/system.json", "card": "knowledge-base/systems/ords/system.md", "domains": ["Orders (processing)"],
+            "repos": ["shop_db (or of WHSE: the domains do not tell)"],
             "who_may_get_in": ["DEV and IST: the agent may enter. QAT and PROD: a person only, with an account asked for per incident."],
             "servers": [
-                "dev ORDSDEV01, Windows Server 2019 Standard, level verified",
+                "dev ORDSDEV01, Windows Server 2019 Standard, level verified, deployed to by shop-release DEV",
                 f"- sqlserver ordsdev01.example.local:1450; SQL Server 2019; through ords-dev (Orders, DEV), ords-dev-stage (Orders staging, DEV); {does}",
-                "- netdrive; through ords-dev-files (ORDS); the folders that incoming files land in",
+                "- share; through ords-dev-files (ORDS); the folders that incoming files land in",
                 "- iis ORDSDEV01:443; no connection: the agent cannot enter; the orders web API; the team does not change it",
-                "ist ORDSIST01, Windows Server 2019 Standard, level verified",
+                "ist ORDSIST01, Windows Server 2019 Standard, level verified, deployed to by shop-release IST",
                 f"- sqlserver ordsist01.example.local:1450; SQL Server 2019; through ords-ist (Orders, IST); {does}",
                 "qat ORDSQAT01, level supported",
                 f"- sqlserver ORDSQAT01:1450; no connection: the agent cannot enter; {does}",
-                "prod ORDSPRD01, level supported",
+                "prod ORDSPRD01, level supported, deployed to by shop-release PRD",
                 f"- sqlserver ORDSPRD01:1450; no connection: the agent cannot enter; {does}"]})
 
     def test_a_usual_system_fits_before_the_cut_of_an_agent(self) -> None:
@@ -163,8 +164,8 @@ class Asking(SystemsCase):
         found = kbsystems.of_domain(self.root, self.kb / "domains" / "Orders")
         self.assertEqual([(one["name"], one["role"], one["system"].code) for one in found], [("ORDS", "processing", "ORDS"), ("WHSE", "target", "WHSE")])
         self.assertEqual(kbsystems.of_domain(self.root, self.kb / "domains" / "Sales"), [])
-        self.assertEqual(kbsystems.doors(self.root, found[0]["system"])[:2], [{"env": "dev", "server": "ORDSDEV01", "connections": ["ords-dev", "ords-dev-stage", "ords-dev-files"]},
-                                                                            {"env": "ist", "server": "ORDSIST01", "connections": ["ords-ist"]}])
+        self.assertEqual(kbsystems.doors(self.root, found[0]["system"])[:2], [{"env": "dev", "server": "ORDSDEV01", "status": "", "connections": ["ords-dev", "ords-dev-stage", "ords-dev-files"]},
+                                                                            {"env": "ist", "server": "ORDSIST01", "status": "", "connections": ["ords-ist"]}])
 
     def test_a_file_that_cannot_be_read_does_not_raise(self) -> None:
         (self.folder / "ords" / "system.json").write_text("{", encoding="utf-8")

@@ -69,6 +69,7 @@ A server:
 | `env` | Required: `dev`, `ist`, `qat` or `prod`. Two servers of one environment are two records |
 | `name` | Required. The machine's own name, as the server says it. It may differ from the host a connection dials (an alias, a full name) |
 | `aliases[]` | The other host names that lead to this server: a DNS alias (`ords-dev`), the name with its domain (`ordsdev01.corp.example`). The name alone: a port stands with the service or its connection (`ords-dev,1450` is the alias `ords-dev`). The host a connection dials needs no entry: the command knows it. A name leads to one server only. Left out when there is none |
+| `status` | `coming`: built, not in use yet. `retiring`: another server takes its place. Left out for a server that is in use. With an old and a new server in one environment, one of the two has it, and "Traps" says which replaces which |
 | `os` | The operating system without its build: `Windows Server 2019 Standard`. Left out when not known |
 | `services[]` | Required, at least one |
 | `level` | Required: a level of [the standard](README.md). `verified`: read on the server through a connection. `supported`: said by a person, or read elsewhere, not on the server |
@@ -78,7 +79,7 @@ A service is written in one of two ways:
 
 | Field | Rule |
 | --- | --- |
-| `connections[]` | The aliases of the connections that enter this service. Then `kind`, `host` and `port` are not written: the connections have them. Every connection must be listed in the connections, be of the server's environment, and be of the same type as the others of the service; where the type has `host` and `port`, they must be the same too |
+| `connections[]` | The aliases of the connections that enter this service. Then `kind`, `host` and `port` are not written: the connections have them (a network drive is shown as `share`, the word for a folder with no connection too). Every connection must be listed in the connections, be of the server's environment, and be of the same type as the others of the service; where the type has `host` and `port`, they must be the same too |
 | `kind` | For a service with no connection, required: one word for what it is (`sqlserver`, `iis`, `sftp`, `share`). Any word, but one: letters, digits, `.`, `_`, `-`; the rest goes under `what` |
 | `host`, `port` | Only with `kind`. `host` when it is not the server's name: the name or the address alone, with no account, port or path; `port` a number |
 | `what` | One sentence: what the system uses the service for. Required with `kind` |
@@ -107,7 +108,11 @@ systems:
 
 ## The link to `cicd/`
 
-None is written, and none is worked out in v0: a stage of a pipeline and an environment of a system share only a name, and not always the same one (`PRD`, `prod`). `harness kb domain` gives both, side by side.
+A stage of a pipeline names the servers it deploys to: `servers` in [`pipeline.json`](cicd.md#pipelinejson), each by its `name` here. It is written there and nowhere else: a stage and an environment share only a name, and not always the same one (`PRD`, `prod`; `IST` for the old server, `IST Next` for the new one). `harness kb system <code>` works out which stages deploy to each server, and names the stages nobody wrote a server for. So a server that gets another `name` here is renamed in the stages too: `harness kb check` names them.
+
+## The link to the repositories
+
+None is written. `harness kb system <code>` works the repositories out from the `sources` of the domains that name the system, and `harness kb system <repository>` the other way round. Where a domain names two systems and no other domain tells whose a repository is, the answer says that it is not certain.
 
 ## Writing it
 

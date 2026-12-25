@@ -246,7 +246,7 @@ def servers_find(root: Path, words: List[str]) -> Dict[str, Any]:
 
     text = " ".join(words).strip()
     window = connections.window_aliases(root)  # the same connections as the line at the start of a chat: all of them (1.7.38, C12 TB-07, FB-3)
-    how_of = {one["alias"]: one["how"] for one in connections.calls(root, every=True) if one.get("how")}  # with `harness as <name> --` in front when the agent host does not hold it
+    how_of = {one["alias"]: one["call"] for one in connections.calls(root, every=True) if one["call"]}  # with `harness as <name> --` in front when the agent host does not hold it
     try:
         broken = connections.faults(root)  # 1.7.38 (C13 FR 3, FR2 6): a list that cannot be read is not an empty list, and not a list with one connection fewer: say the file and the fault first, so the agent tells the user and does not wait for connections to be set up
         from core import toolpacks

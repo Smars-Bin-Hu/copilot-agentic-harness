@@ -5311,7 +5311,7 @@
   "desk.outbox.fact.port": "port",
   "desk.outbox.fact.database": "database",
   "connections.named.pack": ". Use the skill(s) of tool pack {toolpack}: {skills}. Its program is `{program}`; read a skill with `{command} skill show <name>`: it says which command to run.",
-  "connections.named.test": ". No tool pack skill is installed for it. Its test command shows the program and options: `{call}`. Change only what you need.",
+  "connections.named.noskill": ". No tool pack skill is installed for it.",
   "connections.renamed": "`harness servers` is now `harness connections`. This old name still works.",
   "connections.named.wrap": " Start every command with `harness as {alias} --`.",
   "desk.outbox.raw": "Raw command",

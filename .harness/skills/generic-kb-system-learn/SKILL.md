@@ -37,7 +37,7 @@ task-kind: kb
 6. **Ask the user once, for all that could not be read**, in one message:
    - per server you could not read: its name, its other names, its operating system, its services with their ports, and how a person gets in there;
    - with two servers in one environment: is one of them on its way out, or not in use yet? That one gets `status` (`retiring`, `coming`), and "Traps" says which replaces which;
-   - on the servers you did read: other names people or code use for them, without a port. A name that people dial (the server name where the connection has the host name, or the other way round) is an address of the connection: ask the user to add it to that connection under "Other addresses of this server" on the Servers page of the board, you do not change the connections. A name that is only said or written goes to `aliases`; other services the team uses there (a file share, a web site), with their ports;
+   - on the servers you did read: other names people or code use for them, without a port. A name that people dial (the server name where the connection has the host name, or the other way round) is an address of the connection: ask the user to add it to that connection as `other_hosts`: a connection of the team in `company/tools/connections.json` of the knowledge base, their own under Settings, Connections on the board ("Other addresses of this server"). You do not change the connections. A name that is only said or written goes to `aliases`; other services the team uses there (a file share, a web site), with their ports;
    - the system's full name (its `name`), what it is for (`what`), and what the team does on it;
    - which domains use it, each in which role: `source`, `processing` or `target`.
 

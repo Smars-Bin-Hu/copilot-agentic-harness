@@ -213,7 +213,21 @@ def check_domain(root: Path, folder: Path) -> Dict[str, Any]:
             hit = LOCAL_PATH.search(text)
             if hit:
                 errors.append(say("kb.local_path", file=path.relative_to(folder).as_posix(), found=hit.group(0)))
+    if data:  # a system the domain names has a folder under systems/, in the knowledge base or beside the domain (a task's DEV/)
+        errors += _systems().of_domain_errors(root, data, folder.resolve().parent.parent / _systems().FOLDER)
     return {"domain": folder.name, "objects": len(rows), "errors": errors, "warnings": warnings}
+
+
+def _cicd() -> Any:
+    from . import kbcicd  # it reads this module: loaded when asked for
+
+    return kbcicd
+
+
+def _systems() -> Any:
+    from . import kbsystems  # it reads this module: loaded when asked for
+
+    return kbsystems
 
 
 def check(root: Path, only: Optional[List[str]] = None) -> Dict[str, Any]:
@@ -224,6 +238,8 @@ def check(root: Path, only: Optional[List[str]] = None) -> Dict[str, Any]:
     results = [check_domain(root, known[name]) for name in wanted]
     if not only:
         results += [{"domain": name, "objects": 0, "errors": [say("kb.domain.folder_name")], "warnings": []} for name in domainskills.bad_names(root)]
+        results += _cicd().check(root)
+        results += _systems().check(root)
     errors = sum(len(item["errors"]) for item in results)
     return {
         "domains": len(wanted), "errors": errors,  # the domains checked (as every count of domains); a folder with a bad name is no domain, only its error is counted
@@ -340,7 +356,17 @@ def knowledge_for(root: Path, keys: List[str]) -> List[Dict[str, Any]]:
 
 def check_path(root: Path, folder: Optional[Path]) -> Dict[str, Any]:
     """`kb check --path`: one domain folder anywhere (a migration in a task's DEV/)."""
-    result = check_domain(root, folder.resolve()) if folder else {}
+    if folder is not None and not folder.is_dir():
+        raise KbError(say("kb.check.no_folder", folder=folder))
+    if folder is not None and (folder / "steps.jsonl").is_file() and folder.resolve().parent.name == "cicd":
+        raise KbError(say("kbcicd.whole_folder", folder=folder.resolve().parent))
+    if folder is not None and (folder / "system.json").is_file() and folder.resolve().parent.name == "systems":
+        raise KbError(say("kbsystems.whole_folder", folder=folder.resolve().parent))
+    cicd = folder is not None and folder.resolve().name == "cicd" and not (folder / DOMAIN_FILE).is_file()
+    if folder is not None and folder.resolve().name == "systems" and not (folder / DOMAIN_FILE).is_file():
+        result = _systems().check_folder(root, folder.resolve())
+    else:
+        result = _cicd().check_folder(root, folder.resolve()) if cicd else check_domain(root, folder.resolve()) if folder else {}
     result["exit_code"] = 1 if result.get("errors") else 0
     return result
 

@@ -12,11 +12,13 @@ The form is [the standard](../../.harness/contracts/kb/README.md); `harness kb c
 ## Reading, for a task
 
 1. Name the task's domain first (`harness task set-domain`; a name matches its folder in any case). No domain named: ask the user. Do not search several domains to guess.
-2. Read `domains/<d>/architecture.md`. Stop when it answers the question or lets you write the plan. `domain.yaml` (the commits it was learned at, boundaries, open questions) only when you need one of those.
+2. Start with the sheet of the domain: `task set-domain` answers with it (`overview`), and `harness kb domain <d>` gives it again (`harness kb domain` alone lists every domain, a line each). Each line of it ends in the command that goes deeper, where there is one. Go where it points: first `domains/<d>/architecture.md`. Stop when it answers the question or lets you write the plan. `domain.yaml` (the commits it was learned at, boundaries, open questions) only when you need one of those.
 3. Need an object: `harness kb show <id or name>` (several at once are fine) gives its card, its source, whether the source changed since and what is still not known about it. Do not open `objects/index.jsonl` or a card file for that. Never read a whole `objects/` folder, `discovery/`, or a folder of old RCAs.
 4. Need the code: open only the `sources` of that object (`<repo>/<path>`), with `task fetch` in a task. Code is evidence for DEV only; it says nothing certain about IST, UAT or PROD.
 5. Who else uses an object, in this domain or another: `harness kb near <id or name> --up --depth 2` answers from the repository map (`harness kb map`), not from other domains' pages.
-6. Each step deeper: write one line in the task's `LOG.md`: what was unknown, what you read, why the step before was not enough.
+6. How a change gets to an environment, what a release step does, whether it may run twice: `harness kb cicd`, then the one pipeline or step it names ([cicd.md](../../.harness/contracts/kb/cicd.md)). To say which stage reaches an environment, go by the server the answer gives each stage, never by the stage's name; "server not known" is told to the user as it is. Never read a `steps.jsonl` whole, nor anything in `_snapshots/`.
+7. Where something runs (a server, an environment, a port, how to get in): `harness kb system <code>`, with the code the sheet names (`harness kb system` alone lists every system); `--env ist` for one environment; `harness kb system <host name>` when all you have is a server name or an alias from code or a connection string ([systems.md](../../.harness/contracts/kb/systems.md)). Do not search the knowledge base files for it. A system the sheet calls not registered, or a domain whose sheet names none, is not learned yet: say so, do not guess its servers. What a server holds right now (is a job on, when it last ran) is not in the knowledge base: read it through a connection.
+8. Each step deeper: write one line in the task's `LOG.md`: what was unknown, what you read, why the step before was not enough.
 
 Run `harness kb stale --domain <d>` once at the start of a task that will change code or relies on cards for an answer. A card in `changed` or `gone` is history, not fact: check its source before you rely on it.
 
@@ -39,3 +41,4 @@ While you work, watch for knowledge that is **wrong** (the code or a run shows o
 - A source is `<repo>/<path inside the repository>`, never a path of one computer.
 - No secrets, connection strings, personal data, production rows or copied source code.
 - After a change: `harness kb check --domain <d>` until it reports no error.
+- A system (`systems/<code>/`: its servers, services and connections) is written in a task of kind `kb` with the skill `generic-kb-system-learn`, from the two templates of [systems.md](../../.harness/contracts/kb/systems.md): structure only, no state, no account. Then `harness kb check --path <task folder>/DEV/<knowledge base>/systems` until it reports no error, and name the system under `systems:` of the domains that use it.

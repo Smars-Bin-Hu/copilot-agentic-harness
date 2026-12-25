@@ -5,7 +5,7 @@ kept, so a team can see which files nobody reads and which a failed task never o
 
 A knowledge base is a repository registered with `knowledge_base: true` (target.json) or the folder `knowledge-base/`.
 What is seen: the paths of read and search tools, and paths written out in a terminal command (`cat knowledge-base/x.md`;
-after `cd <folder>` a name is also looked for in that folder), and the cards `harness kb show` printed, which its command does not name.
+after `cd <folder>` a name is also looked for in that folder), and the cards `harness kb show` and `harness kb cicd` printed, which the command does not name.
 What is not: a file a command reaches without naming it (`grep -r` over a folder names the folder, not each file).
 """
 
@@ -23,8 +23,8 @@ from .logs import read_lines, session_files
 READ_KINDS = ("read", "search", "terminal")
 MAX_PATHS = 20
 SKIPPED_PARTS = (".git",)
-SHOW = re.compile(r"\bkb\s+show\s")
-SHOWN_CARD = re.compile(r'"card": "([^"#]+)#')  # as `harness kb show` prints it
+SHOW = re.compile(r"\bkb\s+(?:show|cicd)\s")
+SHOWN_CARD = re.compile(r'"(?:card": "([^"#]+)#|from": "([^"]+/steps\.jsonl)")')  # as `harness kb show` and `harness kb cicd` print it
 MAX_ANSWER = 400_000  # characters of an answer looked through
 _WORDS = re.compile(r"""[^\s"'`;|&<>()=,]+""")
 
@@ -34,7 +34,7 @@ def named(event: HookEvent) -> List[str]:
     if event.tool_kind == "terminal" and event.command:
         found += [word for word in _WORDS.findall(event.command) if "/" in word or "\\" in word or "." in word]
         if SHOW.search(event.command):
-            found += list(dict.fromkeys(SHOWN_CARD.findall(event.tool_response[:MAX_ANSWER])))
+            found += list(dict.fromkeys((card or steps for card, steps in SHOWN_CARD.findall(event.tool_response[:MAX_ANSWER]))))
     return found
 
 

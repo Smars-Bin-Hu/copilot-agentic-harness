@@ -18,7 +18,9 @@ Find the connection first: `harness connections find <words>` (system and enviro
 
 ## Step-by-Step Workflows
 
+0. `harness kb cicd <definition>` first: when the pipeline was learned, it says what each step does and deploys, how the stages differ, and whether a step may run again. The user wants a pipeline learned, or a learned one refreshed: skill `ado-release-learn`. Go on with `ado` for what it does not say and for the live state.
 1. Not sure of the definition's name: `ado release-defs --name <part>`. `ado release-def <definition>` shows its artifacts, its stages in order, what starts each, the approvers, the steps of each stage (task groups unfolded; `--inputs` adds each step's inputs), the variables (names; `--values` for the values) and the variable groups.
+   - A large definition (many stages, long scripts): `ado release-steps <definition>` gives one overview where stages with the same steps are folded ("the same as DEV", or the few differences); then `--stage <stage>` for one stage's steps, and `--stage <stage> --step '#N'` for one step whole (its script, its inputs). `--stage <stage> --files` lists the files each step names, to find them in the repository. Step numbers `#N` are the same in every `ado` command.
 2. `ado releases <definition> --top 5`: each release with each environment's state (DEV:succeeded IST:rejected …).
 3. `ado release <id>`: its artifacts, each environment, who it waits for (a pending approval), every task with its state and time, and the errors of a failed one.
 4. A failed stage: `ado release-why <id> [--env <name>] --out .workspace/sandbox/tasks/<task>/RUNS/ADO`: each failed task, its errors, the log lines that name an error, the end of the log; the whole logs are kept in that folder. Record it as evidence (skill `generic-evidence-run`) and cite it. More of one log: `ado release-log <id> --env <name> --task <name> --grep <word>`. Tests the release ran: `ado release-tests <id> [--env <name>]`.

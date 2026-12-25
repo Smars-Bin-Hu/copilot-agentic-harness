@@ -4,6 +4,8 @@ The core rules are in [AGENTS.md](../AGENTS.md). This file adds what applies whi
 
 - At the top of every user prompt a hook injects the current session id and the rules. Do as they say.
 - For a task of a domain, read the knowledge base before the code, and note knowledge the code shows to be wrong, stale or missing: [knowledgebase.instructions.md](instructions/knowledgebase.instructions.md). The instructions there apply to every read of the knowledge base, not only to edits of its files.
+- A question about a pipeline or a release (how a file or an object gets to an environment, what a step does, whether it may run again): run `harness kb cicd` first. It says what was learned, per pipeline, step or object; the CI system has the live state.
+- A question about where something runs (a server, an environment, a port, how to get in): run `harness kb system <code>`, with the code the sheet of the domain names (`harness kb domain <domain>`; `harness task set-domain` answers with the same sheet). Do not search the knowledge base files for it. It says what was learned of the structure; what a server holds right now is read through a connection.
 
 ## After a hook refuses
 

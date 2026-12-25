@@ -204,10 +204,10 @@ def runs_wait(command: str) -> bool:
     return False
 
 
-# What an unattended session (core.unattended) may run of the harness: a list, no cleverness. Everything else is refused. The line itself is read by `strictline`, which asks here about each harness call of it.
+# What an unattended session (core.unattended) may run of the harness: a list, no cleverness. Everything else is refused. The gate asks here about each harness call of the line.
 UNATTENDED = frozenset({("task", "new"), ("task", "status"), ("task", "deliver"), ("task", "propose"), ("connections", "find"), ("skill", "show"), ("skill", "list")})
 UNATTENDED_KB = frozenset({"reads", "check", "cicd", "show", "stale", "near", "status"})  # the `kb` commands that only read
-# The options of each of those, by their full spelling. The line reader judges no path in the words of a harness call, so no option that names a file or a folder is here (`--path`, `--summary-file`).
+# The options of each of those, by their full spelling. Nobody judges a path in the words of a harness call, so no option that names a file or a folder is here (`--path`, `--summary-file`).
 UNATTENDED_OPTIONS = {
     ("task", "new"): "--kind --tier --domain --surface --session-id", ("task", "status"): "--task", ("task", "deliver"): "--task --summary --skipped --todo-open",
     ("task", "propose"): "--kind --text --why --from --surface --session-id", ("connections", "find"): "--session-id", ("skill", "show"): "", ("skill", "list"): "--domain --task --owner",

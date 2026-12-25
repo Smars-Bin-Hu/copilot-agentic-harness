@@ -631,7 +631,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const rested = (button) => { if (!button || !button.isConnected) return; if (button.dataset.was !== undefined) button.textContent = button.dataset.was; delete button.dataset.was; button.disabled = false; button.removeAttribute("aria-busy"); };
     // The same word for a call that is done: the control stays as pressed ("Working…") until its card or row is drawn again (the node goes), at most SETTLE_MS: between the outcome and the next drawing no old control is clickable. A
     // control the board's own code holds (serve.js `hold`) says so with `data-settle` and is given back there, after the mark.
-    const SETTLE_MS = 3000;
+    const SETTLE_MS = 3000 * Math.max(1, Number(DATA.pace) || 1);
     const afterSettled = (gone, then) => { if (typeof STORE === "undefined" || !STORE.on()) { then(); return; }  // a page with no store (a saved copy): as it always was
       const end = Date.now() + SETTLE_MS; const look = () => { if (gone() || Date.now() >= end) then(); else setTimeout(look, 150); }; look(); };
     const restWhenSettled = (button, after) => afterSettled(() => !button.isConnected, () => { rested(button); if (after) after(); });
@@ -640,7 +640,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     function holdAfterMark(button, task) {
       if (typeof STORE === "undefined" || !STORE.on() || button.getAttribute("aria-busy") === "true") return;
       let painted = false;
-      const end = Date.now() + 90000;
+      const end = Date.now() + 90000 * Math.max(1, Number(DATA.pace) || 1);
       const look = () => {
         if (!button.isConnected || Date.now() > end) return;
         const marks = STORE.marks(task), live = marks.some((one) => STORE.live(one));
@@ -882,11 +882,11 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (!codes.length) return Promise.reject(new Error(t("super.act.dismiss.none")));
       return Promise.all(codes.map((code) => ACTIONS.call("/api/act", {action: "dismiss action", task, step: "act", code, reason: "", note: ""}, {act: "dismiss", key: code})));  // 1.9.2 (N5): each call is held on its own and they go together (no reason, as the task page's "No reason"); a chain would wait for the end of each hold
     }
-    // The resume of a send chain: the board's own call, then wait (15 s at most) until the row is not paused any more.
+    // The resume of a send chain: the board's own call, then wait (15 s at most, grown on a slow computer) until the row is not paused any more.
     async function resumeStep(task) {  // 1.9.2 (N5): `hold: false`, a step of a chain: the next one waits for it, so it is not held
       try { await ACTIONS.call("/api/act", {action: "resume", task, step: "act", hold: false}, {act: "resume"}); } catch (error) { return {ok: false, text: (error && error.message) || String(error)}; }
       SERVE.done(); poll();
-      for (let tries = 0; tries < 30; tries++) {
+      for (let tries = 0; tries < 30 * Math.max(1, Number(DATA.pace) || 1); tries++) {
         const row = (rowsOf() || []).find((one) => one.name === task || one.task === task);
         if (row && !row.paused_since) return {ok: true};
         await sleep(500);
@@ -1178,7 +1178,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const head = String(text).trim().slice(0, 60);
       let tries = 0;
       const look = () => {
-        if (!state.box.isConnected || ++tries > 30) return;
+        if (!state.box.isConnected || ++tries > 30 * Math.max(1, Number(DATA.pace) || 1)) return;
         SERVE.post("/api/live", {task: rowFor(task).task || task}).then((answer) => {
           const items = (answer && answer.live && answer.live.items) || [];
           if (items.some((one) => one && one.k === "me" && String(one.shown || one.text || "").includes(head))) { state.got.add(at); actDraw(state); emit(); return; }
@@ -2600,7 +2600,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         button.addEventListener("click", () => {
           let tries = 0;
           const look = setInterval(() => {  // the board draws the new state after its own call: the line tells when the task is back
-            if (++tries > 14 || !button.isConnected) { clearInterval(look); return; }
+            if (++tries > 14 * Math.max(1, Number(DATA.pace) || 1) || !button.isConnected) { clearInterval(look); return; }
             const row = (rowsOf() || []).find((one) => one.name === task || one.task === task);
             if (row && !row.paused_since) { clearInterval(look); if (after) after(t("super.direct.resumed", {task})); }
           }, 500);

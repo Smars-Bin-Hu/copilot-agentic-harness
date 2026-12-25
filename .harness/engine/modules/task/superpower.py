@@ -20,6 +20,8 @@ import threading
 import time
 from typing import Any, Callable, Dict, List, Optional
 
+from core import pace
+
 from . import superspare
 
 OFF, OPENING, ON, CLOSING = "off", "opening", "on", "closing"
@@ -127,7 +129,7 @@ class Power:
     def _open(self) -> None:
         brain = self.brain
         self._mark("agent", "doing")
-        if not self._wait(self._ready, AGENT_WAIT):
+        if not self._wait(self._ready, pace.scaled(AGENT_WAIT)):
             self._mark("agent", "failed")
             for key in OPEN_STEPS[1:]:
                 self._mark(key, "skip")
@@ -150,7 +152,7 @@ class Power:
         if rec.get("chat"):
             brain.link.super_watch(rec["session"], rec["chat"])
             brain.watched = rec["chat"]
-            read = self._wait(lambda: isinstance((brain.link.super_view() or {}).get("state"), dict), BIND_WAIT)
+            read = self._wait(lambda: isinstance((brain.link.super_view() or {}).get("state"), dict), pace.scaled(BIND_WAIT))
             self._mark("chat", "done", "bound" if read else "late")
         else:
             self._mark("chat", "skip", "first")
@@ -172,7 +174,7 @@ class Power:
             kept = None
         if kept is not None:
             brain.link.super_spare_watch(kept["session"], kept["chat"])
-            if self._wait(lambda: isinstance((look() or {}).get("state"), dict), BIND_WAIT):
+            if self._wait(lambda: isinstance((look() or {}).get("state"), dict), pace.scaled(BIND_WAIT)):
                 return ("done", "bound")
             superspare.save(brain.root, None)  # the host does not give it any more: a new one is made
         try:

@@ -17,7 +17,7 @@
 "use strict";
 
 const ACTIONS = (function () {
-  const WAIT_MS = 150000;  // no word from the server for this long: the call is told as lost (it may have gone through: the person is asked to look)
+  const WAIT_MS = 150000 * Math.max(1, Number(DATA.pace) || 1);  // no word from the server for this long (grown on a slow computer, as `SERVE.call`): the call is told as lost (it may have gone through: the person is asked to look)
   const hex = () => {
     let out = "";
     if (typeof crypto !== "undefined" && crypto.getRandomValues) for (const n of crypto.getRandomValues(new Uint8Array(8))) out += (n < 16 ? "0" : "") + n.toString(16);

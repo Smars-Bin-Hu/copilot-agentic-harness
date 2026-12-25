@@ -52,7 +52,7 @@ HOOK_TESTS = (
     "test_autorun_hooks", "test_taskrules", "test_connections", "test_connection_find",
     "test_gate_unseen", "test_gate_ssis", "test_longjobs", "test_netdrives", "test_testmd",
     "test_readers", "test_taskagents", "test_rewind", "test_health", "test_wait", "test_evidence", "test_taskfork", "test_evalcheck", "test_kbstatus", "test_c12_fc", "test_autorun_spend", "test_subagents", "test_testdefects", "test_taskinbox",
-    "test_jobwatch", "test_ado_pr", "test_ado_pipelines", "test_writepass", "test_assisted", "test_checker", "test_checker_credits", "test_ado_steps", "test_ado_defview", "test_ado_defhistory", "test_ado_defedit", "test_ado_why", "test_git_card", "test_terminal_card", "test_approvedrun", "test_fixkind", "test_waitforeground", "test_wrongcode", "test_page_contradictions", "test_promote_push", "test_standardscheck", "test_workerpick", "test_ado_notes", "test_ticket_notes",
+    "test_jobwatch", "test_ado_pr", "test_ado_pipelines", "test_writepass", "test_assisted", "test_checker", "test_checker_credits", "test_ado_steps", "test_ado_defview", "test_ado_defhistory", "test_ado_defedit", "test_ado_why", "test_git_card", "test_terminal_card", "test_approvedrun", "test_fixkind", "test_waitforeground", "test_wrongcode", "test_page_contradictions", "test_promote_push", "test_standardscheck", "test_workerpick", "test_ado_notes", "test_ticket_notes", "test_reach",
     "test_unattended",  # smars-beta: the gate and the task hooks of a session with nobody at the screen (core.unattended)
     "test_eventflow",  # smars-beta: one event from the board to the delivered result: the prompt, the writes, the refusals and the Stop of a marked session
 )
@@ -63,6 +63,7 @@ EXCLUDED: Dict[str, str] = {
     "test_v197_be": "1.9.7: a held call after a Stop, the stop's file name, spend by model and the review header; it inherits the accept test class, but no hook judgement is tested",
     "test_autorun_gate": "1.9.6 (step 2): the relay and the Start order with a fake link and a fake guard; it inherits the autorun test class, but no hook judgement is tested",
     "test_barrier": "1.9.6 (step 1): the order of a compaction and the messages behind it on a fake link; no hook judgement is tested",
+    "test_promote_delete": "it opens tasks only to delete them and to read the promote plan, on the command line; the agent hooks it sends (26 calls) are the set-up of those tasks, nothing it tests is a judgement",
     "test_offwork_line": "1.9.5 (step 12b): it opens tasks only to pause and take them back (tasklife.offwork / onwork); the agent hooks it sends are the task-creation prompt, nothing it tests is a judgement",
     "test_boardnumbers": "1.9.2 (U6): it writes Copilot session records and hook logs as fixtures for the numbers window; no call is judged, so there is nothing to compare",
     # time: minutes alone, with the service and the hook process both judging every call
@@ -105,7 +106,6 @@ EXCLUDED: Dict[str, str] = {
     # not routed: these send their calls another way, so the service cannot be asked about the same ones here
     "test_copilot_sdk": "calls `hook.process` in its own process (the recorded Copilot payloads), not the hook process",
     "test_hookserve": "its subject is the service itself: it builds its own services and clients, and sends its calls by `hook.answer` and `run_script(HOOK, ...)`",
-    "test_once": "its subject is the scope of one judgment (`core/once.py`): it wraps `hook.process` to see whether the scope is open, which says nothing through the service",
     "test_hookconcurrent": "its subject is judgments at once in the service: it has its own service and its own comparison (one session after another against all at once), and sends its calls by `hook.answer` and `hookclient.ask`",
     "test_hooktimes": "its subject is the stage times of the record: it runs `launch.py` and `hook.answer` itself, with a lock held or the engine changed under the service",
     "test_once": "its subject is the scope of once.judgment: it calls `hook.answer` in its own process to see what is worked out once per judgment",

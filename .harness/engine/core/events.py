@@ -46,7 +46,8 @@ class HookEvent:
     is_search: bool = False
     subagent_target: str = ""
     subagent_prompt: str = ""
-    agent_id: str = ""
+    agent_id: str = ""  # on a call of a subagent: its own id, which is its session id (Copilot since 2026-11; "" before)
+    parent_agent_id: str = ""  # the session that started it
     # The id Copilot gave this tool call ("" when the payload has none): the same id is in the chat the board reads, so a held call, the gate's record and the line on the page are one call by it, not by their text.
     call_id: str = ""
     agent_type: str = ""

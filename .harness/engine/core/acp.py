@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
-from . import procrun
+from . import pace, procrun
 
 PROTOCOL = 1
 MIN_VERSION = (1, 0, 121)  # the version the spikes ran on: older ones were not checked
@@ -34,6 +34,7 @@ DEFAULT_PROVIDERS = "~/.config/harness-byok/providers.json"
 EXTENSION_FLAG = "--allow-tool=extension-permission-access(project:harness)"
 CALL_TIMEOUT = 60.0
 VERSION_TIMEOUT = 25.0
+GROWS = ("initialize", "session/new", "session/load", "session/list")  # calls that start or read something: their limit grows on a slow computer. A setting is not among them: it is asked while the link is held, and a Stop would wait behind it
 LINES_KEPT = 200  # lines of stderr kept for a failure's reason
 LINE_MAX = 64 * 1024 * 1024  # a line longer than this is dropped (a broken process must not fill the memory)
 STOP_GRACE = 3.0
@@ -94,7 +95,7 @@ def parse_version(text: str) -> Optional[Tuple[int, int, int]]:
 def version_of(command: str, run: Callable[..., Any] = procrun.run) -> str:
     """`copilot --version` as `1.0.121`, or "" when it does not answer."""
     try:
-        done = run([command, "--version"], timeout=VERSION_TIMEOUT, capture_output=True, text=True)
+        done = run([command, "--version"], timeout=pace.scaled(VERSION_TIMEOUT), capture_output=True, text=True)
     except (OSError, subprocess.SubprocessError):
         return ""
     found = parse_version((getattr(done, "stdout", "") or "") + " " + (getattr(done, "stderr", "") or ""))
@@ -250,6 +251,8 @@ class Agent:
             with self._state:
                 self._waiting.pop(mine, None)
             raise
+        if timeout is not None and method in GROWS:
+            timeout = pace.scaled(timeout)
         if not entry["event"].wait(timeout):
             with self._state:
                 self._waiting.pop(mine, None)

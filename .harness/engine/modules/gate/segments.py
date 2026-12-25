@@ -249,7 +249,7 @@ def gate_reads(text: str, systems: Dict[str, Any], root: Any, cwd: str = "", pow
     commands = _commands(text)
     if not commands:
         return False
-    owned = False
+    owned = listed = False
     for tokens in commands:
         tokens = external._setting_words(tokens)  # noqa: SLF001
         if not tokens or all(_is_environment(token) for token in tokens):
@@ -270,7 +270,10 @@ def gate_reads(text: str, systems: Dict[str, Any], root: Any, cwd: str = "", pow
                 continue
             return False
         if plainread._command(tokens, Path(str(root)), cwd):  # noqa: SLF001 - one command of the read list
+            listed = True
             continue
+        return False
+    if listed and plainread.misread(text):  # the read list vouches for a command only in a text every shell reads as this reader does
         return False
     if owned:  # (A10) a pack's call writes its output only into the workspace (`> ~/.bashrc` is not sure)
         return plainread._redirects_ok(text, Path(str(root)), cwd)  # noqa: SLF001

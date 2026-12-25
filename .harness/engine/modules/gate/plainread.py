@@ -31,26 +31,53 @@ _REDIRECT = re.compile(r"(\d*|&)(>>?|>\|)\s*(&?[^\s;|&)]*)")  # the target ends 
 _SED_WRITES = re.compile(r"(?:^|[;{}\s/])[wWe](?:\s|$)|(?:^|[;{}\s])[wW]\s*\S")
 
 
-def _unquoted(text: str) -> str:
-    """The text with what is inside quotes taken out (the quotes stay, empty)."""
-    out: List[str] = []
+def _outside(text: str) -> List[bool]:
+    """For each character, True when it stands outside quotes (a quote itself does)."""
+    out: List[bool] = []
     quote = ""
     for char in text:
-        if quote:
-            if char == quote:
-                quote = ""
-                out.append(char)
-            continue
-        if char in "\"'":
-            quote = char
-        out.append(char)
-    return "".join(out)
+        out.append(not quote or char == quote)
+        quote = ("" if char == quote else quote) if quote else (char if char in "\"'" else "")
+    return out
+
+
+def _unquoted(text: str) -> str:
+    """The text with what is inside quotes taken out (the quotes stay, empty)."""
+    return "".join(char for char, kept in zip(text, _outside(text)) if kept)
+
+
+_WORD_END = "\r\n;&|()<>"
+_STUCK = re.compile(r"(?:^|(?<=[\s;&|()<>]))([^\s;&|()<>]*)[<>]")  # the word a redirection is stuck to
+_QUOTED_WORD = re.compile(r'(?<!\\)\\"[A-Za-z0-9_%:.,=/+-]*\\"')  # `\"alias\"`: two escaped quotes around letters. Read as two quote characters or as two ends of a string, the words of the line are the same
+
+
+def misread(text: str) -> bool:
+    """True when a shell may read the text another way than this reader does: it is then no plain read. A backslash before a quote with more text behind it (the string ends there for one shell and
+    not for another: `dir "D:\\x\\" | ...`), but for a `_QUOTED_WORD` (`grep "\\"alias\\"" x.json`). A backslash outside quotes before a character that ends a command or a word (`find . -name x\\;echo -delete`
+    is one command to bash, with `-delete`). A word stuck to a redirection that is no plain stream number (`uniq a "9">x`, `uniq a *>x`: to bash the word is a file `uniq` writes).
+    A backslash before a blank is read by `_command` (both ways) and by `_redirects_ok`."""
+    text = join_lines(text)
+    outside = _outside(text)
+    paired = {index for found in _QUOTED_WORD.finditer(text) for index in (found.start(), found.end() - 2)}
+    for index, char in enumerate(text):
+        if char == "\\" and index not in paired:
+            after = text[index + 1:index + 2]
+            if (after in ("'", '"') and text[index + 2:].strip()) or (outside[index] and after and after in _WORD_END):
+                return True
+    for found in _STUCK.finditer(text):
+        word = found.group(1)
+        bare = word.replace('"', "").replace("'", "")
+        if outside[found.end() - 1] and (word == "*" or ((word != bare or not word.isascii()) and (bare.isdigit() or bare == "*"))):
+            return True
+    return False
 
 
 def _redirects_ok(text: str, root: Any = None, cwd: str = "") -> bool:
     """No output into a file; with `root`, a plain file inside the workspace is allowed too."""
     for found in _REDIRECT.finditer(_unquoted(text)):
         target = found.group(3)
+        if target.endswith("\\"):  # the name goes on behind an escaped blank (`> a\ ../../x`): not read
+            return False
         if target not in ("/dev/null", "&1", "&2", "$null", "nul", "NUL") and not (found.group(1) == "&" and target.startswith("/dev/null")) and not (root is not None and _inside(target, root, cwd)):
             return False
     return True
@@ -72,7 +99,7 @@ def _git(words: List[str]) -> bool:
     if not rest:
         return False
     sub, args = rest[0], rest[1:]
-    if any(arg.startswith("--output") or arg.startswith("--ext-diff") for arg in args):
+    if any(arg.startswith("--output") or _long(arg, "output", "ext-diff") for arg in args):  # also cut short: `--ext`, `--out=x`
         return False
     if sub in GIT_READS:
         return not (sub == "reflog" and args[:1] and args[0] in ("expire", "delete"))
@@ -88,7 +115,32 @@ def _git(words: List[str]) -> bool:
     return False
 
 
+_SED_OPTION = re.compile(r"-(?:[nErsuz]+e?|e|-(?:quiet|silent|regexp-extended|expression|null-data|separate|unbuffered|posix|help|version))$")
+
+
 def _command(words: List[str], root: Path, cwd: str) -> bool:
+    """One command of the read list. A word with a backslash is read both ways: as written (PowerShell: `DEV\\a.sql` is a path) and as bash reads it (`-d\\elete` is `-delete`, `a\\ b` is one word).
+    An option that writes or runs is found however it is spelled: joined behind other letters (`sort -ro out`), with its value in the same word (`-oout`), or its long name cut short (`--out=x`)."""
+    bash: List[str] = []
+    glued = False
+    for word in words:
+        lone = (len(word) - len(word.rstrip("\\"))) % 2 == 1  # an escaped blank came next: bash goes on with the same word
+        text = re.sub(r"\\(.)", r"\1", word[:-1] if lone else word)
+        if glued:
+            bash[-1] += " " + text
+        else:
+            bash.append(text)
+        glued = lone
+    return _listed(words, root, cwd) and (bash == words or _listed(bash, root, cwd))
+
+
+def _long(arg: str, *names: str) -> bool:
+    """Is the word one of these long options, whole or cut short (`--out=x` is `--output=x` to a program that takes a name by its start)?"""
+    word = arg.split("=", 1)[0]
+    return len(word) > 2 and word.startswith("--") and any(name.startswith(word[2:]) for name in names)
+
+
+def _listed(words: List[str], root: Path, cwd: str) -> bool:
     while words and re.match(r"^[A-Za-z_]\w*=", words[0]):
         if "$" in words[0]:
             return False
@@ -110,7 +162,7 @@ def _command(words: List[str], root: Path, cwd: str) -> bool:
         paths = [arg for arg in args if not arg.startswith("-")]
         return bool(paths) and all(arg in ("-p", "--parents", "-v") for arg in args if arg.startswith("-")) and all(_inside(path, root, cwd) for path in paths)
     if program == "gh":  # (A10) `gh issue list`: a read of the issues, unless it opens a browser
-        return args[:2] == ["issue", "list"] and not any(arg in ("-w", "--web") for arg in args)
+        return args[:2] == ["issue", "list"] and not any(arg.startswith(("-w", "--web")) for arg in args)
     if program == "command":
         return args[:1] == ["-v"]
     if program not in READS:
@@ -118,19 +170,19 @@ def _command(words: List[str], root: Path, cwd: str) -> bool:
     if program == "find":
         return not any(arg in ("-delete", "-exec", "-execdir", "-ok", "-okdir") or arg.startswith("-fprint") or arg == "-fls" for arg in args)
     if program == "sed":
-        return not any(arg.startswith("-i") or arg.startswith("--in-place") for arg in args) and not any(_SED_WRITES.search(arg) for arg in args if not arg.startswith("-"))
+        return all(_SED_OPTION.match(arg) if arg.startswith("-") else not _SED_WRITES.search(arg) for arg in args)  # only the options known to read, whole: `-ni`, `-i.bak`, `-e'w out'`, `--in-p` and `-f prog` are not
     if program in ("awk", "gawk"):
-        return not any(mark in " ".join(args) for mark in ("system", "|", ">", "getline")) and not any(re.match(r"-[fiE]|--(?:file|include|exec|load)", arg) for arg in args)  # (A10) `-f prog`, `-i inplace`
+        return not any(mark in " ".join(args) for mark in ("system", "|", ">", "getline")) and not any(re.match(r"-[bcCghLMnNOPrsStV]*[fiEl]", arg) or _long(arg, "file", "include", "exec", "load") for arg in args)  # (A10) `-f prog`, `-i inplace`, also behind letters that take no value (`-bf prog`)
     if program == "sort":
-        return not any(arg == "-o" or arg.startswith(("--output", "--compress-program")) for arg in args)
+        return not any(re.match(r"-[bdfgiMhnRrVcCmsuz]*o", arg) or _long(arg, "output", "compress-program") for arg in args)  # `-o out`, `-ro out`, `-oout`, `--out=x`, `--compress-program`
     if program == "uniq":  # (A10) `uniq in out` writes out
         return len([arg for arg in args if not arg.startswith("-")]) <= 1
     if program == "tree":  # (A10) `tree -o out` writes out
-        return not any(arg.startswith(("-o", "--output")) for arg in args)
+        return not any(re.match(r"-[^-]*o", arg) or _long(arg, "output") for arg in args)  # its one-dash words are all letters: `-ao out` too
     if program == "rg":
         return not any(arg.startswith("--pre") for arg in args)
     if program == "date":
-        return not any(arg in ("-s", "--set") or arg.startswith("--set") for arg in args)
+        return not any(re.match(r"-[uRjn]*s", arg) or _long(arg, "set") for arg in args)  # `-s`, `-us`, `-s<time>`, `--se=`
     if program in ("printenv", "env"):
         return not args or program == "printenv"
     return True
@@ -146,9 +198,12 @@ def _block_ok(found: "re.Match[str]") -> bool:
 
 def unblocked(command: str) -> Optional[str]:
     """The line with the two known blocks taken out, or None when it holds any other script block, group or brace."""
-    if any(not _block_ok(found) for found in _BLOCKS.finditer(command)):
+    outside = _outside(command)
+    blocks = [found for found in _BLOCKS.finditer(command) if outside[found.start()]]  # a `where{...}` that starts inside a string is the string's text, and what it would take out may hold commands
+    if any(not _block_ok(found) for found in blocks):
         return None
-    command = _BLOCKS.sub(lambda found: found.group(1), command)
+    for found in reversed(blocks):
+        command = command[:found.start()] + found.group(1) + command[found.end():]
     return None if re.search(r"[{}]", _unquoted(command)) else command
 
 
@@ -159,7 +214,7 @@ def plain(command: Any, root: Any, cwd: str = "") -> bool:
     if command is None:
         return False
     text = join_lines(command)
-    if any(mark in text for mark in _UNSAFE_TEXT) or not _redirects_ok(text):
+    if any(mark in text for mark in _UNSAFE_TEXT) or misread(text) or not _redirects_ok(text):
         return False
     try:
         segments = split_segments(text, plain=True)

@@ -314,6 +314,55 @@ class StateTests(unittest.TestCase):
         state.track_before(data, self.event("SubagentStop", agent_id="child-session", agent_type="reviewer"))
         self.assertEqual(data["subagents"]["active"], [])
 
+    def claim(self, root: Path, prompt: str, session: str, agent_id: str = "", parent: str = "") -> Any:
+        event = self.event("UserPromptSubmit", prompt=prompt)
+        event.session_id, event.agent_id, event.parent_agent_id = session, agent_id, parent
+        return state.claim_child(root, "vscode", event)
+
+    def parent_state(self, root: Path, name: str, task: str, *entries: Any) -> Path:
+        data = state.new_state("vscode", name)
+        data["active_task"] = task
+        data["subagents"]["pending_prompts"].append({"prompt": "read the file", "agent": "reviewer", "at": time.time()})
+        for copilot_id, age in entries:
+            data["subagents"]["active"].append({"agent_id": f"reviewer@{age}", "agent_type": "reviewer", "at": time.time() - age, "awaiting_child": True, **({"copilot_id": copilot_id} if copilot_id else {})})
+        path = state.state_path(root, "vscode", name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return path
+
+    def test_a_subagent_is_linked_by_the_ids_copilot_gives_and_never_by_the_time(self) -> None:
+        """(2026-12-25) Its first prompt names its own id and its parent. However late it comes, and whatever other chat has just started a subagent, it gets the task of its own parent."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            mine = self.parent_state(root, "p1", "tasks/one", ("kid-a", 900), ("kid-b", 900))
+            self.parent_state(root, "p2", "tasks/two", ("kid-c", 0))
+            self.assertEqual(self.claim(root, "read the file", "kid-b", "kid-b", "p1"), {"parent_session_id": "p1", "active_task": "tasks/one"})
+            entries = json.loads(mine.read_text(encoding="utf-8"))["subagents"]["active"]
+            self.assertEqual([(item["awaiting_child"], item.get("child_session_id")) for item in entries], [(True, None), (False, "kid-b")])
+            self.assertIsNone(self.claim(root, "read the file", "my-chat"))  # a chat the person opens in that moment, even with the same words
+            self.parent_state(root, "p1", "tasks/one")  # the parent stopped first and its list is empty: a subagent in the background runs on
+            self.assertEqual(self.claim(root, "x", "kid-a", "kid-a", "p1"), {"parent_session_id": "p1", "active_task": "tasks/one"})
+            self.assertEqual(self.claim(root, "x", "kid-c", "kid-c"), {"parent_session_id": "p2", "active_task": "tasks/two"})  # its id only
+            self.assertIsNone(self.claim(root, "read the file", "kid-d", "kid-d", "no-such-chat"))
+            mine.write_text("{", encoding="utf-8")
+            self.assertIsNone(self.claim(root, "read the file", "kid-a", "kid-a", "p1"))
+
+    def test_a_copilot_that_gives_no_id_is_guessed_as_before(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for age, linked in ((5, True), (15, False)):
+                self.parent_state(root, "p1", "tasks/one", ("", age))
+                self.assertEqual(bool(self.claim(root, "read the file", "kid")), linked, age)
+
+    def test_a_stop_takes_the_entry_of_its_own_id(self) -> None:
+        data = state.new_state("vscode", "s")
+        for name in ("kid-a", "kid-b"):
+            state.track_before(data, self.event("SubagentStart", agent_type="reviewer", agent_id=name))
+        state.track_before(data, self.event("SubagentStop", agent_type="reviewer", agent_id="kid-b"))
+        self.assertEqual([item["copilot_id"] for item in data["subagents"]["active"]], ["kid-a"])
+        state.track_before(data, self.event("SubagentStop", agent_type="reviewer", agent_id="kid-x"))  # not one of these
+        self.assertEqual(len(data["subagents"]["active"]), 1)
+
     def test_a_stop_removes_one_entry_per_call(self) -> None:
         data = state.new_state("vscode", "s")
         state.track_before(data, self.event("SubagentStart", agent_type="reviewer"))

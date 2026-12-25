@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "code": "<CODE>",
+  "name": "<the system's full name>",
+  "what": "<one sentence: what the system is for>",
+  "updated": "<YYYY-MM-DD>",
+  "generated_by": "<skill and harness version>",
+  "servers": [
+    {
+      "env": "<dev | ist | qat | prod>",
+      "name": "<the machine's own name>",
+      "os": "<the operating system, without its build>",
+      "level": "<verified | supported>",
+      "evidence": "<what it was read from, or who said it (a role)>",
+      "services": [
+        {"connections": ["<alias>"], "version": "<product and main version>", "what": "<one sentence: what the system uses it for>"},
+        {"kind": "<one word>", "port": 0, "what": "<one sentence: a service with no connection>"}
+      ]
+    }
+  ]
+}

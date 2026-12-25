@@ -100,6 +100,7 @@ def parse(payload: Dict[str, Any]) -> HookEvent:
     event.tool_response = _result_text(payload)
     event.error = common.text(payload.get("error"))
     event.agent_id = common.text(payload.get("agent_id"))
+    event.parent_agent_id = common.text(payload.get("parent_agent_id"))
     event.call_id = common.text(payload.get("tool_use_id") or payload.get("toolCallId"))[:200]
     event.agent_type = common.text(payload.get("agent_type") or payload.get("agentName"))
     event.checker = event.event in ("SubagentStart", "SubagentStop") and CHECKER_AGENT in (payload.get("agentDisplayName"), payload.get("agent_display_name"))

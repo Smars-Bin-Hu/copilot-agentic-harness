@@ -1792,7 +1792,7 @@
   const openedCalls = new Map();  // the same, for a call whose connection was opened from its card: {at, how, title, names}
   const TELL_MINUTES = 10;  // the approval's life (git.approval_minutes by default)
   const TOLD = ["wait", "message", "steer"];  // the agent has it
-  const LOCAL_MS = 8000;  // a call decided on this page and not listed by the server this long has run, or ran out
+  const LOCAL_MS = 8000 * Math.max(1, Number(DATA.pace) || 1);  // a call decided on this page and not listed by the server this long has run, or ran out
   const stampedCodes = new Set();  // the stamp of a code pops once
   const tellingNow = new Map();  // code -> when the card's button asked the board to tell the agent, until the server says so
   // The × of the card (1.7.42): the person does not want it, so the card goes. Only the card: the approval stands until it is used or runs out. Kept in this browser, per task,

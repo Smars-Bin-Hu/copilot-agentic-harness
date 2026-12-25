@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from . import messages, procenv, winnet
+from . import messages, pace, procenv, winnet
 from .paths import utc_now
 
 TYPE = "netdrive"
@@ -228,7 +228,7 @@ def host_lacks(root: Path, kept: Dict[str, Any], alias: str, drive: Dict[str, An
     start, own = str((host.get("_start") or {}).get("at") or ""), host.get(alias) or {}
     if not (_apart(root) if apart is None else apart) or _host_has(kept, alias, drive) or not identity(root, alias).get("password"):  # no sign-in saved: the helper cannot connect it (`nosignin`)
         return ""
-    if str(((kept.get("asked") or {}).get(alias) or {}).get("at") or "") > start or (start and "_seen" not in host and _age(start) < STARTING_SECONDS):
+    if str(((kept.get("asked") or {}).get(alias) or {}).get("at") or "") > start or (start and "_seen" not in host and _age(start) < pace.scaled(STARTING_SECONDS, root)):
         return "wait"
     if str(own.get("at") or "") < start:  # what a session before this one met
         own = {}
@@ -316,7 +316,7 @@ def connect(root: Path, alias: str, where: str = "board", net: Any = None, secon
     """Put a saved drive on its letter in this logon session, with its own account. One word back: ok, already, taken (the letter points elsewhere: left alone), nosignin,
     denied, other-account, down, noaccess, failed, none. What happened is kept (`record`). The password is read here and goes to Windows only."""
     net = net or winnet.backend()
-    seconds = CONNECT_SECONDS if seconds is None else seconds
+    seconds = pace.scaled(CONNECT_SECONDS, root) if seconds is None else seconds
     drive = saved(root).get(alias)
     if net is None or not drive:
         return "none"
@@ -450,8 +450,8 @@ def attach(root: Path, where: str, only: Optional[List[str]] = None, account: st
     if only or account:
         wanted = [alias for alias, drive in saved(root).items() if (not only or drive["letter"] in [winnet.letter_of(one) for one in only])
                   and (not account or identity(root, alias).get("account", "").lower() == account.lower())]
-    started = time.monotonic()
-    out = connect_many(root, where, wanted, net, max(1.0, min(CONNECT_SECONDS, limit / max(1, len(wanted if wanted is not None else saved(root))))), also)
+    started, limit = time.monotonic(), pace.scaled(limit, root)
+    out = connect_many(root, where, wanted, net, max(1.0, min(pace.scaled(CONNECT_SECONDS, root), limit / max(1, len(wanted if wanted is not None else saved(root))))), also)
     if time.monotonic() - started < limit:
         try:
             letters = net.letters()
@@ -529,10 +529,10 @@ _ANSWER = re.compile(r"harness-drive-code (-?\d+) ([01])")
 
 def _open(net: Any, remote: str, account: str, password: str) -> Tuple[int, bool]:
     """Connect with no letter, open the folder once, let go: (Windows' code, the folder was what did not open in time)."""
-    code = net.connect("", remote, account, password, TEST_SECONDS)
+    code = net.connect("", remote, account, password, pace.scaled(TEST_SECONDS))
     slow = False
     if code == winnet.OK:
-        code = net.look(remote, LOOK_SECONDS)
+        code = net.look(remote, pace.scaled(LOOK_SECONDS))
         slow = code == winnet.TIMEOUT
         net.cancel(remote)
     return code, slow
@@ -551,7 +551,7 @@ def _open_apart(root: Path, net: Any, remote: str, sign: Dict[str, str]) -> Opti
     """The same test in a sign-in session of the account's own, as the board's chats have one: Windows allows one account per server in each session, so the drive the person has stays as it is.
     None when the session could not be started or said nothing: the caller then reports the conflict. The password goes to Windows only, the folder in a variable."""
     line = subprocess.list2cmdline([sys.executable, str(Path(__file__).resolve().parents[1] / "cli.py"), "drives", "attach", "--open"])
-    code, text = net.apart(sign["account"], sign["password"], line, root, {OPEN_VAR: remote}, TEST_SECONDS + LOOK_SECONDS)
+    code, text = net.apart(sign["account"], sign["password"], line, root, {OPEN_VAR: remote}, pace.scaled(TEST_SECONDS + LOOK_SECONDS, root))
     if code is None and text.startswith("no answer"):
         return winnet.TIMEOUT, False
     found = _ANSWER.search(text or "")
@@ -605,7 +605,7 @@ def test(root: Path, share: str, sign: Dict[str, str], net: Any = None) -> Dict[
         why = say("drives.test.wall.disk", disk=disk.group(1), server=server_of(remote)) if disk else say("drives.test.wall")
         return {"state": "failed", "why": why, "who": "", "seconds": seconds, "code": code, "wall": True}
     if slow:
-        return {"state": "down", "why": say("drives.test.slow", server=server_of(remote), seconds=int(LOOK_SECONDS)), "who": "", "seconds": seconds, "code": code, "timeout": int(LOOK_SECONDS)}
+        return {"state": "down", "why": say("drives.test.slow", server=server_of(remote), seconds=int(pace.scaled(LOOK_SECONDS))), "who": "", "seconds": seconds, "code": code, "timeout": int(pace.scaled(LOOK_SECONDS))}
     if said == "ok":
         return {"state": "ok", "why": "", "who": sign["account"], "seconds": seconds, **({"keeps": keeps} if keeps else {})}
     if said == "other-account":
@@ -613,7 +613,7 @@ def test(root: Path, share: str, sign: Dict[str, str], net: Any = None) -> Dict[
     if said == "denied":
         return {"state": "denied", "why": say("drives.test.denied"), "who": "", "seconds": seconds, "code": code}
     if said == "down":
-        return {"state": "down", "why": say("drives.test.down", server=server_of(remote)), "who": "", "seconds": seconds, "code": code, **({"timeout": int(TEST_SECONDS)} if code == winnet.TIMEOUT else {})}
+        return {"state": "down", "why": say("drives.test.down", server=server_of(remote)), "who": "", "seconds": seconds, "code": code, **({"timeout": int(pace.scaled(TEST_SECONDS))} if code == winnet.TIMEOUT else {})}
     return {"state": "failed", "why": say("drives.test.failed", code=code), "who": "", "seconds": seconds, "code": code}
 
 

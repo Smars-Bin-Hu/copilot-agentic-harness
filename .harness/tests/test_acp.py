@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -145,6 +146,12 @@ class AgentTests(unittest.TestCase):
         with self.assertRaises(acp.AcpError) as caught:
             agent.call("session/prompt", {"sessionId": "none", "prompt": [{"type": "text", "text": "x"}]}, timeout=0.3)
         self.assertIn("no answer in", str(caught.exception))
+        with mock.patch.object(acp.pace, "factor", return_value=3.0), self.assertRaises(acp.AcpError) as grown:  # (2026-12-24) on a slow computer a call that is not in GROWS keeps its limit ...
+            agent.call("session/prompt", {"sessionId": "none", "prompt": [{"type": "text", "text": "x"}]}, timeout=0.1)
+        self.assertIn("no answer in 0.1 s", str(grown.exception))
+        with mock.patch.object(acp.pace, "factor", return_value=3.0), mock.patch.object(acp, "GROWS", ("session/prompt",)), self.assertRaises(acp.AcpError) as grown:
+            agent.call("session/prompt", {"sessionId": "none", "prompt": [{"type": "text", "text": "x"}]}, timeout=0.1)
+        self.assertIn("no answer in 0.3 s", str(grown.exception))  # ... and one that is in it grows
 
     def test_close_ends_the_process(self) -> None:
         agent = fake({}, self.folder)

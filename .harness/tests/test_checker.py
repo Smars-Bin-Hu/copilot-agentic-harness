@@ -43,6 +43,29 @@ class PlainRead(unittest.TestCase):
                      "git checkout -b x", "gh issue list --web", "gh issue create"):
             self.assertFalse(plainread.plain(line, self.ROOT, self.ROOT), line)
 
+    def test_a_text_a_shell_reads_another_way_is_no_plain_read(self) -> None:
+        for line in ("echo 'where{$_.a -eq '; touch x; echo '}'",  # what looks like a script block starts and ends inside two strings
+                     "find . -name x\\;echo -delete", "find . \\< -delete", "sort a.txt -o\\ b.txt",  # an escaped separator or blank is part of a word
+                     "echo \\\" > out.txt \\\"", "echo \\' ; touch x ; echo \\'", "Get-Content \"C:\\dir\\\" ; Remove-Item x ; echo \"\"", "Get-ChildItem \"D:\\x\\\" | Remove-Item",  # a backslash before a quote
+                     "sort a.txt \"\\\" -o out.txt \\\"\"", "echo \"a\\\"b\" > out.txt \"c\"", "sort \"x\\\\\" -o \"out\"",  # two escaped quotes around more than a word, one with no partner, an escaped backslash
+                     "uniq a \"9\">/dev/null", "uniq a \"9\"<b", "uniq a 9\"\">/dev/null", "uniq a *>/dev/null", "uniq a \"*\">/dev/null", "uniq a \u0663>/dev/null"):  # a word stuck to a redirection that is no plain stream number
+            self.assertFalse(plainread.plain(line, self.ROOT, self.ROOT), line)
+        for line in ("uniq -c a.txt 2>/dev/null", "cat a.txt 2>&1 | head -5", "cat < a.txt", "grep -c x a.txt>/dev/null", "echo \"done\">/dev/null", "grep -n \"2>&1\" README.md", "grep -n 'a\\|b' README.md", "grep -n \"a\\.b\" README.md",
+                     "Get-Content DEV\\_manual\\ok.sql", "Get-ChildItem | Where-Object { $_.Length -gt 10 }", "echo a \\\n b", "ls My\\ Files", "find . -name \\*.py", "harness task show Orders\\ Nightly", "dir .\\DEV\\", "Get-ChildItem \"D:\\My Files\\\"",
+                     "Get-ChildItem C:\\Users\\me\\ | Select-Object -First 5", "grep -n \"\\\"alias\\\"\" x.json", "echo \"{\\\"a\\\": 1}\"", "git log --format=\"%h \\\"%s\\\"\" -5"):  # two escaped quotes around a word
+            self.assertTrue(plainread.plain(line, self.ROOT, self.ROOT), line)
+        self.assertFalse(plainread._redirects_ok("echo x > a\\ ../../../out.txt", Path(self.ROOT), self.ROOT))  # noqa: SLF001 - an escaped blank: the name of the file goes on
+        self.assertTrue(plainread._redirects_ok("echo x > out.txt", Path(self.ROOT), self.ROOT))  # noqa: SLF001
+
+    def test_an_option_that_writes_or_runs_is_found_however_it_is_spelled(self) -> None:
+        for line in ("sed -ni 's/a/b/p' f", "sed -Ei.bak 's/a/b/' f", "sed -e'w out' f", "sed --expression='w out' f", "sed --in-pl 's/a/b/' f", "sed -f prog.sed f", "sed -n s/a/b/w\\ out f",
+                     "sort -ro out.txt a.txt", "sort -oout.txt a.txt", "sort --out=out.txt a.txt", "sort a.txt -\\o out.txt", "tree -ao out.txt", "date -us 2020-01-01", "date -s2020-01-01",
+                     "date --se=2020-01-01", "awk -bf prog.awk f", "find . -d\\elete", "git diff --ext", "gh issue list -wL 5"):
+            self.assertFalse(plainread.plain(line, self.ROOT, self.ROOT), line)
+        for line in ("sed -n '5,10p' f", "sed -ne '5p' f", "sed -E -e 's/a/b/' -e 's/c/d/' f", "sort -ru a.txt", "sort -t, -k2,2n a.csv", "tree -a -L 2", "date -u +%F", "date -Iseconds",
+                     "awk -F, '{print $2}' a.csv", "awk -vx=1 '{print x}' a.csv", "gh issue list -L 5"):
+            self.assertTrue(plainread.plain(line, self.ROOT, self.ROOT), line)
+
 
 class Files(unittest.TestCase):
     def test_it_reads_the_script_and_what_the_script_names_one_level_more(self) -> None:

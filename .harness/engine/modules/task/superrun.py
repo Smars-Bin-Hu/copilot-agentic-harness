@@ -33,7 +33,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-from core import tasks
+from core import pace, tasks
 
 from . import superact, superexec, superhome, superjournal, superlearn, superloops, superprompt, superundo, taskarchive, taskreview, vslink
 
@@ -201,7 +201,7 @@ class Runner:
             return entry
         waited = 0.0
         last = dict(entry, verdict="no", why="after")
-        while waited < WAIT_RULES:
+        while waited < pace.scaled(WAIT_RULES):
             self.sleep(LOOK)
             waited += LOOK
             try:
@@ -817,7 +817,7 @@ class Runner:
                     return True
             except Exception:  # noqa: BLE001 - rows not readable now: look again
                 pass
-            if waited >= WAIT_UNPAUSED:
+            if waited >= pace.scaled(WAIT_UNPAUSED):
                 return False
             self.sleep(LOOK)
             waited += LOOK

@@ -1034,7 +1034,7 @@ const CHAT = (function () {
     function again() {
       if (state.closed) return;
       state.tries++;  // answers that did not come in a row: the board itself is away, not the host
-      ask("/api/create", {step: "options"}).then((found) => { if (!state.closed) fill(found); }, () => { if (!state.closed && state.tries < 20) state.retry = setTimeout(again, 2000); });
+      ask("/api/create", {step: "options"}).then((found) => { if (!state.closed) fill(found); }, () => { if (!state.closed && state.tries < 20 * Math.max(1, Number(DATA.pace) || 1)) state.retry = setTimeout(again, 2000); });
     }
     ask("/api/create", {step: "options"}).then(fill, (error) => {
       blocked.replaceChildren(h("span", null, t("board.new.off")), h("span", {class: "fm-info", tabindex: "0", role: "img", "aria-label": t("board.new.options", {error: shown(error)}), title: t("board.new.options", {error: shown(error)})}, uiIcon("info", 15)));

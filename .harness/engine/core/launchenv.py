@@ -398,7 +398,7 @@ def script_proxy(url: str = "https://github.com/", platform: str = sys.platform,
 
     thread = threading.Thread(target=work, name="proxy-look", daemon=True)
     thread.start()
-    thread.join(LOOK_WAIT_S)
+    thread.join(pace.scaled(LOOK_WAIT_S))
     return first_proxy(box[0] if box else "")
 
 

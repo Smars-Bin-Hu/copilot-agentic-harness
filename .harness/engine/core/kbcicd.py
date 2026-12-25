@@ -344,6 +344,9 @@ def trace(root: Path, query: str, pipes: List[Pipeline], places: kbstages.Places
     hit_in = {row["pipeline"] for key in ("carried_by", "run_by") for row in out.get(key) or []}
     if hit_in:
         out["servers"] = {pipe.name: " > ".join(places.said(item) for item in pipe.stages()) for pipe in pipes if pipe.name in hit_in}
+        open_stages = [f"{pipe.name}: {', '.join(names)}" for pipe in pipes if pipe.name in hit_in for names in [kbstages.not_known(pipe.stages())] if names]
+        if open_stages:
+            out["servers_not_known"] = say("kbstages.next", stages="; ".join(open_stages))
     if unclear:
         out["files_not_clear_in"] = list(dict.fromkeys(unclear))[:SHOWN]
     hit = out["carried_by"] or out.get("run_by")
@@ -398,7 +401,7 @@ def ask(root: Path, query: str = "", step: str = "", stage: str = "", folder: Op
             groups.setdefault(head, []).append(f"#{row['n']} {row['line'].get('step')}: {row['line'].get('does') or '?'}")
     return {"pipeline": pipe.name, "from": domainskills.shown_path(root, pipe.folder / STEPS), "what": pipe.line.get("what"),
             "stages": [{"stage": item.get("name"), "servers": say("kbstages.not_known") if kbstages.servers_of(item) is None else [where.whole(name) for name in kbstages.servers_of(item) or []], **{key: item[key] for key in ("starts", "approval", "steps", "differs") if item.get(key)}} for item in pipe.stages() if not here or item.get("name") == here],
-            "steps": groups, "card": domainskills.shown_path(root, pipe.folder / CARD), "next": say("kbcicd.steps.next", pipeline=pipe.name) + (" " + say("kbstages.next", stages=", ".join(open_stages)) if open_stages else "")}
+            **({"servers_not_known": say("kbstages.next", stages=", ".join(open_stages))} if open_stages else {}), "steps": groups, "card": domainskills.shown_path(root, pipe.folder / CARD), "next": say("kbcicd.steps.next", pipeline=pipe.name)}
 
 
 # --- the form ---------------------------------------------------------------------------------------

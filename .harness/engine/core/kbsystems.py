@@ -85,14 +85,15 @@ def status_said(server: Dict[str, Any], beside: List[Dict[str, Any]]) -> str:
     return say("kbsystems.status.in_use") if any(one.get("env") == server.get("env") and text_of(one.get("status")) in STATUS for one in beside) else ""
 
 
-def which(servers: List[Dict[str, Any]]) -> List[str]:
+def which(servers: List[Dict[str, Any]], stages: Dict[str, List[str]]) -> List[str]:
     """A line per environment with a server in use and another that is not: which one a question about the environment means."""
     out = []
     for env in ENVS:
         here = [server for server in servers if server.get("env") == env]
         used, others = ([text_of(server.get("name")) for server in here if (text_of(server.get("status")) in STATUS) is wanted] for wanted in (False, True))
         if used and others:
-            out.append(say("kbsystems.which_server", env=env, used=", ".join(used), others="; ".join(f"{text_of(one.get('name'))}: {status_said(one, here)}" for one in here if text_of(one.get("status")) in STATUS)))
+            into = [stage for name in used for stage in stages.get(name.lower(), [])]
+            out.append(say("kbsystems.which_server", env=env, used=", ".join(used), stages=say("kbsystems.deployed_by", stages=", ".join(into)) if into else say("kbsystems.stage_open"), others="; ".join(f"{text_of(one.get('name'))}: {status_said(one, here)}" for one in here if text_of(one.get("status")) in STATUS)))
     return out
 
 
@@ -404,7 +405,7 @@ def ask(root: Path, code: str = "", env: str = "", folder: Optional[Path] = None
     shown = records(root, system, wanted)
     servers = [line for server in shown for line in told(server, stages.get(server["server"].lower()))]
     left = open_stages if any(server["server"].lower() not in stages for server in shown) else []
-    choice = which([server for server in system.servers if not wanted or server.get("env") == wanted])
+    choice = which([server for server in system.servers if not wanted or server.get("env") == wanted], stages)
     card = domainskills.shown_path(root, system.folder / CARD)
     if wanted and not servers:
         after = say("kbsystems.no_record", env=wanted, code=system.code, known=", ".join(system.environments()) or "-", card=card)

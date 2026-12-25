@@ -54,15 +54,17 @@ class AskingTests(MovedCase):
     def test_a_pipeline_and_an_object(self) -> None:
         found = kbcicd.ask(self.root, "shop-release")
         self.assertEqual([(one["stage"], one["servers"]) for one in found["stages"]][1:3], [("IST", ["ORDSIST01 (ist ORDS), old, being replaced"]), ("IST Next", ["ORDSIST02 (ist ORDS), in use"])])
-        self.assertNotIn("not recorded", found["next"])
-        self.assertEqual(kbcicd.ask(self.root, "sp:Shop.dbo.load_orders")["servers"], {"shop-release": self.CHAIN})
+        self.assertNotIn("servers_not_known", found)
+        found = kbcicd.ask(self.root, "sp:Shop.dbo.load_orders")
+        self.assertEqual(found["servers"], {"shop-release": self.CHAIN})
+        self.assertNotIn("servers_not_known", found)
 
     def test_a_system_names_the_stages_that_reach_each_server(self) -> None:
         found = kbsystems.ask(self.root, "ORDS", env="ist")
         self.assertEqual([line for line in found["servers"] if not line.startswith("- ")],
                          ["ist ORDSIST02 (also called ords-ist.corp.example), in use, level supported, deployed to by shop-release IST Next",
                           "ist ORDSIST01, old, being replaced, Windows Server 2019 Standard, level verified, deployed to by shop-release IST"])
-        self.assertTrue(found["which_server"][0].startswith("ist means ORDSIST02, the server in use"), found["which_server"])
+        self.assertTrue(found["which_server"][0].startswith("ist means ORDSIST02, the server in use (deployed to by shop-release IST Next)"), found["which_server"])
         self.assertNotIn("which_server", kbsystems.ask(self.root, "ORDS", env="dev"))
         self.assertNotIn("stages_not_known", found)
         self.assertIn("deployed to by shop-release IST Next", kbsystems.ask(self.root, "ords-ist.corp.example,1450")["servers"][0])
@@ -73,7 +75,9 @@ class AskingTests(MovedCase):
         self.assertIn("(DEV: ORDSDEV01 > IST: server not known > IST Next: server not known > PRD: no server)", kbdomain.sheet(self.root, "Orders")["lines"][3])
         found = kbcicd.ask(self.root, "shop-release")
         self.assertEqual([one["servers"] for one in found["stages"]][1:], ["server not known", "server not known", []])
-        self.assertIn("IST, IST Next. A stage's name does not say it", found["next"])
+        self.assertIn("deploy to: IST, IST Next. ", found["servers_not_known"])
+        self.assertIn("deploy to: shop-release: IST, IST Next. ", kbcicd.ask(self.root, "sp:Shop.dbo.load_orders")["servers_not_known"])
+        self.assertIn("(which stage deploys to it is not recorded)", kbsystems.ask(self.root, "ORDS", env="ist")["which_server"][0])
         self.assertIn("shop-release: IST, IST Next", kbsystems.ask(self.root, "ORDS", env="ist")["stages_not_known"][0])
         self.assertNotIn("stages_not_known", kbsystems.ask(self.root, "ORDS", env="dev"))  # its server has its stage: nothing to warn of
 

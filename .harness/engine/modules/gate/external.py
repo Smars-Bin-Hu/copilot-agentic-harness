@@ -943,6 +943,19 @@ def _kind_text(item: "statements.Statement") -> str:
     return item.text
 
 
+def _joined(kinds: List[Dict[str, Any]], args: List[str]) -> str:
+    """The first word of a call that may hold, joined behind other letters, a one-letter option its type gives a meaning (`pin`, `outputs`, `input`): `-Wo out.txt` is `-W -o out.txt` to the program, and `-bS host`
+    names a server. "" when there is none. The gate reads an option only where it starts a word (`-o out.txt`, `-oout.txt`), so it has not read such a call; a word whose first letter is one of those options is its value."""
+    letters = set()
+    for kind in kinds:
+        groups = [(kind.get("pin") or {}).get("options"), (kind.get("pin") or {}).get("other"), (kind.get("outputs") or {}).get("options")] + [(kind.get("input") or {}).get(key) for key in ("options", "text", "variables")]
+        letters.update(str(option)[1] for group in groups for option in (group or []) if len(str(option)) == 2 and str(option)[0] == "-")
+    for word in args:
+        if len(word) > 2 and word[0] == "-" and word[1] not in letters and word[1] != "-" and any(char in letters for char in word[2:]):
+            return word
+    return ""
+
+
 def _pin_owner(systems: Dict[str, Any], pinned: List[str], args: List[str]) -> Tuple[Optional[str], pin.Pinned]:
     """The connection a call of a pinned program reaches (1.7.38, C13 F2): the one whose address the server of the call, folded as the type says, matches; `(None, what is wrong)` when the call names none the gate can read."""
     seen = pin.read(systems[pinned[0]]["pin"], args)
@@ -1105,6 +1118,11 @@ def _scan(text: str, systems: Dict[str, Any], programs: Dict[str, List[str]], de
                     _scan(inner, systems, programs, depth + 1, found, variables, ctx)
         start = _start(tokens, programs)
         owners = programs[_program(tokens[start])] if start is not None else []
+        joined = _joined([systems[one] for one in owners], tokens[start + 1:]) if owners else ""
+        if joined:  # the gate has not read this call: not sure, with the way to write it. The refuse list is read first, as for a call that names no connection
+            caught = _caught(systems[owners[0]], owners[0], tokens, start, ctx, variables)
+            found.append(caught or Action("", "none", DESTROY, _program(tokens[start]), " ".join(tokens), call=" ".join([_program(tokens[start])] + tokens[start + 1:]), zone="blocked", reason=messages.text("gate.external.joined", word=joined[:80])))
+            continue
         pinned = [one for one in owners if systems[one].get("pin") and not systems[one].get("broken")]  # a program whose type pins its calls to a connection (1.7.38, C13 F2)
         name = _owner(systems, [one for one in owners if one not in pinned], " ".join(tokens[start + 1:])) if start is not None else None
         if start is not None and name is None and pinned:

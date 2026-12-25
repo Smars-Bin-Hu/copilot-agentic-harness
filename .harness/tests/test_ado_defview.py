@@ -283,7 +283,7 @@ class AdoReleaseStepsGate(TaskCase):
 
     def test_it_runs_as_a_read(self) -> None:
         self.new()
-        for line in ("ado release-steps orders-release", "ado release-steps 7 --stage DEV --all --inputs", "ado release-steps 7 --stage DEV --step '#2'", "ado --conn ado release-steps 7 --stage 'PRD-DR' --step 'Copy to share'"):
+        for line in ("ado release-steps orders-release", "ado release-steps 7 --stage DEV --all --inputs", "ado release-steps 7 --since /srv/repos/knowledge-base/cicd/_snapshots/orders-release.json", "ado release-steps 7 --stage DEV --step '#2'", "ado --conn ado release-steps 7 --stage 'PRD-DR' --step 'Copy to share'"):
             self.assertEqual(self.term(line), {}, line)
         self.assertEqual(approvals.pending(self.root, 50, file=approvals.ACTIONS), [])
 

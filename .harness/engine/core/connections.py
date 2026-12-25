@@ -600,7 +600,8 @@ def call_line(kind: Dict[str, Any], server: Dict[str, Any], alias: str = "") -> 
     modes = kind.get("auth") or {}
     auth = modes.get(server.get("auth") or next(iter(modes), "")) or {}
     values: Dict[str, Any] = {field: (server.get(field) if server.get(field) not in (None, "") else spec.get("default") or f"<{field}>") for field, spec in (kind.get("fields") or {}).items() if isinstance(spec, dict)}
-    values.update({"conn": alias, "auth": str(auth.get("args") or "")})
+    args = re.sub(r"\{(\w+)\}", lambda found: str(values.get(found.group(1), f"<{found.group(1)}>")), str(auth.get("args") or ""))  # `-i {keyfile}`: what the person's identity holds stays a gap, `<keyfile>`
+    values.update({"conn": alias, "auth": args})
     return " ".join(_fill(template, {key: _quote(str(value)) if key not in ("auth",) and not str(value).startswith("<") else value for key, value in values.items()}).split())
 
 
@@ -736,9 +737,10 @@ def serving(root: Path, system: Dict[str, Any]) -> List[str]:
 
 
 def calls(root: Path, every: bool = False) -> List[Dict[str, Any]]:
-    """How the agent reaches each server: `[{alias, env, call}]`, `call` being the server's test command (no password in it), with `harness as <alias> --`
-    before it when the agent host does not hold its identity (H6: it holds every saved one it can; a second Windows account goes through the prefix). `every` is kept for the callers: all are listed."""
-    known, env = types(root), read_env(root)
+    """How the agent reaches each server: `[{alias, env, call}]`, `call` being its call line (`call_line`; no account and no password in it), with `harness as <alias> --`
+    before it when the agent host does not hold its identity (H6: it holds every saved one it can; a second Windows account goes through the prefix). `every` is kept for the callers: all are listed.
+    Not the test command where the type has a `call` (2026-12-24): agents copied its options, a login limit of 5 seconds among them, into every read."""
+    known = types(root)
     wrapped = set(state(root).get("wrap") or [])
     out = []
     drives: Optional[bool] = None
@@ -752,12 +754,9 @@ def calls(root: Path, every: bool = False) -> List[Dict[str, Any]]:
 
                 drives = netdrives.active(root)
             if drives:
-                out.append({"alias": alias, "env": server["env"], "call": "", "how": ""})
+                out.append({"alias": alias, "env": server["env"], "call": ""})
             continue
-        identity = identity_of(env, alias, kind, server)
-        call = command(kind, server, identity, alias)
-        prefixed = alias in wrapped
-        out.append({"alias": alias, "env": server["env"], "call": f"harness as {alias} -- {call}" if prefixed else call, "how": (f"harness as {alias} -- " if prefixed else "") + call_line(kind, server, alias)})
+        out.append({"alias": alias, "env": server["env"], "call": (f"harness as {alias} -- " if alias in wrapped else "") + call_line(kind, server, alias)})
     return out
 
 
@@ -775,9 +774,9 @@ def pack_skills(root: Path, pack: str) -> List[str]:
         return []
 
 
-def brief(root: Path, alias: str, call: str = "") -> Dict[str, Any]:
+def brief(root: Path, alias: str) -> Dict[str, Any]:
     """What an agent needs to use a connection that a prompt names (1.7.20): `{alias, env, type, label, fields, toolpack, skills, program, call}`. `fields` are the connection's own (org, project, ...), never the
-    identity; `skills` and `program` come from the tool pack of the type; `call` is the test command, a way to see the program and its options only when no tool pack gives skills."""
+    identity; `skills` and `program` come from the tool pack of the type; `call` is its call line (`call_line`), with no `harness as` in front."""
     from . import toolpacks
 
     server = listed(root).get(alias) or {}
@@ -787,7 +786,7 @@ def brief(root: Path, alias: str, call: str = "") -> Dict[str, Any]:
     lost = toolpacks.missing_for(root, alias)
     skills = pack_skills(root, pack)
     return {"alias": alias, "env": str(server.get("env") or ""), "type": str(server.get("type") or ""), "label": str(kind.get("label") or ""), "about": " ".join(str(server.get("about") or "").split()),
-            "fields": {key: value for key, value in fields.items() if value}, "toolpack": pack, "skills": skills, "program": str((kind.get("cli") or [""])[0]), "call": call, "how": call_line(kind, server, alias) if kind and not type_problems(kind) else "", "missing": lost,
+            "fields": {key: value for key, value in fields.items() if value}, "toolpack": pack, "skills": skills, "program": str((kind.get("cli") or [""])[0]), "call": call_line(kind, server, alias) if kind and not type_problems(kind) else "", "missing": lost,
             "signin": bool(_way(kind, server).get("identity") == "tool" and not identity_of(read_env(root), alias, kind, server))}
 
 

@@ -78,7 +78,7 @@
       "args": ""
     }
   },
-  "test": "sqlcmd -S {host},{port} {auth} -C -l 5 -h -1 -W -Q \"SET NOCOUNT ON; SELECT SUSER_SNAME()\"",
+  "test": "sqlcmd -S {host},{port} {auth} -C -h -1 -W -Q \"SET NOCOUNT ON; SELECT SUSER_SNAME()\"",
   "call": "sqlcmd -S {host},{port} {auth} -C -d {database} -Q \"<statement>\"",
   "expect": "^\\s*(\\S+)\\s*$",
   "denied": "(?:Sqlcmd: Error:|mssql:)[\\s\\S]{0,120}?(?:Login failed|Cannot generate SSPI context|The login is from an untrusted domain)|Msg 18456,",

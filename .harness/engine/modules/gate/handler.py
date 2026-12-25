@@ -898,9 +898,9 @@ def approved_context(event: HookEvent, ctx: Context) -> Optional[Decision]:
 
 
 def named_line(ctx: Context, one: Dict[str, str]) -> str:
-    """One connection a prompt names (1.7.20): its fields and the tool pack's skills and program. With no tool pack to point at, the test command is all there is, and it is given as that."""
+    """One connection a prompt names (1.7.20): its fields and the tool pack's skills and program. With no tool pack skill to point at, the call line is all there is."""
     try:
-        info = connections.brief(ctx.root, one["alias"], one["call"])
+        info = connections.brief(ctx.root, one["alias"])
     except Exception:  # noqa: BLE001 - a line must not be lost for one broken type
         info = {"alias": one["alias"], "env": one["env"], "fields": {}, "skills": [], "program": "", "toolpack": "", "label": "", "call": one["call"]}
     info.setdefault("missing", [])
@@ -908,7 +908,7 @@ def named_line(ctx: Context, one: Dict[str, str]) -> str:
     info.setdefault("about", "")
     env = "" if info["env"] in ("", "none") else f" ({info['env'].upper()})"
     fields = "; ".join(f"{key}: {value}" for key, value in info["fields"].items())
-    how = str(one.get("how") or info.get("how") or "")  # 1.7.38 (C13 FR 9): how to call it comes first; the fields are facts about it, written so that they are not taken for options (`url=` was written as `--url`)
+    how = one["call"] or info["call"]  # 1.7.38 (C13 FR 9): how to call it comes first; the fields are facts about it, written so that they are not taken for options (`url=` was written as `--url`)
     head = f"- {info['alias']}{env}" + (f": {info['label']}" if info["label"] else "") + (rules.say("connections.named.call", call=how) if how else "") + (rules.say("connections.named.fields", fields=fields) if fields else "") + (rules.say("connections.named.about", about=info["about"]) if info.get("about") else "")
     wrap = rules.say("connections.named.wrap", alias=info["alias"]) if one["call"].startswith(f"harness as {info['alias']} --") else ""
     lacks = "".join(messages.gap() + rules.say("connections.named.missing", program=program) for program in info["missing"])  # 1.7.37: a program the pack needs is not on this computer
@@ -916,7 +916,7 @@ def named_line(ctx: Context, one: Dict[str, str]) -> str:
     lacks += open_text(ctx, info["alias"], info["env"])
     if info["skills"]:
         return head + rules.say("connections.named.pack", toolpack=info["toolpack"], skills=", ".join(info["skills"]), program=info["program"] or "-") + wrap + lacks
-    return head + rules.say("connections.named.test", call=info["call"]) + lacks
+    return head + rules.say("connections.named.noskill") + wrap + lacks
 
 
 def open_text(ctx: Context, alias: str, env: str) -> str:

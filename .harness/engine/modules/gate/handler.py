@@ -148,7 +148,10 @@ def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: d
     why = terminal.git_write(event.command, compiled, here)
     if why:
         return Decision(permission="deny", reason=rules.git_folder_terminal(why))
-    why = terminal.tree_write(event.command, compiled, here) or (terminal.tree_write(absolute, compiled) if absolute else None)
+    why = terminal.tree_write(event.command, compiled) or (terminal.tree_write(absolute, compiled) if absolute else None)
+    deleted = None if why else terminal.tree_write(event.command, compiled, here)  # only the terminal's folder says it: `rm -r build` typed in a target repository
+    if deleted and not terminal.plain_delete(event.command):
+        why = deleted
     if why:
         return Decision(permission="deny", reason=rules.target_tree_terminal(why))
     protect = functools.partial(_protected, found)  # the protected branches of the repository a command runs in (`found` is the target policy: bound now, the name is used again below)
@@ -195,6 +198,8 @@ def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: d
         return Decision(permission="deny", reason=listed[2], facts={"kind": "list-refused"})
     if listed is not None and verdict is None:
         verdict = (listed[0], listed[1])
+    if verdict is None and deleted:  # a delete in a target repository is a card for the person, also when the checker takes over the delete rule: it never passes on its own
+        verdict = ("ask", deleted)
     if verdict is None and not compiled.handing:  # 1.9.43: a script that reaches a database and holds a write waits for the person (a card in a task); with the checker on (2026-12-15) the checker judges it, and an opened connection passes it
         said = scriptcheck.db_write(event.command, ctx.root, event.cwd or "", (ctx.root / str(task)) if task else None)
         if said:

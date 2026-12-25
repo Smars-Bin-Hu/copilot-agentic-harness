@@ -27,7 +27,7 @@ class TerminalCardCase(TaskCase):
     def setUp(self) -> None:
         super().setUp()
         self.new()
-        self.lab = self.root / "lab"  # where the held lines run. Not a target repository: a delete or a write there is refused, never held (only a promote writes a target repository)
+        self.lab = self.root / "lab"  # where the held lines run. Not a target repository: most writes there are refused, never held (only a promote writes a target repository)
         self.lab.mkdir()
 
     def term(self, command: str, session: str = SESSION, cwd: Any = None) -> Dict[str, Any]:
@@ -74,9 +74,18 @@ class HoldTests(TerminalCardCase):
         self.term("cat a.txt; wget https://example.com/y")
         self.assertEqual(sorted(one["verb"] for one in self.entries()), ["curl", "wget"])
 
-    def test_a_delete_or_a_write_in_a_target_repository_is_refused_and_is_no_card(self) -> None:
-        """A terminal opened in a target repository: `rm -r build` there is the same delete as `rm -r ./build` or `cd <repo> && rm -r build`, and only a promote writes a target repository. It was held as a card, and `echo x > a.txt` ran, while the gate read a short path from the root."""
-        for command in ("rm -r build", "rm -r ./build", "rm src/a.sql", "echo x > src/a.sql"):
+    def test_a_plain_delete_in_a_target_repository_is_a_card(self) -> None:
+        """The person's choice (2026-12-25): in a terminal opened in a target repository a line that is one delete waits for the person."""
+        for command in ("rm -r build", "rm a.txt", "rmdir old", "unlink a.sql"):
+            refused = self.term(command, cwd=self.repo_b)
+            self.assertEqual(refused["permissionDecision"], "deny", command)
+            self.assertIn("wait --approval", refused["permissionDecisionReason"], command)
+        self.assertEqual({one["folder"] for one in self.entries()}, {"repo_b"})
+        self.assertEqual(len(self.entries()), 4)
+
+    def test_any_other_write_in_a_target_repository_is_refused_and_is_no_card(self) -> None:
+        """A terminal opened in a target repository: only a promote writes a target repository. `echo x > a.txt` ran while the gate read a short path from the root."""
+        for command in ("echo x > a.txt", "echo x > src/a.sql", "mv a.txt b.txt", "rm -r build; echo x > a.txt", "rm a.txt > b.txt", "rm $(cat list.txt)", "rm -r ./build", "rm src/a.sql", "rm ../repo_a/a.sql"):
             refused = self.term(command, cwd=self.repo_b)
             self.assertEqual(refused["permissionDecision"], "deny", command)
             self.assertNotIn("wait --approval", refused["permissionDecisionReason"], command)

@@ -304,6 +304,14 @@ def tree_write(command: str, compiled: Compiled, here: Tuple[str, ...] = ()) -> 
     return _first(command, compiled.tree_writes, here)
 
 
+_PLAIN_DELETE = re.compile(r"\s*(?:rm|rmdir|unlink|del|erase|rd|remove-item)\s(?:(?!\.\.)[^;&|<>$`(){}\r\n])+", re.IGNORECASE)
+
+
+def plain_delete(command: str) -> bool:
+    """Is the line one delete and nothing else: no second command, no redirect, no variable, no `..`? In a terminal opened in a target repository such a line waits for the person (a card); any other write there is refused."""
+    return bool(_PLAIN_DELETE.fullmatch(command))
+
+
 def _span(text: str, at: int) -> Tuple[int, int]:
     """Where the one command of the line (cut at `;`, `&`, `|`, `(` and a new line) that the character at `at` is in begins and ends."""
     left = max((text.rfind(char, 0, at) for char in _SEPARATORS), default=-1) + 1

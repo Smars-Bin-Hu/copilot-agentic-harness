@@ -1155,7 +1155,7 @@ class HeldCallTests(HookCase):
         self.call()
         self.child()
         data = pre_tool(CHILD, "run_in_terminal", {"command": "rm -r build", "explanation": "t", "isBackground": False})
-        data["cwd"] = str(self.root)  # not a target repository: a delete there is refused, never held
+        data["cwd"] = str(self.root)  # not a target repository: most writes there are refused, never held
         out = self.hook(data)
         self.assertEqual(self.decision(out), "deny")
         self.assertIn("REFUSED: rm -r build", self.reason(out))
@@ -1176,7 +1176,7 @@ class HeldCallTests(HookCase):
         self.call()
         self.child()
         data = pre_tool(CHILD, "run_in_terminal", {"command": "rm -r build", "explanation": "t", "isBackground": False})
-        data["cwd"] = str(self.root)  # not a target repository: a delete there is refused, never held
+        data["cwd"] = str(self.root)  # not a target repository: most writes there are refused, never held
         self.assertEqual(self.decision(self.hook(data)), "deny")
 
     def test_a_refused_worker_that_finds_another_way_leaves_its_step_open(self) -> None:  # autorun fence, round 2
@@ -1350,7 +1350,7 @@ class HeldCallTests(HookCase):
         self.child()
         update_state(self.root, "vscode", SESSION, lambda state: state.setdefault("subagents", {}).setdefault("active", []).append({"agent_id": "agent-reviewer-1", "at": "2026-12-17T00:00:00+00:00", "agent_type": "reviewer", "child_session_id": CHILD}))  # as the parent records a reviewer
         data = pre_tool(CHILD, "run_in_terminal", {"command": "rm -r build", "explanation": "t", "isBackground": False})
-        data["cwd"] = str(self.root)  # not a target repository: a delete there is refused, never held
+        data["cwd"] = str(self.root)  # not a target repository: most writes there are refused, never held
         self.assertEqual(self.decision(self.hook(data)), "deny")
         self.assertFalse(any(step["parked"] for step in autorun.steps_of(self.root, TASK)))
 

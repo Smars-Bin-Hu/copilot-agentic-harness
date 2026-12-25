@@ -230,9 +230,9 @@ class Checker(TaskCase):
         policy["checker"] = on
         path.write_text(json.dumps(policy), encoding="utf-8")
 
-    def term(self, command: str, mark=None) -> dict:
+    def term(self, command: str, mark=None, cwd=None) -> dict:
         data = pre_tool(SESSION, "run_in_terminal", {"command": command, "explanation": "t", "isBackground": False})
-        data["cwd"] = str(self.root)
+        data["cwd"] = str(cwd or self.root)
         if mark is not None:
             data["harness_checker"] = mark
         return self.hook(data)
@@ -420,6 +420,13 @@ class Checker(TaskCase):
         self.assertIn("--approval W-", self.term("rm work/tidy.py", {"kind": "unavailable", "id": checker.ident("rm work/tidy.py", str(self.root))}).get("permissionDecisionReason", ""), "the checker cannot run: the gate's card")
         self.switch(False)
         self.assertIn("--approval W-", self.term("curl --help", {"can": True}).get("permissionDecisionReason", ""), "off: the gate's card")
+
+    def test_a_plain_delete_in_a_target_repository_is_a_card_the_checker_cannot_pass(self) -> None:
+        command = "rm -r build"
+        for mark in ({"can": True}, {"id": checker.ident(command, str(self.repo_b)), "kind": "write"}):
+            got = self.term(command, mark, cwd=self.repo_b)
+            self.assertNotIn("harnessCheck", got)
+            self.assertIn("--approval W-", got.get("permissionDecisionReason", ""))
 
     def test_what_the_checker_does_not_take_still_waits_for_the_person(self) -> None:
         for command in ("wc -c .env", "cat .env", "pip install requests", "rm work/tidy.py && pip install requests"):

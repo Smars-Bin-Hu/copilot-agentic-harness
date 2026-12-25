@@ -699,7 +699,7 @@ class GateHookTests(HarnessTestCase):
                     self.assertIn("guardrail", self.reason(output))
 
     def test_the_lists_the_handler_keeps_read_a_line_as_a_shell_reads_its_escapes(self) -> None:
-        """The address of the board, a variable that holds a password, a change of rights and a pattern that could name a key file were looked for in the line as written. A POSIX shell takes a backslash away
+        r"""The address of the board, a variable that holds a password, a change of rights and a pattern that could name a key file were looked for in the line as written. A POSIX shell takes a backslash away
         (and the new line behind one), PowerShell a backtick: the line is read that way too. A backslash that makes a character plain text (`\*`, `\$`) stays, so nothing new waits there."""
         end = "\\\n"
         (self.root / ".harness" / "runtime").mkdir(parents=True, exist_ok=True)

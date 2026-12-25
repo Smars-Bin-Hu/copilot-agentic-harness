@@ -376,7 +376,20 @@ def mark_early(ctx: Context, event: HookEvent) -> None:
         tasklife.mark_run(ctx.root, name, event.session_id, run)  # not written: `task new` tries again and makes no task without it
 
 
+def own_run(ctx: Context, event: HookEvent) -> None:
+    """A chat of an event is no subagent. Core takes a new chat for one when its first prompt arrives while another chat's subagent is starting; a subagent has no mark of its own, so a session that has one
+    (or whose prompt gets it here) is taken out of that link, and its own mark judges it."""
+    if not event.from_subagent or not ctx.state.get("parent_session_id"):
+        return
+    mark_early(ctx, event)
+    if unattended.state(ctx.root, event.session_id):
+        ctx.state.pop("parent_session_id")
+        ctx.state.pop("active_task", None)  # the other chat's
+        event.from_subagent = False
+
+
 def on_user_prompt(event: HookEvent, ctx: Context) -> Optional[Decision]:
+    own_run(ctx, event)
     if event.from_subagent or event.continuation:
         # A subagent call message, or the reason of a Stop block fed back by the engine. Not the user.
         if event.from_subagent and not ctx.admin:

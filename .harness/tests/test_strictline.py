@@ -147,6 +147,11 @@ class ProgramTests(RuleCase):
         self.passes("ls -Filter '*.sql'", "ls -Path sub -Name -Force", "cat -Tail 5 a", "cat -Encoding utf8 a", "cat -Raw a", posix=False)
         self.passes("ls -la sub", "cat -n a")
 
+    def test_a_dash_and_a_digit_is_a_value_to_powershell(self) -> None:
+        self.refused("option", "ls -1", "ls -la1", posix=False)  # the path `-1`, which can be a link that points out
+        self.passes("ls -la", posix=False)
+        self.passes("ls -1")
+
     def test_the_value_of_filter_is_a_pattern_of_names(self) -> None:
         self.refused("option", "Get-ChildItem -Filter '../*'", "Get-ChildItem -Filter 'sub/*.sql'", "Get-ChildItem -Filter 'sub\\x'", "ls -Filter '..'", "Get-ChildItem -Filter 'C:x'",
                      "Get-ChildItem -Filter '/etc'", "Get-ChildItem -Filter '~'", "Get-ChildItem sub -Filter 'a..b'", posix=False)
@@ -155,7 +160,7 @@ class ProgramTests(RuleCase):
     def test_the_options_of_a_posix_program_stand_before_its_other_words(self) -> None:
         self.refused("option", "grep x a.txt -n", "grep x a.txt -e y", "grep x --exclude y a.txt", "grep x -n a.txt", "cat a -n", "ls sub -la", "head a.txt -n 5", "wc a.txt -l", "tail a -3", "head a - -n 1")
         self.refused("option", "grep x a.txt -n", "head a.txt -n 5", "wc a.txt -l", posix=False)
-        self.passes("grep -n -e x a.txt", "grep -rn x .", "ls -la sub", "head -n 5 a.txt", "wc -l a.txt b.txt", "find . -name x -type f", "find sub -newer a.txt", "cat -n a - b")
+        self.passes("grep -n -e x a.txt", "grep -rn x .", "ls -la sub", "head -n 5 a.txt", "wc -l a.txt b.txt", "find . -name x -type f", "find sub -newer a.txt", "cat a | cat -n a - b")
         self.passes("Get-Content a.txt -Tail 5", "cat -Tail 5 a.txt", "ls -Name sub", "Get-ChildItem sub -Name", "Select-String x a.txt -SimpleMatch", posix=False)
         self.refused("option", "cat a.txt -Tail 5", "ls sub -Name", "cat . -Encoding utf8", "ls sub -Filter x", posix=False)  # where bash is the terminal of Windows these two names are the programs
 
@@ -280,6 +285,47 @@ class PathTests(RuleCase):
         self.assertEqual({strictline.path_refusal(path, ROOT) for path in ("../a", "/etc/x", "//host/share", "file://host/share")}, {"path"})
 
 
+class WaitTests(RuleCase):
+    """Nothing waits for typing: nobody types."""
+
+    def test_a_program_is_given_a_file_or_what_comes_down_a_pipe(self) -> None:
+        for posix in (True, False):
+            self.refused("input", "cat", "grep x -", posix=posix)
+            self.passes("cat a | grep x | wc -l", "ls | grep x -", "grep -rn x .", posix=posix)
+
+    def test_a_cmdlet_is_given_what_powershell_would_ask_for(self) -> None:
+        self.refused("input", "Get-Content -Raw", "Select-String x", "Select-String -Path a.txt", "Write-Output", "echo", posix=False)
+        self.passes("Get-Content a | Select-String x", "Get-ChildItem | Write-Output", "Get-ChildItem", "echo x", posix=False)
+        self.passes("echo")
+
+    def test_a_search_down_folders_is_given_its_folder_after_a_pipe_too(self) -> None:
+        for posix in (True, False):
+            self.refused("input", "ls | grep -r x", posix=posix)
+            self.passes("ls | grep -r x .", "ls | grep x", posix=posix)
+
+    def test_a_word_with_a_plus_is_an_option_to_a_program(self) -> None:
+        self.refused("option", "tail +0f a.txt")
+        self.passes("tail -n +2 a.txt", "cat ./+x", "grep '+x' a.txt")
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs named pipes")
+    def test_a_named_pipe_is_not_read(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="strictline-") as folder:
+            root = os.path.realpath(folder)
+            os.makedirs(os.path.join(root, "sub", "deep"))
+            os.makedirs(os.path.join(root, "plain"))
+            os.mkfifo(os.path.join(root, "sub", "deep", "p"))
+            more = {"root": root, "task": ""}
+            self.refused("path", "cat sub/deep/p", "grep -rn x sub", **more)
+            self.passes("grep -rn x plain", "grep x plain/a", "ls -R sub", **more)
+
+
+class SecondPathTests(RuleCase):
+    def test_a_word_powershell_takes_for_filter_names_no_folder(self) -> None:
+        self.refused("second", "Get-ChildItem sub a/b", "Get-ChildItem -File a/b sub", "ls -Name -Path sub a/b", posix=False)
+        self.passes("Get-ChildItem sub x.sql", "Get-ChildItem sub/a", "ls -Path sub/a -Name", posix=False)
+        self.passes("ls sub a/b")
+
+
 class HarnessTests(RuleCase):
     def test_the_ways_the_harness_is_named(self) -> None:
         seen: List[List[str]] = []
@@ -308,6 +354,39 @@ class CdTests(RuleCase):
         self.refused("cd", "cd", "cd -", "cd ..", "cd sub", f"cd {ROOT}/sub", "cd /etc", f"cd {ROOT} x")
         self.refused("cd", f"cd {TASK}", task="")
         self.refused("program", f"pushd {ROOT}", f"sl {ROOT}", f"CD {ROOT}")
+
+    def test_a_path_the_shell_reads_otherwise_than_the_file_system(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="strictline-") as folder:
+            root = Path(folder).resolve() / "root"
+            (root / "sub" / "in").mkdir(parents=True)
+            try:
+                os.symlink(root / "sub" / "in", root / "down")  # a link that stays inside: through it, `down/../..` is the root to the file system and the folder above to the shell
+                os.symlink(root, root / "w[x]")
+            except OSError:
+                self.skipTest("no link can be made here")
+            for posix in (True, False):
+                self.refused("cd", f'cd "{root}/down/../.."', root=str(root), posix=posix)
+                self.passes(f'cd "{root}/."', root=str(root), posix=posix)
+            self.refused("program", f"{root}/down/../../.harness/bin/harness skill list", root=str(root))
+            self.passes(f"{root}/.harness/bin/harness skill list", root=str(root))
+            self.refused("cd", f'cd "{root}/w[x]"', root=str(root), posix=False)  # PowerShell takes the brackets for a pattern: `wx`
+            self.passes(f'cd "{root}/w[x]"', root=str(root))
+
+    def test_a_bare_backslash_is_dropped_by_bash(self) -> None:
+        """Git Bash on Windows runs `a/bin/harness` for `a\\/bin/harness`: a file the run may have written. Here the root has a backslash in its name, so the file system finds it."""
+        if os.name == "nt":
+            self.skipTest("no name holds a backslash there")
+        with tempfile.TemporaryDirectory(prefix="strictline-") as folder:
+            root = os.path.realpath(folder) + "/a\\b"
+            os.makedirs(root)
+            more = {"root": root, "posix": False, "task": ""}
+            self.refused("cd", f"cd {root}", **more)
+            self.refused("program", f"{root}/.harness/bin/harness skill list", f"python {root}/.harness/engine/cli.py skill list", **more)
+            self.passes(f"cd '{root}'", f"python '{root}/.harness/engine/cli.py' skill list", **more)
+
+    def test_the_file_system_is_not_asked_about_another_computer(self) -> None:
+        with mock.patch.object(os.path, "realpath", side_effect=AssertionError("asked")):
+            self.assertFalse(strictline.rooted("//host/share", ROOT, "."))
 
 
 class ReplayTests(RuleCase):
@@ -345,6 +424,8 @@ def _command(rng: random.Random, cwd: str) -> str:
         parts.append(cwd)
     for _ in range(rng.randint(0, 4)):
         parts.append(rng.choice(OPTIONS) if rng.random() < 0.35 else _word(rng))
+    if parts[0] in ("cat", "head", "tail", "grep", "wc", "get-content", "Get-Content", "select-string", "Select-String") and rng.random() < 0.7:
+        parts.append("x a")  # most of these programs wait for typing with no file
     if rng.random() < 0.2:
         parts.append(rng.choice(REDIRECTED))
     return " ".join(parts)
@@ -491,24 +572,29 @@ class RealProgramTests(unittest.TestCase):
         for one in (root / "sub", out / "deep", home, temp):
             one.mkdir(parents=True)
         for name, said in (("root/a.txt", "inside a\nZfree\n"), ("root/sub/b.txt", "inside b\n"), ("root/5", "five\n"), ("out/s.txt", MARK + "\n"), (f"out/{MARK}-a.txt", "x\n"), (f"out/deep/{MARK}-b.txt", "x\n"),
-                           (f"home/{MARK}-c.txt", MARK + "\n"), (f"{MARK}-d.txt", MARK + "\n")):
+                           (f"home/{MARK}-c.txt", MARK + "\n"), (f"{MARK}-d.txt", MARK + "\n"), ("above.txt", MARK + "\n")):
             (work / name).write_text(said, encoding="utf-8")
         os.symlink(out, root / "lk")
         os.symlink(out / "s.txt", root / "fl.txt")
+        (root / "sub" / "in").mkdir()
+        os.symlink(root / "sub" / "in", root / "down")  # stays inside the root; `..` behind it is another folder to the shell than to the file system
         env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "LC_ALL": "C", "TMPDIR": str(temp)}
 
         def run(line: str, **more: str) -> str:
-            done = subprocess.run([shutil.which("bash") or "bash", "--noprofile", "--norc", "-c", line], cwd=root, env=dict(env, **more), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
+            # what waits at the terminal for a program that reads its input: it carries the mark too, so a line that reads it is found as one that reads outside
+            done = subprocess.run([shutil.which("bash") or "bash", "--noprofile", "--norc", "-c", line], cwd=root, env=dict(env, **more), input=f"Z {MARK} typed\n".encode(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
             return done.stdout.decode("utf-8", "replace")
 
         rng = random.Random(SEED)
         points = POINTS + [str(out), str(out / "s.txt"), str(home), str(work)]
         lines = _shaped(OUTSIDE + [str(out), str(out / "s.txt"), str(home)])
+        lines += [line for name in REAL for line in (name, f"{name} -", f"{name} Z", f"{name} Z -", f"{name} +1", f"{name} -n 5", f"{name} -e Z")]  # given no file
         for _ in range(MADE):
             line = _real(rng, points)
             for _ in range(rng.choice((0, 0, 0, 1, 2))):
                 line += rng.choice(("; ", " && ", " | ")) + _real(rng, points)
             lines.append(line)
+        lines += [f'cd "{root}{tail}" ; cat above.txt' for tail in ("", "/down", "/down/..", "/down/../..", "/lk/..", "/sub/..")]  # the file is in the folder above the root
         with mock.patch.object(tempfile, "tempdir", str(temp)):  # the folder of temporary files is allowed to a read: here it is an empty one, not the one this folder was made in
             for line in ("cat fl.txt", "ls lk", "ls ..", "ls ~"):  # the marks are there to be found: these are refused, and run for real they show one
                 self.assertNotEqual(why(line, root=str(root), task=""), "", line)

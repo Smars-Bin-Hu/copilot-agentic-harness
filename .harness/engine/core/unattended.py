@@ -7,6 +7,7 @@ The record: `{session, event, task, started_at, deadline, limit, refusals, calls
 
 from __future__ import annotations
 
+import os
 import re
 import time
 from pathlib import Path
@@ -149,12 +150,14 @@ def plain_pattern(text: str, pattern: bool = False) -> bool:
 
 
 def plain_target(raw: str) -> bool:
-    """A path that can be read one way only: no `..`, no variable or `~`, no control character, no spelling Windows reads as another name, no file name that a pattern would turn into an option."""
+    """A path that can be read one way only: no backslash but on Windows (elsewhere it is a character of the name, not a separator), no `file://` (one tool reads it as an address, another as a folder named `file:`), no other computer, no `..`, no variable or `~`, no control character, no spelling Windows reads as another name, no file name that a pattern would turn into an option."""
+    if os.name != "nt" and "\\" in raw:
+        return False
     if not raw or raw != raw.strip() or raw[0] in "\"'~" or any(mark in raw for mark in "$%`") or any(ord(char) < 32 for char in raw):
         return False
     text = raw.replace("\\", "/")
-    if text.lower().startswith("file://"):
-        text = text[7:].lstrip("/")
+    if text.startswith("//"):
+        return False  # another computer: the file system is not asked about it
     parts = text.split("/")
     for index, part in enumerate(parts):
         if part in ("", "."):

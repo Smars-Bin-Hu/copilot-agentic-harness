@@ -502,6 +502,12 @@ class CommandListTests(unittest.TestCase):
             self.assertTrue(line_refused(line), line)
         self.assertTrue(line_refused("harness task deliver --summary x", held=""), "no task held: it would take whatever task is open")
 
+    def test_only_the_listed_options_in_full(self) -> None:
+        for line in ("harness kb check --path notes", "harness kb cicd --pat=notes", "harness task deliver --summary-file x"):
+            self.assertTrue(line_refused(line), line)
+        for line in ("harness kb check --domain sales", 'harness task propose fix-it --why "- a reason" --text=t', "harness kb cicd --help"):
+            self.assertFalse(line_refused(line), line)
+
 
 class OtherReadingTests(unittest.TestCase):
     """A line a shell reads another way than it looks, and an option that writes: none of it is on the list."""
@@ -661,6 +667,19 @@ class WriteTests(UnattendedCase):
                 self.assertEqual(output.get("permissionDecision"), "deny", output)
         self.assertEqual(self.cards(), [])
 
+    @unittest.skipIf(os.name == "nt", "a backslash is a separator there")
+    def test_a_backslash_is_no_part_of_a_write_path(self) -> None:
+        self.mark()
+        self.assertRefused(self.write_call(f"{TASK}\\note.txt"))
+        self.assertAllowed(self.write_call(f"{TASK}/note.txt"))
+
+    def test_an_address_or_another_computer_is_no_write_path(self) -> None:
+        self.mark()
+        for path in (f"file://{self.root.as_posix()}/{TASK}/note.txt", "//host/share/x"):
+            with self.subTest(path):
+                self.assertRefused(self.write_call(path))
+                self.assertFalse(unattended.plain_target(path))
+
     def test_the_refusal_says_why_and_the_ordinary_session_is_as_before(self) -> None:
         self.prompt("work", "sess-free")
         self.assertNotIn("permissionDecision", self.call("Write", {"path": "seed2.txt", "file_text": "x"}, "sess-free"))
@@ -779,6 +798,16 @@ class FileToolTests(UnattendedCase):
                 self.assertRefused(self.call(tool, arguments))
         path = "/etc/hosts"
         self.assertIn(messages.text("unattended.why.read", path=path), self.call("Read", {"path": path})["permissionDecisionReason"])
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs named pipes")
+    def test_a_read_that_would_wait_is_refused(self) -> None:
+        self.mark()
+        os.mkfifo(self.root / "pipe")
+        self.assertRefused(self.call("Read", {"path": "pipe"}))
+        for line in ("cat pipe", "cat"):
+            with self.subTest(line):
+                self.assertRefused(self.run_line(line))
+        self.assertAllowed(self.run_line("cat seed.txt | wc -l"))
 
     def test_an_input_that_is_no_object_is_refused(self) -> None:
         """A list or a number would be read as no argument at all, and no path judged."""

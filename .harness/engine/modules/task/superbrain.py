@@ -1210,6 +1210,7 @@ class Brain:
                 who = ""
         context = self.context(rec, kind, found)  # the stable block, the last exchanges of a new chat, the lines made by code
         fresh_chat = context["fresh"]
+        was_owed = bool((rec.get("stable") or {}).get("owed"))  # as stored, also when this turn opens the chat
         if kind == superlearn.KIND:  # the tidy carries its own material (the rules and facts): no stable block, no recent exchanges, no digest of tasks. A chat it opens has been told nothing of the home yet
             context.update(stable="", stable_full="", recent="", fp="" if fresh_chat else str((rec.get("stable") or {}).get("fp") or ""))
 
@@ -1246,8 +1247,15 @@ class Brain:
             if done.get("warm_nano"):  # 1.9.20: the day counted the standby's warm-up when it ended; the events file of this chat has it too
                 rec["warm_nano"] = float(rec.get("warm_nano") or 0) - float(done["warm_nano"])  # below zero on a later day: the warm-up was counted the day before
             new_chat = rec["chat"] != done["chat"]
-            # a chat an event turn opened got no answers of the talk before it: the first other turn carries them (a tidy turn does not use that up)
-            owed = (kind == superevents.KIND and (new_chat or context["owed"])) or (kind == superlearn.KIND and not new_chat and context["owed"])
+            # `owed`: an event turn opened this chat, so it has not had the whole block or the answers of the talk before it: the first turn of the person carries them
+            if kind == superevents.KIND:
+                owed = new_chat or context["owed"]
+                if new_chat and not fresh_chat:  # the host had lost the chat: what the old one was told does not count, the new one got this turn's block
+                    context["fp"] = context.get("mark", "")
+            else:
+                owed = kind == superlearn.KIND and was_owed  # a tidy turn never sets it and does not use it up
+                if owed and new_chat:  # the tidy's new chat got no block
+                    context["fp"] = ""
             rec.update(session=done["session"], chat=done["chat"])
             rec["stable"] = {"fp": context["fp"], **({"owed": True} if owed else {})}  # what the chat has been told of its home (it was in this turn when it changed or the chat is new)
             rec["exchanges"].append({"turn": done["turn"], "chat": done["chat"], "kind": kind, "you": shown, "you_at": utc_now(), "sent_ts": time.time(), "agent": None, "agent_at": "", "end": "", **({"parts": list(parts)} if parts else {}), **({"picked": dict(picked)} if picked else {}), **({"redo": redo} if redo else {}), **({"files": list(files)} if files else {}), **({"chats": given} if given else {}), **({"about": about, "words": words} if about else {}), **(extra or {})})
@@ -1415,9 +1423,9 @@ class Brain:
             thread.join(wait)
 
     def context(self, rec: Dict[str, Any], kind: str, found: Any) -> Dict[str, Any]:
-        """What the turn carries besides its request (`supercontext`), and the lines code puts into the talk before it (no model is called). `{fresh, stable, stable_full, recent, fp}`: `fresh` is True when this turn opens a new chat
+        """What the turn carries besides its request (`supercontext`), and the lines code puts into the talk before it (no model is called). `{fresh, stable, stable_full, recent, fp, mark}` (`mark`: the fingerprint of `stable_full` as this turn would tell it): `fresh` is True when this turn opens a new chat
         (none yet, or the long idle one was left); `stable` is the block when it is due (new chat, or its fingerprint is not the one the chat was told), `stable_full` the block as it is, `recent` the last exchanges of the chat before.
-        An event turn gets the block without task names (and does not count as telling the whole of it) and, of the exchanges, the person's words only; `owed`: an event turn opened this chat, so the next other turn carries `recent`.
+        An event turn gets the block without task names (and does not count as telling the whole of it) and, of the exchanges, the person's words only; `owed`: an event turn opened this chat, so the next turn of the person carries `recent` (without event and tidy turns), and the block when the chat was told nothing of it.
         Before the block is made: the names of tasks that are not open go (a journal line), a file of the home that was changed outside the board gives a line and is taken as known, and on the first `ask` turn of a day a rule or a fact due for a review gives one line.
         A helper: whatever fails here leaves the turn as it was, with no block and no line."""
         fresh = not rec["chat"] or superspare.leave(self, rec)
@@ -1445,13 +1453,14 @@ class Brain:
             if event:
                 short = supercontext.stable_text(self.root, open_tasks, closed, seen, bare=True)
                 if short != text:
-                    text, mark = short, "part:" + full
+                    text, mark = short, "part:" + full if short else ""  # "": told nothing
             had = told in (full, mark)  # the whole block, or (an event turn) this part of it
-            stable = "" if event and not text else supercontext.due_text(text, supercontext.fingerprint(text) if had else told, fresh)
-            out.update(fp=mark if stable or not event else "" if fresh else told, stable=stable, stable_full=text)
+            stable = "" if event and not text else supercontext.due_text(text, supercontext.fingerprint(text) if had else told, fresh or (out["owed"] and not event and not told))  # told nothing: follow-ups alone have no fingerprint
+            out.update(fp=mark if stable or not event else "" if fresh else told, stable=stable, stable_full=text, mark=mark)
             if fresh or (out["owed"] and not event):
-                before = [item for item in rec["exchanges"] if isinstance(item, dict) and item.get("kind") != superevents.KIND] or self.last_day_exchanges()
-                before = [item for item in before if not (isinstance(item, dict) and item.get("kind") == superevents.KIND)]
+                skip = (superevents.KIND,) if fresh else (superevents.KIND, superlearn.KIND)  # an owed chat: a tidy turn is not talk of the person
+                before = [item for item in rec["exchanges"] if isinstance(item, dict) and item.get("kind") not in skip] or self.last_day_exchanges()
+                before = [item for item in before if not (isinstance(item, dict) and item.get("kind") in skip)]
                 if event:  # only what the person typed stays (for other kinds `you` is written by code and may hold a task's name); an answer is an agent's text and may repeat a title
                     before = [dict(item, you=item.get("words") if item.get("about") else item.get("you"), agent=superevents.NOT_REPEATED if item.get("agent") else item.get("agent"))
                               for item in before if isinstance(item, dict) and item.get("kind") in PERSON_KINDS]

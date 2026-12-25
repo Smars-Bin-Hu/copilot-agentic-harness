@@ -1050,7 +1050,7 @@ const WIZARD = (function () {
         if ((found && found.bundle && found.bundle.state !== "making") || left <= 0) return api.setup("summary").then((fresh) => { summary = fresh; retrying = false; paint(); });
         return new Promise((go) => setTimeout(go, 1200)).then(() => look(left - 1));
       });
-      api.setup("bundle").then(() => { M.certTicked = false; return look(100); }).catch((error) => { retrying = false; button.classList.remove("is-waiting"); said.textContent = errorText(error); said.hidden = false; });
+      api.setup("bundle").then(() => { M.certTicked = false; return look(100 * Math.max(1, Number(DATA.pace) || 1)); }).catch((error) => { retrying = false; button.classList.remove("is-waiting"); said.textContent = errorText(error); said.hidden = false; });
     }
     function paint() {
       if (!summary) { put(holder, ); return; }
@@ -1274,7 +1274,7 @@ const WIZARD = (function () {
   // moves one page, and nothing is pressed while a turn plays or a save is being answered.
   const pressed = MOTION.guard((go) => {
     const out = go();
-    if (out && typeof out.then === "function") { busy = true; const done = () => { busy = false; }; out.then(done, done); setTimeout(done, 15000); }
+    if (out && typeof out.then === "function") { busy = true; const done = () => { busy = false; }; out.then(done, done); setTimeout(done, 15000 * Math.max(1, Number(DATA.pace) || 1)); }
     return out;
   }, 300);
   const press = (go) => { if (!turning && !busy) pressed(go); };

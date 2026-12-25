@@ -518,7 +518,7 @@ class Board:
         self.acts = boardacts.Acts(self)  # 1.9.x: calls with a `cid` are answered "accepted" and worked out behind (boardacts); with no hub nothing is taken
         self.stop_asked = threading.Event()  # 1.8.11: set by POST /api/shutdown; the main loop of `serve` then ends as after Ctrl+C
         self.serve_path: Optional[Path] = None  # the file that tells where this board listens (`serve` sets it); `hard_exit` takes it away
-        self.stop_watch = StopWatch(STOP_DEADLINE, self.hard_exit)  # 1.9.3: a stop that the main thread does not finish (it is stuck in a call, or a thread keeps the process) ends the process after STOP_DEADLINE
+        self.stop_watch = StopWatch(pace.scaled(STOP_DEADLINE, root), self.hard_exit)  # 1.9.3: a stop that the main thread does not finish (it is stuck in a call, or a thread keeps the process) ends the process after STOP_DEADLINE
         self.page_served = False  # the page (/) was sent since the launch or the last reopen ...
         self.page_seen = self.restarted  # ... and a page asked /api/status after that (`page_seen`), and a paired page did (`page_paired`): the launcher of `--background` waits for them (a restart: the page is there already)
         self.page_paired = self.restarted
@@ -739,7 +739,7 @@ class Board:
             return {"status": "busy", "code": 0, "body": {}}
         if not self.acts.start(cid, data, work, raw=path in boardacts.RAW_PATHS, path=path, by="page" if by == "page" else "super"):
             return {"status": "busy", "code": 0, "body": {}}
-        end = time.monotonic() + max(0.0, wait)
+        end = time.monotonic() + max(0.0, pace.scaled(wait, self.root))
         while True:
             found = self.acts.outcome(cid)
             if found is not None:
@@ -1787,7 +1787,7 @@ class Board:
     def hard_exit(self) -> None:
         """The stop did not finish in time: say so, take the board file away (so a next start does not find a board that is gone), and end the process with no more waiting. The agent host stays (it ends itself when idle). Never raises."""
         try:
-            print(say("serve.stop.forced", seconds=int(STOP_DEADLINE)), flush=True)
+            print(say("serve.stop.forced", seconds=int(self.stop_watch.seconds)), flush=True)
         except Exception:  # noqa: BLE001 - the exit below is what matters
             pass
         try:

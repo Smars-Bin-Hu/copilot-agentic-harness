@@ -6,7 +6,7 @@ const HELP = (function () {
   const MAX = 2000;  // skillsend.MAX_WORDS: the server refuses longer words
   const NEAR = 1800;  // the count shows from here
   const POLL = 1200;  // ms between two looks while an answer runs
-  const LOST_AFTER = 4;  // looks in a row that find no chat while the turn should run: the board lost sight of it
+  const LOST_AFTER = 4 * Math.max(1, Number(DATA.pace) || 1);  // looks in a row that find no chat while the turn should run: the board lost sight of it
   const MIN_W = 320, MIN_H = 300, EDGE = 8;
   const EXAMPLES = ["dock.help.ex.1", "dock.help.ex.2", "dock.help.ex.3"];
   const KIND_ICON = {read: "reader", search: "search", run: "run", web: "link", agent: "agent", other: "dots"};

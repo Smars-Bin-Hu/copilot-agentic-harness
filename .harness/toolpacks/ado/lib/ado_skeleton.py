@@ -1,4 +1,4 @@
-"""A release definition as the files of `cicd/` in a knowledge base (smars-beta): `ado release-skeleton`.
+"""A release definition as the files of `cicd/` in a knowledge base: `ado release-skeleton`.
 
   ado release-skeleton <definition> --out <task>/DEV/<knowledge base>/cicd
 
@@ -7,7 +7,8 @@ writes what the definition says, so that nobody copies it by hand: `<pipeline>/p
 `index.jsonl` and `shared.jsonl`. What a step does, changes, and whether it may run twice is left to the reader; `harness kb check` names what is open.
 
 Run again after the definition changed, it keeps what was written: a step that is the same keeps its line; a step that changed keeps its text and gets `check`, which
-`harness kb check` reports until somebody read the step again. No value of a variable and no input is written, only names of files. The form: `.harness/contracts/kb/cicd.md`.
+`harness kb check` reports until somebody read the step again. No value of a variable and no input is written, only names of files, and names of servers that a system of the
+knowledge base registers (`servers` of a stage). The form: `.harness/contracts/kb/cicd.md`.
 
 This file lives in `lib/`, not in `bin/`. `bin/ado` loads it and hands itself over (`bind`).
 """
@@ -275,6 +276,86 @@ def names_of(text: str) -> list:
     return [name for name in re.split(r" \(\d+\)(?:, |$)", text) if name and name != "-"]
 
 
+# --- the server of a stage ------------------------------------------------------------------------------------------------------------------------------------
+
+def plain(holder: dict) -> dict:
+    """The variables that are not secret, as text."""
+    return {str(key): str((value or {}).get("value") or "") for key, value in (holder.get("variables") or {}).items() if not (value or {}).get("isSecret")}
+
+
+def group_values(ado, ids: list) -> dict:
+    """{id: (name, variables)} of variable groups; {} when they cannot be read: the server is then found elsewhere or asked for."""
+    if not ids:
+        return {}
+    try:
+        rows = ado.call("GET", ado.api + "distributedtask/variablegroups", {"groupIds": ",".join(ids), "api-version": m.API}).get("value") or []
+    except m.Stop:
+        return {}
+    return {str(row.get("id")): (str(row.get("name") or row.get("id")), plain(row)) for row in rows if isinstance(row, dict)}
+
+
+def inputs_of(rows: list) -> list:
+    """[(where, text)] of the inputs of the steps that are on, those inside a task group too."""
+    out = []
+    for row in rows:
+        if row["on"]:
+            out += [(f"input {key} of step #{row['n']} {row['name']}", str(value)) for key, value in row["inputs"].items()] + inputs_of(row["inside"])
+    return out
+
+
+def named(places, texts: list) -> dict:
+    """{a registered server: where it is named}."""
+    found: dict = {}
+    for source, text in texts:
+        for server in places.named_in(text):
+            found.setdefault(server, []).append(source)
+    return found
+
+
+def servers_named(ado, places, found: dict, envs: list, groups: dict) -> list:
+    """[({server: [where the stage names it]}, may it be written)] per stage: what the stage's own variables and variable groups name; else what the inputs of its steps name; else what the
+    definition's variables name, which are the same for every stage and so say nothing of one (unless it is the only one)."""
+    ids = list(dict.fromkeys(str(one) for holder in [found, *envs] for one in holder.get("variableGroups") or []))
+    values = group_values(ado, ids)
+
+    def of(holder: dict) -> list:
+        return [(f"variable {key}", text) for key, text in plain(holder).items()] + [
+            (f"variable {key} of the group {values[str(one)][0]}", text) for one in holder.get("variableGroups") or [] if str(one) in values for key, text in values[str(one)][1].items()]
+
+    out = []
+    for env in envs:
+        mine = {str(key).lower() for key in env.get("variables") or {}}
+        wide = [(source, text) for source, text in of(found) if source.partition(" ")[2].partition(" ")[0].lower() not in mine]
+        own = named(places, of(env)) or named(places, inputs_of(ado_defview.flat(ado_defview.jobs_of(ado, env, groups))))
+        out.append((own, True) if own else (named(places, wide), len(envs) == 1))
+    return out
+
+
+def with_servers(stages: list, envs: list, seen: list, old: dict, shot: dict, revision) -> tuple:
+    """(the stages with `servers`, a text per stage that has one, a text per stage that has none). One server named: it is written. Several: the reader chooses, a source is no target.
+    What stands there stays; when the definition names other servers than when it was written, the stage gets `servers_check`."""
+    before = {str(one.get("name")): one for one in old.get("stages") or [] if isinstance(one, dict)}
+    taken = {name: one for name, one in (shot.get("stages") or {}).items() if isinstance(one, dict)}
+    by_id = {one["id"]: name for name, one in taken.items() if one.get("id") is not None}
+    out, known, left = [], [], []
+    for stage, env, (found, sure) in zip(stages, envs, seen):
+        was = by_id.get(env.get("id"), "" if by_id else stage["name"])  # a stage goes by its id: after a move two stages may have swapped their names
+        has = {key: before.get(was, {})[key] for key in ("servers", "servers_from", "servers_check") if key in before.get(was, {})}
+        told = "; ".join(f"{server} ({', '.join(sources[:2])})" for server, sources in found.items())
+        if not has.get("servers") and has.get("servers") != [] and len(found) == 1 and sure:
+            server, sources = next(iter(found.items()))
+            has = {"servers": [server], "servers_from": sources[0]}
+        elif has.get("servers") and sorted(found) != taken.get(was, {}).get("servers") and not set(has["servers"]) <= set(found) and (found or taken.get(was, {}).get("servers")):
+            has["servers_check"] = f"revision {revision} names " + (told or "no registered server any more")
+        if "servers" in has:
+            known.append(f"{stage['name']}: {', '.join(map(str, has['servers'] or [])) or 'none'}" + (f" ({has['servers_from']})" if has.get("servers_from") else "") + (", TO CHECK" if "servers_check" in has else ""))
+        else:
+            left.append(f"{stage['name']}" + (f": its settings name {told}" if told else ""))
+        first = {key: stage[key] for key in ("name", "starts", "approval") if key in stage}
+        out.append({**first, **has, **stage})
+    return out, known, left
+
+
 def approved(name: str) -> None:
     """DEV/ of a task is written only after its plan is approved. The gate holds the agent's own edits to that; this program writes there as a read, so it asks the same question itself."""
     root = m.harness_root()
@@ -313,6 +394,11 @@ def release_skeleton(ado, args) -> str:
     groups: dict = {}
     artifacts, moved = artifacts_of(found, old, shot.get("artifacts") or {})
     stages, steps = read(ado, found, envs, groups, {one["alias"].lower(): one for one in artifacts})
+    from core import kbstages  # noqa: PLC0415 - `approved` made the engine reachable
+
+    registered = kbstages.Places(m.harness_root(), out.resolve().parent / "systems")
+    seen = servers_named(ado, registered, found, envs, groups)
+    stages, known, left = with_servers(stages, envs, seen, old, shot, found.get("revision"))
     lines, fresh, again, gone = kept(steps, old_rows, marks_of(shot, old_rows), moved, found.get("revision"))
     ids = list(dict.fromkeys(str(one) for holder in [found, *envs] for one in holder.get("variableGroups") or []))
     if any(one == "?" for one in names_of(m.group_names(ado, ids))):
@@ -333,8 +419,11 @@ def release_skeleton(ado, args) -> str:
     for one in shared:
         if one.get("id") not in uses and name in (one.get("used_by") or []):
             one["used_by"] = [item for item in one["used_by"] if item != name]
+    taken = ado_defview.snapshot(ado, found, envs, groups)
+    for env, (servers, _sure) in zip(envs, seen):
+        taken["stages"][str(env.get("name"))].update(id=env.get("id"), servers=sorted(servers))
     files = {f"{name}/pipeline.json": json.dumps(card, indent=2, ensure_ascii=False) + "\n", f"{name}/steps.jsonl": jsonl(lines),
-             f"_snapshots/{name}.json": json.dumps({"note": f"For the programs only. To read about this pipeline: harness kb cicd {name}", **ado_defview.snapshot(ado, found, envs, groups)}, separators=(",", ":"), ensure_ascii=False) + "\n"}
+             f"_snapshots/{name}.json": json.dumps({"note": f"For the programs only. To read about this pipeline: harness kb cicd {name}", **taken}, separators=(",", ":"), ensure_ascii=False) + "\n"}
     if not (folder / "pipeline.md").is_file():
         files[f"{name}/pipeline.md"] = CARD.format(name=name)
     files["index.jsonl"] = jsonl(sorted([item for item in index if item is not before] + [row], key=lambda item: str(item.get("pipeline"))))
@@ -351,5 +440,8 @@ def release_skeleton(ado, args) -> str:
     return "\n".join([f"release definition {found.get('id')}  {found.get('name')}  revision {found.get('revision')} -> {args.out}/{name}",
                       f"{len(stages)} stages; {len(lines)} step lines ({off} off): {fresh} new, {len(lines) - fresh - again} kept, {again} to read again, {len(gone)} gone",
                       *([f"these steps are no more in the definition; what was written about them is taken out of steps.jsonl. Use what still holds:", *("  " + json.dumps(row, ensure_ascii=False) for row in lost)] if lost else []),
+                      *([f"the server each stage deploys to: {'; '.join(known)}"] if known else []),
+                      *([f"server not known: {'; '.join(left)}. " + ("Look which one the stage deploys to, or ask the user; then write `servers` (`[]` for none) and `servers_from` into the stage in pipeline.json"
+                         if registered.found else "No system is registered in the knowledge base: learn the system first (skill generic-kb-system-learn), then run this again")] if left else []),
                       f"left to write: per step `does`, `deploys` where it says unknown (take the field out when the step brings nothing), `changes`, `rerun`, `why`, `level`, `evidence`; which folders each artifact is built from (`packs`); `what` in index.jsonl and shared.jsonl; {name}/pipeline.md",
                       f"then: harness kb check --path {args.out}"])

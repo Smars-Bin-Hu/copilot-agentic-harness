@@ -1,4 +1,4 @@
-"""`systems/` in the knowledge base (smars-beta): `harness kb system` and the form that `kb check` checks."""
+"""`systems/` in the knowledge base: `harness kb system` and the form that `kb check` checks."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from unittest import mock
 from kbsample import SAMPLE_CONNECTIONS, sample_kb
 from support import HarnessTestCase
 
-from core import kbstd, kbsystems
+from core import kbstages, kbstd, kbsystems
 
 
 class SystemsCase(HarnessTestCase):
@@ -72,17 +72,18 @@ class Asking(SystemsCase):
         self.assertEqual(found, {
             "system": "ORDS", "name": "Orders platform", "what": "holds the orders databases and runs their nightly loads",
             "from": "knowledge-base/systems/ords/system.json", "card": "knowledge-base/systems/ords/system.md", "domains": ["Orders (processing)"],
+            "repos": ["shop_db (or of WHSE: the domains do not tell)"],
             "who_may_get_in": ["DEV and IST: the agent may enter. QAT and PROD: a person only, with an account asked for per incident."],
             "servers": [
-                "dev ORDSDEV01, Windows Server 2019 Standard, level verified",
+                "dev ORDSDEV01, Windows Server 2019 Standard, level verified, deployed to by shop-release DEV",
                 f"- sqlserver ordsdev01.example.local:1450; SQL Server 2019; through ords-dev (Orders, DEV), ords-dev-stage (Orders staging, DEV); {does}",
-                "- netdrive; through ords-dev-files (ORDS); the folders that incoming files land in",
+                "- share; through ords-dev-files (ORDS); the folders that incoming files land in",
                 "- iis ORDSDEV01:443; no connection: the agent cannot enter; the orders web API; the team does not change it",
-                "ist ORDSIST01, Windows Server 2019 Standard, level verified",
+                "ist ORDSIST01, Windows Server 2019 Standard, level verified, deployed to by shop-release IST",
                 f"- sqlserver ordsist01.example.local:1450; SQL Server 2019; through ords-ist (Orders, IST); {does}",
                 "qat ORDSQAT01, level supported",
                 f"- sqlserver ORDSQAT01:1450; no connection: the agent cannot enter; {does}",
-                "prod ORDSPRD01, level supported",
+                "prod ORDSPRD01, level supported, deployed to by shop-release PRD",
                 f"- sqlserver ORDSPRD01:1450; no connection: the agent cannot enter; {does}"]})
 
     def test_a_usual_system_fits_before_the_cut_of_an_agent(self) -> None:
@@ -163,8 +164,8 @@ class Asking(SystemsCase):
         found = kbsystems.of_domain(self.root, self.kb / "domains" / "Orders")
         self.assertEqual([(one["name"], one["role"], one["system"].code) for one in found], [("ORDS", "processing", "ORDS"), ("WHSE", "target", "WHSE")])
         self.assertEqual(kbsystems.of_domain(self.root, self.kb / "domains" / "Sales"), [])
-        self.assertEqual(kbsystems.doors(self.root, found[0]["system"])[:2], [{"env": "dev", "server": "ORDSDEV01", "connections": ["ords-dev", "ords-dev-stage", "ords-dev-files"]},
-                                                                            {"env": "ist", "server": "ORDSIST01", "connections": ["ords-ist"]}])
+        self.assertEqual(kbsystems.doors(self.root, found[0]["system"])[:2], [{"env": "dev", "server": "ORDSDEV01", "status": "", "connections": ["ords-dev", "ords-dev-stage", "ords-dev-files"]},
+                                                                            {"env": "ist", "server": "ORDSIST01", "status": "", "connections": ["ords-ist"]}])
 
     def test_a_file_that_cannot_be_read_does_not_raise(self) -> None:
         (self.folder / "ords" / "system.json").write_text("{", encoding="utf-8")
@@ -173,6 +174,34 @@ class Asking(SystemsCase):
         found = kbsystems.ask(self.root, "ords")
         self.assertEqual(found["servers"], [])
         self.assertIn("not JSON", found["problems"][0])
+
+
+class OtherAddresses(SystemsCase):
+    """A connection with `other_hosts`: a server name beside the host name. The systems do not repeat them."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.connections({"ords-ist": {**SAMPLE_CONNECTIONS["ords-ist"], "other_hosts": ["db-orders-next.example.local"]}})
+
+    def test_the_server_is_found_by_every_address_of_its_connection(self) -> None:
+        for name in ("db-orders-next.example.local", "db-orders-next.example.local,1450", "tcp:DB-ORDERS-NEXT.example.local,1450", "db-orders-next", "ordsist01.example.local", "ORDSIST01"):
+            found = kbsystems.ask(self.root, name)
+            self.assertEqual([line.split(",")[0] for line in found["servers"] if not line.startswith("- ")], ["ORDS ist ORDSIST01"], name)
+
+    def test_the_answer_names_them_beside_the_address(self) -> None:
+        self.assertTrue(kbsystems.ask(self.root, "ORDS", env="ist")["servers"][1].startswith("- sqlserver ordsist01.example.local:1450 (also called db-orders-next.example.local); SQL Server 2019;"))
+        self.assertNotIn("also called", " ".join(kbsystems.ask(self.root, "ORDS", env="dev")["servers"]))
+
+    def test_a_stage_that_names_the_other_address_deploys_to_the_registered_server(self) -> None:
+        places = kbstages.Places(self.root)
+        for text in ("Data Source=db-orders-next.example.local,1450;Initial Catalog=orders", "db-orders-next"):
+            self.assertEqual(places.named_in(text), ["ORDSIST01"], text)
+
+    def test_the_check_passes_and_a_name_two_servers_claim_leads_to_none(self) -> None:
+        self.assertEqual(self.result()["errors"], [])
+        self.connections({name: {**SAMPLE_CONNECTIONS[name], "port": "1450", "other_hosts": "shared.example.local"} for name in ("ords-ist", "whse-dev")})
+        with self.assertRaises(kbstd.KbError):
+            kbsystems.ask(self.root, "shared.example.local")
 
 
 class Form(SystemsCase):

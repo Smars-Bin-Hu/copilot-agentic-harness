@@ -15,7 +15,8 @@ from taskcase import SessionCase
 
 from core import connections, gitread, kbdomain, kbstd, messages
 
-SHOP = "shop-release (DEV > IST > PRD)"
+SHOP = "shop-release (DEV: ORDSDEV01 > IST: ORDSIST01 > PRD: ORDSPRD01)"
+BARE = "which server each deploys to: not known"
 ORDS = ("system: ORDS (processing) Orders platform. dev ORDSDEV01: ords-dev, ords-dev-stage, ords-dev-files \u00b7 ist ORDSIST01: ords-ist \u00b7 "
         "qat ORDSQAT01: no connection \u00b7 prod ORDSPRD01: no connection; harness kb system ORDS")
 WHSE = "system: WHSE (target) Warehouse. dev WHSEDEV01: whse-dev \u00b7 prod WHSEPRD01: no connection; harness kb system WHSE"
@@ -151,12 +152,12 @@ class SheetTests(HarnessTestCase):
         for n in range(4):
             self.pipeline(f"extra-{n}", ["DEV", "IST", "QAT", "PRD"], glob="shop_db/Shop/Tables/orders.sql")
         line = self.line_of("cicd")
-        self.assertEqual(line, f"cicd: {SHOP}, objects deployed: 3 of 3; extra-0 (DEV > IST > QAT > PRD), objects deployed: 1 of 3; "
-                               "extra-1 (DEV > IST > QAT > PRD), objects deployed: 1 of 3; +2 more; harness kb cicd <pipeline>")
+        self.assertEqual(line, f"cicd: {SHOP}, objects deployed: 3 of 3; extra-0 (DEV > IST > QAT > PRD; {BARE}), objects deployed: 1 of 3; "
+                               f"extra-1 (DEV > IST > QAT > PRD; {BARE}), objects deployed: 1 of 3; +2 more; harness kb cicd <pipeline>")
 
     def test_the_four_environments_are_all_named(self) -> None:
-        for names, shown in ((["DEV"], "DEV"), (["DEV", "IST", "QAT", "PRD"], "DEV > IST > QAT > PRD"), (["DEV", "IST", "QAT", "PRE", "PRD"], "DEV > IST > +2 more > PRD"),
-                             ([f"s{n}" for n in range(30)], "s0 > s1 > +27 more > s29")):
+        for names, shown in ((["DEV"], "DEV"), (["DEV", "IST", "QAT", "PRD"], "DEV > IST > QAT > PRD"), (["DEV", "IST", "IST Next", "QAT", "PRD"], "DEV > IST > IST Next > QAT > PRD"),
+                             ([f"s{n}" for n in range(30)], "s0 > s1 > s2 > s3 > s4 > s5 > +23 more > s29")):
             self.assertEqual(kbdomain.staged(names), shown)
 
     def test_a_pipeline_of_an_unexpected_form_is_named(self) -> None:
@@ -201,7 +202,7 @@ class SheetTests(HarnessTestCase):
         self.assertIn("objects: 5000 (", found["lines"][0])
         self.assertIn("+4 more", found["lines"][0])
         self.assertIn("+197 more", found["lines"][1])
-        self.assertIn("big-1 (DEV > IST > PRD), objects deployed: 1111 of 5000", found["lines"][2])
+        self.assertIn(f"big-1 (DEV > IST > PRD; {BARE}), objects deployed: 1111 of 5000", found["lines"][2])
         self.assertIn("+8 more; harness kb cicd <pipeline>", found["lines"][2])
 
     def test_a_name_that_is_not_registered(self) -> None:

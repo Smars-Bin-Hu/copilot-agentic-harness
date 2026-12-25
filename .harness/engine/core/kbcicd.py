@@ -1,4 +1,4 @@
-"""The `cicd/` part of the knowledge base (smars-beta): how the code gets to each environment.
+"""The `cicd/` part of the knowledge base: how the code gets to each environment.
 
   <knowledge base>/cicd/
     index.jsonl              one line per pipeline
@@ -20,7 +20,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import domainskills, gitread, kbstd, messages, targets
+from . import domainskills, gitread, kbstages, kbstd, messages, targets
 
 FOLDER = "cicd"
 INDEX, SHARED, FACTS, STEPS, SNAPSHOTS, CARD = "index.jsonl", "shared.jsonl", "pipeline.json", "steps.jsonl", "_snapshots", "pipeline.md"
@@ -316,7 +316,7 @@ def find_object(root: Path, query: str, files: Files) -> Tuple[List[Tuple[str, s
         return [], str(error)
 
 
-def trace(root: Path, query: str, pipes: List[Pipeline]) -> Dict[str, Any]:
+def trace(root: Path, query: str, pipes: List[Pipeline], places: kbstages.Places) -> Dict[str, Any]:
     """`kb cicd <object>`: by which step of which pipeline it gets to which stage."""
     files = Files(root)
     found, why = find_object(root, query, files)
@@ -341,6 +341,12 @@ def trace(root: Path, query: str, pipes: List[Pipeline]) -> Dict[str, Any]:
                         out.setdefault(key, []).append({"pipeline": pipe.name, "step": number(step), "stages": stages, "does": step.get("does"), "through": path,
                                                         "rerun": step.get("rerun"), "level": step.get("level"), **({"picks": step["picks"]} if step.get("picks") else {})})
                         break
+    hit_in = {row["pipeline"] for key in ("carried_by", "run_by") for row in out.get(key) or []}
+    if hit_in:
+        out["servers"] = {pipe.name: " > ".join(places.said(item) for item in pipe.stages()) for pipe in pipes if pipe.name in hit_in}
+        open_stages = [f"{pipe.name}: {', '.join(names)}" for pipe in pipes if pipe.name in hit_in for names in [kbstages.not_known(pipe.stages())] if names]
+        if open_stages:
+            out["servers_not_known"] = say("kbstages.next", stages="; ".join(open_stages))
     if unclear:
         out["files_not_clear_in"] = list(dict.fromkeys(unclear))[:SHOWN]
     hit = out["carried_by"] or out.get("run_by")
@@ -365,7 +371,7 @@ def ask(root: Path, query: str = "", step: str = "", stage: str = "", folder: Op
     if pipe is None:
         if step or stage:
             raise kbstd.KbError(say("kbcicd.no_pipeline", name=query, known=", ".join(item.name for item in pipes)))
-        return trace(root, query, pipes)
+        return trace(root, query, pipes, kbstages.Places(root, folder.resolve().parent / "systems" if folder else None))
     names = [str(item.get("name")) for item in pipe.stages()]
     if stage and stage.lower() not in [name.lower() for name in names]:
         raise kbstd.KbError(say("kbcicd.no_stage", stage=stage, known=", ".join(names)))
@@ -386,14 +392,16 @@ def ask(root: Path, query: str = "", step: str = "", stage: str = "", folder: Op
         files = Files(root)
         return {"pipeline": pipe.name, **({"same_number_elsewhere": others} if others else {}), "from": domainskills.shown_path(root, pipe.folder / STEPS), "steps": [{**row["line"], **({"in_stage": here, "n": row["n"], "on": row["on"]} if here else {}), "runs_in": pipe.runs_in(row["line"]),
                                                   **({"carries": carried(root, pipe, row["line"], files)} if words(row["line"].get("deploys")) else {})} for row in hits]}
+    where = kbstages.Places(root, folder.resolve().parent / "systems" if folder else None)
+    open_stages = kbstages.not_known(pipe.stages())
     groups: Dict[str, List[str]] = {}
     for row in shown:
         if row["on"]:
             head = " / ".join(str(part) for part in (here or row["line"].get("stage"), row["job"]) if part)
             groups.setdefault(head, []).append(f"#{row['n']} {row['line'].get('step')}: {row['line'].get('does') or '?'}")
     return {"pipeline": pipe.name, "from": domainskills.shown_path(root, pipe.folder / STEPS), "what": pipe.line.get("what"),
-            "stages": [{"stage": item.get("name"), **{key: item[key] for key in ("starts", "approval", "steps", "differs") if item.get(key)}} for item in pipe.stages() if not here or item.get("name") == here],
-            "steps": groups, "card": domainskills.shown_path(root, pipe.folder / CARD), "next": say("kbcicd.steps.next", pipeline=pipe.name)}
+            "stages": [{"stage": item.get("name"), "servers": say("kbstages.not_known") if kbstages.servers_of(item) is None else [where.whole(name) for name in kbstages.servers_of(item) or []], **{key: item[key] for key in ("starts", "approval", "steps", "differs") if item.get(key)}} for item in pipe.stages() if not here or item.get("name") == here],
+            **({"servers_not_known": say("kbstages.next", stages=", ".join(open_stages))} if open_stages else {}), "steps": groups, "card": domainskills.shown_path(root, pipe.folder / CARD), "next": say("kbcicd.steps.next", pipeline=pipe.name)}
 
 
 # --- the form ---------------------------------------------------------------------------------------
@@ -532,8 +540,11 @@ def check_folder(root: Path, folder: Path) -> Dict[str, Any]:
     errors += bad
     errors += [say("kbcicd.shared_what", id=row.get("id")) for row in shared if not row.get("what")]
     known = {str(row.get("id")) for row in shared}
+    where = kbstages.Places(root, folder.resolve().parent / "systems")
     for pipe in pipes:
         found, told = check_pipeline(pipe, files)
+        wrong, open_ones = kbstages.check(pipe, where)
+        found, told = found + wrong, told + open_ones
         found += [say("kbcicd.shared", id=ident) for ident in words(pipe.facts.get("uses")) if ident not in known]
         errors += [f"{pipe.name}: {text}" for text in found]
         warnings += [f"{pipe.name}: {text}" for text in told]

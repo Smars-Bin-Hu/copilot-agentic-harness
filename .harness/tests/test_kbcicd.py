@@ -1,4 +1,4 @@
-"""`cicd/` in the knowledge base (smars-beta): `harness kb cicd` and the form that `kb check` checks."""
+"""`cicd/` in the knowledge base: `harness kb cicd` and the form that `kb check` checks."""
 
 from __future__ import annotations
 

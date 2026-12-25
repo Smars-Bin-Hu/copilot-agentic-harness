@@ -1,4 +1,4 @@
-"""ado release-skeleton (smars-beta, ado 0.6.0-smars.5): a release definition as the files of a knowledge base's cicd/. A stand-in server answers."""
+"""ado release-skeleton: a release definition as the files of a knowledge base's cicd/. A stand-in server answers."""
 
 from __future__ import annotations
 

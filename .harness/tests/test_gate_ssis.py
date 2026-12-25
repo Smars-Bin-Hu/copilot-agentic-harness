@@ -132,6 +132,19 @@ class DeployTests(SsisCase):
         self.runs('sqlcmd -S localhost,14334 -C -Q "SELECT 1"')
         self.refused(deploy("localhost,14334"))
 
+    def test_a_deploy_to_the_other_address_of_a_server_is_judged_as_to_its_connection(self) -> None:
+        path = self.root / ".harness/policies/connections.company.json"
+        listed = json.loads(path.read_text(encoding="utf-8"))
+        for alias, name in (("sales-dev", "salesdev01.example.local"), ("sales-prod", "salesprd01.example.local")):
+            listed["connections"][alias]["other_hosts"] = [name]
+        path.write_text(json.dumps(listed), encoding="utf-8")
+        code = self.held(deploy("salesdev01.example.local,14332"))["code"]
+        self.refused(deploy("salesprd01.example.local,14339"))
+        self.stopped(deploy("other01.example.local,14332"))
+        self.open("sales-dev", code)
+        self.runs(deploy("salesdev01.example.local,14332"))
+        self.refused(deploy("salesprd01.example.local,14339"))
+
     def test_a_server_that_is_no_connection_or_none_is_refused_with_the_way(self) -> None:
         for command in (deploy("db.example.com,1433"), deploy("127.0.0.1,14332"), f"ssis deploy --project {PROJECT} --to {TO}",
                         deploy("localhost,14332") + " --server localhost,14333", "ssis deploy --server $SRV --project x.dtproj --to /SSISDB/a/b"):

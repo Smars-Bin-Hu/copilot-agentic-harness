@@ -1,6 +1,6 @@
 # ado: the steps of a classic pipeline, and a YAML file checked (smars-beta, 0.6.3-smars.10)
 
-On the line `smars-beta` only: kept apart from `README.md`, which `main` has too. Code in `lib/ado_steps.py` (not in `bin/`: every file there is a program on the agent's PATH); `bin/ado` loads it, and without the file has no step commands. Tests: `.harness/tests/test_ado_steps.py`. Skill: `ado-release-edit`.
+On the line `smars-beta` only: kept apart from `README.md`, which `main` has too. The reads both lines have (`release-steps`, `release-skeleton`) are in [DEFINITIONS.md](DEFINITIONS.md). Code in `lib/ado_steps.py` (not in `bin/`: every file there is a program on the agent's PATH); `bin/ado` loads it, and without the file has no step commands. Tests: `.harness/tests/test_ado_steps.py`. Skill: `ado-release-edit`.
 
 ```
 ado step-add    (TARGET) (--after STEP | --before STEP | --first | --last) (--like STEP | --task NAME[@MAJOR]) [--name N] [--input K=V ...] [--disabled] [--check]
@@ -40,34 +40,6 @@ ado yaml-check <id|name> --branch B                      what is on a pushed bra
 - `yaml-check` is Pipelines - Preview with `previewRun: true`, always: Azure DevOps checks the text, expands the templates and makes no run. It prints the faults, or what the change does to the expanded YAML against the branch on the server; `--out` writes the whole expanded YAML into the task folder. The gate runs it as a read.
 - It sends the pipeline's own file and refuses any other. Templates are read from the branch on the server: a changed template is checked only once it is on a branch (`--branch B` without `--file`). The output names the templates this holds for.
 - Not checked against a real server: the shape of a classic build's jobs and steps (Microsoft's page of Definitions - Update does not show it), and whether its secret variables keep their values when the definition is written back without them. The first real change should be on a copy made for trying.
-
-## Reading a large definition: `ado release-steps`
-
-`ado release-def --inputs` prints every step of every stage, each input cut at 160 characters. For a definition of many stages that is thousands of lines saying nearly the same several times, and an inline script is never whole. `ado release-steps` reads the same definition in parts. It only reads, and it never prints a variable's value.
-
-```text
-ado release-steps <definition>                              an overview: per stage how it starts, who approves, how many steps
-ado release-steps <definition> --stage S [--all] [--inputs]  the steps of one stage, numbered per job (#N, as step-set counts them)
-ado release-steps <definition> --stage S --step STEP [--job J]   one step whole: task, condition, every input not cut
-        --out FILE    write the answer into FILE (in the task folder) and print one line
-```
-
-- **Overview.** A stage whose steps equal an earlier stage's says `the same as DEV`. One that differs a little says `as DEV, with 3 differences` and lists them: `~` a step that differs (turned on or off, another condition, which inputs), `+` a step only here, `-` a step only in the other. A stage unlike any earlier one says `its own`.
-- **One stage.** The steps that are turned off are one line (`off: #3 Old copy`); `--all` lists them like the others. A task group shows the steps inside it as `#4.1`, `#4.2`. `--inputs` adds the inputs, cut at 160 characters, with how long the whole is.
-- **One step.** `STEP` is its name or `#N`; `#N.K` is a step inside a task group. An inline script is printed line by line. With several jobs in the stage, `--job` (its name or number) says which.
-- `--json` gives the same rows as JSON.
-
-### For what is written about a definition: files, a snapshot, what changed
-
-```text
-ado release-steps <definition> --stage S --files          the files each step names in its inputs (a script, a SQL file, a package)
-ado release-steps <definition> --snapshot --out FILE      the revision and one mark per step, as JSON
-ado release-steps <definition> --since FILE               what changed since that snapshot
-```
-
-- `--files` is where to look in the repository for what a step runs. It reads the inputs only: a file that a script opens by itself is not there.
-- A snapshot holds names, the revision and a mark (a hash) per step: no input and no variable's value. Keep it beside the notes or cards written from the definition.
-- `--since` says `nothing changed` or lists, per stage, the steps put in (`+`), taken out (`-`), changed, turned on or off (`~`), a change of approvals or of how the stage starts, variables that came or went (names only), and a task group with a new revision. What is listed is what the notes must be read against again.
 
 ## What the last releases did: `ado release-history`
 
@@ -120,16 +92,6 @@ ado def-clone D --name N [--folder PATH] [--count N] [--check]
 - Secret variables: Azure DevOps never returns a secret's value, so the copy has them with no value. The output lists their names (of the definition and of each stage) under "secret variables to fill in by hand". Do that in the Variables of the new definition before it runs.
 
 All three: `--check`, written last, reads and says what would be written, and writes nothing. The gate holds both as writes, and lets a line that ends in `--check` run as a read. Checked against a stand-in server only; the first real run should be a `--check`, then a copy that is made for trying.
-
-## A definition into the knowledge base: `ado release-skeleton`
-
-```text
-ado release-skeleton <definition> --out .workspace/sandbox/tasks/<task>/DEV/<knowledge base>/cicd
-```
-
-Writes the files of the knowledge base's `cicd/` folder ([their form](../../contracts/kb/cicd.md)) that the definition can fill: `pipeline.json` (artifacts, stages, how the stages differ, names of variables), `steps.jsonl` (a line per step, with the files it names), `_snapshots/<pipeline>.json`, and the pipeline's lines in `index.jsonl` and `shared.jsonl`. It writes no variable value, no input and no script, and only into a task's `DEV/`, once the plan of the task is approved. The skill `ado-release-learn` goes through the whole learning.
-
-What a step does, what it changes and whether it may run twice is left to write; `harness kb check --path <the folder>` names what is open. Run again after the definition changed: a step that is the same keeps its line, a step that changed or got another name keeps its text and gets `check`, an error of `kb check` until somebody read it again. What was written about a step that is gone is printed, not lost. The folder stays the same when the definition is renamed.
 
 ## Why a release failed: `ado release-why`, `ado release-diff`
 

@@ -215,7 +215,7 @@ def migrate(root: Path, source: Path, target: Path) -> Dict[str, Any]:
         "open_questions": [{"id": str(item.get("id") or f"q-{number}"), "level": "conflict" if level(item.get("status"), "unknown") == "conflict" else "unknown", "note": str(item.get("description") or item.get("id"))} for number, item in enumerate(old.get("unresolved_items") or [], 1) if isinstance(item, dict) and (item.get("description") or item.get("id"))],
     }
     report["dropped_keys"] = sorted(key for key in old if key not in MAPPED)
-    report["notes"] += [f"system {name} is not registered under systems/: it is an open question of the domain now" for name in kbstd._systems().parked(root, domain, target)]  # smars-beta
+    report["notes"] += [f"system {name} is not registered under systems/: it is an open question of the domain now" for name in kbstd._systems().parked(root, domain, target)]
     (target / kbstd.DOMAIN_FILE).write_text(miniyaml.dumps(domain), encoding="utf-8")
     (target / "objects").mkdir(exist_ok=True)
     (target / kbstd.INDEX_FILE).write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows), encoding="utf-8")

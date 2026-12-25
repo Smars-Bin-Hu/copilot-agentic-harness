@@ -15,7 +15,7 @@ import functools
 import re
 from typing import List, Tuple
 
-from . import shellvars
+from . import shellvars, shellwords
 
 _START = r"(?:^|[;&|(]\s*|(?<!\s)[^\S\n]*\n\s*)"  # as `policy.COMMAND_START`: a run of new lines is gone over once, not from each one (a line of 32 000 of them took 40 s)
 _ALIAS_BASH = re.compile(_START + r"alias\s+([\w.-]+)=(?:'([^']*)'|\"([^\"]*)\"|([^\s;&|]+))", re.IGNORECASE)
@@ -81,8 +81,10 @@ _FAILED: set = set()  # lines whose variables could not be put in (an error in `
 
 def failed(command: str) -> bool:
     """Did a reading of this line raise (so the line was not read to the end)? Pass is strict: the gate holds such a line (1.9.4 review, 10)."""
-    _of(command)
-    return command in _FAILED
+    lines = [command] + shellwords.posix(command)
+    for line in lines:
+        _of(line)
+    return any(line in _FAILED for line in lines)
 
 
 @functools.lru_cache(maxsize=32)
@@ -113,8 +115,9 @@ def _of(command: str) -> Tuple[str, ...]:
 
 
 def of(command: str) -> List[str]:
-    """The line, then the other readings of it that differ (at most `MAX_READINGS`): variables, aliases and functions put in."""
-    return list(_of(command))
+    """The line, then the other readings of it that differ: variables, aliases and functions put in (at most `MAX_READINGS`). A line with a backslash in it is also read as a POSIX shell reads it
+    (`shellwords.posix`), with the readings of that line: `e=gi\\t; $e push origin main` sets `e` to `git`."""
+    return list(dict.fromkeys(text for line in [command] + shellwords.posix(command) for text in _of(line)))
 
 
 def blocks(command: str) -> List[str]:

@@ -294,11 +294,13 @@ _WORD = re.compile(r"[^\s;&|(){}<>`'\"=,:$]+")
 
 
 def _mentioned(text: str, names: List[str]) -> str:
-    """The first program of a listed system that this text names as a word (1.7.25): a word equal to the name, with `.exe`, `.cmd`, `.bat` or a path in front of it (`/x/bin/ado`)."""
-    for word in _WORD.findall(re.sub(r"\\[nrt]", " ", text)):  # `printf 'sqlcmd\n'`: a backslash and a letter that a program turns into a line break is a space
-        plain = _program(word.strip(".!?*#@%+"))
-        if plain in names:
-            return plain
+    """The first program of a listed system that this text names as a word (1.7.25): a word equal to the name, with `.exe`, `.cmd`, `.bat` or a path in front of it (`/x/bin/ado`). The text is also read as a POSIX
+    shell reads its backslashes (`shellwords.posix`): `sqlc\\md` in a script, or `sqlc\\` + new line + `md`, is `sqlcmd` to the shell that runs it."""
+    for line in [text] + shellwords.posix(text):
+        for word in _WORD.findall(re.sub(r"\\[nrt]", " ", line)):  # `printf 'sqlcmd\n'`: a backslash and a letter that a program turns into a line break is a space
+            plain = _program(word.strip(".!?*#@%+"))
+            if plain in names:
+                return plain
     return ""
 
 
@@ -1764,8 +1766,11 @@ def classify(command: str, systems: Dict[str, Any], unseen: bool = False, root: 
             context.code.append((re.compile(r"(?<![\w.])(?:" + "|".join(re.escape(one) for one in words) + r")(?![\w])", re.IGNORECASE), name))
             context.reasons[name] = messages.pick(system["blocked"])
     _scan(command, systems, programs, 0, found, ctx=context)
-    plain = shellwords.dialect(command, "power")  # 1.7.38 (C13 FR3): a line with a PowerShell escape in it (`` s`qlcmd ``) is also read with the escape taken away: that is what PowerShell runs. The strictest answer stands
-    if plain:
+    read = {join_lines(command)}
+    for plain in [shellwords.dialect(command, "power")] + shellwords.continued(command):  # 1.7.38 (C13 FR3): a line with a PowerShell escape in it (`` s`qlcmd ``) is also read with the escape taken away: that is what PowerShell runs. So is a line that goes on behind a backslash, when a shell joins it to other words than `join_lines` does (csh puts a blank there). The strictest answer stands
+        if not plain or join_lines(plain) in read:
+            continue
+        read.add(join_lines(plain))
         again = _Ctx(root, cwd, hold=unseen, folder=folder, line=plain)
         again.quiet, again.direct, again.code, again.reasons, again.power = context.quiet, context.direct, context.code, context.reasons, context.power
         _scan(plain, systems, programs, 0, found, ctx=again)

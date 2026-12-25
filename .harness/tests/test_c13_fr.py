@@ -1469,7 +1469,8 @@ class HookServiceIsNotTheAgentsTests(ListedCase):
         return self.hook(pre_tool(SESSION, name, given))
 
     def test_a_request_to_its_port_is_refused(self) -> None:
-        for command in ("curl http://127.0.0.1:8822/", "python -c \"import socket; socket.create_connection(('localhost', 8822))\"", "nc 127.0.0.1:8822"):
+        for command in ("curl http://127.0.0.1:8822/", "python -c \"import socket; socket.create_connection(('localhost', 8822))\"", "nc 127.0.0.1:8822",
+                        "curl http://local\\host:8822/", "curl http://127.0.0.1:88\\\n22/", "c\\url http://local`host:8822/"):  # as the shell reads its escapes: bash takes the backslash away, PowerShell the backtick
             out = self.term(command)
             self.assertEqual(out.get("permissionDecision"), "deny", command)
         out = self.tool("WebFetch", {"url": "http://127.0.0.1:8822/"})

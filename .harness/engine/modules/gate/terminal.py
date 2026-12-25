@@ -65,7 +65,8 @@ _INLINE = re.compile(r"^(?:python3?|py|node|perl|ruby)$", re.IGNORECASE)
 # front of every word makes a text far longer than the line: `cd <2 000 characters> && a b a b ...` in 32 000 characters wrote out 30 million, and the write rules alone took over two minutes (a host runs a call whose hook is too
 # slow). A line over the cap is one the gate cannot read (`unread`): the caller refuses it. Measured: the 4 588 terminal lines of past real sessions read 0.24 million characters at most (0.41 million from a folder 60 characters
 # below the root). The largest real shape is a file written with a here-document after a `cd`: 16 000 characters of Markdown full of code marks in a folder 60 characters deep are 2.1 million (12 readings); 120 deep, or 32 000 characters, is over
-# the cap. The same file with its path written in full (no `cd`, the terminal in the root) is 0.2 million.
+# the cap. The same file with its path written in full (no `cd`, the terminal in the root) is 0.2 million. A line with a backslash in front of a letter is read once more with the backslash taken away (`shellwords.posix`), so
+# such a line is 1.5 times the text: Markdown with Windows paths in it, 32 000 characters in a folder 62 deep, is 1.96 million (1.30 before that reading), and over the cap from about 41 000 characters (61 000 before).
 READ_CAP = 2_500_000
 
 
@@ -226,11 +227,14 @@ def _texts_of(command: str, here: Tuple[str, ...] = ()) -> Tuple[Tuple[str, ...]
     """`(texts, ok)`. `ok` False: the readings are over `READ_CAP`, and `texts` holds only the ones made before that was known."""
     out: List[str] = []
     plain = shellwords.dialect(command, "power")
-    sources = [command] + ([plain] if plain else [])
-    try:
-        sources += external.nested(command)  # a command a shell is given (`bash -c '...'`) is read as a line of its own: its variables are its own, and so is its `cd` (`sh -c 'cd tasks/t1/.task && echo x > task.json'`)
-    except Exception:  # noqa: BLE001 - the line as written is still checked
-        pass
+    whole = shellwords.posix(command)  # a POSIX shell takes a backslash away (`echo x > tas\k.json`, `echo x > \` + new line + `task.json`); to this file it is a `/`. Both are read
+    sources = [command] + ([plain] if plain else []) + whole
+    for line in [command] + whole:
+        try:
+            for inner in external.nested(line):  # a command a shell is given (`bash -c '...'`) is read as a line of its own: its variables are its own, and so is its `cd` (`sh -c 'cd tasks/t1/.task && echo x > task.json'`)
+                sources += [inner] + shellwords.posix(inner)  # and the shell that gets it takes its backslashes away
+        except Exception:  # noqa: BLE001 - the line as written is still checked
+            pass
     if "$" in command or "%" in command or "`" in command:  # a line with no variable in it has nothing this reading would change
         for source in list(sources):
             try:
@@ -317,13 +321,13 @@ def cut_short(segment: str) -> bool:
 
 
 def check(command: str, compiled: Compiled, judged: Optional[Callable[[str], bool]] = None, exempt: Optional[Callable[[str], bool]] = None) -> Optional[Verdict]:
-    """`("deny", why)`, `("ask", why)` or None; the line, and the line read as PowerShell reads it when it has a backtick in it (1.7.38, C13 FR3): a deny of either stands."""
+    """`("deny", why)`, `("ask", why)` or None; the line, and the line as each shell reads its own escape (`shellwords.dialects`: a PowerShell backtick, 1.7.38, C13 FR3; a backslash at the end of a line): a deny of
+    any stands, and a hold of any when no reading is refused."""
     verdict = _check(command, compiled, judged, exempt)
-    plain = shellwords.dialect(command, "power")
-    if plain:
+    for plain in shellwords.dialects(command):
         other = _check(plain, compiled, judged, exempt)
         if other is not None and (verdict is None or (other[0] == "deny" and verdict[0] != "deny")):
-            return other
+            verdict = other
     return verdict
 
 

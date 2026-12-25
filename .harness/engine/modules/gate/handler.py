@@ -170,7 +170,8 @@ def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: d
     probe = harnesscmd.job_probe_refusal(event.command, ctx.root, (ctx.root / held) if held else None)
     if probe:
         return Decision(permission="deny", reason=rules.say(probe["key"], system=probe["system"]), facts={"kind": "job-probe"})
-    secret = _password_read(ctx.root, event.command, lambda: owned_names(event, ctx))  # (A10) a variable a connection type keeps a password in, read in any spelling: refused, whatever runs it
+    asked = [event.command] + shellwords.dialects(event.command)  # the line as the shell reads its escapes: `$SQLCMD` + backslash + new line + `PASSWORD` is one name to bash, `local\host` is `localhost`
+    secret = next(filter(None, (_password_read(ctx.root, text, lambda: owned_names(event, ctx)) for text in asked)), "")  # (A10) a variable a connection type keeps a password in, read in any spelling: refused, whatever runs it
     if secret:
         return Decision(permission="deny", reason=rules.say("gate.secret_variable", name=secret, call=event.command), facts={"kind": "list-refused"})
     said = scriptcheck.dynamic_refusal(event.command, policy, admin=bool(ctx.admin))  # hook speed round 3 (red team): a write whose target is built at run time (`d=.harness; printf x > $d/runtime/x.json`) and names a guardrail folder
@@ -198,10 +199,10 @@ def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: d
         said = scriptcheck.db_write(event.command, ctx.root, event.cwd or "", (ctx.root / str(task)) if task else None)
         if said:
             verdict = ("ask", said)
-    port = asks_board(ctx, event.command)
+    port = next(filter(None, (asks_board(ctx, text) for text in asked)), 0)
     if port:
         return Decision(permission="deny", reason=rules.board_request(port))
-    port = asks_hook_service(ctx, event.command)
+    port = next(filter(None, (asks_hook_service(ctx, text) for text in asked)), 0)
     if port:
         return Decision(permission="deny", reason=rules.say("gate.hookserve.request", port=port), facts={"kind": "hookserve"})
     outside = check_external(event, ctx, judged, policy)
@@ -294,7 +295,8 @@ def lists_verdict(event: HookEvent, ctx: Context, compiled: Compiled, protect: A
             held = got
         return False
 
-    for text in [command] + external.nested(command):
+    shown = [command] + shellwords.dialects(command)  # the line as the shell reads its escapes (`` c`hmod ``, `c\hmod`, a word that goes on behind a backslash at the end of a line): one reading more for the lists that read the line as written
+    for text in dict.fromkeys(inner for line in shown for inner in [line] + external.nested(line)):
         why = listrules.reader_fed(text)
         if why:
             return "deny", why, rules.terminal_denied(why, command)
@@ -310,7 +312,7 @@ def lists_verdict(event: HookEvent, ctx: Context, compiled: Compiled, protect: A
     for text in readings.blocks(command):  # a script block is read as the commands in it, for a refusal
         if keep(_judge_line(text, event, compiled, protect, exempt, judged, deny_only=True)):
             return held
-    sensitive = listrules.sensitive(command) or listrules.sensitive_glob(command, posix=not power_shell(event))  # 1.9.4 review (10): a glob that could name a file of the list is held like the file; a pattern of marks in quotes (`grep -c '.*'`) is no file name to a POSIX shell
+    sensitive = next(filter(None, (listrules.sensitive(text) or listrules.sensitive_glob(text, posix=not power_shell(event)) for text in shown)), None)  # 1.9.4 review (10): a glob that could name a file of the list is held like the file; a pattern of marks in quotes (`grep -c '.*'`) is no file name to a POSIX shell
     if sensitive:
         keep(("ask", sensitive, ""))
     deleted = listrules.api_deletes(command)  # 1.9.4 review (8): `python -c "shutil.rmtree('/')"`, `node -e "fs.rmSync(...)"`
@@ -1062,8 +1064,7 @@ def dumps_environment(command: str, root: Path) -> bool:
     """Does the line run `env`, `printenv`, `set`... for the whole environment, itself or in a string it gives a shell (`bash -c 'env'`)? A word of a search pattern (`grep -E '(server|env)'`) and the text of a
     here-document that is only data (`| server | env |` in a TASK.md) are no command; whatever is not surely one of the two is read as one."""
     shown = listrules._without_data(command)  # noqa: SLF001
-    plain = shellwords.dialect(shown, "power")
-    texts = [text for line in [shown] + ([plain] if plain else []) for text in [line] + external.nested(line)]
+    texts = [text for line in [shown] + shellwords.dialects(shown) for text in [line] + external.nested(line)]
     found = [text for text in texts if DUMP_ALL.search(text)]
     if not found:
         return False
@@ -1111,8 +1112,7 @@ def check_secrets(event: HookEvent, ctx: Context) -> Optional[Decision]:
         if kind:
             return secret_refusal(kind)
     if event.tool_kind == "terminal" and event.command:
-        plain = shellwords.dialect(event.command, "power")  # 1.7.38 (C13 FR3): a PowerShell escape (`` cat .harness/.e`nv ``) hides the name from the text: the line is read with it taken away too
-        for text in [event.command] + ([plain] if plain else []):
+        for text in [event.command] + shellwords.dialects(event.command):  # 1.7.38 (C13 FR3): a PowerShell escape (`` cat .harness/.e`nv ``) hides the name from the text, and so does a backslash at the end of a line: the line is read with each taken away too
             named = {name for name in secret_names(ctx) if re.search(r"(?<![\w])" + re.escape(name), text)}
             if SECRET_FILE.search(text) or (named and not named <= owned_names(event, ctx)):
                 return Decision(permission="deny", reason=rules.say("gate.connections.secret"), facts={"kind": "secret"})

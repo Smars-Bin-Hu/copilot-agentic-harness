@@ -23,7 +23,7 @@ Every file has one of these places. Make no other top-level folder; a skill that
   TEST/                           read-only checks that show the result (a query to run again in a higher environment)
   TEST/scripts/                   in a test task: the scripts it runs in an environment, writes too; no plan
   RUNS/<ENV>/                     what every run printed, whole (`task run record`): the evidence
-  READ/  OUT/<system>/            code fetched only to read; what was sent to an outside system
+  READ/  OUT/<system>/            code copied only to read (`task fetch --read`, seldom needed); what was sent to an outside system
   SKILLS/<name>/                  skills being built (`generic-workflow-build`), never installed from here
   .task/ REVIEW/ SNAPSHOT/ OUTBOX/ CHANGES.diff PROMOTE-PLAN.diff   the CLI and the hooks only
 ```
@@ -49,7 +49,7 @@ Every file has one of these places. Make no other top-level folder; a skill that
   - "DEV" in what the user says may be an environment, not the task's `DEV/` folder. When you cannot tell, ask.
 - Files in a target repository cannot be changed directly. Fetch them into `DEV/` with `task fetch`, change them, then run `task promote`: `--dry-run` first, then the user approves. A promote commits the work on a feature branch and pushes it unless the user unticked Push (never to a protected branch, never forced); the task then waits for the user's Accept.
 - Fetch several files in one call: `harness task fetch <repo>/<a> <repo>/<b>`, or a folder. Not in a loop or a variable (the gate refuses a harness command it cannot read), and not as calls side by side (they wait for the same task lock).
-- Code you only read (to understand it, or to write a knowledge base card from it): `task fetch --read`. It goes to `READ/<repository>/<path>`, not `DEV/`, so it never holds a promote back.
+- **Fetch only what you will change.** What you only read, in a target repository or the knowledge base, you read where it is: open it, list it, search it in its folder (`harness target list` gives the folder, the branch it is on and whether it is clean). No copy, no plan. What counts is the base branch: when the repository is on another branch, or that file has changes not committed, read `git -C <folder> show <base branch>:<path>`. Do not switch its branch: the user may be working there.
 - Do not write these directly: `.task/`, `REVIEW/`, `SNAPSHOT/`, `OUTBOX/`, `READ/`, `CHANGES.diff` and `PROMOTE-PLAN.diff` in a task folder, and `reports/` and `super/`. The CLI writes them, and a hook refuses.
 - A task folder is ignored by git, so search tools do not find the files in it. Read them by path, or use `ls` in the terminal.
 - Run a task's `.ps1` with `powershell -ExecutionPolicy Bypass -File <file>`. Never change the script policy of the computer: a lasting `Set-ExecutionPolicy` waits for the user.

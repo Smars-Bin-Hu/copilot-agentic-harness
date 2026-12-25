@@ -62,6 +62,7 @@ global.localStorage = {getItem: (key) => (key in store ? store[key] : null), set
 let now = 1_000_000_000_000;
 Date.now = () => now;
 const desk = {name: "task-a", approved: [], opened: [], ran: []};
+const DATA = {};  // the page's data: no `pace` in it, a computer as fast as the limits were written for
 const iso = (ms) => new Date(ms).toISOString();
 """ + source + r"""
 greenCard = (kind, group, items, key, since) => ({kind, group, codes: items.map((item) => item.code), key, since, dataset: {}});

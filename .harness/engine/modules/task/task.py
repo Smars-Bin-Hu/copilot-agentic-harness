@@ -790,7 +790,7 @@ def fetch(root: Path, raw_task: str, specs: List[str], overwrite: bool = False, 
         try:
             require_plan(root, task, data)
         except CommandError as error:
-            hint = say("fetch.plan.read", task=task)  # F2: the way to only read; the refusal itself is unchanged
+            hint = say("fetch.plan.read")  # F2: the way to only read; the refusal itself is unchanged
             raise CommandError(f"{error} {hint}") from error
         if data["promote"]["state"] in ("done", "partial"):
             raise CommandError(say("fetch.promoted"))

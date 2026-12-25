@@ -34,7 +34,7 @@ The company writes its standards once, in a few files (code, one per language, w
 3. **Go through every rule, one by one.**
    - `Check` is a command: run it as written on the files in scope (replace `{file}`), grouping files into one call where the tool allows. If the tool is not installed, say so and treat the rule as `read`.
    - `read`: read each file in scope against the rule.
-   - **A rule may be about a file the task did not change** (a project file, a list, a deployment script): read that file too, with `harness task fetch --read <repository>/<path>`. What is missing there is a fail of this task.
+   - **A rule may be about a file the task did not change** (a project file, a list, a deployment script): read that file too, where it is in the repository (no fetch: it is not changed). What is missing there is a fail of this task.
 4. **Fix.** Apply `auto` fixes. For `manual` ones, fix those where the answer is clear and stays inside the approved plan, from the rule's template when it links one. Ask the user about the rest (a worker, or a run of autorun: hand back a `QUESTION:`). To change a file the task has not fetched, `harness task fetch` it first. Change only what breaks a rule.
 5. **Check the changed files again**, against every rule that applies to them. Up to two rounds.
 6. **Write `STANDARDS-CHECK.md`** at the root of the task folder from [standards-check.md](./templates/standards-check.md), after the last change of the code: one row per rule of every file, in their order.

@@ -54,11 +54,11 @@ class PlanAndRunTests(DeleteCase):
         self.dry_run(request_id)
         self.approve(request_id)
         self.promote_now(request_id)
-        self.assertEqual(run_git(self.repo_b, "symbolic-ref", "--short", "HEAD"), BRANCH)
-        self.assertEqual(run_git(self.repo_b, "rev-parse", "HEAD~1"), main)  # committed (1.9.4)
+        self.assertEqual(run_git(self.repo_b, "symbolic-ref", "--short", "HEAD"), "main")
+        self.assertEqual(run_git(self.repo_b, "rev-parse", f"{BRANCH}~1"), main)  # committed (1.9.4)
         self.assertEqual(porcelain(self.repo_b), [])
-        self.assertEqual(run_git(self.repo_b, "show", "--name-status", "--format=", "HEAD"), "D\tsrc/b.sql")
-        self.assertFalse((self.repo_b / "src" / "b.sql").exists())
+        self.assertEqual(run_git(self.repo_b, "show", "--name-status", "--format=", BRANCH), "D\tsrc/b.sql")
+        self.assertNotIn("src/b.sql", run_git(self.repo_b, "ls-tree", "-r", "--name-only", BRANCH).split())
         self.assertEqual(run_git(self.repo_b, "show", "main:src/b.sql"), "select 2;")
         self.assertEqual(self.request(request_id)["promote"]["files"][0]["action"], "delete")
 
@@ -67,6 +67,7 @@ class PlanAndRunTests(DeleteCase):
         self.dry_run(request_id)
         self.approve(request_id)
         self.promote_now(request_id)
+        run_git(self.repo_b, "switch", "-q", BRANCH)  # it was switched back to main
         self.assertFalse((self.repo_b / "docs").exists())
         self.assertTrue((self.repo_b / "src").is_dir())
 
@@ -77,8 +78,8 @@ class PlanAndRunTests(DeleteCase):
         self.approve(request_id)
         self.promote_now(request_id)
         self.assertEqual(porcelain(self.repo_b), [])  # committed (1.9.4)
-        self.assertEqual(run_git(self.repo_b, "show", "--name-status", "--format=", "HEAD"), "R100\tsrc/b.sql\tsrc/c.sql")  # git sees the rename
-        self.assertEqual((self.repo_b / "src" / "c.sql").read_text(encoding="utf-8"), "select 2;\n")
+        self.assertEqual(run_git(self.repo_b, "show", "--name-status", "--format=", BRANCH), "R100\tsrc/b.sql\tsrc/c.sql")  # git sees the rename
+        self.assertEqual(run_git(self.repo_b, "show", f"{BRANCH}:src/c.sql"), "select 2;")
 
     def test_the_deleted_file_and_the_patch_are_saved_in_dev(self) -> None:
         request_id = self.delete_flow(["repo_b/src/b.sql"])

@@ -11,6 +11,32 @@ The releases of the line `smars-beta` (2.x) are the last part of this page: [The
 
 To see which version you have: `harness --version`.
 
+## 1.9.56 (2026-12-25)
+
+The gate's files changed: accept the guardrail files again after the upgrade.
+
+### Added
+
+- **The knowledge base knows where the code runs and how it gets there.** Two new parts: `systems/` (each business system with its servers, their services, ports and connections, per environment) and `cicd/` (each release pipeline: what a step does, which files it deploys, and which server a stage deploys to). [How they are tied together](08-knowledge-base.md#how-the-parts-are-tied-together).
+- **One page per domain**: `harness kb domain <domain>` names what to read first, the code, the pipelines with the server of each stage, and the systems, each line with the command that goes deeper. A task that names a domain gets it at once. `harness kb system <code or server name>` and `harness kb cicd <pipeline, object or file>` answer the next question; `harness kb check` checks the new parts too.
+- **Two skills to fill them**: `generic-kb-system-learn` for a system, `ado-release-learn` for a release pipeline (tool pack `ado` 0.6.4, with the reads `release-steps` and `release-skeleton`). Learn the systems first, then the pipelines, then the domains.
+- **One server with two addresses is one connection.** A server that answers to a server name and to a host name gets the second one under `other_hosts` in the list of connections, or under **Other addresses of this server** in the form of your own connection. The gate, `harness connections find` and the knowledge base then take either. [How to write it](../.harness/contracts/toolpack/connections.md#one-server-several-addresses).
+
+### Changed
+
+- **A file is copied into a task only to be changed.** What the agent only reads, code or knowledge base, it reads where it is. After a promote, each repository goes back to the branch it was on, and the knowledge base to its base branch.
+- **A `domain.yaml` that names a system nobody registered under `systems/` is an error of `kb check`.** Learn the system, or move the name to `open_questions`; `kb migrate` does that by itself.
+- **A subagent is linked to its task by the ids Copilot gives**, no longer by the time it started, so a slow computer or a chat opened in that moment does not confuse them.
+
+### Fixed
+
+- **Time limits on a slow computer.** Limits written in the last weeks did not grow with the computer: a check, a download or a page's wait ended too early and was called a failure. They grow now. The agent also no longer gets a 5 second login limit in a connection's call.
+- **The gate reads a command as the shell does.** A word in a search pattern or a note is not taken for a command, and a quote inside a command's name does not hide it. A script may not write a file that only the harness writes.
+- `harness tools reach` no longer keeps a call that did not reach its server as reached, nor takes a failure word in the data of a good answer for a failure.
+- `harness task delete` takes a file the task made itself out of `DEV/`.
+- `harness kb show` gives ids that can be asked again as they stand, and `harness task new --domain` no longer asks for the domains it just set.
+- The sample SQL Server toolkit reads more kinds of job steps and packages, and marks what it cannot read.
+
 ## 1.9.55 (2026-12-22)
 
 ### Added
@@ -1324,6 +1350,18 @@ Your company's repositories hold skills, and you have your own on your computer.
 ## The smars-beta line
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
+
+## 2.0.34 (2026-12-25)
+
+Holds 1.9.56: the knowledge base's `systems/` and `cicd/` are on both lines now, with the servers of each stage, the page of a domain, and the other addresses of a server. The gate's files changed: accept the guardrail files again after the upgrade.
+
+New for this line:
+
+- **Which server a stage deploys to.** `ado release-skeleton` finds it from the stage's variables when exactly one registered server fits; otherwise the answers say "server not known" and name the candidates, and never guess by the stage's name. A server can be `coming` or `retiring`, so an old and a new one in the same environment are told apart.
+- **`harness kb system` shows the repositories** of a system, worked out from the domains, and the stages that deploy to each server. It finds a system by any name or address of its servers. `harness kb domain` alone lists every domain.
+- **A deploy with `ssis` takes the other addresses of a server too** (`other_hosts` of its connection), and is judged as one to that connection.
+
+To do after the upgrade: for a system or a pipeline learned before, say "refresh the servers of <system>" and "refresh the pipeline <name>" to the agent; it adds what is new and asks for what it cannot read.
 
 ## 2.0.33 (2026-12-24)
 

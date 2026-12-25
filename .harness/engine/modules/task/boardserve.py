@@ -4936,12 +4936,14 @@ def handler_for(board: Board) -> type:
                     except Exception:  # noqa: BLE001 - a note about the hub must not break the meter
                         pass
                 return self.answer(200, {"result": meter.snapshot(), **extra})
-            if path in ("/api/events", "/api/events/act", "/api/events/switch"):  # the event inbox: the list (a read), a person's Start or Dismiss ({id, op}), the switch ({on}). The paired browser only
+            if path in ("/api/events", "/api/events/act", "/api/events/switch"):  # the event inbox: the list (a read), a person's Start or Dismiss ({id, op}), the switch ({on}) and its hours ({from, to}). The paired browser only
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 try:
                     if path == "/api/events/act":
                         return self.answer(200, board.eventbox.act(str(data.get("id") or ""), str(data.get("op") or "")))
+                    if path == "/api/events/switch" and "on" not in data and "from" in data:
+                        return self.answer(200, board.eventbox.set_hours(data["from"], data.get("to")))
                     if path == "/api/events/switch":
                         return self.answer(200, board.eventbox.switch(data["on"]) if isinstance(data.get("on"), bool) else {"ok": False, "why": "outside"})
                     return self.answer(200, {"ok": True, **board.eventbox.page()})

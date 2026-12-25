@@ -90,7 +90,7 @@ class BoxCase(SourceCase):
         self.board = FakeBoard(self.root)
         self.runner = Runner([])
         self.ran: List[Dict[str, Any]] = []
-        self.policy(on=True)
+        self.policy(on=True, **{"from": "00:00", "to": "00:00"})  # the whole day; the hours have a class of their own
         self.box = self.new_box()
         self.box.look()  # the first look only marks what is there
 
@@ -108,6 +108,11 @@ class BoxCase(SourceCase):
         self.ran.append(run(len(self.ran) + 1, name, message=message, **extra))
         self.runner.output = json.dumps(self.ran)
         self.clock.now += sources.settings(self.root)["every_seconds"]
+        self.box.look()
+
+    def next_day(self) -> None:
+        """A day on, with the board looking until then."""
+        self.clock.now += 86400
         self.box.look()
 
     def state(self) -> Dict[str, Any]:
@@ -141,13 +146,117 @@ class BoxCase(SourceCase):
         return session
 
 
+class WatchHours(BoxCase):
+    """22:00 to 08:00 as shipped; the clock of the case starts at noon."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.policy(**{"from": "22:00", "to": "08:00"})
+
+    def at(self, hour: int, minute: int = 0, day: int = 24) -> None:
+        self.clock.now = datetime(2026, 12, day, hour, minute).timestamp()
+
+    def failed(self, name: str = NIGHTLY) -> None:
+        """A failed run, seen by whatever looks next."""
+        self.ran.append(run(len(self.ran) + 1, name))
+        self.runner.output = json.dumps(self.ran)
+
+    def open_night(self) -> None:
+        self.at(22)
+        self.box.look()
+
+    def test_no_query_outside_the_hours_and_one_look_after_they_end(self) -> None:
+        self.open_night()
+        self.at(7, 58, 25)
+        self.box.look()
+        asked = len(self.runner.commands)
+        self.assertEqual(self.box.look(), 120.0)  # wakes when they end, not five minutes later
+        for hour, minute, more in ((8, 0, 1), (8, 5, 1), (15, 0, 1), (21, 59, 1), (22, 0, 2)):
+            with self.subTest(hour=hour, minute=minute):
+                self.at(hour, minute, 25)
+                self.box.look()
+                self.assertEqual(len(self.runner.commands), asked + more)
+        self.at(15, 0, 25)
+        self.assertEqual(self.box.look(), 300.0)  # a computer that sleeps wakes a long wait late
+
+    def test_what_failed_in_the_day_is_listed_and_starts_nothing_but_a_new_failure_at_night_is_asked(self) -> None:
+        self.at(15)
+        self.failed()
+        self.open_night()
+        (row,) = self.events()
+        self.assertEqual((row["state"], row["why"], self.box.waiting()), ("notify", "late", []))
+        view = self.box.page()["events"][0]
+        self.assertEqual((view["acts"], view["need"], view["why"]), (["start", "dismiss"], True, "events.why.late"))
+        self.fail_job()
+        (row,) = self.events()
+        self.assertEqual((row["state"], row["why"], row["count"], len(self.box.waiting())), ("new", "", 2, 1))
+
+    def test_what_a_sleeping_computer_missed_is_listed_only(self) -> None:
+        self.open_night()
+        self.at(23, 50)
+        self.failed()
+        self.at(4, 0, 25)  # still night
+        self.box.look()
+        self.failed("Refresh customers")
+        self.at(9, 30, 25)  # the hours ended while it slept
+        self.box.look()
+        self.assertEqual({(one["state"], one["why"]) for one in self.events()}, {("notify", "late")})
+        self.assertEqual(self.board.created, [])
+
+    def test_a_night_is_one_day_for_the_limit(self) -> None:
+        self.policy(tasks_per_day=1)
+        self.names(3)
+        self.open_night()
+        self.at(23, 50)
+        self.box.look()
+        self.fail_job("Job 001")
+        self.decide()
+        self.assertEqual(len(self.board.created), 1)
+        for minute in range(0, 60, 5):  # past midnight, the board looking
+            self.at(0, minute, 25)
+            self.box.look()
+        self.fail_job("Job 002")
+        self.assertEqual(self.box.slots(), (0, 1))
+        self.at(22, 0, 25)
+        self.assertEqual(self.box.slots(), (1, 1))
+
+    def test_what_has_not_started_when_the_hours_end_waits_for_the_person(self) -> None:
+        self.policy(at_once=1)
+        self.names(4)
+        self.at(7, 40, 25)
+        self.box.look()
+        for number in (1, 2):
+            self.fail_job(f"Job {number:03d}")
+            self.decide(turn=f"t{number}")
+        self.open_task(self.events()[0])
+        self.box.follow()
+        self.fail_job("Job 003")
+        self.assertEqual([one["state"] for one in self.events()], ["started", "start", "new"])
+        self.at(8, 0, 25)
+        self.box.follow()
+        self.assertEqual([(one["state"], one["why"]) for one in self.events()], [("started", ""), ("held", "hours"), ("held", "hours")])
+        self.assertEqual(self.box.waiting(), [])
+        self.assertEqual(self.box.act(self.events()[2]["id"], "start"), {"ok": True})  # the person may, at any hour
+        self.assertEqual(self.events()[2]["state"], "start")
+
+    def test_the_person_sets_the_hours(self) -> None:
+        self.assertEqual(self.box.set_hours("21:30", "06:00"), {"ok": True, "from": "21:30", "to": "06:00"})
+        self.at(21, 45)
+        found = self.box.page()["hours"]
+        self.assertEqual((found["from"], found["to"], found["open"], found["change"]), ("21:30", "06:00", True, datetime(2026, 12, 25, 6, 0).timestamp()))
+        for pair in (("24:00", "06:00"), ("9:00", "10:00"), ("", None), (22, 8)):
+            with self.subTest(pair):
+                self.assertEqual(self.box.set_hours(*pair), {"ok": False, "why": "events.switch.hours"})
+        self.assertTrue(sources.settings(self.root)["on"])  # the switch is left as it was
+
+
 class Rows(BoxCase):
     def test_the_same_job_folds_into_its_row_while_the_task_is_open_and_keeps_the_newest_error(self) -> None:
         self.fail_job(message="first")
         self.decide()
         self.open_task(self.events()[0], deliver=True)
         self.box.follow()
-        self.clock.now += 86400  # another day: the task still waits for the person
+        self.next_day()  # another day: the task still waits for the person
         self.fail_job(message="newest")
         (only,) = self.events()
         self.assertEqual((only["state"], only["count"], only["message"], only["run"]), ("done", 2, "newest", "2"))
@@ -158,7 +267,7 @@ class Rows(BoxCase):
         self.decide("notify")
         self.fail_job()
         self.assertEqual((len(self.events()), self.box.waiting()), (1, []))
-        self.clock.now += 86400
+        self.next_day()
         self.fail_job()
         self.assertEqual(len(self.events()), 2)
         (asked,) = self.box.waiting()
@@ -217,11 +326,12 @@ class Rows(BoxCase):
             self.clock.now += 300
             self.box.look()
         self.assertEqual(len(self.events()), 200)
-        self.clock.now += 86400
+        self.next_day()
         first = next(one["id"] for one in self.events() if one["name"] == f"g3 {names[0]}")
         self.assertTrue(self.box.act(first, "dismiss")["ok"])
         self.ran.append(run(9999, f"g3 {names[0]}"))
         self.runner.output = json.dumps(self.ran)
+        self.clock.now += 300
         self.box.look()
         ids = [one["id"] for one in self.events()]
         self.assertNotIn(first, ids)
@@ -378,7 +488,7 @@ class Opening(BoxCase):
         states = {one["connection"]: (one["state"], one["why"]) for one in self.events()}
         self.assertEqual(states, {"orders-prod": ("claimed", ""), "orders-dev": ("held", "cap_day")})
         self.assertEqual(self.box.slots(), (0, 1))
-        self.clock.now += 86400
+        self.next_day()
         self.box.follow()
         self.assertEqual(len(self.board.created), 1)
         held = next(one["id"] for one in self.events() if one["state"] == "held")
@@ -458,7 +568,7 @@ class Opening(BoxCase):
         ids = [one["id"] for one in self.box.waiting()]
         self.box.asked(ids, "t1")
         self.box.decided("t1", {ids[0]: {"choice": "start", "playbook": "fakejobs-rca", "reason": ""}})  # queued, and no sweep yet
-        self.clock.now += 86400
+        self.next_day()
         self.fail_job()
         (only,) = self.events()
         self.assertEqual((only["state"], only["count"]), ("start", 2))
@@ -466,7 +576,7 @@ class Opening(BoxCase):
 
     def test_a_row_super_was_never_asked_about_takes_a_later_days_failure(self) -> None:
         self.fail_job()
-        self.clock.now += 86400
+        self.next_day()
         self.fail_job()
         (only,) = self.events()
         self.assertEqual((only["state"], only["count"]), ("new", 2))
@@ -549,7 +659,7 @@ class StartFiles(BoxCase):
         data = self.state()
         data["events"][1].update(state="ignore")
         (self.root / ".harness" / "runtime" / "events.json").write_text(json.dumps(data), encoding="utf-8")
-        self.clock.now += 86400
+        self.next_day()
         self.fail_job("c job")
         self.assertEqual([one["name"] for one in self.events()], [NIGHTLY, "c job"])  # the newer finished row left in its place
         self.assertLessEqual(tasklife.kept_run(self.root, event["planned"])["deadline"], self.clock.now)
@@ -629,7 +739,7 @@ class OneTaskForAJob(BoxCase):
         self.policy(tasks_per_day=0)
         self.fail_job()
         self.decide()  # day 1: held, the day is full
-        self.clock.now += 86400
+        self.next_day()
         self.policy(tasks_per_day=3)
         self.fail_job()
 
@@ -642,7 +752,7 @@ class OneTaskForAJob(BoxCase):
         self.box.follow()
         if dismiss:
             self.assertTrue(self.box.act(second["id"], "dismiss")["ok"])
-        self.clock.now += 86400
+        self.next_day()
         self.fail_job(message="day three")
         self.assertEqual((len(self.events()), self.box.waiting(), len(self.board.created)), (2, [], 1))
         self.assertEqual((self.events()[0]["count"], self.events()[0]["message"]), (2, "day three"))
@@ -690,7 +800,7 @@ class OneTaskForAJob(BoxCase):
         self.clock.now = event["deadline"]
         self.box.follow()  # held, its task open
         self.assertTrue(self.box.act(event["id"], "dismiss")["ok"])
-        self.clock.now += 86400
+        self.next_day()
         self.fail_job("b job")
         self.assertIn(event["id"], [one["id"] for one in self.events()])
 

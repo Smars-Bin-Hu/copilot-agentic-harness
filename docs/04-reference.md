@@ -286,9 +286,10 @@ There is no key for the autorun spend limit and none for parallel autorun (`auto
 | target.json | `protected_branches` | (1.9.4) Branches the agent never pushes to and promote never writes to: git-style globs, case does not matter, default `main`, `master`, `develop`, `release/*`; `repos.<name>.protected_branches` replaces the list for one repository |
 | target.json | `git_timeout_seconds` | The timeout of every git command |
 | events.json | `on` | Event-driven mode on this computer: the board looks at the watch list and events open unattended tasks. Off as shipped; switch it in Settings (it is kept in `events.override.json`) |
-| events.json | `every_seconds` | How often each row of the watch list is looked at |
+| events.json | `from`, `to` | The watch hours, `HH:MM` by this computer's clock (as shipped 22:00 to 08:00, over midnight). The same time twice is the whole day. Outside them no source is looked at and no task starts by itself; a failure the board did not watch is listed with a Start button. The computer has to be awake and the board running |
+| events.json | `every_seconds` | How often each row of the watch list is looked at within the watch hours |
 | events.json | `source_fail_red` | Looks of one row that failed in a row before its source is shown red |
-| events.json | `tasks_per_day` | Unattended tasks events may start in one local day. Later events wait for your Start |
+| events.json | `tasks_per_day` | Unattended tasks events may start in one night (from one opening of the watch hours to the next). Later events wait for your Start |
 | events.json | `at_once` | Unattended tasks running at the same time. Later ones queue and start when one ends |
 | events.json | `run_minutes` | How long one unattended run may take, from the moment the board opens its chat. After it every call is refused |
 | events.json | `refusals` | Refused calls in one unattended run before every call is refused |

@@ -118,6 +118,7 @@ class FlowCase(SourceCase):
     def switch_on(self) -> None:
         got = self.box.switch(True)
         self.assertEqual(got, {"ok": True, "on": True})
+        self.assertTrue(self.box.set_hours("00:00", "00:00")["ok"])  # the whole day: the case runs at any hour
 
     def look(self, *failed: str) -> None:
         """One interval later the jobs of `failed` have one more failed run, and the inbox looks."""

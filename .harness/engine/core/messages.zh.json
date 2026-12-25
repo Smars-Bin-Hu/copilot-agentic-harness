@@ -6089,7 +6089,7 @@
   "connhosts.env": "`other_hosts`：`{name}` 是连接 {other} 的地址，它是 {env}，不是 {own}。",
   "connhosts.two": "`other_hosts`：`{name}` 已经列给了 server {other}（{env}）。一个地址只属于一台 server。",
   "connections.own.other_hosts": "这台 server 的其他地址",
-  "connections.own.other_hosts.ph": "sql01.example.local, sales-dev.example.local",
+  "connections.own.other_hosts.ph": "例如：sql01.example.local, sales-dev.example.local",
   "connections.own.other_hosts.tip": "能连到同一台 server、同一个端口的其他名字，用逗号隔开。对其中任何一个的调用，gate 都当作这个连接的调用来判断。",
   "connections.form.other_hosts": "这台 server 的其他地址：{from} → {to}。",
   "connections.card.other_hosts": "其他地址",

@@ -6089,7 +6089,7 @@
   "connhosts.env": "`other_hosts`: `{name}` is the address of the connection {other}, which is {env}, not {own}.",
   "connhosts.two": "`other_hosts`: `{name}` is also listed for the server {other} ({env}). One address belongs to one server.",
   "connections.own.other_hosts": "Other addresses of this server",
-  "connections.own.other_hosts.ph": "sql01.example.local, sales-dev.example.local",
+  "connections.own.other_hosts.ph": "for example: sql01.example.local, sales-dev.example.local",
   "connections.own.other_hosts.tip": "Other names that reach the same server at the same port, with a comma between them. The gate judges a call to any of them as a call of this connection.",
   "connections.form.other_hosts": "Other addresses of this server: {from} → {to}.",
   "connections.card.other_hosts": "Also reached as",

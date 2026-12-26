@@ -7748,7 +7748,7 @@
   "flows.ui.running": "Running now.",
   "flows.ui.sent": "Sent {at}.",
   "flows.ui.done": "Done {at}.",
-  "flows.ui.open": "{n} investigations are not finished: the report is updated when they are.",
+  "flows.ui.open": "Investigations not finished: {n}. The report is updated as each one ends.",
   "flows.ui.failed": "Stopped {at}. {why}",
   "flows.ui.run": "Run now",
   "flows.ui.run.tip": "From the first step. A report already sent for this night is changed, not sent twice.",

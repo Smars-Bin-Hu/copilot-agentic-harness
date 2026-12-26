@@ -1,7 +1,7 @@
 """Runs the flows of the company (`core/flows.py`): a run a night for each flow the person of this computer allowed, one step after the other, each result kept on disk.
 
-`follow` is the cheap pass of the board's sweep: it starts the flows whose time has come, takes up a run a restart cut off at the step where it stood, and sends the report again once the
-investigations it named as open have ended. The steps themselves run on a thread of their own, one flow at a time. A step that fails stops the run and says why; the person's Try again goes
+`follow` is the cheap pass of the board's sweep: it starts the flows whose time has come, takes up a run a restart cut off at the step where it stood, and sends the report again whenever one of the
+investigations it named as open ends. The steps themselves run on a thread of their own, one flow at a time. A step that fails stops the run and says why; the person's Try again goes
 on from that step. What was sent before is found by its reference (`provides.report_post`), so no step has to know whether an earlier try reached the item.
 
 Files: `.harness/runtime/flows.json` (what is allowed, the latest run of each flow; this module is its only writer) and `.harness/runtime/flows/<name>/<day>/` (the results of the steps, the
@@ -107,16 +107,16 @@ class FlowBox:
                 return self._start(path.stem, run)
             if not hours.open and hours.until > float(state.get("allowed_at") or 0) and (run.get("day") != hours.day or run.get("early")):
                 return self._start(path.stem, self._fresh(hours, now, "clock"))
-            if run.get("state") == "done" and run.get("open") and run.get("day") == hours.day and not self._still_open(path.stem, run):
+            if run.get("state") == "done" and run.get("open") and run.get("day") == hours.day and self._one_ended(run):
                 return self._start(path.stem, dict(run, state="running", step=run["causes"], open=[], again=True))
 
     def _fresh(self, hours: sources.Hours, now: float, by: str) -> Dict[str, Any]:
         since = hours.since or time.mktime(time.strptime(hours.day, "%Y-%m-%d"))  # hours that are the whole day begin at midnight
         return {"day": hours.day, "state": "running", "step": "", "since": since, "until": now, "by": by, "early": hours.open, "digest": "", "open": [], "why": ""}
 
-    def _still_open(self, name: str, run: Dict[str, Any]) -> bool:
-        box = self.board.eventbox
-        return any(box.cause_of(*one, run["day"])["state"] == "open" for one in run["open"])
+    def _one_ended(self, run: Dict[str, Any]) -> bool:
+        """Has one of the investigations the report calls open ended? A report does not wait for the last of them: one that hangs would keep the others from the reader."""
+        return any(self.board.eventbox.cause_of(*one, run["day"])["state"] != "open" for one in run["open"])
 
     def _start(self, name: str, run: Dict[str, Any]) -> None:
         with self._mutex:
@@ -210,7 +210,7 @@ class FlowBox:
             cause = self.board.eventbox.cause_of(job["connection"], job["name"], job["failed_id"], run["day"])
             if cause["state"] == "open":
                 still.append([job["connection"], job["name"], job["failed_id"]])
-            if cause["file"]:
+            elif cause["file"]:  # what an open investigation has written so far is a draft: not read, not attached
                 text = redact.text(Path(cause["file"]).read_text(encoding="utf-8", errors="replace"))
                 slug = re.sub(r"[^a-z0-9]+", "-", job["name"].lower()).strip("-")[:40] or "job"
                 cause["attached"] = f"{slug}-{job['connection']}-{re.sub(r'[^A-Za-z0-9-]', '', job['failed_id'])[:20] or len(found) + 1}-RCA.md"

@@ -328,6 +328,26 @@ class Running(FlowCase):
         self.follow()
         self.assertEqual(len(self.sent), 2)
 
+    def test_the_report_is_sent_again_as_each_one_ends_and_a_draft_is_never_attached(self) -> None:
+        file = self.root / "RCA.md"
+        file.write_text(RCA, encoding="utf-8")
+        first, second = self.names()[:2]
+        self.jobs[:2] = [job(first, "failed"), job(second, "failed", failed_id=409)]
+        self.events.causes = {first: {"state": "open", "file": str(file)}, second: {"state": "open"}}
+        self.act("allow")
+        self.now = MORNING + 5
+        self.follow()
+        self.assertNotIn("--attach", self.sent[0])
+        self.assertNotIn("The key **exists**", self.text())
+        self.events.causes[second] = {"state": "found", "file": str(file)}
+        self.follow()
+        self.follow()
+        self.assertEqual((len(self.sent), self.sent[1].count("--attach"), len(self.run_of()["open"])), (2, 1, 1))
+        self.assertIn("Still being investigated", self.text())
+        self.events.causes[first] = {"state": "partly", "why": "deadline", "file": str(file)}
+        self.follow()
+        self.assertEqual((len(self.sent), self.sent[2].count("--attach"), self.run_of()["open"]), (3, 2, []))
+
     def test_a_run_by_hand_at_night_does_not_take_the_place_of_the_mornings(self) -> None:
         self.act("allow")
         self.act("run")

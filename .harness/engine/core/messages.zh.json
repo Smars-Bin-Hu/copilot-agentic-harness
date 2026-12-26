@@ -7748,7 +7748,7 @@
   "flows.ui.running": "正在跑。",
   "flows.ui.sent": "{at} 已发出。",
   "flows.ui.done": "{at} 完成。",
-  "flows.ui.open": "还有 {n} 个调查没结束：结束后会更新报告。",
+  "flows.ui.open": "没结束的调查：{n} 个。每结束一个，报告就更新一次。",
   "flows.ui.failed": "{at} 停下了。{why}",
   "flows.ui.run": "现在跑一次",
   "flows.ui.run.tip": "从第一步开始。这一晚已经发过的报告会被修改，不会发第二份。",

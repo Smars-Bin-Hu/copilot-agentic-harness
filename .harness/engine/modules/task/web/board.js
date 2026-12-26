@@ -361,9 +361,10 @@
   function stateCell(row, inNeeds) {
     const word = wordOf(row);
     const stale = STALE.age();  // 1.9.2 (F7): the live link is down: the word is the last the board gave, with a small mark instead of a red line
-    const node = h("span", {class: "sdw " + word[0] + (word[3] === "spin" ? " starting" : "") + (word[3] === "held" ? " held" : "") + (stale ? " is-stale" : ""), tabindex: "0", title: [word[2] || word[1], stale ? t("board.state.stale", {n: stale}) : ""].filter(Boolean).join("\n")},
+    const node = h("span", {class: "sdw " + word[0] + (word[3] === "spin" ? " starting" : "") + (word[3] === "held" ? " held" : "") + (stale ? " is-stale" : ""), tabindex: "0", title: [word[2] || word[1], stale ? t("board.state.stale", {n: stale}) : "", row.by_event ? row.by_event.words : ""].filter(Boolean).join("\n")},
       word[0] === "done" ? uiIcon("check", 13) : word[3] === "spin" ? spinner() : null, inNeeds && word[0] === "waits" && !row.promoted_wait ? h("span", {class: "sr-only"}, word[1]) : word[1],
-      word[3] === "stuck" ? h("span", {class: "sdw-mark", "aria-hidden": "true"}, uiIcon("warn", 12)) : null, word[3] === "held" ? h("span", {class: "sdw-mark held-mark", "aria-hidden": "true"}, uiIcon("shield", 12)) : null, stale ? h("span", {class: "sdw-stale", "aria-hidden": "true"}, uiIcon("clock", 11)) : null);
+      word[3] === "stuck" ? h("span", {class: "sdw-mark", "aria-hidden": "true"}, uiIcon("warn", 12)) : null, word[3] === "held" ? h("span", {class: "sdw-mark held-mark", "aria-hidden": "true"}, uiIcon("shield", 12)) : null, stale ? h("span", {class: "sdw-stale", "aria-hidden": "true"}, uiIcon("clock", 11)) : null,
+      row.by_event ? h("span", {class: "sdw-mark ev-mark", "aria-hidden": "true"}, uiIcon("bolt", 14)) : null, row.by_event ? h("span", {class: "sr-only"}, row.by_event.words) : null);  // a task an event started
     return typeof INTENT !== "undefined" && row.name ? INTENT.wrap(node, row.name) : node;
   }
   function waitCell(row) {

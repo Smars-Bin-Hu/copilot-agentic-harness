@@ -231,6 +231,16 @@ def _opening(text: Any) -> str:
     return _SKILL.sub("", bare, count=1).rstrip("\u2026").strip()[:OPENING]
 
 
+EVENT_HEAD = "This task was started by the board from an event."  # `eventbox.first_message`: its first words (a test keeps the two equal)
+
+
+def from_event(text: Any, cut_of_event_task: bool = False) -> bool:
+    """Is this the first message of an event's task, sent by the board for the event and by no person? `cut_of_event_task`: `text` is a head cut before the words that say so, of a task an event started."""
+    if not isinstance(text, str):
+        return False
+    return text.startswith(FIXED["chatnew.first"]["text"]) if cut_of_event_task else shown(text).startswith(EVENT_HEAD)
+
+
 def sends(root: Any, task: str) -> List[Dict[str, Any]]:
     """`{at, kind, by, opening}` of every message the board sent to the chat of the task (`.task/sent.jsonl`), kept while the file does not change. Never raises: [] when it cannot be read."""
     import json

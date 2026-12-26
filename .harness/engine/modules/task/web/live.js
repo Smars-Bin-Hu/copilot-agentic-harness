@@ -105,6 +105,8 @@ const FACES = (function () {
     const picture = typeof DATA !== "undefined" && DATA && DATA.serve && typeof DATA.serve.avatar === "string" && /^https:\/\//.test(DATA.serve.avatar) ? DATA.serve.avatar : "";
     return h("span", {class: "fc fc-me" + (extra ? " " + extra : ""), role: "img", "aria-label": name || t("menu.you"), title: name || t("menu.you")}, picture ? h("img", {src: picture, alt: "", referrerpolicy: "no-referrer"}) : letters || "?");
   }
+  // The board, for an event: the bolt (`words` come from Python).
+  const eventFace = (words, extra) => h("span", {class: "fc fc-me ev-by" + (extra ? " " + extra : ""), role: "img", "aria-label": words, title: words}, uiIcon("bolt", extra === "sm" ? 12 : 14));
   // The harness: the board's own logo in a rounded square, blue-outlined (never a word).
   const boardFace = (extra) => h("span", {class: "fc fc-hx" + (extra ? " " + extra : ""), role: "img", "aria-label": t("desk.faces.hx"), title: t("desk.faces.hx")}, h("i", {class: "fc-logo", "aria-hidden": "true"}));
   // The agent: its robot.
@@ -118,7 +120,7 @@ const FACES = (function () {
     node.title = ok ? stampFull(ms) : "";
     node.hidden = !ok;
   }
-  return {stampWords, stampFull, stampOf, dayKey, dayTag, speaker, kindIcon, KINDS, personFace, boardFace, agentFace, superFace, GAP_S, svgOf};
+  return {stampWords, stampFull, stampOf, dayKey, dayTag, speaker, kindIcon, KINDS, personFace, eventFace, boardFace, agentFace, superFace, GAP_S, svgOf};
 })();
 
 const LIVE = (function () {
@@ -325,20 +327,21 @@ const LIVE = (function () {
         body.append(rec.bub);
         li.prepend(rec.face);
       } else {
-        rec.face = rec.su ? FACES.superFace() : FACES.personFace();
-        if (!rec.su) {
-          Status.card(rec.face, () => saidCard(rec), t("menu.you"));
+        rec.face = rec.su ? FACES.superFace() : item.event ? FACES.eventFace(item.event) : FACES.personFace();
+        if (!rec.su) {  // the person's card, or the event's: its words, reachable by keyboard like the other faces
+          Status.card(rec.face, item.event ? () => ({sig: item.event, build: () => h("div", {class: "st-head"}, item.event)}) : () => saidCard(rec), item.event || t("menu.you"));
           rec.face.removeAttribute("title");
         }
         // B9: the words themselves, three lines at most until the person asks for all of them
         rec.mfiles = h("div", {class: "sub me-files", hidden: ""});
+        rec.mlead = h("div", {class: "me-lead", hidden: ""});  // an event's first message: the event in one sentence, the whole message behind "Show all"
         rec.mall = h("button", {type: "button", class: "lv-unfold me-all", hidden: "", "aria-expanded": "false"}, t("desk.live.fold.all"));
         rec.mall.addEventListener("click", () => { rec.mopen = !rec.mopen; paintMe(rec); });
         if (rec.su) {
           body.append(h("div", {class: "su-box"}, h("div", {class: "su-name"}, t("super.name")), rec.mtx, rec.mfiles, rec.mall), rec.at);
           li.prepend(rec.face);
         } else {
-          body.append(h("div", {class: "me-box"}, rec.mtx, rec.mfiles, rec.mall), rec.at);
+          body.append(h("div", {class: "me-box"}, rec.mlead, rec.mtx, rec.mfiles, rec.mall), rec.at);
           li.append(rec.face);
         }
       }
@@ -651,13 +654,14 @@ const LIVE = (function () {
       const said = FACES.speaker(item.text, item.source);  // the words without the wrapper the board put round them
       const words = typeof item.shown === "string" && item.shown ? item.shown : said.shown || said.text;  // 1.9.9: New task's first message: the person's words only; W9-12: a go-on message in the page's language
       rec.sent = !(typeof item.shown === "string" && item.shown) && said.shown ? said.text : "";  // ... and its text as sent, in the bubble's hover card
-      rec.face.setAttribute("aria-label", (rec.su ? t("super.name") : rec.hx ? t(rec.ag ? "desk.faces.agent" : "desk.faces.hx") : t("menu.you")) + t("board.colon") + words.slice(0, 200));
+      rec.face.setAttribute("aria-label", (item.event ? item.event : rec.su ? t("super.name") : rec.hx ? t(rec.ag ? "desk.faces.agent" : "desk.faces.hx") : t("menu.you")) + t("board.colon") + words.slice(0, 200));
       rec.words = words + (item.cut ? " \u2026" : "");
       rec.tree = (rec.su || rec.ag) && st.draw && item.blocks && (words === item.text || words === item.shown) ? item.blocks : null;  // the super agent's and an agent's words are laid out; the person's stay as typed
       rec.mdrawn = "";
       if (!rec.tree) { rec.mtx.classList.remove("sa-md"); setText(rec.mtx, rec.ag || rec.su ? MDLITE.plain(rec.words) : rec.words); }
       FACES.stampOf(rec.at, item.t0);
       if (rec.hx) rec.bub.title = "";
+      if (rec.mlead) { rec.mlead.hidden = !item.lead; setText(rec.mlead, item.lead || ""); }
       rec.mfiles.hidden = !item.files;
       setText(rec.mfiles, item.files ? t("desk.live.files", {names: item.files.join(", ")}) : "");
       paintMe(rec);
@@ -729,8 +733,10 @@ const LIVE = (function () {
       return;
     }
     rec.mtx.classList.toggle("me-clamp", !rec.mopen);
+    const led = Boolean(rec.item && rec.item.lead);
+    rec.mtx.hidden = led && !rec.mopen;
     requestAnimationFrame(() => {
-      const more = rec.mopen || rec.mtx.scrollHeight > rec.mtx.clientHeight + 2;
+      const more = led || rec.mopen || rec.mtx.scrollHeight > rec.mtx.clientHeight + 2;
       rec.mall.hidden = !more;
       setText(rec.mall, rec.mopen ? t("desk.live.fold.less") : t("desk.live.fold.all"));
       rec.mall.setAttribute("aria-expanded", String(Boolean(rec.mopen)));

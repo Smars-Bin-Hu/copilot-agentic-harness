@@ -289,6 +289,26 @@ const SETTINGS = (function () {
 
       // You: the name and the language, then Preference (round 3: "Harness cost optimization" On | Off, its card lists what the harness does on its own, and when On the highest level a task
       // may reach; the wizard's Cost page drawn bare: each pick is kept at once), then Copilot (pages of the wizard, one under the other)
+      // Events: one pick under Preference, drawn as its neighbours are, and one line under it. The words come ready from Python (eventpage.py, `view.switch` of /api/events). Nothing is reloaded for it:
+      // the Super page hears of the switch in its own looks.
+      function eventsPick(env) {
+        const box = h("div", {class: "ev-switch"}), said = h("p", {class: "wz-err", hidden: ""});
+        const read = () => SERVE.post("/api/events", {}).then((page) => { if (env.live() && page && page.view) paint(page.view.switch); });
+        const refuse = (error) => { said.textContent = errorText(error); said.hidden = false; throw error; };
+        function paint(words) {
+          const pick = WIZARD.seg(words.label, [true, false], words.on, (on) => t(on ? "ui.brain.opt.onword" : "ui.brain.opt.offword"), (on) => {
+            said.hidden = true;
+            return ACTIONS.call("/api/events/switch", {on}).then((answer) => { if (answer && answer.ok === false) throw new Error(answer.text || answer.why); return read(); }).catch(refuse);
+          });
+          if (!words.can) pick.firstChild.disabled = true;
+          const go = words.fix ? h("button", {type: "button", class: "wz-btn sm", "data-sec": words.fix.sec}, words.fix.label) : null;
+          if (go) go.addEventListener("click", () => env.jump(words.fix.sec));
+          put(box, h("div", {class: "wz-field"}, h("span", {class: "cap"}, words.label), pick), h("p", {class: "sub" + (words.hot ? " hot" : "")}, h("span", null, words.line), go), said);
+        }
+        read().catch(() => { /* no inbox on this board: no pick */ });
+        return box;
+      }
+
       function youSection(id, env) {
         return WIZARD.prepare("you").then(() => WIZARD.prepare("copilot")).then(() => {
           hold = true;
@@ -298,7 +318,7 @@ const SETTINGS = (function () {
           const prefBox = h("div");
           const pref = WIZARD.mount("brain", prefBox, {changed: () => {}, saved: () => saved()});
           stops.push(() => { if (pref && pref.stop) pref.stop(); });
-          env.inside([...you, h("div", {class: "st-rule"}), h("section", {"data-part": "preference"}, h("h4", {class: "st-h4", title: t("ui.brain.pref.tip")}, t("ui.brain.pref.h")), prefBox),
+          env.inside([...you, h("div", {class: "st-rule"}), h("section", {"data-part": "preference"}, h("h4", {class: "st-h4", title: t("ui.brain.pref.tip")}, t("ui.brain.pref.h")), prefBox, eventsPick(env)),
             h("div", {class: "st-rule"}), h("section", {"data-part": "copilot"}, h("h4", {class: "st-h4", title: t("settings.copilot.tip")}, t("wizard.s.cop")), ...copilot)], () => stops.forEach((fn) => fn()));
           env.refresh();
         });

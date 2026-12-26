@@ -1384,5 +1384,5 @@ const WIZARD = (function () {
   }
 
   if (typeof DATA !== "undefined" && DATA.wizard) start();
-  return {parts, M, start, go, prepare, mount, signedIn: copilotSignedIn};  // signedIn: the one rule of "Copilot is signed in" (Settings' foot uses it too, 1.8.36)
+  return {parts, M, start, go, prepare, mount, seg, signedIn: copilotSignedIn};  // signedIn: the one rule of "Copilot is signed in" (Settings' foot uses it too, 1.8.36)
 })();

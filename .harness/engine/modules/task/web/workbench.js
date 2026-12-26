@@ -129,9 +129,10 @@ const WORKBENCH = (function () {
     const topMark = sv.querySelector(".sa-top");  // 1.9.2 (N4, R8): the Super agent's model and context ring (super.js draws it) stand just before the right group
     if (topMark) { bar.insertBefore(topMark, right); if (wideWatch) wideWatch.observe(topMark); }
     // Staff mode (the switch and the list of what the super agent reads) and Today stand in the head too: a state and a view, not words for the agent. super.js makes and draws them.
-    const staffMark = sv.querySelector(".sa-hstaff"), todayMark = sv.querySelector(".sa-hbar .sg-today");
+    const staffMark = sv.querySelector(".sa-hstaff"), todayMark = sv.querySelector(".sa-hbar .sg-today:not(.ev-chip)"), eventMark = sv.querySelector(".sa-hbar .ev-chip");
     if (staffMark) bar.insertBefore(staffMark, topMark && topMark.parentElement === bar ? topMark : right);
     if (todayMark) bar.insertBefore(todayMark, right);
+    if (eventMark) bar.insertBefore(eventMark, todayMark || right);  // events.js puts it there itself when it comes later
     const pop = h("div", {class: "wb-pop", role: "dialog", "aria-label": t("super.wb.batt.head"), hidden: ""});
 
     let cost = null, fresh = null, costObserver = null;  // cost: what super.js draws; fresh: the talk answer asked for the popover (replaces it until super.js draws again)

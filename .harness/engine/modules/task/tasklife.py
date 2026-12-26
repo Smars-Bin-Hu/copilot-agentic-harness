@@ -727,6 +727,9 @@ def waiting(root: Path, task: str, data: Dict[str, Any]) -> Dict[str, str]:
         return {"why": str(handed["what"]), "since": str(handed["since"])}  # the agent handed work to the person that only they can do: it stays until the agent clears it
     if state == "done" and data.get("status") == "open" and commitmsg.to_commit(data):
         return {"why": "commit", "since": last_event(data, "promote") or updated}  # written back, not committed: the person commits, then closes the task (B63)
+    ended_at = run_ended_at(root, data)
+    if ended_at:
+        return {"why": "stopped", "since": ended_at}  # an unattended run that is over with nothing delivered: the person's move
     if isinstance(mark, dict) and mark.get("since"):
         if mark.get("why") in GO_MARKS:
             return {"why": str(mark["why"]), "since": str(mark["since"])}  # approved on a page or in a terminal; the agent is not told yet
@@ -743,6 +746,17 @@ def waiting(root: Path, task: str, data: Dict[str, Any]) -> Dict[str, str]:
     if cancelled:
         return {"why": "cancelled", "since": cancelled, "kind": cancel_kind(data)}
     return {"why": "", "since": ""}
+
+
+def run_ended_at(root: Path, data: Dict[str, Any]) -> str:
+    """Since when the unattended run of an open task has been over with nothing delivered. "" for an ordinary task, a run that is on, and a task a person has taken over (the mark of its session is gone)."""
+    if not data.get("unattended") or data.get("status") != "open" or data.get("deliver") or not data.get("session_id"):
+        return ""
+    record = unattended.read(root, str(data["session_id"]))
+    if record is None or not unattended.over(record):
+        return ""
+    stamp = 0 if record.get("broken") else record.get("ended_at") or min(time.time(), record["deadline"])
+    return datetime.fromtimestamp(stamp, timezone.utc).isoformat() if stamp else str(data.get("updated_at") or "")
 
 
 def cancel_kind(data: Dict[str, Any]) -> str:

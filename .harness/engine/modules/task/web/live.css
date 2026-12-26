@@ -387,7 +387,7 @@ html.lite .fi.is-run .in{background:none;-webkit-text-fill-color:currentColor}
 .fi-me .fb{display:grid;gap:4px;min-width:0}
 .me-box{max-width:min(760px,100%);padding:8px 13px;border:1px solid var(--btn);border-radius:12px 12px 4px 12px;background:var(--btn);color:var(--btn-ink);min-width:0}  /* 1.9.2 (U7): the person's bubble is solid dark */
 .me-tx{font-size:14px;line-height:1.55;color:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
-.me-box .lv-unfold{background:transparent;border-color:rgba(255,255,255,.35);color:inherit}
+.me-box .lv-unfold,.rd-prompt.me .lv-unfold{background:transparent;border-color:rgba(255,255,255,.35);color:inherit}
 .fi-pending .me-box{opacity:.75}
 /* the agent's bubble: light, the robot beside it */
 .fi-text .fb{flex:0 1 auto;max-width:min(100%,86ch);padding:7px 13px;border-radius:4px 12px 12px 12px;background:var(--bub)}

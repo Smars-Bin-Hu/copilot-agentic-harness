@@ -96,6 +96,10 @@ def propose(root: Path, raw_name: str, kind: str, text: str, why: str, source: s
         raise CommandError(say("propose.from", task=here))
     made = checked(root, raw_name, kind, text, why)
     entry = {"id": "p" + secrets.token_hex(3), **made, "from": here if source else "", "at": utc_now(), "state": OPEN}
+    from core import unattended  # noqa: PLC0415 - loaded when a task is proposed, not with the command line
+
+    if unattended.state(root, session_id):
+        entry["unattended"] = True  # nobody watched when it was proposed: its card says so, also after a person has taken the task over
     with task_ops.locked(root, task) as data:
         task_ops.require_open(data)
         items = data.setdefault("proposals", [])
@@ -128,8 +132,11 @@ def view(data: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
     for item in entries(data):
         if item.get("state") != OPEN:
             continue
-        out.append(mdtree.drawn({"id": str(item["id"]), "name": str(item.get("name") or ""), "kind": str(item.get("kind") or ""), "from": str(item.get("from") or ""),
-                    "text": str(item.get("text") or "")[:SHOWN_TEXT], "why": str(item.get("why") or ""), "at": str(item.get("at") or "")}, breaks=True))
+        card = {"id": str(item["id"]), "name": str(item.get("name") or ""), "kind": str(item.get("kind") or ""), "from": str(item.get("from") or ""),
+                "text": str(item.get("text") or "")[:SHOWN_TEXT], "why": str(item.get("why") or ""), "at": str(item.get("at") or "")}
+        if item.get("unattended"):
+            card.update(origin=say("events.run.proposed"), origin_tip=say("events.run.proposed.tip"))
+        out.append(mdtree.drawn(card, breaks=True))
     return out
 
 

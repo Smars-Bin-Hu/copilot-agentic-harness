@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from core import ahp, approvedrun, redact
+from core.messages import text as words_of
 
 from . import chatctx, mdtree, promptsource
 
@@ -661,6 +662,8 @@ def said_item(turn: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     words = promptsource.shown(message.get("text"))
     if words and item["source"] != promptsource.AGENT:
         item["shown"] = cut(words, TEXT_CAP)[0]  # 1.9.9: a New task first message shows the person's words only; a first message, its words without the `/skill ` call
+    if promptsource.from_event(message.get("text")):
+        item["event"] = words_of("events.run.by")  # the bolt stands for who sent it
     lay_out(item)
     began = turn_ms(turn)
     if began:

@@ -75,7 +75,7 @@ from core.procrun import pid_alive  # noqa: F401 - moved to core (1.9, the long 
 from core import company, programs as core_programs, reinstall, setup as core_setup, shortcmd, skillboard, wizard as core_wizard
 
 from . import chatrounds
-from . import eventbox
+from . import eventbox, eventpage
 from . import boardlook, boardstream, boardtopics, hookserve, judgeguard, taskparts
 from . import boardnumbers, kbview
 from . import thinkfacts, thinklevel, modelwords
@@ -1902,7 +1902,11 @@ class Board:
         """What the board adds to the task's keys: its chat, the sub-agent line, the host's state, the wait and the ask, the steer and stop buttons, the settings. Shared by `_desk` and the `core` part."""
         chat = self.link.chat_of(found["task"], found["name"])
         recent = chat.pop("recent", "")
-        sub = chat.pop("sub", None) or tasksub.from_hooklog(self.root, tasks.read(self.root, found["task"]) or {})  # the chat's own line; else the hook log's
+        data = tasks.read(self.root, found["task"]) or {}
+        run = eventpage.desk_mark(self.root, data) if data.get("unattended") else None
+        if run:
+            found["unattended"] = run  # a task an event started, not yet taken over: its chip, and the words of the card that waits
+        sub = chat.pop("sub", None) or tasksub.from_hooklog(self.root, data)  # the chat's own line; else the hook log's
         if chat.get("bound"):
             chat.update(self.link.context_card(found["task"]))
         found["chat"], found["sub"], found["recent"], found["vscode"] = chat, sub, recent, self.link.status()
@@ -1922,6 +1926,14 @@ class Board:
             found["think"] = row["think"]
         return found
 
+    def with_event_head(self, task: str, answer: Dict[str, Any]) -> Dict[str, Any]:
+        """`answer` with `lead` on the item of an event's first message (the link builds its items without the task)."""
+        sent = [item for item in answer.get("items") or [] if item.get("event")]
+        lead = eventpage.head(self.root, tasks.read(self.root, task) or {}) if sent else ""
+        for item in sent if lead else ():
+            item["lead"] = lead
+        return answer
+
     def live_answer(self, task: str, rev: str, have: int) -> Dict[str, Any]:
         """1.9.2 (U8): `VsLink.live` for the task folder `task`, with its state as the board's rows say it (`row`: `{state, why, v, since}` from the hub's last row, from memory: no build, no file). The `rev` of the answer ends in `|<state_v>`
         (the page sends it back as it got it): when the row's state changed (the suffix the page sends is older) and the chat did not, the chat is answered again (items the page has stay stubs) so the new state reaches the page; otherwise `same`. A rev with no suffix gets the plain answer with the suffix and `row` added. The chat's own
@@ -1929,7 +1941,7 @@ class Board:
         row = self.peek_row(self.row_name(task))
         base, _, seen = rev.rpartition("|") if "|" in rev and rev.rpartition("|")[2].isdigit() else (rev, "", "")
         if row is None or not row.get("state_why"):
-            return self.link.live(task, base, have)
+            return self.with_event_head(task, self.link.live(task, base, have))
         version = int(row.get("state_v") or 0)
         jobs = row.get("watch")
         mark = str(version) + ("%010d" % int(hashlib.sha256(json.dumps(jobs, sort_keys=True).encode("utf-8")).hexdigest()[:8], 16) if jobs else "")  # the watched jobs of the row count too: a look, an end or a button of the page shows at once
@@ -1937,7 +1949,7 @@ class Board:
         answer = self.link.live(task, (base + "~" if base else "") if moved else base, have)  # "~": a rev that never matches, so the chat is answered again, but `have` still counts (a rev of this chat), so the items the page holds stay stubs
         if answer.get("same"):
             return {"rev": rev, "same": True}
-        out = dict(answer)
+        out = dict(self.with_event_head(task, answer))
         out["rev"] = f"{answer.get('rev', '')}|{mark}"
         out["row"] = {"state": row["state"], "why": row["state_why"], "v": version, "since": str(row.get("working_since") or ""), **({"promoted": str(row["promoted_wait"])} if row.get("promoted_wait") else {}), **({"watch": jobs} if jobs else {})}
         return out
@@ -4622,7 +4634,7 @@ def handler_for(board: Board) -> type:
                 if isinstance(asked, dict):  # the "earlier steps" control: the parts of a turn that fell out of the link's memory, from the task's stream file
                     where = asked.get("i")
                     if isinstance(asked.get("turn"), str) and len(asked["turn"]) <= 200 and isinstance(where, int) and not isinstance(where, bool) and where >= 0:
-                        return self.answer(200, {"older": board.link.older(task_name, asked["turn"], where, 1000000 if data.get("all") is True else 60)})  # `all`: a filter or a search needs the whole round (B19, B20)
+                        return self.answer(200, {"older": board.with_event_head(task_name, board.link.older(task_name, asked["turn"], where, 1000000 if data.get("all") is True else 60))})  # `all`: a filter or a search needs the whole round (B19, B20)
                     return self.answer(200, {"older": {"items": [], "before": None}})
                 asked_sub = data.get("sub")
                 if "sub" in data:  # a subagent's whole chat for the side panel: from memory, else the stream file (B4a)
@@ -4941,10 +4953,10 @@ def handler_for(board: Board) -> type:
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 try:
                     if path == "/api/events/act":
-                        return self.answer(200, board.eventbox.act(str(data.get("id") or ""), str(data.get("op") or "")))
+                        return self.answer(200, eventpage.refusal(board.eventbox.act(str(data.get("id") or ""), str(data.get("op") or ""))))
                     if path == "/api/events/switch":
-                        return self.answer(200, board.eventbox.switch(data["on"]) if isinstance(data.get("on"), bool) else {"ok": False, "why": "outside"})
-                    return self.answer(200, {"ok": True, **board.eventbox.page()})
+                        return self.answer(200, eventpage.refusal(board.eventbox.switch(data["on"])) if isinstance(data.get("on"), bool) else {"ok": False, "why": "outside"})
+                    return self.answer(200, {"ok": True, **eventpage.full(board.eventbox)})
                 except Exception as error:  # noqa: BLE001 - the page keeps what it shows
                     return self.answer(500, {"error": str(error)})
             if path == "/api/super/ask":  # the super agent chat (1.8.1): the person's words, or a request for the summary; {ok: true} or {ok: false, why: asleep | limit | busy | empty | long | timeout | error}. It spends Credits and sends to a chat: the paired browser only

@@ -87,6 +87,10 @@
    "/api/status": 1,
    "/api/update": 3
   },
+  "events.js": {
+   "/api/events": 1,
+   "/api/events/act": 1
+  },
   "framemeter.js": {},
   "gatelist.js": {},
   "help.js": {
@@ -163,6 +167,8 @@
    "/api/connections": 1
   },
   "settings.js": {
+   "/api/events": 1,
+   "/api/events/switch": 1,
    "/api/gh": 1,
    "/api/machine": 1,
    "/api/setup": 10,
@@ -606,6 +612,8 @@
   ],
   "actions_unmarked": {
    "/api/create": "the server answers with a `making` entry of its own and the new row, not an acts event; the pending item only shows the form while it waits (chat.js)",
+   "/api/events/act": "the event inbox answers at once with `{ok, why, text}` (no acts event): the button stays disabled until the answer and says a refusal on itself; the list and the note are drawn again from the board (events.js)",
+   "/api/events/switch": "Settings > You > Events: the switch answers at once with `{ok, why, text}` (no acts event), as the other event act does: a refusal is said under the pick and the pick is drawn again from the board (settings.js)",
    "/api/think": "(round 3) a brain level kept on a task (`step: set`) and the highest level (`step: cap`): one small value, written at once and answered the old way (no acts event); the slider and Preference draw the answer and go back on a refusal (chat.js, desk.js, wizard.js)"
   },
   "parts": [
@@ -852,13 +860,20 @@
     ]
    },
    "/api/events": {
-    "no_caller": "the event inbox: its page (web/events.js) is not built yet; when it is, this entry names it"
+    "callers": [
+     "events.js",
+     "settings.js"
+    ]
    },
    "/api/events/act": {
-    "no_caller": "the event inbox: its page (web/events.js) is not built yet; when it is, this entry names it"
+    "callers": [
+     "events.js"
+    ]
    },
    "/api/events/switch": {
-    "no_caller": "the event inbox: its page (web/events.js) is not built yet; when it is, this entry names it"
+    "callers": [
+     "settings.js"
+    ]
    },
    "/api/export": {
     "callers": [
@@ -1357,6 +1372,7 @@
     "reason": "READY.fetch answers from the stream's `ready:live` topic (rows: enter.poll, plumbing)"
    }
   },
+  "events.js": {},
   "framemeter.js": {},
   "gatelist.js": {},
   "help.js": {

@@ -192,14 +192,23 @@ def read(root: Path, session_id: str) -> Optional[Dict[str, Any]]:
         return {"broken": True}
 
 
+def over(record: Dict[str, Any], now: Optional[float] = None) -> str:
+    """"" while the run of this record is on; else why it is over: "broken", what `end` recorded, "refusals" or "deadline"."""
+    if record.get("broken"):
+        return "broken"
+    if record.get("ended"):
+        return str(record["ended"])
+    if record["refusals"] >= record["limit"]:
+        return "refusals"
+    return "deadline" if (time.time() if now is None else now) >= record["deadline"] else ""
+
+
 def state(root: Path, session_id: str, now: Optional[float] = None) -> str:
     """"" (an ordinary session), "on" (unattended) or "ended" (unattended, and every call is refused)."""
     record = read(root, session_id)
     if record is None:
         return ""
-    if record.get("broken") or record.get("ended") or (time.time() if now is None else now) >= record["deadline"] or record["refusals"] >= record["limit"]:
-        return "ended"
-    return "on"
+    return "ended" if over(record, now) else "on"
 
 
 def mark(root: Path, session_id: str, event: str, deadline: float, limit: int, task: str = "", now: Optional[float] = None) -> bool:

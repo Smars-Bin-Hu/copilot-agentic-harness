@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from core import copilot_events, tasks
+from core.messages import text as say
 
 from . import chatlive, chatstream, mdtree, promptsource, streamindex
 
@@ -275,12 +276,22 @@ def _faces(root: Path, task: str, rows: List[Dict[str, Any]], key: str = "head")
     """Who said each round (`source`: `promptsource.origin_of`, the record of what the board sent first, then the text; a head cut at `HEAD_CHARS` ends with an ellipsis). 1.9.9: a New task first
     message shows the person's words only, a first message its words without the `/skill ` call (`shown`)."""
     sent = promptsource.sends(root, task)
+    data = tasks.read(root, task) or {}
+    head = None
     for row in rows:
         text = str(row.get(key) or "")
         row["source"] = promptsource.source_of(text, key == "head" and text.endswith("\u2026"), copilot_events.seconds(row.get("at")), sent)
         words = promptsource.shown(row.get(key))
         if words:
             row["shown"] = head_of(words) if key == "head" else words
+        if data.get("unattended") and promptsource.from_event(text, key == "head"):  # the round of the event's first message
+            row["event"] = say("events.run.by")
+            if head is None:
+                from . import eventpage  # it needs the inbox, which needs this module's neighbours
+
+                head = eventpage.head(root, data)
+            if head:
+                row["shown" if key == "head" else "lead"] = head
         if key == "prompt" and row["source"] in (promptsource.AGENT, promptsource.SUPER):
             row["blocks"] = mdtree.blocks_of(row.get("shown") or text, True)  # an agent wrote it (what a person typed stays as typed)
     return rows

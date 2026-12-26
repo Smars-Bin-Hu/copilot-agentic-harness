@@ -2109,6 +2109,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const first = [...stream.children].find((one) => one !== node && one !== empty && one !== earlier && one !== noteEarlier && one.dataset.away === undefined);
       if (first) stream.insertBefore(node, first); else stream.append(node);
     }
+    const eventsView = typeof EVENTS !== "undefined" ? EVENTS.create({view: sv, before: SUPERDAY.button, stream, place: placeNote, atBottom, avatar: () => SUPERFEED.botAvatar(), link: taskLink}) : null;
     function setCentre(on) {
       on = Boolean(on);
       if (inCentre === on) return;
@@ -2868,6 +2869,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       SUPERLOOP.settle(talk, result);
       reconcile(result.items || []);
       drawNotes();
+      if (eventsView) eventsView.take(result.eventui);  // the chip and the event notes (events.js); nothing while events are off
       drawBacklog();
       drawOrbit();
       applyFilter();

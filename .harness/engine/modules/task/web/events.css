@@ -1,0 +1,78 @@
+/* The event inbox on the Super page (events.js). Only the board's own tokens (tokens.css): no colour of its own. */
+
+/* Super head: one chip, icon + number. The dot says whether something needs the person or a source fails. */
+.ev-chip{display:inline-flex;align-items:center;gap:4px;position:relative;font-variant-numeric:tabular-nums}
+.ev-chip .ic{flex:none}
+.ev-chip b{font-weight:600}
+.ev-chip .ev-cdot{position:absolute;top:-3px;right:-3px;width:8px;height:8px;border-radius:50%;background:var(--hot-dot);box-shadow:0 0 0 2px var(--bg)}
+.ev-chip .ev-cdot.bad{background:var(--bad)}
+.ev-chip.quiet{color:var(--soft)}
+
+/* The list the chip opens: the board's own pop (sg-pop), wider. */
+.sg-pop.ev-pop{width:min(600px,calc(100% - 28px));max-height:min(520px,70vh);padding:0;text-align:left;pointer-events:auto}
+.ev-head{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;padding:10px 14px 8px;border-bottom:1px solid var(--line)}
+.ev-title{font-weight:600;font-size:14px}
+.ev-srcs{display:flex;flex-wrap:wrap;gap:2px 12px;min-width:0}
+.ev-src{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;color:var(--soft);cursor:default;min-width:0}
+.ev-src span{overflow-wrap:anywhere}
+.ev-dot{flex:none;display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--tool)}
+.ev-dot.ok{background:var(--good-dot)}.ev-dot.hot{background:var(--hot-dot)}.ev-dot.bad{background:var(--bad)}
+.ev-dot.ring{background:transparent;box-shadow:inset 0 0 0 1.5px var(--tool)}
+.ev-sp{flex:1 1 0}
+.ev-caps{display:inline-flex;gap:10px;font-size:12.5px;color:var(--soft);font-variant-numeric:tabular-nums}
+.ev-cap{display:inline-flex;align-items:center;gap:4px;cursor:default}
+.ev-cap b{color:var(--ink);font-weight:600}
+.ev-list{overflow:auto;overscroll-behavior:contain;padding:4px 0;min-height:0}
+.ev-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 9px;align-items:baseline;padding:7px 14px}
+.ev-row + .ev-row{border-top:1px solid var(--line)}
+.ev-row:hover,.ev-row:focus-visible{background:var(--hover)}
+.ev-row > .ev-dot{align-self:center;grid-row:1}
+.ev-job{font-family:var(--mono);font-size:13px;color:var(--ink);overflow-wrap:anywhere;min-width:0}
+.ev-at{font-size:11.5px;color:var(--soft);white-space:nowrap;font-variant-numeric:tabular-nums}
+.ev-more{margin-left:6px;font-size:11px;line-height:16px;padding:0 5px;border:1px solid var(--line2);border-radius:999px;color:var(--soft)}
+.ev-line{grid-column:2 / 4;display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:12.5px;color:var(--soft);min-width:0}
+.ev-conn{overflow-wrap:anywhere;min-width:0}
+.ev-env{font-size:10.5px;letter-spacing:.04em;padding:0 5px;border:1px solid var(--line2);border-radius:4px}
+.ev-out{display:inline-flex;align-items:center;flex-wrap:wrap;gap:5px;min-width:0}
+.ev-out a{font-family:var(--mono);font-size:12px;color:var(--ink);text-decoration:none;overflow-wrap:anywhere;min-width:0}
+.ev-out a:hover{text-decoration:underline}
+.ev-out.hot{color:var(--hot)}
+.ev-acts{display:inline-flex;gap:6px;margin-left:auto}
+.ev-line .act{margin:0;padding:1px 9px;font-size:12px}
+.ev-row.dim .ev-job,.ev-row.dim .ev-out{color:var(--soft)}
+.ev-said{grid-column:2 / 4;font-size:12.5px;color:var(--bad)}
+.ev-head + .ev-said{padding:6px 14px}
+.ev-empty{padding:18px 14px;color:var(--soft);font-size:13px}
+.ev-foot{padding:7px 14px;border-top:1px solid var(--line);font-size:12px;color:var(--soft)}
+
+/* The hover card of a row and of a source (inside the board's card). An error text can be long: the lines scroll. */
+.ev-tip{display:grid;grid-template-columns:auto minmax(0,1fr);gap:3px 10px;margin:0;font-size:12.5px;max-height:min(300px,50vh);overflow:auto}
+.ev-tip dt{color:var(--soft);margin:0}
+.ev-tip dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
+.ev-tip dd.ev-call{grid-column:2}
+
+/* Super's stream: an event is a note like the others; only the mark is new. */
+.ev-note .sa-why .ic{flex:none}
+.ev-note .sa-fw>.sa-task{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:0 1 auto}
+.sa-row.note.ev-note.ev-ok{--bar:var(--good-dot)}
+.sa-row.note.ev-note.ev-ok .sa-bub.fwd .sa-why{color:var(--good)}
+.sa-row.note.ev-note.ev-ok .sa-wdot{background:var(--good-dot)}
+.sa-row.note.ev-note.ev-ring,.sa-row.note.ev-note.ev-settled{--bar:var(--soft)}
+.sa-row.note.ev-note.ev-ring .sa-bub.fwd,.sa-row.note.ev-note.ev-settled .sa-bub.fwd{border-color:var(--line);border-left-color:var(--bar)}
+.sa-row.note.ev-note.ev-ring .sa-bub.fwd .sa-why,.sa-row.note.ev-note.ev-settled .sa-bub.fwd .sa-why{color:var(--soft)}
+.sa-row.note.ev-note.ev-ring .sa-wdot,.sa-row.note.ev-note.ev-settled .sa-wdot{background:transparent;box-shadow:inset 0 0 0 1.5px var(--tool)}
+.sa-row.note.ev-note.ev-settled .sa-bub{opacity:.75}
+
+@media (max-width:560px){
+  .ev-row{padding:7px 10px}.ev-head{padding:9px 10px 7px}
+}
+
+/* A task an event started: the bolt on the board's row, the chip, the avatar and the one sentence of the task page. */
+.sdw-mark.ev-mark{color:var(--soft)}
+.tk-sc.ev-mark-chip{cursor:default}
+.me-lead:has(~ :not([hidden]):not(.lv-unfold)){margin-bottom:6px}
+
+/* Settings, Preference: the Events pick and its line. */
+.ev-switch{margin-top:14px}
+.ev-switch p.sub{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:6px 0 0}
+.ev-switch p.sub.hot{color:var(--hot)}

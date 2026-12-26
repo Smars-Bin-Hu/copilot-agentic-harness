@@ -291,6 +291,10 @@ def board_row(root: Path, row: Dict[str, Any], served: Tuple[str, ...], refresh:
     from . import autorun  # it needs this module
 
     data = tasks.read(root, row["task"]) or {}
+    if data.get("unattended"):  # a task an event started: the bolt of its row
+        from . import eventpage  # it needs the event box
+
+        row["by_event"] = eventpage.row_mark(root, data)
     if any(item["action"] == "autorun on" for item in row["actions"]) and not (tasks.plan_approved(root, row["task"], data) and autorun.has_work(root, row["task"], data)):  # refused then (autorun.need.todo, need.approval): not offered
         row["actions"] = [item for item in row["actions"] if item["action"] != "autorun on"]
     if task_ops.req_placeholders(root, row["task"]):  # REQ.md still holds the template's text (1.7.22): nothing to confirm yet, in any tier

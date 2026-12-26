@@ -1340,7 +1340,7 @@ def _unattended(event: HookEvent, ctx: Context, session: str, state: str) -> Dec
             return Decision(permission="deny", reason=messages.text("unattended.ended", why=why), facts={"kind": unattended.KIND, "why": why})
         if event.tool_kind == "ask":  # the task module says what to do instead of asking (`unattended.no_answer`); the gate only counts it
             return _refuse_unattended(event, ctx, session, messages.text("unattended.why.tool", tool=event.tool_name), ask=True)
-        why = ""
+        why = wrong = ""
         if event.tool_kind == "terminal" and not unreadable_command(event.command or ""):  # a line too long to judge in time is not read here either: the gate refuses it
             wanted = str((unattended.read(ctx.root, session) or {}).get("task") or "")
             held = str(ctx.state.get("active_task") or "").replace("\\", "/").rstrip("/")
@@ -1349,7 +1349,8 @@ def _unattended(event: HookEvent, ctx: Context, session: str, state: str) -> Dec
             called, lost = harnesscmd.call_words(event.command or "")
             other = next((args for args in called if not harnesscmd.unattended_call(args, *own)), None)
             if lost or other is not None:  # a call of the harness that is not the run's, or that cannot be read
-                why = messages.text("unattended.why.harness", what=(lost or " ".join(other or []))[:200])
+                wrong, name, has = harnesscmd.extra_option(other) if other is not None and not lost else ("", "", "")
+                why = messages.text("unattended.why.option", option=wrong[:60], name=name, has=has or "-") if wrong else messages.text("unattended.why.harness", what=(lost or " ".join(other or []))[:200])
         elif event.tool_name in UNATTENDED_SUBAGENTS or (event.tool_kind not in UNATTENDED_KINDS and event.tool_name not in UNATTENDED_TOOLS):
             from core import toolpacks
 
@@ -1364,7 +1365,7 @@ def _unattended(event: HookEvent, ctx: Context, session: str, state: str) -> Dec
             if all(item["passes"] for item in writes):
                 why = why or said
         if why:
-            return _refuse_unattended(event, ctx, session, why, judged=judged)
+            return _refuse_unattended(event, ctx, session, why, judged=judged, final=not wrong or bool(writes))
         decided = _attended(event, ctx)
         permission = decided.permission if decided else None
         if permission == "check" and not writes:  # not an answer: the extension asks the checker and calls again, and that call is judged here
@@ -1394,8 +1395,8 @@ def _unattended(event: HookEvent, ctx: Context, session: str, state: str) -> Dec
         return _refuse_unattended(event, ctx, session, messages.text("unattended.why.error"), judged=judged)
 
 
-def _refuse_unattended(event: HookEvent, ctx: Context, session: str, why: str, ask: bool = False, judged: Optional[Dict[str, Any]] = None) -> Decision:
-    """The refusal of a call because nobody is at the screen, counted in the mark. A count that cannot be written changes nothing: the call is refused."""
+def _refuse_unattended(event: HookEvent, ctx: Context, session: str, why: str, ask: bool = False, judged: Optional[Dict[str, Any]] = None, final: bool = True) -> Decision:
+    """The refusal of a call because nobody is at the screen, counted in the mark. `final` False: only an option was wrong, and the call may be sent again without it. A count that cannot be written changes nothing: the call is refused."""
     record: Dict[str, Any] = {}
     try:
         what = event.command or ", ".join(event.paths) or event.tool_name
@@ -1409,7 +1410,7 @@ def _refuse_unattended(event: HookEvent, ctx: Context, session: str, why: str, a
     if ask:
         reason = messages.text("unattended.ended", why=messages.text("unattended.why.refusals")) if record.get("ended") else ""
     else:
-        reason = messages.text("unattended.refused", why=why)
+        reason = messages.text("unattended.refused" if final else "unattended.respell", why=why)
     return Decision(permission="deny", reason=reason, facts=facts)
 
 

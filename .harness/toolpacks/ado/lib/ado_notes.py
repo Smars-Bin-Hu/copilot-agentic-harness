@@ -283,7 +283,7 @@ def note(ado, args) -> str:
 def reported(ado, item: str, ref: str) -> str:
     """The id of the comment that ends with this reference; "" when none does. The newest 200 comments are read: a report is sent again within its day. Two (one was sent twice by hand): the older."""
     found = ado.call("GET", ado.api + f"wit/workItems/{item}/comments", {"$top": 200, "order": "desc", "api-version": m.COMMENTS})
-    mine = [row.get("id") for row in found.get("comments") or [] if (m.comment_text(row).splitlines() or [""])[-1].strip() == REFERENCE + ref]
+    mine = [row.get("id") for row in found.get("comments") or [] if any(text.strip().endswith(REFERENCE + ref) for text in (str(row.get("text") or ""), m.plain(row.get("text"))))]  # as sent, or as the text of what the server made HTML of
     return str(min(mine)) if mine else ""
 
 

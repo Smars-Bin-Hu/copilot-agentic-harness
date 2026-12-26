@@ -161,6 +161,8 @@ class Report(NoteCase):
         self.comments[71] = "x\n\nReport reference: run-report-2026-12-251"
         done = self.send("# First")
         self.assertIn("sent as comment", done.stdout, done.stderr)
+        self.comments[90] = "<h1>First</h1><p>x</p><p>Report reference: run-report-2026-12-27</p>"
+        self.assertIn("updated comment 90", self.send("# As HTML", "run-report-2026-12-27").stdout)
         self.assertTrue(self.comments[70].endswith("this one."))
 
     def test_a_file_is_attached_once_and_again_when_it_changed(self) -> None:

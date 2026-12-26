@@ -61,6 +61,18 @@ const SUPERFEED = (function () {
   // Does a row at `ms` get a time line above it, when the row before it was at `before` (0: none before: the first row always does)? The rows are in time order; one a little out of order never does.
   const stampDue = (before, ms) => !before || ms - before >= STAMP_GAP_MS || new Date(ms).toDateString() !== new Date(before).toDateString();
 
+  // What the agent said on its way to the reply, above the reply: the newest NOTES, two lines each (the whole line in the hover); "N earlier" shows the rest. `message.open`: it is still at work and the last one is what it does now.
+  const NOTES = 3;
+  function notes(node, message) {
+    const all = list(message && message.notes).filter((one) => typeof one === "string" && one.trim()), hide = node.dataset.all ? 0 : Math.max(0, all.length - NOTES), now = Boolean(message && message.open && !str(message.text).trim());
+    node.hidden = !all.length;
+    const more = hide ? h("button", {type: "button", class: "sn-old"}, t("super.notes.earlier", {n: hide})) : null;
+    if (more) more.addEventListener("click", () => { node.dataset.all = "1"; notes(node, node.snMessage); });
+    node.snMessage = message;
+    node.replaceChildren(...(more ? [more] : []), ...all.slice(hide).map((one, at, shown) => { const words = MDLITE.flat(one); return h("div", {class: "sn-note" + (now && at === shown.length - 1 ? " now" : ""), title: words}, words); }));
+    return node;
+  }
+
   const HOLD_S = 5;  // the board's hold in seconds (superrun.py): the bar of a held row starts full at this
   const calling = new Map();  // cid -> ms: an undo or redo call that runs (or just ended well and waits for the talk that shows it): its buttons are off
   const failedUndo = new Map();  // cid -> {why, at}: the short reason of a refused undo or redo, shown under the row for a while
@@ -508,5 +520,5 @@ const SUPERFEED = (function () {
 
   // Other parts of the page draw the same buttons: `undoButton(cid, op, label, tip, main)`; `listen(fn)` is told after an Undo or Redo went through; `redraw()` draws every answer again.
   const listen = (fn) => { if (typeof fn === "function") undone.add(fn); };
-  return {bind, under, markOf, cardTip, personAvatar, botAvatar, stampWords, stampFull, stampDue, STAMP_GAP_MS, refresh, stepRows, you, queued, rebind, unlocal, settle, quick, waiters, badge, undoButton, listen, redraw: redrawAll};
+  return {bind, under, notes, markOf, cardTip, personAvatar, botAvatar, stampWords, stampFull, stampDue, STAMP_GAP_MS, refresh, stepRows, you, queued, rebind, unlocal, settle, quick, waiters, badge, undoButton, listen, redraw: redrawAll};
 })();

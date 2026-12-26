@@ -34,7 +34,7 @@ import time
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from core import acpbridge, ahp, config, copilot_events, meter
 from core import messages as core_messages
@@ -101,9 +101,16 @@ def history_dir(root: Path, archived: bool = False) -> Path:
     return base / "archived" if archived else base
 
 
-def messages_of(exchanges: List[Dict[str, Any]], partial: str = "") -> List[Dict[str, Any]]:
+def reply_of(text: str, notes: Any) -> str:
+    """The reply alone: the text of a turn without what was said on the way (`superroute.notes_of`), which it begins with."""
+    lead = "\n".join(notes) if isinstance(notes, list) and all(isinstance(one, str) for one in notes) else ""
+    return text[len(lead):].lstrip("\n") if lead and text.startswith(lead) else text
+
+
+def messages_of(exchanges: List[Dict[str, Any]], partial: str = "", on_way: Sequence[str] = ()) -> List[Dict[str, Any]]:
     """The person's and the agent's messages of a day, oldest first: `{id, role: you|agent, text, at}`, `kind: summary` on a request for the summary, `end` on an answer that did not complete normally.
-    `partial`: the running turn's text so far, for the last exchange that has no answer yet."""
+    `partial`, `on_way`: the running turn's text so far and what of it was said on the way, for the last exchange that has no answer yet. `notes` on an answer: what the agent said on the way to it; an answer that is
+    being written may have notes and no `text` yet. `seen` on the person's words: when the agent had begun on them (its first thought, call or word), as the board noticed it (UTC)."""
     messages: List[Dict[str, Any]] = []
     for item in exchanges:
         if item.get("kind") in (superstops.KIND, superevents.KIND, superlearn.KIND) or item.get("withdrawn"):
@@ -111,10 +118,11 @@ def messages_of(exchanges: List[Dict[str, Any]], partial: str = "") -> List[Dict
         parts = item.get("parts") if isinstance(item.get("parts"), list) and all(isinstance(one, str) for one in item["parts"]) and item["parts"] else [item["you"]]
         for index, text in enumerate(parts):  # words sent together after a wait are shown as the person typed them, one by one
             messages.append({"id": item["turn"] + ":you" + (f":{index + 1}" if index else ""), "role": "you", "text": text, "at": item["you_at"], **({"kind": item["kind"]} if item.get("kind") != "ask" else {}), **({"about": item["about"]} if isinstance(item.get("about"), str) and item["about"] else {}),
-                             **({"open": True} if not item.get("end") else {})})  # `open`: not answered yet (the person can still take the words back); `about`: the task a relay names
-        text = (item.get("agent") if item.get("end") else partial) or ""
-        if item.get("end") or text:
-            messages.append({"id": item["turn"] + ":agent", "role": "agent", "text": text, "at": item.get("agent_at") or item["you_at"], **({"end": item["end"]} if item.get("end") not in ("", "complete", None) else {}), **({"more": item["more"]} if isinstance(item.get("more"), int) and item["more"] > 0 else {}), **took_of(item)})
+                             **({"open": True} if not item.get("end") else {}), **({"seen": item["seen_at"]} if isinstance(item.get("seen_at"), str) else {})})  # `open`: not answered yet (the person can still take the words back); `about`: the task a relay names
+        notes = (item.get("notes") if item.get("end") else list(on_way)) or []
+        text = reply_of((item.get("agent") if item.get("end") else partial) or "", notes)
+        if item.get("end") or text or notes:
+            messages.append({"id": item["turn"] + ":agent", "role": "agent", "text": text, "at": item.get("agent_at") or item["you_at"], **({"notes": notes} if notes else {}), **({"open": True} if not item.get("end") else {}), **({"end": item["end"]} if item.get("end") not in ("", "complete", None) else {}), **({"more": item["more"]} if isinstance(item.get("more"), int) and item["more"] > 0 else {}), **took_of(item)})
     return messages
 
 
@@ -322,6 +330,8 @@ class Brain:
         self.lock = threading.RLock()
         self.sending = False
         self.partial = ""  # what the running turn has written so far (memory only)
+        self.version = 0  # up when words went out: the talk is due now, not when the agent first moves (`boardtopics.Side.mark`)
+        self.on_way: List[str] = []  # and what of it was said on the way to the reply
         self.watched = ""  # the chat the link was told to keep (memory only)
         self.held = ""  # why the queued words could not go out at the last try (memory only)
         self.rec_queued = 0  # how many words wait in the queue, as the last save left it (for the loop's pause only)
@@ -462,7 +472,7 @@ class Brain:
             self.link.super_watch(rec["session"], rec["chat"])
             self.watched = rec["chat"]
         view = self.link.super_view() if rec["chat"] else None
-        self.partial = ""
+        self.partial, self.on_way = "", []
         if view and view.get("state"):
             state = view["state"]
             ended = {str(turn.get("id")): turn for turn in state.get("turns") or [] if isinstance(turn, dict) and turn.get("id")}
@@ -473,6 +483,9 @@ class Brain:
                 turn = ended.get(item["turn"])
                 if turn is not None:
                     item.update(agent=turn_text(turn), agent_at=utc_now(), end=str(turn.get("state") or "complete"), end_ts=time.time())
+                    item.setdefault("seen_at", item["agent_at"])
+                    if superroute.notes_of(turn):
+                        item["notes"] = superroute.notes_of(turn)
                     if item.get("about") and item["end"] == "complete":
                         item["agent"] = self.relay_card(item)  # a relay always ends in its card: the person's own words when the answer proposed none
                     nano = turn_nano(turn)
@@ -498,7 +511,10 @@ class Brain:
                         item["act"] = True  # noticed: `tick` carries it out (kept in the file, so a stop of the board does not lose it)
                     changed = True
                 elif active is not None and str(active.get("id")) == item["turn"]:
-                    self.partial = turn_text(active)
+                    self.partial, self.on_way = turn_text(active), superroute.notes_of(active, True)
+                    if "seen_at" not in item and active.get("responseParts"):  # the board puts the turn into its copy of the chat when it sends the words: only what the agent gave (a thought, a call, a word) shows that it has them
+                        item["seen_at"] = utc_now()
+                        changed = True
                 elif active is None and time.time() - float(item.get("sent_ts") or 0) > LOST_AFTER:
                     item.update(agent="", agent_at=utc_now(), end="lost", end_ts=time.time())
                     changed = True
@@ -609,7 +625,7 @@ class Brain:
                 self.save(rec)
             base, extra, spent = limit_of(self.root), self.extra_of(rec), self.spent(rec)
             limit = base + extra
-            messages = self.shown(messages_of(rec["exchanges"], self.partial), True, self.undoable({item["turn"]: item["did"] for item in rec["exchanges"] if isinstance(item.get("did"), list)}),
+            messages = self.shown(messages_of(rec["exchanges"], self.partial, self.on_way), True, self.undoable({item["turn"]: item["did"] for item in rec["exchanges"] if isinstance(item.get("did"), list)}),
                                   {item["turn"]: str((item.get("words") if item.get("about") else item.get("you")) or "") for item in rec["exchanges"]},
                                   {item["turn"]: superfiles.refs_of(item.get("files")) for item in rec["exchanges"] if item.get("files")})
             homes = {item["turn"]: item["home"] for item in rec["exchanges"] if isinstance(item.get("home"), dict)}
@@ -1258,6 +1274,7 @@ class Brain:
                     context["fp"] = ""
             rec.update(session=done["session"], chat=done["chat"])
             rec["stable"] = {"fp": context["fp"], **({"owed": True} if owed else {})}  # what the chat has been told of its home (it was in this turn when it changed or the chat is new)
+            self.version += 1
             rec["exchanges"].append({"turn": done["turn"], "chat": done["chat"], "kind": kind, "you": shown, "you_at": utc_now(), "sent_ts": time.time(), "agent": None, "agent_at": "", "end": "", **({"parts": list(parts)} if parts else {}), **({"picked": dict(picked)} if picked else {}), **({"redo": redo} if redo else {}), **({"files": list(files)} if files else {}), **({"chats": given} if given else {}), **({"about": about, "words": words} if about else {}), **(extra or {})})
             if drop:
                 self.sent.update(drop)

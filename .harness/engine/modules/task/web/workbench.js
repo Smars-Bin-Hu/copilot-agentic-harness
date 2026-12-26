@@ -19,7 +19,7 @@ const WORKBENCH = (function () {
     if (!found) return "";
     try { return decodeURIComponent(found[1]); } catch (error) { return ""; }
   }
-  const RECHARGE = [25, 50];
+  const RECHARGE = 50;  // Credits one press adds for today
   const RECHARGE_MAX = 200;  // what the server allows a day (superbrain.EXTRA_MAX): a button that would pass it is off
   const SUPER_ONLY = "\u0000super";  // the target the graph is told while the chat shows the super agent's own words only (S14)
 
@@ -103,37 +103,32 @@ const WORKBENCH = (function () {
     const right = h("div", {class: "sp-hr"});
     const graph = h("div", {class: "sp-graph", "aria-label": t("super.wb.bridge")});
     if (panels2.bridge) graph.append(panels2.bridge);
-    // The head (lead review, round 3): one row of marks over the graph (Follow-ups and Learned | Credits, Runtime, ⋯, in this order), never over each other; a wide pane lets the graph's
-    // Super node rise between the two groups (`sp-wide`), a narrow one keeps them in their own row. The "Closed N" chip of the graph is in the ⋯ menu.
+    // One row of marks over the graph, only what is looked at all day: Follow-ups (when there are some) and Staff (while it is on) | Today, the battery, ⋯. The rest is in the card of the battery and in the ⋯ menu.
+    // A wide pane lets the graph's Super node rise between the two groups (`sp-wide`), a narrow one keeps them in their own row.
     const bar = h("div", {class: "sp-hbar"}, left, h("span", {class: "sp-hsp"}), right);
     const head = h("div", {class: "sp-head"}, bar, graph);
-    // 1.9.2 (N4, R9): the model chip and the context ring (the first marks of the right group, below) are wider than the room beside the Super node: the node rises only when the pane is wide enough for them as well, else it stays under the row.
-    // 1.9.27: measured, not a width rule: the node rises only when the free gap of the row holds it with room on both sides. A mark added to the row (Staff mode, Today) then moves the node down by itself, never under it.
+    // Measured, not a width rule: the node rises only when the free gap of the row holds it with room on both sides. A mark added to the row then moves the node down by itself, never under it.
     const NODE_ROOM = 48;  // half the Super node with its halo, and a little air
-    const fitWide = () => { const box = head.getBoundingClientRect(), mid = box.left + box.width / 2, gap = bar.querySelector(".sp-hsp").getBoundingClientRect(); head.classList.toggle("sp-tight", box.width < 440); head.classList.toggle("sp-named", box.width >= 640); head.classList.toggle("sp-roomy", box.width < 440 || box.width >= 1100); head.classList.toggle("sp-wide", box.width >= 440 && gap.width > 0 && gap.left <= mid - NODE_ROOM && gap.right >= mid + NODE_ROOM); };  // tight: the marks of the left group take a row of their own, so none is cut to a few letters. 1.9.28: `sp-named` (the switch shows its name) goes by the width alone. It went by `sp-wide`, which is measured from the gap the name itself narrows: the two flipped each other for ever and the head flickered
+    const fitWide = () => { const box = head.getBoundingClientRect(), mid = box.left + box.width / 2, gap = bar.querySelector(".sp-hsp").getBoundingClientRect(); head.classList.toggle("sp-wide", box.width >= 440 && gap.width > 0 && gap.left <= mid - NODE_ROOM && gap.right >= mid + NODE_ROOM); };
     const wideWatch = typeof ResizeObserver === "function" ? new ResizeObserver(fitWide) : null;
     if (wideWatch) { wideWatch.observe(head); wideWatch.observe(bar.querySelector(".sp-hsp")); }  // the gap changes when a mark of the row appears or grows (the staff switch comes with the settings)
     const pane = h("section", {class: "sp", "aria-label": t("super.name")}, head);
 
-    // The battery of the super agent's Credits today; the numbers are read from the one super.js draws (see `readCost`). A click: the bill of the day and a recharge.
+    // The battery of the super agent's Credits today; the number is read from the one super.js draws (see `readCost`). A press opens its card: Credits, model, context, agents. A dot when one of them needs a look.
     const cellBar = h("i");
     const cell = h("span", {class: "wb-cell", "aria-hidden": "true"}, cellBar);
     const pct = h("b", {class: "wb-pct"});
-    const batt = h("button", {type: "button", class: "sp-hm wb-batt", hidden: "", "aria-haspopup": "dialog", "aria-expanded": "false"}, h("span", {class: "sp-g"}, cell, pct));  // the word "Credits" is in the hover card and the aria-label (lead, round 3)
-    // Runtime (F13): the chart icon; its hover card says the five numbers, a click opens the window.
-    const rtDot = h("i", {class: "sp-rtdot", hidden: ""});
-    const runtimeBtn = h("button", {type: "button", class: "sp-ib sp-rtb", "aria-haspopup": "dialog", "aria-label": t("super.rt.title")}, icon("chart"), rtDot);
-    // The menu (F15): History, Pop out, a line, Archive this chat.
+    const flag = h("i", {class: "wb-flag", hidden: "", "aria-hidden": "true"});
+    const batt = h("button", {type: "button", class: "sp-hm wb-batt", hidden: "", "aria-haspopup": "dialog", "aria-expanded": "false"}, h("span", {class: "sp-g"}, cell, pct), flag);  // the word "Credits" is in the hover card and the aria-label (lead, round 3)
+    // The menu: staff mode, what Super reads, Learned, the board in numbers, closed tasks, History, Pop out.
     const moreBtn = h("button", {type: "button", class: "sp-ib sp-more", "aria-haspopup": "menu", "aria-expanded": "false", title: t("super.sp.more.tip"), "aria-label": t("super.sp.more")}, icon("dots"));
-    right.append(batt, runtimeBtn, moreBtn);
-    const topMark = sv.querySelector(".sa-top");  // 1.9.2 (N4, R8): the Super agent's model and context ring (super.js draws it) stand just before the right group
-    if (topMark) { bar.insertBefore(topMark, right); if (wideWatch) wideWatch.observe(topMark); }
-    // Staff mode (the switch and the list of what the super agent reads) and Today stand in the head too: a state and a view, not words for the agent. super.js makes and draws them.
-    const staffMark = sv.querySelector(".sa-hstaff"), todayMark = sv.querySelector(".sa-hbar .sg-today:not(.ev-chip)"), eventMark = sv.querySelector(".sa-hbar .ev-chip");
-    if (staffMark) bar.insertBefore(staffMark, topMark && topMark.parentElement === bar ? topMark : right);
-    if (todayMark) bar.insertBefore(todayMark, right);
-    if (eventMark) bar.insertBefore(eventMark, todayMark || right);  // events.js puts it there itself when it comes later
-    const pop = h("div", {class: "wb-pop", role: "dialog", "aria-label": t("super.wb.batt.head"), hidden: ""});
+    right.append(batt, moreBtn);
+    // super.js, superday.js and events.js make and draw these; they stand in the head because they are a state and a view, not words for the agent.
+    const staffChip = sv.querySelector(".sa-staffchip"), todayMark = sv.querySelector(".sa-hbar .sg-today:not(.ev-chip):not(.sa-staffchip)"), eventMark = sv.querySelector(".sa-hbar .ev-chip");
+    if (staffChip) left.append(staffChip);
+    if (todayMark) right.prepend(todayMark);
+    if (eventMark && todayMark) todayMark.before(eventMark);  // events.js puts it there itself when it comes later
+    const pop = h("div", {class: "wb-pop", role: "dialog", "aria-label": t("super.card.title"), hidden: ""});
 
     let cost = null, fresh = null, costObserver = null;  // cost: what super.js draws; fresh: the talk answer asked for the popover (replaces it until super.js draws again)
     function readCost() {
@@ -142,6 +137,7 @@ const WORKBENCH = (function () {
       const share = parseFloat(mark.firstElementChild.style.width);
       return {left: isFinite(share) ? clamp(share / 100, 0, 1) : 0, full: mark.classList.contains("full"), tip: mark.getAttribute("title") || "", label: mark.getAttribute("aria-label") || ""};
     }
+    const looks = () => { const sum = totals(); return sum ? sum.looks : 0; };  // the agents the board says need a look (stuck, an error, spending fast)
     function drawBatt() {
       const now = fresh || cost;
       batt.hidden = !now;
@@ -149,7 +145,8 @@ const WORKBENCH = (function () {
       cell.className = "wb-cell" + (now.full ? " full" : now.left < .2 ? " low" : now.left < .5 ? " mid" : "");
       cellBar.style.width = Math.round(now.left * 100) + "%";
       pct.textContent = Math.round(now.left * 100) + "%";
-      batt.title = [t("super.sp.credits") + t("board.colon") + t("super.sp.credits.pct", {n: Math.round(now.left * 100)}), now.tip || now.label || "", t("super.sp.credits.tip")].filter(Boolean).join("\n");
+      batt.title = [t("super.sp.credits") + t("board.colon") + t("super.sp.credits.pct", {n: Math.round(now.left * 100)}), now.tip || now.label || "", looks() ? t("super.rt.looks", {n: looks()}) : "", t("super.sp.credits.tip")].filter(Boolean).join("\n");
+      flag.hidden = !(now.full || now.left < .2 || looks());
       batt.setAttribute("aria-label", t("super.sp.credits") + t("board.colon") + t("super.sp.credits.pct", {n: Math.round(now.left * 100)}) + (now.label ? ". " + now.label : ""));
     }
     function costChanged() { cost = readCost(); fresh = null; drawBatt(); if (!pop.hidden) drawPop(); }
@@ -177,20 +174,24 @@ const WORKBENCH = (function () {
       body.push(h("tr", {class: "wb-bt"}, h("td", null, t("super.bill.total")), h("td", {class: "wb-bn"}, ""), h("td", {class: "wb-bn"}, limit ? amount(found.total) + " / " + amount(limit) : amount(found.total))));
       return h("table", {class: "wb-bill"}, h("thead", null, h("tr", null, h("th", null, t("super.bill.layer")), h("th", {class: "wb-bn"}, t("super.bill.n")), h("th", {class: "wb-bn"}, t("super.bill.credits")))), h("tbody", null, ...body));
     }
-    let popError = "", popBusy = false;
+    let popError = "", popBusy = false, billOpen = false;
     function drawPop() {
       if (pop.hidden) return;
       const now = fresh || cost;
       const info = talk && credits(talk);
       const extra = talk ? Math.floor(Number(talk.extra) || 0) : 0;
-      const line = info ? t("super.wb.batt.left", {left: info.numbers.left, limit: info.numbers.limit}) : now ? now.label : "";
-      const buttons = RECHARGE.map((n, at) => {
-        const one = h("button", {type: "button", class: "wb-rc" + (at === 0 ? " pri" : ""), disabled: popBusy || extra + n > RECHARGE_MAX ? "" : null}, t(at === 0 ? "super.wb.batt.recharge" : "super.wb.batt.plus", {n}));
-        one.addEventListener("click", () => recharge(n));
-        return one;
-      });
-      pop.replaceChildren(...[h("h5", null, t("super.wb.batt.head")), h("div", {class: "wb-pl"}, line), billNode(talk), extra > 0 ? h("div", {class: "wb-pa"}, t("super.wb.batt.added", {n: extra})) : null,
-        h("div", {class: "wb-prow"}, ...buttons), h("div", {class: "wb-pnote"}, t("super.wb.batt.today")), popError ? h("div", {class: "wb-perr", role: "alert"}, popError) : null].filter(Boolean));
+      const line = info ? t("super.card.credits", {left: info.numbers.left, limit: info.numbers.limit}) : now ? now.label : "";
+      const press = (label, run, more) => { const one = h("button", Object.assign({type: "button", class: "wb-rc"}, more), label); one.addEventListener("click", run); return one; };
+      const known = superView.facts ? superView.facts() : {}, sum = totals();
+      const rows = [[t("super.sp.credits"), line, now && (now.full || now.left < .2), now ? now.tip : ""]];
+      if (known.model) rows.push([t("super.card.model"), known.model.text, false, known.model.tip]);
+      if (known.context) rows.push([t("super.card.context"), known.context.text, known.context.full, known.context.tip]);
+      if (sum) rows.push([t("super.card.agents"), t(sum.waiting ? "super.card.agents.wait" : "super.card.agents.open", {n: sum.open, w: sum.waiting}) + (sum.looks ? ", " + t("super.rt.looks", {n: sum.looks}) : ""), sum.looks > 0, ""]);
+      if (sum && sum.waiting) rows.push([t("super.rt.longest"), sum.longest, false, ""]);
+      pop.replaceChildren(...[h("dl", {class: "wb-facts"}, rows.filter((one) => one[1]).flatMap(([name, value, warn, tip]) => [h("dt", null, name), h("dd", {class: warn ? "warn" : null, title: tip || null}, value)])),
+        billOpen ? billNode(talk) : null, billOpen && extra > 0 ? h("div", {class: "wb-pa"}, t("super.wb.batt.added", {n: extra})) : null,
+        h("div", {class: "wb-prow"}, press(t("super.wb.batt.recharge", {n: RECHARGE}), () => recharge(RECHARGE), {class: "wb-rc pri", title: t("super.wb.batt.today"), disabled: popBusy || extra + RECHARGE > RECHARGE_MAX ? "" : null}),
+          press(t("super.card.bill"), () => { billOpen = !billOpen; drawPop(); }, {"aria-expanded": billOpen ? "true" : "false"}), press(t("super.card.all"), () => { closePop(); openRuntime(); })), popError ? h("div", {class: "wb-perr", role: "alert"}, popError) : null].filter(Boolean));
     }
     function recharge(amountNow) {
       popError = "";
@@ -213,6 +214,7 @@ const WORKBENCH = (function () {
     }
     function openPop() {
       popError = "";
+      billOpen = false;
       pop.hidden = false;
       batt.setAttribute("aria-expanded", "true");
       drawPop();
@@ -230,10 +232,10 @@ const WORKBENCH = (function () {
       if (!menu) return;
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeMenu(true); return; }
       if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-      const items = [...menu.querySelectorAll("[role=menuitem]")];
+      const items = [...menu.querySelectorAll("[role^=menuitem]")];
       const at = items.indexOf(document.activeElement);
       event.preventDefault();
-      items[(at + (event.key === "ArrowDown" ? 1 : items.length - 1) + items.length) % items.length].focus();
+      items[at < 0 ? (event.key === "ArrowDown" ? 0 : items.length - 1) : (at + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus();
     };
     function closeMenu(back) {
       if (!menu) return;
@@ -252,35 +254,36 @@ const WORKBENCH = (function () {
     function openMenu() {
       closeMenu(false);
       const hist = sv.querySelector(".sa-histbtn"), popOut = sv.querySelector(".sa-pop:not(.sa-histbtn)");
-      const items = [];
-      if (hist) items.push(menuItem(t("super.sp.history"), t("super.hist.open"), () => hist.click()));
-      if (popOut) items.push(menuItem(t("super.sp.popout"), popOut.title, () => popOut.click(), popOut.disabled));
+      const items = [], staff = superView.staff, learned = typeof SUPERGROW !== "undefined" ? SUPERGROW.button : null;
+      if (staff && staff.known()) {
+        const mode = menuItem(t("super.head.sum"), t("super.head.sum.tip"), () => staff.toggle(), false, "sp-msw" + (staff.on() ? " on" : ""));
+        mode.setAttribute("role", "menuitemcheckbox"); mode.setAttribute("aria-checked", staff.on() ? "true" : "false"); mode.append(h("i", {"aria-hidden": "true"}));
+        items.push(mode, menuItem(t("super.staff.menu"), t("super.staff.more"), () => staff.open(moreBtn)), h("i", {class: "sp-msep", role: "separator"}));
+      }
+      if (learned && !learned.hidden) items.push(menuItem(learned.textContent.trim(), learned.title, () => learned.click()));
+      items.push(menuItem(t("super.rt.head"), runtimeTip(), openRuntime));
       const shut = sv.querySelector(".sa-team .sa-closed");  // the closed tasks (the graph's "Closed N" chip): a list to open one again
       if (shut) items.push(menuItem(shut.textContent.trim() || t("super.wb.bridge.closed.tip"), t("super.wb.bridge.closed.tip"), () => { const box = moreBtn.getBoundingClientRect(); bridgeCalls.closed(box.right - 220, box.bottom + 4); }));
+      if (hist) items.push(menuItem(t("super.sp.history"), t("super.hist.open"), () => hist.click()));
+      if (popOut) items.push(menuItem(t("super.sp.popout"), popOut.title, () => popOut.click(), popOut.disabled));
       if (superView.power) items.push(menuItem(t("super.power.close"), t("super.power.close.tip"), () => superView.power.close(), superView.power.state() !== "on"));  // 1.10: lets Super's two chats go
-      items.push(h("i", {class: "sp-msep", role: "separator"}));
-      // Archive this chat (F15): the server keeps today's chat out of the history (superbrain.history_act answers "today"); until it can, the item says why and does nothing.
-      items.push(menuItem(t("super.sp.archive"), t("super.sp.archive.off"), () => undefined, true, "bad"));
-      menu = h("div", {class: "sp-menu", role: "menu", "aria-label": t("super.sp.more")}, items);
+      menu = h("div", {class: "sp-menu", role: "menu", tabindex: "-1", "aria-label": t("super.sp.more")}, items);
       document.body.append(menu);
       placePop(moreBtn, menu, 220);
       moreBtn.setAttribute("aria-expanded", "true");
       addEventListener("pointerdown", menuOutside, true);
       addEventListener("keydown", menuKey, true);
-      const first = menu.querySelector("[role=menuitem]:not([aria-disabled])");
-      if (first) first.focus();
+      menu.focus({preventScroll: true});  // the menu, not its first line: a focused line opens its hover card over the page; the arrow keys go on from here
     }
-    moreBtn.addEventListener("click", () => { if (menu) closeMenu(false); else openMenu(); });
+    moreBtn.addEventListener("click", () => { if (superView.staff) superView.staff.shut(); if (menu) closeMenu(false); else openMenu(); });
 
     // ---- the Runtime window (F13) ----
     let rtView = null, rtTab = "runtime";
     function totals() { return panels2.totals ? panels2.totals() : null; }
-    function drawRuntimeTip() {  // the hover card of the chart icon: the five numbers (R6), how many to look at
+    function runtimeTip() {  // the five numbers (R6), how many to look at: the hover of the menu's line
       const sum = totals();
-      if (!sum) { runtimeBtn.title = t("super.rt.title"); return; }
-      rtDot.hidden = !sum.looks;
-      runtimeBtn.title = [t("super.rt.title"), t("super.rt.open") + t("board.colon") + sum.open, t("super.rt.waits") + t("board.colon") + sum.waiting, t("super.rt.longest") + t("board.colon") + sum.longest, t("super.rt.worked") + t("board.colon") + sum.worked,
-        t("super.rt.credits") + t("board.colon") + sum.credits, sum.looks ? t("super.rt.looks", {n: sum.looks}) : "", t("super.rt.click")].filter(Boolean).join("\n");
+      return sum ? [t("super.rt.open") + t("board.colon") + sum.open, t("super.rt.waits") + t("board.colon") + sum.waiting, t("super.rt.longest") + t("board.colon") + sum.longest, t("super.rt.worked") + t("board.colon") + sum.worked,
+        t("super.rt.credits") + t("board.colon") + sum.credits, sum.looks ? t("super.rt.looks", {n: sum.looks}) : ""].filter(Boolean).join("\n") : "";
     }
     function drawRuntime() {
       if (!rtView) return;
@@ -310,7 +313,6 @@ const WORKBENCH = (function () {
       gone.observe(document.body, {childList: true});
       drawRuntime();
     }
-    runtimeBtn.addEventListener("click", openRuntime);
     // Runtime's one action on an anomaly (R4): stuck -> Tell the agent (the chat points at the task: its avatar menu has the box); burning fast -> Pause (the board's own button).
     panels2.onAct = (task, kind) => {
       if (kind === "tell") { if (rtView) rtView.close(); const mate = mateOf(task); if (mate) { const box = mate.getBoundingClientRect(); bridgeCalls.menu(task, box.left, box.bottom); } else win.open(task); }
@@ -320,7 +322,8 @@ const WORKBENCH = (function () {
     function update() {
       if (open || rtView) panels2.update({bridge: open, runtime: Boolean(rtView) && rtTab === "runtime", data: Boolean(rtView) && rtTab === "data", down});
       else panels2.update({});
-      drawRuntimeTip();
+      drawBatt();
+      if (!pop.hidden) drawPop();
       if (win) win.paint();
     }
     // What the rail of the window shows for Super: amber with a dot when something waits for the person, grey when the agent cannot talk; the hover card says it.
@@ -333,9 +336,8 @@ const WORKBENCH = (function () {
     function adopt() {  // a show: the nodes of super.js come into the pane (the loop, grow and head parts once; the chat each time it is somewhere else)
       if (!moved) {
         moved = true;
-        const loop = typeof SUPERLOOP !== "undefined" ? SUPERLOOP : null, grow = typeof SUPERGROW !== "undefined" ? SUPERGROW : null;
-        if (loop) { loop.tray.prepend(h("span", {class: "sp-g sp-trayic", "aria-hidden": "true"}, icon("mail"))); left.append(loop.tray); }
-        if (grow) left.append(grow.button);
+        const loop = typeof SUPERLOOP !== "undefined" ? SUPERLOOP : null;
+        if (loop) { loop.tray.prepend(h("span", {class: "sp-g sp-trayic", "aria-hidden": "true"}, icon("mail"))); left.prepend(loop.tray); }
         if (loop) head.append(loop.pop);
         pane.append(pop);
         panels2.bind(pane);

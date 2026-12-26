@@ -57,8 +57,8 @@ def text_of(turn: Dict[str, Any]) -> str:
 BREAKS = ("toolCall", "reasoning", "inputRequest")  # parts that end a text block on the task page; the last block is the reply the person reads
 
 
-def last_text_of(turn: Dict[str, Any]) -> str:
-    """The agent's final message in a turn: the text parts after its last tool call, thought or question (the progress lines before them are not the reply)."""
+def spoken(turn: Dict[str, Any]) -> List[str]:
+    """What the agent wrote in a turn, block by block: a tool call, a thought or a question ends a block. An empty last block: the turn has ended one and written nothing after it yet."""
     blocks: List[List[str]] = [[]]
     for part in turn.get("responseParts") or []:
         if not isinstance(part, dict):
@@ -68,7 +68,20 @@ def last_text_of(turn: Dict[str, Any]) -> str:
                 blocks.append([])
         elif part.get("kind") == "markdown" and str(part.get("content") or "").strip():
             blocks[-1].append(str(part["content"]).strip())
-    return "\n".join(next((block for block in reversed(blocks) if block), []))
+    return ["\n".join(block) for block in blocks]
+
+
+def last_text_of(turn: Dict[str, Any]) -> str:
+    """The agent's final message in a turn: the text parts after its last tool call, thought or question (the progress lines before them are not the reply)."""
+    return next((block for block in reversed(spoken(turn)) if block), "")
+
+
+def notes_of(turn: Dict[str, Any], running: bool = False) -> List[str]:
+    """What it said on the way to its reply. A block that holds a form for the board (a fenced block) belongs to the reply, and so does all that follows it. `running`: words a tool call has already
+    followed are on the way, whatever comes next; the block being written may be the reply."""
+    blocks = spoken(turn)
+    found = [block for block in (blocks[:-1] if running else [one for one in blocks if one][:-1]) if block]
+    return found[: next((at for at, block in enumerate(found) if "```" in block), len(found))]
 
 
 MAX_SAID = 1200  # characters of the agent's last words on a card (the card shows two lines of them)

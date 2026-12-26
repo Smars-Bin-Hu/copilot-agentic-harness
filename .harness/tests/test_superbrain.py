@@ -692,6 +692,48 @@ class TalkTests(BrainCase):
         self.assertEqual((talk["state"], talk["limit"]), ("idle", 50.0))
         self.assertEqual(self.brain.talk()["messages"], talk["messages"])  # the answer is kept: the same, read again
 
+    @staticmethod
+    def parts(*said: str) -> List[Dict[str, Any]]:
+        """Words, with a tool call wherever a "" stands."""
+        return [{"kind": "markdown", "id": f"m{at}", "content": one} if one else {"kind": "toolCall", "toolCall": {"toolName": "view"}} for at, one in enumerate(said)]
+
+    def test_what_it_said_on_the_way_is_apart_from_the_reply_while_it_works_and_after(self) -> None:
+        self.brain.ask("why did it fail?")
+        active = self.link.state["activeTurn"]
+        active["responseParts"] = self.parts("I will read the record.")
+        said = self.brain.talk()["messages"][1]
+        self.assertEqual((said["text"], said.get("notes"), said["open"]), ("I will read the record.", None, True))  # it may be the reply: nothing has followed it yet
+        active["responseParts"] = self.parts("I will read the record.", "")
+        said = self.brain.talk()["messages"][1]
+        self.assertEqual((said["text"], said["notes"]), ("", ["I will read the record."]))
+        active["responseParts"] = self.parts("I will read the record.", "", "Two jobs hang on it.\n", "Checking both.", "", "The cause:", "a rerun.")
+        said = self.brain.talk()["messages"][1]
+        self.assertEqual((said["text"], said["notes"]), ("The cause:\na rerun.", ["I will read the record.", "Two jobs hang on it.\nChecking both."]))
+        done = dict(active, state="complete", usage=None)
+        self.link.state, self.link.busy_status = {"turns": [done], "activeTurn": None}, "idle"
+        after = self.brain.talk()["messages"][1]
+        self.assertEqual((after["text"], after["notes"], "open" in after), (said["text"], said["notes"], False))
+
+    def test_a_block_with_a_form_for_the_board_and_all_after_it_belong_to_the_reply(self) -> None:
+        turn = {"responseParts": self.parts("Reading.", "", "Pausing it.\n```harness\n{}\n```", "", "Done.")}
+        self.assertEqual(superbrain.superroute.notes_of(turn), ["Reading."])
+        self.assertEqual(superbrain.reply_of(superbrain.turn_text(turn), ["Reading."]), "Pausing it.\n```harness\n{}\n```\nDone.")
+        self.assertEqual(superbrain.superroute.notes_of({"responseParts": self.parts("Only the reply.")}), [])
+        self.assertEqual(superbrain.superroute.notes_of({"responseParts": self.parts("", "The reply.", "")}), [])  # a tool call after the last words: they are the reply still
+        self.assertEqual(superbrain.reply_of("The person's own words.", ["Reading."]), "The person's own words.")  # a relay whose card replaced the answer
+
+    def test_the_words_of_the_person_are_seen_when_the_agent_has_begun_on_them(self) -> None:
+        self.brain.ask("one")
+        self.assertNotIn("seen", self.brain.talk()["messages"][0])  # sent: the board's own copy of the chat has the turn at once, the agent has given nothing yet
+        self.link.state["activeTurn"]["responseParts"] = [{"kind": "reasoning", "id": "r", "content": "Let me look."}]
+        seen = self.brain.talk()["messages"][0]["seen"]
+        self.assertTrue(seen)
+        self.link.finish("Yes.")
+        self.assertEqual(self.brain.talk()["messages"][0]["seen"], seen)  # the first time it was noticed stays
+        self.brain.ask("two")
+        self.link.finish("Yes.")  # begun and ended between two looks: seen then
+        self.assertTrue(self.brain.talk()["messages"][2]["seen"])
+
     def test_an_answer_that_did_not_complete_is_marked_and_a_lost_turn_is_given_up(self) -> None:
         self.brain.ask("one")
         self.link.finish("half", end="cancelled")

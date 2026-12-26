@@ -258,6 +258,18 @@ class ExitTests(UnattendedCase):
                 self.mark()
                 self.assertRefused(self.run_line(line))
 
+    def test_a_wrong_option_is_named_and_the_call_may_be_sent_again(self) -> None:
+        """Seen in a real run: the agent added `--session-id`, which most task commands want and `task deliver` has not, and took the refusal as final: its finished work was never delivered."""
+        self.mark()
+        line = f"harness task deliver --task {NAME} --summary done"
+        output = self.run_line(line + " --session-id " + SESSION)
+        self.assertEqual((output["permissionDecision"], REFUSED in output["permissionDecisionReason"]), ("deny", False))
+        why = messages.text("unattended.why.option", option="--session-id", name="task deliver", has="--task --summary --skipped --todo-open")
+        self.assertIn(messages.text("unattended.respell", why=why), output["permissionDecisionReason"])
+        self.assertEqual(self.record()["refusals"], 1, "it counts: a run cannot try options without end")
+        self.assertEqual(self.run_line(line)["permissionDecision"], "allow")
+        self.assertRefused(self.run_line(f"harness task open {NAME} --session-id {SESSION}"))
+
     def test_what_is_allowed_says_allow(self) -> None:
         self.mark()
         (self.root / TASK / "REQ.md").touch()

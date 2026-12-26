@@ -223,6 +223,24 @@ def end(root: Path, session_id: str, why: str, now: Optional[float] = None) -> b
         return False
 
 
+def again(root: Path, session_id: str, deadline: float, now: Optional[float] = None) -> bool:
+    """One more round of a run the board itself opens in the same chat: a new time limit and a new count of refusals; the calls refused so far stay on the record. False when there is no mark (a person
+    has taken the chat over) or it cannot be read: the board then sends nothing."""
+    target = path(root, session_id)
+    if read(root, session_id) is None:
+        return False
+    try:
+        with state_lock(target):
+            record = read(root, session_id)
+            if record is None or record.get("broken"):
+                return False
+            record.update(deadline=deadline, refusals=0, ended="", ended_at=0, started_at=time.time() if now is None else now)
+            atomic_write(target, record)
+        return True
+    except Exception:  # noqa: BLE001 - not written: no message goes
+        return False
+
+
 def clear(root: Path, session_id: str) -> bool:
     """A person takes the chat over: the mark goes. True when there was one."""
     target = path(root, session_id)

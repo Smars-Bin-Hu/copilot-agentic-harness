@@ -307,7 +307,7 @@ class SettingsGroupsTest(unittest.TestCase):
         # since the four places (front-end rework, 2026-12) the old groups are places with second tabs: every section is in exactly one place, and every old name still leads somewhere
         code = (WEB / "settings.js").read_text(encoding="utf-8")
         places = re.findall(r'"([a-z]+)"', re.search(r"const SECTIONS = \[(.*?)\]", code).group(1))
-        self.assertEqual(places, ["you", "computer", "packs", "connections", "automation"])
+        self.assertEqual(places, ["you", "computer", "packs", "connections"])
         subs = re.findall(r'"([a-z]+)"', re.search(r"const SUBS = \{(.*?)\};", code).group(1))
         parts = [name for name in subs if name not in ("computer", "packs")]
         self.assertEqual(len(parts), len(set(parts)))

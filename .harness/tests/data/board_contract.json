@@ -8,6 +8,10 @@
    "/api/cancel": 1,
    "/api/extend": 1
   },
+  "auto.js": {
+   "/api/flows": 1,
+   "/api/flows/act": 1
+  },
   "autorun.js": {
    "/api/autorun": 1,
    "/api/autorun/answers": 1,
@@ -91,10 +95,6 @@
    "/api/events": 1,
    "/api/events/act": 1
   },
-  "flows.js": {
-   "/api/flows": 1,
-   "/api/flows/act": 1
-  },
   "framemeter.js": {},
   "gatelist.js": {},
   "help.js": {
@@ -171,8 +171,6 @@
    "/api/connections": 1
   },
   "settings.js": {
-   "/api/events": 1,
-   "/api/events/switch": 2,
    "/api/gh": 1,
    "/api/machine": 1,
    "/api/setup": 10,
@@ -617,8 +615,7 @@
   "actions_unmarked": {
    "/api/create": "the server answers with a `making` entry of its own and the new row, not an acts event; the pending item only shows the form while it waits (chat.js)",
    "/api/events/act": "the event inbox answers at once with `{ok, why, text}` (no acts event): the button stays disabled until the answer and says a refusal on itself; the list and the note are drawn again from the board (events.js)",
-   "/api/events/switch": "Settings > Automation > Events, the pick and the two times of the watch hours: the switch answers at once with `{ok, why, text}` (no acts event), as the other event act does: a refusal is said under the pick and the pick is drawn again from the board (settings.js)",
-   "/api/flows/act": "Settings > Automation > Flows, the pick and the buttons: it answers at once with `{ok, why, text}` (no acts event), as the event acts do: a refusal is said in the flow's block and the block is drawn again from the board (flows.js)",
+   "/api/flows/act": "the Automation page (auto.js), the switch, the time, Try again and Run now: it answers at once with `{ok, why, text}` (no acts event), as the event acts do: a refusal is said in the flow's block and the page is drawn again from the board",
    "/api/think": "(round 3) a brain level kept on a task (`step: set`) and the highest level (`step: cap`): one small value, written at once and answered the old way (no acts event); the slider and Preference draw the answer and go back on a refusal (chat.js, desk.js, wizard.js)"
   },
   "parts": [
@@ -641,6 +638,7 @@
    "task:"
   ],
   "side": [
+   "flows",
    "ready",
    "ready:live",
    "skillpins",
@@ -717,6 +715,7 @@
    },
    "/task/": {
     "callers": [
+     "auto.js",
      "board.js",
      "chat.js",
      "companytab.js",
@@ -866,8 +865,7 @@
    },
    "/api/events": {
     "callers": [
-     "events.js",
-     "settings.js"
+     "events.js"
     ]
    },
    "/api/events/act": {
@@ -876,9 +874,7 @@
     ]
    },
    "/api/events/switch": {
-    "callers": [
-     "settings.js"
-    ]
+    "no_caller": "2.0: Automation is a page of its own and the night watch has no switch on it; the route stays with the watch, which is off as shipped, until the person decides about it"
    },
    "/api/export": {
     "callers": [
@@ -902,12 +898,12 @@
    },
    "/api/flows": {
     "callers": [
-     "flows.js"
+     "auto.js"
     ]
    },
    "/api/flows/act": {
     "callers": [
-     "flows.js"
+     "auto.js"
     ]
    },
    "/api/folder": {
@@ -1329,6 +1325,7 @@
  "timers": {
   "acct.js": {},
   "actions.js": {},
+  "auto.js": {},
   "autorun.js": {
    "pollEvery": {
     "count": 1,
@@ -1388,7 +1385,6 @@
    }
   },
   "events.js": {},
-  "flows.js": {},
   "framemeter.js": {},
   "gatelist.js": {},
   "help.js": {

@@ -554,6 +554,7 @@ const UI_ICONS = {
   run: [16, ["M3 4l4 4-4 4M8 12h5"]],
   list: [16, ["M2.5 4h11M2.5 8h11M2.5 12h11"]],
   history: [24, ["M4.5 12a7.5 7.5 0 1 0 2.2-5.3", "M4.5 4.5v3.2h3.2"]],
+  "chevron-right": [16, ["M6 3.5 10.5 8 6 12.5"]], back: [16, ["M10 3.5 5.5 8 10 12.5"]], "arrow-right": [16, ["M3 8h10M9.5 4.5 13 8l-3.5 3.5"]],  // Automation
   "chevron-down": [16, ["M4 6.2l4 4 4-4"]],
   "arrow-down": [16, ["M8 3v9.5", "M4.3 8.8L8 12.5l3.7-3.7"]],  // H2 (2026-12-11): a Super card moved down (its grey old place, the "news" mark)
   "bring-down": [16, ["M8 2.5v8", "M4.3 7l3.7 3.7L11.7 7", "M3 13.5h10"]],  // H3: bring the waiting cards down to the foot of the chat

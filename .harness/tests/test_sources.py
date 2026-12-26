@@ -322,6 +322,11 @@ class Status(SourceCase):
         self.assertEqual((said[NAMES[0]]["result"], said[NAMES[0]]["at"], said[NAMES[0]]["seconds"], said[NAMES[0]]["enabled"]), ("failed", "", 0, False))
         self.assertEqual({one["result"] for name, one in said.items() if name not in NAMES[:2]} or {"missing"}, {"missing"})
 
+    def test_how_long_when_next_and_whether_it_runs_as_a_rule(self) -> None:
+        found, _runner = self.ask([{"name": NAMES[0], "result": "running", "at": "2026-12-25T02:00:00", "seconds": 5, "usual": 600, "ago": 5, "due_in": 0, "expected": 1}, {"name": NAMES[1], "result": "not_run", "usual": None, "ago": "x", "due_in": None, "expected": None}])
+        said = {one["name"]: tuple(one[key] for key in ("usual", "ago", "due_in", "expected")) for one in found["jobs"]}
+        self.assertEqual((said[NAMES[0]], said[NAMES[1]]), ((600, 5, 0, True), (0, 0, -1, False)))
+
     def test_what_was_not_seen_is_never_called_good(self) -> None:
         for output, code in (("", 0), ("nonsense", 0), ("[]", 1), ('{"a": 1}', 0)):
             with self.subTest(output=output, code=code):
@@ -337,13 +342,14 @@ class Status(SourceCase):
         self.assertEqual(sources.status(self.root, self.row(), 60, Runner())["why"], "sources.wrong_answers")
         self.assertEqual(sources.look(self.root, dict(self.row(), source="fakejobs/went"), Runner())["why"], "sources.wrong_answers")
 
-    def test_a_source_of_status_names_no_task_and_only_it_has_a_period(self) -> None:
+    def test_a_source_of_status_may_name_a_task_and_only_it_has_a_period(self) -> None:
         def problems(**change: Any) -> List[str]:
             spec = {key: value for key, value in dict(self.SPEC, **change).items() if value is not None}
             return sources.problems_of(self.pack, {"name": "fakejobs", "sources": {"went": spec}})
 
         self.assertEqual(problems(), [])
-        self.assertEqual(len(problems(kind="rca", playbooks=["fakejobs-rca"])), 2)
+        self.assertEqual(problems(kind="rca", playbooks=["fakejobs-rca"]), [], "the skill of the one task a flow opens for a night")
+        self.assertTrue(problems(kind="rca") and problems(playbooks=["fakejobs-rca"]), "both or neither")
         self.assertEqual(len(problems(answers="stories")), 1)
         self.assertTrue(any("minutes" in one for one in problems(answers="events", kind="rca", playbooks=["fakejobs-rca"])))
 

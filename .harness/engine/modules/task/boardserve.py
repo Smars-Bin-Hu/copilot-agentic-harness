@@ -4966,12 +4966,12 @@ def handler_for(board: Board) -> type:
                     return self.answer(200, {"ok": True, **eventpage.full(board.eventbox)})
                 except Exception as error:  # noqa: BLE001 - the page keeps what it shows
                     return self.answer(500, {"error": str(error)})
-            if path in ("/api/flows", "/api/flows/act"):  # the flows of the company: the list (a read), and what the person allows, stops or runs ({name, op})
+            if path in ("/api/flows", "/api/flows/act"):  # the flows of the company: the list (a read), and what the person allows, stops or runs ({name, op}, and {op: time, at} for when)
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 try:
                     if path == "/api/flows/act":
-                        return self.answer(200, flowpage.refusal(board.flowbox.act(str(data.get("name") or ""), str(data.get("op") or ""))))
+                        return self.answer(200, flowpage.refusal(board.flowbox.set_time(str(data.get("name") or ""), data.get("at")) if data.get("op") == "time" else board.flowbox.act(str(data.get("name") or ""), str(data.get("op") or ""))))
                     return self.answer(200, flowpage.full(board.flowbox))
                 except Exception as error:  # noqa: BLE001 - the page keeps what it shows
                     return self.answer(500, {"error": str(error)})

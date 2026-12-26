@@ -49,7 +49,7 @@ RANGES = {  # `seen_keep` starts at the largest `limit` of a source: a run the q
 SOURCE_KEY = re.compile(r"^[a-z][a-z0-9-]{1,30}$")
 SOURCE_NAME = re.compile(r"^[a-z][a-z0-9]{1,30}/[a-z][a-z0-9-]{1,30}$")
 SPEC_KEYS = ("label", "answers", "type", "query", "command", "limit", "kind", "playbooks")
-TASK_KEYS = ("kind", "playbooks")  # what an event starts: only a source of `events` has them
+TASK_KEYS = ("kind", "playbooks")  # the task that looks into what the source found: a source of `events` has them; one of `status` may
 ANSWERS = {"events": {"names", "limit"}, "status": {"names", "limit", "minutes"}}  # the kind of answer, and the holes its query may have
 RESULTS = ("succeeded", "failed", "canceled", "running", "not_run", "missing", "unknown")  # how an object did; `missing`: the server does not have it; `unknown`: never taken for good
 LIMIT_MAX = 200
@@ -155,8 +155,8 @@ def _source_problems(folder: Path, name: str, key: str, spec: Any) -> List[str]:
     limit = spec.get("limit")
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= LIMIT_MAX:
         out.append(say("sources.bad.limit", where=where, high=LIMIT_MAX))
-    if answers != "events":
-        return out + [say("sources.bad.unknown", where=where, key=one) for one in TASK_KEYS if one in spec]
+    if answers != "events" and not any(one in spec for one in TASK_KEYS):
+        return out
     if spec.get("kind") not in tasks.KINDS:
         out.append(say("sources.bad.kind", where=where, known=", ".join(tasks.KINDS)))
     playbooks = spec.get("playbooks")
@@ -424,8 +424,8 @@ def look(root: Path, row: Dict[str, Any], runner: Optional[Callable[[str], Tuple
 
 def status(root: Path, row: Dict[str, Any], minutes: int, runner: Optional[Callable[[str], Tuple[Optional[int], str]]] = None) -> Dict[str, Any]:
     """How each name of the row did in the last `minutes` by the server's own clock: `{"ok", "why", "detail", "where", "jobs"}`, one of `jobs` for every name, in the row's order:
-    `{name, result, at, seconds, runs, failed, failed_id, step, message, enabled}`. `failed`, `failed_id`, `step` and `message` are of the period's failures, also when a later run went
-    well. A round that failed gives every name as `unknown`, a name the server does not have as `missing`: nothing that was not seen is called good."""
+    `{name, result, at, seconds, runs, failed, failed_id, step, message, enabled, usual, ago, due_in, expected}`. `failed`, `failed_id`, `step` and `message` are of the period's failures, also when a later run went
+    well. `usual`: how many seconds a good run takes; `ago`: seconds since the latest run began; `due_in`: seconds until the next one, -1 when none is planned; `expected`: it runs in these hours as a rule. A round that failed gives every name as `unknown`, a name the server does not have as `missing`: nothing that was not seen is called good."""
     why, detail, output, where, _limit = _ask(root, row, runner, "status", minutes)
     found: List[Tuple[str, Dict[str, Any]]] = []
     if not why:
@@ -438,7 +438,8 @@ def status(root: Path, row: Dict[str, Any], minutes: int, runner: Optional[Calla
         item = item or {}
         jobs.append({"name": name, "result": result if result in RESULTS else "unknown", "at": _text(item.get("at") or ""), "seconds": max(0, _whole(item.get("seconds"))), "runs": max(0, _whole(item.get("runs"))),
                      "failed": max(0, _whole(item.get("failed"))), "failed_id": _ident(item.get("failed_id")), "step": _whole(item.get("step")), "message": _text(item.get("message") or "")[:MESSAGE_CHARS],
-                     "enabled": item.get("enabled") not in (0, False)})
+                     "enabled": item.get("enabled") not in (0, False), "usual": max(0, _whole(item.get("usual"))), "ago": max(0, _whole(item.get("ago"))),
+                     "due_in": max(0, _whole(item["due_in"])) if item.get("due_in") is not None else -1, "expected": item.get("expected") in (1, True)})
     return {"ok": not why, "why": why, "detail": detail, "where": where, "jobs": jobs}
 
 

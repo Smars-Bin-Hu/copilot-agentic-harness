@@ -1,0 +1,81 @@
+/* Automation (auto.js): the entry in the top bar and the page. Only the board's own tokens. */
+
+/* ---- the entry in the top bar: the same shape as Super's button ---- */
+.br-auto{position:relative}
+.au-flag{position:absolute;top:-3px;right:-3px;width:10px;height:10px;border-radius:50%;background:var(--hot-dot);box-shadow:0 0 0 2px var(--bg)}
+.au-flag.bad{background:var(--bad)}
+
+/* ---- the page: it takes the place of the task list, Super stays beside it. One typeface, three sizes. ---- */
+.au[hidden]{display:none}
+html.br-board main.br-main>section.au{width:auto;margin-left:max(28px,calc(50% - 410px));margin-right:max(28px,calc(50% - 410px))}
+@media (max-width:560px){html.br-board main.br-main>section.au{margin-left:14px;margin-right:14px}}
+html.br-board main.br-main.au-open>.br-off{display:none}
+.au{container:au / inline-size;box-sizing:border-box;max-width:820px;padding:14px 0 110px}
+.au-sp{flex:1 1 0}
+.nt,.nt *{font-family:var(--sans)}
+.nt{font-size:13px;color:var(--ink);font-variant-numeric:tabular-nums}
+.nt-crumb{display:flex;align-items:center;gap:10px;color:var(--soft)}
+.nt-top{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin:26px 0 24px}
+.nt-top h2{margin:0;font-size:28px;line-height:1.2;font-weight:600;letter-spacing:-.02em;text-wrap:balance}
+.nt-top p{margin:6px 0 0;color:var(--soft);max-width:52ch;line-height:1.5}
+.nt-acts{display:flex;align-items:center;gap:14px;flex:none;padding-top:3px}
+.nt-go{all:unset;cursor:pointer;box-sizing:border-box;padding:6px 14px;border-radius:99px;background:var(--btn);color:var(--btn-ink);font-weight:600}
+.nt-go:focus-visible,.nt-switch:focus-visible,.nt-cause:focus-visible,.nt-foot :focus-visible,.nt-week i:focus-visible,.nt-more a:focus-visible{outline:2px solid var(--good-dot);outline-offset:3px}
+.nt-switch{all:unset;cursor:pointer;flex:none;width:38px;height:22px;border-radius:99px;background:var(--line2);position:relative;transition:background .15s}
+.nt-switch i{position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:var(--ink);transition:left .15s}
+.nt-switch.on{background:var(--good-dot)}.nt-switch.on i{left:19px;background:var(--bg)}
+.nt-bad{margin:-14px 0 22px;color:var(--bad)}
+
+.nt-chart{--name:210px;position:relative}
+.nt-axis,.nt-lane{display:grid;grid-template-columns:var(--name) minmax(0,1fr);gap:0 14px;align-items:center}
+.nt-hours{position:relative;height:18px}
+.nt-hours b{position:absolute;font-size:11px;font-weight:400;color:var(--soft)}
+.nt-now{position:absolute;z-index:1;top:20px;bottom:0;width:1px;background:var(--line2);left:calc(var(--name) + 14px + (100% - var(--name) - 14px) * var(--x))}
+.nt-group{padding:14px 0 12px;border-top:1px solid var(--line)}
+.nt-cause{all:unset;cursor:pointer;display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:15px;font-weight:600;line-height:1.35}
+.nt-cause .ic{flex:none;color:var(--soft);transition:transform .15s}.nt-group.is-open .nt-cause .ic{transform:rotate(90deg)}
+.nt-lane{min-height:28px;border-radius:6px}
+.nt-lane:hover,.nt-lane:focus-visible{background:var(--hover);outline:0}
+.nt-name{position:relative;display:flex;align-items:center;gap:10px;min-width:0;height:100%}
+.nt-name>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nt-node{flex:none;width:9px;height:9px;border-radius:50%;box-sizing:border-box;margin-left:3px}
+.j-bad .nt-node{background:var(--bad)}.j-ok .nt-node{background:var(--good-dot)}.j-run .nt-node{background:var(--hot-dot)}
+.j-hold .nt-node,.j-wait .nt-node{border:1.5px solid var(--soft);background:var(--bg)}
+.j-hold,.j-wait,.is-quiet .j-ok{color:var(--soft)}
+/* what hangs on the job above: solid when it is known, dashed when the agent worked it out */
+.l-known .nt-node,.l-guess .nt-node{margin-left:25px}
+.l-known .nt-name::before,.l-guess .nt-name::before{content:"";position:absolute;left:7px;top:-15px;height:29px;width:14px;box-sizing:border-box;border:solid var(--soft);border-width:0 0 1.5px 1.5px;border-radius:0 0 0 7px;opacity:.7}
+.l-guess .nt-name::before{border-style:dashed}
+.nt-lane + .l-known .nt-name::before,.nt-lane + .l-guess .nt-name::before{top:-10px;height:24px}
+.l-known + .l-known .nt-name::before,.l-known + .l-guess .nt-name::before,.l-guess + .l-known .nt-name::before,.l-guess + .l-guess .nt-name::before{top:-16px;height:30px}
+.nt-track{position:relative;height:10px}
+.nt-bar{position:absolute;top:0;height:10px;min-width:4px;border-radius:5px;background:var(--good-dot);opacity:.55}
+.j-bad .nt-bar{background:var(--bad);opacity:1}
+.j-hold .nt-bar,.j-wait .nt-bar{background:none;box-shadow:inset 0 0 0 1.5px var(--soft);opacity:.7}
+.j-run .nt-bar{background:var(--hot-dot);opacity:1;border-radius:5px 0 0 5px}
+.j-run .nt-bar.nt-rest{background:none;box-shadow:inset 0 0 0 1.5px var(--hot-dot);opacity:.45;border-radius:0 5px 5px 0}
+.is-looking .j-bad .nt-node,.is-looking .j-hold .nt-node{animation:ntlook 1.6s ease-in-out infinite}
+@keyframes ntlook{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.is-looking .nt-node{animation:none!important}}
+.nt-more{margin:0 0 14px;max-width:62ch;line-height:1.55;color:var(--soft)}
+.nt-more p{margin:0 0 8px;color:var(--ink)}.nt-more ol{margin:0 0 10px;padding-left:18px}.nt-more a{color:var(--ink)}
+.nt-more code{font-size:12.5px;background:var(--hover);padding:1px 5px;border-radius:4px}
+.nt-foot{display:flex;align-items:center;gap:18px;padding-top:14px;border-top:1px solid var(--line);color:var(--soft)}
+.nt-foot button,.nt-foot a{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.nt-foot button:hover,.nt-foot a:hover{color:var(--ink)}
+.nt-week{display:inline-flex;gap:5px}
+.nt-week i{width:10px;height:10px;border-radius:50%;background:var(--good-dot);opacity:.55}
+.nt-week i.d-bad{background:var(--bad)}.nt-week i.d-none{background:none;box-shadow:inset 0 0 0 1.5px var(--line2)}
+.nt-week i.is-now{opacity:1;outline:1.5px solid var(--soft);outline-offset:2px}
+@container au (max-width:560px){.nt-chart{--name:184px}.nt-top h2{font-size:24px}}
+@media (max-width:700px){ .br-super .sw{display:none} .br-super{padding:0 10px} }  /* both buttons lose their word together (today: Super's at 560 px) */
+/* not in the prototype: several flows, a time that is being changed, tables and long words of an analysis */
+.nt-flow + .nt-flow{margin-top:56px}.nt-title{margin:22px 0 -16px;color:var(--soft)}
+.nt-switch:disabled{opacity:.45;cursor:default}.nt-go:disabled{opacity:.6;cursor:default}
+.nt-more{overflow-wrap:anywhere}.nt-more ul{margin:0 0 10px;padding-left:18px}.nt-more pre{overflow:auto;margin:0 0 10px}.nt-more .nt-next{margin:12px 0 4px;color:var(--soft)}.nt-more[hidden]{display:none}
+.nt-when{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
+.nt-when input{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line2);border-radius:8px;padding:3px 8px}
+.nt-foot .nt-save{color:var(--ink);font-weight:600}
+.nt-foot{flex-wrap:wrap}.nt-foot>*{min-width:0;overflow-wrap:anywhere}
+.j-idle{color:var(--soft)}.j-idle .nt-node,.j-unseen .nt-node{border:1.5px solid var(--line2);background:var(--bg)}.j-unseen{color:var(--soft)}
+.nt-cause,.nt-more{position:relative;z-index:2;background:var(--bg)}.nt-cause{width:fit-content;max-width:100%}  /* the line of now does not run through words */

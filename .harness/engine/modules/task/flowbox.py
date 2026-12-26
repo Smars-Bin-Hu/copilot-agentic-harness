@@ -1,8 +1,9 @@
-"""Runs the flows of the company (`core/flows.py`): a run a night for each flow the person of this computer allowed, one step after the other, each result kept on disk.
+"""Runs the flows of the company (`core/flows.py`): a run a morning for each flow the person of this computer allowed, one step after the other, each result kept on disk.
 
-`follow` is the cheap pass of the board's sweep: it starts the flows whose time has come, takes up a run a restart cut off at the step where it stood, and sends the report again whenever one of the
-investigations it named as open ends. The steps themselves run on a thread of their own, one flow at a time. A step that fails stops the run and says why; the person's Try again goes
-on from that step. What was sent before is found by its reference (`provides.report_post`), so no step has to know whether an earlier try reached the item.
+`follow` is the cheap pass of the board's sweep: it starts the flows whose time has come, takes up a run a restart cut off at the step where it stood, and goes on when what a run waits for is there.
+A run waits for two things, with no thread and no model: for the night's task (`investigate`), and, after its report has gone, for the jobs that had not ended: it asks the servers again at the pace
+of `every_seconds` until all of them have ended or the flow's `until` has come, and then goes through its steps once more. So a night has one report, changed at most once by itself, and one chat, which
+gets at most one more message. The steps run on a thread of their own, one flow at a time. A step that fails stops the run and says why; the person's Try again goes on from that step. What was sent before is found by its reference (`provides.report_post`), so no step has to know whether an earlier try reached the item.
 
 Files: `.harness/runtime/flows.json` (what is allowed, the latest run of each flow; this module is its only writer) and `.harness/runtime/flows/<name>/<day>/` (the results of the steps, the
 report, the attached files). The runtime folder is a guardrail path: no agent can allow a flow."""
@@ -23,18 +24,23 @@ from core import flows, redact, sources, watches, writepass
 from core.paths import runtime_dir
 from core.state import atomic_write, state_lock
 
-from . import flowreport
+from . import eventbox, flownight, flowreport
 
 KEPT = 30  # the days of results kept for each flow
 OUTPUT_CHARS = 300  # of what a failed command said
 CANNOT_ASK = ("sources.exit", "sources.run", "sources.empty", "sources.not_json", "sources.too_big")  # the server was asked and gave no answer: its jobs are unknown, and the report says so
 OPS = ("allow", "stop", "run", "again")
+ROUNDS = 2  # how often the night's task is asked by itself: the first time, and once when the late jobs have ended
 
 
 class StepFailed(Exception):
     def __init__(self, why: str, detail: str = "", **values: Any) -> None:
         super().__init__(why)
         self.why, self.detail, self.values = why, detail, values
+
+
+class Waits(Exception):
+    """The night's task is at work: the run goes on at this step when it has ended."""
 
 
 class FlowBox:
@@ -46,6 +52,7 @@ class FlowBox:
         self.version = 0  # grows at each write: the pages that show a flow are worked out again
         self.thread: Optional[threading.Thread] = None
         self._mutex = threading.RLock()
+        self._ons: Dict[str, Tuple[Any, Dict[str, str]]] = {}
 
     # -- the file --
 
@@ -84,9 +91,6 @@ class FlowBox:
 
     # -- when --
 
-    def _hours(self, now: float) -> sources.Hours:
-        return sources.hours(sources.settings(self.root), now)
-
     def busy(self) -> bool:
         return self.thread is not None and self.thread.is_alive()
 
@@ -96,8 +100,8 @@ class FlowBox:
         if not listed or self.busy() or not self.file.exists():  # nothing was ever allowed here
             return
         now = self.clock() if now is None else now
-        hours = self._hours(now)
         kept = self._read()["flows"]
+        every = sources.settings(self.root)["every_seconds"]
         for path in listed:
             state = kept.get(path.stem) or {}
             run = state.get("run") or {}
@@ -105,22 +109,45 @@ class FlowBox:
                 continue
             if run.get("state") == "running":  # cut off by a restart
                 return self._start(path.stem, run)
-            if not hours.open and hours.until > float(state.get("allowed_at") or 0) and (run.get("day") != hours.day or run.get("early")):
-                return self._start(path.stem, self._fresh(hours, now, "clock"))
-            if run.get("state") == "done" and run.get("open") and run.get("day") == hours.day and self._one_ended(run):
-                return self._start(path.stem, dict(run, state="running", step=run["causes"], open=[], again=True))
+            if run.get("state") == "waiting":
+                if self.board.eventbox.outcome(run["task"])["state"] != "open":
+                    return self._start(path.stem, dict(run, state="running"))
+                continue
+            on = self._on(path, state)
+            if not on:
+                continue
+            night = flows.night(on, now)
+            if night.at <= now and night.at > float(state.get("allowed_at") or 0) and (run.get("day") != night.day or run.get("early")):
+                return self._start(path.stem, self._fresh(night, now, "clock", run))
+            if run.get("state") == "done" and run.get("open") and run.get("day") == night.day and (now >= run["close"] or now - run["looked_at"] >= every):
+                return self._start(path.stem, dict(run, state="running", step="", late=True))
 
-    def _fresh(self, hours: sources.Hours, now: float, by: str) -> Dict[str, Any]:
-        since = hours.since or time.mktime(time.strptime(hours.day, "%Y-%m-%d"))  # hours that are the whole day begin at midnight
-        return {"day": hours.day, "state": "running", "step": "", "since": since, "until": now, "by": by, "early": hours.open, "digest": "", "open": [], "why": ""}
+    def _on(self, path: Path, state: Dict[str, Any]) -> Dict[str, str]:
+        """When this flow runs: its file's `on`, with the time the person of this computer chose in place of `at`. {} when the file is not right; it is read again only when it changed."""
+        try:
+            mark = (str(path), path.stat().st_mtime_ns)
+        except OSError:
+            return {}
+        if self._ons.get(path.stem, ("", {}))[0] != mark:
+            self._ons[path.stem] = (mark, flows.load(self.root, path)["on"])
+        return self.timed(self._ons[path.stem][1], state)
+
+    @staticmethod
+    def timed(on: Dict[str, str], state: Dict[str, Any]) -> Dict[str, str]:
+        mine = dict(on, at=state["at"]) if on and state.get("at") else on
+        return mine if flows.on_ok(mine) else on
+
+    def _fresh(self, night: flows.Night, now: float, by: str, before: Dict[str, Any]) -> Dict[str, Any]:
+        """A run from its first step. One more run of the same night keeps the task that was opened for it: only what has gone wrong since is asked."""
+        run = {"day": night.day, "state": "running", "step": "", "since": night.since, "until": now, "close": night.until, "by": by, "early": now < night.at, "digest": "", "open": [], "why": "",
+               "late": False, "looked_at": now, "task": "", "told": [], "rounds": 0, "asked": False}
+        if before.get("day") == night.day and before.get("task") and self.board.eventbox.outcome(before["task"])["file"]:
+            run.update(task=before["task"], told=before["told"], rounds=1)
+        return run
 
     def states(self) -> Dict[str, Dict[str, Any]]:
         """What is kept of each flow, without looking at its file."""
         return dict(self._read()["flows"])
-
-    def _one_ended(self, run: Dict[str, Any]) -> bool:
-        """Has one of the investigations the report calls open ended? A report does not wait for the last of them: one that hangs would keep the others from the reader."""
-        return any(self.board.eventbox.cause_of(*one, run["day"])["state"] != "open" for one in run["open"])
 
     def _start(self, name: str, run: Dict[str, Any]) -> None:
         with self._mutex:
@@ -139,15 +166,21 @@ class FlowBox:
             flow = self._allowed(name)
             run = self._run_of(name)
             if run.get("digest") != flow["digest"]:  # the first step of a run, or the flow is another one than when it stopped: from the beginning
-                run.update(step="", digest=flow["digest"])
-                shutil.rmtree(str(self._folder(name, run["day"])), ignore_errors=True)
+                run.update(step="", digest=flow["digest"], late=False)
             ids = [one["id"] for one in flow["steps"]]
             at = ids.index(run["step"]) if run.get("step") in ids else 0
             for step in flow["steps"][at:]:
-                self._note(name, step=step["id"], digest=run["digest"])
+                run = self._run_of(name)
+                if run.get("late") and step["kind"] != "status" and run["open"] and self.clock() < run["close"]:  # a look only: some have not ended yet
+                    return self._note(name, state="done", step="")
+                self._note(name, step=step["id"], digest=flow["digest"], late=run.get("late", False) and step["kind"] == "status")
                 getattr(self, "_do_" + step["kind"])(name, self._run_of(name), step)
-            self._note(name, state="done", step="", ended_at=self.clock(), why="", detail="", values={})
+            run = self._run_of(name)
+            self._note(name, state="done", step="", ended_at=self.clock(), why="", detail="", values={}, open=run["open"] if self.clock() < run["close"] and run["rounds"] < ROUNDS else [])
+            self._keep_day(name, flow)
             self._trim(name)
+        except Waits:
+            self._note(name, state="waiting")
         except StepFailed as error:
             self._fail(name, step, error.why, error.detail, error.values)
         except flows.FlowError as error:
@@ -185,6 +218,10 @@ class FlowBox:
     def _jobs(self, name: str, run: Dict[str, Any], step: Dict[str, Any]) -> List[Dict[str, Any]]:
         return [job for one in step["with"]["runs"] for job in self._kept(name, run, one)["jobs"]]
 
+    def _left(self, run: Dict[str, Any]) -> float:
+        """How long the run still waits for jobs that have not ended, from its latest look."""
+        return max(0.0, run["close"] - run["looked_at"])
+
     def _do_status(self, name: str, run: Dict[str, Any], step: Dict[str, Any]) -> None:
         now = self.clock()
         minutes = max(1, int((now - run["since"]) // 60) + 1)
@@ -197,6 +234,9 @@ class FlowBox:
             asked.append({"connection": row["connection"], "ok": found["ok"], "why": found["why"], "detail": found["detail"]})
             jobs += [dict(job, connection=row["connection"], env=row["env"]) for job in found["jobs"]]
         self._keep(name, run, step["id"], {"at": now, "asked": asked, "jobs": jobs})
+        mine = {f"{one['connection']}|{one['name'].casefold()}" for one in jobs}
+        still = [flowreport.key_of(job) for job in flownight.troubles(jobs, max(0.0, run["close"] - now))[1]]
+        self._note(name, looked_at=now, until=now, open=[key for key in run["open"] if key not in mine] + still)
 
     @staticmethod
     def _words(why: str) -> str:
@@ -204,36 +244,75 @@ class FlowBox:
 
         return text("events.gate." + why[len("job."):] if why.startswith("job.") else why)
 
-    def _do_causes(self, name: str, run: Dict[str, Any], step: Dict[str, Any]) -> None:
-        folder = self._folder(name, run["day"])
-        found: Dict[str, Any] = {}
-        still = []
-        for job in self._jobs(name, run, step):
-            if not flowreport.failed(job):
+    def _do_investigate(self, name: str, run: Dict[str, Any], step: Dict[str, Any]) -> None:
+        """One task for the whole night. It is asked again, in its own chat, when a job that had not ended the first time went wrong too. What it wrote is read when it has ended."""
+        box, jobs, left = self.board.eventbox, self._jobs(name, run, step), self._left(run)
+        wrong, still = flownight.troubles(jobs, left)
+        new = [job for job in wrong if flownight.mark_of(job) not in run["told"]]
+        why = ""
+        if not run["asked"] and new and run["rounds"] < ROUNDS:
+            folder = self._folder(name, run["day"])
+            facts = flownight.facts(jobs, run["since"], run["looked_at"], left)
+            told = {"told": run["told"] + [flownight.mark_of(job) for job in new], "rounds": run["rounds"] + 1, "asked": True}
+            if run["task"] and box.outcome(run["task"])["file"]:
+                why = self._once_more(run, new, facts, left)
+                if not why:
+                    self._note(name, **told)
+                    raise Waits
+            else:
+                found = flows.playbook(self.root, self._allowed(name), step)
+                atomic_write(folder / "brief.json", {"text": flownight.first_message(eventbox.HEAD, found["skill"], new, still, left), "facts": facts})
+                self._note(name, task=box.open_run(f"flow|{name}|{run['day']}", f"{name[:30].rstrip('-')}-{run['day']}", found["kind"], folder / "brief.json"), **told)
+                raise Waits
+        result: Dict[str, Any] = {"state": "none", "why": "", "task": "", "causes": [], "skipped": {}, "attached": ""}
+        if run["task"]:
+            ended = box.outcome(run["task"])
+            if run["asked"] and ended["state"] == "open":  # taken up after a restart
+                raise Waits
+            result.update(state=ended["state"], why=why or ended["why"], task=ended["task"])
+            if ended["file"]:
+                text = redact.text(Path(ended["file"]).read_text(encoding="utf-8", errors="replace"))
+                result["attached"] = f"{name}-{run['day']}-RCA.md"
+                (self._folder(name, run["day"]) / result["attached"]).write_text(text, encoding="utf-8")
+                result.update(flownight.read(text, jobs, [flowreport.key_of(job) for job in wrong]))
+                if not result["causes"] and not result["why"]:
+                    result["why"] = "no_form"
+        self._keep(name, run, step["id"], result)
+        self._note(name, asked=False)
+
+    def _once_more(self, run: Dict[str, Any], new: List[Dict[str, Any]], facts: Dict[str, Any], left: float) -> str:
+        """The second message, with its facts in a file of the task's folder. Returns why it did not go."""
+        task = self.board.eventbox.outcome(run["task"])
+        place = Path(task["file"]).parent / "REF" / "attached"
+        place.mkdir(parents=True, exist_ok=True)
+        atomic_write(place / "night-2.json", facts)
+        return self.board.eventbox.run_again(run["task"], flownight.next_message("REF/attached/night-2.json", new, left))
+
+    def night_of(self, name: str, run: Dict[str, Any], flow: Dict[str, Any]) -> Dict[str, Any]:
+        """The night as it is kept now, for the page: `{"jobs", "result", "night"}`; {} when nothing was asked yet."""
+        jobs: List[Dict[str, Any]] = []
+        result: Dict[str, Any] = {}
+        for step in flow["steps"]:
+            try:
+                kept = self._kept(name, run, step["id"]) if step["kind"] in ("status", "investigate") else None
+            except StepFailed:
                 continue
-            cause = self.board.eventbox.cause_of(job["connection"], job["name"], job["failed_id"], run["day"])
-            if cause["state"] == "open":
-                still.append([job["connection"], job["name"], job["failed_id"]])
-            elif cause["file"]:  # what an open investigation has written so far is a draft: not read, not attached
-                text = redact.text(Path(cause["file"]).read_text(encoding="utf-8", errors="replace"))
-                slug = re.sub(r"[^a-z0-9]+", "-", job["name"].lower()).strip("-")[:40] or "job"
-                cause["attached"] = f"{slug}-{job['connection']}-{re.sub(r'[^A-Za-z0-9-]', '', cause.get('run') or job['failed_id'])[:20] or len(found) + 1}-RCA.md"
-                (folder / cause["attached"]).write_text(text, encoding="utf-8")
-                cause["sections"] = flowreport.sections(text)
-            found[flowreport.key_of(job)] = cause
-        self._keep(name, run, step["id"], found)
-        self._note(name, open=still, causes=step["id"])
+            if step["kind"] == "status":
+                jobs += [dict(job, seen_at=kept["at"]) for job in kept["jobs"]]
+            elif kept:
+                result = kept
+        return {"jobs": jobs, "result": result, "night": flownight.grouped(jobs, result, self._left(run))} if jobs else {}
 
     def _do_render(self, name: str, run: Dict[str, Any], step: Dict[str, Any]) -> None:
-        causes: Dict[str, Any] = {}
+        result: Dict[str, Any] = {}
         for one in step["with"].get("causes") or []:
-            causes.update(self._kept(name, run, one))
-        flow = flows.find(self.root, name) or {}
-        text = flowreport.render(str(flow.get("title") or name), self._jobs(name, run, step), causes, run["since"], run["until"], flows.template(self.root, step))
+            result = self._kept(name, run, one)
+        flow, jobs = flows.find(self.root, name) or {}, self._jobs(name, run, step)
+        text = flowreport.render(str(flow.get("title") or name), jobs, flownight.grouped(jobs, result, self._left(run)), result, run["since"], run["until"], flows.template(self.root, step))
         folder = self._folder(name, run["day"])
         folder.mkdir(parents=True, exist_ok=True)
         (folder / f"{step['id']}.md").write_text(redact.text(text), encoding="utf-8")
-        self._keep(name, run, step["id"], {"file": f"{step['id']}.md", "attach": sorted(cause["attached"] for cause in causes.values() if cause.get("attached"))})
+        self._keep(name, run, step["id"], {"file": f"{step['id']}.md", "attach": [result["attached"]] if result.get("attached") else []})
 
     def _do_post(self, name: str, run: Dict[str, Any], step: Dict[str, Any]) -> None:
         """One write, judged by the gate as any other; the person allowed this flow to make it, so it gets the pass an approval leaves. The program tells a second try by the reference."""
@@ -251,6 +330,17 @@ class FlowBox:
         if code != 0:
             raise StepFailed("flows.why.post", (output or "").strip(), item=f"{where['label']} {where['item']}")
         self._note(name, sent_at=self.clock())
+
+    def _keep_day(self, name: str, flow: Dict[str, Any]) -> None:
+        """One line for the row of mornings: whether that night was fine."""
+        run = self._run_of(name)
+        seen = self.night_of(name, run, flow)
+        n = flowreport.headline(seen["night"]) if seen else {}
+        fine = bool(n) and not (n["causes"] or n["loose"] or n["unseen"])
+        with self._state(name) as state:
+            days = {day: one for day, one in (state.get("days") or {}).items() if day != run["day"]}
+            days[run["day"]] = {"fine": fine, "causes": n.get("causes", 0), "hit": n.get("hit", 0) + n.get("loose", 0)}
+            state["days"] = {day: days[day] for day in sorted(days)[-KEPT:]}
 
     def _trim(self, name: str) -> None:
         folder = runtime_dir(self.root) / "flows" / name
@@ -283,7 +373,18 @@ class FlowBox:
         if op == "again" and run.get("state") == "failed":
             self._start(name, dict(run, state="running", why="", detail="", values={}))
         else:
-            self._start(name, self._fresh(self._hours(now), now, "person"))
+            self._start(name, self._fresh(flows.night(self.timed(flow["on"], self._read()["flows"].get(name, {})), now), now, "person", run))
+        return {"ok": True}
+
+    def set_time(self, name: str, at: Any) -> Dict[str, Any]:
+        """The time of the morning the person of this computer chose; it changes no file of the company and nothing of what was allowed."""
+        flow = flows.find(self.root, name)
+        if flow is None or not flow["on"]:
+            return {"ok": False, "why": "flows.act.gone"}
+        if not sources.clock_ok(at) or not flows.on_ok(dict(flow["on"], at=at)):
+            return {"ok": False, "why": "flows.act.time" if "until" in flow["on"] else "flows.act.clock", "values": {"until": flow["on"].get("until", "")}}
+        with self._state(name) as state:
+            state["at"] = "" if at == flow["on"]["at"] else at
         return {"ok": True}
 
     def page(self) -> List[Dict[str, Any]]:
@@ -298,7 +399,9 @@ class FlowBox:
             for step in flow["steps"]:
                 if step["kind"] == "status":
                     jobs += sum(len(row["names"]) for row in flows.rows(self.root, step))
-            out.append({"name": flow["name"], "title": flow["title"], "why": flow["why"], "values": flow["values"], "steps": [{"id": one["id"], "kind": one["kind"], "use": one["use"]} for one in flow["steps"]], "jobs": jobs,
+            run = state.get("run") or {}
+            out.append({"on": self.timed(flow["on"], state), "days": state.get("days") or {}, "seen": self.night_of(path.stem, run, flow) if run else {},
+                        "name": flow["name"], "title": flow["title"], "why": flow["why"], "values": flow["values"], "steps": [{"id": one["id"], "kind": one["kind"], "use": one["use"]} for one in flow["steps"]], "jobs": jobs,
                         "targets": [{key: one[key] for key in ("connection", "item", "url", "label")} for one in flow["targets"]],
-                        "allowed": "no" if not allowed else "yes" if allowed == flow["digest"] else "changed", "run": state.get("run") or {}, "busy": self.busy()})
+                        "allowed": "no" if not allowed else "yes" if allowed == flow["digest"] else "changed", "run": run, "busy": self.busy()})
         return out

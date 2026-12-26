@@ -1035,74 +1035,124 @@ class Person(BoxCase):
             self.assertEqual([key for key in keys if key not in messages.table(lang)], [])
 
 
-class Causes(BoxCase):
-    """What the report of a flow asks: what became of a failed job."""
+class FlowRun(BoxCase):
+    """The one task a flow opens for a night: a row like the others under the limits of every unattended task, and no event of the watch list."""
 
-    def cause(self, run_id: str = "1") -> Dict[str, Any]:
-        found = self.box.cause_of("orders-prod", NIGHTLY.upper(), run_id, self.box._day(self.clock()))  # noqa: SLF001
-        return dict({key: found[key] for key in ("state", "why", "task")}, file=bool(found["file"]))
+    def setUp(self) -> None:
+        super().setUp()
+        self.woken: List[Tuple[str, str]] = []
+        self.no_wake = ""
+        self.board.wake_why = lambda path, text: self.woken.append((path, text)) or self.no_wake  # type: ignore[attr-defined]
+        self.brief = self.root / "brief.json"
+        self.brief.write_text(json.dumps({"text": "Look at the night", "facts": {"jobs": [{"job": NIGHTLY}]}}), encoding="utf-8")
 
-    def facts(self, run_id: str) -> Tuple[str, ...]:
-        found = self.box.cause_of("orders-prod", NIGHTLY, run_id, self.box._day(self.clock()))  # noqa: SLF001
-        return tuple(found[key] for key in ("state", "task", "day", "run", "step"))
-
-    def write(self, name: str) -> None:
-        (self.root / tasks.TASKS_DIR / name / "RCA.md").write_text("## Root cause\n\nx\n", encoding="utf-8")
-
-    def test_from_the_failure_to_the_delivery(self) -> None:
-        self.assertEqual(self.cause(), {"state": "none", "why": "no_event", "task": "", "file": False})
-        self.fail_job()
-        self.assertEqual(self.cause()["state"], "open")
-        self.decide()
-        event = self.events()[0]
-        name = self.open_task(event)
+    def start(self, key: str = "flow|night|d1", name: str = "night-d1") -> str:
+        event_id = self.box.open_run(key, name, "rca", self.brief)
         self.box.follow()
-        self.assertEqual((self.cause()["state"], self.cause()["task"]), ("open", event["planned"]))
-        self.write(event["planned"])
-        self.assertEqual(self.cause()["state"], "open", "written, not delivered yet")
-        self.open_task(event, deliver=True)
-        self.box.follow()
-        self.assertEqual((self.cause()["state"], self.cause()["why"], self.cause()["file"]), ("found", "", True), name)
-        self.assertEqual(self.cause("99")["state"], "earlier", "another run of the job in the same night: said, not passed off as analysed")
+        return event_id
 
-    def test_a_run_that_was_ended_is_partly_with_a_text_and_none_without(self) -> None:
-        self.fail_job()
-        self.decide()
-        event = self.events()[0]
-        self.open_task(event)
-        self.box.follow()
-        self.clock.now = event["deadline"] + 1
-        self.box.follow()
-        self.assertEqual((self.cause()["state"], self.cause()["why"]), ("none", "deadline"))
-        self.write(event["planned"])
-        self.assertEqual((self.cause()["state"], self.cause()["file"]), ("partly", True))
+    def row(self, event_id: str) -> Dict[str, Any]:
+        return next(one for one in self.events() if one["id"] == event_id)
 
-    def test_what_nobody_looked_at_says_why(self) -> None:
-        self.fail_job()
-        self.decide("notify")
-        self.assertEqual((self.cause()["state"], self.cause()["why"]), ("none", "notify"))
+    def set_task(self, event_id: str, **change: Any) -> None:
+        path = self.root / tasks.TASKS_DIR / self.row(event_id)["planned"] / tasks.STATE_DIR / tasks.STATE_NAME
+        data = dict(json.loads(path.read_text(encoding="utf-8")), **change)
+        path.write_text(json.dumps({key: value for key, value in data.items() if value is not None}), encoding="utf-8")
 
-    def test_a_job_nobody_repaired_has_the_analysis_of_its_failure_before(self) -> None:
-        """Seen in a real run: Super does not start a second task for a job that has one, and the report had no root cause at all."""
+    def waits(self, why: str) -> Dict[str, Any]:
+        return {"why": why, "since": datetime.fromtimestamp(self.clock.now).isoformat()}
+
+    def write(self, event_id: str) -> None:
+        (self.root / tasks.TASKS_DIR / self.row(event_id)["planned"] / "RCA.md").write_text("## Cause: x\n", encoding="utf-8")
+
+    def said(self, event_id: str) -> Tuple[str, str, bool]:
+        found = self.box.outcome(event_id)
+        return found["state"], found["why"], bool(found["file"])
+
+    def test_it_starts_by_itself_with_the_facts_as_a_file_and_is_no_event(self) -> None:
+        self.policy(on=False)
+        event_id = self.start()
+        (made,) = self.board.created
+        self.assertEqual((made["data"]["name"], made["data"]["kind"], made["data"]["text"], made["data"]["attachments"][0]["name"]), ("night-d1", "rca", "Look at the night", "night.json"))
+        self.assertEqual(self.row(event_id)["deadline"], self.clock.now + sources.settings(self.root)["run_minutes"] * 60)
+        self.assertEqual((self.box.page()["events"], self.box.waiting(), self.said(event_id)), ([], [], ("open", "", False)))
+
+    def test_the_same_night_is_not_opened_twice_and_it_takes_a_place_but_no_count_of_the_day(self) -> None:
+        self.policy(at_once=1, tasks_per_day=1)
+        event_id = self.start()
+        self.assertEqual(self.start(), event_id)
         self.fail_job()
         self.decide()
-        first = self.events()[0]
-        self.open_task(first, deliver=True)
-        self.write(first["planned"])
+        self.assertEqual(len(self.board.created), 1, "one at once")
+        self.open_task(self.row(event_id), deliver=True)
         self.box.follow()
-        self.next_day()
-        self.assertEqual(self.cause("77")["state"], "earlier", "events saw nothing of it")
-        analysed = ("earlier", first["planned"], first["day"], "1", str(first["step"]))
-        self.fail_job(step=5)
-        self.assertEqual((len(self.events()), self.events()[0]["run"]), (1, "2"), "its task waits for the person: the failure joins that row")
-        self.assertEqual(self.facts("2"), analysed)
-        data = json.loads((self.root / tasks.TASKS_DIR / first["planned"] / tasks.STATE_DIR / tasks.STATE_NAME).read_text(encoding="utf-8"))
-        (self.root / tasks.TASKS_DIR / first["planned"] / tasks.STATE_DIR / tasks.STATE_NAME).write_text(json.dumps(dict(data, status="closed")), encoding="utf-8")
-        self.next_day()
-        self.fail_job()
-        self.assertEqual((len(self.events()), self.cause("3")["state"]), (2, "open"), "a row of its own, and Super has not chosen yet")
-        self.decide("notify")
-        self.assertEqual(self.facts("3"), analysed)
+        self.box.follow()
+        self.assertEqual(len(self.board.created), 2, "the day's one task is the event's")
+
+    def test_from_the_start_to_the_delivery_and_one_more_round(self) -> None:
+        event_id = self.start()
+        session = self.open_task(self.row(event_id))
+        self.box.follow()
+        self.write(event_id)
+        self.assertEqual(self.said(event_id), ("open", "", True))
+        self.set_task(event_id, deliver={"at": "first"})
+        self.box.follow()
+        self.assertEqual(self.said(event_id), ("found", "", True))
+        self.clock.now += 600
+        self.assertEqual(self.box.run_again(event_id, "two more failed"), "")
+        self.assertEqual([text for _path, text in self.woken], ["two more failed"])
+        mark = unattended.read(self.root, session)
+        self.assertEqual((mark["deadline"], mark["refusals"], mark["ended"]), (self.clock.now + sources.settings(self.root)["run_minutes"] * 60, 0, ""))
+        self.box.follow()
+        self.assertEqual(self.said(event_id)[0], "open", "the delivery that is there is the one of the first round")
+        self.set_task(event_id, deliver=None)
+        self.box.follow()
+        self.assertEqual(self.said(event_id)[0], "open")
+        self.set_task(event_id, deliver={"at": "second"})
+        self.box.follow()
+        self.assertEqual(self.said(event_id)[0], "found")
+
+    def test_a_second_round_that_adds_nothing_ends_too(self) -> None:
+        event_id = self.start()
+        self.open_task(self.row(event_id))
+        self.write(event_id)
+        self.set_task(event_id, deliver={"at": "first"})
+        self.box.follow()
+        self.box.run_again(event_id, "x")
+        self.clock.now += 60
+        self.set_task(event_id, waiting=self.waits("accept"))
+        self.box.follow()
+        self.assertEqual(self.said(event_id)[0], "found")
+
+    def test_an_agent_that_ends_its_turn_without_delivering_is_not_waited_for(self) -> None:
+        event_id = self.start()
+        self.open_task(self.row(event_id))
+        self.box.follow()
+        self.clock.now += 60
+        self.set_task(event_id, waiting=self.waits("stopped"))
+        self.box.follow()
+        self.assertEqual(self.said(event_id), ("none", "stopped", False))
+        self.write(event_id)
+        self.assertEqual(self.said(event_id), ("partly", "stopped", True))
+
+    def test_the_time_limit_a_person_and_a_message_that_does_not_go(self) -> None:
+        event_id = self.start()
+        session = self.open_task(self.row(event_id))
+        self.write(event_id)
+        self.clock.now = self.row(event_id)["deadline"] + 1
+        self.box.follow()
+        self.assertEqual(self.said(event_id), ("partly", "deadline", True))
+        self.no_wake = "the chat is gone"
+        self.assertEqual(self.box.run_again(event_id, "x"), "the chat is gone")
+        self.assertEqual((self.said(event_id), unattended.read(self.root, session)["ended"]), (("partly", "send", True), "stopped"))
+        unattended.clear(self.root, session)
+        self.assertEqual((self.box.run_again(event_id, "x"), len(self.woken)), ("taken", 1), "a person writes there now")
+        self.assertEqual((self.box.run_again("e-999999", "x"), self.box.outcome("e-999999")["why"]), ("gone", "gone"))
+
+    def test_a_brief_that_cannot_be_read_and_a_start_that_is_refused_are_said(self) -> None:
+        self.brief.write_text("{", encoding="utf-8")
+        self.assertEqual(self.said(self.start())[:2], ("none", "create"))
+        self.assertEqual(self.board.created, [])
 
 
 class Http(ServeCase):

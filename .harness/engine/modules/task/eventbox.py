@@ -15,6 +15,7 @@ import re
 import threading
 import time
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 
@@ -28,6 +29,9 @@ LOOKS_KEPT = 7  # the looks that `last7` of an event's facts counts (the line of
 CHOICES = ("start", "notify", "ignore")
 ACTIVE = ("start", "claimed", "started")  # what `follow` has work for
 NEEDS_PERSON = ("held", "notify")
+FLOW = "flow"  # `source` and `by` of a row a flow opened (`open_run`): not an event of the watch list, so the lists, the day's limit and Super leave it alone
+ASKED = ("person", FLOW)  # who may start a row whatever the switch and the watch hours say
+HEAD = "This task was started by the board from an event. Nobody is at the screen: no question will be answered and no call will be approved."
 TURN_FAILURES = ("super_turn", "super_limit")
 
 
@@ -59,7 +63,7 @@ def first_message(event: Dict[str, Any], playbook: str, domain: str = "") -> str
     """The fixed first message of an event's task. It holds no text of the job's error: that is only in the attached event.json."""
     connection, env = printable(event.get("connection")), printable(event.get("env")).upper()
     lines = [
-        "This task was started by the board from an event. Nobody is at the screen: no question will be answered and no call will be approved.",
+        HEAD,
         "",
         "The event (facts the board checked):",
         f"- Source: {printable(event.get('label'))}",
@@ -351,7 +355,7 @@ class EventBox:
         """The hours ended: what has not started waits for the person. A task that runs goes on to its own deadline."""
         with self._state() as data:
             for event in data["events"]:
-                if (event["state"] == "new" and not event.get("turn")) or (event["state"] == "start" and event.get("by") != "person"):
+                if (event["state"] == "new" and not event.get("turn")) or (event["state"] == "start" and event.get("by") not in ASKED):
                     self._hold(event, "hours", now)
 
     def _open_super(self) -> None:
@@ -403,7 +407,7 @@ class EventBox:
                 self._hold(event, why, now)
                 return
         if event["state"] == "started":
-            if task is not None and task.get("deliver"):
+            if task is not None and self._delivered(event, task):
                 event.update(state="done", changed_at=now)
                 return
             if not path or (task is not None and task.get("status") != "open"):  # closed or taken away by the person
@@ -416,6 +420,8 @@ class EventBox:
             ended = "stopped"
         elif not ended and record and record["refusals"] >= record["limit"]:
             ended = "refusals"
+        if not ended and event["source"] == FLOW and self._waits(event, task) == "stopped":  # it ended its turn and delivered nothing: the flow waits for nobody
+            ended = "stopped"
         if not ended and now >= event["deadline"]:
             ended = "deadline"
         if not ended:
@@ -425,6 +431,20 @@ class EventBox:
         if ended in ("deadline", "refusals") and task is not None and self.board.link.chat_of(path).get("bound"):
             stop.append(event["task"])
         self._hold(event, ended, now, record)
+
+    @staticmethod
+    def _waits(event: Dict[str, Any], task: Optional[Dict[str, Any]]) -> str:
+        """Why the task waits since this round of the row began ("" : it works, or the mark is of the round before)."""
+        waits = (task or {}).get("waiting")
+        try:
+            return str(waits.get("why") or "") if isinstance(waits, dict) and datetime.fromisoformat(str(waits.get("since"))).timestamp() > event["claimed_at"] else ""
+        except (TypeError, ValueError):
+            return ""
+
+    def _delivered(self, event: Dict[str, Any], task: Dict[str, Any]) -> bool:
+        """Is this round delivered? In a second round (`run_again`) the delivery of the first one is there until the agent begins, and comes back as it was when the agent had nothing to add."""
+        found = task.get("deliver")
+        return bool(found) and (str(found.get("at")) != event.get("before") or self._waits(event, task) == "accept")
 
     def _hold(self, event: Dict[str, Any], why: str, now: float, record: Optional[Dict[str, Any]] = None, error: str = "") -> None:
         if why == "create":
@@ -488,7 +508,7 @@ class EventBox:
         """The next queued row that may start, written as `claimed` before any chat is made: (the row, its domain)."""
         settings = sources.settings(self.root)
         with self._state() as data:
-            queued = sorted((one for one in data["events"] if one["state"] == "start" and (settings["on"] or one.get("by") == "person")), key=_queue_order)
+            queued = sorted((one for one in data["events"] if one["state"] == "start" and (settings["on"] or one.get("by") in ASKED)), key=_queue_order)
             if not queued or self._running(data, now) >= settings["at_once"]:
                 return None
             rows = sources.watch_rows(self.root)
@@ -496,6 +516,8 @@ class EventBox:
                 return None
             declared = sources.declared(self.root)
             for event in queued:
+                if event["source"] == FLOW:
+                    return self._claimed(event, event["planned"], settings, now), ""
                 row = next((row for row in rows if row["ok"] and event["key"].startswith(row["key"] + "|") and event["name"].casefold() in {name.casefold() for name in row["names"]}), None)
                 spec = declared.get(event["source"])
                 if row is None or spec is None:
@@ -511,37 +533,49 @@ class EventBox:
                     data["claims"] = {"day": self._day(now), "n": self._used(data, now) + 1}
                 if event.get("playbook") not in spec["playbooks"]:
                     event["playbook"] = spec["playbooks"][0]
-                kept = [path.stem for path in tasklife.start_file(self.root, "any").parent.glob("*.json")]  # a name an earlier run still waits under is taken: a late chat of it never meets the new mark
-                taken = {one.lower() for one in (*chatnew.known_names(self.root), *self.board.link.waiting_names(), *kept)}
-                name = task_name(event["name"], _number(event))
-                if name in taken:
-                    name = chatnew.free_name(name, taken)
-                self._mine.add(event["id"])
-                event.update(state="claimed", claimed_at=now, deadline=now + settings["run_minutes"] * 60, planned=name, task="", session="", kind=str(spec["kind"]), why="", error="", changed_at=now,
-                             looked={"run": event["run"], "step": event["step"], "day": self._day(now)})  # the failure the task gets: a later one of the job joins this row and changes its own facts
-                for old in ("taken", "refused", "calls"):  # what an earlier run of this row left
-                    event.pop(old, None)
-                return dict(event, limit=settings["refusals"]), row["domain"]
+                event["kind"] = str(spec["kind"])
+                return self._claimed(event, task_name(event["name"], _number(event)), settings, now), row["domain"]
         return None
 
+    def _claimed(self, event: Dict[str, Any], name: str, settings: Dict[str, Any], now: float) -> Dict[str, Any]:
+        """Write the row as `claimed` under a task name nobody has: what `_create` needs."""
+        kept = [path.stem for path in tasklife.start_file(self.root, "any").parent.glob("*.json")]  # a name an earlier run still waits under is taken: a late chat of it never meets the new mark
+        taken = {one.lower() for one in (*chatnew.known_names(self.root), *self.board.link.waiting_names(), *kept)}
+        self._mine.add(event["id"])
+        event.update(state="claimed", claimed_at=now, deadline=now + settings["run_minutes"] * 60, planned=chatnew.free_name(name, taken) if name in taken else name, task="", session="", why="", error="", changed_at=now)
+        for old in ("taken", "refused", "calls", "before"):  # what an earlier run of this row left
+            event.pop(old, None)
+        return dict(event, limit=settings["refusals"])
+
     def _create(self, event: Dict[str, Any], domain: str) -> None:
+        if event["source"] == FLOW:
+            try:
+                brief = json.loads(Path(event["brief"]).read_text(encoding="utf-8"))
+            except (OSError, ValueError) as error:
+                return self._not_made(event, type(error).__name__)
+            return self._ask(event, brief["text"], brief["facts"], "night.json")
         facts = {"event": event["id"], **{key: event[key] for key in ("source", "label", "connection", "env", "name", "run", "at", "step", "message", "count", "seen_at")}}
-        data = {"step": "act", "name": event["planned"], "kind": event["kind"], "text": first_message(event, event["playbook"], domain), "lang": "en",
-                "attachments": [{"name": "event.json", "type": "application/json", "data": base64.b64encode(json.dumps(facts, ensure_ascii=False, indent=2).encode("utf-8", "replace")).decode("ascii")}]}
+        self._ask(event, first_message(event, event["playbook"], domain), facts, "event.json")
+
+    def _ask(self, event: Dict[str, Any], words: str, facts: Dict[str, Any], file: str) -> None:
+        data = {"step": "act", "name": event["planned"], "kind": event["kind"], "text": words, "lang": "en",
+                "attachments": [{"name": file, "type": "application/json", "data": base64.b64encode(json.dumps(facts, ensure_ascii=False, indent=2).encode("utf-8", "replace")).decode("ascii")}]}
         try:
             self.board.create(data, unattended={"event": event["id"], "deadline": event["deadline"], "limit": event["limit"]})
         except Exception as error:  # noqa: BLE001 - no chat: the row says why and offers Start
-            with self._state() as state:
-                found = self._find(state, event["id"])
-                if found is not None and found["state"] == "claimed":
-                    self._hold(found, "create", self.clock(), error=(str(error) or type(error).__name__)[: sources.DETAIL_CHARS])
-            return
+            return self._not_made(event, str(error) or type(error).__name__)
         hub = getattr(self.board, "hub", None)
         if hub is not None:
             try:
                 hub.touch("")
             except Exception:  # noqa: BLE001 - the pages learn of it at their next look
                 pass
+
+    def _not_made(self, event: Dict[str, Any], error: str) -> None:
+        with self._state() as state:
+            found = self._find(state, event["id"])
+            if found is not None and found["state"] == "claimed":
+                self._hold(found, "create", self.clock(), error=error[: sources.DETAIL_CHARS])
 
     @staticmethod
     def _find(data: Dict[str, Any], event_id: str) -> Optional[Dict[str, Any]]:
@@ -769,7 +803,7 @@ class EventBox:
             data = json.loads(json.dumps(self._data))  # the views note what they find on a row: never on the kept one
         busy = {one.get("key") for one in data["events"] if self._busy(one)}
         running = self._running(data, now)
-        events = [self._row_view(one, busy, settings["on"], running >= settings["at_once"]) for one in sorted(data["events"], key=lambda one: (one.get("seen_at") or 0, _number(one)), reverse=True)]
+        events = [self._row_view(one, busy, settings["on"], running >= settings["at_once"]) for one in sorted((one for one in data["events"] if one["source"] != FLOW), key=lambda one: (one.get("seen_at") or 0, _number(one)), reverse=True)]
         hours = sources.hours(settings, now)
         today = hours.day
         return {
@@ -780,52 +814,62 @@ class EventBox:
             "waiting_super": sum(1 for one in events if one["state"] == "new"), "list_keep": settings["list_keep"],
         }
 
-    def cause_of(self, connection: str, name: str, run: str, day: str) -> Dict[str, Any]:
-        """What became of a failed job, for a report: `{"state", "why", "task", "file", "day", "step", "run"}`. `found`: its task wrote RCA.md and delivered; `partly`: it wrote one and was ended before it
-        delivered; `open`: it is still being looked at; `earlier`: not looked at, but a run of the same job that failed before was (`day`, `step` and `run` are that one's: a job nobody has repaired
-        fails every night, and Super does not ask for the same work twice); `none`. `why`: what held it, or what was chosen (`no_event`, `no_file`). The row is the one of this run, or the night's newest of the job."""
-        with self._mutex:
-            events = [json.loads(json.dumps(one)) for one in self._data["events"] if one.get("connection") == connection and one["name"].casefold() == name.casefold()]
-        event = next((one for one in reversed(events) if run and str(one.get("run")) == run), None) or next((one for one in reversed(events) if one.get("day") == day), None)
-        if event is None:
-            return self._before(events, None) or self._cause("none", "no_event", None, "", "")
-        path, written = self._analysis(event)
-        state = event["state"]
-        if state == "done":
-            found = "found" if written else "none"
-        elif state in ("claimed", "started") or (state in ("new", "start") and sources.settings(self.root)["on"] and self._hours(self.clock()).open):
-            found = "open"
-        else:
-            found = "partly" if written else "none"
-        why = "" if found in ("found", "open") else str(event.get("why") or ("no_file" if state == "done" else state))
-        if found == "found" and run and run != str((event.get("looked") or event).get("run")):
-            found = "earlier"  # the job failed again after its task began: the analysis is not of this failure
-        return found == "none" and self._before(events, event) or self._cause(found, why, event, path, written)
+    # -- the one task of a night (`flowbox`) --
 
-    def _analysis(self, event: Dict[str, Any]) -> Tuple[str, str]:
-        """(the folder of the event's task, its RCA.md when it wrote one)."""
+    def open_run(self, key: str, name: str, kind: str, brief: Path) -> str:
+        """A row for a flow: its task starts at the next pass, under the limits of every unattended task (the time, the refusals, how many run at once), not under the day's count of the events.
+        `brief`: a file with `{"text", "facts"}`, the first message and what goes with it. A row of this key that is still under way is that row. Returns its id."""
+        now = self.clock()
+        with self._state() as data:
+            there = next((one for one in reversed(data["events"]) if one.get("key") == key and one["state"] in ACTIVE), None)
+            if there is not None:
+                return str(there["id"])
+            number = int(data["next"])
+            data["next"] = number + 1
+            data["events"].append({"id": f"e-{number:06d}", "key": key, "source": FLOW, "by": FLOW, "name": name, "planned": name, "kind": kind, "brief": str(brief), "state": "start", "why": "", "error": "", "task": "", "session": "",
+                                   "claimed_at": 0, "deadline": 0, "seen_at": now, "day": self._day(now), "changed_at": now})
+            self._trim(data, sources.settings(self.root)["list_keep"], self._day(now), now)
+        return f"e-{number:06d}"
+
+    def run_again(self, event_id: str, text: str) -> str:
+        """One more message into the chat of a flow's task, with a time limit of its own. Returns why it did not go ("" when it went): `taken` (a person writes there), `gone`, or what the board says."""
+        now = self.clock()
+        event = self._find(self._data, event_id)
+        path, task = self._task(event) if event is not None else ("", None)
+        if event is None or not path or task is None or task.get("status") != "open":
+            return "gone"
+        self._mark(event)
+        limit = now + sources.settings(self.root)["run_minutes"] * 60
+        if event.get("taken") or not event.get("session") or not unattended.again(self.root, event["session"], limit, now):
+            return "taken"
+        with self._state() as data:
+            self._find(data, event_id).update(state="started", task=Path(path).name, session=event["session"], claimed_at=now, deadline=limit, before=str((task.get("deliver") or {}).get("at") or ""), why="", error="", changed_at=now)
+        why = self.board.wake_why(path, text)
+        if why:
+            with self._state() as data:
+                self._hold(self._find(data, event_id), "send", now, error=why[: sources.DETAIL_CHARS])
+            unattended.end(self.root, event["session"], "stopped", now)
+        return why
+
+    def outcome(self, event_id: str) -> Dict[str, Any]:
+        """What became of a flow's task: `{"state", "why", "task", "file"}`. `open`: it is on its way; `found`: it wrote RCA.md and delivered; `partly`: it wrote one and did not deliver, or a person has
+        taken the chat over before it did; `none`."""
+        with self._mutex:
+            event = json.loads(json.dumps(self._find(self._data, event_id)))
+        if event is None:
+            return {"state": "none", "why": "gone", "task": "", "file": ""}
         path = self._task(event)[0]
         file = self.root / path / "RCA.md" if path else None
-        return path, str(file) if file is not None and file.is_file() else ""
-
-    @staticmethod
-    def _cause(state: str, why: str, event: Optional[Dict[str, Any]], path: str, file: str) -> Dict[str, Any]:
-        event = dict(event or {}, **((event or {}).get("looked") or {}))
-        return {"state": state, "why": why, "task": Path(path).name if path else "", "file": file, "day": str(event.get("day") or ""), "step": str(event.get("step") or ""), "run": str(event.get("run") or "")}
-
-    def _before(self, events: List[Dict[str, Any]], event: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-        """The newest delivered analysis among the job's rows before this one."""
-        for one in reversed(events[:events.index(event)] if event is not None else events):
-            path, written = self._analysis(one) if one["state"] == "done" else ("", "")
-            if written:
-                return self._cause("earlier", "", one, path, written)
-        return None
+        written = str(file) if file is not None and file.is_file() else ""
+        taken = bool(event.get("taken")) and event["state"] != "done"  # the flow does not wait for a person
+        state = "open" if event["state"] in ACTIVE and not taken else "none" if not written else "found" if event["state"] == "done" else "partly"
+        return {"state": state, "why": "" if state in ("open", "found") else "taken" if taken else str(event.get("why") or "no_file"), "task": Path(path).name if path else "", "file": written}
 
     def brief(self) -> Dict[str, Any]:
         """The small object of the Super page (`boardtopics.super_view`): the switch, the events of today and how many rows want the person."""
         today = self._day(self.clock())
         with self._mutex:
-            events = [dict(one) for one in self._data["events"]]
+            events = [dict(one) for one in self._data["events"] if one.get("source") != FLOW]
         need = 0
         for event in events:
             if event["state"] in NEEDS_PERSON or (event["state"] == "done" and not self._handled(event)):

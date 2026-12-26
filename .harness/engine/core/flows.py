@@ -1,7 +1,7 @@
 """Flows of the company: `company/flows/<name>.json`, read and checked. A flow is a fixed list of steps the board runs by itself; nobody chooses the next one and no step holds a script.
 
 A step says which part it uses. A part is `<pack>/<source>` (a source that answers `status`, `core/sources.py`), `<pack>/report-post` (the pack's `provides.report_post`) or one of the
-harness's own: `harness/causes` (the root causes the night's tasks found) and `harness/render` (the report). This module knows no tool: it asks the packs. What a step gives has a type
+harness's own: `harness/investigate` (one task that looks into everything that went wrong) and `harness/render` (the report). This module knows no tool: it asks the packs. What a step gives has a type
 (`GIVES`), and a step may only take what an earlier one gives (`TAKES`), so a flow that cannot run is refused before it starts.
 
 A flow that writes outside runs only when the person of this computer allowed it, and only as it was then: `digest` covers the file, its template and the connection it writes with. The file
@@ -13,8 +13,9 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
 from . import connections, sources, targets, toolpacks
 
@@ -24,15 +25,15 @@ STEP_ID = re.compile(r"^[a-z][a-z0-9_-]{0,30}$")
 STEPS_MAX = 20
 TITLE_CHARS = 100
 KEYS = {"name", "title", "on", "steps"}
-STARTS = {"hours": ("end",)}  # what starts a flow by itself
-GIVES = {"status": "runs", "causes": "causes", "render": "report", "post": "posted"}
+ON_KEYS = {"at", "from", "until"}  # every day at `at`; the night it looks at began at `from`; a job that has not ended is waited for until `until` (optional: not waited for)
+GIVES = {"status": "runs", "investigate": "causes", "render": "report", "post": "posted"}
 TAKES = {  # kind of step -> input -> (the type of an earlier step's result, or "text" / "names" for a plain value; must it be there)
     "status": {"connection": ("text", False), "names": ("names", False)},
-    "causes": {"runs": ("runs", True)},
+    "investigate": {"runs": ("runs", True)},
     "render": {"runs": ("runs", True), "causes": ("causes", False), "template": ("text", False)},
     "post": {"connection": ("text", True), "item": ("text", True), "file": ("report", True)},
 }
-OWN = {"harness/causes": "causes", "harness/render": "render"}
+OWN = {"harness/investigate": "investigate", "harness/render": "render"}
 POST = "report-post"
 
 
@@ -45,6 +46,52 @@ class FlowError(Exception):
 def folder(root: Path) -> Optional[Path]:
     company = targets.company_folder(root)
     return company / FOLDER if company is not None else None
+
+
+def clock(text: str) -> int:
+    """Minutes since midnight of an `HH:MM`."""
+    return int(text[:2]) * 60 + int(text[3:])
+
+
+def _after(begin: str, end: str) -> int:
+    """How many minutes `end` comes after `begin`, over midnight when it must."""
+    return (clock(end) - clock(begin)) % 1440
+
+
+def on_ok(on: Any) -> bool:
+    """`{"at": "07:30", "from": "22:00", "until": "09:30"}`: `until` comes after `at` and before the next night begins."""
+    if not isinstance(on, dict) or set(on) - ON_KEYS or not {"at", "from"} <= set(on) or not all(sources.clock_ok(one) for one in on.values()) or on["at"] == on["from"]:
+        return False
+    return "until" not in on or 0 < _after(on["at"], on["until"]) < _after(on["at"], on["from"])
+
+
+class Night(NamedTuple):
+    """One night of a flow, by this computer's clock."""
+
+    day: str  # the date of its morning: the name of the run
+    since: float
+    at: float
+    until: float  # `at` itself when nothing is waited for
+
+
+def night(on: Dict[str, str], now: float) -> Night:
+    """The night a run that begins now looks at: today's, also before its `at`; yesterday's when today's has not begun."""
+    moment = datetime.fromtimestamp(now)
+    for back in (0, 1):
+        morning = datetime.combine(moment.date() - timedelta(days=back), datetime.min.time())
+        at = morning + timedelta(minutes=clock(on["at"]))
+        since = morning + timedelta(minutes=clock(on["from"])) - (timedelta(days=1) if clock(on["from"]) > clock(on["at"]) else timedelta(0))
+        until = morning + timedelta(minutes=clock(on.get("until", on["at"]))) + (timedelta(days=1) if clock(on.get("until", on["at"])) < clock(on["at"]) else timedelta(0))
+        if since.timestamp() <= now:
+            break
+    return Night(morning.date().isoformat(), since.timestamp(), at.timestamp(), until.timestamp())
+
+
+def playbook(root: Path, flow: Dict[str, Any], step: Dict[str, Any], declared: Optional[Dict[str, Dict[str, Any]]] = None) -> Dict[str, str]:
+    """`{"kind", "skill"}` of the task an `investigate` step opens: what the first source it takes its jobs from declares. Empty: that source says nothing of it."""
+    declared = sources.declared(root) if declared is None else declared
+    used = [one["use"] for one in flow["steps"] if one["id"] in step["with"]["runs"]]
+    return next(({"kind": str(spec["kind"]), "skill": str(spec["playbooks"][0])} for spec in (declared.get(use) or {} for use in used) if spec.get("playbooks")), {})
 
 
 def files(root: Path) -> List[Path]:
@@ -145,8 +192,8 @@ def _template(root: Path, name: str) -> Path:
 
 
 def load(root: Path, path: Path) -> Dict[str, Any]:
-    """`{"name", "title", "steps", "targets", "digest", "why", "values"}`; `why` is a message key when the flow cannot run, with the values of the message."""
-    out: Dict[str, Any] = {"name": path.stem, "title": path.stem, "steps": [], "targets": [], "digest": "", "why": "", "values": {}}
+    """`{"name", "title", "on", "steps", "targets", "digest", "why", "values"}`; `why` is a message key when the flow cannot run, with the values of the message."""
+    out: Dict[str, Any] = {"name": path.stem, "title": path.stem, "steps": [], "targets": [], "digest": "", "why": "", "values": {}, "on": {}}
     try:
         try:
             raw = path.read_bytes()
@@ -160,8 +207,9 @@ def load(root: Path, path: Path) -> Dict[str, Any]:
             raise FlowError("flows.bad.form", known=", ".join(sorted(KEYS)))
         out["title"] = title
         on = data.get("on")
-        if not isinstance(on, dict) or len(on) != 1 or any(key not in STARTS or value not in STARTS[key] for key, value in on.items()):
+        if not on_ok(on):
             raise FlowError("flows.bad.on")
+        out["on"] = dict(on)
         listed = data.get("steps")
         if not isinstance(listed, list) or not 1 <= len(listed) <= STEPS_MAX:
             raise FlowError("flows.bad.steps", most=STEPS_MAX)
@@ -180,6 +228,10 @@ def load(root: Path, path: Path) -> Dict[str, Any]:
                 out["targets"].append(where)
                 mark.append(json.dumps([where["connection"], where["item"], where["fields"], where["spec"]["command"], where["spec"]["attach"]], sort_keys=True).encode("utf-8"))
             out["steps"].append(step)
+            if step["kind"] == "investigate" and sum(one["kind"] == "investigate" for one in out["steps"]) > 1:
+                raise FlowError("flows.bad.twice", step=step["id"])
+            if step["kind"] == "investigate" and not playbook(root, out, step, declared):
+                raise FlowError("flows.bad.noskill", step=step["id"])
         out["digest"] = hashlib.sha256(b"\0".join(hashlib.sha256(one).digest() for one in mark)).hexdigest()
     except FlowError as error:
         out.update(why=error.key, values=error.values, steps=[], targets=[], digest="")

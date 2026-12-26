@@ -72,10 +72,4 @@
 .tk-sc.ev-mark-chip{cursor:default}
 .me-lead:has(~ :not([hidden]):not(.lv-unfold)){margin-bottom:6px}
 
-/* Settings, Preference: the Events pick and its line. */
-.ev-switch{margin-top:14px}
-.ev-switch p.sub{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:6px 0 0}
-.ev-switch p.sub.hot{color:var(--hot)}
-.ev-switch .ev-hours{margin:18px 0 0}
-.ev-times{display:flex;align-items:center;gap:10px;color:var(--faint)}
-.ev-times .wz-in{width:auto}
+

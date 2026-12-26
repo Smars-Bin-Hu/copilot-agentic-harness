@@ -95,20 +95,15 @@ class Marks(Watched):
 
 
 class Settings(Watched):
-    """Settings, Automation: the Events pick and the line under it (`view.switch` of /api/events)."""
+    """The switch of the night watch and the line under it (`view.switch` of /api/events)."""
 
     def pick(self):
         return eventpage.full(self.box)["view"]["switch"]
 
-    def test_c1_the_pick_has_a_place_of_its_own_and_calls_the_switch(self) -> None:
+    def test_c1_settings_holds_no_automation_and_the_switch_still_answers(self) -> None:
         script = (WEB / "settings.js").read_text(encoding="utf-8")
-        you = script[script.index("function youSection("):]
-        self.assertNotIn("eventsPick", you[: you.index("\n      }\n")])
-        self.assertIn("env.inside([eventsPick(env), FLOWS.part(env.live)]);", script)
-        self.assertIn('const SECTIONS = ["you", "computer", "packs", "connections", "automation"];', script)
-        self.assertIn("WIZARD.seg(words.label, [true, false], words.on", script)
-        self.assertIn('ACTIONS.call("/api/events/switch", {on})', script)
-        self.assertIn("mount, seg,", (WEB / "wizard.js").read_text(encoding="utf-8"))
+        for gone in ("eventsPick", "FLOWS", "/api/events/switch", "automation"):  # 2.0: Automation is a page of its own from the top bar (auto.js); the night watch is off and has no switch on a page
+            self.assertNotIn(gone, script)
         self.assertEqual((self.pick()["label"], self.pick()["on"], self.pick()["can"]), (say("events.ui.title"), True, True))
 
     def test_c2_the_line_says_what_is_watched_on_and_off(self) -> None:
@@ -126,9 +121,6 @@ class Settings(Watched):
             with mock.patch.object(self.box, "_cannot", return_value=why):
                 found = self.pick()
             self.assertEqual((found["can"], found["hot"], found["line"], found["fix"]), (False, True, say("events.switch.not_ready", why=say(why)), fix))
-        script = (WEB / "settings.js").read_text(encoding="utf-8")
-        self.assertIn("if (!words.can) pick.firstChild.disabled = true;", script)
-        self.assertIn("env.jump(words.fix.sec)", script)
 
     def test_c4_a_switch_that_is_refused_answers_with_words_and_one_that_goes_on_brings_the_chip(self) -> None:
         self.policy(on=False)
@@ -172,9 +164,7 @@ class NightOnTheScreens(Watched):
             self.assertEqual((view["switch"]["hours"]["from"], view["switch"]["hours"]["to"]), ("22:00", "08:00"))
         self.assertEqual(eventpage.refusal(self.box.set_hours("25:00", "08:00"))["text"], say("events.switch.hours"))
 
-    def test_the_settings_page_sends_both_times_and_shows_a_refusal(self) -> None:
-        code = (WEB / "settings.js").read_text(encoding="utf-8")
-        self.assertIn('ACTIONS.call("/api/events/switch", {from: from.value, to: to.value})', code)
+    def test_the_board_answers_a_wrong_time_with_words(self) -> None:
         self.assertIn("eventpage.refusal(board.eventbox.set_hours(", Path(boardserve.__file__).read_text(encoding="utf-8"))
 
 

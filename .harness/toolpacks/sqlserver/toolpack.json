@@ -26,7 +26,9 @@
       "type": "sqlserver",
       "query": "sources/job-status.sql",
       "command": "sqlcmd -S {host},{port} {auth} -C -b -x -y 0 -d msdb -i \"{file}\"",
-      "limit": 50
+      "limit": 50,
+      "kind": "rca",
+      "playbooks": ["sqlserver-job-rca"]
     }
   },
   "company_files": [

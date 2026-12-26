@@ -490,7 +490,7 @@ class JobWatchTests(HarnessTestCase):
     def test_the_live_answer_comes_again_when_a_job_changed_and_the_chat_did_not(self) -> None:
         row = {"state": "quiet", "state_why": "idle", "state_v": 7, "watch": [{"id": "w1", "looks": 1}]}
         link = types.SimpleNamespace(live=lambda task, rev, have: {"rev": "c1:3", "same": True} if rev == "c1:3" else {"rev": "c1:3", "items": []})
-        stub = types.SimpleNamespace(link=link, row_name=lambda task: TASK, peek_row=lambda name: row)
+        stub = types.SimpleNamespace(link=link, row_name=lambda task: TASK, peek_row=lambda name: row, with_event_head=lambda task, answer: answer)
         ask = lambda rev: boardserve.Board.live_answer(stub, TASK, rev, 5)
         first = ask("")
         self.assertEqual(first["row"]["watch"], row["watch"])

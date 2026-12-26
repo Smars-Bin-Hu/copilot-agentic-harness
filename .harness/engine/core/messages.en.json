@@ -7710,6 +7710,8 @@
   "settings.p.computer": "This computer",
   "settings.p.packs": "Knowledge & packs",
   "settings.p.connections": "Connections",
+  "settings.p.automation": "Automation",
+  "settings.p.automation.tip": "What the board does by itself on this computer, with nobody at the screen.",
   "settings.p.older": "Older copy",
   "settings.p.storage": "Storage",
   "settings.storage.title": "Storage · old records",

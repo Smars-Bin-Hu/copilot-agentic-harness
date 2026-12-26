@@ -285,7 +285,7 @@ There is no key for the autorun spend limit and none for parallel autorun (`auto
 | target.json | `refused_paths` | The paths that cannot be written back, and that the agent cannot write directly either |
 | target.json | `protected_branches` | (1.9.4) Branches the agent never pushes to and promote never writes to: git-style globs, case does not matter, default `main`, `master`, `develop`, `release/*`; `repos.<name>.protected_branches` replaces the list for one repository |
 | target.json | `git_timeout_seconds` | The timeout of every git command |
-| events.json | `on` | Event-driven mode on this computer: the board looks at the watch list and events open unattended tasks. Off as shipped; switch it in Settings (it is kept in `events.override.json`) |
+| events.json | `on` | Event-driven mode on this computer: the board looks at the watch list and events open unattended tasks. Off as shipped; switch it in Settings, Automation (it is kept in `events.override.json`) |
 | events.json | `from` | When the watch hours begin, `HH:MM` by this computer's clock (as shipped 22:00) |
 | events.json | `to` | When they end (as shipped 08:00; earlier than `from` means over midnight). The same time twice is the whole day. Outside them no source is looked at and no task starts by itself; a failure the board did not watch is listed with a Start button. The computer has to be awake and the board running |
 | events.json | `every_seconds` | How often each row of the watch list is looked at within the watch hours |

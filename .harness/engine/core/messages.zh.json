@@ -7710,6 +7710,8 @@
   "settings.p.computer": "这台电脑",
   "settings.p.packs": "知识库和工具包",
   "settings.p.connections": "连接",
+  "settings.p.automation": "自动化",
+  "settings.p.automation.tip": "没有人在屏幕前时，看板在这台电脑上自己做的事。",
   "settings.p.older": "旧副本",
   "settings.p.storage": "存储",
   "settings.storage.title": "存储 · 旧记录",

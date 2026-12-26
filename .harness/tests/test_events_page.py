@@ -104,7 +104,7 @@ class Settings(Watched):
         script = (WEB / "settings.js").read_text(encoding="utf-8")
         you = script[script.index("function youSection("):]
         self.assertNotIn("eventsPick", you[: you.index("\n      }\n")])
-        self.assertIn("env.inside([eventsPick(env)]);", script)
+        self.assertIn("env.inside([eventsPick(env), FLOWS.part(env.live)]);", script)
         self.assertIn('const SECTIONS = ["you", "computer", "packs", "connections", "automation"];', script)
         self.assertIn("WIZARD.seg(words.label, [true, false], words.on", script)
         self.assertIn('ACTIONS.call("/api/events/switch", {on})', script)

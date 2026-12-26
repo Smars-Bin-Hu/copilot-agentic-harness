@@ -86,12 +86,14 @@ A knowledge base domain named in the first message, and a source file of an obje
 
 ## RCA.md
 
-- **Root cause**: the failing step and statement, and why. Say what is proven and what is inferred.
-- **Evidence**: each query and what it returned.
-- **Where the event's facts did not match** what the server says.
-- **Not checked**, and why (no permission, history gone).
-- **Waits for a person**.
-- **Refused calls** (or "none").
+Its parts, each a `##` heading with exactly these words, in this order. A report for colleagues may copy the first two as they are: write them so that somebody who reads nothing else knows why the job failed and what to do.
+
+- `## Root cause`: the failing step and statement, and why. Say what is proven and what is inferred. Short; the proof goes under Evidence.
+- `## Next steps`: a list, the first thing first. Each line: who (the job's owner, the data owner, the DBA), what to do, and how to see that it worked. No step is "investigate further" without what to look at. Nothing here is done by you.
+- `## Evidence`: each query and what it returned.
+- `## Where the event's facts did not match`: what the server says.
+- `## Not checked`: and why (no permission, history gone).
+- `## Refused calls` (or "none").
 
 ## Then, in this order
 

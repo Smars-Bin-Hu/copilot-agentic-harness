@@ -362,7 +362,7 @@ def ticket_notes(root: Path) -> Dict[str, Dict[str, Any]]:
 
 
 def report_post(root: Path, type_name: str) -> Optional[Dict[str, str]]:
-    """The pack that is on and posts a report on an item of a connection of this type: `{"pack", "command", "attach", "id"}` (`id`: the pattern of an item's id), or None."""
+    """The pack that is on and posts a report on an item of a connection of this type: `{"pack", "command", "attach", "id", "url", "label"}` (`id`: the pattern of an item's id; `url`, `label`: of its link), or None."""
     packs = active(root)
     for name in _order(root, packs):
         manifest = packs[name]["manifest"]
@@ -373,7 +373,7 @@ def report_post(root: Path, type_name: str) -> Optional[Dict[str, str]]:
         for prefix in spec["links"]:
             link = links.get(prefix) if isinstance(prefix, str) else None
             if isinstance(link, dict) and link.get("type") == type_name:
-                return {"pack": name, "command": spec["command"], "attach": str(spec.get("attach") or ""), "id": str(link.get("id") or r"\d+")}
+                return {"pack": name, "command": spec["command"], "attach": str(spec.get("attach") or ""), "id": str(link.get("id") or r"\d+"), "url": str(link.get("url") or ""), "label": str(link.get("label") or prefix)}
     return None
 
 

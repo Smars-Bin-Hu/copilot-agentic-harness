@@ -88,6 +88,8 @@ def super_view(board: Any) -> Dict[str, Any]:
             marks = None
         if marks is not None:
             view["eventui"] = marks
+    if getattr(board, "flowbox", None) is not None:
+        view["flows"] = board.flowbox.version  # Settings, Automation reads its flows again when it moves
     return view
 
 
@@ -162,14 +164,14 @@ class Side:
         self.lags: "deque[Dict[str, Any]]" = deque(maxlen=64)  # per new note: when the work saw the item, when its topic was ready, when a reader was sent it (`lag`)
 
     def mark(self) -> Tuple[Any, str, int]:
-        """(the hub's number, the chats' pulse, the event inbox's number): all from memory."""
+        """(the hub's number, the chats' pulse, the numbers of the event inbox and of the flows): all from memory."""
         hub = getattr(self.board, "hub", None)
         seq = hub.current()["seq"] if hub is not None else 0
         try:
             pulse = self.board.link.pulse()
         except Exception:  # noqa: BLE001
             pulse = ""
-        return seq, pulse, getattr(getattr(self.board, "eventbox", None), "version", 0)
+        return seq, pulse, tuple(getattr(getattr(self.board, one, None), "version", 0) for one in ("eventbox", "flowbox"))
 
     def current(self) -> Tuple[int, int, Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
         """(the queue's number, the talk's number, the queue, the talk). Worked out here when due; the readers that come together share one work."""

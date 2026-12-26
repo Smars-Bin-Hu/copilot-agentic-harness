@@ -1035,7 +1035,62 @@ class Person(BoxCase):
             self.assertEqual([key for key in keys if key not in messages.table(lang)], [])
 
 
+class Causes(BoxCase):
+    """What the report of a flow asks: what became of a failed job."""
+
+    def cause(self, run_id: str = "1") -> Dict[str, Any]:
+        found = self.box.cause_of("orders-prod", NIGHTLY.upper(), run_id, self.box._day(self.clock()))  # noqa: SLF001
+        return dict(found, file=bool(found["file"]))
+
+    def write(self, name: str) -> None:
+        (self.root / tasks.TASKS_DIR / name / "RCA.md").write_text("## Root cause\n\nx\n", encoding="utf-8")
+
+    def test_from_the_failure_to_the_delivery(self) -> None:
+        self.assertEqual(self.cause(), {"state": "none", "why": "no_event", "task": "", "file": False})
+        self.fail_job()
+        self.assertEqual(self.cause()["state"], "open")
+        self.decide()
+        event = self.events()[0]
+        name = self.open_task(event)
+        self.box.follow()
+        self.assertEqual((self.cause()["state"], self.cause()["task"]), ("open", event["planned"]))
+        self.write(event["planned"])
+        self.assertEqual(self.cause()["state"], "open", "written, not delivered yet")
+        self.open_task(event, deliver=True)
+        self.box.follow()
+        self.assertEqual((self.cause()["state"], self.cause()["why"], self.cause()["file"]), ("found", "", True), name)
+        self.assertEqual(self.cause("99")["state"], "found", "another run of the job in the same night")
+
+    def test_a_run_that_was_ended_is_partly_with_a_text_and_none_without(self) -> None:
+        self.fail_job()
+        self.decide()
+        event = self.events()[0]
+        self.open_task(event)
+        self.box.follow()
+        self.clock.now = event["deadline"] + 1
+        self.box.follow()
+        self.assertEqual((self.cause()["state"], self.cause()["why"]), ("none", "deadline"))
+        self.write(event["planned"])
+        self.assertEqual((self.cause()["state"], self.cause()["file"]), ("partly", True))
+
+    def test_what_nobody_looked_at_says_why(self) -> None:
+        self.fail_job()
+        self.decide("notify")
+        self.assertEqual((self.cause()["state"], self.cause()["why"]), ("none", "notify"))
+
+
 class Http(ServeCase):
+    def test_the_flows_need_the_pairing_too(self) -> None:
+        for path, body in (("/api/flows", {}), ("/api/flows/act", {"name": "x", "op": "allow"})):
+            status, data, _ = self.request("POST", path, body)
+            self.assertEqual((status, data.get("unpaired")), (403, True), path)
+            self.assertIn(path, boardserve.KNOWN_POST)
+        self.assertIn("/api/flows", boardserve.READ_ONLY)
+        self.assertNotIn("/api/flows/act", boardserve.READ_ONLY)
+        cookie = self.pair()
+        self.assertEqual(self.request("POST", "/api/flows", {}, cookie=cookie)[1]["flows"], [])
+        self.assertEqual(self.request("POST", "/api/flows/act", {"name": "x", "op": "allow"}, cookie=cookie)[1]["why"], "flows.act.gone")
+
     def test_the_three_interfaces_need_the_pairing(self) -> None:
         for path, body in (("/api/events", {}), ("/api/events/act", {"id": "e-000001", "op": "start"}), ("/api/events/switch", {"on": True})):
             status, data, _ = self.request("POST", path, body)

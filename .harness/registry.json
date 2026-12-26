@@ -203,6 +203,7 @@
         ".harness/tests/test_sources.py",
         ".harness/tests/test_unattended.py",
         ".harness/tests/test_eventbox.py",
+        ".harness/tests/test_flows.py",
         ".harness/tests/test_eventflow.py",
         ".harness/tests/test_events_page.py",
         ".harness/tests/test_unattended_mark.py",

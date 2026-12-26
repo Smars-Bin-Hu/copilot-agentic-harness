@@ -321,7 +321,7 @@ const SETTINGS = (function () {
       }
 
       function automationSection(id, env) {
-        env.inside([eventsPick(env)]);
+        env.inside([eventsPick(env), FLOWS.part(env.live)]);
         env.refresh();
       }
 

@@ -779,6 +779,27 @@ class EventBox:
             "waiting_super": sum(1 for one in events if one["state"] == "new"), "list_keep": settings["list_keep"],
         }
 
+    def cause_of(self, connection: str, name: str, run: str, day: str) -> Dict[str, Any]:
+        """What became of a failed job, for a report: `{"state", "why", "task", "file"}`. `found`: its task wrote RCA.md and delivered; `partly`: it wrote one and was ended before it
+        delivered; `open`: it is still being looked at; `none`. `why`: what held it, or what was chosen (`no_event`, `no_file`). The row is the one of this run, or the night's newest of the job."""
+        with self._mutex:
+            events = [json.loads(json.dumps(one)) for one in self._data["events"] if one.get("connection") == connection and one["name"].casefold() == name.casefold()]
+        event = next((one for one in reversed(events) if run and str(one.get("run")) == run), None) or next((one for one in reversed(events) if one.get("day") == day), None)
+        if event is None:
+            return {"state": "none", "why": "no_event", "task": "", "file": ""}
+        path, _task = self._task(event)
+        file = self.root / path / "RCA.md" if path else None
+        written = str(file) if file is not None and file.is_file() else ""
+        state = event["state"]
+        if state == "done":
+            found = "found" if written else "none"
+        elif state in ("claimed", "started") or (state in ("new", "start") and sources.settings(self.root)["on"] and self._hours(self.clock()).open):
+            found = "open"
+        else:
+            found = "partly" if written else "none"
+        why = "" if found in ("found", "open") else str(event.get("why") or ("no_file" if state == "done" else state))
+        return {"state": found, "why": why, "task": Path(path).name if path else "", "file": written}
+
     def brief(self) -> Dict[str, Any]:
         """The small object of the Super page (`boardtopics.super_view`): the switch, the events of today and how many rows want the person."""
         today = self._day(self.clock())

@@ -75,7 +75,7 @@ from core.procrun import pid_alive  # noqa: F401 - moved to core (1.9, the long 
 from core import company, programs as core_programs, reinstall, setup as core_setup, shortcmd, skillboard, wizard as core_wizard
 
 from . import chatrounds
-from . import eventbox, eventpage
+from . import eventbox, eventpage, flowbox, flowpage
 from . import boardlook, boardstream, boardtopics, hookserve, judgeguard, taskparts
 from . import boardnumbers, kbview
 from . import thinkfacts, thinklevel, modelwords
@@ -103,7 +103,7 @@ HEADER = "X-Harness-Board"
 KNOWN_POST = frozenset((
     "/api/act", "/api/answer", "/api/archive", "/api/autorun/answers", "/api/autorun/on", "/api/autorun/stop", "/api/batch", "/api/bgstop", "/api/board", "/api/callrecord", "/api/cancel",
     "/api/chatconfig", "/api/close", "/api/compact", "/api/company", "/api/confirm", "/api/connections", "/api/copilot-account", "/api/create",
-    "/api/desk", "/api/doctor-again", "/api/draft", "/api/events", "/api/events/act", "/api/events/switch", "/api/export", "/api/extend", "/api/file", "/api/fileop", "/api/folder", "/api/gh", "/api/guardon", "/api/held", "/api/hook-ack", "/api/host", "/api/inbox",
+    "/api/desk", "/api/doctor-again", "/api/draft", "/api/events", "/api/events/act", "/api/events/switch", "/api/flows", "/api/flows/act", "/api/export", "/api/extend", "/api/file", "/api/fileop", "/api/folder", "/api/gh", "/api/guardon", "/api/held", "/api/hook-ack", "/api/host", "/api/inbox",
     "/api/intake", "/api/integrity", "/api/jobwatch", "/api/kb", "/api/language", "/api/live", "/api/machine", "/api/making", "/api/meter", "/api/pair", "/api/propose/dismiss", "/api/propose/start", "/api/queue",
     "/api/reach", "/api/ready", "/api/reboard", "/api/reopen", "/api/report/save", "/api/resume", "/api/retake", "/api/rewind", "/api/rounds", "/api/run", "/api/send", "/api/setting",
     "/api/setup", "/api/shutdown", "/api/skill", "/api/skills", "/api/status", "/api/storage", "/api/steer", "/api/stop", "/api/subagents", "/api/super", "/api/super/ask", "/api/super/clean", "/api/super/history",
@@ -113,7 +113,7 @@ KNOWN_POST = frozenset((
 ))  # 1.9.x: the POST paths the handler answers; the meter names any other path `http POST other` (test_meter checks this list against the handler)
 READ_ONLY = frozenset((  # (`/api/events` is here though its `page()` runs `follow()` first, which may move rows and open a chat: a chat it makes touches the hub itself)
     "/api/board", "/api/callrecord", "/api/cancel", "/api/company", "/api/connections", "/api/copilot-account", "/api/desk", "/api/doctor-again", "/api/extend", "/api/file", "/api/folder", "/api/gh", "/api/held", "/api/kb", "/api/live", "/api/machine", "/api/meter",
-    "/api/events", "/api/look", "/api/notice", "/api/numbers", "/api/pair", "/api/part", "/api/reach", "/api/ready", "/api/reopen", "/api/rounds", "/api/shutdown", "/api/state", "/api/status", "/api/stream", "/api/super", "/api/super/history", "/api/super/preview",
+    "/api/events", "/api/flows", "/api/look", "/api/notice", "/api/numbers", "/api/pair", "/api/part", "/api/reach", "/api/ready", "/api/reopen", "/api/rounds", "/api/shutdown", "/api/state", "/api/status", "/api/stream", "/api/super", "/api/super/history", "/api/super/preview",
     "/api/super/pulse", "/api/super/talk", "/api/super/seen", "/api/super/day", "/api/term",
 ))  # 1.9.x: the POST paths that change no task file, approval, queue or chat (they read, or change a setting of the person): the board calls `hub.touch()` after every other POST.
 # A path missing here costs a rebuild of every task each time it is called, so a path the pages poll (/api/desk, /api/super, /api/super/talk, /api/super/pulse) must never be missing.
@@ -541,6 +541,7 @@ class Board:
         self.help = helpchat.Help(root, self.link)  # 1.9.8: the Help window's chat (`/api/skill` step `help`); it reads and starts nothing until a question is asked
         self.brain = superbrain.Brain(root, self.link, self.rows, served=lambda: self.served, opened=False)  # 1.8.1: the super agent chat (`/api/super/ask`, `/api/super/talk`)
         self.brain.events = self.eventbox = eventbox.EventBox(self)  # the event inbox: Super decides its rows (`superevents`); its thread starts where the board starts serving
+        self.flowbox = flowbox.FlowBox(self)  # the flows of the company (`company/flows/`): run from the sweep, each only as the person of this computer allowed it
         self.loops = superloops.Loops(root)  # step 21: what the person waits for (`loops.json`); the topic's work checks it, the runner opens it
         self.away = superday.Away(root)  # step 21: the last time the Super page was seen, and the block "while you were away"
         self.brain.loops, self.brain.away = self.loops, self.away
@@ -1579,6 +1580,10 @@ class Board:
             with meter.timed("bg.sweep"):
                 try:
                     self.eventbox.follow()  # the events: start what may start, follow the unattended tasks, end them at their deadline
+                except Exception:  # noqa: BLE001 - a helper: the next look tries again
+                    pass
+                try:
+                    self.flowbox.follow()  # after the events: a flow at the end of the watch hours reads what became of them
                 except Exception:  # noqa: BLE001 - a helper: the next look tries again
                     pass
                 try:
@@ -4959,6 +4964,15 @@ def handler_for(board: Board) -> type:
                     if path == "/api/events/switch":
                         return self.answer(200, eventpage.refusal(board.eventbox.switch(data["on"])) if isinstance(data.get("on"), bool) else {"ok": False, "why": "outside"})
                     return self.answer(200, {"ok": True, **eventpage.full(board.eventbox)})
+                except Exception as error:  # noqa: BLE001 - the page keeps what it shows
+                    return self.answer(500, {"error": str(error)})
+            if path in ("/api/flows", "/api/flows/act"):  # the flows of the company: the list (a read), and what the person allows, stops or runs ({name, op})
+                if not board.paired(self.token()):
+                    return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
+                try:
+                    if path == "/api/flows/act":
+                        return self.answer(200, flowpage.refusal(board.flowbox.act(str(data.get("name") or ""), str(data.get("op") or ""))))
+                    return self.answer(200, flowpage.full(board.flowbox))
                 except Exception as error:  # noqa: BLE001 - the page keeps what it shows
                     return self.answer(500, {"error": str(error)})
             if path == "/api/super/ask":  # the super agent chat (1.8.1): the person's words, or a request for the summary; {ok: true} or {ok: false, why: asleep | limit | busy | empty | long | timeout | error}. It spends Credits and sends to a chat: the paired browser only

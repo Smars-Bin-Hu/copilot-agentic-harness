@@ -60,7 +60,7 @@ class Abilities(ToolpackCase):
         self.rewrite(provides={"report_post": REPORT}, links=links)
         self.assertIsNone(toolpacks.report_post(self.root, "tracker"), "the pack is off")
         toolpacks.add(self.root, str(self.factory))
-        self.assertEqual(toolpacks.report_post(self.root, "tracker"), {"pack": "tracker", "command": REPORT["command"], "attach": REPORT["attach"], "id": "[A-Z]+-\\d+"})
+        self.assertEqual(toolpacks.report_post(self.root, "tracker"), {"pack": "tracker", "command": REPORT["command"], "attach": REPORT["attach"], "id": "[A-Z]+-\\d+", "url": "https://tracker.example.test/{id}", "label": "Ticket"})
         self.assertIsNone(toolpacks.report_post(self.root, "sqlserver"))
 
     def test_each_wrong_field_is_one_line(self) -> None:

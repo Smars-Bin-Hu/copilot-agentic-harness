@@ -798,8 +798,8 @@ class EventBox:
         else:
             found = "partly" if written else "none"
         why = "" if found in ("found", "open") else str(event.get("why") or ("no_file" if state == "done" else state))
-        if found == "found" and event.get("looked") and event["looked"].get("run") != event["run"]:
-            found = "earlier"  # the job failed again after its task began, and the row now speaks of that failure
+        if found == "found" and run and run != str((event.get("looked") or event).get("run")):
+            found = "earlier"  # the job failed again after its task began: the analysis is not of this failure
         return found == "none" and self._before(events, event) or self._cause(found, why, event, path, written)
 
     def _analysis(self, event: Dict[str, Any]) -> Tuple[str, str]:

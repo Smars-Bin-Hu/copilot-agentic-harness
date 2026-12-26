@@ -1063,7 +1063,7 @@ class Causes(BoxCase):
         self.open_task(event, deliver=True)
         self.box.follow()
         self.assertEqual((self.cause()["state"], self.cause()["why"], self.cause()["file"]), ("found", "", True), name)
-        self.assertEqual(self.cause("99")["state"], "found", "another run of the job in the same night")
+        self.assertEqual(self.cause("99")["state"], "earlier", "another run of the job in the same night: said, not passed off as analysed")
 
     def test_a_run_that_was_ended_is_partly_with_a_text_and_none_without(self) -> None:
         self.fail_job()

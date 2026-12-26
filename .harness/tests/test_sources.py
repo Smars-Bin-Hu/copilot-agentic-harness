@@ -293,6 +293,61 @@ class Look(SourceCase):
         self.assertEqual(len(runner.commands), 1)
 
 
+class Status(SourceCase):
+    """A source of `status`: how each named job did, for a report. It starts nothing."""
+
+    SPEC = {"label": "How fake jobs went", "answers": "status", "type": "fakejobs", "query": "sources/status.sql", "command": SPEC["command"], "limit": 50}
+
+    def setUp(self) -> None:
+        super().setUp()
+        make_pack(self.pack, {"failed": SPEC, "went": self.SPEC})
+        (self.pack / "sources" / "status.sql").write_text("SELECT TOP ({limit}) name FROM jobs WHERE name IN ({names}) AND at > DATEADD(minute, -{minutes}, GETDATE())\n", encoding="utf-8")
+
+    def ask(self, output: Any = "[]", code: Optional[int] = 0, minutes: int = 600) -> Tuple[Dict[str, Any], Runner]:
+        runner = Runner(output, code)
+        return sources.status(self.root, dict(self.row(), source="fakejobs/went"), minutes, runner), runner
+
+    def test_the_period_is_counted_back_from_the_servers_own_now(self) -> None:
+        self.ask(minutes=600)
+        (path,) = (self.root / ".harness" / "runtime" / "sources").glob("*.sql")
+        self.assertIn("DATEADD(minute, -600, GETDATE())", path.read_text(encoding="utf-8"))
+
+    def test_every_name_has_an_answer_in_the_order_of_the_row(self) -> None:
+        found, _runner = self.ask([{"name": NAMES[1], "result": "succeeded", "at": "2026-12-25T02:00:00", "seconds": 61, "runs": 2, "failed": 1, "failed_id": 77, "step": 2, "message": "duplicate key", "enabled": 1},
+                                   {"name": NAMES[0].upper(), "result": "failed", "at": None, "seconds": None, "enabled": 0}, {"name": "not listed", "result": "succeeded"}])
+        self.assertTrue(found["ok"])
+        self.assertEqual([one["name"] for one in found["jobs"]], self.row()["names"])
+        said = {one["name"]: one for one in found["jobs"]}
+        self.assertEqual((said[NAMES[1]]["result"], said[NAMES[1]]["failed"], said[NAMES[1]]["failed_id"], said[NAMES[1]]["enabled"]), ("succeeded", 1, "77", True))
+        self.assertEqual((said[NAMES[0]]["result"], said[NAMES[0]]["at"], said[NAMES[0]]["seconds"], said[NAMES[0]]["enabled"]), ("failed", "", 0, False))
+        self.assertEqual({one["result"] for name, one in said.items() if name not in NAMES[:2]} or {"missing"}, {"missing"})
+
+    def test_what_was_not_seen_is_never_called_good(self) -> None:
+        for output, code in (("", 0), ("nonsense", 0), ("[]", 1), ('{"a": 1}', 0)):
+            with self.subTest(output=output, code=code):
+                found, _runner = self.ask(output, code)
+                self.assertFalse(found["ok"])
+                self.assertEqual({one["result"] for one in found["jobs"]}, {"unknown"})
+        for odd in ("fine", None, 1, ["succeeded"]):
+            with self.subTest(odd=odd):
+                self.assertEqual(self.ask([{"name": NAMES[0], "result": odd}])[0]["jobs"][0]["result"], "unknown")
+
+    def test_each_kind_of_source_answers_only_its_own_caller(self) -> None:
+        self.assertEqual(sources.ready(self.root, dict(self.row(), source="fakejobs/went")), (False, "sources.wrong_answers"))
+        self.assertEqual(sources.status(self.root, self.row(), 60, Runner())["why"], "sources.wrong_answers")
+        self.assertEqual(sources.look(self.root, dict(self.row(), source="fakejobs/went"), Runner())["why"], "sources.wrong_answers")
+
+    def test_a_source_of_status_names_no_task_and_only_it_has_a_period(self) -> None:
+        def problems(**change: Any) -> List[str]:
+            spec = {key: value for key, value in dict(self.SPEC, **change).items() if value is not None}
+            return sources.problems_of(self.pack, {"name": "fakejobs", "sources": {"went": spec}})
+
+        self.assertEqual(problems(), [])
+        self.assertEqual(len(problems(kind="rca", playbooks=["fakejobs-rca"])), 2)
+        self.assertEqual(len(problems(answers="stories")), 1)
+        self.assertTrue(any("minutes" in one for one in problems(answers="events", kind="rca", playbooks=["fakejobs-rca"])))
+
+
 class Advance(SourceCase):
     def round(self, state: Dict[str, Any], ids: List[int], keep: int = 500, now: float = 100.0) -> List[str]:
         found, _ = self.look([run(number) for number in ids])

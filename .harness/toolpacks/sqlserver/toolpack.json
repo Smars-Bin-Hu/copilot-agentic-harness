@@ -19,6 +19,14 @@
       "limit": 50,
       "kind": "rca",
       "playbooks": ["sqlserver-job-rca"]
+    },
+    "job-status": {
+      "label": "How SQL Agent jobs went",
+      "answers": "status",
+      "type": "sqlserver",
+      "query": "sources/job-status.sql",
+      "command": "sqlcmd -S {host},{port} {auth} -C -b -x -y 0 -d msdb -i \"{file}\"",
+      "limit": 50
     }
   },
   "company_files": [

@@ -3,6 +3,9 @@
 A source is a read-only query file and one command of the pack. The board fills the query with the names of a watch row, has the gate judge the command (`watches.judge`: one read of
 one listed system), runs it with the connection's saved identity and reads one JSON array from the output. This module writes only the filled query file: what was seen is the
 caller's `state` (`advance`), and it opens no task.
+
+Two kinds of source (`answers`): `events` (the default) returns what went wrong, for the watch list (`look`); `status` returns how each named object did in a period, for whoever asks
+(`status`). Everything up to the output is one way for both (`_ask`).
 """
 
 from __future__ import annotations
@@ -45,14 +48,17 @@ RANGES = {  # `seen_keep` starts at the largest `limit` of a source: a run the q
 
 SOURCE_KEY = re.compile(r"^[a-z][a-z0-9-]{1,30}$")
 SOURCE_NAME = re.compile(r"^[a-z][a-z0-9]{1,30}/[a-z][a-z0-9-]{1,30}$")
-SPEC_KEYS = ("label", "type", "query", "command", "limit", "kind", "playbooks")
+SPEC_KEYS = ("label", "answers", "type", "query", "command", "limit", "kind", "playbooks")
+TASK_KEYS = ("kind", "playbooks")  # what an event starts: only a source of `events` has them
+ANSWERS = {"events": {"names", "limit"}, "status": {"names", "limit", "minutes"}}  # the kind of answer, and the holes its query may have
+RESULTS = ("succeeded", "failed", "canceled", "running", "not_run", "missing", "unknown")  # how an object did; `missing`: the server does not have it; `unknown`: never taken for good
 LIMIT_MAX = 200
 NAMES_MAX = 50
 NAME_CHARS = 128
 DETAIL_CHARS = 300
 MESSAGE_CHARS = 1000
 _HOLE = re.compile(r"\{(\w+)\}")
-_QUERY_HOLE = re.compile(r"\{(names|limit)\}")
+_QUERY_HOLE = re.compile(r"\{(names|limit|minutes)\}")
 _SHELL = "$`\n\r|<>;&"
 _NOT_IN_NAMES = ("Cc", "Cs", "Zl", "Zp")  # control characters, lone surrogates, line and paragraph separators
 _NOT_FIELDS = ("file", "auth", "conn")
@@ -124,6 +130,10 @@ def _source_problems(folder: Path, name: str, key: str, spec: Any) -> List[str]:
     if not isinstance(spec, dict):
         return [say("sources.bad.object", where=where)]
     out = [say("sources.bad.unknown", where=where, key=one) for one in spec if one not in SPEC_KEYS]
+    answers = spec.get("answers", "events")
+    if not isinstance(answers, str) or answers not in ANSWERS:
+        return [*out, say("sources.bad.answers", where=where, known=", ".join(ANSWERS))]
+    allowed = ANSWERS[answers]
     for field in ("label", "type"):
         if not isinstance(spec.get(field), str) or not spec[field].strip():
             out.append(say("sources.bad.text", where=where, key=field))
@@ -137,14 +147,16 @@ def _source_problems(folder: Path, name: str, key: str, spec: Any) -> List[str]:
             holes = None
         if holes is None:
             out.append(say("sources.bad.query", where=where))
-        elif holes - {"names", "limit"}:
-            out.append(say("sources.bad.holes", where=where, holes=", ".join(sorted(holes - {"names", "limit"}))))
+        elif holes - allowed:
+            out.append(say("sources.bad.holes", where=where, holes=", ".join(sorted(holes - allowed)), known=", ".join(sorted(allowed))))
     command = spec.get("command")
     if not isinstance(command, str) or "{file}" not in command or any(mark in command for mark in _SHELL):
         out.append(say("sources.bad.command", where=where))
     limit = spec.get("limit")
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= LIMIT_MAX:
         out.append(say("sources.bad.limit", where=where, high=LIMIT_MAX))
+    if answers != "events":
+        return out + [say("sources.bad.unknown", where=where, key=one) for one in TASK_KEYS if one in spec]
     if spec.get("kind") not in tasks.KINDS:
         out.append(say("sources.bad.kind", where=where, known=", ".join(tasks.KINDS)))
     playbooks = spec.get("playbooks")
@@ -178,7 +190,7 @@ def declared(root: Path) -> Dict[str, Dict[str, Any]]:
                 continue
             pages = _skill_pages(folder)
             notes: Dict[str, str] = {}
-            for skill in spec["playbooks"]:
+            for skill in spec.get("playbooks") or []:
                 try:
                     fields = skillcheck.frontmatter(pages[skill].read_text(encoding="utf-8-sig"))[0]
                 except (OSError, ValueError):
@@ -260,13 +272,15 @@ def _values(kind: Dict[str, Any], server: Dict[str, Any], identity: Dict[str, st
     return {key: str(value) for key, value in {**fields, "account": identity.get("account", ""), "keyfile": identity.get("keyfile", ""), "conn": alias}.items()}
 
 
-def _prepare(root: Path, row: Dict[str, Any]) -> Tuple[str, str, Dict[str, Any]]:
-    """(why-not key or "", what is missing, the source and the connection of a ready row)."""
+def _prepare(root: Path, row: Dict[str, Any], answers: str = "events") -> Tuple[str, str, Dict[str, Any]]:
+    """(why-not key or "", what is missing, the source and the connection of a ready row). `answers`: the kind of source the caller can read."""
     if not row.get("ok", True):
         return str(row.get("why") or "sources.row.form"), "", {}
     spec = declared(root).get(row["source"])
     if spec is None:
         return "sources.no_source", row["source"], {}
+    if spec.get("answers", "events") != answers:
+        return "sources.wrong_answers", row["source"], {}
     alias = row["connection"]
     try:
         server = connections.listed(root).get(alias)
@@ -289,15 +303,15 @@ def _prepare(root: Path, row: Dict[str, Any]) -> Tuple[str, str, Dict[str, Any]]
     return "", "", {"spec": spec, "server": server, "kind": kind, "identity": identity}
 
 
-def ready(root: Path, row: Dict[str, Any]) -> Tuple[bool, str]:
+def ready(root: Path, row: Dict[str, Any], answers: str = "events") -> Tuple[bool, str]:
     """Can this row be looked at? (True, "") or (False, message key)."""
-    why, _detail, _found = _prepare(root, row)
+    why, _detail, _found = _prepare(root, row, answers)
     return not why, why
 
 
-def fill(spec: Dict[str, Any], row: Dict[str, Any], folder: Path) -> Tuple[str, Path]:
+def fill(spec: Dict[str, Any], row: Dict[str, Any], folder: Path, minutes: int = 0) -> Tuple[str, Path]:
     """Write the query of this row into `folder` (one file a row) and give (the command, the file). `row` also carries `server`, `kind` and `identity` of its connection."""
-    values = {"names": ", ".join("N'%s'" % name.replace("'", "''") for name in row["names"]), "limit": str(int(spec["limit"]))}
+    values = {"names": ", ".join("N'%s'" % name.replace("'", "''") for name in row["names"]), "limit": str(int(spec["limit"])), "minutes": str(int(minutes))}
     query = _QUERY_HOLE.sub(lambda found: values[found.group(1)], Path(spec["query_path"]).read_text(encoding="utf-8-sig"))  # one pass: a name is never read as a hole
     key = str(row["key"])
     slug = re.sub(r"[^a-z0-9]+", "-", key.lower()).strip("-")[:60]
@@ -327,8 +341,8 @@ def _age(ident: str) -> Tuple[int, int, str]:
     return (0, len(ident), ident) if ident.isdecimal() else (1, 0, ident)
 
 
-def _runs(output: str, names: List[str]) -> Tuple[str, List[Dict[str, Any]], int]:
-    """(why-not key, the runs of the listed names, how many objects were dropped). Only `\\r` and `\\n` are taken out: the program breaks long lines where it likes."""
+def _objects(output: str, names: List[str]) -> Tuple[str, List[Tuple[str, Dict[str, Any]]], int]:
+    """(why-not key, the listed name and the object of each, how many were dropped). Only `\\r` and `\\n` are taken out: the program breaks long lines where it likes."""
     text = output.replace("\r", "").replace("\n", "")
     if len(text) > watches.OUTPUT_CAP:
         return "sources.too_big", [], 0
@@ -341,55 +355,91 @@ def _runs(output: str, names: List[str]) -> Tuple[str, List[Dict[str, Any]], int
     if not isinstance(listed, list):
         return "sources.not_json", [], 0
     wanted = {name.casefold(): name for name in names}
+    found = [(wanted[item["name"].casefold()], item) for item in listed if isinstance(item, dict) and isinstance(item.get("name"), str) and item["name"].casefold() in wanted]
+    return "", found, len(listed) - len(found)
+
+
+def _ident(value: Any) -> str:
+    """The id of one occurrence as text; "" when it is none."""
+    return "" if isinstance(value, bool) or not isinstance(value, (int, str)) else _text(value)
+
+
+def _whole(value: Any) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _runs(output: str, names: List[str]) -> Tuple[str, List[Dict[str, Any]], int]:
+    """(why-not key, the runs of the listed names, how many objects were dropped)."""
+    why, found, dropped = _objects(output, names)
     runs: List[Dict[str, Any]] = []
-    dropped = 0
-    for item in listed:
-        item = item if isinstance(item, dict) else {}
-        ident, name, at = item.get("id"), item.get("name"), item.get("at")
-        if isinstance(ident, bool) or not isinstance(ident, (int, str)) or ident == "" or not isinstance(name, str) or name.casefold() not in wanted or not isinstance(at, str) or not at:
+    for name, item in found:
+        ident, at = _ident(item.get("id")), item.get("at")
+        if not ident or not isinstance(at, str) or not at:
             dropped += 1
             continue
-        try:
-            step = int(item.get("step"))
-        except (TypeError, ValueError, OverflowError):
-            step = 0
-        runs.append({"id": _text(ident), "name": wanted[name.casefold()], "at": _text(at), "step": step, "message": _text(item.get("message") or "")[:MESSAGE_CHARS]})
+        runs.append({"id": ident, "name": name, "at": _text(at), "step": _whole(item.get("step")), "message": _text(item.get("message") or "")[:MESSAGE_CHARS]})
     runs.sort(key=lambda run: _age(run["id"]))
-    return "", runs, dropped
+    return why, runs, dropped
 
 
-def look(root: Path, row: Dict[str, Any], runner: Optional[Callable[[str], Tuple[Optional[int], str]]] = None) -> Dict[str, Any]:
-    """One round of one row: `{"ok", "why", "detail", "runs", "dropped", "full", "names", "where", "seconds"}`. A command the gate does not pass is not run."""
-    started = time.monotonic()
-
-    where = ""  # the server the ids come from, as the connection names it
-
-    def done(why: str = "", detail: str = "", runs: Optional[List[Dict[str, Any]]] = None, dropped: int = 0, full: bool = False) -> Dict[str, Any]:
-        return {"ok": not why, "why": why, "detail": detail, "runs": runs or [], "dropped": dropped, "full": full, "names": list(row.get("names") or []), "where": where, "seconds": round(time.monotonic() - started, 3)}
-
-    why, detail, found = _prepare(root, row)
+def _ask(root: Path, row: Dict[str, Any], runner: Optional[Callable[[str], Tuple[Optional[int], str]]], answers: str, minutes: int = 0) -> Tuple[str, str, str, str, int]:
+    """Send the read of one row: `(why-not key, detail, output, where, limit)`; `where` is the server the ids come from, as the connection names it. A command the gate does not pass is not run."""
+    why, detail, found = _prepare(root, row, answers)
     if why:
-        return done(why, detail)
+        return why, detail, "", "", 0
     spec = found["spec"]
-    where = json.dumps([found["server"].get(field) for field in sorted(found["kind"].get("fields") or {})], ensure_ascii=False)
+    where, limit = json.dumps([found["server"].get(field) for field in sorted(found["kind"].get("fields") or {})], ensure_ascii=False), spec["limit"]
     folder = runtime_dir(root) / "sources"
     try:
-        command, _file = fill(spec, dict(row, **found), folder)
+        command, _file = fill(spec, dict(row, **found), folder, minutes)
     except (OSError, ValueError) as error:
-        return done("sources.write", type(error).__name__)
+        return "sources.write", type(error).__name__, "", where, limit
     passed, system, _env, why = watches.judge(root, command, folder)
     if not passed:
-        return done(why)
+        return why, "", "", where, limit
     try:
         run = runner or watches.identity_runner(root, folder, system) or watches.default_runner(root, folder)
         code, output = run(command)
     except Exception as error:  # noqa: BLE001 - a round that cannot run has failed; the next one tries again
-        return done("sources.run", type(error).__name__)
-    output = output or ""
+        return "sources.run", type(error).__name__, "", where, limit
     if code != 0:
-        return done("sources.exit", redact.text(output.strip())[-DETAIL_CHARS:])
-    why, runs, dropped = _runs(output, row["names"])
-    return done(why, "", runs, dropped, not why and len(runs) >= spec["limit"])
+        return "sources.exit", redact.text((output or "").strip())[-DETAIL_CHARS:], "", where, limit
+    return "", "", output or "", where, limit
+
+
+def look(root: Path, row: Dict[str, Any], runner: Optional[Callable[[str], Tuple[Optional[int], str]]] = None) -> Dict[str, Any]:
+    """One round of one row: `{"ok", "why", "detail", "runs", "dropped", "full", "names", "where", "seconds"}`."""
+    started = time.monotonic()
+    why, detail, output, where, limit = _ask(root, row, runner, "events")
+    runs: List[Dict[str, Any]] = []
+    dropped = 0
+    if not why:
+        why, runs, dropped = _runs(output, row["names"])
+    return {"ok": not why, "why": why, "detail": detail, "runs": runs, "dropped": dropped, "full": not why and len(runs) >= limit, "names": list(row.get("names") or []), "where": where,
+            "seconds": round(time.monotonic() - started, 3)}
+
+
+def status(root: Path, row: Dict[str, Any], minutes: int, runner: Optional[Callable[[str], Tuple[Optional[int], str]]] = None) -> Dict[str, Any]:
+    """How each name of the row did in the last `minutes` by the server's own clock: `{"ok", "why", "detail", "where", "jobs"}`, one of `jobs` for every name, in the row's order:
+    `{name, result, at, seconds, runs, failed, failed_id, step, message, enabled}`. `failed`, `failed_id`, `step` and `message` are of the period's failures, also when a later run went
+    well. A round that failed gives every name as `unknown`, a name the server does not have as `missing`: nothing that was not seen is called good."""
+    why, detail, output, where, _limit = _ask(root, row, runner, "status", minutes)
+    found: List[Tuple[str, Dict[str, Any]]] = []
+    if not why:
+        why, found, _dropped = _objects(output, row["names"])
+    seen = dict(found)
+    jobs: List[Dict[str, Any]] = []
+    for name in row.get("names") or []:
+        item = seen.get(name)
+        result = "unknown" if why else "missing" if item is None else item.get("result")
+        item = item or {}
+        jobs.append({"name": name, "result": result if result in RESULTS else "unknown", "at": _text(item.get("at") or ""), "seconds": max(0, _whole(item.get("seconds"))), "runs": max(0, _whole(item.get("runs"))),
+                     "failed": max(0, _whole(item.get("failed"))), "failed_id": _ident(item.get("failed_id")), "step": _whole(item.get("step")), "message": _text(item.get("message") or "")[:MESSAGE_CHARS],
+                     "enabled": item.get("enabled") not in (0, False)})
+    return {"ok": not why, "why": why, "detail": detail, "where": where, "jobs": jobs}
 
 
 def advance(state: Dict[str, Any], result: Dict[str, Any], keep: int, now: float) -> List[Dict[str, Any]]:

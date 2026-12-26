@@ -188,6 +188,7 @@ The source's whole name is `<pack>/<key>`; a key is `^[a-z][a-z0-9-]{1,30}$`. `h
 | Key | What |
 |---|---|
 | `label` | words for people |
+| `answers` | no: `events` (what failed, for the watch list). `status`: how each named object did in a period, for a report. See below |
 | `type` | the connection type of the connections it may be watched on |
 | `query` | a file of the pack (a path inside it) with the read. Its only holes are `{names}` (the watched names, written as `N'...'` literals) and `{limit}` |
 | `command` | one command that runs the filled file. Holes: `{file}` (the filled query file the board writes) and the fields of the connection (`{host}`, `{port}`, `{database}`, `{auth}` ...). No `$`, backtick, line break, pipe or redirection |
@@ -196,6 +197,8 @@ The source's whole name is `<pack>/<key>`; a key is `^[a-z][a-z0-9-]{1,30}$`. `h
 | `playbooks` | the pack's own skills the task may follow, at least one |
 
 **The query prints one JSON array** of objects with exactly the keys `id` (a number or text that stays the same for one occurrence), `name` (the watched name), `at` (the time, shown as it is), `step` (a whole number, 0 when there is none) and `message`. Print `[]` when there is nothing: an empty output is a failed look. Cut a long `message` in the query; an output over the board's cap is a failed look, never cut. The exit code must be other than 0 on an error.
+
+**A source of `status`** starts nothing, so it has no `kind` and no `playbooks`. Its query has one more hole, `{minutes}`: count the period back from the server's own now (`DATEADD(minute, -{minutes}, GETDATE())`), so that the clocks of the server and of the board need not agree. It prints one object for each name it knows: `name`, `result` (`succeeded`, `failed`, `canceled`, `running` or `not_run`), `at` and `seconds` of the latest run, `runs` and `failed` (how many in the period), `failed_id`, `step` and `message` of the latest failure in the period (also when a later run went well), and `enabled`. A name it does not print is shown as missing on the server; anything else, and every name when the look fails, as unknown.
 
 **Each look is judged by the gate first** and runs only as a read, with the connection's saved sign-in. So the command must be one the pack's type judges as a read (a `-i` file of plain `SELECT`s for `sqlcmd`).
 

@@ -139,34 +139,40 @@ def short_time(seconds: float) -> str:
 
 
 def judge(root: Path, command: str, folder: Optional[Path] = None) -> Tuple[bool, str, str, str]:
-    """Is this command a read of a listed system, and only that? (ok, system, env, why-not key). The gate's own judgment (`external.classify`), as `harness wait`
+    """Is this command a read of a listed system, and only that? (ok, system, env, why-not key). See `judged_as`."""
+    passed, action, why = judged_as(root, command, folder)
+    return passed, (action.system if action else "") or "", (action.env if action else "") or "", why
+
+
+def judged_as(root: Path, command: str, folder: Optional[Path] = None, write: bool = False) -> Tuple[bool, Any, str]:
+    """(ok, the call as the gate read it or None, why-not key). `write`: is it one write of one listed system that the gate would let the person approve? The gate's own judgment (`external.classify`), as `harness wait`
     does: a write, a procedure, a program that is no listed system, a command the gate cannot read is no. A policy that cannot be read is no."""
     from modules.gate import external  # the gate module reads core; core reads it only here, when a read is judged
 
     try:
         systems = config.policy_or_empty(root, "tools").get("systems") or {}
     except Exception:  # noqa: BLE001
-        return False, "", "", "job.policy"
+        return False, None, "job.policy"
     if not systems or external.validate(systems):
-        return False, "", "", "job.policy"
+        return False, None, "job.policy"
     if not plain_shape(command):
-        return False, "", "", "job.shape"
+        return False, None, "job.shape"
     try:
         judged = external.classify(command, systems, unseen=True, root=root, folder=folder)
     except Exception:  # noqa: BLE001 - the gate could not judge it: not a read
-        return False, "", "", "job.unjudged"
+        return False, None, "job.unjudged"
     if not judged:
-        return False, "", "", "job.not_listed"
+        return False, None, "job.not_listed"
     for action, decision in judged:
-        if not action.system or action.verb != external.READ:
-            return False, action.system or "", action.env or "", "job.not_read"
-        if decision != external.ALLOW:  # a read the policy holds for the person or refuses (a rule, a zone, an unpinned call) is not run by the board
-            return False, action.system, action.env or "", "job.not_allowed"
+        if not action.system or action.verb != (external.WRITE if write else external.READ):
+            return False, action, "job.not_write" if write else "job.not_read"
+        if decision != external.ALLOW and not (write and decision == external.OUTBOX):  # a read the policy holds for the person or refuses (a rule, a zone, an unpinned call) is not run by the board
+            return False, action, "job.not_allowed"
     systems_seen = {action.system for action, _ in judged}
     envs = {action.env for action, _ in judged}
-    if len(systems_seen) != 1 or len(envs) != 1:
-        return False, "", "", "job.one_system"  # one read of one system in one environment: the page and the out file name it
-    return True, judged[0][0].system, judged[0][0].env or "", ""
+    if len(systems_seen) != 1 or len(envs) != 1 or (write and len(judged) != 1):
+        return False, None, "job.one_system"  # one read of one system in one environment: the page and the out file name it
+    return True, judged[0][0], ""
 
 
 _SHELL_CODE = ("$", "`", "\n", "\r")  # a variable, a substitution, a second line: the shell would run more than the call the gate saw

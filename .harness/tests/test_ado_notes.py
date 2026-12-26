@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -44,6 +45,7 @@ class NoteCase(HarnessTestCase):
 
         seen: list = []
         comments: dict = {}
+        relations: list = []  # the files attached to the item
         broken: list = []  # a test puts True here to make the next upload of a file fail
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -53,7 +55,9 @@ class NoteCase(HarnessTestCase):
                 sent = json.loads(raw) if raw and self.headers.get("Content-Type", "").startswith("application/json") else None
                 seen.append((self.command, self.path, sent))
                 path = self.path.split("?")[0]
-                if path.endswith("/comments") and self.command == "POST":
+                if path.endswith("/comments") and self.command == "GET":
+                    self.answer({"comments": [{"id": cid, "text": text, "format": "markdown"} for cid, text in sorted(comments.items(), reverse=True)]})
+                elif path.endswith("/comments") and self.command == "POST":
                     comments[len(comments) + 55] = sent["text"]
                     self.answer({"id": len(comments) + 54, "text": sent["text"]})
                 elif "/comments/" in path and self.command == "PATCH":
@@ -68,7 +72,10 @@ class NoteCase(HarnessTestCase):
                 elif path.endswith("/attachments"):
                     self.answer({"id": "a1", "url": f"http://127.0.0.1/att/{len(seen)}"})
                 elif "/workitems/" in path.lower() and self.command == "PATCH":
+                    relations.extend(op["value"] for op in sent if op.get("path") == "/relations/-")
                     self.answer({"id": 300100})
+                elif "/workitems/" in path.lower() and self.command == "GET":
+                    self.answer({"id": 300100, "relations": relations})
                 else:
                     self.answer({"message": "no such path " + path}, 404)
 
@@ -133,6 +140,62 @@ class CommentUpdate(NoteCase):
         self.assertNotEqual(self.ado("comment", "300100", "--update", "abc", "--text", "x").returncode, 0)
         self.assertIn("nothing to write", self.ado("comment", "300100", "--update", "55").stderr)
         self.assertEqual(self.sent("PATCH"), [])
+
+
+class Report(NoteCase):
+    """`ado report` (provides.report_post): one comment for each reference, however often it is sent."""
+
+    def send(self, words: str, ref: str = "run-report-2026-12-25", *files: str) -> subprocess.CompletedProcess:
+        (self.root / "report.md").write_text(words, encoding="utf-8")
+        return self.ado("report", "300100", "--ref", ref, "--file", "report.md", *[word for name in files for word in ("--attach", name)])
+
+    def test_the_same_reference_edits_its_comment_and_another_day_gets_its_own(self) -> None:
+        self.assertIn("sent as comment 55", self.send("# First").stdout)
+        self.assertIn("updated comment 55", self.send("# Second").stdout)
+        self.assertEqual(self.comments, {55: "# Second\n\nReport reference: run-report-2026-12-25"})
+        self.assertIn("sent as comment 56", self.send("# Next day", "run-report-2026-12-26").stdout)
+        self.assertEqual(len(self.comments), 2)
+
+    def test_only_the_whole_last_line_names_the_report(self) -> None:
+        self.comments[70] = "Report reference: run-report-2026-12-25\nI disagree with this one."
+        self.comments[71] = "x\n\nReport reference: run-report-2026-12-251"
+        done = self.send("# First")
+        self.assertIn("sent as comment", done.stdout, done.stderr)
+        self.assertTrue(self.comments[70].endswith("this one."))
+
+    def test_a_file_is_attached_once_and_again_when_it_changed(self) -> None:
+        file = self.root / "load-orders-RCA.md"
+        file.write_text("cause one", encoding="utf-8")
+        self.assertIn("attached load-orders-RCA.md", self.send("# A", "r-1", file.name).stdout)
+        self.assertNotIn("attached", self.send("# A", "r-1", file.name).stdout)
+        file.write_text("cause two", encoding="utf-8")
+        self.assertIn("attached load-orders-RCA.md", self.send("# A", "r-1", file.name).stdout)
+
+    def test_a_failed_upload_is_finished_by_the_same_command(self) -> None:
+        (self.root / "a.md").write_text("x", encoding="utf-8")
+        self.broken.append(True)
+        first = self.send("# A", "r-1", "a.md")
+        self.assertNotEqual(first.returncode, 0)
+        self.assertIn("comment 55", first.stderr)
+        self.assertIn("updated comment 55", self.send("# A", "r-1", "a.md").stdout)
+        self.assertEqual(len(self.comments), 1)
+
+    def test_what_cannot_be_sent_reaches_nothing(self) -> None:
+        for words, ref, files in (("", "r-1", ()), ("# A", "two words", ()), ("# A", "r-1", ("none.md",))):
+            with self.subTest(ref=ref, files=files):
+                self.assertNotEqual(self.send(words, ref, *files).returncode, 0)
+        self.assertEqual(self.comments, {})
+
+    def test_it_is_a_write_for_the_gate_and_for_the_program(self) -> None:
+        verbs = json.loads((PACK / "types" / "azure-devops.json").read_text(encoding="utf-8"))["verbs"]
+        words = '--conn t1 report 300100 --ref r-1 --file "report.md"'
+        self.assertEqual(next(one["verb"] for one in verbs if re.search(one["pattern"], words)), "write")
+        (self.root / "report.md").write_text("# A", encoding="utf-8")
+        base = {key: value for key, value in os.environ.items() if not key.startswith(("HARNESS_CONNECTION_", "ADO_"))}
+        done = subprocess.run([sys.executable, str(self.program), "--conn", "t1", "report", "300100", "--ref", "r-1", "--file", "report.md"], cwd=str(self.root), capture_output=True, text=True, check=False,
+                              env={**base, "HARNESS_ROOT": str(self.root), **self.mine})
+        self.assertIn("not written", done.stderr)
+        self.assertEqual(self.comments, {})
 
 
 class NoteProgram(NoteCase):

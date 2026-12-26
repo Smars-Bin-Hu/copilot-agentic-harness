@@ -105,6 +105,10 @@ Skills: `ado-workitem`, `ado-pr`, `ado-pipeline-triage`, `ado-release`, `ado-rel
 - The gate holds `note --text-file` and `comment --update` like `comment`: a write, held for the person unless the task's linked items are open (the task's own item is then written without asking). On smars-beta a ticket is opened as soon as it is linked to the task, whoever linked it, unless the person closed the linked items of that task. Open linked items are also the switch of the whole feature: closed, no reminder and no note.
 - The real Azure DevOps was not asked for Update Comment with `format=markdown` yet: check once on the company PC (the fake accepts it).
 
+## Reports (smars-beta)
+
+`ado report <id> --ref <ref> --file F [--attach F2 ...]` is the pack's side of `provides.report_post`: a flow of the company sends a report to one work item, and the board runs the command. The comment ends with the line `Report reference: <ref>`. The newest 200 comments of the item are read first: the one that ends with the same line is edited, else a comment is added. A file is attached again only when its content changed. So the same command can be sent again at any time. It is a write for the gate, like `comment`.
+
 ## Notes
 
 - **`--out` (0.6.2).** The reads that keep a file (`attachments`, `why`, `log`, `release-why`, `release-log`) write it only below the folder `ado` runs in. Never into `.harness`, `.github`, `.git`, `.claude` or `.vscode`, and never over `README.md`, `AGENTS.md` or `CLAUDE.md`, and never a `package.json` or `requirements.txt` (0.6.3). Outside `.workspace` (the tasks' folder) the file must be a new `.txt`, `.log`, `.md`, `.json` or `.csv`, in no hidden folder. A refused `--out` asks Azure DevOps nothing. The gate lets these commands run as reads, so the program is what checks this.

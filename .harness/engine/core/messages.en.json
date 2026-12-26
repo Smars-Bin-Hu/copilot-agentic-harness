@@ -5195,6 +5195,7 @@
   "toolpack.links.bad": "`links`: {{<type>: {{\"label\", \"type\", \"url\": \"https://...{{id}}\"}}}}, the type one word of small letters and digits",
   "toolpack.provides.bad": "`provides`: {{<ability>: {{\"skill\": <skill of the pack>, ...}}}}",
   "toolpack.provides.unknown": "`provides.{ability}`: the harness asks for no such ability (it knows {known})",
+  "toolpack.provides.report": "`provides.report_post.{key}`: one command with exactly the holes {holes}, and no `$`, backtick, pipe, redirection or line break",
   "toolpack.provides.skill": "`provides.{ability}.skill`: the name of one of the pack's skills, without the pack's name",
   "toolpack.provides.noskill": "`provides.{ability}`: the pack has no skill {skill}",
   "toolpack.provides.match": "`provides.{ability}.{key}`: a list of one or more patterns",

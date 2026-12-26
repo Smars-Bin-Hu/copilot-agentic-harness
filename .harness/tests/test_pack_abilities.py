@@ -22,6 +22,7 @@ from modules.task.common import CommandError
 from test_promote import BRANCH
 from test_promote_push import MESSAGE, PushCase
 
+REPORT = {"links": ["trk"], "command": "trk --conn {conn} report {id} --ref {ref} --file \"{file}\"", "attach": "--attach \"{file}\""}
 PROVIDES = {"pull_request": {"skill": "pr", "remotes": ["git.example.test", "*.tracker.test"]}}
 FILES = [{"path": "tools/tracker/approvers.json", "template": "templates/approvers.json", "label": "Approvers", "check": "tracker check {path}"}]
 CHECKER = "#!/usr/bin/env python3\nimport json, sys\nif sys.argv[1:2] != ['check']:\n    sys.exit(2)\ndata = json.load(open(sys.argv[2]))\nif not data.get('approvers'):\n    print('no approver listed'); sys.exit(1)\nprint('ok')\n"
@@ -54,11 +55,22 @@ class Abilities(ToolpackCase):
     def test_a_right_pack_has_no_problem(self) -> None:
         self.assertEqual(toolpacks.problems(self.root, self.factory), [])
 
+    def test_the_pack_that_posts_a_report_is_found_by_the_type_of_the_connection(self) -> None:
+        links = {"trk": {"label": "Ticket", "type": "tracker", "url": "https://tracker.example.test/{id}", "id": "[A-Z]+-\\d+", "example": "AB-1"}}
+        self.rewrite(provides={"report_post": REPORT}, links=links)
+        self.assertIsNone(toolpacks.report_post(self.root, "tracker"), "the pack is off")
+        toolpacks.add(self.root, str(self.factory))
+        self.assertEqual(toolpacks.report_post(self.root, "tracker"), {"pack": "tracker", "command": REPORT["command"], "attach": REPORT["attach"], "id": "[A-Z]+-\\d+"})
+        self.assertIsNone(toolpacks.report_post(self.root, "sqlserver"))
+
     def test_each_wrong_field_is_one_line(self) -> None:
         cases = [
             ({"provides": []}, "toolpack.provides.bad", {}),
-            ({"provides": {"deploy": {"skill": "pr"}}}, "toolpack.provides.unknown", {"ability": "deploy", "known": "pull_request, ticket_note"}),
+            ({"provides": {"deploy": {"skill": "pr"}}}, "toolpack.provides.unknown", {"ability": "deploy", "known": "pull_request, report_post, ticket_note"}),
             ({"provides": {"pull_request": {"skill": "nosuch", "remotes": ["a"]}}}, "toolpack.provides.noskill", {"ability": "pull_request", "skill": "tracker-nosuch"}),
+            ({"provides": {"report_post": {"links": ["trk"], "command": "trk report {id}"}}}, "toolpack.provides.report", {"key": "command", "holes": "{conn}, {file}, {id}, {ref}"}),
+            ({"provides": {"report_post": dict(REPORT, command=REPORT["command"] + " | tee x")}}, "toolpack.provides.report", {"key": "command", "holes": "{conn}, {file}, {id}, {ref}"}),
+            ({"provides": {"report_post": dict(REPORT, attach="--attach {id}")}}, "toolpack.provides.report", {"key": "attach", "holes": "{file}"}),
             ({"provides": {"pull_request": {"skill": "pr", "remotes": []}}}, "toolpack.provides.match", {"ability": "pull_request", "key": "remotes"}),
             ({"company_files": [{"path": "../x.json", "template": "templates/approvers.json", "label": "A"}]}, "toolpack.files.path", {"where": "company_files[0]"}),
             ({"company_files": [{"path": "/etc/x", "template": "templates/approvers.json", "label": "A"}]}, "toolpack.files.path", {"where": "company_files[0]"}),

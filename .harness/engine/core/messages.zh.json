@@ -5195,6 +5195,7 @@
   "toolpack.links.bad": "`links`：{{<type>: {{\"label\", \"kind\", \"url\": \"https://...{{id}}\"}}}}，type 是一个小写字母和数字的词",
   "toolpack.provides.bad": "`provides`：{{<能力>: {{\"skill\": <pack 的 skill>, ...}}}}",
   "toolpack.provides.unknown": "`provides.{ability}`：harness 不用这个能力（它认识 {known}）",
+  "toolpack.provides.report": "`provides.report_post.{key}`：一条命令，正好有这些空位 {holes}，不能有 `$`、反引号、管道、重定向或换行",
   "toolpack.provides.skill": "`provides.{ability}.skill`：pack 的一个 skill 名，不带 pack 名",
   "toolpack.provides.noskill": "`provides.{ability}`：pack 里没有 skill {skill}",
   "toolpack.provides.match": "`provides.{ability}.{key}`：一个或多个匹配式的列表",

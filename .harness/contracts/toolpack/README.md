@@ -240,3 +240,23 @@ A row: `source` (`<pack>/<key>`), `connection` (of the source's type), `names` (
 
 **The pack's command** renders the note from those facts in its own template, sends it, and writes `OUT/<prefix>/<id>/<note>.md` with what it sent and the comment's id, so a later run of the same note edits that comment. Reminders: the harness puts the command, filled in, in a line at Stop and in the message that wakes the agent after an approval. It never blocks anything.
 
+## Reports
+
+`provides.report_post` lets a flow of the company (`company/flows/`) put a report on one item. The board runs the command itself; no agent does, so it names no skill.
+
+```json
+"provides": {"report_post": {
+  "links": ["ado"],
+  "command": "ado --conn {conn} report {id} --ref {ref} --file \"{file}\"",
+  "attach": "--attach \"{file}\""}}
+```
+
+| Key | What |
+|---|---|
+| `links` | the link prefixes (keys of `links`) of the items it can write to. The `type` of the prefix says for which connections, its `id` what an item's id looks like |
+| `command` | the whole command, with exactly the holes `{conn}` (the connection), `{id}` (the item), `{ref}` (which report this is: one word), `{file}` (the Markdown file) |
+| `attach` | what is added to the command for each file to attach, with `{file}`; absent = the pack attaches nothing |
+
+**The pack must keep one report for each reference.** The same command may be run again: after an answer that was lost, or with a better text. The pack looks on the item for the report with this reference and changes it; it adds one only when there is none. The exit code is 0 only when the report and every file are on the item.
+
+The gate must judge the command as one write. The person allows a flow once on this computer; the board then leaves the pass of the write itself, only for the item the flow names.

@@ -517,7 +517,8 @@ class EventBox:
                 if name in taken:
                     name = chatnew.free_name(name, taken)
                 self._mine.add(event["id"])
-                event.update(state="claimed", claimed_at=now, deadline=now + settings["run_minutes"] * 60, planned=name, task="", session="", kind=str(spec["kind"]), why="", error="", changed_at=now)
+                event.update(state="claimed", claimed_at=now, deadline=now + settings["run_minutes"] * 60, planned=name, task="", session="", kind=str(spec["kind"]), why="", error="", changed_at=now,
+                             looked={"run": event["run"], "step": event["step"], "day": self._day(now)})  # the failure the task gets: a later one of the job joins this row and changes its own facts
                 for old in ("taken", "refused", "calls"):  # what an earlier run of this row left
                     event.pop(old, None)
                 return dict(event, limit=settings["refusals"]), row["domain"]
@@ -780,16 +781,15 @@ class EventBox:
         }
 
     def cause_of(self, connection: str, name: str, run: str, day: str) -> Dict[str, Any]:
-        """What became of a failed job, for a report: `{"state", "why", "task", "file"}`. `found`: its task wrote RCA.md and delivered; `partly`: it wrote one and was ended before it
-        delivered; `open`: it is still being looked at; `none`. `why`: what held it, or what was chosen (`no_event`, `no_file`). The row is the one of this run, or the night's newest of the job."""
+        """What became of a failed job, for a report: `{"state", "why", "task", "file", "day", "step", "run"}`. `found`: its task wrote RCA.md and delivered; `partly`: it wrote one and was ended before it
+        delivered; `open`: it is still being looked at; `earlier`: not looked at, but a run of the same job that failed before was (`day`, `step` and `run` are that one's: a job nobody has repaired
+        fails every night, and Super does not ask for the same work twice); `none`. `why`: what held it, or what was chosen (`no_event`, `no_file`). The row is the one of this run, or the night's newest of the job."""
         with self._mutex:
             events = [json.loads(json.dumps(one)) for one in self._data["events"] if one.get("connection") == connection and one["name"].casefold() == name.casefold()]
         event = next((one for one in reversed(events) if run and str(one.get("run")) == run), None) or next((one for one in reversed(events) if one.get("day") == day), None)
         if event is None:
-            return {"state": "none", "why": "no_event", "task": "", "file": ""}
-        path, _task = self._task(event)
-        file = self.root / path / "RCA.md" if path else None
-        written = str(file) if file is not None and file.is_file() else ""
+            return self._before(events, None) or self._cause("none", "no_event", None, "", "")
+        path, written = self._analysis(event)
         state = event["state"]
         if state == "done":
             found = "found" if written else "none"
@@ -798,7 +798,28 @@ class EventBox:
         else:
             found = "partly" if written else "none"
         why = "" if found in ("found", "open") else str(event.get("why") or ("no_file" if state == "done" else state))
-        return {"state": found, "why": why, "task": Path(path).name if path else "", "file": written}
+        if found == "found" and event.get("looked") and event["looked"].get("run") != event["run"]:
+            found = "earlier"  # the job failed again after its task began, and the row now speaks of that failure
+        return found == "none" and self._before(events, event) or self._cause(found, why, event, path, written)
+
+    def _analysis(self, event: Dict[str, Any]) -> Tuple[str, str]:
+        """(the folder of the event's task, its RCA.md when it wrote one)."""
+        path = self._task(event)[0]
+        file = self.root / path / "RCA.md" if path else None
+        return path, str(file) if file is not None and file.is_file() else ""
+
+    @staticmethod
+    def _cause(state: str, why: str, event: Optional[Dict[str, Any]], path: str, file: str) -> Dict[str, Any]:
+        event = dict(event or {}, **((event or {}).get("looked") or {}))
+        return {"state": state, "why": why, "task": Path(path).name if path else "", "file": file, "day": str(event.get("day") or ""), "step": str(event.get("step") or ""), "run": str(event.get("run") or "")}
+
+    def _before(self, events: List[Dict[str, Any]], event: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        """The newest delivered analysis among the job's rows before this one."""
+        for one in reversed(events[:events.index(event)] if event is not None else events):
+            path, written = self._analysis(one) if one["state"] == "done" else ("", "")
+            if written:
+                return self._cause("earlier", "", one, path, written)
+        return None
 
     def brief(self) -> Dict[str, Any]:
         """The small object of the Super page (`boardtopics.super_view`): the switch, the events of today and how many rows want the person."""

@@ -36,7 +36,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from core import meter
 from core.paths import utc_now
 
-from . import eventpage, superaccounts, superadvice, superfacts, supernotes, superroute, superview, taskparts, tasklife
+from . import eventpage, flowpage, superaccounts, superadvice, superfacts, supernotes, superroute, superview, taskparts, tasklife
 
 MIN_GAP = 0.25  # the least time between two works of the same kind, when only the hub's number or the pulse moved
 VIEW_EVERY = 20.0  # the queue is worked out at least this often: the net under the signals (the hub's number, the chats' pulse) for a task folder that changes with no row changing (step 52: it was 5 s, and each look reads a file or more for every open task)
@@ -82,7 +82,7 @@ def super_view(board: Any) -> Dict[str, Any]:
     if box is not None:
         view["events"] = box.brief()  # the event inbox's small object: the poll and the stream both carry it
         try:
-            marks = eventpage.marks(box)  # the chip and the notes of the Super page: only while events are on
+            marks = eventpage.marks(box, flowpage.stopped(board.flowbox) if getattr(board, "flowbox", None) is not None else ())  # the chip and the notes of the Super page: only while events are on
         except Exception:  # noqa: BLE001 - the queue goes without them
             trouble("super topic: the event marks failed")
             marks = None

@@ -122,6 +122,9 @@ def _failure(number: int, job: Dict[str, Any], cause: Dict[str, Any]) -> str:
         return "\n".join(out)
     if state == "partly":
         out += ["", say("flows.report.partly")]
+    if state == "earlier":
+        same = str(cause.get("step") or "") == str(job["step"] or "")
+        out += ["", say("flows.report.before.same" if same else "flows.report.before.other", day=cause.get("day") or "?", step=cause.get("step") or "?")]
     for key in ("cause", "next"):
         out += ["", "**" + say(f"flows.report.{key}") + "**", "", quoted(taken[key]) if taken.get(key) else say("flows.report.unwritten")]
     if cause.get("attached"):
@@ -153,7 +156,7 @@ def render(title: str, jobs: List[Dict[str, Any]], causes: Dict[str, Dict[str, A
         lines.append(say("flows.report.recovered", n=recovered))
     if any(job["result"] in ("unknown", "missing") for job in jobs):
         lines.append(say("flows.report.unseen"))
-    if any((causes.get(key_of(job)) or {}).get("state") in ("found", "partly") for job in bad):
+    if any((causes.get(key_of(job)) or {}).get("state") in ("found", "partly", "earlier") for job in bad):
         lines.append(say("flows.report.unchecked"))
     stamp = "%Y-%m-%d %H:%M"
     values = {

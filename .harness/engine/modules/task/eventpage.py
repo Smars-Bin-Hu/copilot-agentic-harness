@@ -11,7 +11,7 @@ import json
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from core import connections, readyitems, sources, targets, unattended
 from core.messages import text as say
@@ -198,8 +198,8 @@ def _notes(box: Any, today: str, night: str) -> List[Dict[str, Any]]:
     return sorted((one for one in found if one), key=lambda one: one["ms"])
 
 
-def marks(box: Any) -> Optional[Dict[str, Any]]:
-    """The chip and the notes; None while events are off, so that the Super page then holds nothing of them."""
+def marks(box: Any, stopped: Sequence[str] = ()) -> Optional[Dict[str, Any]]:
+    """The chip and the notes (`stopped`: a line for each flow that stopped, `flowpage.stopped`); None while events are off, so that the Super page then holds nothing of them."""
     brief = box.brief()
     if not brief["on"]:
         return None
@@ -213,8 +213,8 @@ def marks(box: Any) -> Optional[Dict[str, Any]]:
     words = [say("events.ui.chip.today", n=brief["today"])]
     words += [f"{view['connection'] or view['key']}: {say('events.ui.src.' + ('bad' if view['dot'] == 'bad' else 'ok' if view['dot'] == 'ok' else 'none'))}" for _row_, view in seen]
     failing = any(view["dot"] == "bad" for _row_, view in seen)
-    dot = "hot" if brief["need"] else "bad" if failing else ""
-    state = say("events.ui.chip.need", n=brief["need"]) if brief["need"] else say("events.ui.chip.failing") if failing else ""
+    dot = "hot" if brief["need"] else "bad" if failing or stopped else ""
+    state = "\n".join([*([say("events.ui.chip.need", n=brief["need"])] if brief["need"] else [say("events.ui.chip.failing")] if failing else []), *stopped])
     chip = {"n": str(brief["today"]), "quiet": not brief["today"], "dot": dot, "tip": "\n".join([*words, *([state] if state else []), say("events.ui.chip.click")]),
             "label": " ".join(part for part in (say("events.ui.chip.today", n=brief["today"]), state) if part)}
     return {"rev": box.version, "chip": chip, "notes": _notes(box, today, night)}

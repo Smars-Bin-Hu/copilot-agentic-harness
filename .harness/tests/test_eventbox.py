@@ -1040,7 +1040,11 @@ class Causes(BoxCase):
 
     def cause(self, run_id: str = "1") -> Dict[str, Any]:
         found = self.box.cause_of("orders-prod", NIGHTLY.upper(), run_id, self.box._day(self.clock()))  # noqa: SLF001
-        return dict(found, file=bool(found["file"]))
+        return dict({key: found[key] for key in ("state", "why", "task")}, file=bool(found["file"]))
+
+    def facts(self, run_id: str) -> Tuple[str, ...]:
+        found = self.box.cause_of("orders-prod", NIGHTLY, run_id, self.box._day(self.clock()))  # noqa: SLF001
+        return tuple(found[key] for key in ("state", "task", "day", "run", "step"))
 
     def write(self, name: str) -> None:
         (self.root / tasks.TASKS_DIR / name / "RCA.md").write_text("## Root cause\n\nx\n", encoding="utf-8")
@@ -1077,6 +1081,28 @@ class Causes(BoxCase):
         self.fail_job()
         self.decide("notify")
         self.assertEqual((self.cause()["state"], self.cause()["why"]), ("none", "notify"))
+
+    def test_a_job_nobody_repaired_has_the_analysis_of_its_failure_before(self) -> None:
+        """Seen in a real run: Super does not start a second task for a job that has one, and the report had no root cause at all."""
+        self.fail_job()
+        self.decide()
+        first = self.events()[0]
+        self.open_task(first, deliver=True)
+        self.write(first["planned"])
+        self.box.follow()
+        self.next_day()
+        self.assertEqual(self.cause("77")["state"], "earlier", "events saw nothing of it")
+        analysed = ("earlier", first["planned"], first["day"], "1", str(first["step"]))
+        self.fail_job(step=5)
+        self.assertEqual((len(self.events()), self.events()[0]["run"]), (1, "2"), "its task waits for the person: the failure joins that row")
+        self.assertEqual(self.facts("2"), analysed)
+        data = json.loads((self.root / tasks.TASKS_DIR / first["planned"] / tasks.STATE_DIR / tasks.STATE_NAME).read_text(encoding="utf-8"))
+        (self.root / tasks.TASKS_DIR / first["planned"] / tasks.STATE_DIR / tasks.STATE_NAME).write_text(json.dumps(dict(data, status="closed")), encoding="utf-8")
+        self.next_day()
+        self.fail_job()
+        self.assertEqual((len(self.events()), self.cause("3")["state"]), (2, "open"), "a row of its own, and Super has not chosen yet")
+        self.decide("notify")
+        self.assertEqual(self.facts("3"), analysed)
 
 
 class Http(ServeCase):

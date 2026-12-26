@@ -17,6 +17,7 @@
       ".harness/engine/doctor.py",
       ".harness/engine/core/",
       ".harness/contracts/kb/",
+      ".harness/contracts/flows/",
       ".harness/contracts/toolpack/",
       ".harness/contracts/update/",
       ".github/extensions/harness/",

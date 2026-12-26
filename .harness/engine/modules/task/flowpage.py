@@ -75,5 +75,10 @@ def full(box: Any) -> Dict[str, Any]:
     return {"ok": True, "title": say("flows.ui.title"), "tip": say("flows.ui.title.tip"), "empty": "" if out else say("flows.ui.empty"), "flows": out}
 
 
+def stopped(box: Any) -> List[str]:
+    """A line for each allowed flow whose latest run stopped: for the event chip of the Super page, so that nobody has to open Settings to learn that a report did not go out."""
+    return [say("flows.ui.stopped", name=name) for name, state in sorted(box.states().items()) if state.get("allowed") and (state.get("run") or {}).get("state") == "failed"]
+
+
 def refusal(answer: Dict[str, Any]) -> Dict[str, Any]:
     return answer if answer["ok"] else dict(answer, text=say(answer["why"], **(answer.get("values") or {})))

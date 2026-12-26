@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from test_sources import NAMES, SPEC, SourceCase, make_pack
 
 from core import flows, messages, writepass
-from modules.task import flowbox, flowpage, flowreport
+from modules.task import eventbox, eventpage, flowbox, flowpage, flowreport
 
 STATUS = {"label": "How fake jobs went", "answers": "status", "type": "fakejobs", "query": "sources/status.sql", "command": SPEC["command"], "limit": 50}
 TRACKER = {
@@ -191,6 +191,16 @@ class Report(unittest.TestCase):
             with self.subTest(why=why):
                 self.assertIn(words, self.render(self.jobs(job("load", "failed")), {"orders-prod|load": {"state": state, "why": why}}))
         self.assertIn("did not write this part", self.render(self.jobs(job("load", "failed")), {"orders-prod|load": {"state": "found", "why": "", "sections": {"cause": "x"}}}))
+
+    def test_the_analysis_of_an_earlier_failure_says_which_one_it_is(self) -> None:
+        for step, words in (("2", "failed at the same step on 2026-12-20"), ("5", "may not explain the failure above")):
+            text = self.render(self.jobs(job("load", "failed")), {"orders-prod|load": {"state": "earlier", "why": "", "day": "2026-12-20", "step": step, "run": "7", "sections": flowreport.sections(RCA), "attached": "x-RCA.md"}})
+            for one in ("Not investigated again", words, "The key **exists**", "No person has checked them yet"):
+                self.assertIn(one, text)
+
+    def test_the_example_of_the_contract_is_the_flow_tested_here(self) -> None:
+        found = json.loads((Path(flows.__file__).parents[2] / "contracts" / "flows" / "night-report.json").read_text(encoding="utf-8"))
+        self.assertEqual((set(found), [(one["id"], sorted(one.get("with", {}))) for one in found["steps"]]), (set(FLOW), [(one["id"], sorted(one.get("with", {}))) for one in FLOW["steps"]]))
 
     def test_what_was_not_seen_is_said_and_a_recovered_job_is_still_a_failure(self) -> None:
         text = self.render(self.jobs(job("a", "unknown", at=""), job("b", "succeeded", failed=1, runs=2, failed_id=7)))
@@ -395,6 +405,21 @@ class Page(FlowCase):
         self.assertEqual((found["state"]["dot"], found["state"]["tip"], [one["op"] for one in found["acts"]]), ("bad", "closed", ["again", "run"]))
         self.act("again")
         self.assertEqual([one["dot"] for one in self.view()["steps"]], ["ok"] * 4)
+
+    def test_a_flow_that_stopped_is_told_on_the_event_chip_until_it_works_or_is_off(self) -> None:
+        self.act("allow")
+        self.assertEqual(flowpage.stopped(self.box), [])
+        self.answers = [(1, "closed")]
+        self.act("run")
+        (line,) = flowpage.stopped(self.box)
+        self.assertIn("night-report", line)
+        inbox = eventbox.EventBox(SimpleNamespace(root=self.root), clock=lambda: self.now)
+        self.assertIsNone(eventpage.marks(inbox, [line]))
+        (self.root / ".harness" / "policies" / "events.override.json").write_text('{"on": true}', encoding="utf-8")
+        chip = eventpage.marks(inbox, [line])["chip"]
+        self.assertEqual((chip["dot"], line in chip["tip"], line in chip["label"]), ("bad", True, True))
+        self.act("stop")
+        self.assertEqual(flowpage.stopped(self.box), [])
 
     def test_a_changed_and_a_wrong_flow_are_off_and_say_so(self) -> None:
         self.act("allow")

@@ -114,6 +114,10 @@ class FlowBox:
         since = hours.since or time.mktime(time.strptime(hours.day, "%Y-%m-%d"))  # hours that are the whole day begin at midnight
         return {"day": hours.day, "state": "running", "step": "", "since": since, "until": now, "by": by, "early": hours.open, "digest": "", "open": [], "why": ""}
 
+    def states(self) -> Dict[str, Dict[str, Any]]:
+        """What is kept of each flow, without looking at its file."""
+        return dict(self._read()["flows"])
+
     def _one_ended(self, run: Dict[str, Any]) -> bool:
         """Has one of the investigations the report calls open ended? A report does not wait for the last of them: one that hangs would keep the others from the reader."""
         return any(self.board.eventbox.cause_of(*one, run["day"])["state"] != "open" for one in run["open"])
@@ -213,7 +217,7 @@ class FlowBox:
             elif cause["file"]:  # what an open investigation has written so far is a draft: not read, not attached
                 text = redact.text(Path(cause["file"]).read_text(encoding="utf-8", errors="replace"))
                 slug = re.sub(r"[^a-z0-9]+", "-", job["name"].lower()).strip("-")[:40] or "job"
-                cause["attached"] = f"{slug}-{job['connection']}-{re.sub(r'[^A-Za-z0-9-]', '', job['failed_id'])[:20] or len(found) + 1}-RCA.md"
+                cause["attached"] = f"{slug}-{job['connection']}-{re.sub(r'[^A-Za-z0-9-]', '', cause.get('run') or job['failed_id'])[:20] or len(found) + 1}-RCA.md"
                 (folder / cause["attached"]).write_text(text, encoding="utf-8")
                 cause["sections"] = flowreport.sections(text)
             found[flowreport.key_of(job)] = cause

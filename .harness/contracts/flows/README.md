@@ -14,7 +14,9 @@ Every morning at 07:30 the work item gets one comment: how the night went, by ro
 
 ## Jobs that have not ended at 07:30
 
-They are named as not finished, never as good. The board then asks the server every few minutes (`every_seconds` of `events.json`, 5 minutes as shipped), with no model. When all of them have ended, or `until` has come, the same comment is changed. If one of them failed, the same chat gets one more message with the new failures. There is no third round.
+They are named as not finished, never as good. The board then asks the server every few minutes (`every_seconds` of `events.json`, 5 minutes as shipped), with no model. When all of them have ended, or `until` has come, the same comment is changed. If one of them failed, the same chat gets one more message with the new failures. There is no third round: what goes wrong after that is in the comment without an analysis.
+
+A server that gave no answer is asked again in the same way, until `until`. What an earlier look saw stays in the comment.
 
 ## The file
 

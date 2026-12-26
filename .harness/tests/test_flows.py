@@ -621,6 +621,83 @@ class Page(FlowCase):
         self.assertEqual((found["head"], found["sub"], len(found["chart"]["groups"]), len(found["chart"]["groups"][0]["lanes"])), (f"All {len(self.names())} fine", "", 1, 1))
         self.assertEqual((found["report"]["url"], found["foot"]["days"][-1]["kind"], flowpage.entry(self.box)["dot"]), ("https://tracker.example.test/AB-1", "fine", ""))
 
+    def test_a_server_that_does_not_answer_a_late_look_is_asked_again(self) -> None:
+        first, *late = self.names()
+        self.allow_and_wait(job(first), *[job(one, "running") for one in late])
+        self.asked_code, self.now = 1, MORNING + 600
+        self.follow()
+        self.assertEqual((len(self.run_of()["open"]), len(self.sent)), (len(late), 1))  # the comment is left as it was
+        self.asked_code, self.now, self.jobs = 0, MORNING + 1200, [job(first), *[job(one, "failed") for one in late]]
+        self.follow()
+        self.assertEqual((len(self.events.opened), self.run_of()["open"]), (1, []))
+
+    def test_what_was_seen_stays_when_the_server_is_gone_at_the_end(self) -> None:
+        first, *late = self.names()
+        self.allow_and_wait(job(first), *[job(one, "running") for one in late])
+        self.asked_code, self.now = 1, MORNING + 7200
+        self.follow()
+        night = self.box.night_of("night-report", self.run_of(), self.load())["night"]
+        self.assertEqual(([one["name"] for one, _state in night["fine"]], len(night["unseen"]), self.run_of()["open"], len(self.sent)), ([first], len(late), [], 2))
+
+    def test_a_server_that_was_not_there_at_the_start_is_asked_again(self) -> None:
+        self.asked_code = 1
+        self.allow_and_wait()
+        self.assertEqual((len(self.run_of()["open"]), len(self.sent)), (len(self.names()), 1))
+        self.asked_code, self.now, self.jobs = 0, MORNING + 600, [job(one, "failed") for one in self.names()]
+        self.follow()
+        self.assertEqual(len(self.events.opened), 1)
+
+    def test_late_jobs_are_followed_after_the_second_round_too(self) -> None:
+        first, *late = self.names()
+        self.allow_and_wait(job(first, "failed"), *[job(one, "running") for one in late])
+        cause = "## Cause: Orders loaded twice\n\n- `" + first + "`: the source\n\n### Root cause\n\nx\n\n### Next steps\n\ny\n"
+        self.events.write(cause)
+        self.follow()
+        self.jobs, self.now = [job(first, "failed", failed_id=500), *[job(one, "running") for one in late]], MORNING + 900
+        self.act("run")
+        self.events.write(cause)
+        self.follow()
+        self.assertEqual((len(self.events.again), len(self.run_of()["open"])), (1, len(late)))
+        self.jobs, self.now = [job(first, "failed", failed_id=500), *[job(one, "failed", failed_id=900) for one in late]], MORNING + 3600
+        self.follow()
+        self.assertEqual((len(self.events.again), self.run_of()["state"]), (1, "done"))  # no third round
+        self.assertIn("came up after the investigation had ended", self.text())
+
+    def test_nothing_starts_while_the_agent_works(self) -> None:
+        self.allow_and_wait(*[job(one, "failed") for one in self.names()])
+        self.assertEqual((self.act("run")["why"], self.run_of()["state"]), ("flows.act.busy", "waiting"))
+
+    def test_a_run_cut_off_before_the_question_is_not_taken_up_another_day(self) -> None:
+        self.allow_and_wait()
+        step = self.load()["steps"][0]["id"]
+        for late, day in ((False, 2), (True, 4)):
+            with self.box._state("night-report") as state:
+                state["run"].update(state="running", step=step, late=late)
+            self.now = MORNING + day * 86400 + 60
+            self.follow()
+            self.assertEqual((self.run_of()["state"], self.run_of()["day"]), ("done", f"2026-12-{26 + day}"))
+
+    def test_the_second_message_is_noted_before_it_goes(self) -> None:
+        first, *late = self.names()
+        self.allow_and_wait(job(first, "failed"), *[job(one, "running") for one in late])
+        self.events.write(RCA)
+        self.follow()
+        self.jobs, self.now = [job(first, "failed"), *[job(one, "failed", failed_id=900) for one in late]], MORNING + 900
+        noted: List[int] = []
+        with mock.patch.object(self.events, "run_again", side_effect=lambda event, text: noted.append(self.run_of()["rounds"]) or "events.why.create"):
+            self.follow()
+        self.assertEqual((noted, self.run_of()["rounds"], self.run_of()["asked"]), ([2], 1, False))  # it did not go: it counts as not said
+
+    def test_a_morning_with_a_job_that_still_runs_is_not_all_fine(self) -> None:
+        first, *late = self.names()
+        self.allow_and_wait(job(first), *[job(one, "running") for one in late])
+        today = self.view()["foot"]["days"][-1]
+        self.assertEqual((today["kind"], today["tip"], flowpage.entry(self.box)["dot"]), ("open", f"{DAY}: {len(late)} not finished", ""))
+
+    def test_a_morning_without_a_cause_says_what_it_was(self) -> None:
+        days = {DAY: {"fine": False, "causes": 0, "hit": 0, "loose": 1, "unseen": 2}}
+        self.assertEqual(flowpage._days({"days": days}, self.box.clock())[-1]["tip"], f"{DAY}: 1 without a cause, 2 could not be checked")
+
     def test_the_night_is_drawn_by_cause_on_one_axis(self) -> None:
         first, second, *others = self.names()
         self.allow_and_wait(job(first, "failed"), job(second, "not_run"), job("x"), *[job(one) for one in others])
@@ -630,6 +707,7 @@ class Page(FlowCase):
         self.follow()
         found = self.view()
         self.assertEqual((found["head"], found["looking"], found["foot"]["days"][-1]["kind"], flowpage.entry(self.box)["dot"]), ("1 cause, 2 jobs", False, "bad", "hot"))
+        self.assertEqual(found["foot"]["days"][-1]["tip"], f"{DAY}: 1 cause, 2 jobs")
         cause = found["chart"]["groups"][0]
         self.assertEqual(([(one["state"], one["link"], len(one["bars"])) for one in cause["lanes"]], cause["title"], cause["task"]), ([("bad", "", 1), ("hold", "known", 0)], "Orders loaded twice", "night-report-" + DAY))
         self.assertAlmostEqual(cause["lanes"][0]["bars"][0]["left"], 100 * 4 / 10, delta=0.5)  # it began 5.5 h before 07:30, on an axis from 22:00 to 08:00

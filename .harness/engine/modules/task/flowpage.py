@@ -151,8 +151,10 @@ def _days(view: Dict[str, Any], now: float) -> List[Dict[str, Any]]:
     for back in range(DAYS - 1, -1, -1):
         day = (today - timedelta(days=back)).isoformat()
         one = view["days"].get(day)
-        kind = "none" if one is None else "fine" if one["fine"] else "bad"
-        out.append({"kind": kind, "today": not back, "tip": say(f"flows.ui.day.{kind}", day=day, causes=(one or {}).get("causes", 0), hit=(one or {}).get("hit", 0))})
+        kind = "none" if one is None else "bad" if not one["fine"] else "open" if one.get("open") else "fine"
+        what = [] if kind != "bad" else [flowreport.counted("flows.report.n.causes", one["causes"], say), flowreport.counted("flows.ui.jobs", one["hit"], say)] if one["causes"] else []
+        what += [say(f"flows.ui.{key}", n=one[key]) for key in ("loose", "unseen", "open") if kind in ("bad", "open") and one.get(key)]
+        out.append({"kind": kind, "today": not back, "tip": say(f"flows.ui.day.{kind}", day=day, what=", ".join(what))})
     return out
 
 

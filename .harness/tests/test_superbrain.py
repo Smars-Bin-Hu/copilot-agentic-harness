@@ -714,6 +714,15 @@ class TalkTests(BrainCase):
         after = self.brain.talk()["messages"][1]
         self.assertEqual((after["text"], after["notes"], "open" in after), (said["text"], said["notes"], False))
 
+    def test_words_are_seen_only_once_the_agent_gave_something(self) -> None:
+        for given, seen in (([], False), ([{"kind": "error", "message": "rate limit"}], False), ([{"kind": "reasoning", "id": "r", "content": "Hm"}], True)):
+            with self.subTest(given=given):
+                self.assertEqual(superbrain.superroute.begun({"responseParts": given}), seen)
+        self.brain.ask("why did it fail?")
+        failed = dict(self.link.state["activeTurn"], state="error", usage=None, responseParts=[{"kind": "error", "message": "rate limit"}])
+        self.link.state, self.link.busy_status = {"turns": [failed], "activeTurn": None}, "idle"
+        self.assertNotIn("seen", self.brain.talk()["messages"][0])
+
     def test_a_block_with_a_form_for_the_board_and_all_after_it_belong_to_the_reply(self) -> None:
         turn = {"responseParts": self.parts("Reading.", "", "Pausing it.\n```harness\n{}\n```", "", "Done.")}
         self.assertEqual(superbrain.superroute.notes_of(turn), ["Reading."])

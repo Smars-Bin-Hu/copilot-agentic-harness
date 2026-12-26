@@ -108,7 +108,9 @@ class FlowBox:
             if not state.get("allowed"):
                 continue
             if run.get("state") == "running":  # cut off by a restart
-                return self._start(path.stem, run)
+                if self._goes_on(path, state, run, now):
+                    return self._start(path.stem, run)
+                self._note(path.stem, **({"state": "done", "step": "", "open": []} if run.get("late") else {"state": "failed", "why": "flows.why.old", "detail": "", "values": {}, "ended_at": now}))
             if run.get("state") == "waiting":
                 if self.board.eventbox.outcome(run["task"])["state"] != "open":
                     return self._start(path.stem, dict(run, state="running"))
@@ -121,6 +123,12 @@ class FlowBox:
                 return self._start(path.stem, self._fresh(night, now, "clock", run))
             if run.get("state") == "done" and run.get("open") and run.get("day") == night.day and (now >= run["close"] or now - run["looked_at"] >= every):
                 return self._start(path.stem, dict(run, state="running", step="", late=True))
+
+    def _goes_on(self, path: Path, state: Dict[str, Any], run: Dict[str, Any], now: float) -> bool:
+        """Whether a run that was cut off is taken up where it stopped. Not when it still has to ask the servers and its night is over: it would ask for several nights as if they were one."""
+        flow = flows.load(self.root, path)
+        asked = next((one["kind"] != "status" for one in flow["steps"] if one["id"] == run.get("step")), False)
+        return asked or not flow["on"] or flows.night(self.timed(flow["on"], state), now).day == run["day"]
 
     def _on(self, path: Path, state: Dict[str, Any]) -> Dict[str, str]:
         """When this flow runs: its file's `on`, with the time the person of this computer chose in place of `at`. {} when the file is not right; it is read again only when it changed."""
@@ -176,7 +184,7 @@ class FlowBox:
                 self._note(name, step=step["id"], digest=flow["digest"], late=run.get("late", False) and step["kind"] == "status")
                 getattr(self, "_do_" + step["kind"])(name, self._run_of(name), step)
             run = self._run_of(name)
-            self._note(name, state="done", step="", ended_at=self.clock(), why="", detail="", values={}, open=run["open"] if self.clock() < run["close"] and run["rounds"] < ROUNDS else [])
+            self._note(name, state="done", step="", ended_at=self.clock(), why="", detail="", values={}, open=run["open"] if self.clock() < run["close"] else [])
             self._keep_day(name, flow)
             self._trim(name)
         except Waits:
@@ -223,20 +231,29 @@ class FlowBox:
         return max(0.0, run["close"] - run["looked_at"])
 
     def _do_status(self, name: str, run: Dict[str, Any], step: Dict[str, Any]) -> None:
+        """A server that gives no answer now is asked again with the jobs that have not ended, until `close`. What an earlier look of this run saw of its jobs stays; at `close` a job that had not ended then is not checked."""
         now = self.clock()
         minutes = max(1, int((now - run["since"]) // 60) + 1)
         jobs: List[Dict[str, Any]] = []
-        asked = []
+        asked, dark = [], []
+        before: Dict[str, Dict[str, Any]] = {}
+        if run["late"]:
+            kept = self._kept(name, run, step["id"])
+            before = {flowreport.key_of(job): dict({"seen_at": kept["at"]}, **job) for job in kept["jobs"] if job["result"] != "unknown"}
         for row in flows.rows(self.root, step):
             found = sources.status(self.root, row, minutes, self.runner)
             if not found["ok"] and found["why"] not in CANNOT_ASK:  # the settings are wrong, or the gate does not pass the query: nothing was asked
                 raise StepFailed("flows.why.ask", self._words(found["why"]) + " " + found["detail"], connection=row["connection"])
             asked.append({"connection": row["connection"], "ok": found["ok"], "why": found["why"], "detail": found["detail"]})
-            jobs += [dict(job, connection=row["connection"], env=row["env"]) for job in found["jobs"]]
+            for job in (dict(one, connection=row["connection"], env=row["env"]) for one in found["jobs"]):
+                key = flowreport.key_of(job)
+                if not found["ok"] and (key in run["open"] or key not in before):
+                    dark.append(key)
+                jobs.append(before[key] if not found["ok"] and key in before and (key not in run["open"] or now < run["close"]) else job)
         self._keep(name, run, step["id"], {"at": now, "asked": asked, "jobs": jobs})
         mine = {f"{one['connection']}|{one['name'].casefold()}" for one in jobs}
         still = [flowreport.key_of(job) for job in flownight.troubles(jobs, max(0.0, run["close"] - now))[1]]
-        self._note(name, looked_at=now, until=now, open=[key for key in run["open"] if key not in mine] + still)
+        self._note(name, looked_at=now, until=now, open=list(dict.fromkeys([key for key in run["open"] if key not in mine] + still + (dark if now < run["close"] else []))))
 
     @staticmethod
     def _words(why: str) -> str:
@@ -255,10 +272,11 @@ class FlowBox:
             facts = flownight.facts(jobs, run["since"], run["looked_at"], left)
             told = {"told": run["told"] + [flownight.mark_of(job) for job in new], "rounds": run["rounds"] + 1, "asked": True}
             if run["task"] and box.outcome(run["task"])["file"]:
+                self._note(name, **told)  # before it goes: a board that is killed in between does not say it twice
                 why = self._once_more(run, new, facts, left)
                 if not why:
-                    self._note(name, **told)
                     raise Waits
+                self._note(name, **{key: run[key] for key in told})
             else:
                 found = flows.playbook(self.root, self._allowed(name), step)
                 atomic_write(folder / "brief.json", {"text": flownight.first_message(eventbox.HEAD, found["skill"], new, still, left), "facts": facts})
@@ -277,6 +295,8 @@ class FlowBox:
                 result.update(flownight.read(text, jobs, [flowreport.key_of(job) for job in wrong]))
                 if not result["causes"] and not result["why"]:
                     result["why"] = "no_form"
+                elif not result["why"] and not run["asked"] and new:
+                    result["why"] = "late"
         self._keep(name, run, step["id"], result)
         self._note(name, asked=False)
 
@@ -298,7 +318,7 @@ class FlowBox:
             except StepFailed:
                 continue
             if step["kind"] == "status":
-                jobs += [dict(job, seen_at=kept["at"]) for job in kept["jobs"]]
+                jobs += [dict({"seen_at": kept["at"]}, **job) for job in kept["jobs"]]
             elif kept:
                 result = kept
         return {"jobs": jobs, "result": result, "night": flownight.grouped(jobs, result, self._left(run))} if jobs else {}
@@ -339,7 +359,7 @@ class FlowBox:
         fine = bool(n) and not (n["causes"] or n["loose"] or n["unseen"])
         with self._state(name) as state:
             days = {day: one for day, one in (state.get("days") or {}).items() if day != run["day"]}
-            days[run["day"]] = {"fine": fine, "causes": n.get("causes", 0), "hit": n.get("hit", 0) + n.get("loose", 0)}
+            days[run["day"]] = {"fine": fine, "causes": n.get("causes", 0), "hit": n.get("hit", 0), **{key: n.get(key, 0) for key in ("loose", "unseen", "open")}}
             state["days"] = {day: days[day] for day in sorted(days)[-KEPT:]}
 
     def _trim(self, name: str) -> None:
@@ -367,10 +387,10 @@ class FlowBox:
             return {"ok": True}
         if self._read()["flows"].get(name, {}).get("allowed") != flow["digest"]:
             return {"ok": False, "why": "flows.why.changed"}
-        if self.busy():
-            return {"ok": False, "why": "flows.act.busy"}
         run = self._run_of(name)
-        if op == "again" and run.get("state") == "failed":
+        if self.busy() or run.get("state") == "waiting":
+            return {"ok": False, "why": "flows.act.busy"}
+        if op == "again" and run.get("state") == "failed" and self._goes_on(flows.folder(self.root) / f"{name}.json", self._read()["flows"].get(name, {}), run, now):
             self._start(name, dict(run, state="running", why="", detail="", values={}))
         else:
             self._start(name, self._fresh(flows.night(self.timed(flow["on"], self._read()["flows"].get(name, {})), now), now, "person", run))

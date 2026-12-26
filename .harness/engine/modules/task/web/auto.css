@@ -65,7 +65,7 @@ html.br-board main.br-main.au-open>.br-off{display:none}
 .nt-foot button:hover,.nt-foot a:hover{color:var(--ink)}
 .nt-week{display:inline-flex;gap:5px}
 .nt-week i{width:10px;height:10px;border-radius:50%;background:var(--good-dot);opacity:.55}
-.nt-week i.d-bad{background:var(--bad)}.nt-week i.d-none{background:none;box-shadow:inset 0 0 0 1.5px var(--line2)}
+.nt-week i.d-bad{background:var(--bad)}.nt-week i.d-open{background:var(--hot-dot)}.nt-week i.d-none{background:none;box-shadow:inset 0 0 0 1.5px var(--line2)}
 .nt-week i.is-now{opacity:1;outline:1.5px solid var(--soft);outline-offset:2px}
 @container au (max-width:560px){.nt-chart{--name:184px}.nt-top h2{font-size:24px}}
 @media (max-width:700px){ .br-super .sw{display:none} .br-super{padding:0 10px} }  /* both buttons lose their word together (today: Super's at 560 px) */

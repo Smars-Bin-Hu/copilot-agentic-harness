@@ -483,7 +483,8 @@ class Brain:
                 turn = ended.get(item["turn"])
                 if turn is not None:
                     item.update(agent=turn_text(turn), agent_at=utc_now(), end=str(turn.get("state") or "complete"), end_ts=time.time())
-                    item.setdefault("seen_at", item["agent_at"])
+                    if superroute.begun(turn):
+                        item.setdefault("seen_at", item["agent_at"])
                     if superroute.notes_of(turn):
                         item["notes"] = superroute.notes_of(turn)
                     if item.get("about") and item["end"] == "complete":
@@ -512,7 +513,7 @@ class Brain:
                     changed = True
                 elif active is not None and str(active.get("id")) == item["turn"]:
                     self.partial, self.on_way = turn_text(active), superroute.notes_of(active, True)
-                    if "seen_at" not in item and active.get("responseParts"):  # the board puts the turn into its copy of the chat when it sends the words: only what the agent gave (a thought, a call, a word) shows that it has them
+                    if "seen_at" not in item and superroute.begun(active):  # the board puts the turn into its copy of the chat when it sends the words: only what the agent gave (a thought, a call, a word) shows that it has them
                         item["seen_at"] = utc_now()
                         changed = True
                 elif active is None and time.time() - float(item.get("sent_ts") or 0) > LOST_AFTER:

@@ -76,6 +76,11 @@ def last_text_of(turn: Dict[str, Any]) -> str:
     return next((block for block in reversed(spoken(turn)) if block), "")
 
 
+def begun(turn: Dict[str, Any]) -> bool:
+    """Whether the agent gave anything in this turn: a thought, a call or a word. An error of the host is none of them."""
+    return any(isinstance(part, dict) and part.get("kind") in ("markdown", "reasoning", "toolCall", "inputRequest") for part in turn.get("responseParts") or [])
+
+
 def notes_of(turn: Dict[str, Any], running: bool = False) -> List[str]:
     """What it said on the way to its reply. A block that holds a form for the board (a fenced block) belongs to the reply, and so does all that follows it. `running`: words a tool call has already
     followed are on the way, whatever comes next; the block being written may be the reply."""

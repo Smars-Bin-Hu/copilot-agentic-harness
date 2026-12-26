@@ -95,14 +95,17 @@ class Marks(Watched):
 
 
 class Settings(Watched):
-    """Settings, Preference: the Events pick and the line under it (`view.switch` of /api/events)."""
+    """Settings, Automation: the Events pick and the line under it (`view.switch` of /api/events)."""
 
     def pick(self):
         return eventpage.full(self.box)["view"]["switch"]
 
-    def test_c1_the_pick_sits_under_preference_drawn_as_its_neighbours_and_calls_the_switch(self) -> None:
+    def test_c1_the_pick_has_a_place_of_its_own_and_calls_the_switch(self) -> None:
         script = (WEB / "settings.js").read_text(encoding="utf-8")
-        self.assertIn("prefBox, eventsPick(env)),", script)
+        you = script[script.index("function youSection("):]
+        self.assertNotIn("eventsPick", you[: you.index("\n      }\n")])
+        self.assertIn("env.inside([eventsPick(env)]);", script)
+        self.assertIn('const SECTIONS = ["you", "computer", "packs", "connections", "automation"];', script)
         self.assertIn("WIZARD.seg(words.label, [true, false], words.on", script)
         self.assertIn('ACTIONS.call("/api/events/switch", {on})', script)
         self.assertIn("mount, seg,", (WEB / "wizard.js").read_text(encoding="utf-8"))

@@ -1,5 +1,6 @@
-// Settings (O4; four places since the front-end rework, 2026-12): the window the avatar opens. A column of places on the left (a row of chips on a narrow window), the place on the right, and inside a place
+// Settings (O4; four places since the front-end rework, 2026-12, and Automation on smars-beta): the window the avatar opens. A column of places on the left (a row of chips on a narrow window), the place on the right, and inside a place
 // with more than one part a row of second tabs. The eight sections of 1.8.34 became four places, by the question the person asks; nothing they showed is gone:
+//   Automation        (last in the list) events and their watch hours: what the board does by itself, with nobody at the screen
 //   You               the name and language (the wizard's You page) and Copilot (the wizard's Copilot page: sign-in, Sign out, models, policy, quota)
 //   This computer     Programs (the wizard's page, and the programs the tool packs need) · Repositories (the wizard's page, and the paths not to touch) · Network (proxy, certificate bundle, the
 //                     Python install command) · Older copy (bring the settings of an older copy over)
@@ -11,16 +12,16 @@
 "use strict";
 
 const SETTINGS = (function () {
-  const SECTIONS = ["you", "computer", "packs", "connections"];  // four places (RULES 14: at most five tabs of the first level)
+  const SECTIONS = ["you", "computer", "packs", "connections", "automation"];  // five places (RULES 14: at most five tabs of the first level)
   const SUBS = {computer: ["programs", "repos", "network", "older", "storage"], packs: ["kb", "packs"]};  // the second tabs, only where a place has more than one part
-  const LABELS = {you: "settings.p.you", computer: "settings.p.computer", packs: "settings.p.packs", connections: "settings.p.connections",
+  const LABELS = {you: "settings.p.you", computer: "settings.p.computer", packs: "settings.p.packs", connections: "settings.p.connections", automation: "settings.p.automation",
     programs: "wizard.s.prog", repos: "settings.s.repos", network: "settings.p.network", older: "settings.p.older", storage: "settings.p.storage", kb: "wizard.s.kb"};
   const SUB_LABELS = {packs: "tools.packs.title"};  // a second tab whose name is a place's too (Knowledge & packs › Tool packs)
-  const TIPS = {you: "settings.p.you.tip", computer: "settings.p.computer.tip", packs: "settings.p.packs.tip", connections: "settings.p.connections.tip"};
+  const TIPS = {you: "settings.p.you.tip", computer: "settings.p.computer.tip", packs: "settings.p.packs.tip", connections: "settings.p.connections.tip", automation: "settings.p.automation.tip"};
   const ICONS = {you: [["M8 2.5a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2zM3 13.5c.6-2.4 2.6-3.6 5-3.6s4.4 1.2 5 3.6"]], computer: [["M2 3h12v8H2zM6 14h4M8 11v3"]],
-    packs: [["M3 2.5h8a2 2 0 0 1 2 2v9H5a2 2 0 0 1-2-2zM3 11.5a2 2 0 0 1 2-2h8"]], connections: [["M6.6 9.4a3 3 0 0 0 4.2 0l2.2-2.2a3 3 0 0 0-4.2-4.2l-.9.9M9.4 6.6a3 3 0 0 0-4.2 0L3 8.8a3 3 0 0 0 4.2 4.2l.9-.9"]]};
+    packs: [["M3 2.5h8a2 2 0 0 1 2 2v9H5a2 2 0 0 1-2-2zM3 11.5a2 2 0 0 1 2-2h8"]], connections: [["M6.6 9.4a3 3 0 0 0 4.2 0l2.2-2.2a3 3 0 0 0-4.2-4.2l-.9.9M9.4 6.6a3 3 0 0 0-4.2 0L3 8.8a3 3 0 0 0 4.2 4.2l.9-.9"]], automation: [["M9 1.5L3.5 9h4l-.5 5.5L12.5 7h-4z"]]};
   // the names before 2026-12 (and before 1.8.34): [place, second tab]
-  const ALIASES = {you: ["you"], setup: ["you"], copilot: ["you", "copilot"], cop: ["you", "copilot"], programs: ["computer", "programs"], prog: ["computer", "programs"], computer: ["computer", "programs"],
+  const ALIASES = {automation: ["automation"], events: ["automation"], you: ["you"], setup: ["you"], copilot: ["you", "copilot"], cop: ["you", "copilot"], programs: ["computer", "programs"], prog: ["computer", "programs"], computer: ["computer", "programs"],
     repos: ["computer", "repos"], repo: ["computer", "repos"], repositories: ["computer", "repos"], network: ["computer", "network"], local: ["computer", "network"], adv: ["computer", "network"], advanced: ["computer", "network"],
     cert: ["computer", "network"], older: ["computer", "older"], storage: ["computer", "storage"], cleanup: ["computer", "storage"], kb: ["packs", "kb"], company: ["packs", "kb"], packs: ["packs", "packs"], tools: ["packs", "packs"], mcp: ["packs", "packs"], connections: ["connections"]};
   const NOTE_SECTION = {kb: "packs", instructions: "packs", skills: "packs", standards: "packs", sync: "packs", packs: "packs", connections: "connections", connlist: "connections", identity: "connections", signin: "connections", down: "connections", held: "connections",
@@ -242,7 +243,7 @@ const SETTINGS = (function () {
           live, saved, refresh: () => { if (live()) refreshDots(); }, jump: (sec) => { const [to, s2] = sectionOf(sec); show(to, s2); },
           inside: (nodes, stopper) => { if (!live()) { if (stopper) stopper(); return; } stop = stopper || null; arrive(nodes); },
         };
-        const draw = {you: youSection, connections: connectionsSection, programs: (key, e) => wizardSection("programs", e, packPrograms), repos: (key, e) => wizardSection("repos", e, pathsBlock),
+        const draw = {you: youSection, automation: automationSection, connections: connectionsSection, programs: (key, e) => wizardSection("programs", e, packPrograms), repos: (key, e) => wizardSection("repos", e, pathsBlock),
           network: networkSection, older: olderSection, storage: storageSection, kb: (key, e) => wizardSection("kb", e), packs: packsSection}[subNow || id];
         const again = () => { const button = h("button", {type: "button", class: "wz-btn sm"}, t("wizard.p.again")); button.addEventListener("click", () => show(id, subNow, part, focus)); return button; };
         Promise.resolve(draw(subNow || id, env)).catch((error) => { if (live()) arrive([h("p", {class: "bad"}, errorText(error)), again()]); });  // a read that failed or was late (1.8.41): the reason and Try again, never grey bars for ever
@@ -289,7 +290,8 @@ const SETTINGS = (function () {
 
       // You: the name and the language, then Preference (round 3: "Harness cost optimization" On | Off, its card lists what the harness does on its own, and when On the highest level a task
       // may reach; the wizard's Cost page drawn bare: each pick is kept at once), then Copilot (pages of the wizard, one under the other)
-      // Events: one pick under Preference, drawn as its neighbours are, and one line under it. The words come ready from Python (eventpage.py, `view.switch` of /api/events). Nothing is reloaded for it:
+      // Automation: what the board does by itself on this computer, with nobody at the screen. A place of its own (the person, 2026-12-25): it is no preference of the person.
+      // Events: one pick, drawn as the picks of You are, and one line under it. The words come ready from Python (eventpage.py, `view.switch` of /api/events). Nothing is reloaded for it:
       // the Super page hears of the switch in its own looks.
       function eventsPick(env) {
         const box = h("div", {class: "ev-switch"}), said = h("p", {class: "wz-err", hidden: ""});
@@ -318,6 +320,11 @@ const SETTINGS = (function () {
         return box;
       }
 
+      function automationSection(id, env) {
+        env.inside([eventsPick(env)]);
+        env.refresh();
+      }
+
       function youSection(id, env) {
         return WIZARD.prepare("you").then(() => WIZARD.prepare("copilot")).then(() => {
           hold = true;
@@ -327,7 +334,7 @@ const SETTINGS = (function () {
           const prefBox = h("div");
           const pref = WIZARD.mount("brain", prefBox, {changed: () => {}, saved: () => saved()});
           stops.push(() => { if (pref && pref.stop) pref.stop(); });
-          env.inside([...you, h("div", {class: "st-rule"}), h("section", {"data-part": "preference"}, h("h4", {class: "st-h4", title: t("ui.brain.pref.tip")}, t("ui.brain.pref.h")), prefBox, eventsPick(env)),
+          env.inside([...you, h("div", {class: "st-rule"}), h("section", {"data-part": "preference"}, h("h4", {class: "st-h4", title: t("ui.brain.pref.tip")}, t("ui.brain.pref.h")), prefBox),
             h("div", {class: "st-rule"}), h("section", {"data-part": "copilot"}, h("h4", {class: "st-h4", title: t("settings.copilot.tip")}, t("wizard.s.cop")), ...copilot)], () => stops.forEach((fn) => fn()));
           env.refresh();
         });

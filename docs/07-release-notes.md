@@ -9,6 +9,14 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.57 (2026-12-25)
+
+### Changed
+
+- **Systems, pipelines and domains are learned each on its own, in any order.** When a domain is written up, the agent asks once which registered systems it uses and writes only their codes in `domain.yaml`. A system nobody registered yet becomes an open question of the domain; learning that system later answers it.
+- **`/harness-rookie-new-knowledgebase` also says which systems and release pipelines the knowledge base has**, and offers to learn what is missing. Nothing waits for it.
+- **The knowledge base instructions say where each fact is written**: a server or a connection in `systems/`, a pipeline and the server of each stage in `cicd/`, never in a domain. When your company content has its own `instructions/knowledgebase.instructions.md`, that file is the one in use: add the line there.
+
 ## 1.9.56 (2026-12-25)
 
 The gate's files changed: accept the guardrail files again after the upgrade.

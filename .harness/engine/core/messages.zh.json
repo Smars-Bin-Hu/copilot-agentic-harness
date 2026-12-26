@@ -7754,7 +7754,7 @@
   "flows.ui.run.tip": "从第一步开始。这一晚已经发过的报告会被修改，不会发第二份。",
   "flows.ui.again": "再试一次",
   "flows.ui.again.tip": "从失败的那一步继续。",
-  "flows.report.period": "{since} 到 {until}（这台电脑的时间）。",
+  "flows.report.period": "{since} 到 {until}，按发这份报告的电脑的时间。下面每个 job 的时间是它所在 server 的时间。",
   "flows.report.h.jobs": "全部 job",
   "flows.report.unseen": "不是每个 job 都查到了。标着未知或找不到的 job 可能失败了。",
   "flows.report.unchecked": "根因是 agent 写的，还没有人核对。",

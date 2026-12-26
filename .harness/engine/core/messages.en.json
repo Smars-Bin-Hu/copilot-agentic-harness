@@ -7754,7 +7754,7 @@
   "flows.ui.run.tip": "From the first step. A report already sent for this night is changed, not sent twice.",
   "flows.ui.again": "Try again",
   "flows.ui.again.tip": "Goes on from the step that failed.",
-  "flows.report.period": "{since} to {until} (this computer's clock).",
+  "flows.report.period": "{since} to {until}, by the clock of the computer that sends this report. The times of the jobs below are those of their own server.",
   "flows.report.h.jobs": "All jobs",
   "flows.report.unseen": "Not every job could be checked. A job marked unknown or missing may have failed.",
   "flows.report.unchecked": "The root causes were written by an agent. No person has checked them yet.",

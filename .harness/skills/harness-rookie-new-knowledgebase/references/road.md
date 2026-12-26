@@ -21,6 +21,18 @@
 | `learn` (no flows) | Write the overview of the domain, then write the whole domain back once | approve the write-back | `generic-kb-learn-synthesize` | the domain is in the knowledge base |
 | `maintain` | Built | | | |
 
+## Beside the steps
+
+Three things learned apart, each with its own source, and put together when someone asks (`harness kb domain <domain>`). Any order works; this one leaves the least to add later.
+
+| What it is, in plain words | The user gives | Do it with | See what is there |
+| --- | --- | --- | --- |
+| A system: its servers in each environment, how to get in | which servers there are, which connection reaches them, who may get in | `generic-kb-system-learn`, one task per system | `harness kb system` |
+| A release pipeline: what each step deploys, to which server | the name or number of the release definition | `ado-release-learn` for an Azure DevOps release (tool pack `ado`), one task per pipeline | `harness kb cicd` |
+| A domain: what the code does | the steps above | the steps above | `harness kb domain` |
+
+The links come by themselves, but one: a pipeline finds the registered servers and the domains it deploys. Which systems a domain uses, the user says: when the system is learned, or when the domain is written up, whichever comes last.
+
 ## Keeping it true
 
 1. When code changes, the agent sees which pages went out of date (when it fetches code, and `kb stale`) and offers to fix them from the change (`generic-kb-refresh`). The user only says yes.

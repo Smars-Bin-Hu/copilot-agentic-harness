@@ -10,16 +10,17 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict, List, Tuple
 from unittest import mock
 
 import support  # noqa: F401 - HARNESS_VSCODE_CLI=off, HARNESS_COPILOT_CLI=off
-from support import payload, pre_tool, use_packs
+from support import payload, pre_tool, subagent_start, use_packs
 from taskcase import SESSION, TASK, TaskCase
 
 from core import ahp, messages, tasks, toolpacks, unattended
 from modules.gate import commands
-from modules.task import boardserve, chatnew, superdirect, task as task_ops, tasklife, vslink
+from modules.task import boardserve, chatnew, handler as task_handler, superdirect, task as task_ops, tasklife, vslink
 
 import test_ticket_notes
 import test_acpbridge  # the module, not its classes: a test class imported by name runs here a second time
@@ -377,6 +378,43 @@ class EarlyMarkTests(TaskCase):
         self.assertTrue(tasklife.start_file(self.root, self.NAME).exists())
         for words in ASKS:
             self.assertNotIn(words, said.replace(messages.text("unattended.rules"), ""))
+
+    def state_of(self, session: str) -> Dict[str, Any]:
+        found = next((self.root / ".harness/runtime/state").rglob(session + ".json"))
+        return json.loads(found.read_text(encoding="utf-8"))
+
+    def parent_of(self, session: str) -> Any:
+        return self.state_of(session).get("parent_session_id")
+
+    def test_the_task_of_the_other_chat_is_left_behind(self) -> None:
+        unattended.mark(self.root, "sess-own", RUN["event"], RUN["deadline"], RUN["limit"], task=self.NAME)
+        event = SimpleNamespace(from_subagent=True, session_id="sess-own", prompt="", raw={})
+        ctx = SimpleNamespace(root=self.root, state={"parent_session_id": "sess-person", "active_task": TASK})
+        with mock.patch.object(task_handler, "mark_early"):
+            task_handler.own_run(ctx, event)
+        self.assertEqual((ctx.state, event.from_subagent), ({}, False))
+
+    def test_a_chat_of_an_event_is_not_taken_for_another_chats_subagent(self) -> None:
+        """Its first prompt arrives while another chat's subagent is starting; marked before the message (CLI way), or by it (VS Code way)."""
+        self.say("work on something", "sess-person")
+        self.keep()
+        for session, early in (("sess-cli", True), ("sess-vscode", False)):
+            with self.subTest(session):
+                if early:
+                    unattended.mark(self.root, session, RUN["event"], RUN["deadline"], RUN["limit"], task=self.NAME)
+                self.hook(subagent_start("sess-person", "explore"))
+                said = self.say(self.first_message(), session)
+                self.assertIn(messages.text("unattended.rules"), said)
+                self.assertIsNone(self.parent_of(session))
+                data = pre_tool(session, "run_in_terminal", {"command": "curl https://example.invalid/", "explanation": "t", "isBackground": False})
+                data["cwd"] = str(self.root)
+                self.assertEqual(self.hook(data).get("permissionDecision"), "deny")
+
+    def test_the_subagent_of_an_ordinary_chat_is_still_linked_to_it(self) -> None:
+        self.say("work on something", "sess-person")
+        self.hook(subagent_start("sess-person", "explore"))
+        self.say("look at the files", "sess-child")
+        self.assertEqual(self.parent_of("sess-child"), "sess-person")
 
     def test_no_run_kept_for_the_name_gives_no_mark(self) -> None:
         self.say(self.first_message())

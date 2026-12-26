@@ -35,7 +35,7 @@ def _failed_at(event: Dict[str, Any], today: str) -> str:
     at = str(event.get("at") or "")
     if len(at) < 16:
         return at or (_clock(event["seen_at"], today) if event.get("seen_at") else "")
-    return at[11:16] if str(event.get("day") or "") == today else f"{at[5:10]} {at[11:16]}"
+    return at[11:16] if at[:10] == today else f"{at[5:10]} {at[11:16]}"
 
 
 def _why(key: str, detail: str = "") -> str:
@@ -118,8 +118,18 @@ def _switch(page: Dict[str, Any]) -> Dict[str, Any]:
         jobs = readyitems.count(sum(view["names"] for view in watched), "events.ui.jobs")
         conns = readyitems.count(len({view["connection"] for view in watched}), "events.switch.conns")
         line = say("events.switch.line" if on else "events.switch.line.off", jobs=jobs, connections=conns)
+    hours = page["hours"]
     sec = SWITCH_FIX.get(why)
-    return {"label": say("events.ui.title"), "on": on, "can": on or not why, "line": line, "hot": bool(why), "fix": {"sec": sec, "label": say("settings.p.packs")} if sec else None}
+    return {"label": say("events.ui.title"), "on": on, "can": on or not why, "line": line, "hot": bool(why),
+            "hours": {"label": say("events.ui.hours"), "from": hours["from"], "to": hours["to"], "from_label": say("events.ui.hours.from"), "to_label": say("events.ui.hours.to"), "hint": say("events.ui.hours.hint")},
+            "fix": {"sec": sec, "label": say("settings.p.packs")} if sec else None}
+
+
+def _watching(hours: Dict[str, Any]) -> str:
+    """Whether the board looks now, and until or from when."""
+    if hours["from"] == hours["to"]:
+        return say("events.ui.watching.always")
+    return say("events.ui.watching.on", at=hours["to"]) if hours["open"] else say("events.ui.watching.off", at=hours["from"])
 
 
 def full(box: Any) -> Dict[str, Any]:
@@ -137,7 +147,7 @@ def full(box: Any) -> Dict[str, Any]:
         "switch": _switch(page),
         "caps": [{"icon": "list", "value": f"{caps['today']}/{caps['per_day']}", "tip": say("events.ui.cap.day")}, {"icon": "play", "value": f"{caps['running']}/{caps['at_once']}", "tip": say("events.ui.cap.running")}],
         "empty": "" if kept else say("events.ui.empty"),
-        "foot": say("events.ui.foot", n=kept, keep=page["list_keep"]) if kept >= page["list_keep"] else "",
+        "foot": " ".join([_watching(page["hours"]), *([say("events.ui.foot", n=kept, keep=page["list_keep"])] if kept >= page["list_keep"] else [])]) if page["on"] else "",
     }
     return page
 
@@ -171,11 +181,11 @@ def _note(box: Any, event: Dict[str, Any], view: Dict[str, Any], today: str) -> 
             "dot": view["dot"], "settled": bool(view["dim"]), "acts": _acts(view), "open": say("super.open") if started and view["task"] else ""}
 
 
-def _notes(box: Any, today: str) -> List[Dict[str, Any]]:
-    """The newest notes of the stream, oldest first: the events of today, and older ones that still want the person. `EventBox.page` is not used: it runs `follow`, which may open a chat."""
+def _notes(box: Any, today: str, night: str) -> List[Dict[str, Any]]:
+    """The newest notes of the stream, oldest first: the events since the watch hours last began (`night`), and older ones that still want the person. `EventBox.page` is not used: it runs `follow`, which may open a chat."""
     with box._mutex:  # noqa: SLF001 - this is the inbox's page side
         events = [dict(one) for one in box._data["events"]]  # noqa: SLF001
-    events = [one for one in events if one["state"] in NOTE_STATES and (one.get("day") == today or one["state"] in ACT_ON)]
+    events = [one for one in events if one["state"] in NOTE_STATES and (one.get("day") == night or one["state"] in ACT_ON)]
     events.sort(key=lambda one: one.get("changed_at") or one.get("seen_at") or 0)
     events = events[-supernotes.MAX_NOTES:]
     busy = {one.get("key") for one in events if one["state"] in ACT_ON}
@@ -198,7 +208,8 @@ def marks(box: Any) -> Optional[Dict[str, Any]]:
     with box._mutex:  # noqa: SLF001
         data = {"rows": {key: dict(value) for key, value in box._data["rows"].items()}}  # noqa: SLF001
     rows = sources.watch_rows(box.root) if targets.company_folder(box.root) is not None else []
-    seen = [(row, box._source_view(row, data, settings, today, "")) for row in rows]  # noqa: SLF001
+    night = box._day(box.clock())  # noqa: SLF001
+    seen = [(row, box._source_view(row, data, settings, night, "")) for row in rows]  # noqa: SLF001
     words = [say("events.ui.chip.today", n=brief["today"])]
     words += [f"{view['connection'] or view['key']}: {say('events.ui.src.' + ('bad' if view['dot'] == 'bad' else 'ok' if view['dot'] == 'ok' else 'none'))}" for _row_, view in seen]
     failing = any(view["dot"] == "bad" for _row_, view in seen)
@@ -206,7 +217,7 @@ def marks(box: Any) -> Optional[Dict[str, Any]]:
     state = say("events.ui.chip.need", n=brief["need"]) if brief["need"] else say("events.ui.chip.failing") if failing else ""
     chip = {"n": str(brief["today"]), "quiet": not brief["today"], "dot": dot, "tip": "\n".join([*words, *([state] if state else []), say("events.ui.chip.click")]),
             "label": " ".join(part for part in (say("events.ui.chip.today", n=brief["today"]), state) if part)}
-    return {"rev": box.version, "chip": chip, "notes": _notes(box, today)}
+    return {"rev": box.version, "chip": chip, "notes": _notes(box, today, night)}
 
 
 # --- a task an event started: the board's row and the task page ----------------------------------------------------------------------------------------

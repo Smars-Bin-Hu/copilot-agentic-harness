@@ -13,8 +13,9 @@ import re
 import threading
 import time
 import unicodedata
+from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 
 from . import config, connections, redact, skillcheck, targets, tasks, toolpacks, watches
 from .paths import runtime_dir
@@ -25,6 +26,8 @@ RUN_KEYS = ("id", "name", "at", "step", "message")
 
 DEFAULTS = {  # the shipped policies/events.json, for a value that is missing or bad (a test keeps the two the same)
     "on": False,
+    "from": "22:00",
+    "to": "08:00",
     "every_seconds": 300,
     "source_fail_red": 3,
     "tasks_per_day": 3,
@@ -62,7 +65,38 @@ def settings(root: Path) -> Dict[str, Any]:
     for key, (low, high) in RANGES.items():
         value = found.get(key)
         out[key] = value if isinstance(value, int) and not isinstance(value, bool) and low <= value <= high else DEFAULTS[key]
+    hours = (found.get("from"), found.get("to"))
+    out["from"], out["to"] = hours if all(clock_ok(one) for one in hours) else (DEFAULTS["from"], DEFAULTS["to"])  # both or neither: one alone would make other hours than anybody chose
     return out
+
+
+def clock_ok(value: Any) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"([01][0-9]|2[0-3]):[0-5][0-9]", value) is not None
+
+
+class Hours(NamedTuple):
+    """The watch hours at one moment, by this computer's clock."""
+
+    open: bool
+    day: str  # the date the latest hours began: what "today" and the day's limits mean, so that a night is one day
+    since: float  # when they began; 0 when the hours are the whole day
+    until: float  # when they end (or ended)
+    change: float  # when they open or close next
+
+
+def hours(found: Dict[str, Any], now: float) -> Hours:
+    """`from` equal to `to` is the whole day, which begins at midnight."""
+    moment = datetime.fromtimestamp(now)
+    begin, end = (timedelta(hours=int(found[key][:2]), minutes=int(found[key][3:])) for key in ("from", "to"))
+    midnight = moment.replace(hour=0, minute=0, second=0, microsecond=0)
+    one = timedelta(days=1)
+    if begin == end:
+        after = (midnight + one).timestamp()
+        return Hours(True, midnight.date().isoformat(), 0.0, after, after)
+    first = midnight + begin if midnight + begin <= moment else midnight - one + begin
+    last = datetime.combine(first.date(), datetime.min.time()) + end + (one if end < begin else timedelta(0))
+    is_open = moment < last
+    return Hours(is_open, first.date().isoformat(), first.timestamp(), last.timestamp(), (last if is_open else first + one).timestamp())
 
 
 # -- the sources a pack brings ----------------------------------------------------------------------------------------

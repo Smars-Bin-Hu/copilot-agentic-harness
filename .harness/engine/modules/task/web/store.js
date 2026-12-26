@@ -20,7 +20,7 @@ const STORE = (function () {
   let byName = {}, order = [], meta = {}, intents = [];
   // The look of an intent comes from its class (1 to 6): the three shared looks of intent.js (shadow, progress, sent) and the two that are not a look of their own (own: the new value, with a small "saving"; where: progress where the answer will appear).
   const LOOK = {1: "shadow", 2: "own", 3: "progress", 4: "sent", 5: "progress", 6: "where"};
-  const LIVE = ["sending", "accepted", "done"], NOTE_MS = 6000, REMOTE_MS = 160000;  // NOTE_MS: how long the neutral "not applied" line stays
+  const LIVE = ["sending", "accepted", "done"], NOTE_MS = 6000, REMOTE_MS = 160000 * Math.max(1, Number(DATA.pace) || 1);  // NOTE_MS: how long the neutral "not applied" line stays
   const watchers = [], actors = [], windows = [], sideWatchers = [];
   const mine = new Set(), winWants = new Map(), sideSeen = {}, sideData = {super: null, ready: null, "ready:live": null, skillpins: null};
   let openSig = "", resubTimer = null;

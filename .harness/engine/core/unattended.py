@@ -7,6 +7,7 @@ The record: `{session, event, task, started_at, deadline, limit, refusals, calls
 
 from __future__ import annotations
 
+import os
 import re
 import time
 from pathlib import Path
@@ -36,7 +37,7 @@ def session_of(event: Any, parent: str = "") -> str:
     return str(parent or event.session_id or "")
 
 
-# The file tools a marked session may use: per tool, the arguments that hold a path (or a pattern of paths) and those that hold a text. A tool that is not here is refused, and so is an argument that
+# The file tools a marked session may write with (reads are judged as in every session): per tool, the arguments that hold a path (or a pattern of paths) and those that hold a text. A tool that is not here is refused, and so is an argument that
 # is on neither side and holds a text: a place a tool is given under a name this table does not know would be judged by nobody. The names are those a hook payload carries (`tool_kinds.json`, `tools`);
 # Copilot's own names (`view`, `rg`, `create`...) have no kind there, so the gate refuses them before it looks here. `multi_replace_string_in_file` names its files in `replacements`. A number or a
 # true/false says nothing about where.
@@ -52,24 +53,8 @@ WRITE_TOOLS: Table = {
     "apply_patch": ((), ()),
 }
 PATCH_TOOLS = ("apply_patch", "Edit")  # a patch is one text under `input`; it reaches the hook under either name
-_SEARCH = (("paths", "path", "glob"), ("pattern", "output_mode", "type"))
-_GLOB = (("pattern", "paths", "path"), ())
-READ_TOOLS: Table = {
-    "Read": (("path", "file_path", "filePath"), ()),
-    "read_file": (("filePath", "path"), ()),
-    "list_dir": (("path",), ()),
-    "Grep": _SEARCH,
-    "Glob": _GLOB,
-    "grep_search": (("includePattern",), ("query", "explanation")),
-    "file_search": (("query",), ("explanation",)),  # the query is a pattern of paths
-    "semantic_search": ((), ("query", "explanation")),
-}
 _PATCH_LINE = re.compile(r"\*\*\* (?:(?:Add File|Update File|Delete File|Move to):[ \t]*(\S.*?)|Begin Patch|End Patch|End of File)[ \t]*")
 _PATCH_MARK = re.compile(r"\s*\*\*\*")
-_BRACES = re.compile(r"\{([^{}]*)\}")
-_NAME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
-PATTERN_ARGS = ("pattern", "glob", "includePattern", "query")  # of the arguments that hold a path in `READ_TOOLS`, those that hold a pattern of paths
-_PATTERN_MARKS = frozenset("_.-/*? :@+=~")  # what a pattern holds besides letters, digits and `{a,b}` of names
 
 
 def _patch_targets(text: str) -> Optional[List[str]]:
@@ -120,41 +105,15 @@ def write_targets(tool: str, arguments: Dict[str, Any], paths: List[str]) -> Opt
     return found or None
 
 
-def read_targets(tool: str, arguments: Dict[str, Any]) -> Tuple[Optional[List[str]], str]:
-    """(every path and pattern of paths a read or search call of `READ_TOOLS` names, ""), or (None, the argument that is not on the table or cannot be read)."""
-    keys, texts = READ_TOOLS[tool]
-    found: List[str] = []
-    for name, value in arguments.items():
-        if name in keys:
-            values = value if isinstance(value, list) else [value]
-            if not all(isinstance(item, str) for item in values):
-                return None, str(name)
-            found.extend(values)
-        elif not (name in texts and isinstance(value, str) or _says_no_place(value)):
-            return None, str(name)
-    return found, ""
-
-
-def plain_pattern(text: str, pattern: bool = False) -> bool:
-    """Does a path or a pattern of paths say what it says? No `~` in front (the home folder), and a `{...}` holds names only: `{.,x}./` would be `../` once the tool has taken the braces away.
-    A `pattern` holds nothing else than letters, digits and `_PATTERN_MARKS`: a `\\.`, a `[.]` or a `@(.)` is another way to write a dot."""
-    def names(found: Any) -> str:
-        parts = found.group(1).split(",")
-        return "" if all(_NAME_CHARS.intersection(part) and all(char in _NAME_CHARS or char in "*?.-" for char in part) for part in parts) else "{"
-
-    rest = _BRACES.sub(names, text)
-    if pattern and not all(char.isalnum() or char in _PATTERN_MARKS for char in rest):
-        return False
-    return not text.startswith("~") and "{" not in rest and "}" not in rest
-
-
 def plain_target(raw: str) -> bool:
-    """A path that can be read one way only: no `..`, no variable or `~`, no control character, no spelling Windows reads as another name, no file name that a pattern would turn into an option."""
+    """A path that can be read one way only: no backslash but on Windows (elsewhere it is a character of the name, not a separator), no `file://` (one tool reads it as an address, another as a folder named `file:`), no other computer, no `..`, no variable or `~`, no control character, no spelling Windows reads as another name, no file name that a pattern would turn into an option."""
+    if os.name != "nt" and "\\" in raw:
+        return False
     if not raw or raw != raw.strip() or raw[0] in "\"'~" or any(mark in raw for mark in "$%`") or any(ord(char) < 32 for char in raw):
         return False
     text = raw.replace("\\", "/")
-    if text.lower().startswith("file://"):
-        text = text[7:].lstrip("/")
+    if text.startswith("//"):
+        return False  # another computer: the file system is not asked about it
     parts = text.split("/")
     for index, part in enumerate(parts):
         if part in ("", "."):

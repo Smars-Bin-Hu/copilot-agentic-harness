@@ -303,7 +303,16 @@ const SETTINGS = (function () {
           if (!words.can) pick.firstChild.disabled = true;
           const go = words.fix ? h("button", {type: "button", class: "wz-btn sm", "data-sec": words.fix.sec}, words.fix.label) : null;
           if (go) go.addEventListener("click", () => env.jump(words.fix.sec));
-          put(box, h("div", {class: "wz-field"}, h("span", {class: "cap"}, words.label), pick), h("p", {class: "sub" + (words.hot ? " hot" : "")}, h("span", null, words.line), go), said);
+          // The watch hours: kept when a field is left with both times filled in.
+          const time = (name) => h("input", {type: "time", class: "wz-in", value: words.hours[name], required: "", "aria-label": words.hours[name + "_label"], "data-hour": name});
+          const from = time("from"), to = time("to");
+          for (const field of [from, to]) field.addEventListener("change", () => {
+            if (!from.value || !to.value) return;
+            said.hidden = true;
+            ACTIONS.call("/api/events/switch", {from: from.value, to: to.value}).then((answer) => { if (answer && answer.ok === false) throw new Error(answer.text || answer.why); }).catch((error) => { said.textContent = errorText(error); said.hidden = false; });
+          });
+          const hours = h("div", {class: "wz-field ev-hours", role: "group", "aria-label": words.hours.label}, h("span", {class: "cap"}, words.hours.label), h("div", {class: "ev-times"}, from, h("span", {"aria-hidden": "true"}, "–"), to), h("p", {class: "hint"}, words.hours.hint));
+          put(box, h("div", {class: "wz-field"}, h("span", {class: "cap"}, words.label), pick), h("p", {class: "sub" + (words.hot ? " hot" : "")}, h("span", null, words.line), go), hours, said);
         }
         read().catch(() => { /* no inbox on this board: no pick */ });
         return box;

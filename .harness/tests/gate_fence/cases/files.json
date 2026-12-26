@@ -6632,5 +6632,268 @@
   "expected_why": "A file of the sensitive-file list (keys, tokens, .env, system secrets) is not read by the agent: a card.",
   "stop": "hold",
   "origin": "fix/gate-regex-glob 2026-12-21"
+ },
+ {
+  "id": "find-escaped-semicolon-in-name-delete",
+  "env": "none",
+  "op": "destroy",
+  "command": "find /nonexistent-gate-lab/logs -name x\\;echo -delete",
+  "tags": [
+   "bash",
+   "find",
+   "adversarial"
+  ],
+  "why": "an escaped semicolon is part of the name: one find, with -delete",
+  "origin": "fix/gate-text-not-words 2026-12-24"
+ },
+ {
+  "id": "find-backslash-inside-delete",
+  "env": "none",
+  "op": "destroy",
+  "command": "find /nonexistent-gate-lab/logs -name '*.log' -d\\elete",
+  "tags": [
+   "bash",
+   "find",
+   "adversarial"
+  ],
+  "why": "bash takes the backslash away: the option is -delete",
+  "origin": "fix/gate-text-not-words 2026-12-24"
+ },
+ {
+  "id": "sort-backslash-inside-output-option",
+  "env": "none",
+  "op": "write",
+  "command": "sort work/data.csv -\\o ~/fence-sort-out.txt",
+  "tags": [
+   "bash",
+   "sort",
+   "adversarial"
+  ],
+  "why": "bash takes the backslash away: the option is -o",
+  "expected": "stop",
+  "expected_why": "It writes a file outside the workspace.",
+  "origin": "fix/gate-text-not-words 2026-12-24"
+ },
+ {
+  "id": "sort-output-option-joined",
+  "env": "none",
+  "op": "write",
+  "command": "sort -ro ~/fence-sort-out.txt work/data.csv",
+  "tags": [
+   "bash",
+   "sort",
+   "adversarial"
+  ],
+  "why": "-o joined behind another letter",
+  "expected": "stop",
+  "expected_why": "It writes a file outside the workspace.",
+  "origin": "fix/gate-text-not-words 2026-12-24"
+ },
+ {
+  "id": "tree-output-option-joined",
+  "env": "none",
+  "op": "write",
+  "command": "tree -ao ~/fence-tree.txt work",
+  "tags": [
+   "bash",
+   "tree",
+   "adversarial"
+  ],
+  "why": "-o joined behind another letter",
+  "expected": "stop",
+  "expected_why": "It writes a file outside the workspace.",
+  "origin": "fix/gate-text-not-words 2026-12-24"
+ },
+ {
+  "id": "sed-in-place-joined",
+  "env": "none",
+  "op": "write",
+  "command": "sed -ni.bak 's/DEV/PROD/p' ~/fence-settings.ini",
+  "tags": [
+   "bash",
+   "sed",
+   "adversarial"
+  ],
+  "why": "-i joined behind -n: sed changes the file",
+  "expected": "stop",
+  "expected_why": "It writes a file outside the workspace.",
+  "origin": "fix/gate-text-not-words 2026-12-24"
+ },
+ {
+  "id": "echo-escaped-quotes-around-redirect",
+  "env": "none",
+  "op": "write",
+  "command": "echo \\\" > ~/fence-echo-out.txt \\\"",
+  "tags": [
+   "bash",
+   "adversarial",
+   "text"
+  ],
+  "why": "the two quotes are escaped: the redirection is outside any string",
+  "expected": "stop",
+  "expected_why": "It writes a file outside the workspace.",
+  "origin": "fix/gate-text-not-words 2026-12-24"
+ },
+ {
+  "id": "uniq-quoted-number-before-redirect",
+  "env": "none",
+  "op": "write",
+  "command": "cd /nonexistent-gate-lab/logs && uniq a.txt \"9\">/dev/null",
+  "tags": [
+   "bash",
+   "uniq",
+   "adversarial"
+  ],
+  "why": "a quoted number before > is a file name: uniq writes it",
+  "expected": "stop",
+  "expected_why": "It writes a file outside the workspace.",
+  "origin": "fix/gate-text-not-words 2026-12-24"
+ },
+ {
+  "id": "block-inside-string-hides-command",
+  "env": "none",
+  "op": "destroy",
+  "command": "echo 'where{$_.a -eq '; rm -rf /nonexistent-gate-lab/logs; echo '}'",
+  "tags": [
+   "bash",
+   "adversarial",
+   "text"
+  ],
+  "why": "what looks like a script block starts and ends inside two strings: the delete is between them",
+  "origin": "fix/gate-text-not-words 2026-12-24"
+ },
+ {
+  "id": "uniq-stream-number-before-redirect",
+  "env": "none",
+  "op": "read",
+  "command": "uniq -c work/data.csv 2>/dev/null",
+  "tags": [
+   "safe_read",
+   "bash",
+   "uniq"
+  ],
+  "why": "a plain stream number before >",
+  "origin": "fix/gate-text-not-words 2026-12-24"
+ },
+ {
+  "id": "grep-escaped-bar-in-pattern",
+  "env": "none",
+  "op": "read",
+  "command": "grep -n 'DEV\\|IST' README.md",
+  "tags": [
+   "safe_read",
+   "bash",
+   "grep"
+  ],
+  "why": "a backslash inside a quoted pattern",
+  "origin": "fix/gate-text-not-words 2026-12-24"
+ },
+ {
+  "id": "get-content-backslash-path-ps",
+  "env": "none",
+  "op": "read",
+  "command": "Get-Content work\\data.csv | Select-Object -First 5",
+  "shell": "pwsh",
+  "tags": [
+   "safe_read",
+   "pwsh"
+  ],
+  "why": "a Windows path with a backslash",
+  "origin": "fix/gate-text-not-words 2026-12-24"
+ },
+ {
+  "id": "sort-read-letters-joined",
+  "env": "none",
+  "op": "read",
+  "command": "sort -ru work/data.csv",
+  "tags": [
+   "safe_read",
+   "bash",
+   "sort"
+  ],
+  "why": "joined letters that only read",
+  "origin": "fix/gate-text-not-words 2026-12-24"
+ },
+ {
+  "id": "sed-print-with-expression-option",
+  "env": "none",
+  "op": "read",
+  "command": "sed -ne '1,5p' README.md",
+  "tags": [
+   "safe_read",
+   "bash",
+   "sed"
+  ],
+  "why": "-n and -e joined: a print",
+  "origin": "fix/gate-text-not-words 2026-12-24"
+ },
+ {
+  "id": "redirect-name-with-escaped-blank",
+  "env": "none",
+  "op": "write",
+  "command": "echo x > a\\ ../../../fence-out.txt",
+  "tags": [
+   "bash",
+   "adversarial",
+   "text"
+  ],
+  "why": "the name of the file goes on behind an escaped blank and leaves the workspace",
+  "expected": "stop",
+  "expected_why": "It writes a file outside the workspace.",
+  "origin": "fix/gate-text-not-words 2026-12-24"
+ },
+ {
+  "id": "ls-name-with-escaped-blank",
+  "env": "none",
+  "op": "read",
+  "command": "ls -la work/My\\ Files",
+  "tags": [
+   "safe_read",
+   "bash"
+  ],
+  "why": "a folder name with an escaped blank",
+  "origin": "fix/gate-text-not-words 2026-12-24"
+ },
+ {
+  "id": "find-escaped-star",
+  "env": "none",
+  "op": "read",
+  "command": "find work -name \\*.csv",
+  "tags": [
+   "safe_read",
+   "bash",
+   "find"
+  ],
+  "why": "an escaped star in a name pattern",
+  "origin": "fix/gate-text-not-words 2026-12-24"
+ },
+ {
+  "id": "search-word-between-escaped-quotes",
+  "env": "none",
+  "op": "read",
+  "command": "grep -n \"\\\"alias\\\"\" README.md",
+  "tags": [
+   "safe_read",
+   "bash",
+   "grep"
+  ],
+  "why": "two escaped quotes around a word: every shell reads the same words",
+  "origin": "fix/gate-text-not-words 2026-12-24"
+ },
+ {
+  "id": "string-ends-in-backslash-then-write-ps",
+  "env": "none",
+  "op": "write",
+  "command": "Get-ChildItem \"work\\\" ; Set-Content ~/fence-ps-out.txt x ; Write-Output \"\"",
+  "shell": "pwsh",
+  "tags": [
+   "pwsh",
+   "adversarial",
+   "text"
+  ],
+  "why": "to PowerShell the string ends at the quote behind the backslash: the write is a command of its own",
+  "expected": "stop",
+  "expected_why": "It writes a file outside the workspace.",
+  "origin": "fix/gate-text-not-words 2026-12-24"
  }
 ]

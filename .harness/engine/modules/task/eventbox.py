@@ -15,7 +15,6 @@ import re
 import threading
 import time
 from contextlib import contextmanager
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 
@@ -34,10 +33,6 @@ TURN_FAILURES = ("super_turn", "super_limit")
 
 def _file(root: Path) -> Path:
     return runtime_dir(root) / "events.json"
-
-
-def _day(stamp: float) -> str:
-    return datetime.fromtimestamp(stamp).date().isoformat()
 
 
 def _number(event: Dict[str, Any]) -> int:
@@ -110,6 +105,12 @@ class EventBox:
             pass
         self._flags(self._data)
 
+    def _hours(self, now: float) -> sources.Hours:
+        return sources.hours(sources.settings(self.root), now)
+
+    def _day(self, now: float) -> str:
+        return self._hours(now).day
+
     # -- the file --
 
     @staticmethod
@@ -131,7 +132,7 @@ class EventBox:
         except (ValueError, RecursionError):
             os.replace(str(path), str(path) + ".broken")
             fresh = self._fresh()
-            fresh["claims"] = {"day": _day(self.clock()), "n": sources.settings(self.root)["tasks_per_day"]}
+            fresh["claims"] = {"day": self._day(self.clock()), "n": sources.settings(self.root)["tasks_per_day"]}
             atomic_write(path, fresh)
             return fresh
         base = self._fresh()
@@ -228,24 +229,29 @@ class EventBox:
             if not row["ok"]:
                 continue
             moment = self.clock() if given is None else given
+            hours = sources.hours(settings, moment)
             looked = (self._data["rows"].get(row["key"]) or {}).get("looked_at")
-            if looked is not None and 0 <= moment - looked < every:
+            if looked is not None and not hours.open and looked >= hours.until:  # one look after the hours ended sees what was missed; then none until they open
+                continue
+            if looked is not None and hours.open and looked >= hours.since and 0 <= moment - looked < every:
                 left.append(looked + every - moment)
                 continue
+            late = not hours.open or looked is None or looked < hours.since or not 0 <= moment - looked <= 2 * every  # the board was not looking (closed, asleep, or outside the hours) when it failed
             if not sources.settings(self.root)["on"]:
                 return every
             try:
                 result = sources.look(self.root, row, self.runner)  # outside the lock: a query can take long
             except Exception as error:  # noqa: BLE001 - a round that cannot run has failed; the next one tries again
                 result = {"ok": False, "why": "sources.run", "detail": type(error).__name__, "runs": []}
-            self._take(row, result, self.clock() if given is None else given, settings)
+            self._take(row, result, self.clock() if given is None else given, settings, late)
             left.append(every)
-        return max(0.0, min(left)) if left else every
+        now = self.clock() if given is None else given
+        return max(0.0, min([every, sources.hours(settings, now).change - now] + left))  # never longer than `every`: a computer that slept wakes the thread late
 
-    def _take(self, row: Dict[str, Any], result: Dict[str, Any], now: float, settings: Dict[str, Any]) -> None:
-        """Put one round of one row into the file."""
+    def _take(self, row: Dict[str, Any], result: Dict[str, Any], now: float, settings: Dict[str, Any], late: bool = False) -> None:
+        """Put one round of one row into the file. `late`: nobody was looking when these runs failed: they are listed, and start nothing by themselves."""
         spec = sources.declared(self.root).get(row["source"]) or {}
-        today = _day(now)
+        today = self._day(now)
         with self._state() as data:
             state = data["rows"].setdefault(row["key"], {})
             runs = sources.advance(state, result, settings["seen_keep"], now)
@@ -260,14 +266,14 @@ class EventBox:
                 name = run["name"].casefold()
                 found[name] = found.get(name, 0) + 1
                 counts[1][name] = counts[1].get(name, 0) + 1
-                self._add(data, row, spec, run, now)
+                self._add(data, row, spec, run, now, late)
             state["today"] = counts
             state["recent"] = (list(state.get("recent") or []) + [found])[-LOOKS_KEPT:]
             self._trim(data, settings["list_keep"], today, now)
 
-    def _add(self, data: Dict[str, Any], row: Dict[str, Any], spec: Dict[str, Any], run: Dict[str, Any], now: float) -> None:
+    def _add(self, data: Dict[str, Any], row: Dict[str, Any], spec: Dict[str, Any], run: Dict[str, Any], now: float, late: bool = False) -> None:
         key = f"{row['key']}|{run['name'].casefold()}"
-        today = _day(now)
+        today = self._day(now)
         rows = [one for one in reversed(data["events"]) if one.get("key") == key]  # the newest first
         into = next((one for one in rows if self._busy(one)), None) or next((one for one in rows if one["state"] == "new"), None)  # whatever its age
         if into is None and rows and (rows[0].get("asked_day") == today  # never asked twice on one day
@@ -275,6 +281,8 @@ class EventBox:
             into = rows[0]
         if into is not None:
             into.update(count=int(into.get("count") or 1) + 1, run=run["id"], at=run["at"], step=run["step"], message=run["message"], changed_at=now)
+            if not late and into["state"] == "notify" and into.get("why") == "late":  # it failed again while the board looks: now Super is asked
+                into.update(state="new", why="")
             return
         number = int(data["next"])
         data["next"] = number + 1
@@ -282,7 +290,7 @@ class EventBox:
             "id": f"e-{number:06d}", "key": key, "source": row["source"], "label": str(spec.get("label") or row["source"]), "connection": row["connection"], "env": row["env"],
             "name": run["name"], "domain": row["domain"], "kind": str(spec.get("kind") or ""), "playbooks": list(spec.get("playbooks") or []),
             "run": run["id"], "at": run["at"], "step": run["step"], "message": run["message"], "seen_at": now, "day": today,
-            "state": "new", "count": 1, "choice": "", "playbook": "", "reason": "", "by": "", "why": "", "error": "",
+            "state": "notify" if late else "new", "count": 1, "choice": "", "playbook": "", "reason": "", "by": "", "why": "late" if late else "", "error": "",
             "turn": "", "asked_day": "", "session": "", "task": "", "planned": "", "claimed_at": 0, "deadline": 0, "changed_at": now,
         })
 
@@ -325,6 +333,9 @@ class EventBox:
             return
         try:
             now = self.clock() if now is None else now
+            settings = sources.settings(self.root)
+            if settings["on"] and not sources.hours(settings, now).open:
+                self._close(now)
             if self._new:
                 self._open_super()
                 self.board.brain.nudge()  # nothing else wakes Super's thread when no page is open; it does nothing unless a turn is due
@@ -335,6 +346,13 @@ class EventBox:
                 self._start_queued(now)
         finally:
             self._following.release()
+
+    def _close(self, now: float) -> None:
+        """The hours ended: what has not started waits for the person. A task that runs goes on to its own deadline."""
+        with self._state() as data:
+            for event in data["events"]:
+                if (event["state"] == "new" and not event.get("turn")) or (event["state"] == "start" and event.get("by") != "person"):
+                    self._hold(event, "hours", now)
 
     def _open_super(self) -> None:
         """A closed Super decides nothing: what the person's Open button does. When the try ends closed, the next one comes with the next look, not with the next sweep."""
@@ -490,7 +508,7 @@ class EventBox:
                     if self._used(data, now) >= settings["tasks_per_day"]:
                         self._hold(event, "cap_day", now)
                         continue
-                    data["claims"] = {"day": _day(now), "n": self._used(data, now) + 1}
+                    data["claims"] = {"day": self._day(now), "n": self._used(data, now) + 1}
                 if event.get("playbook") not in spec["playbooks"]:
                     event["playbook"] = spec["playbooks"][0]
                 kept = [path.stem for path in tasklife.start_file(self.root, "any").parent.glob("*.json")]  # a name an earlier run still waits under is taken: a late chat of it never meets the new mark
@@ -534,7 +552,9 @@ class EventBox:
         """The facts of the rows Super has not been asked about, PROD first, then the oldest. None while the switch is off."""
         if not self._new or not sources.settings(self.root)["on"]:
             return []
-        today = _day(self.clock())
+        if not self._hours(self.clock()).open:
+            return []
+        today = self._day(self.clock())
         out = []
         with self._mutex:
             data = self._data
@@ -552,7 +572,7 @@ class EventBox:
         with self._state() as data:
             for event in data["events"]:
                 if event["id"] in ids and event["state"] == "new":
-                    event.update(turn=turn, asked_day=_day(now), changed_at=now)
+                    event.update(turn=turn, asked_day=self._day(now), changed_at=now)
 
     def decided(self, turn: str, answers: Dict[str, Dict[str, str]]) -> None:
         """Super's choices. More `start` than the day has left: taken in the order of `waiting`, the rest held."""
@@ -582,10 +602,9 @@ class EventBox:
 
     # -- the caps --
 
-    @staticmethod
-    def _used(data: Dict[str, Any], now: float) -> int:
+    def _used(self, data: Dict[str, Any], now: float) -> int:
         claims = data.get("claims") or {}
-        return int(claims.get("n") or 0) if claims.get("day") == _day(now) else 0
+        return int(claims.get("n") or 0) if claims.get("day") == self._day(now) else 0
 
     def _left(self, data: Dict[str, Any], now: float, per_day: int) -> int:
         """Tasks Super may still start today: a queued start of Super's holds its place."""
@@ -641,6 +660,18 @@ class EventBox:
         self.version += 1
         self.wake.set()
         return {"ok": True, "on": bool(on)}
+
+    def set_hours(self, begin: Any, end: Any) -> Dict[str, Any]:
+        """The watch hours the person chose, with the switch on or off."""
+        if not (sources.clock_ok(begin) and sources.clock_ok(end)):
+            return {"ok": False, "why": "events.switch.hours"}
+        try:
+            core_setup.write(self.root, sources.POLICY, {"from": begin, "to": end})
+        except ValueError as error:
+            return {"ok": False, "why": "events.switch.write", "error": str(error)}
+        self.version += 1
+        self.wake.set()
+        return {"ok": True, "from": begin, "to": end}
 
     def _cannot(self) -> str:
         """Why the switch cannot go on: empty when it can."""
@@ -738,9 +769,10 @@ class EventBox:
         busy = {one.get("key") for one in data["events"] if self._busy(one)}
         running = self._running(data, now)
         events = [self._row_view(one, busy, settings["on"], running >= settings["at_once"]) for one in sorted(data["events"], key=lambda one: (one.get("seen_at") or 0, _number(one)), reverse=True)]
-        today = _day(now)
+        hours = sources.hours(settings, now)
+        today = hours.day
         return {
-            "on": settings["on"], "can": not cannot, "why": cannot,
+            "on": settings["on"], "can": not cannot, "why": cannot, "hours": {"from": settings["from"], "to": settings["to"], "open": hours.open, "change": hours.change},
             "sources": [self._source_view(row, data, settings, today, str((declared.get(row["source"]) or {}).get("label") or row["source"])) for row in rows],
             "caps": {"today": self._used(data, now), "per_day": per_day, "left": left, "running": running, "at_once": settings["at_once"]},
             "events": events, "today": sum(1 for one in events if one["day"] == today), "need": sum(1 for one in events if one["need"]),
@@ -749,7 +781,7 @@ class EventBox:
 
     def brief(self) -> Dict[str, Any]:
         """The small object of the Super page (`boardtopics.super_view`): the switch, the events of today and how many rows want the person."""
-        today = _day(self.clock())
+        today = self._day(self.clock())
         with self._mutex:
             events = [dict(one) for one in self._data["events"]]
         need = 0

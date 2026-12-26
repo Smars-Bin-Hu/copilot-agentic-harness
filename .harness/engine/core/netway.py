@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
-from . import launchenv, speednet
+from . import launchenv, pace, speednet
 
 HOST = "github.com"
 WAIT_S = 5.0
@@ -39,10 +39,11 @@ def about_network(text: str) -> bool:
     return any(word in low for word in NET_WORDS)
 
 
-def way(root: Path, proxy: Optional[str] = None, fresh: bool = False, connect: Optional[Callable[..., socket.socket]] = None, wait: float = WAIT_S) -> Dict[str, Any]:
+def way(root: Path, proxy: Optional[str] = None, fresh: bool = False, connect: Optional[Callable[..., socket.socket]] = None, wait: Optional[float] = None) -> Dict[str, Any]:
     """`{state: ok | fail, why, proxy, by, ms, trust, saved, detail}`. With `proxy` (typed): that address is tried, and kept when it works (`by: typed`, `saved`);
     ValueError when it is not `host:port`. Without: the proxy the board's programs use now, `fresh` asking the system again. `trust` is False when the
     connection works and Python does not trust the certificate it was shown (an inspecting proxy): told, never a failure of the way. Never raises otherwise."""
+    wait = pace.scaled(WAIT_S, root) if wait is None else wait
     typed = proxy is not None and str(proxy).strip() != ""
     if typed:
         address = launchenv.proxy_address(str(proxy))

@@ -251,7 +251,7 @@ class GateTests(ConnectionsCase):
         asked = payload("UserPromptSubmit", SESSION, prompt="db-dev和db-ist都查一下")
         asked["cwd"] = str(self.root)
         named = self.hook(asked).get("additionalContext", "")
-        self.assertIn("- db-ist (IST): Fake DB", named)  # 1.7.20: the fields; no tool pack skill, so the test command is offered as that
+        self.assertIn("- db-ist (IST): Fake DB", named)  # 1.7.20: the fields; no tool pack skill, and the line says so
         self.assertIn(messages.text("connections.named.call", call="fakedb --host db2:5000 --trusted --who"), named, "1.7.38 (C13 FR 9): how to call it comes first")
         self.assertIn(messages.text("connections.named.fields", fields="host: db2; port: 5000"), named, "the fields are facts, not `host=db2`")
         self.assertNotIn("host=db2", named)
@@ -263,12 +263,59 @@ class GateTests(ConnectionsCase):
         told_again = self.hook(asked).get("additionalContext", "")
         self.assertIn(messages.text("connections.named.pack", command=cli_command(), toolpack="testpack", skills="testpack-db", program="fakedb"), told_again)
         self.assertIn(connections.say("connections.named.wrap", alias="db-dev"), told_again)
-        self.assertNotIn(connections.say("connections.named.test", call="@@").split("@@")[0], told_again, "with a skill the test command is not offered as the way; the call line (1.7.38, C13 FR 9) always is")
+        self.assertIn(connections.say("connections.named.noskill"), named)
+        self.assertNotIn(connections.say("connections.named.noskill"), told_again)
         other = payload("UserPromptSubmit", SESSION, prompt="look at db-devx and my-db-ist2")  # only a whole alias counts
         other["cwd"] = str(self.root)
         self.assertNotIn("fakedb --host", self.hook(other).get("additionalContext", ""))
         self.assertEqual({item["alias"]: item.get("call", "")[:22] for item in self.cli_json("connections")["connections"]},
                          {"db-dev": "harness as db-dev -- f", "db-ist": "fakedb --host db2:5000"})
+
+
+class NoLimitOfItsOwnTests(ConnectionsCase):
+    """(2026-12-24) A time limit in a command the agent is given is copied into every call: `-l 5` of the SQL Server test command was, in 157 of 185 recorded calls. A time limit is the person's decision."""
+
+    LIMIT = re.compile(
+        r"sqlcmd\b[^`\n]*?\s-[lt]\s*\d"  # the login and the query limit of sqlcmd
+        r"|--(?:login-|query-|connect-|command-)?time-?out[ =]\d|--max-time|-TimeoutSec\b"
+        r"|(?:Connect(?:ion)?|Login|Command|Query) ?Timeout ?= ?\d"
+        r"|^\s*g?timeout\s+\d+[smh]?\s+\w", re.IGNORECASE)
+
+    def test_what_the_agent_is_told_is_the_call_line_and_never_the_test_command(self) -> None:
+        from support import payload
+
+        kind = dict(KIND, test="fakedb --host {host}:{port} {auth} --give-up 5 --who", call="fakedb --host {host}:{port} {auth} <what>")
+        put_type(self.root, kind)
+        lines = {one["alias"]: one["call"] for one in connections.calls(self.root, every=True)}
+        self.assertEqual(lines["db-ist"], "fakedb --host db2:5000 <what>")
+        self.assertEqual({one["alias"]: one.get("call") for one in self.cli_json("connections")["connections"]}, lines)
+        asked = payload("UserPromptSubmit", SESSION, prompt="look at db-dev and db-ist")
+        asked["cwd"] = str(self.root)
+        told = self.hook(asked).get("additionalContext", "") + self.cli("connections", "find", "db").stdout
+        self.assertIn("fakedb --host db2:5000 <what>", told)
+        self.assertNotIn("--give-up", told)
+
+    def test_a_gap_in_the_way_in_is_shown_as_a_gap(self) -> None:
+        kind = dict(KIND, call="fakedb {auth} --host {host} <what>", auth={"key": {"identity": "keyfile", "args": "-i {keyfile} -d {host}"}})
+        self.assertEqual(connections.call_line(kind, {"host": "db1", "auth": "key"}), "fakedb -i <keyfile> -d db1 --host db1 <what>")
+
+    def test_no_command_the_harness_ships_carries_a_time_limit(self) -> None:
+        here = Path(__file__).resolve().parents[2]
+        for path in sorted(here.glob(".harness/toolpacks/*/types/*.json")):
+            kind = json.loads(path.read_text(encoding="utf-8"))
+            for text in (connections.test_command(kind), str(kind.get("call") or "")):
+                self.assertIsNone(self.LIMIT.search(text), f"{path.name}: {text}")
+        told = [path for spot in (".github/skills", ".github/agents", ".github/instructions", ".github/prompts", ".harness/toolpacks") for path in here.glob(spot + "/**/*.md")]
+        self.assertGreater(len(told), 10)
+        for path in told:
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                self.assertIsNone(self.LIMIT.search(line), f"{path.relative_to(here)}:{number}: {line.strip()[:200]}")
+
+    def test_the_check_sees_the_limits_it_is_for(self) -> None:
+        for line in ("sqlcmd -S h,1 -C -l 5 -h -1", "sqlcmd -S h -t30 -Q x", "tool --login-timeout 5", "curl --max-time 9 u", "Connect Timeout=5;", "timeout 20 sqlcmd -S h"):
+            self.assertIsNotNone(self.LIMIT.search(line), line)
+        for line in ("sqlcmd -S h,1 -C -h -1 -W -Q x", "harness wait --every 30", "leave --timeout out", "timeout or 5 refusals"):
+            self.assertIsNone(self.LIMIT.search(line), line)
 
 
 class RenamedTests(ConnectionsCase):

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -138,6 +139,42 @@ class Settings(Watched):
         self.assertIn("eventpage.refusal(board.eventbox.switch(", Path(boardserve.__file__).read_text(encoding="utf-8"))
 
 
+class NightOnTheScreens(Watched):
+    """A night crosses midnight: what happened before it stays on the screens until the hours begin again."""
+
+    def at(self, day: int, hour: int, minute: int = 0) -> None:
+        self.clock.now = datetime(2026, 12, day, hour, minute).timestamp()
+
+    def test_the_event_of_the_evening_is_still_counted_and_noted_after_midnight(self) -> None:
+        self.policy(**{"from": "22:00", "to": "08:00"})
+        self.names(3)
+        self.at(24, 22)
+        self.box.look()
+        self.fail_job("Job 001")
+        self.decide("ignore")
+        self.fail_job("Job 002")
+        self.decide()
+        for day, hour, count in ((24, 23, "2"), (25, 3, "2"), (25, 15, "2"), (25, 22, "0")):
+            with self.subTest(day=day, hour=hour):
+                self.at(day, hour)
+                found = eventpage.marks(self.box)
+                self.assertEqual((found["chip"]["n"], len(found["notes"]) > 0), (count, count != "0"))
+
+    def test_the_words_say_whether_the_board_looks_now(self) -> None:
+        self.policy(**{"from": "22:00", "to": "08:00"})
+        for hour, words in ((23, say("events.ui.watching.on", at="08:00")), (12, say("events.ui.watching.off", at="22:00"))):
+            self.at(25, hour)
+            view = eventpage.full(self.box)["view"]
+            self.assertEqual(view["foot"], words)
+            self.assertEqual((view["switch"]["hours"]["from"], view["switch"]["hours"]["to"]), ("22:00", "08:00"))
+        self.assertEqual(eventpage.refusal(self.box.set_hours("25:00", "08:00"))["text"], say("events.switch.hours"))
+
+    def test_the_settings_page_sends_both_times_and_shows_a_refusal(self) -> None:
+        code = (WEB / "settings.js").read_text(encoding="utf-8")
+        self.assertIn('ACTIONS.call("/api/events/switch", {from: from.value, to: to.value})', code)
+        self.assertIn("eventpage.refusal(board.eventbox.set_hours(", Path(boardserve.__file__).read_text(encoding="utf-8"))
+
+
 class ListWords(Watched):
     def test_a_row_says_its_step_error_choice_and_why_it_was_held_and_only_a_held_or_told_row_has_buttons(self) -> None:
         names = self.jobs(3)
@@ -160,7 +197,7 @@ class ListWords(Watched):
     def test_the_head_says_the_caps_the_sources_and_an_empty_day(self) -> None:
         page = eventpage.full(self.box)
         self.assertEqual([one["value"] for one in page["view"]["caps"]], ["0/3", "0/2"])
-        self.assertEqual((page["view"]["empty"], page["view"]["foot"]), (say("events.ui.empty"), ""))
+        self.assertEqual((page["view"]["empty"], page["view"]["foot"]), (say("events.ui.empty"), say("events.ui.watching.always")))
         account = lambda: dict(eventpage.full(self.box)["sources"][0]["view"]["tip"])[say("events.ui.tip.account")]
         self.assertEqual(account(), say("events.ui.account.open"))
         self.connect("orders-prod", access="read-only")

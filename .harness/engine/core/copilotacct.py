@@ -18,7 +18,6 @@ from . import ghauth
 ENDPOINT = "/copilot_internal/user"
 KEEP = 300  # seconds an answer is used before gh is asked again
 RETRY = 60  # seconds after a failed read before the next try
-TIMEOUT = 20  # seconds gh may take (a slow computer, a proxy)
 MAX_BYTES = 256 * 1024  # a longer answer is not what we expect
 NAME_KEEP = 200  # characters of one name (an organization, a plan)
 NAMES_KEEP = 20  # names of organizations or enterprises kept
@@ -103,7 +102,7 @@ def fetch(root: Any = None, extra: Optional[Dict[str, str]] = None, find: Callab
     if not gh:
         return None
     try:
-        done = run(gh, ["api", ENDPOINT], timeout=TIMEOUT, extra=extra)
+        done = run(gh, ["api", ENDPOINT], timeout=ghauth.RUN_TIMEOUT, extra=extra)
     except ghauth.GhError:
         return None
     if getattr(done, "returncode", 1) != 0:

@@ -13,7 +13,7 @@ import os
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from core import messages, personcmds, tasks
+from core import messages, once, personcmds, tasks
 
 from . import external, listrules, shellwords
 from .gitcmd import _name, join_lines, split_segments
@@ -85,7 +85,12 @@ def calls(command: str) -> Tuple[List[str], str]:
 
 
 def call_words(command: str) -> Tuple[List[List[str]], str]:
-    """`calls`, each call as its words (after `harness`), so a value with a space stays one word."""
+    """`calls`, each call as its words (after `harness`), so a value with a space stays one word. The gate asks this several times of one line (`check`, `runs_wait`, `new_task_in`, the two job checks): the line is read
+    once in a judgment (`core/once.py`), and no caller changes what it gets. No caller looks for a word in the text of the line first: a quote inside a word (`h""arness`, `w''ait`) is a text no such look finds."""
+    return once.value(("harness-calls", command), lambda: _call_words(command))
+
+
+def _call_words(command: str) -> Tuple[List[List[str]], str]:
     found: List[List[str]] = []
     for text in _texts(command):
         variables: dict = {}
@@ -161,10 +166,6 @@ def job_task_refusal(command: str, bound: str, root: Any = None) -> Optional[str
 def job_probe_refusal(command: str, root: Any, folder: Any = None) -> Optional[Dict[str, str]]:
     """A `harness job watch` whose `--probe` is a write, or a read the policy holds for the person, is refused here: the command takes only a read that passes by itself, so an approval (what the gate asks for
     otherwise) would lead nowhere. The message key and the system; None when the probe is fine or cannot be told here (the gate and the command then judge it as before)."""
-    if "job" not in command:
-        return None
-    from core import watches
-
     words, _unreadable = call_words(command)
     for args in words:
         positional = [item for item in args if not item.startswith("-")]
@@ -174,6 +175,8 @@ def job_probe_refusal(command: str, root: Any, folder: Any = None) -> Optional[D
             value = args[index + 1] if word == "--probe" and index + 1 < len(args) else word[len("--probe="):] if word.startswith("--probe=") else None
             if value is None:
                 continue
+            from core import watches  # loaded here: only a probe needs it
+
             ok, system, _env, why = watches.judge(root, value, folder)
             if not ok and why in ("job.not_read", "job.not_allowed"):
                 return {"key": why, "system": system or "-"}
@@ -183,8 +186,6 @@ def job_probe_refusal(command: str, root: Any, folder: Any = None) -> Optional[D
 def new_task_in(command: str) -> Optional[str]:
     """1.9.13: the name of the task a line makes with `harness task new <name>` or `harness task fork <name>`, or None. A chat that works on an open task makes no second one there (the gate asks only then): the chat would move to the
     new task and leave the first one without its chat. The way is `harness task propose`: the person starts the new task in a chat of its own with one click."""
-    if not re.search(r"new|fork", command, re.IGNORECASE):
-        return None
     found, _lost = call_words(command)
     for args in found:
         positional = [item for item in args if not item.startswith("-")]
@@ -195,8 +196,6 @@ def new_task_in(command: str) -> Optional[str]:
 
 def runs_wait(command: str) -> bool:
     """1.9.4 (D4): does the line run `harness wait ...` (the program spelled any way `call_words` reads, in bash or pwsh)? Only `wait`; the other harness commands are not asked about here."""
-    if not re.search(r"wait", command, re.IGNORECASE):
-        return False
     found, _lost = call_words(command)
     for args in found:
         positional = [item for item in args if not item.startswith("-")]
@@ -205,9 +204,16 @@ def runs_wait(command: str) -> bool:
     return False
 
 
-# What an unattended session (core.unattended) may run of the harness: a list, no cleverness. Everything else is refused. The line itself is read by `strictline`, which asks here about each harness call of it.
+# What an unattended session (core.unattended) may run of the harness: a list, no cleverness. Everything else is refused. The gate asks here about each harness call of the line.
 UNATTENDED = frozenset({("task", "new"), ("task", "status"), ("task", "deliver"), ("task", "propose"), ("connections", "find"), ("skill", "show"), ("skill", "list")})
 UNATTENDED_KB = frozenset({"reads", "check", "cicd", "show", "stale", "near", "status"})  # the `kb` commands that only read
+# The options of each of those, by their full spelling. Nobody judges a path in the words of a harness call, so no option that names a file or a folder is here (`--path`, `--summary-file`).
+UNATTENDED_OPTIONS = {
+    ("task", "new"): "--kind --tier --domain --surface --session-id", ("task", "status"): "--task", ("task", "deliver"): "--task --summary --skipped --todo-open",
+    ("task", "propose"): "--kind --text --why --from --surface --session-id", ("connections", "find"): "--session-id", ("skill", "show"): "", ("skill", "list"): "--domain --task --owner",
+    ("kb", "reads"): "--days --task", ("kb", "check"): "--domain", ("kb", "cicd"): "--step --stage", ("kb", "show"): "--domain", ("kb", "stale"): "--domain --diff", ("kb", "near"): "--depth --up --down",
+    ("kb", "status"): "--quick",
+}
 
 
 def _path(value: str) -> str:
@@ -215,7 +221,11 @@ def _path(value: str) -> str:
 
 
 def rooted(word: str, root: str, *files: str) -> bool:
-    """Is `word` the full path of one of these files of the root?"""
+    """Is `word` the full path of one of these files of the root? Not with a component made of dots and spaces only, `.` apart: a shell (and Windows) takes `..` away from the text of a path before it
+    follows a link, `realpath` after, so the two would name different places. Not a path of another computer (`//host/share`) either: the file system is not asked about it."""
+    text = word.replace("\\", "/")
+    if text.startswith("//") or any(part not in ("", ".") and not part.rstrip(" .") for part in text.split("/")):
+        return False
     return os.path.isabs(word) and os.path.normcase(os.path.realpath(word)) in [os.path.normcase(os.path.realpath(os.path.join(root, name))) for name in files]
 
 
@@ -232,23 +242,26 @@ def _listed(args: List[str]) -> bool:
 
 
 def unattended_call(args: List[str], task: str, held: str, root: str = "", sessions: Any = ()) -> bool:
-    """Does an unattended session run this harness call (`args`: the words after `harness`)? The subcommand is on the list; `task new` makes the one of the board's name; `task status` and `task deliver`
+    """Does an unattended session run this harness call (`args`: the words after `harness`)? The subcommand is on the list, and so is every option of it; `task new` makes the one of the board's name; `task status` and `task deliver`
     work on one of the run's tasks (with none named, only in a chat that holds a task: else the command takes whatever task is open); a task named with `--from` is one of them too; a `--session-id`
-    is the chat's own. Options are read as bash and argparse read them: a backslash is nothing, and a long option may be cut short."""
+    is the chat's own. A word that begins with `-` is an option of `UNATTENDED_OPTIONS` as written there (argparse would take one cut short), or holds a space before any `=` and is a value to argparse."""
     words = [word for word in args if word != JSON_FLAG]
     if not _listed(words):
         return False
     names = {name for name in (task, held) if name}
+    allowed = {"--help", "-h", *UNATTENDED_OPTIONS[tuple(words[:2])].split()}
     given: Dict[str, List[str]] = {"--task": [], "--from": [], "--session-id": []}
     for index, word in enumerate(words):
         option, equals, value = word.partition("=")
-        option = option.replace("\\", "")
-        for full, values in given.items():
-            if len(option) > 2 and full.startswith(option):
-                after = words[index + 1:index + 2]
-                if full == "--from" and not equals and (not after or after[0].startswith("-")):
-                    continue  # `--from` may stand alone: this chat's own task
-                values.append(value if equals else "".join(after))
+        if not option.startswith("-") or " " in option:
+            continue
+        if option not in allowed:
+            return False
+        if option in given:
+            after = words[index + 1:index + 2]
+            if option == "--from" and not equals and (not after or after[0].startswith("-")):
+                continue  # `--from` may stand alone: this chat's own task
+            given[option].append(value if equals else "".join(after))
     head = tuple(words[:2])
     if head == ("task", "new") and not (len(words) > 2 and words[2] in names):
         return False
@@ -259,8 +272,6 @@ def unattended_call(args: List[str], task: str, held: str, root: str = "", sessi
 
 def check(command: str, compiled: Any) -> Optional[str]:
     """The text of a refusal when the line runs a harness command that only a person may run, or one the gate cannot read; None when it does not. `compiled.deny` is the deny list of `gate.json`."""
-    if not re.search(r"harness|cli|\bpython|\bnode|perl|ruby|xargs", command, re.IGNORECASE):
-        return None  # a line that names none of the ways to start it
     made, lost = calls(command)
     if lost:
         return messages.text("gate.harness.unreadable", call=lost)

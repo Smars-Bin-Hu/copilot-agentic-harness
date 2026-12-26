@@ -31,7 +31,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, Optional
 
-from . import ahp, paths, procenv, procrun
+from . import ahp, pace, paths, procenv, procrun
 
 SERVER_MB = 620  # the size of the server package once unpacked (VS Code 1.147, macOS 624 MB): what a first start downloads
 IDLE_TIMEOUT = 900  # seconds with no client and no running chat before a host left behind ends itself
@@ -159,7 +159,7 @@ def _alive(pid: Any) -> bool:
         return False
     if os.name == "nt":
         try:
-            done = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            done = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, timeout=pace.scaled(10), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             return str(pid) in done.stdout.decode("utf-8", "replace")
         except (OSError, subprocess.SubprocessError):
             return False
@@ -174,7 +174,7 @@ def _alive(pid: Any) -> bool:
 
 def _answers(port: int, timeout: float = 2.0) -> bool:
     try:
-        with socket.create_connection(("localhost", port), timeout=timeout):
+        with socket.create_connection(("localhost", port), timeout=pace.scaled(timeout)):
             return True
     except OSError:
         return False
@@ -184,7 +184,7 @@ def end_group(pid: int, grace: float = STOP_GRACE) -> None:
     """End a process tree started in its own group (POSIX) or under one parent (Windows): ask first, then end it. Never raises."""
     if os.name == "nt":
         try:
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True, timeout=pace.scaled(15), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except (OSError, subprocess.SubprocessError):
             pass
         return

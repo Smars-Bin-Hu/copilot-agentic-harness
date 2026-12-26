@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "version": "2.0.32",
-  "released": "2026-12-09",
+  "version": "2.0.33",
+  "released": "2026-12-24",
   "copyright": "Smars Hu",
   "contributors": [
     "Claude Code"
@@ -36,6 +36,8 @@
       ".harness/tests/test_render.py",
       ".harness/tests/test_kbstd.py",
       ".harness/tests/test_kbcicd.py",
+      ".harness/tests/test_kbdomain.py",
+      ".harness/tests/test_kbsystems.py",
       ".harness/tests/test_kbshow.py",
       ".harness/tests/test_reqbinding.py",
       ".harness/tests/test_kbmigrate.py",
@@ -71,6 +73,7 @@
       ".github/skills/harness-help/",
       ".harness/skills/generic-kb-domains/",
       ".harness/skills/generic-kb-refresh/",
+      ".harness/skills/generic-kb-system-learn/",
       ".harness/skills/generic-kb-learn-plan/",
       ".harness/skills/generic-kb-learn-batch/",
       ".harness/skills/generic-kb-learn-synthesize/",
@@ -80,6 +83,7 @@
       ".harness/skills/harness-rookie-new-knowledgebase/",
       ".github/skills/harness-reinstall/",
       ".harness/tests/support.py",
+      ".harness/tests/kbsample.py",
       ".harness/tests/taskcase.py",
       ".harness/tests/test_adapters.py",
       ".harness/tests/test_copilot_sdk.py",
@@ -197,7 +201,6 @@
         ".harness/tests/test_superstops.py",
         ".harness/tests/test_superevents.py",
         ".harness/tests/test_sources.py",
-        ".harness/tests/test_strictline.py",
         ".harness/tests/test_unattended.py",
         ".harness/tests/test_eventbox.py",
         ".harness/tests/test_eventflow.py",

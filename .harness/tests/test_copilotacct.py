@@ -92,7 +92,7 @@ class FetchTests(unittest.TestCase):
     def test_a_good_answer(self) -> None:
         found = self.run_with(subprocess.CompletedProcess([], 0, json.dumps(answer()).encode(), b""))
         self.assertEqual(found["credits"]["total"], 1500.0)
-        self.assertEqual(self.asked, ("/bin/gh", ["api", "/copilot_internal/user"], copilotacct.TIMEOUT))
+        self.assertEqual(self.asked, ("/bin/gh", ["api", "/copilot_internal/user"], ghauth.RUN_TIMEOUT))
 
     def test_every_failure_is_none(self) -> None:
         self.assertIsNone(self.run_with(subprocess.CompletedProcess([], 1, json.dumps(answer()).encode(), b"HTTP 401")))

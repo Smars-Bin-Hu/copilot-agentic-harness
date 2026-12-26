@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import unittest
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from unittest import mock
@@ -100,6 +101,17 @@ class Settings(SourceCase):
         self.assertEqual({key: shipped[key] for key in sources.DEFAULTS}, sources.DEFAULTS)
         self.assertEqual(sources.settings(self.root), sources.DEFAULTS)
 
+    def test_the_watch_hours(self) -> None:
+        def said(begin: str, end: str, hour: int, minute: int = 0) -> Any:
+            found = sources.hours({"from": begin, "to": end}, datetime(2026, 12, 24, hour, minute).timestamp())
+            return found.open, found.day, datetime.fromtimestamp(found.change).strftime("%d %H:%M")
+
+        for case, expected in ((("22:00", "08:00", 22), (True, "2026-12-24", "25 08:00")), (("22:00", "08:00", 3), (True, "2026-12-23", "24 08:00")), (("22:00", "08:00", 8), (False, "2026-12-23", "24 22:00")),
+                               (("22:00", "08:00", 21, 59), (False, "2026-12-23", "24 22:00")), (("09:00", "17:30", 12), (True, "2026-12-24", "24 17:30")), (("09:00", "17:30", 7), (False, "2026-12-23", "24 09:00")),
+                               (("09:00", "17:30", 20), (False, "2026-12-24", "25 09:00")), (("00:00", "00:00", 5), (True, "2026-12-24", "25 00:00")), (("07:00", "07:00", 5), (True, "2026-12-24", "25 00:00"))):
+            with self.subTest(case):
+                self.assertEqual(said(*case), expected)
+
     def test_this_computer_changes_them_and_a_bad_value_is_the_shipped_one(self) -> None:
         path = self.root / ".harness" / "policies" / "events.override.json"
         path.write_text(json.dumps({"on": True, "every_seconds": 600, "tasks_per_day": "9", "at_once": True, "run_minutes": 0, "seen_keep": 1}), encoding="utf-8")
@@ -107,6 +119,8 @@ class Settings(SourceCase):
         path.write_text(json.dumps({"every_seconds": 172800, "run_minutes": 2880}), encoding="utf-8")  # no ceiling of our own: two days stay two days
         self.assertEqual(sources.settings(self.root), dict(sources.DEFAULTS, every_seconds=172800, run_minutes=2880))
         path.write_text(json.dumps({"every_seconds": 10 ** 30, "run_minutes": 10 ** 30}), encoding="utf-8")  # more than can be waited
+        self.assertEqual(sources.settings(self.root), sources.DEFAULTS)
+        path.write_text(json.dumps({"from": "20:00", "to": "8:00"}), encoding="utf-8")  # one bad time: neither counts
         self.assertEqual(sources.settings(self.root), sources.DEFAULTS)
         path.write_text(json.dumps({"on": "yes"}), encoding="utf-8")
         self.assertFalse(sources.settings(self.root)["on"])

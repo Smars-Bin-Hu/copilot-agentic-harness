@@ -9,7 +9,7 @@ from unittest import mock
 
 import support  # noqa: F401 - puts the engine on the path
 from core import messages
-from modules.task import superbrain, superevents, superhome, superloops, supernames, vslink
+from modules.task import superbrain, superevents, superhome, superlearn, superloops, supernames, superspare, vslink
 from test_superbrain import BrainCase, result, row
 
 SOURCE = "sqlserver/job-failed"
@@ -487,6 +487,127 @@ class NoAgentTextTests(TurnCase):
         self.answer("Done.")
         self.brain.ask("and now?")
         self.assertNotIn("The last ", self.link.sent[-1]["text"])  # once
+
+    def test_a_chat_the_host_lost_at_an_event_turn_gets_the_whole_block_at_the_next_turn_of_the_person(self) -> None:
+        superhome.write_text(self.root, "INSTRUCTIONS.md", "Keep it short.\n")
+        superloops.Loops(self.root).open_reply("mk-follow", "c-1")
+        self.brain.ask("hello")
+        self.answer("Hi.")
+        self.link.lost.append(self.brain.load()["chat"])
+        self.box.add(event())
+        self.brain.tick()
+        self.assertEqual(self.link.made, 2)
+        self.assertNotIn("mk-follow", self.link.sent[-1]["text"])
+        self.answer("EVENT 1: notify | ok")
+        self.brain.ask("what waits?")
+        for word in ("Keep it short.", "mk-follow"):
+            self.assertIn(word, self.link.sent[-1]["text"])
+        self.answer("Nothing.")
+        self.brain.ask("and now?")
+        for word in ("Keep it short.", "mk-follow"):
+            self.assertNotIn(word, self.link.sent[-1]["text"])  # once
+
+    def assert_follow_up_once(self) -> None:
+        self.brain.ask("what waits?")
+        self.assertIn("mk-follow", self.link.sent[-1]["text"])
+        self.answer("Nothing.")
+        self.brain.ask("and now?")
+        self.assertNotIn("mk-follow", self.link.sent[-1]["text"])
+
+    def test_a_home_of_follow_ups_only_is_told_after_an_event_turn_opened_the_chat(self) -> None:
+        superloops.Loops(self.root).open_reply("mk-follow", "c-1")
+        self.box.add(event())
+        self.brain.tick()
+        self.answer("EVENT 1: notify | ok")
+        self.assert_follow_up_once()
+
+    def test_a_follow_up_closed_before_the_person_asks_leaves_no_note_of_an_emptied_home(self) -> None:
+        superloops.Loops(self.root).open_reply("mk-follow", "c-1")
+        self.brain.ask("hello")
+        self.answer("Hi.")
+        self.link.lost.append(self.brain.load()["chat"])
+        self.box.add(event())
+        self.brain.tick()
+        self.answer("EVENT 1: notify | ok")
+        with mock.patch.object(superbrain.supercontext, "stable_text", return_value=""):  # the follow-up is closed
+            self.brain.ask("what waits?")
+        self.assertNotIn(superbrain.supercontext.EMPTY_NOW, self.link.sent[-1]["text"])
+
+    def tidy(self) -> None:
+        self.assertEqual(self.brain.launch(self.brain.load(), superlearn.KIND, "Tidy.", superlearn.SHOWN), {"ok": True})
+        self.answer("I merged two facts.")
+
+    def yesterday_talk(self) -> None:
+        superhome.write_text(self.root, "INSTRUCTIONS.md", "Keep it short.\n")
+        self.brain.ask("which jobs fail?")
+        self.answer("First the load, second the export.")
+        self.when += timedelta(days=1)
+
+    def test_without_an_event_a_tidy_turn_gives_the_next_ask_no_earlier_talk(self) -> None:
+        self.yesterday_talk()
+        self.tidy()  # the first turn of the day: it opens the chat
+        self.brain.ask("good morning")
+        for word in (superlearn.SHOWN, "The last ", "First the load"):
+            self.assertNotIn(word, self.link.sent[-1]["text"])
+        self.answer("Morning.")
+        self.link.lost.append(self.brain.load()["chat"])
+        self.tidy()  # the host had lost the chat
+        self.brain.ask("and now?")
+        for word in (superlearn.SHOWN, "The last ", "Keep it short."):
+            self.assertNotIn(word, self.link.sent[-1]["text"])
+
+    def test_after_an_event_and_a_tidy_turn_on_a_new_day_yesterdays_talk_comes_without_the_tidy(self) -> None:
+        self.yesterday_talk()
+        self.box.add(event())
+        self.brain.tick()
+        self.answer("EVENT 1: notify | ok")
+        self.tidy()
+        self.assert_answers_come_back()
+        self.assertNotIn(superlearn.SHOWN, self.link.sent[-1]["text"])
+
+    def test_a_chat_lost_or_left_at_a_tidy_turn_after_an_event_opened_it_gets_the_block_and_the_talk_once(self) -> None:
+        superhome.write_text(self.root, "INSTRUCTIONS.md", "Keep it short.\n")
+        for how in ("lost", "left"):
+            with self.subTest(how=how):
+                self.event_opened_chat()
+                if how == "lost":
+                    self.link.lost.append(self.brain.load()["chat"])
+                else:
+                    self.chat_left()
+                self.tidy()
+                self.assert_answers_come_back()
+                self.assertIn("Keep it short.", self.link.sent[-1]["text"])
+                self.assertNotIn(superlearn.SHOWN, self.link.sent[-1]["text"])
+                self.answer("Done.")
+                self.brain.ask("and now?")
+                for word in ("Keep it short.", "The last "):
+                    self.assertNotIn(word, self.link.sent[-1]["text"])
+                self.answer("Fine.")
+
+    def event_opened_chat(self) -> None:
+        """A talk of the person, then an event turn that opens a new chat: the answers of the talk are owed to the person's next turn."""
+        self.brain.ask("which jobs fail?")
+        self.answer("First the load, second the export.")
+        self.chat_left()
+        self.box.add(event())
+        self.brain.tick()
+        self.answer("EVENT 1: notify | ok")
+
+    def assert_answers_come_back(self) -> None:
+        self.brain.ask("do the second one")
+        self.assertIn("You: First the load, second the export.", self.link.sent[-1]["text"])
+
+    def test_what_is_owed_to_the_person_survives_a_compaction(self) -> None:
+        self.event_opened_chat()
+        rec = self.brain.load()
+        superspare.forget(rec)
+        self.brain.save(rec)
+        self.assert_answers_come_back()
+
+    def test_what_is_owed_to_the_person_survives_a_tidy_turn(self) -> None:
+        self.event_opened_chat()
+        self.tidy()
+        self.assert_answers_come_back()
 
 
 class ViewTests(TurnCase):

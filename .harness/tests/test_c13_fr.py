@@ -908,9 +908,9 @@ class CallLineAndAsTests(ListedCase):
 
         connections.write_env(self.root, {connections.env_key("acmedw-dev", "account"): "u", connections.env_key("acmedw-dev", "password"): "p"})
         found = [one for one in connections.calls(self.root, every=True) if one["alias"] == "acmedw-dev"][0]
-        self.assertTrue(found["how"].endswith('-Q "<statement>"'), found)
+        self.assertTrue(found["call"].endswith('-Q "<statement>"'), found)
         if found.get("away") or found.get("unknown"):
-            self.assertTrue(found["how"].startswith("harness as acmedw-dev -- sqlcmd -S localhost,14332"), found)
+            self.assertTrue(found["call"].startswith("harness as acmedw-dev -- sqlcmd -S localhost,14332"), found)
 
     def test_the_call_line_never_has_an_account_or_a_password(self) -> None:
         from core import connections
@@ -967,7 +967,7 @@ class InjectedDetailsTests(ListedCase):
     def test_the_line_of_a_connection_a_prompt_names_starts_with_the_call_and_the_fields_are_facts(self) -> None:
         from modules.gate import handler
 
-        text = handler.named_line(mock.MagicMock(root=self.root, policy=lambda name: {}, state={}), {"alias": "acmedw-dev", "env": "dev", "call": "x", "how": 'sqlcmd -S localhost,14332 -C -d AcmeDW -Q "<statement>"'})
+        text = handler.named_line(mock.MagicMock(root=self.root, policy=lambda name: {}, state={}), {"alias": "acmedw-dev", "env": "dev", "call": 'sqlcmd -S localhost,14332 -C -d AcmeDW -Q "<statement>"'})
         self.assertLess(text.index("sqlcmd -S localhost,14332"), text.index("host: localhost") if "host: localhost" in text else len(text))
         self.assertNotIn("host=localhost", text, "a field is not written as an option")
         for language in ("en", "zh"):

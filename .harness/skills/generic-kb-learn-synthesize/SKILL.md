@@ -37,6 +37,10 @@ task-kind: kb
 4. **Write `architecture.md`**, the fixed sections of the standard, at most 300 lines; see [architecture.md](./references/architecture.md).
 5. **`README.md`**: in its table of domains, set the domain's `Status` to `learned <date>`.
 6. **`domain.yaml`**: `entry_points` (now that they have cards), `description`, `sources` with the base commits the cards were read at, `updated`, `generated_by`, the `boundaries` and `open_questions` that came up in the batches.
+   **`systems`**: the only link you write to where the domain runs. Show the user the list of `harness kb system` and ask once which of them this domain uses, each as `source`, `processing` or `target`.
+   - Registered: `- name: <code>` with that `role` and `level: supported`.
+   - Not registered: do not learn it here. An open question `id: system-<name>` (small letters, `-` for other characters), `level: unknown`, `note: 'Uses the system <name>, not registered under systems/.'`. `generic-kb-system-learn` answers it later.
+   - The user does not know: leave `systems` out and say so in the hand-over.
 7. **Check**: `harness kb cardcheck --path <domain folder in DEV>` until no error (it checks each flow line); `harness kb check --path <same>` until no error.
 8. **Write back the whole domain**: tick the architecture in `TODO.md`; `harness task diff`, `harness task promote --dry-run`, and the user's approval of the promote. Tell the user, in three lines, the state of the base (`harness kb status`): cards, open questions, unknowns; and that what tasks find from now on is added with `generic-capture-knowledge`. After the write-back, tick the last step, offer to close the task, run `harness kb status` and offer the step it names next (`harness-rookie-new-knowledgebase` leads the whole road).
 
@@ -46,6 +50,7 @@ task-kind: kb
 - **A hidden use is not a flow yet.** A line of `discovery/hidden-uses.jsonl` goes into Limits with its evidence ("runs X by name, <repo>/<path>:<line>; not in the map"), and the hand-over says how many there are: once the toolkit reads them or `declared.jsonl` holds them, `kb flows` draws them.
 - **Traps come from the cards, not from imagination.** A domain just learned from code has few. Write "none known yet; RCAs and tasks add them" rather than general advice.
 - **Who uses the domain is said only when the code shows it** (an endpoint, a job, a caller in the map). Anything else, such as which team or system calls it, goes into Limits as unknown.
+- **No server, connection or pipeline in the domain's files.** They stand in `systems/` and `cicd/`; `harness kb domain <domain>` puts them on one page, and works out the pipelines from the files they deploy. A server name you met in the code is a lead for the question about systems (`harness kb system <server name>`), not an answer.
 - **No counts in Limits.** How many cards, of which level, how many open questions: `harness kb status` works it out. A number written by hand is wrong after the next refresh, and every task reads this file first.
 - **The architecture is not the place for detail.** One line per step, the id, and the card holds the rest.
 

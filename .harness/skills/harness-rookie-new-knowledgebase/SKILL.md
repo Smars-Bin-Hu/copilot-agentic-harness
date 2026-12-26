@@ -50,6 +50,10 @@ Follow the row of `stage` in [the road](./references/road.md):
 3. Do the step with its skill, in a task of kind `kb` of its own (`harness-my-task`). The map is the exception: run `harness kb map` yourself, with no task (nothing is written back). The toolkit build (`generic-kb-toolkit-build`) you start yourself, after the user approves the design. A domain is learned in one task, from its plan to one write-back: its batches go on in that task, and the user says "continue learn-<domain>" in a new chat every two or three batches.
 4. After the write-back: stop. The promote is the acceptance, and the board closes the task (an open task would make the next step ask which task to use). Then `harness kb status` again, even when you think you know the answer: the user may have run something in between. Say what changed in one line, and offer the next step. The user may stop here.
 
+### Beside the road: where it runs, how it gets there
+
+The systems (servers, connections) and the release pipelines are learned on their own, not inside a domain, and `kb status` does not count them. The first time `stage` is `domains`, and again at `maintain`, look at `harness kb system` and `harness kb cicd`. Say in one line what is there and offer what is missing; [the road](./references/road.md) names the skills. Systems, then pipelines, then domains is the order with the least to add later, but nothing waits for it: on a no, or when the user cannot reach a server now, go on with the domains.
+
 ### The end
 
 When `stage` is `maintain`, or the user stops after a first domain is learned:

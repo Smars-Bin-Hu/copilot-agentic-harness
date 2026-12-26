@@ -55,7 +55,7 @@ The form is fixed and checked by `harness kb check`: the [standard](../.harness/
 
 An environment has no page of its own: it is a field of a server. A stage's name is not taken for an environment: a stage without `servers` is answered with "server not known".
 
-To fill an empty knowledge base, learn in this order: the systems, then the pipelines (they find the registered servers), then the domains (they name the systems).
+Each of the three is learned on its own, in any order. The least to add later comes from this one: the systems, then the pipelines (they find the registered servers), then the domains (they name the systems). A domain learned first keeps a system nobody registered as an open question, and learning the system answers it. A domain's folder holds no server and no pipeline.
 
 ## The road, step by step
 

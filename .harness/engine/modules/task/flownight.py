@@ -145,6 +145,12 @@ def _ordered(found: List[Dict[str, str]]) -> List[Dict[str, str]]:
     return out
 
 
+def _headline(title: str) -> str:
+    """A title begins with a capital when its first word is a plain word; a name (`dbo.orders`, `usp_load`) stays as it is written."""
+    first = title.split(" ", 1)[0]
+    return title[:1].upper() + title[1:] if first.isalpha() and first.islower() else title
+
+
 def read(text: str, jobs: Sequence[Dict[str, Any]], wanted: Sequence[str]) -> Dict[str, Any]:
     """`{"causes": [{"title", "jobs": [{"key", "after", "link"}], "cause", "next"}], "skipped": {key: reason}}` of an RCA.md. `wanted`: the keys the agent was asked about. A job belongs to the first
     cause that names it; a cause that names no job of the night is left out."""
@@ -179,7 +185,7 @@ def read(text: str, jobs: Sequence[Dict[str, Any]], wanted: Sequence[str]) -> Di
                 found.append({"key": key, "after": above, "link": (KNOWN if re.search(r"\bknown\b", rest, re.IGNORECASE) else GUESS) if above else ""})
         if cause and found:
             parts = sections(body)
-            causes.append({"title": re.sub(r"[`*]", "", cause.group(1)).strip()[:TITLE_CHARS], "jobs": _ordered(found), "cause": parts.get("cause", ""), "next": parts.get("next", "")})
+            causes.append({"title": _headline(re.sub(r"[`*]", "", cause.group(1)).strip()[:TITLE_CHARS]), "jobs": _ordered(found), "cause": parts.get("cause", ""), "next": parts.get("next", "")})
     return {"causes": causes, "skipped": {key: reason for key, reason in skipped.items() if key not in taken}}
 
 

@@ -266,6 +266,11 @@ class Night(unittest.TestCase):
         self.assertEqual((found["causes"][0]["cause"], found["causes"][0]["next"], found["causes"][1]["next"]), ("x\n#### Deeper\ny", "- z", ""))
         self.assertEqual(([one["key"] for one in found["causes"][1]["jobs"]], found["skipped"]), (["orders-prod|other"], {"orders-prod|old": "a test, left on purpose"}))
 
+    def test_a_title_begins_with_a_capital_and_a_name_stays_as_it_is(self) -> None:
+        jobs = seen(job("a", "failed"))
+        for text, want in (("duplicate orders stop the load", "Duplicate orders stop the load"), ("dbo.orders is full", "dbo.orders is full"), ("usp_load fails", "usp_load fails"), ("eTL stopped", "eTL stopped")):
+            self.assertEqual(flownight.read(f"## Cause: {text}\n- `a`: the source\n", jobs, [])["causes"][0]["title"], want)
+
     def test_a_circle_and_two_servers_with_the_same_job(self) -> None:
         jobs = seen(job("a", "failed"), job("b", "failed"), job("same", "failed"))
         jobs.append(dict(jobs[2], connection="orders-dev", result="succeeded", failed=0))

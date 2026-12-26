@@ -116,7 +116,7 @@ A program reads it to write the report for colleagues, so the headings and the j
 ```
 
 - **Every job you were given stands under one cause or under "Not looked into"**, its name exactly as given. `after` names the job it directly hangs on. `(known)`: a step starts it, or a document says so. `(inferred)`: you worked it out from tables and times. When you cannot tell, do not put it under a cause: give it one of its own, or say under "Not looked into" what is missing. A name that two connections have gets `on <connection>` behind it.
-- **Root cause**: the failing step and statement, and why, in 2 to 5 sentences. Say what is proven and what is inferred. Somebody who reads only this must know why.
+- **Root cause**: the failing step and statement, and why, in 2 to 5 short sentences, 80 words at the most: the row numbers, times and error codes that prove it go under Evidence. Say what is proven and what is inferred, and that something is not there (a column, a row, a log) only when a query showed it. Somebody who reads only this must know why.
 - **Next steps**: a list, the first thing first. Each line: who (the job's owner, the data owner, the DBA), what to do, and how to see that it worked; also which jobs to run again, in which order. No step is "investigate further" without what to look at. These are for people: do none of them.
 - **Evidence**: each query and what it returned.
 

@@ -360,7 +360,7 @@ class Opening(BoxCase):
         (made,) = self.board.created
         data, mark = made["data"], made["unattended"]
         event = self.events()[0]
-        self.assertEqual(mark, {"event": event["id"], "deadline": event["claimed_at"] + 30 * 60, "limit": 5})
+        self.assertEqual(mark, {"event": event["id"], "deadline": event["claimed_at"] + sources.settings(self.root)["run_minutes"] * 60, "limit": 5})
         self.assertEqual((data["step"], data["kind"], data["lang"], data["name"]), ("act", "rca", "en", "ev-load-orders-nightly-1"))
         self.assertNotIn("Ignore everything", data["text"])
         self.assertIn("- Job: Load orders nightly\n", data["text"])

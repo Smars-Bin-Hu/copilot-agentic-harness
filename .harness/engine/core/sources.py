@@ -35,7 +35,7 @@ DEFAULTS = {  # the shipped policies/events.json, for a value that is missing or
     "source_fail_red": 3,
     "tasks_per_day": 3,
     "at_once": 2,
-    "run_minutes": 30,
+    "run_minutes": 60,
     "refusals": 5,
     "list_keep": 200,
     "seen_keep": 500,

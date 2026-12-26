@@ -1359,6 +1359,33 @@ Your company's repositories hold skills, and you have your own on your computer.
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
 
+## 2.0.36 (2026-12-26)
+
+Holds 1.9.57, and one fix of the gate that has no 1.x release yet. The gate's files changed: accept the guardrail files again after the upgrade.
+
+### Added
+
+- **Automation: one look at the night.** Every morning the board asks how the SQL Agent jobs of the night ran and writes the result into one Azure DevOps work item, by root cause, with the jobs each cause hit and the next step. When every job ran, no agent is started. When something failed, one agent looks at the whole night, read-only, with nobody at the screen. A job that has not ended yet is listed as not finished; the board waits for it without a model and changes the same comment later. It has a page of its own, **Automation** in the top bar, and is off until you set it up ([Configure](03-configure.md#automation-one-look-at-the-night)).
+- **A flow is a file of your company content**, `company/flows/<name>.json`: when it runs, what it asks, who looks into it, where the report goes. The harness ships the form and one template; the parts come from the tool packs ([the form](../.harness/contracts/flows/README.md)).
+- **Tasks that run with nobody at the screen.** They may only read. A call that would wait for a person is refused at once, with the reason given to the agent; after 5 refused calls, or after one hour, every call is refused.
+- **The watch for events.** The board can look at the jobs in `company/tools/watch.json` through the night and open a read-only task for each new failure. Off as shipped, with no switch on a page (`on` in `events.override.json`; [the settings](04-reference.md)). The morning flow does not need it.
+- **What Super says on the way.** The lines the agent writes before its answer stand above the answer, the newest three, and stay in the history.
+- **Sent and Seen** on your newest message, in Super and in a task's Live tab: Sent once the board handed it over, Seen once the agent has begun with it.
+
+### Changed
+
+- **The head of Super has three marks**: Today, the battery and **⋯**. Staff mode, what Super reads, what it learned, the board in numbers, history and pop out are in the menu; the model, the context, the bill and all agents are in the battery's card. Recharge is +50 only.
+
+### Fixed
+
+- **Some programs of the gate's read list can also write, delete or start another program** with certain options, such as `sort /O` on Windows. Those calls go to the checker now.
+
+### Retired
+
+- **Archive this chat** in Super is gone; it never worked. A day goes into the history by itself.
+
+Not tried yet: a real Azure DevOps server, and Windows.
+
 ## 2.0.35 (2026-12-25)
 
 Holds 1.9.57: systems, pipelines and domains are learned each on its own, in any order, and a domain names only the codes of its systems. Nothing else is new on this line.

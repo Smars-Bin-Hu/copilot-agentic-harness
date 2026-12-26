@@ -9,6 +9,11 @@ before (`<task>/OUT/ado/<id>/<note>.md` holds its id). A text with a mark left i
 
 The notes a pack offers and the harness events they belong to are in `provides.ticket_note` of toolpack.json; this file maps a note's name back to its event.
 
+  ado report <id> --ref <ref> --file F [--attach F2 ...] [--json]
+
+One report on one work item for each reference (`provides.report_post`: the harness runs it, no agent does). The comment ends with a line that holds the reference; the comments of the
+item are read first, and the one that ends with the same line is edited. So a run that is sent again, or whose answer was lost on the way, never makes a second comment.
+
 This file lives in `lib/`, not in `bin/`. `bin/ado` loads it and hands itself over (`bind`).
 """
 
@@ -27,6 +32,7 @@ MARK = re.compile(r"<!--\s*write:.*?-->", re.DOTALL)
 TASKS = Path(".workspace") / "sandbox" / "tasks"  # as core/tasks.py TASKS_DIR
 PREFIX = "ado"  # the key of this pack's link in toolpack.json `links`; the folder under OUT/
 PASSED = ("pass", "passed", "ok", "success", "succeeded", "true")
+REFERENCE = "Report reference: "  # the last line of a report's comment: the only thing that says which report it is
 TITLES = {"RCA.md": "Root cause analysis", "DESIGN.md": "Design"}
 LIMIT = 8  # files named in one line of the recap
 
@@ -41,6 +47,10 @@ def register(add) -> None:
     one.add_argument("--note", required=True, help="the note's name the harness gave (plan-r1, dev-r1, test-IST, result)")
     one.add_argument("--task", required=True, help="the task folder or its name")
     one.add_argument("--text-file", default="", help="the finished note; sent as a new comment, or as an edit of the comment this note sent before")
+    one = add("report", "one report on a work item for each reference: a new comment, or an edit of the comment with the same reference (a write)", "id")
+    one.add_argument("--ref", required=True, help="which report this is, such as run-report-2026-12-25: letters, digits, dot, dash, underscore")
+    one.add_argument("--file", required=True, help="the report, Markdown")
+    one.add_argument("--attach", action="append", default=[], help="a file to attach to the item, more than once; one already attached with the same content is left")
 
 
 # --- the notes of the pack ------------------------------------------------------------------------------------------------------------------------------
@@ -266,3 +276,44 @@ def note(ado, args) -> str:
     if args.json:
         return json.dumps({"note": args.note, "item": args.id, "mode": "update" if edit else "new", "comment": comment_id, "attached": done, "file": target.as_posix()}, indent=2)
     return f"note {args.note} {'updated comment' if edit else 'sent as comment'} {comment_id} on #{args.id}" + (f"; attached {', '.join(done)}" if done else (" (attachments unchanged)" if attach else "")) + f": {ado.web}/_workitems/edit/{args.id}"
+
+
+# --- a report --------------------------------------------------------------------------------------------------------------------------------------------
+
+def reported(ado, item: str, ref: str) -> str:
+    """The id of the comment that ends with this reference; "" when none does. The newest 200 comments are read: a report is sent again within its day. Two (one was sent twice by hand): the older."""
+    found = ado.call("GET", ado.api + f"wit/workItems/{item}/comments", {"$top": 200, "order": "desc", "api-version": m.COMMENTS})
+    mine = [row.get("id") for row in found.get("comments") or [] if any(text.strip().endswith(REFERENCE + ref) for text in (str(row.get("text") or ""), m.plain(row.get("text"))))]  # as sent, or as the text of what the server made HTML of
+    return str(min(mine)) if mine else ""
+
+
+def report(ado, args) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}", args.ref):
+        raise m.Stop("--ref is one word of letters, digits, dot, dash and underscore, 100 at most")
+    text = m.read_text(types.SimpleNamespace(file=args.file, text="")).replace("\r\n", "\n").strip()
+    if not text:
+        raise m.Stop(f"nothing to write: {args.file} is empty")
+    files = [Path(one) for one in args.attach]
+    lost = [str(one) for one in files if not one.is_file()]
+    if lost:
+        raise m.Stop("not sent, no such file: " + ", ".join(lost))
+    before = reported(ado, args.id, args.ref)
+    sent = m.send_comment(ado, args.id, f"{text}\n\n{REFERENCE}{args.ref}", before)
+    comment_id = str(sent.get("id") or before)
+    done = []
+    try:
+        relations = ado.call("GET", ado.api + f"wit/workitems/{args.id}", {"$expand": "relations", "api-version": m.API}).get("relations") or [] if files else []
+        there = {((one.get("attributes") or {}).get("name"), (one.get("attributes") or {}).get("comment")) for one in relations if one.get("rel") == "AttachedFile"}
+        for path in files:
+            mark = f"{args.ref} {digest(path)}"
+            if (path.name, mark) in there:
+                continue  # the same file is on the item already
+            m.attach(ado, types.SimpleNamespace(id=args.id, file=str(path), name=path.name, comment=mark))
+            there.add((path.name, mark))
+            done.append(path.name)
+    except Exception as error:  # noqa: BLE001 - any failure: the comment is on the item, so say how to finish without a second one
+        raise m.Stop(f"report {args.ref} is on #{args.id} (comment {comment_id}) but not every file was attached: {error}. Run the same command again: it edits that comment and attaches the rest") from None
+    url = f"{ado.web}/_workitems/edit/{args.id}"
+    if args.json:
+        return json.dumps({"ref": args.ref, "item": args.id, "mode": "update" if before else "new", "comment": comment_id, "attached": done, "url": url}, indent=2)
+    return f"report {args.ref} {'updated comment' if before else 'sent as comment'} {comment_id} on #{args.id}" + (f"; attached {', '.join(done)}" if done else "") + f": {url}"

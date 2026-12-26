@@ -36,7 +36,8 @@ const ROUNDS = (function () {
 
   // 1.9.2 (U7; R1): the prompt of a round with its face: the person's on the right in a solid dark bubble, the harness's on the left in a dashed one; the words the board wrapped round the person's own are not shown.
   // 1.9.9: the super agent's prompt: its light robot; the board's: its kind icon in place of a face; New task's first message: the person's words only (`shown`).
-  function faceOf(found, size) {
+  function faceOf(found, size, event) {
+    if (event) return FACES.eventFace(event, size);
     if (found.who === "su") return FACES.superFace(size);
     if (found.who === "ag") return FACES.agentFace(size);
     if (found.who === "hx") return h("span", {class: "fc fc-kind " + size}, FACES.kindIcon(found.kind, 13));
@@ -47,9 +48,18 @@ const ROUNDS = (function () {
     if (st.draw && blocks && blocks.length) { node.classList.add("sa-md"); node.replaceChildren(...[st.draw(blocks)].flat(Infinity).filter(Boolean)); }
     return node;
   }
-  function said(prompt, source, shown, blocks) {
+  // `lead`: the event in one sentence, in front of the first message of an event's task; the whole message is behind "Show all".
+  function led(box, lead) {
+    const whole = h("div", {hidden: ""}, [...box.childNodes]);
+    const all = h("button", {type: "button", class: "lv-unfold me-all", "aria-expanded": "false"}, t("desk.live.fold.all"));
+    all.addEventListener("click", () => { whole.hidden = !whole.hidden; all.textContent = t(whole.hidden ? "desk.live.fold.all" : "desk.live.fold.less"); all.setAttribute("aria-expanded", String(!whole.hidden)); });
+    box.replaceChildren(h("div", {class: "me-lead"}, lead), whole, all);
+    return box;
+  }
+  function said(prompt, source, shown, blocks, event, lead) {
     const found = FACES.speaker(prompt, source), side = found.who === "ag" || found.who === "su" ? "hx" : found.who;
-    return h("div", {class: "rd-line " + side + (found.who === "su" ? " su" : "")}, faceOf(found, "sm"), drawnIn(h("div", {class: "rd-prompt " + side + (found.who === "su" ? " su" : ""), title: !shown && found.shown ? found.text : null}, shown || found.shown || found.text), shown || !found.shown ? blocks : null));  // W9-12: a go-on message in the page's language, as sent in the hover
+    const box = drawnIn(h("div", {class: "rd-prompt " + side + (found.who === "su" ? " su" : ""), title: !shown && found.shown ? found.text : null}, shown || found.shown || found.text), shown || !found.shown ? blocks : null);  // W9-12: a go-on message in the page's language, as sent in the hover
+    return h("div", {class: "rd-line " + side + (found.who === "su" ? " su" : "")}, faceOf(found, "sm", event), lead ? led(box, lead) : box);
   }
   // 1.9.3, 1.9.5: a subagent's call (worker, reviewer, mapper) inside the round that called it: the one card the Live feed draws too (live.js `saCard`): its robot, its model and effort, its name, the words it was given,
   // then its time, credits and calls; opened, where it stands: the words it was given, then its own thoughts, calls and results in order (the stream's, drawn as the Live feed draws them), else the last thing it
@@ -87,12 +97,12 @@ const ROUNDS = (function () {
       const tools = Object.entries(found.tools).map(([name, count]) => (count > 1 ? name + " × " + count : name)).join(", ");
       if (found.compact) {  // a /compact (1.6.113): no message and no answer, only what Copilot did
         const removed = found.compact.removed;
-        body.replaceChildren(said(found.prompt, found.source, found.shown, found.blocks), h("p", {class: "sub"}, removed ? t("desk.rounds.compact", {n: removed}) : t("desk.rounds.compact.some")));
+        body.replaceChildren(said(found.prompt, found.source, found.shown, found.blocks, found.event, found.lead), h("p", {class: "sub"}, removed ? t("desk.rounds.compact", {n: removed}) : t("desk.rounds.compact.some")));
         return;
       }
       const subs = Array.isArray(found.subs) ? found.subs : [];
       const whole = Array.isArray(found.items) && found.items.some((item) => item.k !== "me") ? LIVE.draw(found.items, found.turn, new Set(subs.map((sub) => sub.call).filter(Boolean))) : null;  // the whole round as the Live feed draws it: every text, thought and call, in order
-      body.replaceChildren(...[said(found.prompt, found.source, found.shown, found.blocks),
+      body.replaceChildren(...[said(found.prompt, found.source, found.shown, found.blocks, found.event, found.lead),
         whole ? whole : h("div", {class: "rd-line"}, FACES.agentFace("sm"), found.texts.length ? h("div", {class: "rd-text"}, found.texts.map((blocks) => h("div", {class: "rd-part"}, st.draw ? st.draw(blocks) : null))) : h("p", {class: "sub"}, t("desk.rounds.none"))),
         ...subGroups(subs, subs.map((sub, i) => subCard(sub, n + "-s" + i))),
         tools && !whole ? h("p", {class: "sub rd-tools"}, t("desk.rounds.tools", {tools})) : null, found.cut ? h("p", {class: "sub"}, t("desk.rounds.cut")) : null].filter(Boolean));
@@ -117,9 +127,9 @@ const ROUNDS = (function () {
     const ms = Date.parse(item.at);
     const at = h("span", {class: "rd-at", title: finite(ms) ? FACES.stampFull(ms) : null}, finite(ms) ? clockOf(ms) : "\u2013");
     const dot = h("span", {class: "rd-rail"}, h("i", {class: "rd-dot"}));
-    const face = faceOf(said, "sm");  // 1.9.9: the board's round has its kind icon in place of a face
+    const face = faceOf(said, "sm", item.event);  // 1.9.9: the board's round has its kind icon in place of a face
     face.removeAttribute("title");
-    tipped(face, "rd-" + item.n + "-face", () => (su ? h("div", null, h("div", {class: "st-head"}, t("super.name")), h("div", {class: "st-tx"}, t("desk.faces.super"))) : hx ? h("div", null, h("div", {class: "st-head"}, t(ag ? "desk.faces.agent" : "desk.faces.hx")), h("div", {class: "st-tx"}, t("desk.faces.kind." + said.kind))) : h("div", null, h("div", {class: "st-head"}, personNameOf() || t("menu.you")))));
+    tipped(face, "rd-" + item.n + "-face", () => (item.event ? h("div", null, h("div", {class: "st-head"}, item.event)) : su ? h("div", null, h("div", {class: "st-head"}, t("super.name")), h("div", {class: "st-tx"}, t("desk.faces.super"))) : hx ? h("div", null, h("div", {class: "st-head"}, t(ag ? "desk.faces.agent" : "desk.faces.hx")), h("div", {class: "st-tx"}, t("desk.faces.kind." + said.kind))) : h("div", null, h("div", {class: "st-head"}, personNameOf() || t("menu.you")))));
     const kind = h("span", {class: "rd-kind"}, ag ? FACES.kindIcon(said.kind, 14) : null);
     const head = h("span", {class: "rd-head", title: !item.shown && said.shown ? said.text : null}, su || ag ? MDLITE.flat(item.shown || said.shown || said.text) || t("desk.rounds.empty") : item.shown || said.shown || said.text || t("desk.rounds.empty"), item.subs ? h("span", {class: "rd-badge"}, t(item.subs === 1 ? "desk.rounds.sub.one" : "desk.rounds.sub.many", {n: item.subs})) : null);
     const node = h("details", {class: "rd-row" + (hx ? " hx" : ""), "data-n": String(item.n)}, h("summary", null, at, dot, face, kind, head, count, back), body);

@@ -19,7 +19,8 @@ const PROPOSE = (function () {
 
   // The name, the kind and where it starts from, then the first message: the words of a card in both places.
   function words(one, where) {
-    const from = one.from ? h("span", {class: "pr-from"}, where === "super" ? t("super.propose.from", {task: one.from}) : t("desk.propose.from")) : null;
+    const from = one.origin ? h("span", {class: "pr-from", title: one.origin_tip}, one.origin)
+      : one.from ? h("span", {class: "pr-from"}, where === "super" ? t("super.propose.from", {task: one.from}) : t("desk.propose.from")) : null;
     return [h("div", {class: "pr-head"}, h("b", {class: "pr-name", title: one.name}, one.name), chip(one.kind), from), MDLITE.fill(h("div", {class: "pr-text"}), one.text, one.blocks)];
   }
 

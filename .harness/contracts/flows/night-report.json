@@ -1,0 +1,11 @@
+{
+  "name": "night-report",
+  "title": "Night run report",
+  "on": {"at": "07:30", "from": "22:00", "until": "09:30"},
+  "steps": [
+    {"id": "runs", "use": "sqlserver/job-status"},
+    {"id": "why", "use": "harness/investigate", "with": {"runs": "runs"}},
+    {"id": "report", "use": "harness/render", "with": {"runs": "runs", "causes": "why"}},
+    {"id": "send", "use": "ado/report-post", "with": {"connection": "<connection name>", "item": "<work item id>", "file": "report"}}
+  ]
+}

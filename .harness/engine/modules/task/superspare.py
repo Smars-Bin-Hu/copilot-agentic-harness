@@ -199,7 +199,7 @@ def count(brain: Any, rec: Dict[str, Any]) -> None:
 
 def forget(rec: Dict[str, Any]) -> None:
     """The chat was summed up: what it was given word for word may be gone. The stable block goes again, and so does the text of a task's chat (`superchats.seen_of` reads `chats` of the exchanges)."""
-    rec["stable"] = {"fp": ""}
+    rec["stable"] = {**(rec.get("stable") or {}), "fp": ""}  # `owed` (`Brain.context`) stays
     for item in rec.get("exchanges") or []:
         if isinstance(item, dict):
             item.pop("chats", None)

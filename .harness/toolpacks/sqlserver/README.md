@@ -1,13 +1,15 @@
-# sqlserver: the SQL Server tool pack (1.3.7)
+# sqlserver: the SQL Server tool pack (1.3.8)
 
 A ready tool pack for SQL Server reached with `sqlcmd`: copy it, list your connections, and colleagues only type their own account in Get ready. The harness knows no connection type; SQL Server is one this pack brings.
 
 ## What is in it
 
-- `toolpack.json`: its name, version (1.3.7: `grave`, what an opened connection still holds for you, needs harness 1.9.45; 1.3.0: what an ETL test on DEV needs waits for the person instead of being refused: a drop or truncate of a table on DEV and IST, the body of a procedure, a string run as SQL, a `$(name)` nothing fills; `:setvar` and `-v` are filled in; more writes on the write list; 1.2.0: a call must name one connection's server (`pin`), other ways to a SQL Server are refused (`rules.json`), a `WHERE` that is true whatever the row holds does not count, a procedure, function or view is one statement to the end of its batch, the refuse list no longer teaches `DELETE ... WHERE`; 1.1.1: the long options of go-sqlcmd (`--server`, `--input-file`, `--query`, `--initial-query`, `--output-file`, `--trace-file`, `--database-name`) are read like `-S`, `-i`, `-Q`, `-q`, `-o`, `-d`; 1.1.0: the lists `reads`, `writes` and `refuse`, `-Q` judged as a text; 1.0.2: the skill's examples have no `-E`; 1.0.1: `open` rules, needs harness 1.7.38), and the program it needs (`sqlcmd`).
+- `toolpack.json`: its name, version (1.3.8: the sources `job-status` and `job-failed`, the watch list and the skill `sqlserver-job-rca`, for the morning flow; 1.3.7: `grave`, what an opened connection still holds for you, needs harness 1.9.45; 1.3.0: what an ETL test on DEV needs waits for the person instead of being refused: a drop or truncate of a table on DEV and IST, the body of a procedure, a string run as SQL, a `$(name)` nothing fills; `:setvar` and `-v` are filled in; more writes on the write list; 1.2.0: a call must name one connection's server (`pin`), other ways to a SQL Server are refused (`rules.json`), a `WHERE` that is true whatever the row holds does not count, a procedure, function or view is one statement to the end of its batch, the refuse list no longer teaches `DELETE ... WHERE`; 1.1.1: the long options of go-sqlcmd (`--server`, `--input-file`, `--query`, `--initial-query`, `--output-file`, `--trace-file`, `--database-name`) are read like `-S`, `-i`, `-Q`, `-q`, `-o`, `-d`; 1.1.0: the lists `reads`, `writes` and `refuse`, `-Q` judged as a text; 1.0.2: the skill's examples have no `-E`; 1.0.1: `open` rules, needs harness 1.7.38), and the program it needs (`sqlcmd`).
 - `types/sqlserver.json`: the connection type. The fields of a connection (server name, port, database), two ways in (`windows`: a Windows account, held by the board's agent host the way `runas /netonly` holds it; `sql`: a SQL account, which sqlcmd reads from `SQLCMDUSER` and `SQLCMDPASSWORD`), the test of the way in (it asks the server who the session is), what sqlcmd prints when the identity is refused (`denied`) and when the server does not answer (`down`), and for the gate: the program (`cli`), how a command names one connection (`match`: the server and port after `-S`), where the statements are (`input`: `-Q`, `-i`, `:r`), how a call names its server (`pin`: `-S` and `--server`, the spellings that are certainly the same place, `-D` and the go-sqlcmd subcommands that name no server), the three lists (`reads`, `writes`, `refuse`), what an opened connection still holds (`grave`), the verbs and the rules.
 - `rules.json`: `sqlserver-other`, the other ways to a SQL Server: the programs `bcp`, `Invoke-Sqlcmd`, `isql`, `usql`, `mssql-cli`, and the words `pyodbc`, `pymssql`, `mssql`, `tedious` in a one-line `python -c` or `node -e`. The gate cannot judge them, so each is refused and the agent is told to use `sqlcmd` with a connection. A script file that imports such a library stays a blind spot.
 - `skills/sqlserver-jobs/`: a sample skill (start a job, wait for it with `harness wait`, check it).
+- `skills/sqlserver-job-rca/`: how to find why SQL Agent jobs failed, one or a whole night of them, with plain reads, and report it by root cause (`RCA.md`, deliver). The task the board starts by itself follows it.
+- `sources/job-status.sql` and `sources/job-failed.sql`: the sources `sqlserver/job-status` and `sqlserver/job-failed` (below).
 
 The connections themselves are not in the pack: `../../examples/connections.json` lists three made-up ones (`orders-dev`, `orders-ist`, `orders-qat`).
 
@@ -28,6 +30,26 @@ The gate answers a call to SQL Server one of three ways. It cuts the text of `-Q
 **Why the refuse list is short.** An agent testing ETL on DEV drops and fills tables, deploys procedures that drop temporary tables and build SQL in strings, and runs SSDT scripts full of `:setvar`. When all of this was refused, the agent had no way on: it stopped and the task stalled. A refusal is only right when the agent has a right way it can take by itself (name the server, run the shell command in the terminal, redirect the output there). Where the only right way is a person's judgment, the call waits for that person instead. Nothing on this list passes unasked that did not before, except on a connection you opened.
 
 The refuse list is best effort: it catches the plain spellings and a spelling it misses lands in "asks you", not in "runs". **The final guarantee is the rights of the account.** Use an account for DEV that cannot drop tables, and a read-only account where a task only reads: then no text can do more than the account may. When you change the lists, keep the rows of `.harness/tests/test_gate_sqlserver.py` and `test_gate_redteam.py` as the start of your own.
+
+## The sources: how the jobs ran
+
+`sqlserver/job-status` is what the morning flow asks, once ([Automation](../../../docs/03-configure.md#automation-one-look-at-the-night)). For each job you name it gives one row: how it stands (succeeded, failed, canceled, running, did not run), when it started and how long it took, its usual time, how often it failed in the period with the last failed step and its message, when it is due next, and whether it usually runs in these hours (the same hours a week before, or the day before when the history is shorter). `sqlserver/job-failed` is what the night watch asks (off as shipped): only the failed runs, again and again.
+
+Both take their jobs from the watch list below, are one plain `SELECT` on `msdb`, and are judged by the gate like any call.
+
+With the night watch on, the board asks each watched server for the failed runs of the jobs you name, and starts a read-only task for a new one. The query is one plain `SELECT` on `msdb`, judged by the gate like any call, and run with the connection's saved sign-in. It returns the newest failed runs (50 at most, over all names of a row) as one JSON array: the run's id, the job, when it started (the server's local time), the last failed step of the run and its message (the first 1000 characters).
+
+**The watch list** is `<knowledge base>/company/tools/watch.json`. Turning the pack on puts an empty one there. Nothing is watched until you add a row:
+
+```json
+{"watch": [{"source": "sqlserver/job-failed", "connection": "orders-dev", "names": ["Load orders nightly"], "domain": "orders"}]}
+```
+
+`connection` is a connection of type `sqlserver`; `names` are whole job names (1 to 50, no wildcard); `domain` (optional) is a domain of the knowledge base. The list is read again at each look.
+
+**What the account needs.** To watch: `SELECT` on `msdb.dbo.sysjobs`, `msdb.dbo.sysjobhistory` and, for `job-status`, `msdb.dbo.sysjobactivity` (the role `SQLAgentReaderRole` alone is not enough). The task that looks for the cause also reads `msdb.dbo.sysjobsteps`, the definitions of the objects (`VIEW DEFINITION`) and the tables of the failed step; what the account may not read is listed in its result as not checked. Give the watched connection a read-only account: it is the limit that holds whatever a text says.
+
+**Limits.** SQL Agent keeps few runs (by default 100 rows a job, 1000 in all), so on a busy server a failure can be gone before it is looked at. A job name that does not exist on the server gives no rows, like a job that did not fail.
 
 ## To use it
 

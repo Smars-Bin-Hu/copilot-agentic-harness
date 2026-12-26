@@ -208,7 +208,7 @@ def shown(item: Any) -> Optional[Dict[str, Any]]:
     return None
 
 
-def confirm_action(item: Dict[str, Any], approved: bool) -> Dict[str, Any]:
+def confirm_action(item: Dict[str, Any], approved: bool, why: str = DENY_TEXT) -> Dict[str, Any]:
     """The action for a decision on a tool call. Allow is a plain yes (never `allow-session`: it would change the permissions of the session). Deny carries the reason and the host's own deny option.
     A call whose result waits (`pending-result-confirmation`): yes sends the result to the model, no keeps it from it (`chat/toolCallResultConfirmed`)."""
     call = item["toolCall"]
@@ -217,7 +217,7 @@ def confirm_action(item: Dict[str, Any], approved: bool) -> Dict[str, Any]:
     action: Dict[str, Any] = {"type": "chat/toolCallConfirmed", "turnId": item["turnId"], "toolCallId": call["toolCallId"], "approved": bool(approved)}
     if not approved:
         deny = next((str(option["id"]) for option in call.get("options") or [] if isinstance(option, dict) and option.get("kind") == "deny" and option.get("id")), "skip")
-        action.update({"reason": "denied", "reasonMessage": DENY_TEXT, "selectedOptionId": deny})
+        action.update({"reason": "denied", "reasonMessage": why, "selectedOptionId": deny})
     return action
 
 

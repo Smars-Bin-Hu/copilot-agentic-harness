@@ -299,10 +299,10 @@ class OutsideWordsTests(InjectCase):
 class BriefTests(InjectCase):
     def test_the_skills_a_connection_names_come_from_the_catalog_under_their_own_names(self) -> None:
         brief = connections.brief(self.root, "orders-dev")
-        self.assertEqual(brief["skills"], ["sqlserver-jobs"])
+        self.assertEqual(brief["skills"], ["sqlserver-job-rca", "sqlserver-jobs"])
         self.assertEqual(connections.brief(self.root, "ado")["skills"], sorted(item["name"] for item in skillcatalog.entries(self.root, ("pack",)) if item["owner_name"] == "ado"))
         self.skill(self.root / ".harness" / "toolpacks" / "sqlserver" / "skills", "Odd Name", "A name that is none. Use when never.")
-        self.assertEqual(connections.brief(self.root, "orders-dev")["skills"], ["sqlserver-jobs"])  # a name from outside that is no skill name is left out
+        self.assertEqual(connections.brief(self.root, "orders-dev")["skills"], ["sqlserver-job-rca", "sqlserver-jobs"])  # a name from outside that is no skill name is left out
 
 
 class TesterFindingsTests(InjectCase):

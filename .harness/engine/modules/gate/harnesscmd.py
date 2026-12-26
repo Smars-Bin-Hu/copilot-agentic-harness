@@ -9,10 +9,11 @@ command out in full. It reads the same lines through `bash -c`, `pwsh -Command`,
 
 from __future__ import annotations
 
+import os
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from core import messages, once, personcmds
+from core import messages, once, personcmds, tasks
 
 from . import external, listrules, shellwords
 from .gitcmd import _name, join_lines, split_segments
@@ -201,6 +202,86 @@ def runs_wait(command: str) -> bool:
         if positional and positional[0].lower() == "wait":
             return True
     return False
+
+
+# What an unattended session (core.unattended) may run of the harness: a list, no cleverness. Everything else is refused. The gate asks here about each harness call of the line.
+UNATTENDED = frozenset({("task", "new"), ("task", "status"), ("task", "deliver"), ("task", "propose"), ("connections", "find"), ("skill", "show"), ("skill", "list")})
+UNATTENDED_KB = frozenset({"reads", "check", "cicd", "show", "stale", "near", "status"})  # the `kb` commands that only read
+# The options of each of those, by their full spelling. Nobody judges a path in the words of a harness call, so no option that names a file or a folder is here (`--path`, `--summary-file`).
+UNATTENDED_OPTIONS = {
+    ("task", "new"): "--kind --tier --domain --surface --session-id", ("task", "status"): "--task", ("task", "deliver"): "--task --summary --skipped --todo-open",
+    ("task", "propose"): "--kind --text --why --from --surface --session-id", ("connections", "find"): "--session-id", ("skill", "show"): "", ("skill", "list"): "--domain --task --owner",
+    ("kb", "reads"): "--days --task", ("kb", "check"): "--domain", ("kb", "cicd"): "--step --stage", ("kb", "show"): "--domain", ("kb", "stale"): "--domain --diff", ("kb", "near"): "--depth --up --down",
+    ("kb", "status"): "--quick",
+}
+
+
+def _path(value: str) -> str:
+    return value.replace("\\", "/").rstrip("/")
+
+
+def rooted(word: str, root: str, *files: str) -> bool:
+    """Is `word` the full path of one of these files of the root? Not with a component made of dots and spaces only, `.` apart: a shell (and Windows) takes `..` away from the text of a path before it
+    follows a link, `realpath` after, so the two would name different places. Not a path of another computer (`//host/share`) either: the file system is not asked about it."""
+    text = word.replace("\\", "/")
+    if text.startswith("//") or any(part not in ("", ".") and not part.rstrip(" .") for part in text.split("/")):
+        return False
+    return os.path.isabs(word) and os.path.normcase(os.path.realpath(word)) in [os.path.normcase(os.path.realpath(os.path.join(root, name))) for name in files]
+
+
+def _own_task(value: str, names: Any, root: str) -> bool:
+    """Is `value` one of the run's own tasks: its name, its folder from the root, or the folder's full path?"""
+    text = _path(value)
+    return any(text in (name, f"{tasks.TASKS_DIR}/{name}") or bool(root) and rooted(text, root, f"{tasks.TASKS_DIR}/{name}") for name in names)
+
+
+def _listed(args: List[str]) -> bool:
+    """Is the subcommand of this harness call on the list of an unattended session?"""
+    head = tuple([word for word in args if word != JSON_FLAG][:2])
+    return head in UNATTENDED or (len(head) == 2 and head[0] == "kb" and head[1] in UNATTENDED_KB)
+
+
+def _options(words: List[str]) -> List[str]:
+    return ["--help", "-h", *UNATTENDED_OPTIONS[tuple(words[:2])].split()]
+
+
+def _option(word: str) -> str:
+    """The option this word is to argparse, "" when it is a value."""
+    option = word.partition("=")[0]
+    return option if option.startswith("-") and " " not in option else ""
+
+
+def extra_option(args: List[str]) -> Tuple[str, str, str]:
+    """(the first option a call of the list does not have here, the command, the options it has): what the reason of a refusal names, so that the call can be sent again right. All empty: that is not what is wrong."""
+    words = [word for word in args if word != JSON_FLAG]
+    wrong = next((_option(word) for word in words if _option(word) and _option(word) not in _options(words)), "") if _listed(words) else ""
+    return (wrong, " ".join(words[:2]), " ".join(_options(words)[2:])) if wrong else ("", "", "")
+
+
+def unattended_call(args: List[str], task: str, held: str, root: str = "", sessions: Any = ()) -> bool:
+    """Does an unattended session run this harness call (`args`: the words after `harness`)? The subcommand is on the list, and so is every option of it; `task new` makes the one of the board's name; `task status` and `task deliver`
+    work on one of the run's tasks (with none named, only in a chat that holds a task: else the command takes whatever task is open); a task named with `--from` is one of them too; a `--session-id`
+    is the chat's own. A word that begins with `-` is an option of `UNATTENDED_OPTIONS` as written there (argparse would take one cut short), or holds a space before any `=` and is a value to argparse."""
+    words = [word for word in args if word != JSON_FLAG]
+    if not _listed(words):
+        return False
+    names = {name for name in (task, held) if name}
+    if extra_option(words)[0]:
+        return False
+    given: Dict[str, List[str]] = {"--task": [], "--from": [], "--session-id": []}
+    for index, word in enumerate(words):
+        option, (_, equals, value) = _option(word), word.partition("=")
+        if option in given:
+            after = words[index + 1:index + 2]
+            if option == "--from" and not equals and (not after or after[0].startswith("-")):
+                continue  # `--from` may stand alone: this chat's own task
+            given[option].append(value if equals else "".join(after))
+    head = tuple(words[:2])
+    if head == ("task", "new") and not (len(words) > 2 and words[2] in names):
+        return False
+    if head in (("task", "status"), ("task", "deliver")) and not (given["--task"] or held):
+        return False
+    return all(value in sessions for value in given["--session-id"]) and all(_own_task(value, names, root) for value in given["--task"] + given["--from"])  # an empty value is no name: the command would take the one open task
 
 
 def check(command: str, compiled: Any) -> Optional[str]:

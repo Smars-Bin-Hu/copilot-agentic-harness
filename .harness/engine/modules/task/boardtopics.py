@@ -10,6 +10,7 @@ VIEW_EVERY / TALK_EVERY seconds whatever happened (a task folder changes with no
 The talk goes as changes: the scalars that differ, and for the three lists (`messages`, `asks`, `says`) `{ids, put}`: all the ids in order and the entries that are new or changed. A list whose entries have no
 unique id goes whole (an array).
 
+`flows` (2.0): the dot of the Automation button and its words (`flowpage.entry`), once when a reader joins and each time a flow moved; the page then asks `/api/flows` again.
 `skillpins` (2.0): the names pinned for the `/ Skill` menu, sent as a line `{"t": "ev", "topic": "skillpins", "pins": [...]}` when they change (`skillsend.Pins.rev` moved) and once when a reader joins. From memory only: the pins file is not read here.
 
 `ready` and `ready:live`: the answer of `/api/ready` (`Ready.latest`), sent when it changed, at most every READY_GAP seconds; `ready:live` asks as the Enter screen does (`live`), so the checks are kept fresh while it is held.
@@ -36,7 +37,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from core import meter
 from core.paths import utc_now
 
-from . import superaccounts, superadvice, superfacts, supernotes, superroute, superview, taskparts, tasklife
+from . import eventpage, flowpage, superaccounts, superadvice, superfacts, supernotes, superroute, superview, taskparts, tasklife
 
 MIN_GAP = 0.25  # the least time between two works of the same kind, when only the hub's number or the pulse moved
 VIEW_EVERY = 20.0  # the queue is worked out at least this often: the net under the signals (the hub's number, the chats' pulse) for a task folder that changes with no row changing (step 52: it was 5 s, and each look reads a file or more for every open task)
@@ -78,6 +79,16 @@ def super_view(board: Any) -> Dict[str, Any]:
     view["closed"] = superview.closed_of(result.get("rows") or [])  # 1.8.17: the closed tasks the board lists (the newest `closed_shown`), to open again with `/api/super/send`
     view["closed_more"] = int(result.get("hidden") or 0)  # the older closed tasks the board does not list: the Closed button says "N+"
     view["making"] = (result.get("making") or []) + superview.handed_of(result.get("rows") or [])  # 1.8.5: chats the board made whose task is not there yet; 1.8.50: and closed tasks just handed to an agent
+    box = getattr(board, "eventbox", None)
+    if box is not None:
+        view["events"] = box.brief()  # the event inbox's small object: the poll and the stream both carry it
+        try:
+            marks = eventpage.marks(box)  # the chip and the notes of the Super page: only while events are on
+        except Exception:  # noqa: BLE001 - the queue goes without them
+            trouble("super topic: the event marks failed")
+            marks = None
+        if marks is not None:
+            view["eventui"] = marks
     return view
 
 
@@ -151,15 +162,15 @@ class Side:
         self._sums: Dict[Any, str] = {}  # the stop summaries the notes were last joined with (by the `says` id)
         self.lags: "deque[Dict[str, Any]]" = deque(maxlen=64)  # per new note: when the work saw the item, when its topic was ready, when a reader was sent it (`lag`)
 
-    def mark(self) -> Tuple[Any, str]:
-        """(the hub's number, the chats' pulse): both from memory."""
+    def mark(self) -> Tuple[Any, str, int]:
+        """(the hub's number, the chats' pulse, the numbers of the event inbox and of the words that went to the super agent): all from memory."""
         hub = getattr(self.board, "hub", None)
         seq = hub.current()["seq"] if hub is not None else 0
         try:
             pulse = self.board.link.pulse()
         except Exception:  # noqa: BLE001
             pulse = ""
-        return seq, pulse
+        return seq, pulse, tuple(getattr(getattr(self.board, one, None), "version", 0) for one in ("eventbox", "brain"))
 
     def current(self) -> Tuple[int, int, Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
         """(the queue's number, the talk's number, the queue, the talk). Worked out here when due; the readers that come together share one work."""
@@ -308,6 +319,7 @@ class Conn:
         self.super = "super" in topics and self.side is not None
         self.ready: Dict[str, Dict[str, Any]] = {name: {"sig": "", "at": -1e9} for name in READY_TOPICS if name in topics and getattr(board, "ready", None) is not None}
         self.pins: Optional[Dict[str, Any]] = {"rev": None} if "skillpins" in topics and getattr(board, "pins", None) is not None else None
+        self.flows: Optional[Dict[str, Any]] = {"rev": None} if "flows" in topics and getattr(board, "flowbox", None) is not None else None
         self.live: Dict[str, Dict[str, Any]] = {}
         for topic in topics:
             if topic.startswith("live:") and len(self.live) < MAX_LIVE and getattr(board, "link", None) is not None:
@@ -320,7 +332,7 @@ class Conn:
         self.prev_talk: Optional[Dict[str, Any]] = None
 
     def wants(self) -> bool:
-        return self.super or bool(self.live) or bool(self.tasks) or bool(self.ready) or self.pins is not None
+        return self.super or bool(self.live) or bool(self.tasks) or bool(self.ready) or self.pins is not None or self.flows is not None
 
     def watching(self) -> bool:
         """1.9.x: a page looks (is connected and in front). With no looks (a board without the hub, a test) it counts as looking."""
@@ -364,6 +376,12 @@ class Conn:
             if rev != self.pins["rev"]:
                 self.pins["rev"] = rev
                 out.append({"t": "ev", "topic": "skillpins", "pins": names})
+        if self.flows is not None and self.board.flowbox.version != self.flows["rev"]:
+            self.flows["rev"] = self.board.flowbox.version
+            try:
+                out.append({"t": "ev", "topic": "flows", "flows": flowpage.entry(self.board.flowbox)})
+            except Exception:  # noqa: BLE001
+                trouble("flows topic failed")
         for name, held in self.ready.items():
             try:
                 found = self._ready(name, held)

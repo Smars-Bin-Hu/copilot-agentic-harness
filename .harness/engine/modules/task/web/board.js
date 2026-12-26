@@ -361,9 +361,10 @@
   function stateCell(row, inNeeds) {
     const word = wordOf(row);
     const stale = STALE.age();  // 1.9.2 (F7): the live link is down: the word is the last the board gave, with a small mark instead of a red line
-    const node = h("span", {class: "sdw " + word[0] + (word[3] === "spin" ? " starting" : "") + (word[3] === "held" ? " held" : "") + (stale ? " is-stale" : ""), tabindex: "0", title: [word[2] || word[1], stale ? t("board.state.stale", {n: stale}) : ""].filter(Boolean).join("\n")},
+    const node = h("span", {class: "sdw " + word[0] + (word[3] === "spin" ? " starting" : "") + (word[3] === "held" ? " held" : "") + (stale ? " is-stale" : ""), tabindex: "0", title: [word[2] || word[1], stale ? t("board.state.stale", {n: stale}) : "", row.by_event ? row.by_event.words : ""].filter(Boolean).join("\n")},
       word[0] === "done" ? uiIcon("check", 13) : word[3] === "spin" ? spinner() : null, inNeeds && word[0] === "waits" && !row.promoted_wait ? h("span", {class: "sr-only"}, word[1]) : word[1],
-      word[3] === "stuck" ? h("span", {class: "sdw-mark", "aria-hidden": "true"}, uiIcon("warn", 12)) : null, word[3] === "held" ? h("span", {class: "sdw-mark held-mark", "aria-hidden": "true"}, uiIcon("shield", 12)) : null, stale ? h("span", {class: "sdw-stale", "aria-hidden": "true"}, uiIcon("clock", 11)) : null);
+      word[3] === "stuck" ? h("span", {class: "sdw-mark", "aria-hidden": "true"}, uiIcon("warn", 12)) : null, word[3] === "held" ? h("span", {class: "sdw-mark held-mark", "aria-hidden": "true"}, uiIcon("shield", 12)) : null, stale ? h("span", {class: "sdw-stale", "aria-hidden": "true"}, uiIcon("clock", 11)) : null,
+      row.by_event ? h("span", {class: "sdw-mark ev-mark", "aria-hidden": "true"}, uiIcon("bolt", 14)) : null, row.by_event ? h("span", {class: "sr-only"}, row.by_event.words) : null);  // a task an event started
     return typeof INTENT !== "undefined" && row.name ? INTENT.wrap(node, row.name) : node;
   }
   function waitCell(row) {
@@ -1168,7 +1169,9 @@
       if (now === "off" || now === "") superPower.open();
     });
   } else if (superBtn) superBtn.addEventListener("click", () => { if (typeof TASKWIN !== "undefined" && TASKWIN.toggleSuper) TASKWIN.toggleSuper(); else setMode("super"); });  // the Super button opens the pinned Super tab of the task window, and folds it when it shows (front-end rework F19)
-  function setMode(name) { mode = name; drawMode(); }
+  // Automation (auto.js): a page of its own in the place of the list; Super and the task window stay beside it.
+  const auto = typeof AUTO !== "undefined" && DATA.serve ? AUTO.create({changed: (open) => { app.classList.toggle("au-open", open); if (!open) draw(); }, openTask: (name) => { const row = rows.find((one) => one.name === name); if (row) openTask(row); else location.assign("/task/" + encodeURIComponent(name)); }}) : null;
+  function setMode(name) { mode = name; if (auto && name === "list") auto.close(); drawMode(); }
   function drawBadge() {
     if (!superView) return;
     const count = SUPER.waiting(rows);
@@ -1192,16 +1195,18 @@
     if (superView) { const box = workbench || superView; if (mode === "super") box.show(); else box.hide(); }
   }
 
-  const top = h("div", {class: "lb-top br-top"}, home, sysMark, h("span", {class: "grow"}), superBtn, shiftLine, shift);
+  const top = h("div", {class: "lb-top br-top"}, home, sysMark, h("span", {class: "grow"}), auto && auto.button, superBtn, shiftLine, shift);
   const pairing = typeof SERVE !== "undefined" ? SERVE.banner(true) : null;  // "Not paired" and its button (serve.js), under the notices
   if (typeof SERVE !== "undefined") new MutationObserver(paintSystems).observe(pairNode, {attributes: true, attributeFilter: ["class", "hidden"]});  // the plug follows the pairing
   app.replaceChildren(top, ...(typeof READYBAR !== "undefined" ? [READYBAR.node()] : []), SHELL.banner(), ...[pairing].filter(Boolean), elsewhereBox, spaceBar,
-    filterLine, pick, listBox, ...(superView && !workbench ? [superView.node] : []),  // 1.9.2 (P1): with a workbench the node lives in its pane (the window shows Super again after a reload and has already moved it in): placing it here put the chat back under the list
+    ...(auto ? [auto.node] : []), filterLine, pick, listBox, ...(superView && !workbench ? [superView.node] : []),  // 1.9.2 (P1): with a workbench the node lives in its pane (the window shows Super again after a reload and has already moved it in): placing it here put the chat back under the list
     h("footer", {class: "br-foot"}, copyright()));
   app.classList.add("br-main");
   document.querySelector("main").classList.add("wide", "br-main");
   document.documentElement.classList.add("br-board");
+  for (const one of [filterLine, pick, listBox, elsewhereBox, spaceBar]) one.classList.add("br-off");  // what Automation takes the place of
   draw();
+  if (auto) auto.sync();
   drawMode();
   // 1.9.2 (U17): the board is the first page of its tab (nothing came from a page of ours, and only the empty page before it in the history): Back would leave it for a blank page. It keeps one entry under
   // itself instead and puts the list back when Back reaches it; the task window (taskwin.js) steps on top of these. A board reached from another page (a referrer) or deeper in a history is left alone.

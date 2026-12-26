@@ -35,7 +35,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-from core import agenthost, ahp, config, copilot_events, ghauth, launchenv, messages, meter, pace, shortcmd, tasks
+from core import agenthost, ahp, config, copilot_events, ghauth, launchenv, messages, meter, pace, shortcmd, tasks, unattended
 from core.paths import utc_now
 from core import connections as conn_core
 
@@ -1004,6 +1004,9 @@ class VsLink:
                 "files": chatsend.listed(attachments or []), "session": resource, "chat": "", "title": "", "made_at": utc_now(), "clock": time.monotonic(),
                 "keep_model": plan.get("keep_model", True), "think": plan.get("think") or 0, "then": plan.get("then") or "", "stage": "asking", "stage_at": utc_now(), "stage_clock": time.monotonic(), "error": "",
                 "approve": plan["approve"], "initiator": "", "cid": clean_cid(cid)}
+        run = (plan.get("start") or {}).get("unattended")
+        if run:
+            made["unattended"] = dict(run, task=plan["name"])  # kept on `made`: a create that is picked up or made again keeps it
         job = Job("create", "", text, plan["model"], dict(plan, session=resource, made=made), attachments)
         if made["name"]:
             with self.lock:
@@ -1260,7 +1263,7 @@ class VsLink:
             subs = self._sub_targets(binding)
             items = list((held["state"].get("inputNeeded") if held else None) or []) + self._sub_items(binding)  # 1.8: a confirmation in a running subagent's chat is the task's too
             mine = chatask.all_for(items, [binding["chat"]] + [item["chat"] for item in subs])
-            if not mine:
+            if not mine or self._marked(task, self._ids_of(binding["session"], binding["chat"]), bool(self._sdk_of(binding["session"], binding["chat"]))):  # nobody at the screen: `_refuse_alone` answers it, no card
                 return None
             seen = lambda one: (held["seen"].get(one["id"]) if held else None) or self.sub_seen.setdefault(one["id"], utc_now())  # noqa: E731
             view = mine[0]
@@ -1687,9 +1690,12 @@ class VsLink:
         try:
             while not ended.is_set() and not self.stop_flag.is_set():
                 note = link.next_notice(FAST_WAIT)
+                came = note is not None
                 while note is not None:
                     self._notice(note)
                     note = link.next_notice(0.0)
+                if came:
+                    self._refuse_alone(link)
                 self._guard(link)
                 if time.monotonic() - forgot > RECENT_FOR / 4:
                     forgot = time.monotonic()
@@ -1813,6 +1819,7 @@ class VsLink:
                 self.dirty = False
                 with meter.timed("bg.link_look"):
                     self._look(link)
+                self._refuse_alone(link)
                 self._autorun(link)
             self._starts(link)  # its own pace (RELAY_EVERY): a Start order does not wait for the next look at the tasks
             self._unpark(link)
@@ -2081,6 +2088,69 @@ class VsLink:
     def _made_plan(made: Dict[str, Any], again: bool) -> Dict[str, Any]:
         return {"name": made["name"], "kind": made["kind"], "source": made["source"], "lang": made["lang"], "permission": made["permission"], "model": made["model"],
                 "approve": made.get("approve") or judgeguard.DEFAULT, "session": made["session"], "made": made, "again": again}
+
+    def _marked(self, task: str, ids: Set[str], known: bool) -> str:
+        """The marked session of a chat with these session ids, bound to `task` ("" : none yet), that runs unattended (`core.unattended`, on or ended); "" : an ordinary chat. `known`: the chat's Copilot session id has been read (`_sdk_of`);
+        only until then does the session the task names stand for it: the task may name the marked session of an earlier chat."""
+        if task and not known:
+            ids = ids | {str((tasks.read(self.root, task) or {}).get("session_id") or "")}
+        return next((sid for sid in sorted(ids) if sid and unattended.state(self.root, sid)), "")
+
+    def _refuse_alone(self, link: ahp.Connection) -> None:
+        """What a chat of an unattended session waits for is answered at once, the way the person's no goes: a held call or result is denied, a question skipped. A sign-in has no no: its turn is
+        stopped. Nothing is sent for any other chat. A connection that closed goes up; any other failure leaves the item for the next look."""
+        with self.lock:
+            pairs = {(item["session"], item["chat"], "") for item in self.created if item.get("session") and item.get("chat")}
+            pairs |= {(binding["session"], binding["chat"], task) for task, binding in self.bound.items() if binding.get("session") and binding.get("chat")}
+            found = []
+            for session, chat, task in pairs:
+                held = self.sess.get(session)
+                items = [item for item in ((held["state"].get("inputNeeded") if held else None) or []) if isinstance(item, dict) and item.get("id")]
+                items += self._sub_items({"session": session, "chat": chat})
+                if items:
+                    found.append((session, task, items, self._ids_of(session, chat), bool(self._sdk_of(session, chat))))
+        for session, task, items, ids, known in found:
+            try:
+                marked = self._marked(task, ids, known)
+                if not marked:
+                    continue
+                for item in items:
+                    self._refuse_item(link, session, item, marked)
+            except ahp.ConnectionClosed:
+                raise
+            except Exception:  # noqa: BLE001 - an item that is not whole, a host that says no: the deadline of the run still ends it
+                pass
+
+    def _refuse_item(self, link: ahp.Connection, session: str, item: Dict[str, Any], marked: str) -> None:
+        chat, call = item.get("chat"), item.get("toolCall")
+        if not chat:
+            return
+        if item.get("kind") == chatask.CONFIRM and isinstance(call, dict) and call.get("status") in (chatask.PENDING, chatask.RESULT):
+            actions = [chatask.confirm_action(item, False, messages.text("unattended.refused", why=messages.text("unattended.why.approval")))]
+        elif item.get("kind") == chatask.CHAT_INPUT:
+            actions = chatask.skip_actions(item)
+        elif item.get("kind") == chatask.AUTH:
+            actions = [{"type": "chat/turnCancelled", "turnId": item["turnId"], "duration": 0}]
+        else:
+            return
+        for action in actions:
+            link.dispatch(chat, action)
+        if item.get("kind") == chatask.CONFIRM and self._guard_once("alone:" + str(call.get("toolCallId"))):  # counted and listed as `acpbridge._permission` does; a question or a sign-in is not
+            try:
+                unattended.refused(self.root, marked, {"tool": str(call.get("toolName") or ""), "what": str(chatask.command_of(call) or call.get("confirmationTitle") or ""), "why": messages.text("unattended.why.approval")})
+            except Exception:  # noqa: BLE001 - refused all the same
+                pass
+        with self.lock:  # gone at once, so it is answered once; the host pushes the same
+            held = self.sess.get(session)
+            if str(item["id"]).startswith(chatask.SUB):
+                for running in self._running_calls((self.chats.get(chat) or {}).get("state") or {}):
+                    if running.get("toolCallId") == (call or {}).get("toolCallId"):
+                        running["status"] = "cancelled"
+            elif held is not None:
+                ahp.reduce_session(held["state"], {"type": "session/inputNeededRemoved", "id": item["id"]})
+                self._stamp(held)
+                held["answered_at"] = time.monotonic()
+            self.dirty = True
 
     def _guard_once(self, key: str) -> bool:
         """True the first time `key` (a call or a turn) is dealt with; the memory is cut to GUARD_KEEP."""
@@ -2768,8 +2838,10 @@ class VsLink:
                 if made is not None:
                     with self.lock:
                         made["asked"] = True  # from now on VS Code may make it, even if the connection goes
+                run = (made or {}).get("unattended")
+                alone = {"harnessUnattended": run} if run and self.own_way == "cli" else {}  # the CLI way: the bridge marks the session before its first message (on the host way `task new` does)
                 link.call("createSession", {"channel": resource, "provider": ahp.LOCAL_PROVIDER, "workingDirectories": [ahp.folder_uri(self.root)],
-                                            "config": {"isolation": "folder", "mode": "interactive", "autoApprove": plan["approve"]}}, timeout=wait)  # `model` here would not be honoured: it goes on the message
+                                            "config": {"isolation": "folder", "mode": "interactive", "autoApprove": plan["approve"]}, **alone}, timeout=wait)  # `model` here would not be honoured: it goes on the message
                 state = link.subscribe(resource, timeout=wait)
                 chat = str(state.get("defaultChat") or "")
             if not chat:
@@ -3367,7 +3439,15 @@ class VsLink:
             if found is None:
                 continue
             try:  # 1.9.2 (N2): the choices of the New task form are normally put on the task by `task new` itself; a file still there means the task was made another way (`task open`): they are put on it now
-                chosen = tasklife.take_start(self.root, str(entry.get("name") or ""))
+                name = str(entry.get("name") or "")
+                ids = [str(entry["session_id"])] if entry.get("session_id") else sorted(sdk)
+                run = tasklife.kept_run(self.root, name)
+                marked = run is None or bool(ids) and all([tasklife.mark_run(self.root, name, sid, run) for sid in ids])  # noqa: C419 - every id is marked
+                chosen = tasklife.take_start(self.root, name) if marked else None  # an unattended run keeps its file for `task new` until its session has the mark
+                if chosen:
+                    chosen.pop("unattended", None)
+                    if run:
+                        tasklife.note_run(self.root, entry["task"], run)
                 if chosen:
                     tasklife.apply_start(self.root, entry["task"], chosen)
             except Exception:  # noqa: BLE001 - the binding is made; the choices are then left to the person on the task page

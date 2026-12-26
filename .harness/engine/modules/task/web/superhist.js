@@ -90,7 +90,7 @@ const SUPERHIST = (function () {
         : message.role === "you"
         ? h("div", {class: "sa-row me"}, h("div", {class: "sa-bub"}, message.kind === "summary" ? t("super.quick.summary") : message.text), SUPERFEED.personAvatar())
         : h("div", {class: "sa-row"}, SUPERFEED.botAvatar(),
-          h("div", {class: "sa-col"}, h("div", {class: "sa-bub agent"}, message.text ? linked(message.text, message.blocks) : h("div", {class: "sa-text"}, t("super.hist.noanswer"))))));
+          h("div", {class: "sa-col"}, SUPERFEED.notes(h("div", {class: "sn-notes"}), message), h("div", {class: "sa-bub agent"}, message.text ? linked(message.text, message.blocks) : h("div", {class: "sa-text"}, t("super.hist.noanswer"))))));
       const rows = all.map((message) => ({message, node: rowOf(message), ms: Date.parse(String(message.at || ""))}));
       body.replaceChildren(...rows.map((one) => one.node));
       // The time lines go in after the rows are on the page, so a row the layout does not show (a task's last words are hidden in the centre) is never given one.

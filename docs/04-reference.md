@@ -285,6 +285,17 @@ There is no key for the autorun spend limit and none for parallel autorun (`auto
 | target.json | `refused_paths` | The paths that cannot be written back, and that the agent cannot write directly either |
 | target.json | `protected_branches` | (1.9.4) Branches the agent never pushes to and promote never writes to: git-style globs, case does not matter, default `main`, `master`, `develop`, `release/*`; `repos.<name>.protected_branches` replaces the list for one repository |
 | target.json | `git_timeout_seconds` | The timeout of every git command |
+| events.json | `on` | The night watch on this computer: the board looks at the watch list through the night and each new failure opens a task of its own. Off as shipped, with no switch on a page: the morning flow ([Automation](03-configure.md#automation-one-look-at-the-night)) looks at the whole night once and does not need it. To use it: `"on": true` in `events.override.json` |
+| events.json | `from` | When the watch hours begin, `HH:MM` by this computer's clock (as shipped 22:00) |
+| events.json | `to` | When they end (as shipped 08:00; earlier than `from` means over midnight). The same time twice is the whole day. Outside them no source is looked at and no task starts by itself; a failure the board did not watch is listed with a Start button. The computer has to be awake and the board running |
+| events.json | `every_seconds` | How often each row of the watch list is looked at within the watch hours |
+| events.json | `source_fail_red` | Looks of one row that failed in a row before its source is shown red |
+| events.json | `tasks_per_day` | Unattended tasks events may start in one night (from one opening of the watch hours to the next). Later events wait for your Start |
+| events.json | `at_once` | Unattended tasks running at the same time. Later ones queue and start when one ends |
+| events.json | `run_minutes` | How long one unattended run may take, from the moment the board opens its chat. After it every call is refused |
+| events.json | `refusals` | Refused calls in one unattended run before every call is refused |
+| events.json | `list_keep` | Event rows kept. A row that is not settled is never dropped |
+| events.json | `seen_keep` | Run ids kept for each row of the watch list, so a run is reported once |
 
 ## Templates (contracts)
 

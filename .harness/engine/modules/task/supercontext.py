@@ -162,15 +162,16 @@ def new_options(root: Path) -> str:
     return "\nNew task options: " + "; ".join(parts) if parts else ""
 
 
-def stable_text(root: Path, open_tasks: Set[str], closed: Set[str], seen: Set[str]) -> str:
-    """The stable block (see the head); empty when the home has nothing. The same text for every turn kind, so its fingerprint does not move with the kind."""
+def stable_text(root: Path, open_tasks: Set[str], closed: Set[str], seen: Set[str], bare: bool = False) -> str:
+    """The stable block (see the head); empty when the home has nothing. The same text for every turn kind, so its fingerprint does not move with the kind.
+    `bare` (an event turn): without the two parts that hold task names, the names the person uses and the open follow-ups."""
     root = Path(root)
     try:
         rules = superhome.read_text(root, "INSTRUCTIONS.md").value
         memory = superhome.read_text(root, "MEMORY.md").value
         work = supermemory.Work(root)
         facts = {fid: supermemory.text_of(work.get(fid), fid) for fid in work.ids("fact")}
-        names = supernames.shown(root)
+        names = {} if bare else supernames.shown(root)
         skills = [one["name"] for one in superskills.listing(root) if one.get("source") == "home"]
     except Exception:  # noqa: BLE001 - a helper
         return ""
@@ -182,7 +183,7 @@ def stable_text(root: Path, open_tasks: Set[str], closed: Set[str], seen: Set[st
             full = facts.get(found.group(1)) or one
             tagged = marked(full, open_tasks, closed, seen)
             index.append(one.rstrip() + tagged[len(full):])
-    tail = new_options(root) + loops_text(root)  # cut last: the options and the loops have their own room in STABLE_CHARS
+    tail = new_options(root) + ("" if bare else loops_text(root))  # cut last: the options and the loops have their own room in STABLE_CHARS
     if not lines and not index and not skills and not names:
         return tail.lstrip("\n")
     body = "Your home (change it only with a <harness-home> block, in a turn of the person's words or a correction):"

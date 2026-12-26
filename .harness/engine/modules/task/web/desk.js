@@ -793,12 +793,21 @@
       return h("span", {class: "tk-tkc on"}, body, off);
     });
   }
+  // A task an event started, while nobody has taken it over: one chip, its words in the hover card. Every word comes from Python (eventpage.desk_mark).
+  function runChip() {
+    const run = desk.unattended;
+    if (!run) return [];
+    const node = sc("ev-mark-chip", "", [uiIcon("bolt", 14), run.chip], () => {});
+    node.setAttribute("aria-label", run.chip);
+    Status.card(node, () => ({sig: run.tip.join("\n"), build: () => h("div", {class: "tk-facts"}, run.tip.map((line) => h("p", {class: "sub"}, line)))}), run.chip);
+    return [node];
+  }
   function paintChips() {
     const show = served() && !saved;
     const open = show && !desk.past && desk.status === "open";
     const allow = desk.allow || {}, info = full.settings, sub = (info && info.sub) || {};
-    const sig = show ? JSON.stringify([allow.all, allow.links, allow.open, info && [info.n, info.after_n, sub], desk.autorun, (desk.links || []).map((item) => [item.ref, item.url, item.label, item.id]), full.status, open && SERVE.runs("task link")]) : "";
-    ui.chips.set(sig, () => (show ? [...connChips(), subChip(), ...ticketChips(open && SERVE.runs("task link"))] : null));
+    const sig = show ? JSON.stringify([allow.all, allow.links, allow.open, info && [info.n, info.after_n, sub], desk.autorun, (desk.links || []).map((item) => [item.ref, item.url, item.label, item.id]), full.status, open && SERVE.runs("task link"), desk.unattended]) : "";
+    ui.chips.set(sig, () => (show ? [...connChips(), subChip(), ...ticketChips(open && SERVE.runs("task link")), ...runChip()] : null));
   }
   // 1.9.6 (D15): a message asked for one model and the host ran another (the first turn's check, `modelcheck.asked`): both names, as the pickers call them.
   function askedLine() {
@@ -1476,7 +1485,8 @@
   // thing is read. Any other wait that has an action (confirm a command, answer a question, send, recover, the checks...) is listed in one quieter card. The card is above the tabs, so it is
   // there on every tab. A task that only runs, or is quiet, has no card: its words are on the Live tab.
   const needItems = () => desk.actions.filter((item) => !isOptional(item) && !TALK.includes(item.action));  // steer and stop are not a wait: they are on the Live tab
-  const needsCard = () => canAct() && Boolean(needItems().length || desk.waiting || desk.paused_since || desk.state === "unheld");
+  const runStopped = () => (desk.unattended && desk.unattended.stopped) || null;  // an unattended run that ended with nothing delivered
+  const needsCard = () => canAct() && Boolean(needItems().length || desk.waiting || desk.paused_since || desk.state === "unheld" || runStopped());
 
   const askNote = () => (desk.waiting_why === "asking" && (desk.outbox || []).length ? h("p", {class: "hint", title: t("desk.wait.asking")}, t("desk.wait.asking.line")) : null);  // a held call's card is up; the question is the other thing the person owes. Every held card says it (1.7.24)
 
@@ -1576,13 +1586,25 @@
     if (desk.waiting_why !== "req" || desk.status !== "open" || !desk.req_sections || !desk.req_sections.length || (desk.actions || []).some((item) => item.action === "confirm-req")) return null;
     return h("p", {class: "hint bad", title: t("desk.req.unfinished", {sections: desk.req_sections.join(", ")})}, t("desk.req.unfinished.line", {sections: desk.req_sections.join(", ")}));
   }
+  // The card of an unattended run that ended with nothing delivered: its title and why, then what the task still offers (the reply).
+  function stoppedCard(stopped, items, notes) {
+    const row = actionRow(), lost = desk.state === "unheld" && served() && typeof goOnButton === "function";
+    return h("section", {class: "tk-need"},
+      h("div", {class: "tk-need-h"}, h("div", {class: "tk-need-t"}, h("h2", null, stopped.title), askBubble()), desk.waiting ? waitedLine() : null),
+      h("p", {class: "hint ev-need-p"}, stopped.text),
+      notes,
+      items.length ? h("div", {class: "tk-acts"}, items.map((item) => h("div", {class: "tk-act"}, talkTips(row, item)))) : lost ? h("div", {class: "tk-need-go"}, goOnButton(desk.name, "big")) : null);
+  }
   function otherCard(items, notes) {
+    if (runStopped()) return stoppedCard(runStopped(), items, notes);
     const row = actionRow();
     const quietly = items.length ? null : quiet();
     const idle = quietly && quietly.none ? {title: t("desk.actions.title"), hint: ""} : quietly;  // 1.9.5: `none` has no words of its own
     const jump = served() && ["tests", "run"].includes(desk.waiting_why) ? jumpButton("live", t("desk.jump.live")) : null;  // the form for the results is on the Live tab
+    const said = desk.unattended && desk.waiting ? desk.unattended.sentence : "";  // an unattended run's one sentence
     return h("section", {class: "tk-need"},
       h("div", {class: "tk-need-h"}, h("div", {class: "tk-need-t"}, h("h2", {title: idle && idle.tip || null}, idle ? idle.title : t("desk.actions.title")), askBubble()), items.length || desk.waiting ? waitedLine() : null),
+      said ? h("p", {class: "hint ev-need-p"}, said) : null,
       notes,
       idle ? [idle.hint ? h("p", {class: "hint"}, idle.hint) : null, resumeButton(), idle.newchat ? goOnButton(desk.name, "big") : null, idle.prompt ? promptLine(idle.prompt) : null, jump]
         : h("div", {class: "tk-acts"}, items.map((item) => h("div", {class: "tk-act"}, talkTips(row, item), ["question", "confirm"].includes(item.action) && desk.ask && served() ? h("div", {class: "tk-asked"}, askCard().build()) : null))));  // what the chat asks is on the card, not only behind the bubble (1.7.38, C11 T2-13)
@@ -1772,6 +1794,7 @@
       found.todo_open ? h("p", {class: "sub"}, MDLITE.line(t("desk.accept.open", {why: found.todo_open}))) : null]);
     return h("section", {class: "tk-need strong tk-accept tk-one", "data-action": "accept"},
       h("div", {class: "tk-one-row"}, h("p", {class: "tk-one-s"}, t(pushed ? "desk.rw.need.pushed." + pushed.state : "desk.rw.need.accept"), " ", readLink("changes", t("desk.rw.read.changes"))), h("div", {class: "tk-one-go"}, details, not, yes)),
+      desk.unattended && desk.unattended.sentence ? h("p", {class: "hint ev-need-p"}, desk.unattended.sentence) : null,
       h("div", {class: "tk-accept-sum"}, h("b", null, t("desk.accept.summary")), h("div", {class: "tk-accept-text sa-md", tabindex: "0"}, found.blocks ? withPlaces(found.blocks) : MDLITE.line(found.summary))), box);
   }
 

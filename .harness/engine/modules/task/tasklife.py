@@ -24,12 +24,15 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from core import config, copilot_events, domainskills, filecache, messages, meter, outbox, skillcheck, tasks
+from core.lazywork import LazyModule
 from core.logs import reading_path, session_log_path
 from core.paths import cli_command, repo_root, utc_now
 from core.state import SUBAGENT_ACTIVE_TTL_SECONDS, admin_on, atomic_write, session, state_lock, state_path
 
 from . import autorun, commitmsg, reviewcheck, superfiles, task as task_ops, taskstages
 from .common import CommandError, StateRefused
+
+unattended = LazyModule("core.unattended")  # loaded when a task is made, not with the command line (test_cli_imports)
 
 # 1.9.2 (U3): the name of a new task is the folder name and the name in every command, so it is plain: lowercase a-z, 0-9 and single `-`, starting with a letter, 3 to 48 characters, and not a name Windows keeps
 # for a device. Old tasks keep their names (the rule is for new names only). The board's form fixes what can be fixed while typing (`fixed_name` is its twin); `clean_name` only checks.
@@ -196,11 +199,21 @@ def new(root: Path, raw_name: str, kind: str, tier: str, session_id: str, surfac
     if tasks.task_dir(root, task).exists() or any(task_ops.name_of(folder).lower() == name for folder in tasks.folders(root)):  # 1.9.2 (U3): unique without case, whatever the file system says
         raise CommandError(say("task.exists", task=task, name=name))
     check_session(root, session_id, surface)
+    run = kept_run(root, name)
+    if run is not None and not mark_run(root, name, session_id, run):  # before anything is made: a run nobody watches starts marked, or not at all (the start file stays)
+        raise CommandError(say("unattended.nomark"))
     tasks.task_dir(root, task).mkdir(parents=True)
     made = add_files(root, task, tier, kind)
     result = attach(root, task, session_id, surface, kind, tier, name_domains)
     result["made"] = made
+    alone = task_ops.alone_text(root, task, session_id)  # nobody at the screen: nothing in the answer asks for a person, or names a command such a run is refused
+    if alone:
+        result["next"] = alone
+    if run:
+        note_run(root, task, run)
     chosen = take_start(root, name)  # 1.9.2 (N2): what the person chose in the board's New task form is on the task before the agent's next call
+    if chosen:
+        chosen.pop("unattended", None)  # the mark is written above; it is no setting of the task
     if chosen:
         result["start_settings"] = apply_start(root, task, chosen)
         if "files" in result["start_settings"]["applied"]:
@@ -228,7 +241,7 @@ def stash_start(root: Path, name: str, chosen: Optional[Dict[str, Any]]) -> None
     now = time.time()
     try:
         for old in folder.glob("*.json"):
-            if now - old.stat().st_mtime > START_KEEP:
+            if now - old.stat().st_mtime > START_KEEP and _run_of(old) is None:
                 old.unlink()
     except OSError:
         pass
@@ -247,7 +260,7 @@ def take_start(root: Path, name: str) -> Optional[Dict[str, Any]]:
     """The choices kept for `name`, once (the file is removed), or None: none kept, too old, or not readable (a file that cannot be read is dropped: nothing is opened by a guess)."""
     path = start_file(root, name)
     try:
-        if time.time() - path.stat().st_mtime > START_KEEP:
+        if time.time() - path.stat().st_mtime > START_KEEP and _run_of(path) is None:
             path.unlink()
             return None
         found = json.loads(path.read_text(encoding="utf-8"))
@@ -260,6 +273,41 @@ def take_start(root: Path, name: str) -> Optional[Dict[str, Any]]:
         return None
     chosen = found.get("settings") if isinstance(found, dict) else None
     return chosen if isinstance(chosen, dict) and chosen else None
+
+
+def _run_of(path: Path) -> Optional[Dict[str, Any]]:
+    """The `unattended` setting of a start file (`{event, deadline, limit}`), None when there is no file or it is an ordinary one. A file that cannot be read, or a value that is no run, is `{}`:
+    nobody can tell that it is an ordinary one, so `mark_run` fails on it."""
+    try:
+        settings = json.loads(path.read_text(encoding="utf-8"))["settings"]
+        if not isinstance(settings, dict):
+            return {}
+        if "unattended" not in settings:
+            return None
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+    run = settings["unattended"]
+    return run if isinstance(run, dict) else {}
+
+
+def kept_run(root: Path, name: str) -> Optional[Dict[str, Any]]:
+    """The unattended run the board keeps for the task `name`, read without taking the file."""
+    return _run_of(start_file(root, name))
+
+
+def mark_run(root: Path, name: str, session_id: str, run: Dict[str, Any]) -> bool:
+    """The mark of the unattended run on the session that works on `name`. False: not written."""
+    if not run:
+        return False
+    return unattended.mark(root, session_id, run.get("event"), run.get("deadline"), run.get("limit"), task=name)
+
+
+def note_run(root: Path, task: str, run: Dict[str, Any]) -> None:
+    """`unattended: {event}` on the task, for the pages only: the gate reads the mark of the session, never this."""
+    with task_ops.locked(root, task) as data:
+        data["unattended"] = {"event": str(run.get("event") or "")}
 
 
 def board_tier(root: Path, name: str, kind: str) -> str:
@@ -686,6 +734,9 @@ def waiting(root: Path, task: str, data: Dict[str, Any]) -> Dict[str, str]:
         return {"why": str(handed["what"]), "since": str(handed["since"])}  # the agent handed work to the person that only they can do: it stays until the agent clears it
     if state == "done" and data.get("status") == "open" and commitmsg.to_commit(data):
         return {"why": "commit", "since": last_event(data, "promote") or updated}  # written back, not committed: the person commits, then closes the task (B63)
+    ended_at = run_ended_at(root, data)
+    if ended_at:
+        return {"why": "stopped", "since": ended_at}  # an unattended run that is over with nothing delivered: the person's move
     if isinstance(mark, dict) and mark.get("since"):
         if mark.get("why") in GO_MARKS:
             return {"why": str(mark["why"]), "since": str(mark["since"])}  # approved on a page or in a terminal; the agent is not told yet
@@ -702,6 +753,17 @@ def waiting(root: Path, task: str, data: Dict[str, Any]) -> Dict[str, str]:
     if cancelled:
         return {"why": "cancelled", "since": cancelled, "kind": cancel_kind(data)}
     return {"why": "", "since": ""}
+
+
+def run_ended_at(root: Path, data: Dict[str, Any]) -> str:
+    """Since when the unattended run of an open task has been over with nothing delivered. "" for an ordinary task, a run that is on, and a task a person has taken over (the mark of its session is gone)."""
+    if not data.get("unattended") or data.get("status") != "open" or data.get("deliver") or not data.get("session_id"):
+        return ""
+    record = unattended.read(root, str(data["session_id"]))
+    if record is None or not unattended.over(record):
+        return ""
+    stamp = 0 if record.get("broken") else record.get("ended_at") or min(time.time(), record["deadline"])
+    return datetime.fromtimestamp(stamp, timezone.utc).isoformat() if stamp else str(data.get("updated_at") or "")
 
 
 def cancel_kind(data: Dict[str, Any]) -> str:

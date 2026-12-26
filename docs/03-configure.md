@@ -336,6 +336,23 @@ On an opened connection nothing is held: writes, runs, a destroy, a statement on
 
 The agent is told a little at a time, so a chat that never touches a system pays for one line. At the start of a chat it gets only the kinds and how many of each (`3 SQL Server, 1 Azure DevOps`), and the way to look: `harness connections find <words>` is a read that matches the name, the type, the environment and the optional `about`, `repos` and `domains` of each connection (a few lines back). An environment word (`dev`, `ist`, `qat`, `prod`) filters: a connection of another environment is left out. It lists every connection, the same ones the first line counts. When the agent host cannot hold an identity (a second Windows account), the first line names the connections that go through `harness as <name> -- <command>`, and `find` prints each call with the prefix. When two could be the one, or the environment is not clear, it asks you, and it does not preselect PROD or the connection you just turned down; it never guesses. When your prompt names a connection, and the first time a command of the agent that ran reaches one in a chat, it gets that connection's details once: its fields, the tool pack's skill and program, whether the sign-in is saved, and whether you opened it for the task. When a call is held, the hold message names the connection and says that you can approve the command or open the connection. The company writes `about` (one sentence), `repos` and `domains` in `connections.json`; a connection of your own has the field **What it is for** in the form.
 
+## Automation: one look at the night
+
+(smars-beta) The board can do a fixed piece of work by itself every day. The first one: in the morning it asks how the SQL Agent jobs of the night ran and writes the result into one Azure DevOps work item, by root cause.
+
+- **A good night costs nothing.** The board asks the servers with one query each. When every job ran, the report says so and no agent is started.
+- **Something went wrong: one agent for the whole night.** It finds out which jobs hang on which and looks into the source of each group, read-only, with nobody at the screen.
+- **A job that has not ended yet** is listed as not finished. The board waits for it without a model, until the time in the file, and then changes the same comment. If it failed, the same chat gets it, once.
+
+To set it up:
+
+1. Turn on the tool packs `sqlserver` and `ado` (`company/tools/packs.json`) and sign in to their connections.
+2. Name the jobs in `company/tools/watch.json`: a row for each server, `{"source": "sqlserver/job-failed", "connection": "<name>", "names": ["<job>", ...]}`.
+3. Copy `.harness/contracts/flows/night-report.json` to `<knowledge base>/company/flows/` and fill in the connection and the work item. The keys and the parts: `.harness/contracts/flows/README.md`.
+4. On the board, **Automation** in the top bar: the page says what is wrong with the file, if anything. Turn the switch on. It means: the board writes to that work item with your account, without asking each time. **Run now** (the small arrow at the foot) tries it at once.
+
+The switch belongs to one computer: turn it on where the board runs in the morning, and only there. The computer has to be awake; one that was off runs it when the board opens later that day.
+
 ## Skills
 
 A skill is a folder with a `SKILL.md`. Where each kind lies, and how the agent is told of it: [10 Skills, section 6](10-skills.md#6-your-own-skills). The rules for the form are in [skills.instructions.md](../.github/instructions/skills.instructions.md).

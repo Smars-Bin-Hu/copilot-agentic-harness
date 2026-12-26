@@ -771,7 +771,7 @@ class SettingsPlacesPageTests(unittest.TestCase):
 
     def test_four_places_the_old_names_still_lead_there_and_the_brain_route_mark_waits(self) -> None:
         code = (self.WEB / "settings.js").read_text(encoding="utf-8")
-        self.assertIn('const SECTIONS = ["you", "computer", "packs", "connections"];', code)
+        self.assertIn('const SECTIONS = ["you", "computer", "packs", "connections"];', code)  # Automation is a page of its own, from the top bar (auto.js)
         for old in ("programs", "copilot", "kb", "repos", "network", "adv", "mcp", "tools", "local", "older"):
             self.assertRegex(code, r"\b" + old + r": \[\"", old)
         self.assertIn("Harness cost optimization", code)  # round 3 built what the BRAIN-ROUTE mark stood for

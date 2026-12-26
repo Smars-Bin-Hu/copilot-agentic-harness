@@ -7,6 +7,7 @@ The harness knows no tool pack. A tool pack brings what the harness already read
   kinds/*.json     kinds of server (core.servers): a ticket board is a "server" with an org and a project, reached by the tool's own sign-in
   systems.json     {"systems": {...}}: systems of the tools policy written by hand; layered after the company pack's, before tools.override.json
   skills/<name>-*  skills, read where they lie (2.0: `core.skillcatalog`; before 2.0 they were copied to `.github/skills/`). Each starts with the tool pack's name, so two never clash
+  "sources" in toolpack.json {<key>: {"label", "type", "query", "command", "limit", "kind", "playbooks"}}: what the board may look at for events (`core.sources`)
   "links" in toolpack.json   {<type>: {"label", "kind", "url"}} (1.7.15): a task can name an item of the tool (`<type>:<id>`, `harness task link`);
                    `url` is filled with `{id}` and the fields of the first server of `kind` (`{org}`, `{project}`). The board shows a chip that opens it
   "mcp" in toolpack.json   {"tools": [{"pattern": <regular expression on the tool's name>, "verb": read|write|exec|destroy}]} (1.7.14): the gate
@@ -106,7 +107,7 @@ def _id_form_ok(spec: Dict[str, Any]) -> bool:
 
 def problems(root: Path, folder: Path) -> List[str]:
     """What keeps this folder from being installed here; empty when it may be."""
-    from . import connections, systems  # they read this module's installed kinds and systems
+    from . import connections, sources, systems  # they read this module's installed kinds and systems
 
     try:
         found = manifest(folder)
@@ -142,6 +143,7 @@ def problems(root: Path, folder: Path) -> List[str]:
         out.append(say("toolpack.links.bad"))
     out.extend(provides_problems(folder, found, name))
     out.extend(company_files_problems(folder, found))
+    out.extend(sources.problems_of(folder, found))
     for index, rule in enumerate((mcp.get("tools") or []) if isinstance(mcp, dict) else []):
         try:
             ok = isinstance(rule, dict) and rule.get("verb") in MCP_VERBS and bool(re.compile(str(rule.get("pattern") or "")).pattern)
@@ -177,7 +179,8 @@ def problems(root: Path, folder: Path) -> List[str]:
 # `company/` it needs in `company_files`, and the harness puts their templates when the pack is turned on and reports their state (Get ready, doctor).
 
 ABILITY = re.compile(r"^[a-z][a-z_]{1,30}$")
-ABILITIES = {"pull_request": "remotes", "ticket_note": "links"}  # each ability the harness asks for, and the key its entries are matched by
+ABILITIES = {"pull_request": "remotes", "ticket_note": "links", "report_post": "links"}  # each ability the harness asks for, and the key its entries are matched by
+BY_HARNESS = ("report_post",)  # abilities the harness runs itself: no agent reads a skill for them
 CHECK_TIMEOUT = 120  # seconds for a pack's check of one company file (the person, 2026-12-17: 15 s was too short for a fresh process on a slow work computer)
 _CHECKED: Dict[tuple, Tuple[str, str]] = {}  # (pack, file, mtime, size, check) -> (state, problem): a check runs again only when the file changed
 
@@ -202,10 +205,11 @@ def provides_problems(folder: Path, found: Dict[str, Any], name: str) -> List[st
         if not ABILITY.match(str(ability)) or str(ability) not in ABILITIES:
             out.append(say("toolpack.provides.unknown", ability=ability, known=", ".join(sorted(ABILITIES))))
             continue
-        if not isinstance(spec, dict) or not isinstance(spec.get("skill"), str) or not spec["skill"]:
+        by_harness = str(ability) in BY_HARNESS
+        if not isinstance(spec, dict) or (not by_harness and (not isinstance(spec.get("skill"), str) or not spec["skill"])):
             out.append(say("toolpack.provides.skill", ability=ability))
             continue
-        if not _pack_skill(folder, name, spec["skill"]):
+        if not by_harness and not _pack_skill(folder, name, spec["skill"]):
             out.append(say("toolpack.provides.noskill", ability=ability, skill=f"{name}-{spec['skill']}"))
         key = ABILITIES[str(ability)]
         match = spec.get(key)
@@ -213,6 +217,23 @@ def provides_problems(folder: Path, found: Dict[str, Any], name: str) -> List[st
             out.append(say("toolpack.provides.match", ability=ability, key=key))
         if str(ability) == "ticket_note":
             out.extend(_ticket_note_problems(spec))
+        if str(ability) == "report_post":
+            out.extend(_report_post_problems(spec))
+    return out
+
+
+REPORT_HOLES = {"command": {"conn", "id", "ref", "file"}, "attach": {"file"}}
+
+
+def _report_post_problems(spec: Dict[str, Any]) -> List[str]:
+    """What is wrong in the extra keys of `provides.report_post`: `command` with every one of its holes and no other; `attach` (absent: the pack attaches nothing) with `{file}`."""
+    out: List[str] = []
+    for key, holes in REPORT_HOLES.items():
+        text = spec.get(key, "" if key == "attach" else None)
+        if text == "" and key == "attach":
+            continue
+        if not isinstance(text, str) or set(re.findall(r"\{(\w+)\}", text)) != holes or any(mark in text for mark in "$`\n\r|<>;&"):
+            out.append(say("toolpack.provides.report", key=key, holes=", ".join("{%s}" % one for one in sorted(holes))))
     return out
 
 
@@ -297,6 +318,11 @@ def _host(url: str) -> str:
     return hit.group(1).lower() if hit else ""
 
 
+def _order(root: Path, packs: Dict[str, Any]) -> List[str]:
+    """The packs that are on, those of `company/tools/packs.json` `use` first: when two offer the same, the first wins."""
+    return [name for name in use_list(root) if name in packs] + [name for name in packs if name not in use_list(root)]
+
+
 def provider(root: Path, ability: str, remote_url: str) -> Optional[Dict[str, str]]:
     """The pack that is on and `provides` `ability` for this remote: `{"pack", "skill"}` (the skill's name as the agent knows it), or None. Two packs match: the one named first in
     `company/tools/packs.json` `use`, then the company's own and the folders added here, in the order `listed` reads them."""
@@ -307,7 +333,7 @@ def provider(root: Path, ability: str, remote_url: str) -> Optional[Dict[str, st
     if not host or not key:
         return None
     packs = active(root)
-    order = [name for name in use_list(root) if name in packs] + [name for name in packs if name not in use_list(root)]
+    order = _order(root, packs)
     for name in order:
         spec = (packs[name]["manifest"].get("provides") or {}).get(ability) if isinstance(packs[name]["manifest"].get("provides"), dict) else None
         if not isinstance(spec, dict) or not isinstance(spec.get(key), list) or not isinstance(spec.get("skill"), str):
@@ -322,7 +348,7 @@ def provider(root: Path, ability: str, remote_url: str) -> Optional[Dict[str, st
 def ticket_notes(root: Path) -> Dict[str, Dict[str, Any]]:
     """The `ticket_note` specs of the packs that are on, by link prefix: `{prefix: {"pack", "command", "notes"}}`. When two packs name a prefix, the one named first in `use` wins (as `provider` does)."""
     packs = active(root)
-    order = [name for name in use_list(root) if name in packs] + [name for name in packs if name not in use_list(root)]
+    order = _order(root, packs)
     out: Dict[str, Dict[str, Any]] = {}
     for name in order:
         provides = packs[name]["manifest"].get("provides")
@@ -333,6 +359,22 @@ def ticket_notes(root: Path) -> Dict[str, Dict[str, Any]]:
             if isinstance(prefix, str) and prefix.strip() and prefix.strip() not in out:
                 out[prefix.strip()] = {"pack": name, "command": spec["command"], "notes": [one for one in spec["notes"] if isinstance(one, dict)]}
     return out
+
+
+def report_post(root: Path, type_name: str) -> Optional[Dict[str, str]]:
+    """The pack that is on and posts a report on an item of a connection of this type: `{"pack", "command", "attach", "id", "url", "label"}` (`id`: the pattern of an item's id; `url`, `label`: of its link), or None."""
+    packs = active(root)
+    for name in _order(root, packs):
+        manifest = packs[name]["manifest"]
+        provides, links = manifest.get("provides"), manifest.get("links")
+        spec = provides.get("report_post") if isinstance(provides, dict) else None
+        if not isinstance(spec, dict) or _report_post_problems(spec) or not isinstance(spec.get("links"), list) or not isinstance(links, dict):
+            continue
+        for prefix in spec["links"]:
+            link = links.get(prefix) if isinstance(prefix, str) else None
+            if isinstance(link, dict) and link.get("type") == type_name:
+                return {"pack": name, "command": spec["command"], "attach": str(spec.get("attach") or ""), "id": str(link.get("id") or r"\d+"), "url": str(link.get("url") or ""), "label": str(link.get("label") or prefix)}
+    return None
 
 
 def _file_state(name: str, folder: Path, spec: Dict[str, Any], target: Path, root: Path) -> Tuple[str, str]:

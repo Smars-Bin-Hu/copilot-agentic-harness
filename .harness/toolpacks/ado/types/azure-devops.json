@@ -86,7 +86,7 @@
       "verb": "read"
     },
     {
-      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*(?:comment|note|update|create|link|unlink|attach|release-set|step-add|step-set|step-move|step-remove|stage-add|var-set|def-clone)(?![\\w-])",
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*(?:comment|note|report|update|create|link|unlink|attach|release-set|step-add|step-set|step-move|step-remove|stage-add|var-set|def-clone)(?![\\w-])",
       "verb": "write"
     },
     {
@@ -99,7 +99,7 @@
     }
   ],
   "show": {
-    "item": "(?<![\\w-])(?<!pr )(?:item|comment|note|update|comments|history|links|attachments|link|unlink|attach)\\s+(?=(?:\"[^\"]*\"|'[^']*'|[^\"'])*$)(\\d+)",
+    "item": "(?<![\\w-])(?<!pr )(?:item|comment|note|report|update|comments|history|links|attachments|link|unlink|attach)\\s+(?=(?:\"[^\"]*\"|'[^']*'|[^\"'])*$)(\\d+)",
     "run": "\\b(?:run|why|log|artifacts|tests|changes|cancel|retry)\\s+(?=(?:\"[^\"]*\"|'[^']*'|[^\"'])*$)(\\d+)",
     "pipeline": "\\b(?:pipeline|queue)\\s+(?=(?:\"[^\"]*\"|'[^']*'|[^\"'])*$)(\\S+)",
     "release": "(?:\\b(?:release|deploy|release-set)\\s+(?=(?:\"[^\"]*\"|'[^']*'|[^\"'])*$)|(?<![\\w-])--release[\\s=]+[\"']?)(\\d+)",

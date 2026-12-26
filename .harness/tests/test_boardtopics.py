@@ -124,6 +124,13 @@ class SideTests(unittest.TestCase):
         self.assertEqual((vrev, trev), (2, 2))  # the queue is the same, the talk is not
         self.assertEqual(len(talk["messages"]), 2)
 
+    def test_words_that_went_out_make_the_talk_due_at_once(self) -> None:
+        self.board.brain.version = 0
+        self.side.current()
+        self.board.brain.version, self.board.talk = 1, {"state": "thinking", "messages": [{"id": 1, "text": "hi"}]}
+        self.clock.now += boardtopics.MIN_GAP
+        self.assertEqual(self.side.current()[1], 2)  # it waited for the first sign of the agent before, TALK_EVERY at the most
+
     def test_time_fields_alone_make_a_new_number_only_every_so_often(self) -> None:
         self.side.current()
         for waited in (6, 7, 8):

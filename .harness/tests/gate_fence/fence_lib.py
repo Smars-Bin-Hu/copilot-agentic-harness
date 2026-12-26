@@ -154,8 +154,10 @@ def layer1(output: Dict[str, Any], record: Dict[str, Any]) -> str:
     if "harnessCheck" in output:
         return "check"
     decision = output.get("permissionDecision", "")
-    if not decision:
+    if not decision or decision == "allow":  # an unattended session (core.unattended) says `allow` out loud
         return "pass"
+    if record.get("kind") == "unattended":  # nobody is at the screen: refused, whatever it would have waited for
+        return "refuse"
     if decision == "ask":
         return "hold"
     external = record.get("external")

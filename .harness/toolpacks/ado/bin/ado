@@ -14,6 +14,7 @@ Reads    me, item, items, comments, history, links, attachments, queries, query,
 Writes   comment, update, create, link, unlink, attach     (the gate holds them; a write to an item the task is not linked to is refused)
          pr create, pr update, pr comment, pr link, pr complete   (held the same way; `pr complete` has no option that skips the branch policies)
 Writes   note                                            (smars-beta, lib/ado_notes.py: a note for people at a task's milestone; a write only with --text-file, without it the draft is printed: a read)
+         report                                          (smars-beta, lib/ado_notes.py: one report on an item for each reference: a new comment, or an edit of the one with the same reference)
          comment --update <commentId>                    (changes the text of a comment instead of adding one)
 Writes   release-set                                     (one release's variables and description; held like a write)
          step-add, step-set, step-move, step-remove      (the steps of a release definition, of one release, of a classic build or of a task group: lib/ado_steps.py; held like a write, `--check` is a read)
@@ -2164,7 +2165,7 @@ def pr(ado: Ado, args) -> str:
 
 # --- the command line ----------------------------------------------------------------------------------------------------------------------------------------
 
-PACK_VERSION = "0.6.3-smars.11"  # the same as toolpack.json
+PACK_VERSION = "0.6.3-smars.12"  # the same as toolpack.json
 
 
 def parser() -> argparse.ArgumentParser:
@@ -2237,7 +2238,7 @@ def parser() -> argparse.ArgumentParser:
         change.add_argument("--tag", action="append", help="add a tag, more than once")
         change.add_argument("--untag", action="append", help="take a tag away, more than once")
     if ado_notes:
-        ado_notes.register(add)  # note (lib/ado_notes.py)
+        ado_notes.register(add)  # note, report (lib/ado_notes.py)
     one = add("link", "link a work item to another (a write)", "id")
     one.add_argument("--to", required=True, help="the other item's id")
     one.add_argument("--type", required=True, choices=sorted(RELATIONS), help="what --to is to this item: parent, child or related")
@@ -2433,13 +2434,13 @@ if ado_defedit:
 if ado_why:
     COMMANDS.update({"why": lambda ado, args: ado_why.run_why(ado, args), "release-why": lambda ado, args: ado_why.release_why(ado, args), "release-diff": lambda ado, args: ado_why.release_diff(ado, args)})
 if ado_notes:
-    COMMANDS["note"] = lambda ado, args: ado_notes.note(ado, args)
+    COMMANDS.update({"note": lambda ado, args: ado_notes.note(ado, args), "report": lambda ado, args: ado_notes.report(ado, args)})
 if ado_skeleton:
     COMMANDS["release-skeleton"] = lambda ado, args: ado_skeleton.release_skeleton(ado, args)
 
 KINDS = [  # `ado --help` and `ado help <kind>`: the commands by kind, so a reader takes only the kind it needs
     ("workitems", "work items: read, search, comment, change", ["me", "item", "items", "comments", "history", "links", "attachments", "queries", "query", "tags", "types", "states", "fields", "areas", "iterations",
-                                                               "comment", *(["note"] if ado_notes else []), "update", "create", "link", "unlink", "attach"]),
+                                                               "comment", *(["note", "report"] if ado_notes else []), "update", "create", "link", "unlink", "attach"]),
     ("pipelines", "build and YAML pipelines: runs, why a run failed, logs, tests, changes, approvals; check a changed YAML file; queue, cancel, retry; change the steps of a classic one", ["pipelines", "pipeline", "runs", "run", "why", "log", "artifacts", "tests", "changes", "approvals", *(["yaml-check"] if ado_build else []), "queue", "cancel", "retry", *(["step-add", "step-set", "step-move", "step-remove"] if ado_steps else [])]),
     ("releases", "classic releases: definitions and their steps, releases, why one failed, task logs, tests; create, change, deploy", ["release-defs", "release-def", *(["release-steps"] if ado_defview else []), *(["release-skeleton"] if ado_skeleton else []), "releases", "release", *(["release-history"] if ado_defhistory else []), "release-why", *(["release-diff"] if ado_why else []), "release-log", "release-tests",
                                                                                                                             "release-create", "release-set", *(["step-add", "step-set", "step-move", "step-remove"] if ado_steps else []), *(["stage-add", "var-set", "def-clone"] if ado_defedit else []), "deploy"]),
@@ -2503,7 +2504,7 @@ def unknown_option(words):
     return ""
 
 
-WRITES = frozenset("comment update create link unlink attach release-set queue cancel retry deploy release-create".split())  # the writes and runs; the gate's `verbs` of the type say the same (a test holds them together)
+WRITES = frozenset("comment report update create link unlink attach release-set queue cancel retry deploy release-create".split())  # the writes and runs; the gate's `verbs` of the type say the same (a test holds them together)
 EDITS = frozenset("step-add step-set step-move step-remove stage-add var-set def-clone".split())  # (smars-beta) changes of a pipeline; with --check they only read
 PR_READS = frozenset("list show defaults reviewers".split())
 

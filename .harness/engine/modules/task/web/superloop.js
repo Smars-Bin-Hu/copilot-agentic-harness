@@ -48,8 +48,7 @@ const SUPERLOOP = (function () {
   const tray = h("button", {type: "button", class: "sg-tray", "aria-expanded": "false"});
   const letters = h("span", {class: "sg-letters", "aria-hidden": "true"});
   const count = h("span", {class: "sg-n"});
-  const zero = h("span", {class: "sg-zero"}, t("super.loop.tray.zero"));
-  tray.append(letters, h("span", {class: "sg-plate", "aria-hidden": "true"}), count, zero);
+  tray.append(letters, h("span", {class: "sg-plate", "aria-hidden": "true"}), count);
   const pop = h("div", {class: "sg-pop", hidden: "", role: "dialog", "aria-label": t("super.loop.title")});
   function drawTray() {
     const n = Number(loops.open) || 0, late = Number(loops.overdue) > 0;
@@ -57,9 +56,8 @@ const SUPERLOOP = (function () {
     const look = spots + (late ? "late" : "");
     if (letters.dataset.look !== look) { letters.dataset.look = look; letters.replaceChildren(...Array.from({length: spots}, (_, at) => h("span", {class: "sg-let s" + at + (late && at === spots - 1 ? " late" : "")}))); }  // drawn again only when it looks different
     count.textContent = n > 99 ? "99+" : String(n);
-    count.hidden = n === 0;
+    tray.hidden = n === 0 && !popOpen;  // nothing to follow up: no mark; an open list stays until it is closed
     count.classList.toggle("late", late);
-    zero.hidden = n !== 0;
     tray.title = n ? t(late ? "super.loop.tray.tip.late" : "super.loop.tray.tip", {n}) : t("super.loop.tray.empty");
     tray.dataset.n = String(n);
     if (!popOpen) return;

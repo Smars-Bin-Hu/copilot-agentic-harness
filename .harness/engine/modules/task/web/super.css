@@ -496,14 +496,9 @@ a.sa-task:hover{text-decoration:underline}
 .sa-head>.sa-hbar .sa-hstat{display:none}
 .sa-hstat{display:inline-flex;align-items:baseline;font-size:12.5px;color:var(--soft);min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .sa-hstat>*{flex:none}  /* a narrow bar drops the later marks whole; it never cuts "17 wait for you" down to "1" */
-.sa-hrep,.sa-hsum{border:1px solid var(--line2);background:transparent;border-radius:999px;padding:2px 10px;font:inherit;font-size:12px;color:var(--soft);cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;flex:none}
-.sa-hrep:hover:not(:disabled),.sa-hsum:hover:not(:disabled){color:var(--ink);background:var(--hover)}
-.sa-hrep:disabled,.sa-hsum:disabled{opacity:.5;cursor:default}
-.sa-hsum[hidden]{display:none}
-.sa-hsum i{width:20px;height:11px;border-radius:6px;background:var(--line2);position:relative;flex:none}
-.sa-hsum i::after{content:"";position:absolute;left:1px;top:1px;width:9px;height:9px;border-radius:50%;background:var(--soft)}
-.sa-hsum.on i{background:var(--good-dot)}
-.sa-hsum.on i::after{left:10px;background:var(--card)}
+.sa-hrep{border:1px solid var(--line2);background:transparent;border-radius:999px;padding:2px 10px;font:inherit;font-size:12px;color:var(--soft);cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;flex:none}
+.sa-hrep:hover:not(:disabled){color:var(--ink);background:var(--hover)}
+.sa-hrep:disabled{opacity:.5;cursor:default}
 @media (prefers-reduced-motion:reduce){.sa-row.note.sa-nflash .sa-bub{animation:none}}
 .sa-row.note .sa-ntask{font-weight:600;max-width:min(260px,60%)}
 /* Step 9b, what is inside a card: Do not approve, Read all, the file of a saved report, the go-on button */
@@ -514,7 +509,7 @@ a.sa-task:hover{text-decoration:underline}
 .sa-mini,.sa-blr{position:relative}.sa-mini>.intent-badge,.sa-blr>.intent-badge{top:auto;bottom:0;right:0;width:12px;height:12px}  /* the in-progress mark while the board presses for the person (markBusy) */
 /* 1.9 front-end rework. S3: Report, Stop summary and Today sit in the row above the input, a thin line, then Who waits for me and the routines. */
 .sa-quick{align-items:center}
-.sa-quick .sa-hsum[hidden],.sa-quick [hidden]{display:none}
+.sa-quick [hidden]{display:none}
 .sa-qsep{display:block;width:1px;height:16px;background:var(--line2);margin:0 2px}
 /* S1: the guard line: the reason and one button */
 .sa-banner.sa-guard{background:var(--hot-row);border-color:var(--hot-line);color:var(--ink)}
@@ -576,22 +571,10 @@ a.sa-task:hover{text-decoration:underline}
 .sa-bot .robot{width:22px;height:auto}
 .sa-col{display:grid;min-width:0;max-width:min(540px,100%);gap:0}
 .sa-col > .sa-bub{max-width:100%}
+.sa-col > .sa-waits{width:max-content}  /* the dots alone */
 .sa-ts{text-align:center;font-size:11.5px;color:var(--soft);padding:2px 0 8px;font-variant-numeric:tabular-nums;cursor:default}
 .sa-ts:first-child{padding-top:0}
 @media (max-width:560px){.sa-mini.sa-bot,.sa-av{width:24px;height:24px;font-size:10px}.sa-mini.sa-bot{display:grid}.sa-bot .robot{width:17px}.sa-row{gap:6px}}  /* the round task faces go at this width, the two faces of the chat stay */
-
-/* 1.9.2 (N4, R8): the model chip and the context ring at the top of the Super view (the look of the task page's U1 marks). */
-.sa-top{display:inline-flex;align-items:center;gap:6px;flex:none;min-width:0;margin-top:9px}
-.sa-top[hidden]{display:none}
-.sp-hbar > .sa-top{margin:0 4px 0 0}
-.sa-mchip{display:inline-block;box-sizing:border-box;height:24px;line-height:22px;padding:0 9px;border:1px solid var(--line2);border-radius:999px;font-size:12px;color:var(--ink);white-space:nowrap;cursor:help}
-.sa-mex{color:var(--soft)}
-.sa-mctx{display:inline-flex;align-items:center;gap:4px;font-size:12px;cursor:help;font-variant-numeric:tabular-nums}
-.sa-mctx .st-ring{width:18px;height:18px}
-.sa-mctx b{font-weight:600}.sa-mctx b.warn{color:var(--hot)}.sa-mctx b.bad{color:var(--bad)}
-.sa-mctx.none .st-track{stroke-dasharray:none}
-.sa-mnone{color:var(--soft)}
-@media (max-width:900px){.sa-mex{display:none}}
 
 /* Expand (a wait card): the task page's own drawing of the agent's last turn, in a frame inside the card; the corner sizes it */
 .sa-round{resize:vertical;overflow:hidden;height:300px;min-height:110px;max-height:75vh;margin:6px 0 8px;padding-bottom:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);box-sizing:border-box}
@@ -631,16 +614,16 @@ a.sa-task:hover{text-decoration:underline}
 .sa-adv:not([open]) .sa-adv-line{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}  /* folded: two lines at most; open shows the reason whole */
 
 /* Staff mode in the header: the switch, the list of what the super agent reads, and what it hands over under a card */
-.sa-hstaff{position:relative;display:inline-flex;align-items:center;gap:2px;flex:none}
-.sa-hsum.on{color:var(--ink);border-color:var(--good-dot)}
-.sa-hsumx{border:0;background:transparent;border-radius:6px;padding:2px 4px;font:inherit;font-size:11px;color:var(--soft);cursor:pointer}
-.sa-hsumx:hover{color:var(--ink);background:var(--hover)}
-.sa-hsumx[hidden],.sa-staff[hidden]{display:none}
-.sa-staff{position:absolute;top:calc(100% + 6px);left:0;z-index:30;min-width:230px;max-width:min(300px,86vw);padding:8px 10px;border:1px solid var(--line2);border-radius:10px;background:var(--card);box-shadow:0 5px 8px -6px var(--shade);font-size:12.5px}
+.sa-staff[hidden]{display:none}
+.sa-staffchip{display:inline-flex;align-items:center;gap:6px}
+.sa-staffchip[hidden]{display:none}
+.sa-staffchip i{width:7px;height:7px;border-radius:50%;background:var(--good-dot)}
+.sa-staff{position:fixed;z-index:166;min-width:230px;max-width:min(300px,86vw);padding:8px 10px;border:1px solid var(--line2);border-radius:10px;background:var(--card);box-shadow:0 5px 8px -6px var(--shade);font-size:12.5px}
 .sa-staff-head,.sa-staff-foot{color:var(--soft);font-size:12px}
 .sa-staff-foot{margin-top:6px;padding-top:6px;border-top:1px dashed var(--line2)}
 .sa-staff-row{display:flex;align-items:center;gap:10px;width:100%;border:0;background:transparent;padding:4px 0;font:inherit;font-size:12.5px;color:var(--ink);text-align:left;cursor:pointer}
 .sa-staff-row span{flex:1;min-width:0;overflow-wrap:anywhere}
+.sa-staff-row.main{padding:2px 0 8px;margin-bottom:6px;border-bottom:1px solid var(--line);font-size:13px}
 .sa-staff-row:disabled{opacity:.5;cursor:default}
 .sa-staff-row i{width:20px;height:11px;border-radius:6px;background:var(--line2);position:relative;flex:none}
 .sa-staff-row i::after{content:"";position:absolute;left:1px;top:1px;width:9px;height:9px;border-radius:50%;background:var(--soft)}
@@ -658,12 +641,7 @@ ul.sa-told-v{padding-left:16px}
 .sa-adv-pts li{overflow-wrap:anywhere}
 .sa-adv-kind{display:flex;gap:6px;align-items:baseline}
 .sa-adv-mark.k-read{background:var(--good-dot)}.sa-adv-mark.k-change{background:var(--hot-dot)}.sa-adv-mark.k-unclear{background:var(--soft)}
-@media (max-width:560px){.sa-hsum span{display:none}.sa-staff{left:auto;right:0}}
-.sp-hbar > .sa-hstaff{margin-right:2px}
 .sp-hbar > .sg-today{flex:none}
-.sp-head.sp-tight .sa-hsum span,.sp-head:not(.sp-named) .sa-hsum span{display:none}  /* a pane with no room: the switch alone; its name is in the hover and in the list */
-.sp-head.sp-tight .sp-hbar > .sa-hstaff{margin-left:auto}
-.sp-head.sp-tight .sp-hbar > .sa-hstaff + .sa-top{margin-left:0}
 
 /* 1.10: Super is closed until the person opens it (super.js `power`): one card over the pane, with the steps and a bar while it opens or closes */
 .sa-pw{font-family:var(--ui);position:absolute;inset:0;z-index:40;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;background:var(--bg);overflow:auto}
@@ -712,3 +690,14 @@ ul.sa-told-v{padding-left:16px}
 .sa-nwords.sa-md{color:inherit}
 .sa-what.sa-md:not(.sa-reply4):not(.ask){max-height:420px;overflow:auto;overscroll-behavior:contain}  /* a task's whole words opened on its card */
 .cp-bub.sa-md,.sa-what.sa-reply4.sa-md{white-space:normal}
+
+/* What Super said on its way to the reply, above the reply (superfeed.js `notes`). */
+.sn-notes{margin:0 0 7px;padding:1px 0 1px 11px;border-left:2px solid var(--line2);display:grid;gap:5px;min-width:0;font-size:13px;line-height:1.45;color:var(--soft)}
+.sn-notes[hidden]{display:none}
+.sn-note{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.sn-note.now{color:var(--ink);-webkit-line-clamp:4}
+.sn-old{all:unset;justify-self:start;cursor:pointer;font-size:12.5px;color:var(--soft);text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--line2)}
+.sn-old:hover{color:var(--ink)}
+.sn-old:focus-visible{outline:2px solid var(--good-dot);outline-offset:2px;border-radius:3px}
+.sn-mine{display:flex;flex-direction:column;align-items:flex-end;min-width:0;max-width:min(540px,100%)}
+.sn-mine > .sa-bub{max-width:100%}

@@ -239,18 +239,15 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const sv = h("section", {class: "sa", hidden: "", "aria-label": t("super.name")});
     const lineEl = h("div", {class: "sa-line"});
     const costEl = h("span", {class: "sa-cost", hidden: ""});
-    const topEl = h("span", {class: "sa-top", hidden: ""});  // 1.9.2 (N4, R8): the Super agent's model mark and context ring; drawTop fills it, the workbench moves it into its head
-    // The header's own controls (step 9): Report asks for a report of all open tasks; the switch says whether a stop gets a summary sentence of the super agent (it spends Credits).
+    // The header's own controls (step 9): Report asks for a report of all open tasks; staff mode says whether a stop gets a summary sentence of the super agent (it spends Credits).
     const reportBtn = h("button", {type: "button", class: "sa-hrep", title: t("super.head.report.tip")}, t("super.head.report"));
-    const sumBtn = h("button", {type: "button", class: "sa-hsum", role: "switch", "aria-checked": "false", hidden: "", title: t("super.head.sum.tip")}, h("i", {"aria-hidden": "true"}), h("span", null, t("super.head.sum")));
     const statEl = h("span", {class: "sa-hstat"});  // "N wait for you · longest Xm · K errors": the header of the workbench (workbench.js moves the whole bar into its top bar; the plain view has the line under the name)
-    // Staff mode: the switch, and beside it the list of what the super agent reads for the person (one switch for each kind of wait; `superhome.STAFF`).
+    // Staff mode: a chip while it is on (it spends Credits), and the list of what the super agent reads for the person (one switch for each kind of wait; `superhome.STAFF`), opened by the chip and by the menu of the workbench.
     const STAFF = ["stopped", "req", "plan", "promote", "accept", "confirm"];
     const STAFF_WORD = {stopped: "super.staff.stopped", req: "super.staff.req", plan: "super.staff.plan", promote: "super.staff.promote", accept: "super.staff.accept", confirm: "super.staff.confirm"};
-    const staffMore = h("button", {type: "button", class: "sa-hsumx", hidden: "", "aria-haspopup": "true", "aria-expanded": "false", title: t("super.staff.more"), "aria-label": t("super.staff.more")}, "\u25be");
+    const staffChip = h("button", {type: "button", class: "sg-today sa-staffchip", hidden: "", "aria-haspopup": "true", "aria-expanded": "false", title: t("super.staff.chip.tip")}, h("i", {"aria-hidden": "true"}), t("super.staff.chip"));
     const staffPop = h("div", {class: "sa-staff", hidden: "", role: "group", "aria-label": t("super.staff.more")});
-    const staffBox = h("span", {class: "sa-hstaff"}, sumBtn, staffMore, staffPop);
-    const hbar = h("div", {class: "sa-hbar"}, staffBox, statEl, SUPERDAY.button);  // staff mode and the button "Today" (superday.js) are in the header: they are a state and a view, not words for the agent. Report is with the asks above the input
+    const hbar = h("div", {class: "sa-hbar"}, staffChip, statEl, SUPERDAY.button);  // staff mode and the button "Today" (superday.js) are in the header: they are a state and a view, not words for the agent. Report is with the asks above the input
     const team = h("div", {class: "sa-team", role: "group", "aria-label": t("super.team")});
     const filterEl = h("div", {class: "sa-filter", hidden: ""});
     const banner = h("div", {class: "sa-banner", hidden: "", role: "status"});
@@ -400,7 +397,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const hist = typeof SUPERHIST !== "undefined" ? SUPERHIST.create(streamWrap, (text, blocks) => fill(h("div", {class: "sa-text"}), text, blocks)) : null;  // the earlier days (superhist.js)
     const robot = typeof ROBOT !== "undefined" ? ROBOT.svg({glow: true}) : null;  // the robot's own drawing (robot.js); the tray and its letters are drawn by superloop.js in CSS
     const stage = h("div", {class: "sg-stage"}, h("div", {class: "sg-bot"}, h("span", {class: "sg-robot"}, robot), SUPERLOOP.tray), SUPERGROW.button, SUPERLOOP.pop);
-    sv.append(h("div", {class: "sa-head"}, h("div", {class: "sa-who"}, h("div", {class: "sa-name"}, t("super.name")), lineEl), topEl, hbar, costEl, hist ? hist.button : null, popUp), stage, team, filterEl, banner,
+    sv.append(h("div", {class: "sa-head"}, h("div", {class: "sa-who"}, h("div", {class: "sa-name"}, t("super.name")), lineEl), hbar, costEl, hist ? hist.button : null, popUp), stage, team, filterEl, banner,
       h("div", {class: "sa-body"}, queue, streamWrap), SUPERDAY.node, quick, h("div", {class: "sa-input"}, complete, direct.tray, fixTag, box));
 
     foldBtn.addEventListener("click", () => setFold(!chatFolded, true));
@@ -771,7 +768,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         const done = () => { copy.textContent = "\u2713"; setTimeout(() => { copy.textContent = "\u29c9"; }, 1200); };
         try { navigator.clipboard.writeText(String(text)).then(done, () => undefined); } catch (error) { /* no clipboard: the text can still be selected */ }
       });
-      const row = h("div", {class: "sa-row me"}, back, copy, bub, SUPERFEED.personAvatar());
+      const seen = h("div", {class: "sn-seen", hidden: ""}), row = h("div", {class: "sa-row me"}, back, copy, h("div", {class: "sn-mine"}, bub, seen), SUPERFEED.personAvatar());
+      row.snBub = bub; row.snSeen = seen;
       row.saBack = back; row.saSaid = String(text);
       if (Number.isFinite(Date.parse(at || ""))) { row.dataset.ms = String(Date.parse(at)); bub.title = timeExact(at); }  // the hover of a message is its exact time
       chatRows.push(row);
@@ -820,14 +818,18 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       foldChat();
     }
     // 1.9.8: a turn that ended with no text (stopped, or an error) says so, in grey, instead of an empty bubble that looked like an answer (the history page already did).
+    // An answer that is being written and has no word of its own yet (what it said on the way stands above it) shows the dots, where the reply will be.
+    const dots = () => h("span", {class: "sa-dots", role: "img", "aria-label": t("super.think")}, h("i"), h("i"), h("i"));
+    const unspoken = (message) => Boolean(message && message.role === "agent" && message.open && !String(message.text || "").trim());
     function answerText(message) {
+      if (unspoken(message)) return h("div", {class: "sa-text"}, dots());
       if (String(message.text || "").trim()) return fill(h("div", {class: "sa-text"}), message.text, message.blocks);
       return h("div", {class: "sa-text sa-none"}, t(message.end === "cancelled" ? "super.answer.stopped" : message.end === "error" ? "super.answer.error" : "super.hist.noanswer"));
     }
     // 1.9.18: an answer is drawn the first time the talk carries it, and the talk carries the running turn as it grows. The text and the card are drawn again when they come later:
     // a proposal block still being written gives no proposals (superact.split), so an answer first seen then had its prose and never its card.
-    const AGENT = new Map();  // message id -> {text, sig}
-    const agentSig = (message) => String(message.text || "") + "\u0000" + String(message.end || "");
+    const AGENT = new Map();  // message id -> {text, notes, sig}
+    const agentSig = (message) => JSON.stringify([message.text || "", message.end || "", Boolean(message.open), message.notes || []]);
     function agentRefresh(message) {
       const entry = AGENT.get(message.id);
       if (!entry) return;
@@ -837,6 +839,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         const text = answerText(message);
         entry.text.replaceWith(text);
         entry.text = text;
+        text.parentNode.classList.toggle("sa-waits", unspoken(message));
+        SUPERFEED.notes(entry.notes, message);
       }
       if (!ACT.has(message.id)) {
         const card = actCard(message);
@@ -848,10 +852,11 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       // 1.9.2 (N4): the square robot mark on the left, no "Super agent 12:25" line; under the bubble one small line: the judgment mark and what the answer cost (hover: model, tokens, cache).
       const under = SUPERFEED.under(message);
       const text = answerText(message);
-      const bub = h("div", {class: "sa-bub agent"}, text, actCard(message), under);
-      AGENT.set(message.id, {text, sig: agentSig(message)});
+      const bub = h("div", {class: "sa-bub agent" + (unspoken(message) ? " sa-waits" : "")}, text, actCard(message), under);
+      const notes = SUPERFEED.notes(h("div", {class: "sn-notes"}), message);
+      AGENT.set(message.id, {text, notes, sig: agentSig(message)});
       const row = h("div", {class: "sa-row"}, SUPERFEED.botAvatar(),
-        h("div", {class: "sa-col"}, bub, SUPERFEED.markOf(message)));
+        h("div", {class: "sa-col"}, notes, bub, SUPERFEED.markOf(message)));
       if (Number.isFinite(Date.parse(message.at || ""))) { row.dataset.ms = String(Date.parse(message.at)); bub.title = timeExact(message.at); }
       chatRows.push(row);
       add(row);
@@ -1218,10 +1223,28 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       state.list = message.proposals;
       actDraw(state);
     }
+    // Whether the agent has the person's words. `seen`: it has begun on them (its first thought, call or word); it says nothing about having understood them. Under the newest message only; an older one has it in its hover.
+    function drawSeen(list) {
+      const mine = new Map((list || []).filter((one) => one && one.role === "you" && !one.queued).map((one) => [one.id, one])), newest = [...mine.keys()].pop();
+      for (const row of chatRows) {
+        const one = row.snId && mine.get(row.snId);
+        if (!one) continue;
+        const ms = Date.parse(one.seen || ""), sent = Date.parse(one.at || ""), known = Number.isFinite(ms);
+        const tip = known ? t("super.seen.tip", {at: timeExact(one.seen)}) : one.open ? t("super.sent.tip", {at: timeExact(one.at)}) : "";
+        row.snBub.title = [timeExact(one.at), known ? tip : ""].filter(Boolean).join("\n");
+        const show = one.id === newest && Boolean(tip), sig = show ? (known ? "seen" + ms : "sent" + sent) : "";
+        if (row.snSig === sig) continue;
+        row.snSig = sig;
+        row.snSeen.hidden = !show;
+        row.snSeen.classList.toggle("yes", known);
+        row.snSeen.title = show ? tip : "";
+        row.snSeen.replaceChildren(...(show ? [h("b", {"aria-hidden": "true"}, known ? "\u2713\u2713" : "\u2713"), t(known ? "super.seen" : "super.sent", {at: SUPERFEED.stampWords(known ? ms : sent)})] : []));
+      }
+    }
     let typing = null;
     function typingBubble(on) {
       if (on && !typing) {
-        typing = h("div", {class: "sa-row"}, SUPERFEED.botAvatar(), h("div", {class: "sa-bub agent"}, h("span", {class: "sa-dots", role: "img", "aria-label": t("super.think")}, h("i"), h("i"), h("i"))));
+        typing = h("div", {class: "sa-row"}, SUPERFEED.botAvatar(), h("div", {class: "sa-bub agent"}, dots()));
         add(typing);
       } else if (!on && typing) { typing.remove(); typing = null; }
     }
@@ -1233,8 +1256,9 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         if (message.role === "you") {
           if (SUPERFEED.you(message)) continue;  // words typed while it answered: superfeed.js draws them, with an undo
           const at = pendingYou.indexOf(asked(message.kind) || message.text);  // a summary request is shown with the button's own label
-          if (at >= 0) { pendingYou.splice(at, 1); continue; }
-          typingBubble(false); addYou(message.kind === "summary" ? t("super.quick.summary") : message.kind === "report" ? t("super.head.report") : message.text, message.at, message.about);
+          if (at >= 0) { pendingYou.splice(at, 1); const row = chatRows.slice().reverse().find((one) => one.snSeen && !one.snId && (one.saSaid === message.text || asked(message.kind))); if (row) row.snId = message.id; continue; }
+          typingBubble(false); const row = addYou(message.kind === "summary" ? t("super.quick.summary") : message.kind === "report" ? t("super.head.report") : message.text, message.at, message.about);
+          row.snId = message.id;
         } else {
           typingBubble(false);
           if (localThink && Date.parse(message.at || "") >= localThink - 5000) localThink = 0;
@@ -2330,8 +2354,9 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const mood = moodNow(), thinking = thinkingNow() && mood === "calm";
       pet.mood(mood);
       pet.think(thinking);
-      if (thinking && !typing) typingBubble(true);
-      if (!thinking && typing) typingBubble(false);
+      const drawn = ((talk && talk.messages) || []).some(unspoken);  // the dots stand in the answer itself already
+      if (thinking && !typing && !drawn) typingBubble(true);
+      if ((!thinking || drawn) && typing) typingBubble(false);
       if (mood !== "calm" || thinking) { const back = home(); pet.look(0, 0); pet.walkTo(back.x, back.y, 0); }
     }
 
@@ -2384,14 +2409,12 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       drawSwitch();
     }
     function drawSwitch() {
-      sumBtn.hidden = stopSum === null;
-      sumBtn.classList.toggle("on", stopSum === true);
-      sumBtn.setAttribute("aria-checked", stopSum === true ? "true" : "false");
-      staffMore.hidden = stopSum === null || !STAFF.some((kind) => typeof staffSet["staff_" + kind] === "boolean");  // an older server has the one switch only
-      if (staffMore.hidden) staffPop.hidden = true;
-      staffMore.setAttribute("aria-expanded", staffPop.hidden ? "false" : "true");
+      staffChip.hidden = stopSum !== true;
+      staffChip.setAttribute("aria-expanded", staffPop.hidden ? "false" : "true");
       if (staffPop.hidden) return;
-      staffPop.replaceChildren(h("div", {class: "sa-staff-head"}, t("super.staff.head")), ...STAFF.filter((kind) => typeof staffSet["staff_" + kind] === "boolean").map((kind) => {
+      const main = h("button", {type: "button", class: "sa-staff-row main" + (stopSum === true ? " on" : ""), role: "switch", "aria-checked": stopSum === true ? "true" : "false", disabled: sumBusy ? "disabled" : null, title: t("super.head.sum.tip")}, h("span", null, t("super.head.sum")), h("i", {"aria-hidden": "true"}));
+      main.addEventListener("click", () => setSetting("stop_summary", !stopSum));
+      staffPop.replaceChildren(main, h("div", {class: "sa-staff-head"}, t("super.staff.head")), ...STAFF.filter((kind) => typeof staffSet["staff_" + kind] === "boolean").map((kind) => {
         const on = staffSet["staff_" + kind] === true;
         const row = h("button", {type: "button", class: "sa-staff-row" + (on ? " on" : "") + (stopSum === true ? "" : " idle"), role: "switch", "aria-checked": on ? "true" : "false", disabled: stopSum === true ? null : "disabled", title: kind === "confirm" ? t("super.staff.confirm.tip") : ""}, h("span", null, t(STAFF_WORD[kind])), h("i", {"aria-hidden": "true"}));
         row.addEventListener("click", () => setSetting("staff_" + kind, !on));
@@ -2410,14 +2433,26 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     function setSetting(name, value) {
       if (sumBusy || stopSum === null) return;
       sumBusy = true;
-      sumBtn.disabled = true;
+      drawSwitch();
       const bad = () => addSys(t("super.head.sum.fail"), "", true);
-      SERVE.call("/api/super/settings", {set: {[name]: value}}, 30).then((result) => { if (!readSettings(result)) bad(); }, bad).then(() => { sumBusy = false; sumBtn.disabled = false; });
+      SERVE.call("/api/super/settings", {set: {[name]: value}}, 30).then((result) => { if (!readSettings(result)) bad(); }, bad).then(() => { sumBusy = false; drawSwitch(); });
     }
-    sumBtn.addEventListener("click", () => setSetting("stop_summary", !stopSum));
-    staffMore.addEventListener("click", () => { staffPop.hidden = !staffPop.hidden; drawSwitch(); });
-    document.addEventListener("click", (event) => { if (!staffPop.hidden && !event.target.closest(".sa-hstaff")) { staffPop.hidden = true; drawSwitch(); } });
-    document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !staffPop.hidden) { staffPop.hidden = true; drawSwitch(); staffMore.focus(); } });
+    // The list under `anchor` (the chip, or the menu button of the workbench), inside the page whatever the width of the pane.
+    let staffFrom = staffChip;
+    function staffOpen(anchor) {
+      staffFrom = anchor || staffChip;
+      document.body.append(staffPop);
+      staffPop.hidden = false;
+      drawSwitch();
+      const at = staffFrom.getBoundingClientRect(), box = staffPop.getBoundingClientRect();
+      staffPop.style.left = Math.max(8, Math.min(at.left, innerWidth - box.width - 8)) + "px";
+      staffPop.style.top = at.bottom + 8 + "px";
+    }
+    function staffShut() { if (staffPop.hidden) return; staffPop.hidden = true; drawSwitch(); }
+    staffChip.addEventListener("click", () => (staffPop.hidden ? staffOpen(staffChip) : staffShut()));
+    document.addEventListener("pointerdown", (event) => { if (!staffPop.contains(event.target) && !staffChip.contains(event.target)) staffShut(); }, true);
+    document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !staffPop.hidden) { staffShut(); staffFrom.focus(); } });
+    const staff = {known: () => stopSum !== null, on: () => stopSum === true, toggle: () => setSetting("stop_summary", !stopSum), open: staffOpen, shut: staffShut};
     reportBtn.addEventListener("click", () => ask({kind: "report"}, t("super.head.report")));
     // S1 (1.9 front-end rework): the words nobody could judge wait (`talk.guard`, superbrain: {state, why, reason}); one line says why, one button: the setting is off -> Turn on and send,
     // anything else -> Check again (`/api/guardon` for the super chat, vslink.SUPER_KEY). An older server sends no guard: nothing shows.
@@ -2671,6 +2706,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         foldChat();
       }
       mergeTalk(messages || []);
+      drawSeen(messages);
       for (const item of asks || []) { const entry = item && ROUTE_ASKS.get(item.id); if (entry) routeDraw(entry, item); }
       for (const item of says || []) { const entry = item && SAYS_SHOWN.get(item.id); if (entry && entry.say.text !== item.text) sayText(entry, item); }  // 1.8.47: the words of a wait can be caught up later
       for (const entry of SAYS_SHOWN.values()) sayDraw(entry);
@@ -2804,49 +2840,23 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     });
     if (newTask) newTask.addEventListener("click", () => { const text = field.value.trim(); CHAT.create(text ? {text} : undefined); field.value = ""; });  // the text moved into the new-task dialog
 
-    // ---------- the model and the context (1.9.2, N4; R8; the look of U1) ----------
-    // The Super agent's model as one chip (`Haiku 5.5 · low · 200K`: the thinking level and the window go when the room is short) and its context as a ring: grey under 50 %, amber from 50 % with the number, red over 70 %.
-    // `talk.top` (superbrain.top) has what the host said; a chat with no turn yet has no figure and the ring is empty. The hover says the rest, and when the Super agent leaves a long chat for a new one.
-    let topSig = "";
+    // ---------- the model and the context ----------
     const bigNumber = (n) => (n >= 1e6 ? String(Math.round(n / 1e5) / 10).replace(/\.0$/, "") + "M" : n >= 1000 ? Math.round(n / 1000) + "K" : String(n));
     const modelWords = (top) => {
       const name = String(top.name || "").replace(/^claude\s+/i, "").trim();
       return name || String(top.model || "").replace(/^claude-/i, "").replace(/(\d)-(\d)/g, "$1.$2").replace(/[-_]+/g, " ").trim();
     };
-    function ringOf(percent) {
-      const NS = "http://www.w3.org/2000/svg", r = 6.2, length = 2 * Math.PI * r, shown = Math.max(0, Math.min(100, percent));
-      const svg = document.createElementNS(NS, "svg");
-      svg.setAttribute("viewBox", "0 0 16 16");
-      svg.setAttribute("class", "st-ring" + (percent > 70 ? " bad" : percent >= 50 ? " warn" : ""));
-      svg.setAttribute("aria-hidden", "true");
-      const track = document.createElementNS(NS, "circle");
-      for (const [key, value] of Object.entries({cx: 8, cy: 8, r, class: "st-track"})) track.setAttribute(key, String(value));
-      svg.append(track);
-      if (shown > 0) {
-        const arc = document.createElementNS(NS, "circle");
-        for (const [key, value] of Object.entries({cx: 8, cy: 8, r, class: "st-arc", "stroke-dasharray": (length * shown / 100).toFixed(2) + " " + length.toFixed(2), transform: "rotate(-90 8 8)"})) arc.setAttribute(key, String(value));
-        svg.append(arc);
-      }
-      return svg;
-    }
-    function drawTop() {
-      const top = talk && talk.top && typeof talk.top === "object" ? talk.top : null;
-      const sig = JSON.stringify(top);
-      if (sig === topSig) return;
-      topSig = sig;
-      topEl.hidden = !top || !modelWords(top);
-      if (topEl.hidden) { topEl.replaceChildren(); return; }
+    // The model and the context of the Super agent's own chat, in words: `{model: {text, tip}, context: {text, tip, full}}`, a part that is not known left out. The card of the battery (workbench.js) shows them.
+    function facts() {
+      const top = talk && talk.top && typeof talk.top === "object" ? talk.top : null, out = {};
+      if (!top || !modelWords(top)) return out;
       const meter = top.context && typeof top.context === "object" && Number.isFinite(top.context.percent) ? top.context : null;
-      const window_ = Number.isFinite(top.window) && top.window > 0 ? top.window : null;
-      const effort = typeof top.effort === "string" && top.effort ? top.effort : "";
-      const modelTip = [t("super.top.model", {model: String(top.name || top.model)}), effort ? t("super.top.effort", {effort}) : "", window_ ? t("super.top.window", {window: bigNumber(window_)}) : "", t("super.top.own")].filter(Boolean).join("\n");
-      const chip = h("span", {class: "sa-mchip", tabindex: "0", role: "img", title: modelTip, "aria-label": t("super.top.model.label") + t("board.colon") + modelTip.replace(/\n/g, ". ")},
-        h("span", {class: "sa-mname"}, modelWords(top)), effort ? h("span", {class: "sa-mex"}, " \u00b7 " + effort) : null, window_ ? h("span", {class: "sa-mex"}, " \u00b7 " + bigNumber(window_)) : null);
+      const window_ = Number.isFinite(top.window) && top.window > 0 ? top.window : null, effort = typeof top.effort === "string" && top.effort ? top.effort : "";
+      out.model = {text: modelWords(top) + (effort ? " \u00b7 " + effort : ""), tip: [t("super.top.model", {model: String(top.name || top.model)}), effort ? t("super.top.effort", {effort}) : "", window_ ? t("super.top.window", {window: bigNumber(window_)}) : "", t("super.top.own")].filter(Boolean).join("\n")};
       const rule = t("super.top.ctx.rule", {line: amount(Number(top.switch_tokens) || 70000), have: Number(top.turns) || 0});
-      const ctxTip = (meter ? t("super.top.ctx", {percent: Math.round(meter.percent * 10) / 10, used: amount(meter.used), window: amount(meter.window)}) : t("super.top.ctx.none")) + "\n" + rule;
-      const ring = h("span", {class: "sa-mctx" + (meter ? "" : " none"), tabindex: "0", role: "img", title: ctxTip, "aria-label": t("super.top.ctx.label") + t("board.colon") + ctxTip.replace(/\n/g, ". ")},
-        ringOf(meter ? meter.percent : 0), meter && meter.percent >= 50 ? h("b", {class: meter.percent > 70 ? "bad" : "warn"}, Math.round(meter.percent) + "%") : null, meter ? null : h("span", {class: "sa-mnone"}, "\u2014"));
-      topEl.replaceChildren(chip, ring);
+      out.context = {text: meter ? t("super.card.ctx", {n: Math.round(meter.percent)}) : "\u2014", full: Boolean(meter && meter.percent > 70),
+        tip: (meter ? t("super.top.ctx", {percent: Math.round(meter.percent * 10) / 10, used: amount(meter.used), window: amount(meter.window)}) : t("super.top.ctx.none")) + "\n" + rule};
+      return out;
     }
 
     // ---------- asking the server ----------
@@ -2871,7 +2881,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       drawBacklog();
       drawOrbit();
       applyFilter();
-      drawStatus(); drawBanner(); drawInput(); applyMood(); markBusy(); drawTop();
+      drawStatus(); drawBanner(); drawInput(); applyMood(); markBusy();
       first = false;
       emit();
     }
@@ -3068,7 +3078,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     function chatOf() {
       const out = [];
       for (const message of (talk && talk.messages) || []) {
-        if (!message || !message.id) continue;
+        if (!message || !message.id || unspoken(message)) continue;
         out.push({id: "m" + message.id, role: message.role === "you" ? "you" : "agent", text: message.role === "you" && message.kind === "summary" ? t("super.quick.summary") : String(message.text || ""), blocks: message.role === "you" ? null : message.blocks, at: String(message.at || "")});
       }
       for (const one of (talk && talk.asks) || []) {
@@ -3107,7 +3117,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       popUp.setAttribute("aria-label", popUp.title);
       popUp.addEventListener("click", () => COMPANION.open(pop));
     }
-    return {node: sv, power, centre: setCentre, show, hide, superOnly: (on) => { if (on === undefined) return superOnly; setSuperOnly(on); return superOnly; }, heard: () => heard, note: () => (heard ? "" : failed || t("board.enter.checking")), subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, setVscode: (status) => { vsDown = Boolean(status) && !status.ready; if (shown) { drawStatus(); drawBanner(); drawInput(); applyMood(); } emit(); }};
+    return {node: sv, power, facts, staff, centre: setCentre, show, hide, superOnly: (on) => { if (on === undefined) return superOnly; setSuperOnly(on); return superOnly; }, heard: () => heard, note: () => (heard ? "" : failed || t("board.enter.checking")), subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, setVscode: (status) => { vsDown = Boolean(status) && !status.ready; if (shown) { drawStatus(); drawBanner(); drawInput(); applyMood(); } emit(); }};
   }
 
   return {create, waiting, planNotes, waitLines, pushedUp, cleanable, holdNews, MAX_REPLY};

@@ -338,7 +338,7 @@ const LIVE = (function () {
           body.append(h("div", {class: "su-box"}, h("div", {class: "su-name"}, t("super.name")), rec.mtx, rec.mfiles, rec.mall), rec.at);
           li.prepend(rec.face);
         } else {
-          body.append(h("div", {class: "me-box"}, rec.mtx, rec.mfiles, rec.mall), rec.at);
+          body.append(h("div", {class: "me-box"}, rec.mtx, rec.mfiles, rec.mall), h("div", {class: "fi-when"}, rec.at, h("span", {class: "sn-seen yes", title: t("desk.live.seen.tip")}, h("b", {"aria-hidden": "true"}, "\u2713\u2713"), t("desk.live.seen"))));
           li.append(rec.face);
         }
       }

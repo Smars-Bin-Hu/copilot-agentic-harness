@@ -330,3 +330,8 @@ html.embed .copyright{display:none}  /* 1.9.7: the board draws its own line besi
 @media (hover:none){.md-code .md-copy{opacity:1}}
 .md-date{color:var(--soft);font-size:.86em;font-variant-numeric:tabular-nums;margin-right:.5em}
 li.md-check{list-style:none;margin-left:-1.25em}.md-box{margin-right:.4em}
+/* Sent / Seen under the newest message of the person: Super's chat (super.js) and the Live tab of a task (live.js). */
+.sn-seen{margin:3px 4px 0 0;font-size:11.5px;line-height:1.4;color:var(--soft);display:inline-flex;gap:5px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.sn-seen[hidden]{display:none}
+.sn-seen b{font-weight:600;letter-spacing:-.18em;padding-right:.18em}
+.sn-seen.yes b{color:var(--good)}

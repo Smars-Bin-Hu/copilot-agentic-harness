@@ -413,11 +413,12 @@ const env = {fronted: [], placed: [], tops: [], refreshes: 0};
 L.bind({front: (task) => env.fronted.push(task), refresh: () => { env.refreshes += 1; }, place: (node, at) => env.placed.push([node, at]), top: (node) => env.tops.push(node)});
 const loop = (id, task, wait, overdue) => ({id, task, wait, opened: new Date(Date.now() - 600000).toISOString(), due: wait === "time" ? new Date(Date.now() + 3600000).toISOString() : "", overdue});  // the time follow-up is due after the others were opened: the rows are sorted by time (a fixed day here broke the order once that day had passed)
 // 0, then 3 (one late): letters, the number, the words on hover
-assert.ok(L.tray.byClass("sg-n")[0].hidden === true || L.tray.byClass("sg-n")[0].hidden);
+assert.strictEqual(L.tray.hidden, true);  // nothing to follow up: the head does not show it
 assert.ok(L.tray.title.includes("Super is not waiting for anything"), L.tray.title);
 const notes = [{id: "n1", task: "orders-load", kind: "loop-late", said: "40", at: "2026-11-30T11:20:00Z", handled: false}, {id: "n2", task: "login-fix", kind: "loop-reply", said: "Fixed, wait for your accept.", at: "2026-11-30T10:42:00Z", handled: true},
   {id: "n3", task: "beta-build", kind: "loop-done", said: "", at: "2026-11-30T10:00:00Z", handled: true}, {id: "n4", task: "x", kind: "wait", said: "", at: "", handled: false}];
 L.settle({loops: {open: 3, overdue: 1, items: [loop("L1", "orders-load", "reply", true), loop("L2", "beta-build", "done", false), loop("L3", "invoice-sync", "time", false)]}}, {notes: {items: notes}});
+assert.strictEqual(L.tray.hidden, false);
 assert.strictEqual(L.tray.byClass("sg-let").length, 3);
 assert.ok(L.tray.byClass("sg-let")[2].classList.contains("late") && !L.tray.byClass("sg-let")[0].classList.contains("late"));
 assert.strictEqual(L.tray.byClass("sg-n")[0].textContent, "3");

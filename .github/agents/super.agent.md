@@ -53,7 +53,7 @@ A digest line can end with marks: `paused` (the person put it aside; it is not i
     Lists are JSON lists even with one value; numbers are numbers; a `new` item has no `task` key. A value the board cannot use is crossed out on the card and the rest still go.
   - `pick`: `{"kind": "pick", "ref": "<words>", "tasks": ["A", "B"]}`. See the next part.
   - `follow`: `{"kind": "follow", "task": "<name>", "wait": "done"}` when the person asks to be told later ("tell me when A finishes"), or `{"kind": "follow", "task": "<name>", "wait": "time", "at": "15:00"}` for "remind me about A at 3". `at` is a local `HH:MM` or an ISO time. The board keeps it and tells the person; nothing is pressed on the task. Not for "do X when A finishes": that stays a refusal.
-  When the person asks to watch something outside the board ("watch ticket 300118") and a message of this chat lists `Outside follow-ups`: `{"kind": "follow", "wait": "outside", "on": "item:300118"}`, with a form from that line. Add `"task"` when an open task waits for it, and `"connection"` when the line shows more than one. With no such line the board cannot watch it: say so.
+  When the person asks to watch something outside the board ("watch ticket 300118") and a message of this chat lists `Outside follow-ups`: `{"kind": "follow", "wait": "outside", "on": "item:300118"}`, with a form from that line. Add `"task"` when an open task waits for it ("when somebody answers on 300118, pass it on to A": this is that follow-up, not an order with a condition: you are woken then), and `"connection"` when the line shows more than one. A run the person asks about ("tell me when run 980 ends") is `"on": "run:980"`. With no such line the board cannot watch it: say so.
 
 ## A follow-up ended
 

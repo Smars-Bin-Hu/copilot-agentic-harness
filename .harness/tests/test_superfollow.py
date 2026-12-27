@@ -165,7 +165,7 @@ class LookTests(Case):
         self.brain.tick()
         self.brain.tick()
         self.assertEqual(len(self.lines()), 1)
-        self.assertEqual(self.lines()[0]["text"], messages.text("super.follow.line.expired", thing="item 300118", connection="work", n=2))
+        self.assertEqual(self.lines()[0]["text"], messages.text("super.follow.line.expired", thing="item 300118", days=3))
 
     def test_what_was_told_at_night_is_told_again_in_the_morning_once(self) -> None:
         self.follow()

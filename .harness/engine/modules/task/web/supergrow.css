@@ -224,3 +224,16 @@ html.lite .sfd-bar{transition:none}
 .sg-atog[aria-expanded="true"] .sg-chev{transform:rotate(225deg) translate(-1px,-1px)}
 .sg-arows[hidden]{display:none}
 @media (prefers-reduced-motion:reduce){.sg-chev{transition:none}}
+
+/* something outside the board in the tray; why the super agent woke, on top of its answer */
+.sg-fu>.ic{flex:none;align-self:center;color:var(--soft)}
+.sg-thing{cursor:default;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;max-width:100%}
+.sg-bad{color:var(--hot);align-self:center;display:inline-flex}
+.sl-why{color:var(--soft);font-size:12px;margin-bottom:6px}
+.sl-why>div{display:flex;align-items:center;gap:6px;min-width:0}
+.sl-why .ic{flex:none}
+.sl-why span{min-width:0;overflow-wrap:anywhere}
+.sf-quote blockquote{margin:8px 0;padding:6px 10px;border-left:2px solid var(--line2);color:var(--soft);white-space:pre-wrap;overflow-wrap:anywhere;max-height:120px;overflow:auto}
+.sg-fu.sg-out{flex-wrap:nowrap}
+.sg-fu.sg-out .sg-what{flex:1 1 0}
+.sg-pop.sg-outs{width:min(500px,calc(100% - 28px))}

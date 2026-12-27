@@ -61,7 +61,8 @@ const SUPERLOOP = (function () {
     tray.title = n ? t(late ? "super.loop.tray.tip.late" : "super.loop.tray.tip", {n}) : t("super.loop.tray.empty");
     tray.dataset.n = String(n);
     if (!popOpen) return;
-    const rows = items.filter((one) => one && typeof one === "object" && str(one.id) && str(one.task)).sort((a, b) => sortTime(a) - sortTime(b)).slice(0, MAX_ROWS);
+    pop.classList.toggle("sg-outs", items.some((one) => one && str(one.wait) === "outside"));  // a row of something outside says more: the list is a little wider
+    const rows = items.filter((one) => one && typeof one === "object" && str(one.id) && (str(one.task) || str(one.wait) === "outside")).sort((a, b) => sortTime(a) - sortTime(b)).slice(0, MAX_ROWS);
     pop.replaceChildren(h("div", {class: "sg-ph"}, h("b", null, t("super.loop.title")), h("span", null, n ? t("super.loop.n", {n}) : ""), closeButton()),
       h("div", {class: "sg-pl"}, rows.length ? rows.map(row) : h("div", {class: "sg-pe"}, t("super.loop.none"))));
   }
@@ -75,9 +76,15 @@ const SUPERLOOP = (function () {
     const since = Date.parse(str(one.opened));
     return isNaN(since) ? "" : t("super.loop.waited", {time: clock(Math.max(0, (Date.now() - since) / 1000))});
   }
+  // Something outside the board (a ticket, a pull request, a run): every word comes from the board (`superfollow.tray`), set as text.
+  function outsideRow(one, no) {
+    return h("div", {class: "sg-fu sg-out", title: str(one.tip)}, uiIcon(str(one.icon), 14), h("span", {class: "sg-task sg-thing"}, str(one.label)), h("span", {class: "sg-what"}, str(one.until)),
+      str(one.bad) ? h("span", {class: "sg-bad", role: "img", tabindex: "0", title: str(one.bad), "aria-label": str(one.bad)}, uiIcon("warn", 13)) : null, h("span", {class: "sg-wait"}, str(one.when)), no);
+  }
   function row(one) {
     const id = str(one.id), no = h("button", {type: "button", class: "sg-no", title: t("super.loop.drop.tip"), disabled: dropping.has(id) ? "disabled" : null}, t("super.loop.drop"));
     no.addEventListener("click", () => drop(id));
+    if (str(one.wait) === "outside") return outsideRow(one, no);
     const kind = str(one.wait), what = kind === "time" ? t("super.loop.wait.time.what") : WAIT[kind] ? t(WAIT[kind]) : t("super.loop.wait.reply");  // every row says what it waits for
     return h("div", {class: "sg-fu" + (one.overdue === true ? " late" : "")}, link(str(one.task)), h("span", {class: "sg-what"}, what),
       h("span", {class: "sg-wait"}, waitText(one)), no);

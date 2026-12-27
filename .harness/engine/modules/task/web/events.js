@@ -180,5 +180,5 @@ const EVENTS = (function () {
     }
     return {take};
   }
-  return {create};
+  return {create, tipped, actButtons};  // auto.js draws the rows of a watched source with the same hover card and the same two buttons
 })();

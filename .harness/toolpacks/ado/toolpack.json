@@ -169,6 +169,7 @@
           "pr": "\\d{1,12}",
           "run": "\\d{1,12}"
         },
+        "names": {"item": "Ticket", "pr": "PR", "run": "Run"},
         "look": {
           "item": [
             "ado --conn {conn} item {ref}",
@@ -207,7 +208,8 @@
         "comment": {
           "label": "Work item",
           "says": "new comment",
-          "icon": "comment",
+          "many": "{n} comments",
+          "icon": "reply",
           "kind": "qa",
           "playbooks": [
             "ado-workitem"
@@ -220,8 +222,9 @@
         },
         "pr": {
           "label": "Pull request",
-          "says": "review",
-          "icon": "pr",
+          "says": "new opinion",
+          "many": "{n} opinions",
+          "icon": "agent",
           "kind": "qa",
           "playbooks": [
             "ado-pr"
@@ -234,7 +237,9 @@
         "run": {
           "label": "Pipeline",
           "says": "failed",
-          "icon": "run",
+          "shows": "failed on {note}",
+          "many": "failed {n} times",
+          "icon": "ban",
           "kind": "rca",
           "playbooks": [
             "ado-pipeline-triage"

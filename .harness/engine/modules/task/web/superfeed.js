@@ -173,11 +173,19 @@ const SUPERFEED = (function () {
   function bind(given) { ctx = given || null; if (typeof SUPERLINES !== "undefined") SUPERLINES.watch(redrawAll); }
 
   // ---------- what the board did, under an answer ----------
+  // After a follow-up woke it, nobody typed anything: the sentence that is about to go to the task is shown as it is, with its Undo and the seconds left.
+  function heldQuote(one, undo, cid) {
+    const button = undoButton(cid, "undo", t("super.feed.undo"), t("super.act.send.to", {task: str(one.task)}) + "\n" + t("super.feed.held.tip"), true);
+    watch(button, undo.due, (left) => { button.textContent = left === null || left <= 0 ? t("super.feed.did.progress") : t("super.feed.undo.in", {n: left}); });
+    const sorry = failedUndo.get(cid);
+    return h("div", {class: "sf-item sf-quote"}, h("blockquote", null, str(one.text)), h("div", null, button), sorry ? h("div", {class: "sf-err", role: "status"}, t("super.feed.undo.failed", {why: sorry.why})) : null);
+  }
   const baseName = (path) => str(path).split(/[\\/]/).pop();
-  function didRow(one, acting, at, opened) {
+  function didRow(one, acting, at, opened, quoted) {
     const did = obj(one.did), status = str(did.status), what = whatOf(one), said = str(did.said);
     let mark = "", cls = "", out = null, title = what, bar = null;
     const act = actOf(one), undo = obj(did.undo), can = str(undo.can), cid = str(did.cid);
+    if (quoted && one.kind === "send" && status === "held" && can === "cancel" && cid) return heldQuote(one, undo, cid);
     if (status === "held") {
       mark = "◷"; cls = "held";
       const archive = act === "archive", word = h("span", {class: "sf-out", title: t("super.feed.held.tip")});
@@ -311,7 +319,7 @@ const SUPERFEED = (function () {
       if (one.kind === "pick") { const node = pickNodes(message, one, at); if (node) picksOut.push(node); return; }
       if (one.kind === "routine") { const node = typeof SUPERLINES !== "undefined" ? SUPERLINES.card(one) : null; if (node) picksOut.push(node); return; }  // a routine in trial the agent named: its steps and one button
       if (one.auto === "do") {
-        const row = didRow(one, acting, at, opened);
+        const row = didRow(one, acting, at, opened, list(message.woke).length > 0);
         if (row) { if (rows.length < MAX_ROWS) rows.push(row); else more += 1; }
       }
     });
@@ -349,6 +357,8 @@ const SUPERFEED = (function () {
     const entry = {node: h("div", {class: "sf"}), slot: h("div", {class: "sf-slot"}), mark: h("div", {class: "sf-mark", hidden: ""}), message, sig: sigOf(message), rest: false};
     nodes.set(message.id, entry);
     draw(entry, message);
+    const why = typeof SUPERLINES !== "undefined" ? SUPERLINES.why(message) : null;
+    if (why) queueMicrotask(() => (entry.node.closest(".sa-bub") || entry.node).prepend(why));  // the bubble is made around this node after it is returned
     return entry.node;
   }
 

@@ -158,6 +158,7 @@
   "sources": {
     "news": {
       "label": "Azure DevOps",
+      "about": "Watches your tickets, pull requests and pipelines.",
       "type": "azure-devops",
       "own": true,
       "command": "ado --conn {conn} --json news{names}",
@@ -169,6 +170,7 @@
           "pr": "\\d{1,12}",
           "run": "\\d{1,12}"
         },
+        "names": {"item": "Ticket", "pr": "PR", "run": "Run"},
         "look": {
           "item": [
             "ado --conn {conn} item {ref}",
@@ -209,6 +211,7 @@
           "label": "Work item",
           "follow": "item",
           "says": "new comment",
+          "many": "{n} comments",
           "icon": "comment",
           "kind": "qa",
           "playbooks": [
@@ -223,8 +226,9 @@
         "pr": {
           "label": "Pull request",
           "follow": "pr",
-          "says": "review",
-          "icon": "pr",
+          "says": "new opinion",
+          "many": "{n} opinions",
+          "icon": "pull",
           "kind": "qa",
           "playbooks": [
             "ado-pr"
@@ -237,7 +241,9 @@
         "run": {
           "label": "Pipeline",
           "says": "failed",
-          "icon": "run",
+          "shows": "failed on {note}",
+          "many": "failed {n} times",
+          "icon": "fail",
           "kind": "rca",
           "playbooks": [
             "ado-pipeline-triage"

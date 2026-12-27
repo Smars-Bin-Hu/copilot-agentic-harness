@@ -124,7 +124,7 @@ def messages_of(exchanges: List[Dict[str, Any]], partial: str = "", on_way: Sequ
         notes = (item.get("notes") if item.get("end") else list(on_way)) or []
         text = reply_of((item.get("agent") if item.get("end") else partial) or "", notes)
         if item.get("end") or text or notes:
-            messages.append({"id": item["turn"] + ":agent", "role": "agent", "text": text, "at": item.get("agent_at") or item["you_at"], **({"notes": notes} if notes else {}), **({"open": True} if not item.get("end") else {}), **({"end": item["end"]} if item.get("end") not in ("", "complete", None) else {}), **({"more": item["more"]} if isinstance(item.get("more"), int) and item["more"] > 0 else {}), **took_of(item)})
+            messages.append({"id": item["turn"] + ":agent", "role": "agent", "text": text, "at": item.get("agent_at") or item["you_at"], **({"notes": notes} if notes else {}), **({"follow": item["follow"]} if item.get("kind") == superfollow.KIND and item.get("follow") else {}), **({"open": True} if not item.get("end") else {}), **({"end": item["end"]} if item.get("end") not in ("", "complete", None) else {}), **({"more": item["more"]} if isinstance(item.get("more"), int) and item["more"] > 0 else {}), **took_of(item)})
     return messages
 
 
@@ -444,7 +444,7 @@ class Brain:
         if (history_dir(self.root, True) / f"{day}.json").exists():
             return True  # kept before and archived since
         record = {"day": day, "spent": round(self.spent(rec), 3),
-                  "exchanges": [{**{key: item.get(key) for key in ("turn", "kind", "you", "you_at", "agent", "agent_at", "end")}, **{key: item[key] for key in ("picked", "did", "more", "events") if key in item}} for item in exchanges], "asks": asks, "says": says, **({"unsent": unsent} if unsent else {})}
+                  "exchanges": [{**{key: item.get(key) for key in ("turn", "kind", "you", "you_at", "agent", "agent_at", "end")}, **{key: item[key] for key in ("picked", "did", "more", "events", "follow") if key in item}} for item in exchanges], "asks": asks, "says": says, **({"unsent": unsent} if unsent else {})}
         record["accounts"] = superaccounts.totals(rec, superaccounts.notes_in(self.root, day))
         try:
             atomic_write(history_dir(self.root) / f"{day}.json", record)
@@ -657,7 +657,7 @@ class Brain:
             out["top"] = self.top(rec)  # 1.9.2 (N4): the model and the context of the super agent's own chat, for the top of its view
             out["lines"] = supercontext.shown_lines(self.root, rec["lines"], self.now().date().isoformat())  # step 17: lines made by code (a file edited outside, a name noted, a rule due for a look); the page puts them among the messages by `at`
             out["routines"] = superlearn.shown(self.root, self.now().date().isoformat())  # delivery 3: the routines the agent named (quick buttons); the page uses one with `{op: routine, name, task}` on `/api/super/learned`
-            out["loops"] = self.loops.summary() if self.loops is not None else {"open": 0, "overdue": 0, "items": []}  # step 21: what the person waits for (code only)
+            out["loops"] = superfollow.tray(self.root, self.loops.summary()) if self.loops is not None else {"open": 0, "overdue": 0, "items": []}  # step 21: what the person waits for (code only)
             if self.held == GUARDED:  # (hook extension) the words wait because nobody could judge the turn: the reason, and so the button (`guard`)
                 found = self.guard()
                 if found:
@@ -765,6 +765,8 @@ class Brain:
                 continue
             text, raw = superact.split(supermemory.split(message["text"])[0])
             message = dict(message, text=text)
+            if "follow" in message:  # why the super agent woke: the first line of this answer
+                message["woke"] = superfollow.woke(self.root, message.pop("follow"))
             if proposals and raw is not None:
                 if found is None:
                     try:

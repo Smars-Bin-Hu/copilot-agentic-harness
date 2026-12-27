@@ -54,7 +54,7 @@ RANGES = {  # `seen_keep` starts at the largest `limit` of a source: a run the q
 
 SOURCE_KEY = re.compile(r"^[a-z][a-z0-9-]{1,30}$")
 SOURCE_NAME = re.compile(r"^[a-z][a-z0-9]{1,30}/[a-z][a-z0-9-]{1,30}$")
-SPEC_KEYS = ("label", "answers", "type", "query", "command", "limit", "kind", "playbooks", "own", "names_arg", "follow", "watch", "kinds")
+SPEC_KEYS = ("label", "about", "answers", "type", "query", "command", "limit", "kind", "playbooks", "own", "names_arg", "follow", "watch", "kinds")
 TASK_KEYS = ("kind", "playbooks")  # the task that looks into what the source found: a source of `events` has them; one of `status` may
 ANSWERS = {"events": {"names", "limit"}, "status": {"names", "limit", "minutes"}}  # the kind of answer, and the holes its query may have
 RESULTS = ("succeeded", "failed", "canceled", "running", "not_run", "missing", "unknown")  # how an object did; `missing`: the server does not have it; `unknown`: never taken for good
@@ -184,20 +184,25 @@ def _pattern_ok(pattern: Any) -> bool:
 
 
 def _follow_ok(follow: Any) -> bool:
-    if not isinstance(follow, dict) or set(follow) - {"command", "of", "look"}:
+    if not isinstance(follow, dict) or set(follow) - {"command", "of", "look", "names"}:
         return False
     command, of, look = follow.get("command"), follow.get("of"), follow.get("look", {})
     if not isinstance(command, str) or "{of}" not in command or "{file}" in command or any(mark in command for mark in _SHELL):
         return False
     if not isinstance(of, dict) or not of or not all(_KIND_KEY.fullmatch(str(what)) and _pattern_ok(pattern) for what, pattern in of.items()):
         return False
+    names = follow.get("names", {})  # what each form is called on the screen: "Ticket 300118"
+    if not isinstance(names, dict) or set(names) - set(of) or not all(isinstance(one, str) and one.strip() for one in names.values()):
+        return False
     return isinstance(look, dict) and set(look) <= set(of) and all(_commands_ok(listed) for listed in look.values())
 
 
 def _kind_ok(key: str, one: Any, skills: Dict[str, Path]) -> bool:
-    if not _KIND_KEY.fullmatch(key) or not isinstance(one, dict) or set(one) - {"label", "says", "icon", "kind", "playbooks", "ask", "goal", "follow"}:
+    if not _KIND_KEY.fullmatch(key) or not isinstance(one, dict) or set(one) - {"label", "says", "many", "shows", "icon", "kind", "playbooks", "ask", "goal", "follow"}:
         return False
-    if not all(isinstance(one.get(field), str) and one[field].strip() for field in ("label", "goal")) or not all(isinstance(one.get(field, ""), str) for field in ("says", "icon", "follow")):
+    if not all(isinstance(one.get(field), str) and one[field].strip() for field in ("label", "goal")) or not all(isinstance(one.get(field, ""), str) for field in ("says", "icon", "many", "shows", "follow")):
+        return False
+    if set(_HOLE.findall(one.get("many", ""))) - {"n"} or set(_HOLE.findall(one.get("shows", ""))) - {"note"}:
         return False
     playbooks = one.get("playbooks")
     return one.get("kind") in tasks.KINDS and isinstance(playbooks, list) and bool(playbooks) and all(isinstance(each, str) and each in skills for each in playbooks) and _commands_ok(one.get("ask"))
@@ -218,6 +223,8 @@ def _source_problems(folder: Path, name: str, key: str, spec: Any) -> List[str]:
     for field in ("label", "type"):
         if not isinstance(spec.get(field), str) or not spec[field].strip():
             out.append(say("sources.bad.text", where=where, key=field))
+    if not isinstance(spec.get("about", ""), str):  # what it watches, in one sentence, while its switch is off
+        out.append(say("sources.bad.text", where=where, key="about"))
     command = spec.get("command")
     if "query" in spec:
         path = _query_path(folder, spec.get("query"))

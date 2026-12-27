@@ -377,7 +377,7 @@ class EventBox:
         task = kind if kind is not None else spec
         extra: Dict[str, Any] = {}
         if kind is not None:  # an object of a source with `kinds`: what the newest occurrence is, and the task that fits it
-            extra = {**{field: run[field] for field in ("what", "ref", "note")}, "author": run["by"], "what_label": str(kind["label"]), "says": str(kind.get("says") or ""),
+            extra = {**{field: run[field] for field in ("what", "ref", "note")}, "author": run["by"], "what_label": str(kind["label"]), "says": str(kind.get("says") or ""), **{field: str(kind.get(field) or "") for field in ("many", "shows", "icon")},
                      "kind": str(kind["kind"]), "playbooks": list(kind["playbooks"])}
         rows = [one for one in reversed(data["events"]) if one.get("key") == key]  # the newest first
         into = next((one for one in rows if self._busy(one)), None) or next((one for one in rows if one["state"] == "new"), None)  # whatever its age
@@ -906,7 +906,7 @@ class EventBox:
         out = {"start": "queued", "claimed": "opening", "started": "stopped" if stopped else "working", "done": "closed" if closed else "delivered"}.get(state, state)
         need = state in NEEDS_PERSON or stopped or (state == "done" and not closed)
         view = {key: event.get(key, "") for key in ("id", "source", "label", "connection", "env", "at", "step", "message", "seen_at", "day", "state", "choice", "playbook", "reason", "by", "task", "error")}
-        view.update({key: event[key] for key in ("what", "ref", "note", "author", "what_label", "says") if key in event})
+        view.update({key: event[key] for key in ("what", "ref", "note", "author", "what_label", "says", "many", "shows", "icon") if key in event})
         view.update(
             job=event.get("name", ""), more=int(event.get("count") or 1) - 1, out=f"events.out.{out}",
             why=f"events.why.{why}" if why else "",

@@ -80,9 +80,80 @@ def press_outside(kind: str, entry: Dict[str, Any]) -> None:
         entry.update(verdict="do", why="", calls=[{"path": "super:loop", "body": dict(body, task=str(proposal.get("task") or ""))}])
 
 
-def thing(on: Any) -> str:
+FORM_KIND = {"item": "comment", "pr": "pr", "run": "run"}  # the kind of the source whose icon stands for a form
+UNTIL = {"item": "super.follow.until.item", "pr": "super.follow.until.pr", "run": "super.follow.until.run"}  # what a row of the tray waits for, by the form
+WOKE = {"delivered": "super.follow.woke.delivered", "stopped": "super.follow.woke.stopped", "asks": "super.follow.woke.asks", "error": "super.follow.woke.error", "closed": "super.follow.woke.closed"}  # why the super agent woke, by how the task ended
+WHY = {"credits": "super.follow.why.credits", "closed": "super.follow.why.closed", "failed": "super.follow.why.failed"}  # why nobody looked into news
+ICONS = {"item": "comment", "pr": "pull", "run": "fail"}  # when the source declares no kind for it
+
+
+def declared(root: Optional[Path]) -> Dict[str, Any]:
+    try:
+        return sources.declared(root) if root is not None else {}
+    except Exception:  # noqa: BLE001 - no words of the source: the plain ones
+        return {}
+
+
+def thing(on: Any, root: Optional[Path] = None, source: Any = "", known: Optional[Dict[str, Any]] = None) -> str:
+    """"Ticket 300118": the form's name as the source declares it (`follow.names`), else the form itself."""
     form, _, ref = str(on or "").partition(":")
-    return core_messages.text("super.follow.thing", form=form, ref=ref)
+    spec = (known if known is not None else declared(root)).get(str(source)) or {}
+    name = ((spec.get("follow") or {}).get("names") or {}).get(form)
+    return f"{name or form} {ref}"
+
+
+def icon_of(spec: Dict[str, Any], form: str) -> str:
+    return str(((spec.get("kinds") or {}).get(FORM_KIND.get(form, "")) or {}).get("icon") or ICONS.get(form, "clock"))
+
+
+def _local(text: Any, days: bool = False) -> str:
+    """HH:MM of this computer, with the month and day when it is not today (or `days`); "" for a time that cannot be read."""
+    found = supernotes.when(str(text or ""))
+    if found is None:
+        return ""
+    found = found.astimezone()
+    return found.strftime("%m-%d %H:%M" if days or found.date() != datetime.now().date() else "%H:%M")
+
+
+def tray(root: Path, summary: Dict[str, Any]) -> Dict[str, Any]:
+    """`Loops.summary` with the words of its outside rows: `label`, `icon`, `until`, `when`, `tip`, `bad`."""
+    items = summary.get("items") or []
+    if not any(one.get("wait") == "outside" for one in items):
+        return summary
+    known = declared(root)
+    out = []
+    for one in items:
+        if one.get("wait") == "outside":
+            form = str(one.get("on") or "").partition(":")[0]
+            looks = int(one.get("looks") or 0)
+            tip = [core_messages.text("super.follow.tray.ends", at=_local(one.get("ends"), True)), core_messages.text("super.follow.tray.looked.one" if looks == 1 else "super.follow.tray.looked", n=looks)]
+            if one.get("task"):
+                tip.append(core_messages.text("super.follow.tray.for", task=str(one["task"])))
+            one = dict(one, label=thing(one.get("on"), known=known, source=one.get("source")), icon=icon_of(known.get(str(one.get("source"))) or {}, form),
+                       until=core_messages.text(UNTIL.get(form, UNTIL["item"])), when=core_messages.text("super.follow.looks.at", at=_local(one.get("next"))),
+                       tip="\n".join(tip), bad=core_messages.text("super.follow.tray.failed") if one.get("failed") else "")
+        out.append(one)
+    return dict(summary, items=out)
+
+
+def woke(root: Path, entries: Any) -> List[Dict[str, str]]:
+    """The first lines of the answer of a follow turn, one for each follow-up that ended: `{icon, text}`, why the super agent woke."""
+    known, out = declared(root), []
+    for one in entries if isinstance(entries, list) else []:
+        if not isinstance(one, dict):
+            continue
+        at = _local(one.get("happened") if AT.match(str(one.get("happened") or "")) else one.get("at"))
+        if one.get("wait") == "outside":
+            form = str(one.get("on") or "").partition(":")[0]
+            spec = known.get(str(one.get("source"))) or {}
+            says = next((str(kind.get("says")) for what, kind in (spec.get("kinds") or {}).items() if what in (one.get("whats") or []) and kind.get("says")), "")
+            word = core_messages.text("super.follow.woke.run") if form == "run" else says or core_messages.text("super.follow.woke.news")
+            parts, icon = [thing(one.get("on"), known=known, source=one.get("source")), word, at], icon_of(spec, form)
+        else:
+            end = one.get("end") if one.get("end") in ENDS else "stopped"
+            parts, icon = [core_messages.text(WOKE[end], task=str(one.get("task") or "")), at], "clock"
+        out.append({"icon": icon, "text": " · ".join(part for part in parts if part), "tip": core_messages.text("super.follow.woke.tip")})
+    return out
 
 
 def sentence(root: Path, entry: Dict[str, Any]) -> str:
@@ -95,7 +166,7 @@ def sentence(root: Path, entry: Dict[str, Any]) -> str:
             if (one.get("source"), one.get("connection"), one.get("what")) == (entry.get("source"), connection, what):
                 commands = [str(line).replace("{conn}", connection).replace("{ref}", ref) for line in one.get("look") or []]
                 break
-    values = {"thing": thing(entry.get("on")), "connection": connection}
+    values = {"thing": thing(entry.get("on"), root, entry.get("source")), "connection": connection}
     return core_messages.text("super.follow.send", commands="\n".join(commands), **values) if commands else core_messages.text("super.follow.send.bare", **values)
 
 
@@ -213,27 +284,32 @@ def step(brain: Any) -> None:
         return
 
 
-def line_of(entry: Dict[str, Any]) -> Dict[str, Any]:
+def line_of(entry: Dict[str, Any], root: Optional[Path] = None, why: str = "") -> Dict[str, Any]:
+    """`why` (`closed`, `credits`, `failed`): why the super agent did not look into news."""
     end = entry["end"]
-    values = {"thing": thing(entry.get("on")), "connection": str(entry.get("connection") or "")}
+    values = {"thing": thing(entry.get("on"), root, entry.get("source")), "connection": str(entry.get("connection") or "")}
     if end == "closed":
         text = core_messages.text("super.follow.line.closed", task=entry["task"])
     elif end == "expired":
-        text = core_messages.text("super.follow.line.expired.failed" if entry.get("failed") else "super.follow.line.expired", n=int(entry.get("looks") or 0), **values)
+        days = sources.settings(root)["follow_days"] if root is not None else sources.DEFAULTS["follow_days"]
+        text = core_messages.text("super.follow.line.expired.failed" if entry.get("failed") else "super.follow.line.expired", n=int(entry.get("looks") or 0), days=days, **values)
     elif end == "news":
-        text = core_messages.text("super.follow.line.news", n=int(entry.get("count") or 1), **values)
+        run = str(entry.get("on") or "").startswith("run:")
+        text = core_messages.text("super.follow.line.news.run" if run else "super.follow.line.news", n=int(entry.get("count") or 1), **values)
+        if why:
+            text = f"{text} {core_messages.text(WHY[why])}"
     else:
         text = core_messages.text("super.follow.line.dropped", **values)
     return supercontext._line(KIND, text=text, end=end, task=entry["task"], on=str(entry.get("on") or ""), connection=values["connection"])
 
 
-def tell(brain: Any, entries: List[Dict[str, Any]]) -> None:
+def tell(brain: Any, entries: List[Dict[str, Any]], why: str = "") -> None:
     """One line made by code for each, once."""
     for one in entries:
         if one["end"] in ("delivered", "stopped", "asks", "error"):
             brain.loops.tell_done(one)
         else:
-            brain.add_lines([line_of(one)])
+            brain.add_lines([line_of(one, brain.root, why)])
         brain.loops.drop_wakes([one["id"]])
 
 
@@ -253,7 +329,7 @@ def carry(brain: Any, old: Dict[str, Any], fresh: Dict[str, Any]) -> None:
                     if isinstance(brain.loops, superloops.Loops):
                         brain.loops.tell_done(entry)
                 else:
-                    lines.append(line_of(entry))
+                    lines.append(line_of(entry, brain.root))
         fresh["lines"] = lines
     except Exception:  # noqa: BLE001 - a helper: the day begins without them
         return
@@ -279,19 +355,19 @@ def _step(brain: Any) -> None:
     if lost:  # its day ended before the answer was read, or it was read and the board stopped before the book was written
         done = {item.get("turn") for item in list(here.values()) + brain.last_day_exchanges() if item.get("kind") == KIND and item.get("read")}
         book.drop_wakes([one["id"] for one in lost if one["turn"] in done])
-        tell(brain, [one for one in lost if one["turn"] not in done])
+        tell(brain, [one for one in lost if one["turn"] not in done], "failed")
     fresh = [one for one in book.wakes() if not one.get("turn")]
     tell(brain, [one for one in fresh if one["end"] in ("expired", "dropped")])
     fresh = [one for one in fresh if one["end"] not in ("expired", "dropped")]
     if not fresh:
         return
     if not brain.power.is_on():
-        tell(brain, fresh)
+        tell(brain, fresh, "closed")
         return
     with brain.lock:
         rec = brain.load()
         if brain.spent(rec) >= superbrain.limit_of(brain.root) + brain.extra_of(rec):
-            tell(brain, fresh)
+            tell(brain, fresh, "credits")
             return
         if rec["queued"] or brain.running(rec) or not brain.link.status().get("ready"):
             return  # the person's words go first; a host that sleeps is waited for
@@ -346,7 +422,7 @@ def send(brain: Any, rec: Dict[str, Any], entries: List[Dict[str, Any]]) -> None
     got = brain.launch(rec, KIND, text + brain.lang_line(), "Follow-ups that ended: " + ", ".join(ids), extra={"follows": ids, "follow": kept})
     if not got.get("ok"):
         if got.get("why") not in ("busy", "asleep"):
-            tell(brain, entries)
+            tell(brain, entries, "failed")
         return
     with brain.lock:
         sent = next((item for item in reversed(brain.load()["exchanges"]) if item.get("kind") == KIND), None)
@@ -384,7 +460,7 @@ def take(brain: Any, item: Dict[str, Any]) -> None:
     if told:
         brain.loops.drop_wakes(ids)
     else:
-        tell(brain, entries)
+        tell(brain, entries, "failed")
 
 
 def open_only(brain: Any, allowed: Dict[str, Optional[str]]) -> Dict[str, Optional[str]]:

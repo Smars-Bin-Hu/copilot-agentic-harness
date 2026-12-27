@@ -218,10 +218,7 @@ class Runner:
                 if not isinstance(task, str) or task not in allowed:
                     continue
                 fixed = allowed[task]
-                if task in used:
-                    if fixed is not None:  # its own words may not go out by a second card either
-                        entry = {"n": index, "cid": superexec.cid_of(turn_id, index), "proposal": {"kind": "send", "task": task}, "verdict": "no", "why": "dup"}
-                        out.append(dict(self.result(entry, ""), sent=fixed))
+                if task in used:  # (for outside news `superfollow.passed_on` left one only)
                     continue
                 used.add(task)
                 words = {key: item[key] for key in ("text", "fields") if key in item} if fixed is None else {"text": fixed}

@@ -5,13 +5,14 @@
   step(brain)              called by `Brain.tick`: what ended (`Loops.wakes`) is told in one turn of kind `follow`, or, with Super closed, no Credits left or a turn that failed, by one line made by code, once.
                            While the host sleeps or is busy it waits.
   turn                     the mark, the head line of the digest and facts code read: ids, kinds, times and counts, never a title, a text or a name from outside; for a task also its brief and last turn, marked as data.
-  after the answer         `superrun` (`kind: follow`) sends at most one `send` to the open task of a follow-up, held with Undo; for something outside its words are `sentence` below, whatever the agent wrote. Anything else is a card.
+  after the answer         `superrun` (`kind: follow`) sends at most one `send` to the open task of a follow-up, held with Undo; for something outside code adds it (`passed_on`) and its words are `sentence` below. Anything else is a card.
 
 A follow-up is woken for once: `woke` keeps it until the answer is read, marked with its turn, so a restart neither asks twice nor forgets it.
 """
 
 from __future__ import annotations
 
+import json
 import re
 import threading
 from datetime import datetime, timezone
@@ -27,11 +28,12 @@ KIND = "follow"
 MAX_WOKE = 5  # follow-ups in one turn; the rest go in the next
 BRIEF_CHARS = 3000  # of what a task's brief may add to the turn
 WHAT = re.compile(r"^[a-z][a-z-]{0,15}$")  # a kind of news as it may stand in a turn
+RESULT = re.compile(r"^[A-Za-z]{2,24}$")  # how a thing ended, as its system says it in one word (`succeeded`); anything longer may be somebody's text
 AT = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(\.\d+)?Z?$")
 ENDS = {"delivered": "the task has delivered", "stopped": "the task has stopped and waits", "asks": "the task asks the person something", "error": "the task's chat failed", "closed": "the task was closed"}
 REQUEST = ("A follow-up the person asked for has a result. Nobody typed anything. Tell the person what came out and what comes next, at most 60 words for each FOLLOW block. The facts are all there is: read no file and guess nothing; "
-           "for something outside you do not know what was written there. You may end with the proposals block: for a FOLLOW with a `task`, at most one `send` to that task is carried out; every other proposal is only a card "
-           "the person presses. Write no `send` unless that task should go on. Write no home block.")
+           "for something outside you do not know what was written there, and the board itself passes the news on to its `task` and shows that: write no `send` for it and do not say that it was passed on. "
+           "For a FOLLOW whose task ended you may end with the proposals block: at most one `send` to that task is carried out, only when it should go on; every other proposal is only a card the person presses. Write no home block.")
 
 
 def forms(root: Path) -> List[Dict[str, Any]]:
@@ -147,7 +149,7 @@ def woke(root: Path, entries: Any) -> List[Dict[str, str]]:
             form = str(one.get("on") or "").partition(":")[0]
             spec = known.get(str(one.get("source"))) or {}
             says = next((str(kind.get("says")) for what, kind in (spec.get("kinds") or {}).items() if what in (one.get("whats") or []) and kind.get("says")), "")
-            word = core_messages.text("super.follow.woke.run") if form == "run" else says or core_messages.text("super.follow.woke.news")
+            word = str(one.get("result") or "") or (core_messages.text("super.follow.woke.run") if form == "run" else says) or core_messages.text("super.follow.woke.news")
             parts, icon = [thing(one.get("on"), known=known, source=one.get("source")), word, at], icon_of(spec, form)
         else:
             end = one.get("end") if one.get("end") in ENDS else "stopped"
@@ -191,7 +193,7 @@ def look_one(root: Path, book: Any, loop: Dict[str, Any], moment: datetime, runn
     if new:
         whats = sorted({str(one.get("what")) for one in new if WHAT.match(str(one.get("what")))})
         times = sorted(str(one.get("at")) for one in new if AT.match(str(one.get("at"))))
-        book.finish(loop["id"], moment, "news", count=len(new), whats=whats, happened=times[-1] if times else "")
+        book.finish(loop["id"], moment, "news", count=len(new), whats=whats, happened=times[-1] if times else "", result=next((one["note"] for one in new if one.get("final") and RESULT.match(str(one.get("note") or ""))), ""))
         return
     book.looked(loop["id"], state, moment, ok)
     if ends is None or moment >= ends:
@@ -295,7 +297,8 @@ def line_of(entry: Dict[str, Any], root: Optional[Path] = None, why: str = "") -
         text = core_messages.text("super.follow.line.expired.failed" if entry.get("failed") else "super.follow.line.expired", n=int(entry.get("looks") or 0), days=days, **values)
     elif end == "news":
         run = str(entry.get("on") or "").startswith("run:")
-        text = core_messages.text("super.follow.line.news.run" if run else "super.follow.line.news", n=int(entry.get("count") or 1), **values)
+        result = str(entry.get("result") or "")
+        text = core_messages.text("super.follow.line.news.result" if result else "super.follow.line.news.run" if run else "super.follow.line.news", n=int(entry.get("count") or 1), result=result, **values)
         if why:
             text = f"{text} {core_messages.text(WHY[why])}"
     else:
@@ -404,6 +407,8 @@ def block(brain: Any, found: Dict[str, Any], place: int, entry: Dict[str, Any]) 
                   f"new: {superevents.number(entry.get('count'))} ({', '.join(one for one in entry.get('whats') or [] if WHAT.match(str(one))) or 'news'})"]
         if AT.match(str(entry.get("happened") or "")):
             lines.append(f"at: {entry['happened']}")
+        if RESULT.match(str(entry.get("result") or "")):
+            lines.append(f"result: {entry['result']}")
         if task:
             lines.append(f"task: {task}")
     else:
@@ -418,7 +423,7 @@ def send(brain: Any, rec: Dict[str, Any], entries: List[Dict[str, Any]]) -> None
     found = brain.rows()
     text = "\n\n".join([block(brain, found, place, one) for place, one in enumerate(entries, 1)] + [REQUEST])
     ids = [one["id"] for one in entries]
-    kept = [{key: one.get(key) for key in ("id", "wait", "task", "end", "on", "source", "connection")} for one in entries]
+    kept = [{key: one.get(key) for key in ("id", "wait", "task", "end", "on", "source", "connection", "count", "whats", "happened", "result")} for one in entries]
     got = brain.launch(rec, KIND, text + brain.lang_line(), "Follow-ups that ended: " + ", ".join(ids), extra={"follows": ids, "follow": kept})
     if not got.get("ok"):
         if got.get("why") not in ("busy", "asleep"):
@@ -443,6 +448,7 @@ def take(brain: Any, item: Dict[str, Any]) -> None:
             if one.get("task") and one.get("end") != "closed" and allowed.get(one["task"]) is None:  # with news from outside among them the words are the board's, whatever else ended for the task
                 allowed[one["task"]] = sentence(brain.root, one) if one.get("wait") == "outside" else None
         allowed = open_only(brain, allowed)
+        answer = passed_on(answer, {task: words for task, words in allowed.items() if words is not None})
         if allowed and brain.run is not None:
             try:
                 did = brain.run(item["turn"], KIND, "", answer, allowed, brain.pairing or None)
@@ -454,6 +460,8 @@ def take(brain: Any, item: Dict[str, Any]) -> None:
         for one in fresh["exchanges"]:
             if one.get("turn") == item["turn"]:
                 one["read"] = True
+                if told:
+                    one["agent"] = answer
                 if did:
                     one["did"] = superbrain.results_of(did)
         brain.save(fresh)
@@ -461,6 +469,16 @@ def take(brain: Any, item: Dict[str, Any]) -> None:
         brain.loops.drop_wakes(ids)
     else:
         tell(brain, entries, "failed")
+
+
+def passed_on(answer: str, news: Dict[str, str]) -> str:
+    """The answer with a `send` for each task that waits for outside news: the person asked for that when they named the task, so it is not the agent's choice. First in the block, so that no list of the agent's crowds it out."""
+    if not news:
+        return answer
+    text, raw = superact.split(answer)
+    items = [one for one in raw or [] if not (isinstance(one, dict) and one.get("kind") == "send" and one.get("task") in news)]
+    sends = [{"kind": "send", "task": task, "text": words} for task, words in news.items()]
+    return f"{text.rstrip()}\n\n<harness-proposals>\n{json.dumps(sends + items, ensure_ascii=False)}\n</harness-proposals>"
 
 
 def open_only(brain: Any, allowed: Dict[str, Optional[str]]) -> Dict[str, Optional[str]]:

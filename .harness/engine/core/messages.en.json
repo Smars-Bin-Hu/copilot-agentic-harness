@@ -8952,6 +8952,7 @@
   "super.follow.woke.run": "ended",
   "super.follow.woke.news": "news",
   "super.follow.line.news.run": "{thing} ended.",
+  "super.follow.line.news.result": "{thing} ended: {result}.",
   "super.follow.why.credits": "Super's Credits for today are used up, so it did not look into it.",
   "super.follow.why.closed": "Super is closed, so it did not look into it.",
   "super.follow.why.failed": "Super could not look into it.",

@@ -8952,6 +8952,7 @@
   "super.follow.woke.run": "跑完了",
   "super.follow.woke.news": "有新消息",
   "super.follow.line.news.run": "{thing} 跑完了。",
+  "super.follow.line.news.result": "{thing} 结束了：{result}。",
   "super.follow.why.credits": "Super 今天的 Credits 用完了，所以没有细看。",
   "super.follow.why.closed": "Super 没开着，所以没有细看。",
   "super.follow.why.failed": "Super 没能细看。",

@@ -47,6 +47,7 @@ WAITS = ("reply", "done", "time", "outside")
 ON_FORM = re.compile(r"^[a-z][a-z0-9-]{0,15}:\d{1,12}$")
 OUTSIDE_KEYS = ("on", "source", "connection", "next", "ends")
 FOLLOWS = ("done", "time")  # what the agent may ask for
+NO_ANSWER = ("stuck", "propose")  # queue items that do not say the task ended or answered: a stuck chat still runs, and a new task it proposes is a card of its own while it goes on
 NOTE = {"reply": "loop-reply", "done": "loop-done", "late": "loop-late", "time": "loop-time", "dropped": "loop-dropped"}
 WORKING = ("work", "start")  # `superview` mate states of a chat that runs (a `stuck` one runs too: `_judge` adds it)
 SAID_CHARS = 120
@@ -412,7 +413,7 @@ class Loops:
                     self._notice("time", task, loop["id"])
                     changed += 1
             else:
-                changed += self._wait(loop, state[task] in WORKING + ("stuck",), [item for item in items if item.get("task") == task and item.get("why") != "stuck"], moment, utc)  # a stuck chat still runs: it is no answer
+                changed += self._wait(loop, state[task] in WORKING + ("stuck",), [item for item in items if item.get("task") == task and item.get("why") not in NO_ANSWER], moment, utc)
         return changed
 
     def _wait(self, loop: Dict[str, Any], working: bool, mine: List[Dict[str, Any]], moment: datetime, utc: datetime) -> int:

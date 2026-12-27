@@ -258,6 +258,12 @@ def extra_option(args: List[str]) -> Tuple[str, str, str]:
     return (wrong, " ".join(words[:2]), " ".join(_options(words)[2:])) if wrong else ("", "", "")
 
 
+def nameless(args: List[str]) -> bool:
+    """A `task new` whose name does not stand where the command takes it: left out, or written behind an option (`--name x`)."""
+    words = [word for word in args if word != JSON_FLAG]
+    return words[:2] == ["task", "new"] and (len(words) < 3 or words[2].startswith("-"))
+
+
 def unattended_call(args: List[str], task: str, held: str, root: str = "", sessions: Any = ()) -> bool:
     """Does an unattended session run this harness call (`args`: the words after `harness`)? The subcommand is on the list, and so is every option of it; `task new` makes the one of the board's name; `task status` and `task deliver`
     work on one of the run's tasks (with none named, only in a chat that holds a task: else the command takes whatever task is open); a task named with `--from` is one of them too; a `--session-id`

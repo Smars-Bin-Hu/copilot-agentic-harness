@@ -307,7 +307,7 @@ def line_of(entry: Dict[str, Any], root: Optional[Path] = None, why: str = "") -
         if why:
             text = f"{text} {core_messages.text(WHY[why])}"
             if entry["task"]:
-                text = f"{text} {core_messages.text('super.follow.why.untold', task=entry['task'])}"
+                text += " " + core_messages.text("super.follow.why.untold", task=entry["task"])
     else:
         text = core_messages.text("super.follow.line.dropped", **values)
     return supercontext._line(KIND, text=text, end=end, task=entry["task"], on=str(entry.get("on") or ""), connection=values["connection"])

@@ -536,7 +536,7 @@ def _runs(output: str, names: Optional[List[str]], kinds: Optional[Dict[str, Any
                 dropped += 1
                 continue
             run.update(at=_printable(at, NAME_CHARS), what=what, ref=ref, note=_printable(item.get("note"), NOTE_CHARS), by=_printable(item.get("by"), NAME_CHARS),
-                       quiet=item.get("quiet") is True, final=item.get("final") is True)
+                       quiet=item.get("quiet") is True, final=item.get("final") is True, lasts=item.get("lasts") is True)
         runs.append(run)
     runs.sort(key=(lambda run: _age(run["id"])) if kinds is None else (lambda run: (run["at"], run["id"])))  # ids of several kinds have no order: the time is the order
     return why, runs, dropped
@@ -646,7 +646,8 @@ def advance(state: Dict[str, Any], result: Dict[str, Any], keep: int, now: float
     another server (`where`) starts the row again, as its first round did.
 
     A run that says `quiet` is marked and never given; one that says `final` is given by the first round too. Where the answer is not filtered by the names (`open`), only the runs of a name that
-    was added since the last good round are marked and not given."""
+    was added since the last good round are marked and not given. One that says `lasts` is a state, not an occurrence: when a good round no longer returns it, it is forgotten, so that it is
+    new when it comes back (a work item that is sent back)."""
     state["looked_at"] = now
     if not result.get("ok"):
         state["fails"] = int(state.get("fails") or 0) + 1
@@ -654,14 +655,17 @@ def advance(state: Dict[str, Any], result: Dict[str, Any], keep: int, now: float
         return []
     state.update(fails=0, why="", detail="", dropped=result.get("dropped", 0), full=bool(result.get("full")))
     if result.get("where") and state.get("where") not in (None, result["where"]):
-        for old in ("baseline_at", "seen", "names", "floor"):
+        for old in ("baseline_at", "seen", "names", "floor", "floor_at", "lasting"):
             state.pop(old, None)
     state["where"] = result.get("where") or state.get("where")
-    known = [str(one) for one in state.get("seen") or []]  # the newest first
+    there = {run["id"] for run in result.get("runs") or []}
+    cut = bool(result.get("full") or result.get("dropped"))  # a dropped object took a place of the `limit` too
+    ended = set() if cut else {str(one) for one in state.get("lasting") or []} - there
+    known = [str(one) for one in state.get("seen") or [] if str(one) not in ended]  # the newest first
     seen = set(known)
     watched = state.get("names")
     listed = {name.casefold() for name in result.get("names") or []}
-    floor = str(state.get("floor") or "")
+    floor, floor_at = str(state.get("floor") or ""), str(state.get("floor_at") or "")
     new: List[Dict[str, Any]] = []
     current: List[str] = []  # from old to new
     for run in result.get("runs") or []:
@@ -671,13 +675,20 @@ def advance(state: Dict[str, Any], result: Dict[str, Any], keep: int, now: float
         current.append(ident)
         name = run["name"].casefold()
         added = watched is not None and name not in watched and (not result.get("open") or name in listed)
-        slid_in = floor.isdecimal() and ident.isdecimal() and _age(ident) < _age(floor)  # other ids have no order to go by
+        if ident.isdecimal():
+            slid_in = floor.isdecimal() and _age(ident) < _age(floor)
+        else:
+            slid_in = bool(floor_at) and run["at"] < floor_at  # other ids have no order to go by: their time has
         if ident not in seen and not added and not slid_in and not run.get("quiet"):
             new.append(run)
     here = set(current)
     state["seen"] = (current[::-1] + [one for one in known if one not in here])[: max(keep, len(current))]  # what the query still returns is never forgotten
     state["names"] = [name.casefold() for name in result.get("names") or []]
-    state["floor"] = current[0] if current and (result.get("full") or result.get("dropped")) else ""  # a dropped object took a place of the `limit` too
+    state["floor"] = current[0] if current and cut else ""
+    state["floor_at"] = min(run["at"] for run in result["runs"]) if current and result.get("open") and result.get("full") else ""
+    lasting = [run["id"] for run in result.get("runs") or [] if run.get("lasts")]
+    if not cut or lasting:
+        state["lasting"] = lasting if not cut else sorted({*(state.get("lasting") or []), *lasting})
     if not state.get("baseline_at"):
         state["baseline_at"] = now
         return [run for run in new if run.get("final")]

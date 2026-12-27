@@ -69,7 +69,7 @@ class OnWorkTests(HarnessTestCase):
 class PageTests(unittest.TestCase):
     def test_the_line_is_a_node_of_the_top_bar_and_the_press_shows_at_once(self) -> None:
         board = source("board.js")
-        self.assertIn('h("div", {class: "lb-top br-top"}, home, sysMark, h("span", {class: "grow"}), superBtn, shiftLine, shift)', board)
+        self.assertIn('h("div", {class: "lb-top br-top"}, home, sysMark, h("span", {class: "grow"}), auto && auto.button, superBtn, shiftLine, shift)', board)
         self.assertNotIn('shift-said', board)
         self.assertIn('lineBusy(shiftCount, opts.only);  // at once, unless the board holds the press first', board)  # does not depend on a hold
         self.assertIn("RING_MS = 5000", board)  # the Undo ring: 5 s

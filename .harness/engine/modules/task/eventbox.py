@@ -320,7 +320,7 @@ class EventBox:
             if looked is not None and hours.open and looked >= hours.since and 0 <= moment - looked < pace:
                 waits.append(min(looked + pace - moment, hours.change - moment))
                 continue
-            late = not hours.open or looked is None or looked < hours.since or not 0 <= moment - looked <= 2 * pace  # the board was not looking (closed, asleep, or outside the hours) when it failed
+            late = not watches.own(row["source"]) and (not hours.open or looked is None or looked < hours.since or not 0 <= moment - looked <= 2 * pace)  # the board was not looking (closed, asleep, or outside the hours) when it failed. A source with hours of its own holds the person's own work: what came at night is news in the morning
             if not sources.watch_of(self.root, row["source"], watches.declared.get(row["source"]) or {})["on"]:  # switched off while this round ran
                 continue
             try:
@@ -431,7 +431,7 @@ class EventBox:
             watches = Watches(self.root)
             with self._mutex:
                 unstarted = {one.get("source", "") for one in self._data["events"] if one.get("state") in ("new", "start")}
-            closed = {source for source in unstarted if watches.of(source)["on"] and not watches.hours(source, now).open}
+            closed = {source for source in unstarted if not watches.own(source) and watches.of(source)["on"] and not watches.hours(source, now).open}  # a source with hours of its own goes on when they open again
             if closed:
                 self._close(now, closed)
             if self._new:

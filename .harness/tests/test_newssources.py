@@ -174,6 +174,28 @@ class Rows(NewsCase):
         self.assertEqual([one["id"] for one in sources.advance(state, later, 500, 2.0)], ["e"])
         self.assertIn("d", state["seen"])
 
+    def test_a_state_that_ended_and_came_back_is_news_again(self) -> None:
+        state: Dict[str, Any] = {}
+
+        def round_of(*objects: Dict[str, Any]) -> List[str]:
+            return [one["id"] for one in sources.advance(state, sources.look(self.root, self.news_row(), Runner(list(objects))), 500, 1.0)]
+
+        sent = news("a7", "comment", "7", lasts=True)
+        round_of()
+        self.assertEqual((round_of(sent, news("c1")), round_of(sent, news("c1"))), (["a7", "c1"], []))
+        self.assertEqual(sources.advance(state, {"ok": False, "why": "sources.run", "runs": []}, 500, 1.0), [])
+        self.assertEqual(round_of(sent, news("c1")), [], "a failed look ends nothing")
+        self.assertEqual(round_of(), [])
+        self.assertEqual(round_of(sent, news("c1")), ["a7"], "sent back; the comment is the old one")
+
+    def test_what_a_cut_answer_left_out_is_not_news_when_it_slides_in(self) -> None:
+        self.make(dict(SPEC, limit=2))
+        state: Dict[str, Any] = {}
+        look = lambda *objects: sources.look(self.root, self.news_row(), Runner(list(objects)))  # noqa: E731
+        new, middle, old = (news(ident, at=f"2026-12-2{day}T10:00:00Z") for ident, day in (("n", 4), ("m", 3), ("o", 2)))
+        sources.advance(state, look(new, middle), 500, 1.0)
+        self.assertEqual(sources.advance(state, look(middle, old), 500, 2.0), [])
+
     def test_a_name_added_starts_from_now_and_the_others_are_not_filtered(self) -> None:
         state: Dict[str, Any] = {}
         sources.advance(state, sources.look(self.root, self.news_row(), Runner([])), 500, 1.0)
@@ -241,7 +263,20 @@ class Switches(NewsCase):
         self.clock.now = datetime(2026, 12, 24, 19).timestamp()
         self.assertEqual(self.box.waiting(), [])
         self.box.follow()
-        self.assertEqual((self.rows()[0]["state"], self.rows()[0]["why"]), ("held", "hours"))
+        self.assertEqual(self.rows()[0]["state"], "new")  # the person's own work is not put aside for the night
+        self.clock.now = datetime(2026, 12, 25, 8, 1).timestamp()
+        self.assertEqual([one["name"] for one in self.box.waiting()], ["300118"])
+
+    def test_what_came_at_night_is_asked_in_the_morning(self) -> None:
+        self.turn_on()
+        self.clock.now = datetime(2026, 12, 24, 19).timestamp()
+        self.box.look()
+        self.out.append(news("night"))
+        self.both.news.output = json.dumps(self.out)
+        self.clock.now = datetime(2026, 12, 26, 8, 1).timestamp()  # two nights and a day with the board asleep
+        self.box.look()
+        self.assertEqual([(row["state"], row["why"]) for row in self.rows()], [("new", "")])
+        self.assertEqual(len(self.box.waiting()), 1)
 
     def test_the_switch_needs_a_connection_and_not_the_watch_list(self) -> None:
         (self.company / "tools" / "watch.json").unlink()

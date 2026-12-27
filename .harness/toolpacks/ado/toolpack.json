@@ -191,6 +191,7 @@
       "kinds": {
         "assigned": {
           "label": "Work item",
+          "follow": "item",
           "says": "assigned to you",
           "icon": "ticket",
           "kind": "qa",
@@ -206,6 +207,7 @@
         },
         "comment": {
           "label": "Work item",
+          "follow": "item",
           "says": "new comment",
           "icon": "comment",
           "kind": "qa",
@@ -220,6 +222,7 @@
         },
         "pr": {
           "label": "Pull request",
+          "follow": "pr",
           "says": "review",
           "icon": "pr",
           "kind": "qa",

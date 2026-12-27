@@ -11,7 +11,8 @@ The file is `loops.json` of the home (code-owned; only open loops are kept, clos
 `worked` is true once the task was seen to work after the loop opened.
 
 A loop with `wait: outside` (something the board does not hold: `on` = `<form>:<number>`, `source`, `connection`) is looked at by `superfollow.Watcher`; it also has `seen` (the state of `sources.advance`), `next`, `ends`,
-`looks` (good looks so far) and `failed` (the last look failed), and `task` may be "". The file may hold `wake`: follow-ups that ended and are still to be told (`superfollow.step` takes them, `drop_wakes` removes them).
+`looks` (good looks so far) and `failed` (the last look failed), and `task` may be "". The file may hold `wake`: follow-ups that ended and are still to be told (`superfollow.step` takes them, `drop_wakes` removes them),
+and `told`: the things whose news ended a follow-up and when it happened, so that the event watch does not tell the same news a second time (`covers`).
 With a `waker` set (the board's super agent) a `done` follow-up that ends goes there instead of giving its centre line.
 
 Rules:
@@ -109,6 +110,7 @@ class Loops:
         self.next = 1
         self.outbox: List[Dict[str, str]] = []  # centre lines waiting for `check`: {task, why, since, said}
         self.woke: List[Dict[str, Any]] = []  # follow-ups that ended and are not told yet (see the head)
+        self.told: Dict[str, str] = {}  # the outside things whose news ended a follow-up, and when that news happened: `covers`
         self.waker: Optional[Callable[[], Any]] = None  # the super agent: called (with no lock) when `woke` grows
         self.watcher: Optional[Callable[[], Any]] = None  # called (with no lock) when an outside follow-up opens
         self._loaded = False
@@ -135,6 +137,8 @@ class Loops:
                 self.items.append(loop)
         woke = found.get("wake")
         self.woke = [dict(one) for one in woke if isinstance(one, dict) and isinstance(one.get("id"), str) and isinstance(one.get("end"), str)] if isinstance(woke, list) else []
+        told = found.get("told")
+        self.told = {key: one for key, one in told.items() if isinstance(one, str)} if isinstance(told, dict) else {}
         number = found.get("next")
         self.next = number if isinstance(number, int) and number > 0 else 1
         for one in self.items:  # a number never goes back, whatever the file says
@@ -143,7 +147,7 @@ class Loops:
 
     def _save(self) -> None:
         self.version += 1
-        done = superhome.write_json(self.root, FILE, {"format": FORMAT, "next": self.next, "loops": self.items, **({"wake": self.woke} if self.woke else {})})
+        done = superhome.write_json(self.root, FILE, {"format": FORMAT, "next": self.next, "loops": self.items, **({"wake": self.woke} if self.woke else {}), **({"told": self.told} if self.told else {})})
         if not done.ok:
             self.lost += 1
 
@@ -264,9 +268,29 @@ class Loops:
                 return False
             self._end(loop, moment, "closed", why=end)
             self._wake(loop, moment, end, **facts)
+            if end == "news" and loop["wait"] == "outside":
+                key = "|".join((loop["source"], loop["connection"], loop["on"]))
+                self.told.pop(key, None)
+                self.told[key] = str(facts.get("happened") or stamp(moment))
+                for old in list(self.told)[:-MAX_OPEN]:
+                    del self.told[old]
             self._save()
         self._call(self.waker)
         return True
+
+    def covers(self, source: str, connection: str, on: str, at: str) -> Optional[str]:
+        """Is this news of an outside thing (seen by the event watch) told by a follow-up? The id of the open one it ends, "" when one that has ended told it already, None: no. News from before the follow-up is not its news."""
+        when = supernotes.when(at)
+        if when is None:
+            return None
+        with self.lock:
+            self._load()
+            for one in self.items:
+                if one["wait"] == "outside" and (one["source"], one["connection"], one["on"]) == (source, connection, on):
+                    opened = supernotes.when(one["opened"])
+                    return one["id"] if opened is not None and when >= opened else None
+            told = supernotes.when(self.told.get("|".join((source, connection, on)), ""))
+            return "" if told is not None and when <= told else None
 
     def _wake(self, loop: Dict[str, Any], moment: datetime, end: str, **facts: Any) -> None:
         entry = {"id": loop["id"], "wait": loop["wait"], "task": loop["task"], "end": end, "at": stamp(moment), "turn": ""}

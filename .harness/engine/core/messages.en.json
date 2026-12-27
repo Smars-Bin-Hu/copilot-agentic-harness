@@ -5091,6 +5091,7 @@
   "events.why.queued": "The limit of unattended tasks at once is reached: it starts when one of them ends.",
   "events.why.hours": "The watch hours ended before it started. Start opens the task.",
   "events.why.late": "It failed while the board was not watching: outside the watch hours, or with the computer asleep or the board closed. Start opens the task.",
+  "events.why.followed": "You follow it: Super tells you in its chat.",
   "events.out.new": "Waits for Super",
   "events.out.queued": "Queued",
   "events.out.opening": "Opening",

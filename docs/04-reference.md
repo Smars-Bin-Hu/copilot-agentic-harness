@@ -294,6 +294,9 @@ There is no key for the autorun spend limit and none for parallel autorun (`auto
 | events.json | `at_once` | Unattended tasks running at the same time. Later ones queue and start when one ends |
 | events.json | `run_minutes` | How long one unattended run may take, from the moment the board opens its chat. After it every call is refused |
 | events.json | `refusals` | Refused calls in one unattended run before every call is refused |
+| events.json | `sources` | The settings of a source with a switch of its own (Azure DevOps), by `<pack>/<source>`: `on`, `from`, `to`, `every_seconds`. Empty as shipped: off, with the hours and the pace its tool pack declares |
+| events.json | `follow_every_seconds` | How often a follow-up of something outside the board (a ticket, a pull request, a run) is looked at |
+| events.json | `follow_days` | After so many days without news such a follow-up ends, and you are told |
 | events.json | `list_keep` | Event rows kept. A row that is not settled is never dropped |
 | events.json | `seen_keep` | Run ids kept for each row of the watch list, so a run is reported once |
 

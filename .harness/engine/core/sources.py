@@ -195,9 +195,9 @@ def _follow_ok(follow: Any) -> bool:
 
 
 def _kind_ok(key: str, one: Any, skills: Dict[str, Path]) -> bool:
-    if not _KIND_KEY.fullmatch(key) or not isinstance(one, dict) or set(one) - {"label", "says", "icon", "kind", "playbooks", "ask", "goal"}:
+    if not _KIND_KEY.fullmatch(key) or not isinstance(one, dict) or set(one) - {"label", "says", "icon", "kind", "playbooks", "ask", "goal", "follow"}:
         return False
-    if not all(isinstance(one.get(field), str) and one[field].strip() for field in ("label", "goal")) or not all(isinstance(one.get(field, ""), str) for field in ("says", "icon")):
+    if not all(isinstance(one.get(field), str) and one[field].strip() for field in ("label", "goal")) or not all(isinstance(one.get(field, ""), str) for field in ("says", "icon", "follow")):
         return False
     playbooks = one.get("playbooks")
     return one.get("kind") in tasks.KINDS and isinstance(playbooks, list) and bool(playbooks) and all(isinstance(each, str) and each in skills for each in playbooks) and _commands_ok(one.get("ask"))

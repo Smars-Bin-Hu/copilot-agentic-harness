@@ -341,6 +341,7 @@ class EventBox:
         watches = watches or Watches(self.root)
         spec = watches.declared.get(row["source"]) or {}
         today = watches.day(row["source"], now)
+        ended: Dict[str, List[Dict[str, Any]]] = {}  # follow-ups this round's news ends
         with self._state() as data:
             state = data["rows"].setdefault(row["key"], {})
             runs = sources.advance(state, result, settings["seen_keep"], now)
@@ -355,12 +356,23 @@ class EventBox:
                 name = run["name"].casefold()
                 found[name] = found.get(name, 0) + 1
                 counts[1][name] = counts[1].get(name, 0) + 1
-                self._add(data, row, spec, run, now, late, today)
+                loop = self._followed(row, spec, run)
+                if loop:
+                    ended.setdefault(loop, []).append(run)
+                self._add(data, row, spec, run, now, late, today, loop is not None)
             state["today"] = counts
             state["recent"] = (list(state.get("recent") or []) + [found])[-LOOKS_KEPT:]
             self._trim(data, settings["list_keep"], now, watches)
+        for loop, news in ended.items():  # outside the lock: it wakes Super
+            self.board.brain.loops.finish(loop, self.board.brain.loops.now(), "news", count=len(news), whats=sorted({one["what"] for one in news}), happened=max(one["at"] for one in news))
 
-    def _add(self, data: Dict[str, Any], row: Dict[str, Any], spec: Dict[str, Any], run: Dict[str, Any], now: float, late: bool, today: str) -> None:
+    def _followed(self, row: Dict[str, Any], spec: Dict[str, Any], run: Dict[str, Any]) -> Optional[str]:
+        """`Loops.covers` for an object whose kind says how a follow-up names it (`follow`): the person asked for this news, so the follow-up tells it, once."""
+        form = ((spec.get("kinds") or {}).get(run.get("what")) or {}).get("follow")
+        book = getattr(self.board.brain, "loops", None)
+        return book.covers(row["source"], row["connection"], f"{form}:{run['ref']}", run["at"]) if form and hasattr(book, "covers") else None
+
+    def _add(self, data: Dict[str, Any], row: Dict[str, Any], spec: Dict[str, Any], run: Dict[str, Any], now: float, late: bool, today: str, followed: bool = False) -> None:
         key = f"{row['key']}|{run['name'].casefold()}"
         kind = (spec.get("kinds") or {}).get(run.get("what"))
         task = kind if kind is not None else spec
@@ -384,7 +396,7 @@ class EventBox:
             "id": f"e-{number:06d}", "key": key, "source": row["source"], "label": str(spec.get("label") or row["source"]), "connection": row["connection"], "env": row["env"],
             "name": run["name"], "domain": row["domain"], "kind": str(task.get("kind") or ""), "playbooks": list(task.get("playbooks") or []),
             "run": run["id"], "at": run["at"], "step": run["step"], "message": run["message"], "seen_at": now, "day": today,
-            "state": "notify" if late else "new", "count": 1, "choice": "", "playbook": "", "reason": "", "by": "", "why": "late" if late else "", "error": "",
+            "state": "ignore" if followed else "notify" if late else "new", "count": 1, "choice": "", "playbook": "", "reason": "", "by": "", "why": "followed" if followed else "late" if late else "", "error": "",
             "turn": "", "asked_day": "", "session": "", "task": "", "planned": "", "claimed_at": 0, "deadline": 0, "changed_at": now, **extra,
         })
 

@@ -5091,6 +5091,7 @@
   "events.why.queued": "同时运行的无人任务已到上限：其中一个结束后它自动开始。",
   "events.why.hours": "监视时段结束时它还没有启动。点 Start 开任务。",
   "events.why.late": "它失败时看板没有在监视：在监视时段之外，或电脑睡眠、看板没开。点 Start 开任务。",
+  "events.why.followed": "你在跟进它：Super 会在聊天里告诉你。",
   "events.out.new": "等 Super",
   "events.out.queued": "排队中",
   "events.out.opening": "正在开",

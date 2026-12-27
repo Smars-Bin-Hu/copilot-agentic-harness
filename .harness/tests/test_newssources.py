@@ -6,14 +6,14 @@ from __future__ import annotations
 import base64
 import json
 import unittest
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from test_eventbox import NOON, BoxCase
 from test_sources import Runner, run
 
 from core import sources, toolpacks
-from modules.task import eventbox, eventpage, superevents
+from modules.task import eventbox, eventpage, superevents, superloops
 
 NEWS = "fakenews/news"
 KIND = {
@@ -308,6 +308,51 @@ class Events(NewsCase):
         self.arrive(news("c-2"))
         (row,) = self.rows()
         self.assertEqual((row["name"], row["count"], row["what"], row["ref"], row["author"], row["by"]), ("300118", 2, "comment", "300118", "Ana Dev", ""))
+
+    def followed(self, opened: float) -> Any:
+        self.make({**SPEC, "kinds": {what: ({**one, "follow": "item"} if what == "comment" else one) for what, one in SPEC["kinds"].items()}})
+        book = superloops.Loops(self.root, lambda: datetime.fromtimestamp(self.clock.now, timezone.utc))
+        self.board.brain.loops = book
+        moment, self.clock.now = self.clock.now, opened
+        self.assertTrue(book.open_outside("fix-a", "item:300118", NEWS, "work")["ok"])
+        self.clock.now = moment
+        return book
+
+    def at(self, moment: float) -> str:
+        return datetime.fromtimestamp(moment, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def test_news_of_a_followed_thing_ends_the_follow_up_and_is_told_once(self) -> None:
+        book = self.followed(self.clock.now)
+        self.arrive({**news("c-1"), "at": self.at(self.clock.now + 60)})
+        (row,) = self.rows()
+        self.assertEqual((row["state"], row["why"]), ("ignore", "followed"))  # Super is not asked about it a second time
+        self.assertEqual(self.box.waiting(), [])
+        (told,) = book.wakes()
+        self.assertEqual((told["end"], told["on"], told["task"], told["whats"], told["count"]), ("news", "item:300118", "fix-a", ["comment"], 1))
+        self.assertEqual(book.outside(), [])
+
+    def test_news_the_follow_up_told_first_is_not_told_again_but_later_news_is(self) -> None:
+        start = self.clock.now
+        book = self.followed(start)
+        book.finish(book.outside()[0]["id"], book.now(), "news", count=1, whats=["comment"], happened=self.at(start + 60))
+        self.board.brain.loops = superloops.Loops(self.root, book.now)  # the board was restarted
+        self.assertEqual(self.board.brain.loops.covers(NEWS, "work", "item:300118", self.at(start + 60)), "")
+        self.assertIsNone(self.board.brain.loops.covers(NEWS, "work", "item:300118", self.at(start + 61)))
+        self.assertIsNone(self.board.brain.loops.covers(NEWS, "other", "item:300118", self.at(start + 60)))
+        self.arrive({**news("c-1"), "at": self.at(start + 60)})
+        self.assertEqual([row["state"] for row in self.rows()], ["ignore"])
+
+    def test_news_from_before_the_follow_up_goes_the_normal_way(self) -> None:
+        book = self.followed(self.clock.now + 600)
+        self.arrive({**news("c-1"), "at": self.at(self.clock.now + 60)})
+        self.assertEqual([row["state"] for row in self.rows()], ["new"])
+        self.assertEqual((len(book.outside()), book.wakes()), (1, []))
+
+    def test_a_kind_without_follow_goes_the_normal_way(self) -> None:
+        book = self.followed(self.clock.now)
+        self.arrive({**news("r-1", what="run"), "at": self.at(self.clock.now + 60)})
+        self.assertEqual([row["state"] for row in self.rows()], ["new"])
+        self.assertEqual(book.wakes(), [])
 
     def test_the_first_message_of_each_kind(self) -> None:
         self.policy(tasks_per_day=9, at_once=9)

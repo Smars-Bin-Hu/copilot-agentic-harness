@@ -49,11 +49,13 @@ class World:
         self.items = {  # number -> (last changed by, days ago)
             300118: (ANA, 1), 300119: (ME, 2), 300120: (ANA, 30)}
         self.comments = {300118: [said(16, ANA, 3), said(17, ANA, 1), said(18, ME, 0.5), said(19, BEN, 0.2, isDeleted=True)], 300119: [said(5, ME)], 300120: [said(9, ANA, 30)]}
+        given = {"System.AssignedTo": {"newValue": ME}, "System.ChangedDate": {"newValue": ago(4)}}
         self.updates = {300118: [{"rev": 1, "revisedBy": ANA, "fields": {"System.State": {"newValue": "New"}}},
                                  {"rev": 2, "revisedBy": ME, "fields": {"System.State": {"oldValue": "New", "newValue": "Active"}, "System.ChangedDate": {"newValue": ago(3)}}},
                                  {"rev": 3, "revisedBy": ANA, "revisedDate": "9999-01-01T00:00:00Z", "fields": {"System.State": {"oldValue": "Active", "newValue": "Closed"}, "System.ChangedDate": {"newValue": ago(2)}}},
                                  {"rev": 4, "revisedBy": BEN, "fields": {"System.AssignedTo": {"oldValue": ANA, "newValue": BEN}, "System.ChangedDate": {"newValue": ago(1)}}},
-                                 {"rev": 5, "revisedBy": BEN, "fields": {"System.Tags": {"newValue": "x"}}}]}
+                                 {"rev": 5, "revisedBy": BEN, "fields": {"System.Tags": {"newValue": "x"}}}],
+                        300119: [{"rev": 1, "revisedBy": ME, "fields": given}]}
         self.prs = {482: {"pullRequestId": 482, "status": "active", "createdBy": ME, "creationDate": ago(5), "repository": {"id": "r-orders"},
                           "reviewers": [{**ANA, "vote": -5}, {**BEN, "vote": 0}, {**ME, "vote": 10}, {"id": "44444444-dddd", "displayName": "Team", "isContainer": True, "vote": 10}]},
                     483: {"pullRequestId": 483, "status": "active", "createdBy": ANA, "creationDate": ago(5), "repository": {"id": "r-orders"}, "reviewers": []}}
@@ -175,13 +177,26 @@ class Look(NewsCase):
         found = self.news()
         self.assertEqual(set(found), {"a300118", "a300119", "a300120", "c300118-16", "c300118-17", "p482-100-1", "p482-100-2", "v482-11111111-waiting-for-the-author", "r9120"})
         self.assertEqual({key: found["a300118"][key] for key in ("name", "what", "ref", "by", "quiet", "final")}, {"name": "300118", "what": "assigned", "ref": "300118", "by": "Ana Dev", "quiet": False, "final": False})
-        self.assertTrue(found["a300119"]["quiet"], "I changed it last")
+        self.assertTrue(found["a300119"]["quiet"], "I took it myself")
         self.assertEqual(found["c300118-17"]["what"], "comment", "by somebody else: not mine, not the deleted one")
         self.assertEqual((found["p482-100-2"]["name"], found["p482-100-2"]["what"], found["p482-100-2"]["ref"]), ("PR 482", "pr", "482"), "no system comment, no deleted one, not mine")
         self.assertEqual(found["v482-11111111-waiting-for-the-author"]["note"], "waiting for the author")
         self.assertEqual((found["r9120"]["name"], found["r9120"]["what"], found["r9120"]["note"], found["r9120"]["final"]), ("orders-ci", "run", "main", False))
-        # connectionData, the item query, the items, comments of the one item that changed lately and has any by others (300118, 300119), the pull requests, threads of mine, the failed runs
-        self.assertEqual(len(self.world.seen), 8, self.world.seen)
+        # connectionData, the item query, the items, comments of the one item that changed lately and has any by others (300118, 300119), the pull requests, threads of mine, the failed runs; the history of the one I changed last
+        self.assertEqual(len(self.world.seen), 9, self.world.seen)
+
+    def test_a_ticket_given_to_me_is_news_though_i_changed_it_since(self) -> None:
+        self.world.updates[300119] = [{"rev": 1, "revisedBy": ANA, "fields": {"System.State": {"newValue": "New"}}},
+                                      {"rev": 2, "revisedBy": BEN, "fields": {"System.AssignedTo": {"newValue": ME}, "System.ChangedDate": {"newValue": ago(1)}}},
+                                      {"rev": 3, "revisedBy": ME, "fields": {"System.CommentCount": {"newValue": 1}}}]
+        row = self.news()["a300119"]
+        self.assertEqual((row["quiet"], row["by"], row["at"][:10]), (False, "Ben Lee", ago(1)[:10]))
+        self.world.updates[300119].append({"rev": 4, "revisedBy": ME, "fields": {"System.AssignedTo": {"newValue": ME}, "System.ChangedDate": {"newValue": ago(0)}}})
+        self.assertTrue(self.news()["a300119"]["quiet"])
+        self.world.items[300119] = (ME, 30)  # older than the days looked back: its history is not asked for
+        self.world.seen.clear()
+        self.assertTrue(self.news()["a300119"]["quiet"])
+        self.assertFalse([one for one in self.world.seen if "updates" in str(one)])
 
     def test_a_named_pipeline_is_looked_at_whoever_asked(self) -> None:
         found = self.news("--pipeline", "Nightly load")

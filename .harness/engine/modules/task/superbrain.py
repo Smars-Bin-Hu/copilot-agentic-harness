@@ -340,6 +340,7 @@ class Brain:
         self.retry_at = 0.0  # time.time() before which an error is not tried again (memory only)
         self.release: Optional[Callable[[], Any]] = None  # presses what is held and due (`superrun.Runner.release`); None: nothing is held
         self.holding: Optional[Callable[[], bool]] = None  # something is held (`superrun.Runner.waiting`): the thread looks again until it is pressed or taken back
+        self.opened_for_follow = False  # a follow-up that ended opened Super: it is not tried a second time for the same one
         self.follower: Optional[superfollow.Watcher] = None  # looks at the outside follow-ups
         self._loops: Optional[Any] = None
         self.threaded_follow = threaded

@@ -374,7 +374,9 @@ class TurnTests(Case):
                     self.brain.tick()
             elif how == "closed":
                 self.brain.power.state = "off"
-                self.brain.tick()
+                with mock.patch.object(self.brain.power, "open"):  # it does not open
+                    self.brain.tick()
+                    self.brain.tick()
                 self.brain.power.state = "on"
             else:
                 self.brain.tick()
@@ -382,6 +384,46 @@ class TurnTests(Case):
             self.brain.tick()
             self.assertEqual((len(self.lines()) - before, self.loops.wakes()), (1, []), how)
         self.assertEqual(len(self.link.sent), 1)  # only the turn that failed was ever sent
+
+    def test_a_closed_super_is_opened_once_and_told_when_it_is_open(self) -> None:
+        self.follow(task=A)
+        self.arrive()
+        self.brain.power.state = "off"
+        with mock.patch.object(self.brain.power, "open", side_effect=lambda: setattr(self.brain.power, "state", "opening")) as opened:
+            self.brain.tick()
+            self.brain.tick()
+        self.assertEqual((opened.call_count, self.link.sent, self.lines(), len(self.loops.wakes())), (1, [], [], 1))
+        self.brain.power.state = "on"
+        self.brain.tick()
+        self.assertEqual(len(self.link.sent), 1)
+
+    def test_the_line_says_when_the_task_was_not_told(self) -> None:
+        self.follow(task=A)
+        self.arrive()
+        with mock.patch.object(superbrain, "limit_of", return_value=0.0):
+            self.brain.power.state = "off"
+            with mock.patch.object(self.brain.power, "open") as opened:
+                self.brain.tick()
+            self.brain.power.state = "on"
+        self.assertEqual(opened.call_count, 0)  # nothing left to spend: not opened for nothing
+        self.assertIn(A, self.lines()[0]["text"])
+
+    def test_two_things_with_news_for_one_task_are_one_send_with_both(self) -> None:
+        self.follow(task=A)
+        self.follow("pr:4", task=A)
+        self.arrive()
+        self.brain.tick()
+        self.answer()
+        (call,) = self.pressed()
+        self.assertIn("item 300118", call["body"]["text"])
+        self.assertIn("pr 4", call["body"]["text"])
+
+    def test_a_full_list_of_the_agents_does_not_crowd_the_send_out(self) -> None:
+        self.follow(task=A)
+        self.arrive()
+        self.brain.tick()
+        self.answer([{"kind": "action", "task": B, "action": "close"}] * 12)
+        self.assertEqual([one["body"]["task"] for one in self.pressed()], [A])
 
     def test_asleep_it_waits(self) -> None:
         self.follow()
@@ -429,7 +471,9 @@ class TaskTests(Case):
         self.loops.open_follow(A, "done", "", "c-1")
         self.stopped()
         self.brain.power.state = "off"
-        self.brain.tick()
+        with mock.patch.object(self.brain.power, "open"):  # it does not open
+            self.brain.tick()
+            self.brain.tick()
         found: List[Any] = []
         self.loops.check({"mates": [{"task": A, "state": "you"}], "items": []}, lambda *one: found.append(one))
         self.assertEqual([(one[0], one[1], one[3]) for one in found], [(A, supernotes.LOOP_KINDS[1], "Columns renamed.")])
@@ -438,7 +482,9 @@ class TaskTests(Case):
         self.loops.open_follow(A, "done", "", "c-1")
         self.stopped()
         self.brain.power.state = "off"
-        self.brain.tick()
+        with mock.patch.object(self.brain.power, "open"):  # it does not open
+            self.brain.tick()
+            self.brain.tick()
         self.start()
         found: List[Any] = []
         for _ in range(2):

@@ -96,29 +96,47 @@ def my_items(ado, me: dict, since: str) -> list:
         return out
     for row in listed(m.work_rows(ado, ids, "System.ChangedBy,System.ChangedDate,System.CommentCount")):
         fields, number = row.get("fields") or {}, row["id"]
-        by = fields.get("System.ChangedBy")
-        out.append(one(f"a{number}", str(number), "assigned", number, fields.get("System.ChangedDate"), by, quiet=is_me(me, by), lasts=True))
+        by, at, mine = fields.get("System.ChangedBy"), fields.get("System.ChangedDate"), False
+        if is_me(me, by):  # the last change is mine, which is not who gave it to me: a comment of mine on a new ticket must not hide it
+            if stamp(at) >= since:
+                by, at = assigned_by(ado, number) or (by, at)
+            mine = is_me(me, by)
+        out.append(one(f"a{number}", str(number), "assigned", number, at, by, quiet=mine, lasts=True))
         if fields.get("System.CommentCount") and stamp(fields.get("System.ChangedDate")) >= since:
             out += [comment_news(number, comment) for comment in comments_by_others(ado, me, number) if stamp(comment.get("createdDate")) >= since]  # all of them: with the newest only, an old one would look new when a newer one is deleted
     return out
 
 
-def item_changes(ado, me: dict, number) -> list:
-    """Every change of State or of the assignee that somebody else made."""
-    out, skip = [], 0
+def every_update(ado, number) -> list:
+    out = []
     while True:
-        rows = listed(m.update_rows(ado, number, skip))
-        for row in rows:
-            fields = row.get("fields") or {}
-            state, assigned = fields.get("System.State"), fields.get("System.AssignedTo")
-            if row.get("rev") == 1 or not (state or assigned) or is_me(me, row.get("revisedBy")):  # rev 1 is the creation, not a change
-                continue
-            note = f"{state.get('oldValue', '')} -> {state.get('newValue', '')}" if state else ""
-            at = (fields.get("System.ChangedDate") or {}).get("newValue") or row.get("revisedDate")  # revisedDate of the latest revision is 9999-01-01
-            out.append(one(f"u{number}-{row['rev']}", str(number), "assigned" if assigned else "comment", number, at, row.get("revisedBy"), note))
+        rows = listed(m.update_rows(ado, number, len(out)))
+        out += rows
         if len(rows) < MOST:
             return out
-        skip += len(rows)
+
+
+def time_of(row: dict):
+    return ((row.get("fields") or {}).get("System.ChangedDate") or {}).get("newValue") or row.get("revisedDate")  # revisedDate of the latest revision is 9999-01-01
+
+
+def assigned_by(ado, number):
+    """(who, when) of the last change of the assignee, the creation too; None when the history shows none."""
+    rows = [row for row in every_update(ado, number) if (row.get("fields") or {}).get("System.AssignedTo")]
+    return (rows[-1].get("revisedBy"), time_of(rows[-1])) if rows else None
+
+
+def item_changes(ado, me: dict, number) -> list:
+    """Every change of State or of the assignee that somebody else made."""
+    out = []
+    for row in every_update(ado, number):
+        fields = row.get("fields") or {}
+        state, assigned = fields.get("System.State"), fields.get("System.AssignedTo")
+        if row.get("rev") == 1 or not (state or assigned) or is_me(me, row.get("revisedBy")):  # rev 1 is the creation, not a change
+            continue
+        note = f"{state.get('oldValue', '')} -> {state.get('newValue', '')}" if state else ""
+        out.append(one(f"u{number}-{row['rev']}", str(number), "assigned" if assigned else "comment", number, time_of(row), row.get("revisedBy"), note))
+    return out
 
 
 # --- pull requests -----------------------------------------------------------------------------------------------------------------------------------------

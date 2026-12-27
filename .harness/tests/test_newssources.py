@@ -289,6 +289,27 @@ class Switches(NewsCase):
         path.write_text(json.dumps(found), encoding="utf-8")
         self.assertEqual(self.box.switch(True, NEWS), {"ok": False, "why": "events.switch.no_connection"})
 
+    def test_a_start_that_waited_for_a_slot_waits_for_the_hours_too(self) -> None:
+        self.turn_on()
+        self.arrive(news("a"))
+        with self.box._state() as data:
+            data["events"][0].update(state="start", by="super")
+        self.clock.now = datetime(2026, 12, 24, 22, 15).timestamp()
+        self.assertIsNone(self.box._claim(self.clock.now))
+        self.clock.now = datetime(2026, 12, 25, 8, 1).timestamp()
+        self.assertEqual(self.box._claim(self.clock.now)[0]["state"], "claimed")
+
+    def test_on_again_after_off_is_a_first_look(self) -> None:
+        self.turn_on()
+        self.box.switch(False, NEWS)
+        self.out.append(news("while-off"))
+        self.both.news.output = json.dumps(self.out)
+        self.clock.now += 86400
+        self.turn_on()
+        self.assertEqual(self.rows(), [])
+        self.arrive(news("after"))
+        self.assertEqual(len(self.rows()), 1)
+
     def test_today_of_day_hours_is_the_calendar_day(self) -> None:
         self.policy(**{"from": "22:00", "to": "08:00"})
         self.turn_on()
@@ -363,6 +384,20 @@ class Events(NewsCase):
         self.arrive({**news("c-1"), "at": self.at(self.clock.now + 60)})
         self.arrive({**news("c-2"), "at": self.at(self.clock.now + 60)})
         self.assertEqual([(row["state"], row["why"], row["count"]) for row in self.rows()], [("new", "", 2)])
+
+    def test_a_comment_after_the_row_was_handled_is_told_again_and_a_run_that_fails_again_is_not(self) -> None:
+        self.make({**SPEC, "kinds": {what: ({**one, "follow": "item"} if what == "comment" else one) for what, one in SPEC["kinds"].items()}})
+        for state in ("done", "ignore", "dismissed"):
+            with self.subTest(state):
+                with self.box._state() as data:
+                    data["events"] = []
+                self.arrive(news(state + "1"), news(state + "r1", "run"))
+                with self.box._state() as data:
+                    for one in data["events"]:
+                        one.update(state=state, asked_day=one["day"])
+                self.arrive(news(state + "2"), news(state + "r2", "run"))
+                self.assertEqual(sorted((row["what"], row["state"], row["count"]) for row in self.rows()), [("comment", "notify", 2), ("run", state, 2)])
+                self.assertEqual(self.box.waiting(), [])  # told, not asked: no Credits
 
     def test_the_first_message_of_each_kind(self) -> None:
         self.policy(tasks_per_day=9, at_once=9)

@@ -2,7 +2,7 @@
 
   Watcher(root, book)      a thread that sleeps until the next outside follow-up (`superloops`, `wait: outside`) is due and does not exist while there is none. A look is `sources.look_at` and `sources.advance`;
                            the first one only marks what is there (but for a `final` result). News ends the follow-up (`news`), its time ends it (`expired`); a look that fails is tried again at the next normal time.
-  step(brain)              called by `Brain.tick`: what ended (`Loops.wakes`) is told in one turn of kind `follow`, or, with Super closed, no Credits left or a turn that failed, by one line made by code, once.
+  step(brain)              called by `Brain.tick`: what ended (`Loops.wakes`) is told in one turn of kind `follow`, or, with no Credits left, a Super that does not open or a turn that failed, by one line made by code, once.
                            While the host sleeps or is busy it waits.
   turn                     the mark, the head line of the digest and facts code read: ids, kinds, times and counts, never a title, a text or a name from outside; for a task also its brief and last turn, marked as data.
   after the answer         `superrun` (`kind: follow`) sends at most one `send` to the open task of a follow-up, held with Undo; for something outside code adds it (`passed_on`) and its words are `sentence` below. Anything else is a card.
@@ -306,6 +306,8 @@ def line_of(entry: Dict[str, Any], root: Optional[Path] = None, why: str = "") -
         text = core_messages.text("super.follow.line.news.result" if result else "super.follow.line.news.run" if run else "super.follow.line.news", n=int(entry.get("count") or 1), result=result, **values)
         if why:
             text = f"{text} {core_messages.text(WHY[why])}"
+            if entry["task"]:
+                text = f"{text} {core_messages.text('super.follow.why.untold', task=entry['task'])}"
     else:
         text = core_messages.text("super.follow.line.dropped", **values)
     return supercontext._line(KIND, text=text, end=end, task=entry["task"], on=str(entry.get("on") or ""), connection=values["connection"])
@@ -369,14 +371,21 @@ def _step(brain: Any) -> None:
     fresh = [one for one in fresh if one["end"] not in ("expired", "dropped")]
     if not fresh:
         return
-    if not brain.power.is_on():
-        tell(brain, fresh, "closed")
-        return
     with brain.lock:
         rec = brain.load()
         if brain.spent(rec) >= superbrain.limit_of(brain.root) + brain.extra_of(rec):
             tell(brain, fresh, "credits")
             return
+        if not brain.power.is_on():  # after a start of the board it is closed: opened as an event opens it (`EventBox._open_super`), once
+            if brain.power.state == "off":
+                if brain.opened_for_follow:
+                    brain.opened_for_follow = False
+                    tell(brain, fresh, "closed")
+                else:
+                    brain.opened_for_follow = True
+                    brain.power.open()
+            return
+        brain.opened_for_follow = False
         if rec["queued"] or brain.running(rec) or not brain.link.status().get("ready"):
             return  # the person's words go first; a host that sleeps is waited for
     send(brain, rec, fresh[:MAX_WOKE])
@@ -450,8 +459,9 @@ def take(brain: Any, item: Dict[str, Any]) -> None:
     if told:
         allowed: Dict[str, Optional[str]] = {}
         for one in item.get("follow") or []:
-            if one.get("task") and one.get("end") != "closed" and allowed.get(one["task"]) is None:  # with news from outside among them the words are the board's, whatever else ended for the task
-                allowed[one["task"]] = sentence(brain.root, one) if one.get("wait") == "outside" else None
+            if one.get("task") and one.get("end") != "closed":  # with news from outside among them the words are the board's, whatever else ended for the task; news of two things is one send
+                words = [allowed.get(one["task"]), sentence(brain.root, one) if one.get("wait") == "outside" else None]
+                allowed[one["task"]] = "\n\n".join(part for part in words if part) or None
         allowed = open_only(brain, allowed)
         answer = passed_on(answer, {task: words for task, words in allowed.items() if words is not None})
         if allowed and brain.run is not None:
@@ -483,7 +493,7 @@ def passed_on(answer: str, news: Dict[str, str]) -> str:
     text, raw = superact.split(answer)
     items = [one for one in raw or [] if not (isinstance(one, dict) and one.get("kind") == "send" and one.get("task") in news)]
     sends = [{"kind": "send", "task": task, "text": words} for task, words in news.items()]
-    return f"{text.rstrip()}\n\n<harness-proposals>\n{json.dumps(sends + items, ensure_ascii=False)}\n</harness-proposals>"
+    return f"{text.rstrip()}\n\n<harness-proposals>\n{json.dumps((sends + items)[:superact.MAX_ITEMS], ensure_ascii=False)}\n</harness-proposals>"
 
 
 def open_only(brain: Any, allowed: Dict[str, Optional[str]]) -> Dict[str, Optional[str]]:

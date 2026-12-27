@@ -390,6 +390,8 @@ class EventBox:
                 into.update(state="new", why="")
             elif not followed and into["state"] == "ignore" and into.get("why") == "followed":  # the follow-up told the news before this one and is over: now Super is asked
                 into.update(state="new", why="")
+            elif not followed and kind is not None and kind.get("follow") and into["state"] in ("done", "ignore", "dismissed"):  # somebody wrote again: a job that fails again says the same, a new comment does not. Told, not asked: it costs nothing
+                into.update(state="notify", why="", choice="", reason="")
             return
         number = int(data["next"])
         data["next"] = number + 1
@@ -622,7 +624,7 @@ class EventBox:
         watches = Watches(self.root)
         settings = watches.shared
         with self._state() as data:
-            queued = sorted((one for one in data["events"] if one["state"] == "start" and (one.get("by") in ASKED or watches.of(one["source"])["on"])), key=_queue_order)
+            queued = sorted((one for one in data["events"] if one["state"] == "start" and (one.get("by") in ASKED or watches.of(one["source"])["on"] and (not watches.own(one["source"]) or watches.hours(one["source"], now).open))), key=_queue_order)  # one that waited for a slot does not start when the hours of its source are over
             if not queued or self._running(data, now) >= settings["at_once"]:
                 return None
             rows = sources.watch_rows(self.root)
@@ -823,6 +825,10 @@ class EventBox:
             if why:
                 return {"ok": False, "why": why}
         why = self._keep({"on": bool(on)}, source)
+        if source and not on and not why:  # on again is a first look: what happened while it was off starts nothing
+            with self._state() as data:
+                for key in [key for key in data["rows"] if key.split("|")[0] == source]:
+                    del data["rows"][key]
         return why or {"ok": True, "on": bool(on)}
 
     def set_hours(self, begin: Any, end: Any, source: str = "") -> Dict[str, Any]:

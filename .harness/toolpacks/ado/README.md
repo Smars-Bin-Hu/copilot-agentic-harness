@@ -4,7 +4,7 @@ The agent works with Azure DevOps through this pack's own program, `ado` (`bin/a
 
 | Reads (run) | Writes (wait for your approval) | Runs (wait for your approval, like a write) |
 |---|---|---|
-| `item`, `items`, `comments`, `history`, `links`, `attachments`, `queries`, `query`, `tags`, `types`, `states`, `fields`, `areas`, `iterations`, `me` | `comment`, `update` (`--tag`, `--untag`), `create`, `link`, `unlink`, `attach` | `queue`, `cancel`, `retry` (pipelines) |
+| `item`, `items`, `comments`, `history`, `links`, `attachments`, `queries`, `query`, `tags`, `types`, `states`, `fields`, `areas`, `iterations`, `me`, `news` | `comment`, `update` (`--tag`, `--untag`), `create`, `link`, `unlink`, `attach` | `queue`, `cancel`, `retry` (pipelines) |
 | `pipelines`, `pipeline`, `runs`, `run` (stage, job, task), `why`, `log`, `artifacts`, `tests`, `changes`, `approvals` | | `deploy` (a release) |
 | `release-defs`, `release-def`, `releases`, `release`, `release-why`, `release-diff`, `release-log`, `release-tests` | `release-set` (one release) | `release-create` |
 | `environments`, `environment`, `vargroups`, `vargroup`, `pools`, `pool` | | |

@@ -804,6 +804,8 @@ class Brain:
                             if made.get("text"):
                                 one["text"] = made["text"]
                                 superlearn.note_rule_used(self.root, made.get("used"), f"{turn}:{place}")  # the counted rules that went into this card (once for each proposal)
+                    if one.get("kind") == "follow" and one.get("on"):
+                        one["thing"] = superfollow.thing_of(self.root, one["on"], one.get("connection") or "")
                 results = (did or {}).get(turn) if turn else None
                 if results is not None:
                     by_n = {item.get("n"): item for item in results}

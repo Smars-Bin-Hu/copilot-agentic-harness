@@ -141,6 +141,7 @@ const SUPERFEED = (function () {
     if (one.kind === "send") return t("super.act.send.to", {task});
     if (one.kind === "reopen") return t("super.act.reopen.to", {task});
     if (one.kind === "new") return t("super.act.new", {name: str(one.name)});
+    if (one.kind === "follow" && str(one.thing)) return t("super.act.follow.thing", {thing: str(one.thing)}) + (task ? " · " + task : "");
     if (action === "review set") return t("super.act.set.what", {task, n: one.n});
     if (action === "steer") return t("super.act.steer.what", {task});
     if (action === "stop") return t("super.act.stop.what", {task});

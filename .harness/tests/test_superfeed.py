@@ -272,10 +272,12 @@ const message = {id: "t1:agent", role: "agent", text: "ok", layer: "super", cred
   {kind: "action", action: "resume", ok: true, task: "kb-update-glossary", auto: "do", did: {status: "skipped", said: "", at: "x"}},
   {kind: "action", action: "close", ok: true, task: "report-columns-cleanup", auto: "do", did: {status: "unknown", said: "", at: "x"}},
   {kind: "action", action: "close", ok: true, task: "test-export", auto: "card", why: "new-chat"},
+  {kind: "follow", wait: "outside", on: "item:300118", thing: "Ticket 300118", ok: true, task: "orders-nightly-load", auto: "do", did: {status: "done", action: "follow", said: "", at: "x"}},
+  {kind: "follow", wait: "outside", on: "run:982", thing: "Run 982", ok: true, task: "", auto: "do", did: {status: "done", action: "follow", said: "", at: "x"}},
 ]};
 const node = SF.under(message);
 const text = node.textContent;
-for (const part of ["✓", "✗", "–", "?", "Failed: one held call waits for you", "report-2026-11-29.html", "Not pressed: an earlier step of this task did not end done", "12 more tasks were not in this report", "The full text that was sent"]) assert.ok(text.includes(part), part + " in " + text);
+for (const part of ["Follow Ticket 300118", "Follow Run 982", "✓", "✗", "–", "?", "Failed: one held call waits for you", "report-2026-11-29.html", "Not pressed: an earlier step of this task did not end done", "12 more tasks were not in this report", "The full text that was sent"]) assert.ok(text.includes(part), part + " in " + text);
 assert.strictEqual(node.byClass("sf-full").length, 1);
 assert.ok(node.byClass("sf-full")[0].textContent.includes("Goal: fix the column names."));
 assert.ok(node.byClass("sf-out").some((n) => n.title.endsWith("report-2026-11-29.html")));  // the full path on hover

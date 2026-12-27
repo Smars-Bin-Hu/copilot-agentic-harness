@@ -104,6 +104,11 @@ def thing(on: Any, root: Optional[Path] = None, source: Any = "", known: Optiona
     return f"{name or form} {ref}"
 
 
+def thing_of(root: Path, on: str, connection: str = "") -> str:
+    """`thing` for a proposal, which names no source; one that cannot be followed keeps the words of the form."""
+    return thing(on, root, resolve(root, on, connection).get("source") or "")
+
+
 def icon_of(spec: Dict[str, Any], form: str) -> str:
     return str(((spec.get("kinds") or {}).get(FORM_KIND.get(form, "")) or {}).get("icon") or ICONS.get(form, "clock"))
 

@@ -239,6 +239,14 @@ class ProposalTests(Case):
         self.assertEqual([one["status"] for one in found], ["done", "done"])
         self.assertEqual([(one["on"], one["task"], one["connection"]) for one in self.loops.outside()], [(ON, "", "work"), ("pr:4", A, "work")])
 
+    def test_the_row_of_a_follow_names_the_thing(self) -> None:
+        self.brain.ask("watch ticket 300118 and 7")
+        self.link.finish(text_of([{"kind": "follow", "wait": "outside", "on": ON}, {"kind": "follow", "wait": "outside", "on": "nothing:7"}]))
+        self.brain.tick()
+        with mock.patch.object(superfollow, "declared", lambda root: {SOURCE: {"follow": {"names": {"item": "Ticket"}}}}):
+            shown = self.brain.talk()["messages"][-1]["proposals"]
+        self.assertEqual([one["thing"] for one in shown], ["Ticket 300118", "nothing 7"])
+
     def test_the_forms_are_said_only_when_there_are_some(self) -> None:
         self.brain.ask("hello")
         self.assertIn("Outside follow-ups: item:<number>, pr:<number>, run:<number> (connection work).", self.link.sent[0]["text"])

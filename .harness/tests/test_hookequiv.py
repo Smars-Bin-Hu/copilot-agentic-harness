@@ -52,7 +52,7 @@ HOOK_TESTS = (
     "test_autorun_hooks", "test_taskrules", "test_connections", "test_connection_find",
     "test_gate_unseen", "test_gate_ssis", "test_longjobs", "test_netdrives", "test_testmd",
     "test_readers", "test_taskagents", "test_rewind", "test_health", "test_wait", "test_evidence", "test_taskfork", "test_evalcheck", "test_kbstatus", "test_c12_fc", "test_autorun_spend", "test_subagents", "test_testdefects", "test_taskinbox",
-    "test_jobwatch", "test_ado_pr", "test_ado_pipelines", "test_writepass", "test_assisted", "test_checker", "test_checker_credits", "test_ado_steps", "test_ado_defview", "test_ado_defhistory", "test_ado_defedit", "test_ado_why", "test_git_card", "test_terminal_card", "test_approvedrun", "test_fixkind", "test_waitforeground", "test_wrongcode", "test_page_contradictions", "test_promote_push", "test_standardscheck", "test_workerpick", "test_ado_notes", "test_ticket_notes", "test_reach", "test_connhosts",
+    "test_jobwatch", "test_ado_pr", "test_ado_pipelines", "test_writepass", "test_assisted", "test_checker", "test_checker_credits", "test_ado_steps", "test_ado_defview", "test_ado_defhistory", "test_ado_defedit", "test_ado_why", "test_ado_news", "test_git_card", "test_terminal_card", "test_approvedrun", "test_fixkind", "test_waitforeground", "test_wrongcode", "test_page_contradictions", "test_promote_push", "test_standardscheck", "test_workerpick", "test_ado_notes", "test_ticket_notes", "test_reach", "test_connhosts",
     "test_unattended",  # smars-beta: the gate and the task hooks of a session with nobody at the screen (core.unattended)
     "test_eventflow",  # smars-beta: one event from the board to the delivered result: the prompt, the writes, the refusals and the Stop of a marked session
 )

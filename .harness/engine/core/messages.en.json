@@ -3178,6 +3178,8 @@
   "super.act.reopen.go": "Reopen and send",
   "super.route.noname": "No open task named {name}. Nothing was sent.",
   "super.act.new": "New task: {name}",
+  "super.act.follow": "Follow {what}",
+  "super.act.follow.not": "Not followed: {what}. Ask Super again.",
   "super.act.new.go": "Create",
   "super.act.preset.head": "Filled in on the New task form",
   "super.act.preset.note": "Filled in by the Super agent: check it, change what you want, then press Create.",

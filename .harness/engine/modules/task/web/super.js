@@ -931,6 +931,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     function actRow(state, one, at) {
       if (one && one.kind === "pick") return null;
       if (one && one.kind === "routine" && one.ok) return null;  // the card of a routine is drawn by superlines.js, under the answer
+      if (one && one.kind === "follow" && one.ok && one.auto !== "do") return SUPERFEED.notFollowed(one);
       if (one && one.auto === "do") return null;  // the board pressed it for the person: superfeed.js draws what happened; no button is left to press again  // a question "which task": superfeed.js draws its candidate buttons; the proposal card has nothing to press
       const mark = () => { state.done.set(at, stamp()); actDraw(state); emit(); };
       const said = h("div", {class: "bad sa-actbad"});

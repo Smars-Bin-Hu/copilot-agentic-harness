@@ -3178,6 +3178,8 @@
   "super.act.reopen.go": "重开并交给 agent",
   "super.route.noname": "没有叫 {name} 的开放 task。什么都没有发出。",
   "super.act.new": "新建任务：{name}",
+  "super.act.follow": "跟进 {what}",
+  "super.act.follow.not": "没有跟进：{what}。请再对 Super 说一次。",
   "super.act.new.go": "Create（创建）",
   "super.act.preset.head": "会填在 新建任务表单上",
   "super.act.preset.note": "Super agent 预先填的：看一遍，改你想改的，再点 Create。",

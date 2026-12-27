@@ -14,7 +14,7 @@ import json
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from core import tasks
+from core import connections, tasks
 
 from . import superfiles, superloops, supernew, superview, tasklife
 from .common import CommandError
@@ -309,10 +309,20 @@ def pick_of(item: Dict[str, Any], rows: List[Dict[str, Any]]) -> Dict[str, Any]:
 
 
 def follow_of(item: Dict[str, Any], rows: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """`{kind: follow, task, wait, at?}`: the person asked to be told later (when the task finishes, or at a time). The board keeps it; no task is changed."""
+    """`{kind: follow, task, wait, at?}`: the person asked to be told later (when the task finishes, or at a time). The board keeps it; no task is changed.
+    `wait: outside`: `{on: "<form>:<number>", connection?, task?}` (something the board does not hold; which forms exist is judged when it is opened, `superfollow.resolve`)."""
     task, wait = item.get("task"), item.get("wait")
     out: Dict[str, Any] = {"kind": "follow", "task": task if isinstance(task, str) else "", "wait": wait if isinstance(wait, str) else "", "ok": False}
     row = row_of(rows, task)
+    if wait == "outside":
+        out.update(on=words(item, "on"), connection=words(item, "connection"))
+        if not superloops.ON_FORM.match(out["on"]):
+            return dict(out, why="on")
+        if out["connection"] and not connections.ALIAS.fullmatch(out["connection"]):
+            return dict(out, why="connection")
+        if task and (row is None or row.get("status") != "open"):
+            return dict(out, why="unknown" if row is None else "closed")
+        return dict(out, ok=True)
     if row is None:
         return dict(out, why="unknown")
     if row.get("status") != "open":
@@ -349,6 +359,8 @@ def check(raw_items: Optional[List[Any]], rows: Any, served_actions: Optional[An
     found: List[Dict[str, Any]] = []
     for item in raw_items:
         kind = item.get("kind") if isinstance(item, dict) else None
+        if kind is None and isinstance(item, dict) and item.get("do") == "follow":
+            kind = "follow"
         try:
             if kind == "action":
                 found.append(action_of(item, rows, served_actions, max_checks))

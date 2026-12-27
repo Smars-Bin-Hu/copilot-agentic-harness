@@ -42,7 +42,7 @@ from core.paths import runtime_dir, utc_now
 from core.state import atomic_write
 
 from . import superpower
-from . import autorun_spend, chatctx, chatsend, superaccounts, superadvice, supercontext, superhome, superact, superbrief, supercand, superchats, superevents, superexec, superfiles, superjournal, superlearn, supermemory, superspare, thinkfacts, thinklevel, supernames, supernew, superprompt, superroute, superskills, superstops, superundo, superview, taskreview, vslink
+from . import autorun_spend, chatctx, chatsend, superaccounts, superadvice, supercontext, superhome, superact, superbrief, supercand, superchats, superevents, superexec, superfiles, superfollow, superjournal, superlearn, superloops, supermemory, superspare, thinkfacts, thinklevel, supernames, supernew, superprompt, superroute, superskills, superstops, superundo, superview, taskreview, vslink
 
 MARKER = "/harness-super"  # the same as `modules/gate/superagent.MARKER`: the gate knows the chat by its first message
 AGENT_FILE = ".github/agents/super.agent.md"
@@ -116,6 +116,8 @@ def messages_of(exchanges: List[Dict[str, Any]], partial: str = "", on_way: Sequ
         if item.get("kind") in (superstops.KIND, superevents.KIND, superlearn.KIND) or item.get("withdrawn"):
             continue  # a stop summary, an event turn and the daily tidy are not part of the conversation: the sentence hangs under the note, the tidy is one line of the centre (`superlearn.home_line`). Words the person took back are not shown either
         parts = item.get("parts") if isinstance(item.get("parts"), list) and all(isinstance(one, str) for one in item["parts"]) and item["parts"] else [item["you"]]
+        if item.get("kind") == superfollow.KIND:
+            parts = []  # code wrote what it was asked: only the answer is part of the conversation
         for index, text in enumerate(parts):  # words sent together after a wait are shown as the person typed them, one by one
             messages.append({"id": item["turn"] + ":you" + (f":{index + 1}" if index else ""), "role": "you", "text": text, "at": item["you_at"], **({"kind": item["kind"]} if item.get("kind") != "ask" else {}), **({"about": item["about"]} if isinstance(item.get("about"), str) and item["about"] else {}),
                              **({"open": True} if not item.get("end") else {}), **({"seen": item["seen_at"]} if isinstance(item.get("seen_at"), str) else {})})  # `open`: not answered yet (the person can still take the words back); `about`: the task a relay names
@@ -338,7 +340,9 @@ class Brain:
         self.retry_at = 0.0  # time.time() before which an error is not tried again (memory only)
         self.release: Optional[Callable[[], Any]] = None  # presses what is held and due (`superrun.Runner.release`); None: nothing is held
         self.holding: Optional[Callable[[], bool]] = None  # something is held (`superrun.Runner.waiting`): the thread looks again until it is pressed or taken back
-        self.loops: Optional[Any] = None  # the follow-up book (`superloops.Loops`): `talk` carries its summary for the tray
+        self.follower: Optional[superfollow.Watcher] = None  # looks at the outside follow-ups
+        self._loops: Optional[Any] = None
+        self.threaded_follow = threaded
         self.away: Optional[Any] = None  # `superday.Away`: `talk` carries the block "while you were away" after a return
         self.run = run  # `run(turn_id, kind, words, agent_text, picked, token) -> [result]` carries out what the words asked; None: nothing is ever carried out
         self.threaded = threaded
@@ -383,6 +387,7 @@ class Brain:
             if isinstance(found, dict) and isinstance(found.get("exchanges"), list) and DAY.match(str(found.get("day") or "")):  # a day that ended: into the history, then a new record
                 fresh = self.fresh()
                 if self.keep(found):
+                    superfollow.carry(self, found, fresh)
                     self.save(fresh)
                 return fresh
             return self.fresh()
@@ -936,7 +941,7 @@ class Brain:
     @staticmethod
     def _newest_words(rec: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """The newest exchange that began with the person's words (not a reading of staff mode, not a lesson, not taken back): the one `halt` can take back while it has no end."""
-        return next((item for item in reversed(rec["exchanges"]) if item.get("kind") not in (superstops.KIND, superevents.KIND, superlearn.KIND) and not item.get("withdrawn")), None)
+        return next((item for item in reversed(rec["exchanges"]) if item.get("kind") not in (superstops.KIND, superevents.KIND, superfollow.KIND, superlearn.KIND) and not item.get("withdrawn")), None)
 
     def halt(self, withdraw: Any = False) -> Dict[str, Any]:
         """The person stops the answer that is being written (the stop key), or takes their newest words back (`withdraw`: the turn is stopped and the exchange is not shown any more; the words come back for the input).
@@ -1209,10 +1214,10 @@ class Brain:
             self.sending = True
         who_named = supercand.find(words, found.get("rows"), picked)  # who the words name: once, for the briefs and for the candidate line (it never raises)
         try:
-            more = "" if kind in (superstops.KIND, superevents.KIND, "redo", superlearn.KIND) else self.report_briefs(found, view) if kind == "report" else self.briefs(found, view, words, rec, about, who=who_named)  # a stop turn carries the briefs of its own tasks (its request holds them)
+            more = "" if kind in (superstops.KIND, superevents.KIND, superfollow.KIND, "redo", superlearn.KIND) else self.report_briefs(found, view) if kind == "report" else self.briefs(found, view, words, rec, about, who=who_named)  # a stop turn carries the briefs of its own tasks (its request holds them)
         except Exception:  # noqa: BLE001 - a brief must never stop a turn
             more = ""
-        given = dict(getattr(self, "chats_given", None) or {}) if more and kind not in (superstops.KIND, superevents.KIND, "redo", superlearn.KIND, "report") else {}  # 1.9.20: the chats' text this turn carries, kept on the exchange
+        given = dict(getattr(self, "chats_given", None) or {}) if more and kind not in (superstops.KIND, superevents.KIND, superfollow.KIND, "redo", superlearn.KIND, "report") else {}  # 1.9.20: the chats' text this turn carries, kept on the exchange
         more_again = more
         if given and rec.get("chat"):
             try:
@@ -1225,6 +1230,8 @@ class Brain:
                 who = supercand.line(who_named)  # who the words may mean, or the candidate the person pressed: the agent's rules know these two lines
             except Exception:  # noqa: BLE001 - a helper: no line
                 who = ""
+        forms = superfollow.forms_line(self.root) if kind == "ask" else ""
+        told_forms = next((item.get("forms") for item in reversed(rec["exchanges"]) if item.get("chat") == rec["chat"] and "forms" in item), None) if rec["chat"] else None
         context = self.context(rec, kind, found)  # the stable block, the last exchanges of a new chat, the lines made by code
         fresh_chat = context["fresh"]
         was_owed = bool((rec.get("stable") or {}).get("owed"))  # as stored, also when this turn opens the chat
@@ -1235,10 +1242,10 @@ class Brain:
             stable = context["stable_full"] if forced or fresh_chat else context["stable"]
             recent = context["recent"]  # set only for a new chat, or one that is still owed it
             told = "" if kind == superlearn.KIND else digest(view, self.now().strftime('%H:%M'), closed, found.get('rows'))
-            if kind == superevents.KIND:  # nobody is at the screen and its answer may start a task: of the tasks and cards only the head line (counts and the time), no name, title or other text an agent wrote
+            if kind in (superevents.KIND, superfollow.KIND):  # nobody is at the screen and its answer may start a task: of the tasks and cards only the head line (counts and the time), no name, title or other text an agent wrote
                 told = told.split("\n", 1)[0]
             head = "\n" if kind == superlearn.KIND else f"{told}\n\n"
-            return f"{MARKER}\n{head}" + ((more_again if forced else more) + "\n\n" if more else "") + (who + "\n\n" if who else "") + (stable + "\n\n" if stable else "") + (recent + "\n\n" if recent else "") + request
+            return f"{MARKER}\n{head}" + ((more_again if forced else more) + "\n\n" if more else "") + (who + "\n\n" if who else "") + (forms + "\n\n" if forms and (forced or fresh_chat or forms != told_forms) else "") + (stable + "\n\n" if stable else "") + (recent + "\n\n" if recent else "") + request
 
         done: Dict[str, Any] = {}
         why = ""
@@ -1276,7 +1283,7 @@ class Brain:
             rec.update(session=done["session"], chat=done["chat"])
             rec["stable"] = {"fp": context["fp"], **({"owed": True} if owed else {})}  # what the chat has been told of its home (it was in this turn when it changed or the chat is new)
             self.version += 1
-            rec["exchanges"].append({"turn": done["turn"], "chat": done["chat"], "kind": kind, "you": shown, "you_at": utc_now(), "sent_ts": time.time(), "agent": None, "agent_at": "", "end": "", **({"parts": list(parts)} if parts else {}), **({"picked": dict(picked)} if picked else {}), **({"redo": redo} if redo else {}), **({"files": list(files)} if files else {}), **({"chats": given} if given else {}), **({"about": about, "words": words} if about else {}), **(extra or {})})
+            rec["exchanges"].append({"turn": done["turn"], "chat": done["chat"], "kind": kind, "you": shown, "you_at": utc_now(), "sent_ts": time.time(), "agent": None, "agent_at": "", "end": "", **({"parts": list(parts)} if parts else {}), **({"picked": dict(picked)} if picked else {}), **({"redo": redo} if redo else {}), **({"files": list(files)} if files else {}), **({"chats": given} if given else {}), **({"about": about, "words": words} if about else {}), **({"forms": forms} if forms else {}), **(extra or {})})
             if drop:
                 self.sent.update(drop)
                 rec["queued"] = [item for item in rec["queued"] if item["id"] not in drop]
@@ -1291,13 +1298,27 @@ class Brain:
 
     # -- acting, and the thread that does it --
 
+    @property
+    def loops(self) -> Optional[Any]:
+        """The follow-up book (`superloops.Loops`): `talk` carries its summary for the tray, and what ends there wakes this chat (`superfollow`)."""
+        return self._loops
+
+    @loops.setter
+    def loops(self, book: Optional[Any]) -> None:
+        self._loops = book
+        if isinstance(book, superloops.Loops):
+            book.waker = self.nudge
+            self.follower = superfollow.Watcher(self.root, book, threaded=self.threaded_follow)
+            book.watcher = self.follower.poke
+            self.follower.poke()  # what was open before a restart is looked at again
+
     def pending(self, rec: Dict[str, Any]) -> bool:
         """Is there something `tick` has to look at again: a turn that runs, words that wait, or an ended turn that is not carried out yet."""
         return bool(self.pending_but_running(rec) or any(not item.get("end") for item in rec["exchanges"]))
 
     def pending_but_running(self, rec: Dict[str, Any]) -> bool:
         """`pending` without the turn that only runs on: what needs a look soon whatever the turn does."""
-        return bool(self.acting or rec.get("queued") or self.held_now() or self.advice.waiting() or rec.get("compact") or self.stops.waiting() or superevents.wants(self, rec) or superlearn.wants(self) or self.owed(rec))
+        return bool(self.acting or rec.get("queued") or self.held_now() or self.advice.waiting() or rec.get("compact") or self.stops.waiting() or superevents.wants(self, rec) or superfollow.wants(self, rec) or superlearn.wants(self) or self.owed(rec))
 
     @staticmethod
     def pause_for(waited: float) -> float:
@@ -1361,6 +1382,7 @@ class Brain:
         self.ended(rec, False)  # `launch` takes and releases the lock itself, so the host is told outside it. A turn that ended since (a) counts as running (`owed`): the next round carries it out first
         superchats.keep(self)  # 1.9.20: the whole text of each task's last ended turn, in its file (a write only when a turn ended since)
         superevents.step(self)  # a failed job of the watch list: the answer of an event turn is read, waiting rows are asked (before the advice and the summaries: it is what nobody at the screen waits for)
+        superfollow.step(self)  # a follow-up that ended: the person is told, by a turn or by one line
         superadvice.step(self)  # 1.9.20: a requirement or plan that waits gets its advice first, with no batch
         superstops.step(self)  # the summaries of stops that ended are read; a due one is sent (the person's queued words had their chance above)
         superspare.step(self)  # 1.9.20: a compaction that is due or runs, and the standby chat for the next switch
@@ -1436,6 +1458,8 @@ class Brain:
         """End the thread (the board's shutdown, with no wait; the tests). A press it is in the middle of is not cut: its `did` line has no end, and the next board tells it as `unknown`."""
         self.stopped.set()
         self.wake.set()
+        if self.follower is not None:
+            self.follower.stop()
         thread = self.thread
         if wait > 0 and thread is not None and thread is not threading.current_thread():
             thread.join(wait)

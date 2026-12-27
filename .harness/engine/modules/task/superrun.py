@@ -82,6 +82,12 @@ def file_of(answer: Dict[str, Any]) -> str:
 FOLLOW_MAY = ("", "stopped", "accept")  # why a task waits, when the turn of a follow-up may send to it by itself
 
 
+def may_follow(row: Optional[Dict[str, Any]]) -> bool:
+    """May a follow-up send to the task of this row with nobody pressing?"""
+    waits = str((row or {}).get("waiting_why") or "")
+    return row is not None and not row.get("paused_since") and (waits in FOLLOW_MAY or waits.startswith("go-"))
+
+
 class Runner:
     def __init__(self, root: Path, press: Callable[..., Dict[str, Any]], rows: Callable[[], Any], served: Optional[Callable[[], Any]] = None, now: Optional[Callable[[], datetime]] = None, sleep: Callable[[float], Any] = time.sleep, hold: float = HOLD,
                  loops: Optional[superloops.Loops] = None) -> None:
@@ -226,8 +232,7 @@ class Runner:
                 try:
                     entry = self.judge("ask", "", [{}] * index + [dict({"kind": "send", "task": task}, **words)], turn_id, None, index)[0]
                     row = superact.row_of(self.board(), task)
-                    waits = str((row or {}).get("waiting_why") or "")
-                    if row is None or row.get("paused_since") or not (waits in FOLLOW_MAY or waits.startswith("go-")):  # put aside or stopped by the person, or it waits for their answer (the text would be that answer): theirs
+                    if not may_follow(row):  # put aside or stopped by the person, or it waits for their answer (the text would be that answer): theirs
                         entry = dict(entry, verdict="card", why="paused", calls=[])
                     found = self.work(turn_id, entry, token, set())
                 except Exception as error:  # noqa: BLE001 - never a press on doubt

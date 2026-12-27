@@ -32,7 +32,7 @@ RESULT = re.compile(r"^[A-Za-z]{2,24}$")  # how a thing ended, as its system say
 AT = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(\.\d+)?Z?$")
 ENDS = {"delivered": "the task has delivered", "stopped": "the task has stopped and waits", "asks": "the task asks the person something", "error": "the task's chat failed", "closed": "the task was closed"}
 REQUEST = ("A follow-up the person asked for has a result. Nobody typed anything. Tell the person what came out and what comes next, at most 60 words for each FOLLOW block. The facts are all there is: read no file and guess nothing; "
-           "for something outside you do not know what was written there, and the board itself passes the news on to its `task` and shows that: write no `send` for it and do not say that it was passed on. "
+           "for something outside you do not know what was written there, and `passed on to the task` says what the board does with the news: write no `send` for it, and say of it only what that line says. "
            "For a FOLLOW whose task ended you may end with the proposals block: at most one `send` to that task is carried out, only when it should go on; every other proposal is only a card the person presses. Write no home block.")
 
 
@@ -412,6 +412,15 @@ def superbrief_text(root: Path, row: Dict[str, Any]) -> str:
     return superbrief.brief(root, row)
 
 
+def passing(brain: Any, found: Dict[str, Any], name: str) -> str:
+    """What happens to the news for the task the person named, known before the turn, so that the agent need not guess it."""
+    from . import superrun
+    row = superact.row_of(found.get("rows"), name)
+    if row is None or row.get("status") != "open":
+        return "no, the task is closed"
+    return "yes, the board sends it after your answer" if brain.pairing and superrun.may_follow(row) else "NOT YET, only when the person presses the card under your answer"
+
+
 def block(brain: Any, found: Dict[str, Any], place: int, entry: Dict[str, Any]) -> str:
     """One FOLLOW block: facts code read. `entry` comes from the book; of an outside thing only its id, the connection, the kinds, the count and the time."""
     lines = [f"FOLLOW {place}"]
@@ -424,7 +433,7 @@ def block(brain: Any, found: Dict[str, Any], place: int, entry: Dict[str, Any]) 
         if RESULT.match(str(entry.get("result") or "")):
             lines.append(f"result: {entry['result']}")
         if task:
-            lines.append(f"task: {task}")
+            lines += [f"task: {task}", f"passed on to the task: {passing(brain, found, entry['task'])}"]
     else:
         lines += [f"task: {task}", f"result: {ENDS.get(entry['end'], 'the task has stopped and waits')}", f"at: {superevents.fact(entry.get('at'))}"]
         brief = brief_of(brain, found, entry["task"])

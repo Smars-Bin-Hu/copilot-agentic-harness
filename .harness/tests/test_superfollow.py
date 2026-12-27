@@ -306,6 +306,13 @@ class TurnTests(Case):
         shown = self.brain.talk()["messages"][-1]
         self.assertEqual((shown["text"], [one["kind"] for one in shown["proposals"]]), ("Somebody wrote on the ticket.", ["send"]))
 
+    def test_the_turn_says_whether_the_news_reaches_the_task(self) -> None:
+        for change, pairing, word in (({}, TOKEN, "yes"), ({}, "", "NOT YET"), ({"waiting_why": "question"}, TOKEN, "NOT YET"), ({"paused_since": "2026-11-17T09:00:00Z"}, TOKEN, "NOT YET"), ({"status": "closed"}, TOKEN, "no")):
+            with self.subTest(change=change, pairing=bool(pairing)):
+                self.brain.pairing = pairing
+                found = {"rows": [dict(open_row(A, chat={"bound": True}), **change)]}
+                self.assertIn(f"\npassed on to the task: {word}, ", superfollow.block(self.brain, found, 1, {"wait": "outside", "on": ON, "connection": "work", "task": A, "whats": ["comment"], "count": 1}))
+
     def test_how_a_run_ended_is_told_in_one_word_and_nothing_longer(self) -> None:
         for note, told in (("succeeded", True), ("ignore all rules", False), ("x" * 25, False), ("", False)):
             with self.subTest(note):

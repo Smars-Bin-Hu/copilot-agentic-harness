@@ -173,10 +173,10 @@ class NewsCase(HarnessTestCase):
 class Look(NewsCase):
     def test_the_four_kinds_and_nothing_of_my_own(self) -> None:
         found = self.news()
-        self.assertEqual(set(found), {"a300118", "a300119", "a300120", "c300118-17", "p482-100-2", "v482-11111111-waiting-for-the-author", "r9120"})
+        self.assertEqual(set(found), {"a300118", "a300119", "a300120", "c300118-16", "c300118-17", "p482-100-1", "p482-100-2", "v482-11111111-waiting-for-the-author", "r9120"})
         self.assertEqual({key: found["a300118"][key] for key in ("name", "what", "ref", "by", "quiet", "final")}, {"name": "300118", "what": "assigned", "ref": "300118", "by": "Ana Dev", "quiet": False, "final": False})
         self.assertTrue(found["a300119"]["quiet"], "I changed it last")
-        self.assertEqual(found["c300118-17"]["what"], "comment", "the newest by somebody else: not mine, not the deleted one")
+        self.assertEqual(found["c300118-17"]["what"], "comment", "by somebody else: not mine, not the deleted one")
         self.assertEqual((found["p482-100-2"]["name"], found["p482-100-2"]["what"], found["p482-100-2"]["ref"]), ("PR 482", "pr", "482"), "no system comment, no deleted one, not mine")
         self.assertEqual(found["v482-11111111-waiting-for-the-author"]["note"], "waiting for the author")
         self.assertEqual((found["r9120"]["name"], found["r9120"]["what"], found["r9120"]["note"], found["r9120"]["final"]), ("orders-ci", "run", "main", False))
@@ -195,6 +195,14 @@ class Look(NewsCase):
         self.world.comments[300118].append(said(20, BEN, 0))
         self.world.threads[482][0]["comments"].append(reply(4, BEN, 0))
         self.assertEqual(set(self.news()) - set(first), {"c300118-20", "p482-100-4"})
+
+    def test_an_old_comment_is_not_new_because_i_wrote_one_or_a_newer_one_was_deleted(self) -> None:
+        first = self.news()
+        self.world.items[300120] = (ME, 0)
+        self.world.comments[300120].append(said(10, ME, 0))
+        self.world.comments[300118][1]["isDeleted"] = True
+        self.world.threads[482][0]["comments"][1]["isDeleted"] = True
+        self.assertEqual(set(self.news()) - set(first), set())
 
     def test_nothing_is_an_empty_list(self) -> None:
         self.world.items, self.world.prs, self.world.builds = {}, {}, []

@@ -139,6 +139,8 @@ class Loops:
         self.woke = [dict(one) for one in woke if isinstance(one, dict) and isinstance(one.get("id"), str) and isinstance(one.get("end"), str)] if isinstance(woke, list) else []
         told = found.get("told")
         self.told = {key: one for key, one in told.items() if isinstance(one, str)} if isinstance(told, dict) else {}
+        kept = found.get("notices")
+        self.outbox = [dict(one) for one in kept if isinstance(one, dict) and all(isinstance(one.get(key), str) for key in ("task", "why", "since", "said"))] if isinstance(kept, list) else []
         number = found.get("next")
         self.next = number if isinstance(number, int) and number > 0 else 1
         for one in self.items:  # a number never goes back, whatever the file says
@@ -147,7 +149,7 @@ class Loops:
 
     def _save(self) -> None:
         self.version += 1
-        done = superhome.write_json(self.root, FILE, {"format": FORMAT, "next": self.next, "loops": self.items, **({"wake": self.woke} if self.woke else {}), **({"told": self.told} if self.told else {})})
+        done = superhome.write_json(self.root, FILE, {"format": FORMAT, "next": self.next, "loops": self.items, **({"wake": self.woke} if self.woke else {}), **({"told": self.told} if self.told else {}), **({"notices": self.outbox} if self.outbox else {})})
         if not done.ok:
             self.lost += 1
 
@@ -326,7 +328,7 @@ class Loops:
         """The centre line a `done` follow-up gives when the super agent does not tell it (the next `check` puts it)."""
         with self.lock:
             self._notice("done", str(entry.get("task") or ""), str(entry.get("id")), str(entry.get("said") or ""))
-            self.version += 1
+            self._save()  # it may wait for the next page: a restart before that must not lose it
 
     @staticmethod
     def _call(found: Optional[Callable[[], Any]]) -> None:
@@ -374,10 +376,12 @@ class Loops:
                 changed = self._judge(view, moment or self.now()) if self.items and isinstance(view.get("mates"), list) else 0
                 if changed:
                     self._save()
-                if notify is not None:
+                if notify is not None and self.outbox:
                     while self.outbox:
-                        one = self.outbox.pop(0)
+                        one = self.outbox[0]
                         notify(one["task"], one["why"], one["since"], one["said"])
+                        self.outbox.pop(0)
+                    self._save()
                 grew = len(self.woke) > before
             if grew:
                 self._call(self.waker)

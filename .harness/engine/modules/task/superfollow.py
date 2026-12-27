@@ -104,12 +104,17 @@ def sentence(root: Path, entry: Dict[str, Any]) -> str:
 
 def look_one(root: Path, book: Any, loop: Dict[str, Any], moment: datetime, runner: Any = None) -> None:
     state = loop["seen"]
+    first = not state.get("baseline_at")
     now = moment.timestamp()
     ends = supernotes.when(loop["ends"])
     try:
         result = sources.look_at(root, loop["source"], loop["connection"], loop["on"], runner)
         new = sources.advance(state, result, sources.settings(root)["seen_keep"], now)
         ok = bool(result.get("ok"))
+        opened = supernotes.when(loop["opened"])
+        if first and ok and opened is not None:  # the first look may come late (a sign-in that had ended): what happened after the person asked is news, not what was there
+            late = [one for one in result.get("runs") or [] if not one.get("quiet") and one not in new and (supernotes.when(str(one.get("at") or "")) or opened) > opened]
+            new = [*new, *late]
     except Exception:  # noqa: BLE001 - a look that cannot be made has failed: the next one is at the normal time
         new, ok = [], False
     if new:
@@ -359,7 +364,7 @@ def take(brain: Any, item: Dict[str, Any]) -> None:
     if told:
         allowed: Dict[str, Optional[str]] = {}
         for one in item.get("follow") or []:
-            if one.get("task") and one.get("end") != "closed" and one["task"] not in allowed:
+            if one.get("task") and one.get("end") != "closed" and allowed.get(one["task"]) is None:  # with news from outside among them the words are the board's, whatever else ended for the task
                 allowed[one["task"]] = sentence(brain.root, one) if one.get("wait") == "outside" else None
         allowed = open_only(brain, allowed)
         if allowed and brain.run is not None:

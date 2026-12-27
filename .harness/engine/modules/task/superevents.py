@@ -53,12 +53,12 @@ failed at: {failed_at}
 failed step number: {step}
 failure of this job today: number {today}
 failures seen in the last 7 looks: {last7}"""
-# An object of a source with `kinds` (`what`): the kind the source declares and its name; never its note or who wrote it.
+# An object of a source with `kinds` (`what`): the kind the source declares and its number; never its name (a pipeline is named by anybody who may write there), its note or who wrote it.
 OBJECT_BLOCK = """EVENT {n}
 source: {source}
 connection: {connection} ({environment})
 kind: {kind}
-object: {name}
+number: {ref}
 at: {at}
 playbooks for it: {playbooks}
 occurrences of this object today: {today}
@@ -89,7 +89,7 @@ def request(events: List[Dict[str, Any]], slots_left: int, slots_day: int, playb
         common = {"n": place, "source": fact(one.get("label")), "connection": fact(one.get("connection")), "environment": fact(one.get("env")).upper(), "today": number(one.get("today")), "last7": number(one.get("last7"))}
         if one.get("what"):
             says = fact(one.get("says"))
-            blocks.append(OBJECT_BLOCK.format(kind=fact(one.get("what_label")) + (f", {says}" if says else ""), name=fact(one.get("name")), at=fact(one.get("at")),
+            blocks.append(OBJECT_BLOCK.format(kind=fact(one.get("what_label")) + (f", {says}" if says else ""), ref=fact(one.get("ref")), at=fact(one.get("at")),
                                               playbooks=", ".join(fact(name) for name in one.get("playbooks") or []), **common))
         else:
             blocks.append(BLOCK.format(job=fact(one.get("name")), failed_at=fact(one.get("at")), step=number(one.get("step")), **common))

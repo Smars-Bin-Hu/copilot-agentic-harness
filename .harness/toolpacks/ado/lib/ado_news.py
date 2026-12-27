@@ -99,7 +99,7 @@ def my_items(ado, me: dict, since: str) -> list:
         by = fields.get("System.ChangedBy")
         out.append(one(f"a{number}", str(number), "assigned", number, fields.get("System.ChangedDate"), by, quiet=is_me(me, by), lasts=True))
         if fields.get("System.CommentCount") and stamp(fields.get("System.ChangedDate")) >= since:
-            out += [comment_news(number, comment) for comment in comments_by_others(ado, me, number)[:1]]
+            out += [comment_news(number, comment) for comment in comments_by_others(ado, me, number) if stamp(comment.get("createdDate")) >= since]  # all of them: with the newest only, an old one would look new when a newer one is deleted
     return out
 
 
@@ -157,14 +157,14 @@ def vote_news(me: dict, found: dict, threads: list) -> list:
     return out
 
 
-def my_pull_requests(ado, me: dict) -> list:
+def my_pull_requests(ado, me: dict, since: str) -> list:
     out = []
     for found in listed(m.pr_rows(ado, "", {"searchCriteria.status": "active", "searchCriteria.creatorId": me["id"], "$top": MOST})):
         if not is_me(me, found.get("createdBy")):
             continue
         number = found["pullRequestId"]
         threads = threads_of(ado, found)
-        out += [pr_comment_news(number, thread, comment) for thread, comment in pr_comments(me, number, threads)[:1]]
+        out += [pr_comment_news(number, thread, comment) for thread, comment in pr_comments(me, number, threads) if stamp(comment.get("publishedDate")) >= since]
         out += vote_news(me, found, threads)
     return out
 
@@ -236,5 +236,5 @@ def news(ado, args) -> str:
     else:
         me = myself(ado)
         since = (datetime.now(timezone.utc) - timedelta(days=DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        out = my_items(ado, me, since) + my_pull_requests(ado, me) + my_runs(ado, me, since, args.pipeline)
+        out = my_items(ado, me, since) + my_pull_requests(ado, me, since) + my_runs(ado, me, since, args.pipeline)
     return json.dumps(sorted(out, key=lambda row: (row["at"], row["id"]), reverse=True)[:MOST], indent=2)

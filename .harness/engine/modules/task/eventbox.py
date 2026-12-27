@@ -125,7 +125,7 @@ def first_message(event: Dict[str, Any], playbook: str, domain: str = "", kind: 
 
 def _object_message(event: Dict[str, Any], playbook: str, domain: str, kind: Dict[str, Any]) -> str:
     """The first message for a source with `kinds`, written by code: the kind's goal, the read commands with the connection and the number filled in, and the facts.
-    Nothing somebody wrote goes in: no note, no author, no text of the object."""
+    Nothing somebody wrote goes in: no name, no note, no author, no text of the object."""
     connection, env = printable(event.get("connection")), printable(event.get("env")).upper()
     ref = str(event.get("ref") or "")
     says = str(kind.get("says") or "")
@@ -136,7 +136,6 @@ def _object_message(event: Dict[str, Any], playbook: str, domain: str, kind: Dic
         f"- Source: {printable(event.get('label'))}",
         f"- Connection: {connection} ({env})",
         f"- Kind: {printable(kind['label'])}{', ' + printable(says) if says else ''}",
-        f"- Object: {printable(event.get('name'))}",
         f"- Number: {ref}",
         f"- Seen at: {printable(event.get('at'))} (UTC)",
     ]
@@ -373,8 +372,8 @@ class EventBox:
         return book.covers(row["source"], row["connection"], f"{form}:{run['ref']}", run["at"]) if form and hasattr(book, "covers") else None
 
     def _add(self, data: Dict[str, Any], row: Dict[str, Any], spec: Dict[str, Any], run: Dict[str, Any], now: float, late: bool, today: str, followed: bool = False) -> None:
-        key = f"{row['key']}|{run['name'].casefold()}"
         kind = (spec.get("kinds") or {}).get(run.get("what"))
+        key = f"{row['key']}|{kind.get('follow') or run['what']}:{run['name'].casefold()}" if kind is not None else f"{row['key']}|{run['name'].casefold()}"  # a pipeline may be named like a ticket
         task = kind if kind is not None else spec
         extra: Dict[str, Any] = {}
         if kind is not None:  # an object of a source with `kinds`: what the newest occurrence is, and the task that fits it
@@ -388,6 +387,8 @@ class EventBox:
         if into is not None:
             into.update(count=int(into.get("count") or 1) + 1, run=run["id"], at=run["at"], step=run["step"], message=run["message"], changed_at=now, **extra)
             if not late and into["state"] == "notify" and into.get("why") == "late":  # it failed again while the board looks: now Super is asked
+                into.update(state="new", why="")
+            elif not followed and into["state"] == "ignore" and into.get("why") == "followed":  # the follow-up told the news before this one and is over: now Super is asked
                 into.update(state="new", why="")
             return
         number = int(data["next"])
@@ -649,7 +650,7 @@ class EventBox:
                 if event.get("playbook") not in task["playbooks"]:
                     event["playbook"] = task["playbooks"][0]
                 event["kind"] = str(task["kind"])
-                claimed = self._claimed(event, task_name(event["name"], _number(event)), settings, now)
+                claimed = self._claimed(event, task_name(f"{event['what']}-{event['ref']}" if event.get("what") else event["name"], _number(event)), settings, now)
                 if spec.get("kinds"):
                     claimed["declared_kind"] = task
                 return claimed, row["domain"]
@@ -726,8 +727,8 @@ class EventBox:
                 facts = {**{key: event[key] for key in ("id", "source", "label", "connection", "env", "name", "at", "step")},
                          "today": counts[1].get(name, 0) if counts and counts[0] == today else event["count"],
                          "last7": sum(look.get(name, 0) for look in row.get("recent") or [])}
-                if event.get("what"):  # never `note` or `by`: somebody wrote those
-                    facts.update(what=event["what"], what_label=event.get("what_label", ""), says=event.get("says", ""), playbooks=list(event.get("playbooks") or []))
+                if event.get("what"):  # never `note` or `author`: somebody wrote those; `name` is for the page, not for the turn
+                    facts.update(what=event["what"], ref=event.get("ref", ""), what_label=event.get("what_label", ""), says=event.get("says", ""), playbooks=list(event.get("playbooks") or []))
                 out.append(facts)
         return out
 

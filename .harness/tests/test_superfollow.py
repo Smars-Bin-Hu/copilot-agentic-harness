@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import unittest
 from datetime import timedelta, timezone
 from typing import Any, Dict, List, Optional
@@ -19,6 +20,9 @@ from test_superundo import ByBoard
 SOURCE = "ado/news"
 FORMS = [{"source": SOURCE, "connection": "work", "what": what, "pattern": r"\d{1,12}", "look": [f"ado --conn {{conn}} {what} {{ref}}", "ado --conn {conn} why {ref}"]} for what in ("item", "pr", "run")]
 ON = "item:300118"
+
+
+EARLIER = "2025-01-01T10:00:00Z"  # before any follow-up
 
 
 def news(*ids: str, **more: Any) -> List[Dict[str, Any]]:
@@ -111,8 +115,18 @@ class Case(BrainCase):
 
 
 class LookTests(Case):
+    def test_what_came_after_the_follow_up_opened_is_news_even_at_a_late_first_look(self) -> None:
+        self.follow()
+        self.world.fail = True
+        self.watcher().run_due()
+        self.later(minutes=59)
+        self.world.fail, self.world.runs = False, news("c1", at=EARLIER) + news("c2", at=self.when.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        self.later(minutes=1)
+        self.watcher().run_due()
+        self.assertEqual([(one["end"], one["count"]) for one in self.loops.wakes()], [("news", 1)])
+
     def test_the_first_look_marks_and_no_change_means_no_turn(self) -> None:
-        self.world.runs = news("c1")
+        self.world.runs = news("c1", at=EARLIER)
         self.follow()
         self.watcher().run_due()
         self.watcher().run_due()  # not due yet
@@ -307,6 +321,18 @@ class TurnTests(Case):
         self.answer([{"kind": "send", "task": A, "text": "go"}])
         self.assertEqual((self.pressed(), self.followed()[0]["did"][0]["verdict"]), ([], "card"))
 
+    def test_a_task_that_waits_for_the_persons_answer_or_was_stopped_gets_a_card(self) -> None:
+        for why, sent in (("question", False), ("asking", False), ("cancelled", False), ("outbox", False), ("stopped", True), ("accept", True)):
+            with self.subTest(why):
+                self.board.table = [open_row(A, chat={"bound": True}, waiting_why=why)]
+                self.world.runs = []
+                self.follow(task=A)
+                self.arrive(why)
+                self.brain.tick()
+                self.answer([{"kind": "send", "task": A, "text": "go"}])
+                before = len(self.board.calls)
+                self.assertEqual((len(self.pressed()) > before, self.followed()[-1]["did"][0]["verdict"] == "card"), (sent, not sent))
+
     def test_no_credits_super_closed_or_a_failed_turn_is_one_line_once(self) -> None:
         for how in ("limit", "closed", "failed"):
             self.world.runs = []
@@ -377,6 +403,27 @@ class TaskTests(Case):
         found: List[Any] = []
         self.loops.check({"mates": [{"task": A, "state": "you"}], "items": []}, lambda *one: found.append(one))
         self.assertEqual([(one[0], one[1], one[3]) for one in found], [(A, supernotes.LOOP_KINDS[1], "Columns renamed.")])
+
+    def test_the_line_of_a_result_outlives_a_restart(self) -> None:
+        self.loops.open_follow(A, "done", "", "c-1")
+        self.stopped()
+        self.brain.power.state = "off"
+        self.brain.tick()
+        self.start()
+        found: List[Any] = []
+        for _ in range(2):
+            self.loops.check({"mates": [{"task": A, "state": "you"}], "items": []}, lambda *one: found.append(one))
+        self.assertEqual([(one[0], one[3]) for one in found], [(A, "Columns renamed.")])
+
+    def test_with_news_from_outside_too_the_words_are_the_boards(self) -> None:
+        self.loops.open_follow(A, "done", "", "c-1")
+        self.follow(task=A)
+        self.stopped()
+        self.arrive()
+        self.brain.tick()
+        self.answer([{"kind": "send", "task": A, "text": "WORDS OF THE AGENT"}])
+        self.assertIn("300118", json.dumps(self.pressed()))
+        self.assertNotIn("WORDS OF THE AGENT", json.dumps(self.board.calls))
 
     def test_a_task_that_was_closed_wakes_and_nothing_is_sent_to_it(self) -> None:
         self.loops.open_follow(A, "done", "", "c-1")

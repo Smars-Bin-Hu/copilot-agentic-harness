@@ -43,8 +43,8 @@ EVENT <n>: start <playbook> | <reason>
 EVENT <n>: notify | <reason>
 EVENT <n>: ignore | <reason>
 start: a read-only task runs now with that playbook, with nobody watching. notify: only tell the person. ignore: only list it.
-How to choose: what the person told you wins. Else start when the job has no open event task and a slot is left: PROD before other environments, never more starts than slots left. notify when it cannot start. ignore only when the person said so.
-<playbook> is one of the names above. <reason> is at most 12 words. Use what the person told you in this chat about these jobs."""
+How to choose: what the person told you about it wins. When the person told you nothing about it, which is the usual case, start it as long as it has no open event task and a slot is left: PROD before other environments, never more starts than slots left. notify only when it cannot start. ignore only when the person said so.
+<playbook> is one of the names above. <reason> is at most 12 words. Use what the person told you in this chat about these."""
 BLOCK = """EVENT {n}
 source: {source}
 connection: {connection} ({environment})
@@ -63,8 +63,6 @@ at: {at}
 playbooks for it: {playbooks}
 occurrences of this object today: {today}
 occurrences seen in the last 7 looks: {last7}"""
-# The words of REQUEST that speak of jobs, and what stands for them in a turn that has other objects too. A turn of jobs only is the measured text.
-NOT_ONLY_JOBS = (("when the job has no open event task", "when it has no open event task"), ("about these jobs", "about these"))
 
 
 def fact(value: Any) -> str:
@@ -98,11 +96,7 @@ def request(events: List[Dict[str, Any]], slots_left: int, slots_day: int, playb
         for name, note in (playbooks.get(_book(one)) or {}).items():
             books.setdefault(name, superstops.cut(str(note or ""), superstops.SENTENCE_CHARS))
     listed = "\n".join(f"- {name}: {note}" for name, note in books.items())
-    template = REQUEST
-    if any(one.get("what") for one in events):
-        for jobs, objects in NOT_ONLY_JOBS:
-            template = template.replace(jobs, objects)
-    return template.format(events="\n\n".join(blocks), slots_left=number(slots_left), slots_day=number(slots_day), playbooks=listed or "- none")
+    return REQUEST.format(events="\n\n".join(blocks), slots_left=number(slots_left), slots_day=number(slots_day), playbooks=listed or "- none")
 
 
 def read(answer: Any, events: List[Dict[str, Any]], playbooks: Dict[str, Any]) -> Dict[str, Dict[str, str]]:

@@ -10,6 +10,10 @@ The file is `loops.json` of the home (code-owned; only open loops are kept, clos
 `{id, task, wait: reply | done | time, why: sent | follow, opened, due, n, worked, cid, state: open}`. `due` is the time of the next reminder (`reply`), the time to remind (`time`), "" for `done`; `n` counts the reminders given;
 `worked` is true once the task was seen to work after the loop opened.
 
+A loop with `wait: outside` (something the board does not hold: `on` = `<form>:<number>`, `source`, `connection`) is looked at by `superfollow.Watcher`; it also has `seen` (the state of `sources.advance`), `next`, `ends`,
+`looks` (good looks so far) and `failed` (the last look failed), and `task` may be "". The file may hold `wake`: follow-ups that ended and are still to be told (`superfollow.step` takes them, `drop_wakes` removes them).
+With a `waker` set (the board's super agent) a `done` follow-up that ends goes there instead of giving its centre line.
+
 Rules:
   reply   closed when the task ends a turn after `opened` (an item of the task began at or after `opened`, or the task was seen working and does not now). Reminder at 30 minutes, then each time the wait doubles (60, 120, ...): one centre line each.
   done    closed by the same sign; no reminder: the tray turns the loop `overdue` after 30 minutes.
@@ -30,13 +34,17 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from core import sources
+
 from . import superhome, superjournal, supernotes
 
 FILE = "loops.json"
 FORMAT = 1
 MAX_OPEN = 50
 LATE = 30 * 60  # seconds: a reply that takes this long is late; then again each time the wait doubles
-WAITS = ("reply", "done", "time")
+WAITS = ("reply", "done", "time", "outside")
+ON_FORM = re.compile(r"^[a-z][a-z0-9-]{0,15}:\d{1,12}$")
+OUTSIDE_KEYS = ("on", "source", "connection", "next", "ends")
 FOLLOWS = ("done", "time")  # what the agent may ask for
 NOTE = {"reply": "loop-reply", "done": "loop-done", "late": "loop-late", "time": "loop-time", "dropped": "loop-dropped"}
 WORKING = ("work", "start")  # `superview` mate states of a chat that runs (a `stuck` one runs too: `_judge` adds it)
@@ -78,11 +86,11 @@ def valid_at(text: Any) -> bool:
 
 
 def open_items(root: Path) -> List[Dict[str, Any]]:
-    """`[{id, task, wait, opened, due}]` of the open loops as the file holds them, oldest first (read only, no lock: `supercontext` tells a new chat). Never raises."""
+    """`[{id, task, wait, opened, due}]` (an outside one also `on`, `connection`, `ends`) of the open loops as the file holds them, oldest first (read only, no lock: `supercontext` tells a new chat). Never raises."""
     try:
         found = superhome.read_json(Path(root), FILE).value
         loops = found.get("loops") if isinstance(found, dict) else None
-        return [{"id": str(one["id"]), "task": one["task"], "wait": one["wait"], "opened": str(one["opened"]), "due": str(one.get("due") or "")} for one in loops or []
+        return [{"id": str(one["id"]), "task": one["task"], "wait": one["wait"], "opened": str(one["opened"]), "due": str(one.get("due") or ""), **({"on": str(one.get("on") or ""), "connection": str(one.get("connection") or ""), "ends": str(one.get("ends") or "")} if one["wait"] == "outside" else {})} for one in loops or []
                 if isinstance(one, dict) and one.get("wait") in WAITS and isinstance(one.get("task"), str) and isinstance(one.get("id"), str) and one.get("opened")]
     except Exception:  # noqa: BLE001 - a helper
         return []
@@ -100,6 +108,9 @@ class Loops:
         self.items: List[Dict[str, Any]] = []  # open loops, oldest first
         self.next = 1
         self.outbox: List[Dict[str, str]] = []  # centre lines waiting for `check`: {task, why, since, said}
+        self.woke: List[Dict[str, Any]] = []  # follow-ups that ended and are not told yet (see the head)
+        self.waker: Optional[Callable[[], Any]] = None  # the super agent: called (with no lock) when `woke` grows
+        self.watcher: Optional[Callable[[], Any]] = None  # called (with no lock) when an outside follow-up opens
         self._loaded = False
 
     # --- the file ------------------------------------------------------------------------------------
@@ -114,8 +125,16 @@ class Loops:
         loops = found.get("loops")
         for one in loops if isinstance(loops, list) else []:
             if isinstance(one, dict) and one.get("wait") in WAITS and isinstance(one.get("task"), str) and isinstance(one.get("id"), str) and one.get("opened"):
-                self.items.append({"id": one["id"], "task": one["task"], "wait": one["wait"], "why": str(one.get("why") or ""), "opened": str(one["opened"]), "due": str(one.get("due") or ""),
-                                   "n": int(one["n"]) if isinstance(one.get("n"), int) else 0, "worked": one.get("worked") is True, "cid": str(one.get("cid") or ""), "state": "open"})
+                loop = {"id": one["id"], "task": one["task"], "wait": one["wait"], "why": str(one.get("why") or ""), "opened": str(one["opened"]), "due": str(one.get("due") or ""),
+                        "n": int(one["n"]) if isinstance(one.get("n"), int) else 0, "worked": one.get("worked") is True, "cid": str(one.get("cid") or ""), "state": "open"}
+                if one["wait"] == "outside":
+                    if not all(isinstance(one.get(key), str) and one[key] for key in OUTSIDE_KEYS):
+                        continue
+                    loop.update({key: one[key] for key in OUTSIDE_KEYS}, seen=one["seen"] if isinstance(one.get("seen"), dict) else {},
+                                looks=one["looks"] if isinstance(one.get("looks"), int) else 0, failed=one.get("failed") is True)
+                self.items.append(loop)
+        woke = found.get("wake")
+        self.woke = [dict(one) for one in woke if isinstance(one, dict) and isinstance(one.get("id"), str) and isinstance(one.get("end"), str)] if isinstance(woke, list) else []
         number = found.get("next")
         self.next = number if isinstance(number, int) and number > 0 else 1
         for one in self.items:  # a number never goes back, whatever the file says
@@ -124,7 +143,7 @@ class Loops:
 
     def _save(self) -> None:
         self.version += 1
-        done = superhome.write_json(self.root, FILE, {"format": FORMAT, "next": self.next, "loops": self.items})
+        done = superhome.write_json(self.root, FILE, {"format": FORMAT, "next": self.next, "loops": self.items, **({"wake": self.woke} if self.woke else {})})
         if not done.ok:
             self.lost += 1
 
@@ -141,7 +160,10 @@ class Loops:
         while len(self.items) >= MAX_OPEN:
             oldest = self.items[0]
             self._end(oldest, moment, "dropped", why="full")
-            self._notice("dropped", oldest["task"], oldest["id"])
+            if oldest["task"]:
+                self._notice("dropped", oldest["task"], oldest["id"])
+            else:
+                self._wake(oldest, moment, "dropped")
         loop = {"id": f"L{self.next}", "task": task, "wait": wait, "why": why, "opened": stamp(moment), "due": due, "n": 0, "worked": False, "cid": cid, "state": "open"}
         self.next += 1
         self.items.append(loop)
@@ -197,6 +219,99 @@ class Loops:
             self._save()
             return {"ok": True, "id": loop["id"]}
 
+    # --- outside follow-ups and what ended ------------------------------------------------------------
+
+    def open_outside(self, task: str, on: str, source: str, connection: str, cid: str = "") -> Dict[str, Any]:
+        """Follow something the board does not hold (`source` and `connection` as `superfollow.resolve` found them). One open follow-up for one thing: the same again is the same loop. `{ok, id}`."""
+        with self.lock:
+            self._load()
+            when = self.now()
+            old = next((one for one in self.items if one["wait"] == "outside" and (one["source"], one["connection"], one["on"]) == (source, connection, on)), None)
+            if old is not None:
+                old["cid"], old["task"] = cid, task or old["task"]
+                self._save()
+                return {"ok": True, "id": old["id"], "again": True}
+            found = sources.settings(self.root)
+            loop = self._new(when, task, "outside", "follow", "", cid)
+            loop.update(on=on, source=source, connection=connection, next=stamp(when), ends=stamp(when + timedelta(days=found["follow_days"])), seen={}, looks=0, failed=False)
+            self._save()
+        self._call(self.watcher)
+        return {"ok": True, "id": loop["id"]}
+
+    def outside(self) -> List[Dict[str, Any]]:
+        """Copies of the open outside follow-ups."""
+        with self.lock:
+            self._load()
+            return [dict(one, seen=dict(one["seen"])) for one in self.items if one["wait"] == "outside"]
+
+    def looked(self, loop_id: str, seen: Dict[str, Any], moment: datetime, ok: bool) -> None:
+        """One look that brought nothing: the next one is at the normal time. A follow-up the person ended meanwhile is left alone."""
+        with self.lock:
+            self._load()
+            loop = next((one for one in self.items if one["id"] == loop_id and one["wait"] == "outside"), None)
+            if loop is None:
+                return
+            every = sources.settings(self.root)["follow_every_seconds"]
+            loop.update(seen=seen, failed=not ok, looks=loop["looks"] + (1 if ok else 0), next=stamp(moment + timedelta(seconds=every)))
+            self._save()
+
+    def finish(self, loop_id: str, moment: datetime, end: str, **facts: Any) -> bool:
+        """An outside follow-up is over (`end`: `news` or `expired`): it goes to `woke` with its facts."""
+        with self.lock:
+            self._load()
+            loop = next((one for one in self.items if one["id"] == loop_id), None)
+            if loop is None:
+                return False
+            self._end(loop, moment, "closed", why=end)
+            self._wake(loop, moment, end, **facts)
+            self._save()
+        self._call(self.waker)
+        return True
+
+    def _wake(self, loop: Dict[str, Any], moment: datetime, end: str, **facts: Any) -> None:
+        entry = {"id": loop["id"], "wait": loop["wait"], "task": loop["task"], "end": end, "at": stamp(moment), "turn": ""}
+        entry.update({key: loop[key] for key in ("on", "source", "connection", "looks", "failed") if key in loop})
+        entry.update(facts)
+        self.woke.append(entry)
+        del self.woke[:-MAX_OPEN]
+
+    def wakes(self) -> List[Dict[str, Any]]:
+        with self.lock:
+            self._load()
+            return [dict(one) for one in self.woke]
+
+    def mark_wakes(self, ids: List[str], turn: str) -> None:
+        """These are asked in the turn `turn`: not asked again."""
+        with self.lock:
+            self._load()
+            found = [one for one in self.woke if one["id"] in ids and one.get("turn") != turn]
+            for one in found:
+                one["turn"] = turn
+            if found:
+                self._save()
+
+    def drop_wakes(self, ids: List[str]) -> None:
+        with self.lock:
+            self._load()
+            kept = [one for one in self.woke if one["id"] not in ids]
+            if len(kept) != len(self.woke):
+                self.woke = kept
+                self._save()
+
+    def tell_done(self, entry: Dict[str, Any]) -> None:
+        """The centre line a `done` follow-up gives when the super agent does not tell it (the next `check` puts it)."""
+        with self.lock:
+            self._notice("done", str(entry.get("task") or ""), str(entry.get("id")), str(entry.get("said") or ""))
+            self.version += 1
+
+    @staticmethod
+    def _call(found: Optional[Callable[[], Any]]) -> None:
+        if found is not None:
+            try:
+                found()
+            except Exception:  # noqa: BLE001 - a helper
+                pass
+
     def remove_cid(self, cid: Any, task: Any = "") -> Dict[str, Any]:
         """The undo of a `follow`: the loop its press opened goes (a journal line, no centre line)."""
         if not isinstance(cid, str) or not cid:
@@ -231,6 +346,7 @@ class Loops:
         try:
             with self.lock:
                 self._load()
+                before = len(self.woke)
                 changed = self._judge(view, moment or self.now()) if self.items and isinstance(view.get("mates"), list) else 0
                 if changed:
                     self._save()
@@ -238,7 +354,10 @@ class Loops:
                     while self.outbox:
                         one = self.outbox.pop(0)
                         notify(one["task"], one["why"], one["since"], one["said"])
-                return changed
+                grew = len(self.woke) > before
+            if grew:
+                self._call(self.waker)
+            return changed
         except Exception:  # noqa: BLE001 - the book must not stop the topic
             return 0
 
@@ -249,8 +368,14 @@ class Loops:
         changed = 0
         for loop in list(self.items):
             task = loop["task"]
-            if task not in state:
+            if loop["wait"] == "outside":  # the thing is followed whatever its task does; a task that is gone is not written to
+                if task and task not in state:
+                    loop["task"] = ""
+                    changed += 1
+            elif task not in state:
                 self._end(loop, moment, "cleared", why="closed")
+                if self.waker is not None and loop["wait"] == "done" and loop["why"] == "follow":
+                    self._wake(loop, moment, "closed")
                 changed += 1
             elif loop["wait"] == "time":
                 due = supernotes.when(loop["due"])
@@ -278,7 +403,10 @@ class Loops:
         if ended is not None:
             cancelled = ended.get("why") == "cancelled"
             self._end(loop, moment, "closed", why="cancelled" if cancelled else "answered")
-            if not cancelled:
+            if not cancelled and self.waker is not None and loop["wait"] == "done" and loop["why"] == "follow":
+                why = str(ended.get("why") or "stopped")
+                self._wake(loop, moment, {"accept": "delivered", "error": "error", "stopped": "stopped"}.get(why, "asks"), said=supernotes.words_of(ended)[:SAID_CHARS] if ended else "")
+            elif not cancelled:
                 self._notice("reply" if loop["wait"] == "reply" else "done", loop["task"], loop["id"], supernotes.words_of(ended)[:SAID_CHARS] if ended else "")
             return 1
         if loop["wait"] != "reply":
@@ -312,5 +440,6 @@ class Loops:
             for one in self.items:
                 opened = supernotes.when(one["opened"])
                 late = one["n"] > 0 if one["wait"] == "reply" else bool(one["wait"] == "done" and opened is not None and (utc - opened).total_seconds() >= LATE)
-                out.append({"id": one["id"], "task": one["task"], "wait": one["wait"], "opened": one["opened"], "due": one["due"], "overdue": late})
+                out.append({"id": one["id"], "task": one["task"], "wait": one["wait"], "opened": one["opened"], "due": one["due"], "overdue": late,
+                            **({key: one[key] for key in ("on", "source", "connection", "next", "ends", "looks", "failed")} if one["wait"] == "outside" else {})})
             return {"open": len(out), "overdue": sum(1 for one in out if one["overdue"]), "items": out}

@@ -16,6 +16,7 @@ An undo or a redo of one press runs one at a time (`busy` for a second call). Th
 A held press can be cancelled after midnight: the cancel looks in `holds` first and writes its line in the journal of the day it is cancelled.
 Follow-ups (step 21): a `send`, `steer` or `reopen` with text that ends `done` and was pressed by the super agent opens a `reply` loop in the follow-up book (`superloops`); one that was taken back while held never reaches `go`, so it opens none.
 A `follow` is code only: its call (`super:loop`) is not a board call, `go` runs it against the book (`local`), and its undo (`super:loop/off`) takes the loop away. `owns(cid)` says that a `cid` is a press of this runner (the board's own record of what the person pressed leaves those out).
+`kind` `follow` (the turn a follow-up woke, `superfollow`): nothing the agent wrote is pressed but at most one `send` to each task named in `picked` (`{task: the board's own words, or None for the agent's}`); it is held with Undo like any send.
 At most MAX_PRESSES calls in one run. `run` never raises, starts no thread and holds no lock of the chat; it may take up to a minute. A pairing token is never written anywhere.
 The person's own decisions (1.9.2, N5): `hold_call` keeps a decision a paired page posted with a `cid` (the board's `hold`, see `boardacts.hold_for`) for its hold time in the same `holds`, with the same `held` line (`by: person`), the same gate and the same `release()`;
 `cancel_held` (the page's Undo while it is held) and `extend_held` (the pointer rests on the card) work on it, `held_list` says what is held now and `expired` what the last start expired. Two held calls of one task queue: the later one's `due` is never before the earlier one's,
@@ -35,7 +36,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from core import pace, tasks
 
-from . import superact, superexec, superhome, superjournal, superlearn, superloops, superprompt, superundo, taskarchive, taskreview, vslink
+from . import superact, superexec, superfollow, superhome, superjournal, superlearn, superloops, superprompt, superundo, taskarchive, taskreview, vslink
 
 MAX_PRESSES = 12
 LOOK = 0.5  # seconds between two looks at the rows
@@ -124,6 +125,7 @@ class Runner:
                                  max_checks=taskreview.settings(self.root)["max_n"], offset=offset)
         for entry in found:
             self.compose(entry, rows, words)
+            superfollow.press_outside(kind, entry)
         return found
 
     def compose(self, entry: Dict[str, Any], rows: List[Dict[str, Any]], words: str) -> None:
@@ -154,6 +156,8 @@ class Runner:
     # ---- the run
     def run(self, turn_id: Any, kind: str, words: str, agent_text: str, picked: Optional[Dict[str, Any]] = None, token: Optional[str] = None) -> List[Dict[str, Any]]:
         with self.serial:
+            if kind == superfollow.KIND:
+                return self.follow_run(turn_id, agent_text, picked or {}, token)
             return self.run_one(turn_id, kind, words, agent_text, picked, token)
 
     def run_one(self, turn_id: Any, kind: str, words: str, agent_text: str, picked: Optional[Dict[str, Any]] = None, token: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -193,6 +197,45 @@ class Runner:
         if used and any(one.get("status") in ("done", "held") for one in out):
             for name in used:
                 superlearn.note_use(self.root, name)
+        return out
+
+    def follow_run(self, turn_id: Any, agent_text: str, allowed: Dict[str, Optional[str]], token: Optional[str]) -> List[Dict[str, Any]]:
+        """The one `send` for each task in `allowed` (see the head). Everything else gets no result: the page draws it as a card. A send whose words are the board's own carries them on its result (`sent`), so that a card of it shows and sends them too."""
+        out: List[Dict[str, Any]] = []
+        try:
+            raw = superact.split(agent_text)[1]
+            if not raw:
+                return []
+            raw = superlearn.expand(self.root, raw)[0]
+            self.presses, self.unpaired = 0, False
+            self.past = self.journaled()
+            used: Set[str] = set()
+            for index, item in enumerate(raw[:superact.MAX_ITEMS]):
+                task = item.get("task") if isinstance(item, dict) and item.get("kind") == "send" else None
+                if not isinstance(task, str) or task not in allowed:
+                    continue
+                fixed = allowed[task]
+                if task in used:
+                    if fixed is not None:  # its own words may not go out by a second card either
+                        entry = {"n": index, "cid": superexec.cid_of(turn_id, index), "proposal": {"kind": "send", "task": task}, "verdict": "no", "why": "dup"}
+                        out.append(dict(self.result(entry, ""), sent=fixed))
+                    continue
+                used.add(task)
+                words = {key: item[key] for key in ("text", "fields") if key in item} if fixed is None else {"text": fixed}
+                entry: Dict[str, Any] = {"n": index, "cid": superexec.cid_of(turn_id, index), "proposal": {"kind": "send", "task": task}, "verdict": "card", "why": "doubt", "calls": []}
+                try:
+                    entry = self.judge("ask", "", [{}] * index + [dict({"kind": "send", "task": task}, **words)], turn_id, None, index)[0]
+                    row = superact.row_of(self.board(), task)
+                    if row is None or row.get("paused_since"):  # the person put it aside: resuming it is theirs
+                        entry = dict(entry, verdict="card", why="paused", calls=[])
+                    found = self.work(turn_id, entry, token, set())
+                except Exception as error:  # noqa: BLE001 - never a press on doubt
+                    found = self.result(entry, "failed", one_line(error) or "error")
+                if fixed is not None:
+                    found["sent"] = fixed
+                out.append(found)
+        except Exception:  # noqa: BLE001 - nothing readable: nothing pressed
+            return out
         return out
 
     def again(self, kind: str, words: str, raw: List[Any], turn_id: Any, picked: Any, index: int, entry: Dict[str, Any], failed: Set[str]) -> Dict[str, Any]:
@@ -444,7 +487,9 @@ class Runner:
         """The calls of a `follow` (no board call): open the loop, or take it away. Answers as `press` does."""
         if self.loops is None:
             return {"status": "failed", "body": {"why": "no follow-up book"}}
-        if path == superundo.LOOP_PATH:
+        if path == superundo.LOOP_PATH and body.get("wait") == "outside":
+            found = superfollow.open_outside(self.root, self.loops, body, cid)
+        elif path == superundo.LOOP_PATH:
             found = self.loops.open_follow(str(body.get("task") or ""), str(body.get("wait") or ""), str(body.get("at") or ""), cid)
         elif path == superundo.LOOP_OFF:
             found = self.loops.remove_cid(body.get("cid"), str(body.get("task") or ""))

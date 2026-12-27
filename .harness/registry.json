@@ -202,6 +202,7 @@
         ".harness/tests/test_superreport.py",
         ".harness/tests/test_superstops.py",
         ".harness/tests/test_superevents.py",
+        ".harness/tests/test_superfollow.py",
         ".harness/tests/test_sources.py",
         ".harness/tests/test_newssources.py",
         ".harness/tests/test_unattended.py",

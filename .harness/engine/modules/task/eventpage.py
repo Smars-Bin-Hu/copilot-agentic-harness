@@ -17,7 +17,7 @@ from core import connections, readyitems, sources, targets, unattended
 from core.messages import text as say
 
 from . import supernotes
-from .eventbox import _file
+from .eventbox import Watches, _file
 
 NOTE_STATES = ("claimed", "started", "done", "held", "notify", "dismissed")
 ACT_ON = ("held", "notify")  # the rows that carry Start and Dismiss
@@ -110,7 +110,7 @@ SWITCH_FIX = {"events.switch.no_kb": "kb", "events.switch.no_row": "kb"}
 
 def _switch(page: Dict[str, Any]) -> Dict[str, Any]:
     """The pick of Settings (Events on / off) and the one line under it: what is watched, or why it cannot be switched on."""
-    watched = [view for view in page["sources"] if view["names"]]
+    watched = [view for view in page["sources"] if view["names"] and not view["own_watch"]]  # this pick is the shared switch
     on, why = page["on"], "" if page["on"] else page["why"]
     if why:
         line = say("events.switch.not_ready", why=say(why))
@@ -181,11 +181,12 @@ def _note(box: Any, event: Dict[str, Any], view: Dict[str, Any], today: str) -> 
             "dot": view["dot"], "settled": bool(view["dim"]), "acts": _acts(view), "open": say("super.open") if started and view["task"] else ""}
 
 
-def _notes(box: Any, today: str, night: str) -> List[Dict[str, Any]]:
-    """The newest notes of the stream, oldest first: the events since the watch hours last began (`night`), and older ones that still want the person. `EventBox.page` is not used: it runs `follow`, which may open a chat."""
+def _notes(box: Any, today: str) -> List[Dict[str, Any]]:
+    """The newest notes of the stream, oldest first: the events of the day of their source (for the shared hours, since they last began), and older ones that still want the person. `EventBox.page` is not used: it runs `follow`, which may open a chat."""
     with box._mutex:  # noqa: SLF001 - this is the inbox's page side
         events = [dict(one) for one in box._data["events"]]  # noqa: SLF001
-    events = [one for one in events if one["state"] in NOTE_STATES and (one.get("day") == night or one["state"] in ACT_ON)]
+    watches, now = Watches(box.root), box.clock()
+    events = [one for one in events if one["state"] in NOTE_STATES and (one["state"] in ACT_ON or one.get("day") == box._day(now, one.get("source", ""), watches))]  # noqa: SLF001
     events.sort(key=lambda one: one.get("changed_at") or one.get("seen_at") or 0)
     events = events[-supernotes.MAX_NOTES:]
     busy = {one.get("key") for one in events if one["state"] in ACT_ON}
@@ -217,7 +218,7 @@ def marks(box: Any) -> Optional[Dict[str, Any]]:
     state = "\n".join([*([say("events.ui.chip.need", n=brief["need"])] if brief["need"] else [say("events.ui.chip.failing")] if failing else [])])
     chip = {"n": str(brief["today"]), "quiet": not brief["today"], "dot": dot, "tip": "\n".join([*words, *([state] if state else []), say("events.ui.chip.click")]),
             "label": " ".join(part for part in (say("events.ui.chip.today", n=brief["today"]), state) if part)}
-    return {"rev": box.version, "chip": chip, "notes": _notes(box, today, night)}
+    return {"rev": box.version, "chip": chip, "notes": _notes(box, today)}
 
 
 # --- a task an event started: the board's row and the task page ----------------------------------------------------------------------------------------

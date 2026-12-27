@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "Event-driven mode: the board looks at the sources of the tool packs named in company/tools/watch.json of the knowledge base and opens unattended tasks. This computer's values go in events.override.json. on: the switch. from, to: the hours the board watches, HH:MM by this computer's clock, over midnight when from is the later one; the same time twice is the whole day. Outside them no source is looked at and no task starts by itself. every_seconds: how often each watch row is looked at. source_fail_red: looks failed in a row before the row is shown red. tasks_per_day: tasks events may start in one night (from one opening of the hours to the next). at_once: unattended tasks running at the same time. run_minutes: how long one unattended run may take, counted from the moment the board opens its chat. refusals: refused calls in one run before every call is refused. list_keep: event rows kept. seen_keep: run ids kept for each watch row.",
+  "description": "Event-driven mode: the board looks at the sources of the tool packs named in company/tools/watch.json of the knowledge base and opens unattended tasks. This computer's values go in events.override.json. on: the switch. from, to: the hours the board watches, HH:MM by this computer's clock, over midnight when from is the later one; the same time twice is the whole day. Outside them no source is looked at and no task starts by itself. every_seconds: how often each watch row is looked at. source_fail_red: looks failed in a row before the row is shown red. tasks_per_day: tasks events may start in one night (from one opening of the hours to the next). at_once: unattended tasks running at the same time. run_minutes: how long one unattended run may take, counted from the moment the board opens its chat. refusals: refused calls in one run before every call is refused. list_keep: event rows kept. seen_keep: run ids kept for each watch row. follow_every_seconds: how often something Super was asked to follow is looked at. follow_days: after so many days a follow-up ends and the person is told. sources: what the person set for a source that has its own switch, {\"pack/source\": {\"on\", \"from\", \"to\", \"every_seconds\"}}.",
   "on": false,
   "from": "22:00",
   "to": "08:00",
@@ -11,5 +11,8 @@
   "run_minutes": 60,
   "refusals": 5,
   "list_keep": 200,
-  "seen_keep": 500
+  "seen_keep": 500,
+  "follow_every_seconds": 3600,
+  "follow_days": 3,
+  "sources": {}
 }

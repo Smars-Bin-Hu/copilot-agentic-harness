@@ -25,7 +25,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from core.paths import runtime_dir
 
-from . import superroute
+from . import superroute, superstops
 
 TAIL = 3000  # characters of one task's turn that go into the message: its end
 TOTAL = 40000  # characters of all tasks' text in one message; over it every task is shortened by the same share
@@ -123,7 +123,8 @@ def one(name: str, found: Dict[str, Any], limit: int) -> str:
     head = f"Chat of {name}, the turn that runs now (NOT ended yet; its text so far):" if found["running"] else f"Chat of {name}, its last turn (ended):"
     if found.get("kept"):
         head = f"Chat of {name}, its last turn as the board kept it at {found['kept']} (the chat is not read now; a turn since then would not be here):"
-    return head + ("\n(" + "; ".join(notes) + ")" if notes else "") + "\n" + (text[-limit:] if cut > 0 else text)
+    # between the marks every text of a task gets: with no end to it, the person's words that come next were read as the task's, and a line of the task could pass for the person's
+    return head + ("\n(" + "; ".join(notes) + ")" if notes else "") + f"\n<<<\n{superstops.fenced(text[-limit:] if cut > 0 else text)}\n>>>"
 
 
 def blocks(link: Any, tasks: List[Tuple[str, str]], seen: Dict[str, str]) -> Tuple[str, Dict[str, str]]:

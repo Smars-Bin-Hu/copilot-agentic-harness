@@ -262,6 +262,23 @@ assert.strictEqual(like.textContent, %s);
 assert.strictEqual(like.title, "");
 """ % (json.dumps(sent), "true" if zh else "false", json.dumps(sent), json.dumps(sent), json.dumps(like), json.dumps(like)), language)
 
+    def test_a_follow_up_has_words_of_its_own_and_is_never_a_button(self) -> None:
+        """Seen in a real run: an answer with a `follow` that the page had before the board judged it was drawn as an action with no name; that threw, and the whole answer stayed away."""
+        self.run_js(r"""
+const {SF} = boot();
+const follow = {kind: "follow", wait: "done", ok: true, task: "orders-nightly-load"};
+assert.strictEqual(SF.notFollowed(follow), null);  // not judged yet
+const row = SF.notFollowed(Object.assign({auto: "card", why: "unpaired"}, follow));
+assert.strictEqual(row.textContent, "Not followed: orders-nightly-load. Ask Super again.");
+assert.strictEqual(row.all ? row.all((n) => n.tag === "button").length : 0, 0);
+assert.strictEqual(SF.notFollowed(Object.assign({}, follow, {auto: "card", wait: "outside", thing: "Ticket 300118", task: ""})).textContent, "Not followed: Ticket 300118. Ask Super again.");
+const node = SF.under({id: "f1:agent", role: "agent", text: "ok", layer: "super", proposals: [Object.assign({auto: "do", did: {status: "done", action: "follow", said: "", at: "x"}}, follow)]});
+assert.ok(node.textContent.includes("Follow orders-nightly-load"), node.textContent);
+""")
+        page = source("super.js")
+        row = page[page.index("function actRow(state, one, at)"):page.index("function actDraw(state)")]
+        self.assertLess(row.index('one.kind === "follow"'), row.index("actionButton("))
+
     def test_under_draws_the_rows_of_what_the_board_did(self) -> None:
         self.run_js(r"""
 const {SF, env} = boot();

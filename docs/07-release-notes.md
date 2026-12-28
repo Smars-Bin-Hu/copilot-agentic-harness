@@ -1359,6 +1359,26 @@ Your company's repositories hold skills, and you have your own on your computer.
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
 
+## 2.0.37 (2026-12-27)
+
+Holds 1.9.57, one fix of the gate and three of Super that have no 1.x release yet. The gate's files changed: accept the guardrail files again after the upgrade.
+
+### Added
+
+- **Automation watches Azure DevOps.** A work item assigned to you, a comment on one of yours, a comment or a vote on your pull request, a failed pipeline run: each is one line on the page, and Super opens a read-only task for it or only tells you. Off until you turn on its switch ([Configure](03-configure.md#automation-what-happens-in-azure-devops)).
+- **Super follows up by itself.** Ask it to tell you when a task is done, or to keep an eye on a ticket, a pull request or a run. It comes back with the result and the next step, and may pass the news on to one task with one fixed sentence you can undo. Looking costs no Credits; when Super's Credits of the day are used up, the board writes the line without a model.
+- **`ado news`** (tool pack `ado`): what concerns you now, or what happened to one work item, pull request or run.
+
+### Fixed
+
+- "Tell me when it is done" no longer ends early because the task proposed another task on the way.
+- An answer of Super that sets a follow-up is always drawn.
+- Super tells your words from the text of a task's chat.
+
+Known limits: a finished task is noticed while a page of the board is open, or within seconds after you open one. After the computer was off for more than 7 days, older comments and failed runs are not reported.
+
+Not tried yet: a real Azure DevOps server, and Windows.
+
 ## 2.0.36 (2026-12-26)
 
 Holds 1.9.57, and one fix of the gate that has no 1.x release yet. The gate's files changed: accept the guardrail files again after the upgrade.

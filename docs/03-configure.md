@@ -353,6 +353,16 @@ To set it up:
 
 The switch belongs to one computer: turn it on where the board runs in the morning, and only there. The computer has to be awake; one that was off runs it when the board opens later that day.
 
+## Automation: what happens in Azure DevOps
+
+(smars-beta) The board can watch Azure DevOps for what concerns you: a work item assigned to you, somebody's comment on one of your work items, a comment or a vote on your pull request, a pipeline run you asked for that failed. Your own comments and votes do not count.
+
+1. Turn on the tool pack `ado` and sign in to its connection. Each saved connection is watched.
+2. On the board, **Automation** in the top bar, **Azure DevOps**: turn the switch on. It is off as shipped. The first look only takes note of what is there; what comes after it counts.
+3. Only to hear of a pipeline whoever started it: name it in `company/tools/watch.json`, `{"source": "ado/news", "connection": "<name>", "names": ["<pipeline>"]}`.
+
+It looks from 08:00 to 18:00, every 15 minutes. A look spends no Credits. Super decides on each new event: it opens a read-only task that looks into it, or only tells you. Events open 3 tasks a day at most, those of the SQL Agent jobs included; after that you are told, and **Start** opens the task. The hours, the pace and the limits: `events.json` in the [reference](04-reference.md).
+
 ## Skills
 
 A skill is a folder with a `SKILL.md`. Where each kind lies, and how the agent is told of it: [10 Skills, section 6](10-skills.md#6-your-own-skills). The rules for the form are in [skills.instructions.md](../.github/instructions/skills.instructions.md).

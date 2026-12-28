@@ -1,6 +1,6 @@
 // The Terminal window (1.6.92): a small window at the top right of a served page, with tabs. A person types a command and reads the output (`boardterm.py`). It is no real terminal.
 // A tab starts in the harness folder; a plain `cd` moves that tab, a bare `cd` brings it back. `cd x && y` goes to the shell: it holds for that line only.
-// TERM.run(line) opens a tab and runs a command: what a button on the page uses. The tabs of this browser tab live in sessionStorage, so they survive going from page to page.
+// TERM.run(line) opens a tab and runs a command: what a button on the page uses, and the one way in: the `>_` button is hidden while nothing runs, the window is shut and no run has failed. The tabs of this browser tab live in sessionStorage, so they survive going from page to page.
 // A window a button opened (1.7.38) closes by itself 2.5 s after its command ended well, as long as the person did nothing in it; one that failed stays open to be read. The window never lies over a dialog: a wide screen
 // moves the dialog left (dock.css reads `--term-w`), a narrow one puts the window under the dialog.
 const TERM = (() => {
@@ -35,6 +35,7 @@ const TERM = (() => {
     if (!ui) return;
     ui.count.hidden = !memory.running;
     ui.count.textContent = memory.running || "";
+    ui.toggle.hidden = !(memory.running || memory.open || memory.ended === "bad");  // the way back to a run a button started, or to why it failed; else the page has no Terminal button
     ui.toggle.classList.toggle("busy", Boolean(memory.running));
     ui.toggle.classList.toggle("ended", memory.ended === "ok" && !memory.open);
     ui.toggle.classList.toggle("broke", memory.ended === "bad" && !memory.open);
@@ -92,7 +93,7 @@ const TERM = (() => {
         if (!found.code && !found.gone && memory.auto && memory.open) setTimeout(() => { if (memory.auto && memory.open && !(current() && current().job)) { memory.auto = false; memory.open = false; paint(); } }, 2500);  // the button's window goes; the button of the window says how it ended
       } else inFront(() => follow(tab), POLL);  // 1.9.x: a hidden page does not follow the job; it reads what came when it shows again
       paint();
-      if (found.done && tab === current() && memory.open && document.activeElement === document.body) ui.input.focus();  // Stop took the focus; the next line goes here
+      if (found.done && tab === current() && memory.open && !memory.auto && document.activeElement === document.body) ui.input.focus();  // Stop took the focus; the next line goes here. Not in a window a button opened: a focus counts as use, and it would never close
     }, (error) => { tab.job = ""; tab.text += (error.message || String(error)) + "\n"; paint(); });
   }
   function move(tab, to) {
@@ -130,7 +131,7 @@ const TERM = (() => {
     load();
     if (!memory.tabs.length) newTab();
     const count = h("span", {class: "term-count", hidden: ""});
-    const toggle = h("button", {type: "button", class: "term-toggle", title: t("term.open"), "aria-label": t("term.open")}, ">_", count);
+    const toggle = h("button", {type: "button", class: "term-toggle", hidden: "", title: t("term.open"), "aria-label": t("term.open")}, ">_", count);
     const bar = h("i");
     const barBox = h("span", {class: "term-bar-box", hidden: ""}, bar);
     const statusWords = h("span", {class: "term-said"});

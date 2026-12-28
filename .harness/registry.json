@@ -322,6 +322,7 @@
         ".harness/tests/test_teamfolder.py",
         ".harness/tests/test_taskexport.py",
         ".harness/tests/test_taskpublish.py",
+        ".harness/tests/test_memory.py",
         ".harness/tests/test_taskreopen.py",
         ".harness/tests/test_filecache.py",
         ".harness/tests/test_reopen_page.py",

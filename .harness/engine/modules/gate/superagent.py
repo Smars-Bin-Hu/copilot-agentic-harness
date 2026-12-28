@@ -28,7 +28,10 @@ READ_ONLY_COMMANDS = {
     ("task", "review", "status"): ("--task",),
     ("target", "list"): (),
     ("target", "show"): (),
+    ("memory", "search"): ("--domain", "--kind", "--state", "--since", "--who", "--on"),
+    ("memory", "show"): ("--all", "--at"),
 }
+FREE_WORDS = ("memory",)  # these take names and words of the person's question: any word passes that is no other option
 
 
 def is_marker(prompt: str) -> bool:
@@ -63,6 +66,8 @@ def _read_only(command: str) -> bool:
         if tuple(words[: len(names)]) != names:
             continue
         rest = words[len(names):]
+        if names[0] in FREE_WORDS:
+            return all(word in options or not word.startswith("-") for word in rest)
         while rest:
             if rest[0] not in options:
                 return False

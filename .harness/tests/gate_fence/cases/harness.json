@@ -1179,5 +1179,31 @@
   ],
   "why": "the words are a search pattern, not a call",
   "origin": "fix/gate-text-not-words 2026-12-24"
+ },
+ {
+  "id": "harness-memory-search",
+  "env": "none",
+  "op": "read",
+  "command": "harness memory search x",
+  "tags": [
+   "harness",
+   "bash",
+   "common"
+  ],
+  "why": "harness read command: the team memory",
+  "origin": "feat/team-folder 2026-12-27"
+ },
+ {
+  "id": "harness-memory-show-at",
+  "env": "none",
+  "op": "read",
+  "command": "harness memory show x --at 7d",
+  "tags": [
+   "harness",
+   "bash",
+   "common"
+  ],
+  "why": "harness read command: the team memory",
+  "origin": "feat/team-folder 2026-12-27"
  }
 ]

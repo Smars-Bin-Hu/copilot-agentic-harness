@@ -378,6 +378,50 @@ const SETTINGS = (function () {
         env.inside([h("p", {class: "st-sub", title: t("setup.older.hint")}, t("setup.older.title")), h("div", {class: "st-line"}, older)]);
       }
 
+      // This computer › Storage, the block "Team folder": every word and number comes from the server (teamview.py). `read` gives the storage settings again.
+      const TEAM_READ_AGAIN = 2500;  // ms: the board publishes on its own thread, so the number and the time come a moment after the folder is set
+      function teamUndo(words, undo) {  // the board's toast, 10 s; a new one takes the place of the old
+        document.querySelectorAll(".st-toast").forEach((node) => node.remove());
+        const back = h("button", {type: "button", class: "act"}, t("settings.team.undo"));
+        const node = h("div", {class: "br-toast st-toast", role: "status"}, h("span", {class: "br-toast-t"}, words), back);
+        const timer = setTimeout(() => node.remove(), 10000);
+        back.addEventListener("click", () => { clearTimeout(timer); node.remove(); undo(); });
+        document.body.append(node);
+        return back;
+      }
+      function teamBlock(block, team, read, saved) {
+        const said = h("p", {class: "wz-err", role: "alert"});
+        const draw = (now) => {
+          team = now;
+          if (typeof MEMORY !== "undefined") MEMORY.show(Boolean(team.path));
+          const set = Boolean(team.path), had = block.contains(document.activeElement);
+          const choose = h("button", {type: "button", class: "wz-btn st-choose"}, t(set ? "settings.team.change" : "settings.team.choose"));
+          choose.addEventListener("click", () => DOCK.chooseOnPage("folder", team.path, (path) => keep(path).then(settle)));
+          const stop = set ? h("button", {type: "button", class: "su-link st-stop"}, t("settings.team.stop")) : null;
+          if (stop) stop.addEventListener("click", (event) => {
+            const was = team.path, byKey = event.detail === 0;
+            const undo = () => keep(was).then((ok) => { settle(ok); const node = block.querySelector(".st-choose"); if (byKey && node) node.focus(); });
+            keep("").then((ok) => { if (!ok) return; const back = teamUndo(t("settings.team.stopped"), undo); if (byKey) back.focus(); });
+          });
+          const fact = (name, words, tip) => h("span", {class: "fact", tabindex: "0", title: tip}, uiIcon(name, 14), h("b", null, words));
+          said.textContent = ""; said.hidden = true;
+          block.replaceChildren(...[h("p", {class: "st-team-title"}, h("b", null, t("settings.team.title")), h("span", {class: "sv-info", tabindex: "0", title: team.info}, "\u24d8")),
+            set ? h("code", {class: "st-team-path"}, team.path) : null,
+            h("div", {class: "st-team-facts"}, h("span", {class: "sdw " + team.state[0], tabindex: "0", title: team.tip || null}, team.state[1]),
+              set ? fact("list", team.tasks, t("settings.team.tasks")) : null, set && team.at ? fact("clock", team.at, t("settings.team.last")) : null),
+            h("div", {class: "st-line st-team-buttons"}, choose, stop), said].filter(Boolean));
+          if (had) choose.focus();
+        };
+        const again = () => read().then((now) => { if (block.isConnected) draw(now.team); });
+        const keep = (folder) => {  // -> whether it was kept
+          said.hidden = true;
+          return ACTIONS.call("/api/storage", {do: "team", folder}, {act: "setup"}).then(() => read()).then((now) => { saved(); draw(now.team); return true; })
+            .catch((error) => { said.textContent = errorText(error); said.hidden = false; return false; });
+        };
+        const settle = (ok) => { if (ok) setTimeout(() => { if (block.isConnected) again().catch(() => {}); }, TEAM_READ_AGAIN); };
+        draw(team);
+      }
+
       // This computer › Storage (1.9.8): old runtime records go by themselves; a switch and the days, what goes in the (i), and what the last clean did
       function storageSection(id, env) {
         const read = () => SERVE.post("/api/storage", {do: "read"}).then((data) => data.result);
@@ -404,21 +448,11 @@ const SETTINGS = (function () {
             ACTIONS.call("/api/storage", {do: "save", on: on.checked, days: days.value}, {act: "setup"}).then(() => read()).then((now) => { saved(); paint(now); on.checked = Boolean(now.on); days.value = String(now.days); sync(); done.textContent = "\u2713 " + t("settings.saved"); })
               .catch((error) => { said.textContent = errorText(error); said.hidden = false; }).then(() => { save.disabled = false; save.textContent = t("settings.save"); });
           });
-          const team = h("input", {type: "text", class: "wz-in st-team", value: state.team_folder || "", "aria-label": t("settings.team.label"), placeholder: t("settings.team.label")});
-          const teamInfo = h("span", {class: "sv-info", tabindex: "0", title: t("settings.team.what")}, "\u24d8");
-          const teamSaid = h("p", {class: "wz-err"}), teamDone = h("span", {class: "st-saved", role: "status"});
-          const teamShow = (words) => { teamSaid.textContent = words || ""; teamSaid.hidden = !words; };
-          teamShow(state.team_error);
-          const teamSave = h("button", {type: "button", class: "wz-btn"}, t("settings.save"));
-          teamSave.addEventListener("click", () => {
-            teamShow(""); teamDone.textContent = ""; teamSave.disabled = true; teamSave.textContent = t("waits.intent.saving");
-            ACTIONS.call("/api/storage", {do: "team", folder: team.value}, {act: "setup"}).then(() => read()).then((now) => { saved(); team.value = now.team_folder || ""; teamShow(now.team_error); teamDone.textContent = "\u2713 " + t("settings.saved"); })
-              .catch((error) => teamShow(errorText(error))).then(() => { teamSave.disabled = false; teamSave.textContent = t("settings.save"); });
-          });
+          const team = h("div", {class: "st-team"});
+          teamBlock(team, state.team, read, saved);
           env.inside([h("p", {class: "st-sub"}, t("settings.storage.title")),
             h("div", {class: "st-line st-store"}, on, h("span", null, t("settings.storage.before")), days, h("span", null, t("settings.storage.after")), info), last, said, h("div", {class: "st-line"}, save, done),
-            h("div", {class: "st-rule"}), h("p", {class: "st-sub"}, t("settings.team.title")),
-            h("div", {class: "st-line"}, team, teamInfo), teamSaid, h("div", {class: "st-line"}, teamSave, teamDone)]);
+            h("div", {class: "st-rule"}), team]);
         });
       }
 

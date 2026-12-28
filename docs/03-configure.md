@@ -397,7 +397,8 @@ To show your team what you work on, set a folder that syncs between you (a share
 - Text is masked where it looks like a secret. A `DEV/` file with such a line, a link, and a file over 1 MB (20 MB for a task) stay on your computer; the card lists them.
 - A task is copied when a turn ends, when its state changes, when it closes and when it is archived. With the board closed, `task close`, `task deliver` and `task archive` copy it themselves; the rest follows when the board starts.
 - `transcript.keep_days` after the archive, the copy loses its detail; the card stays.
-- If the folder cannot be written, your work goes on and the settings row says why. Clearing the setting stops the copying and leaves what is there.
+- If the folder cannot be written, your work goes on and the block in Settings says why. **Stop sharing** stops the copying and leaves what is there.
+- Once a team folder is set, a **Memory** button stands at the bottom right: the team memory (`_memory/memory.jsonl` in that folder), read only. It is read when you open the window and when you press Refresh. Open an item for its dated sentences and their sources; the calendar shows how it stood on a day. `harness memory search` and `show` give the same.
 
 ## Updates
 

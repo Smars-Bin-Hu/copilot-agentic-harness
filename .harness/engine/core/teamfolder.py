@@ -1,8 +1,8 @@
 """The team folder (`team_folder` of the `user` policy): a synced folder where this copy publishes its tasks (`modules/task/taskpublish.py`).
 
 This copy writes only in a folder of its own, `<name>-<code>/`: the name of the person and 4 random hex characters, made once, so two computers or two people of one name never write to the same place.
-Local state: `.harness/runtime/teamfolder.json`: `{v, person, code, folder, filled_for, sent, keys, error}`. `filled_for` is the team folder `sent` (hash of each published copy) and `keys`
-(the moment each task was last published at) belong to; another folder starts them empty.
+Local state: `.harness/runtime/teamfolder.json`: `{v, person, code, folder, filled_for, sent, keys, error, at}`. `filled_for` is the team folder `sent` (hash of each published copy) and `keys`
+(the moment each task was last published at) and `at` (the time of the last publish) belong to; another folder starts them empty.
 """
 
 from __future__ import annotations
@@ -67,7 +67,7 @@ def read_state(root: Path) -> Dict[str, Any]:
     except (OSError, ValueError):
         found = {}
     found = found if isinstance(found, dict) else {}
-    for key, empty in (("person", ""), ("code", ""), ("folder", ""), ("filled_for", ""), ("error", "")):
+    for key, empty in (("person", ""), ("code", ""), ("folder", ""), ("filled_for", ""), ("error", ""), ("at", "")):
         found[key] = found.get(key) if isinstance(found.get(key), str) else empty
     for key in ("sent", "keys"):
         found[key] = found.get(key) if isinstance(found.get(key), dict) else {}

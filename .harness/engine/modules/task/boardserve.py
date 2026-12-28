@@ -92,7 +92,7 @@ from . import superact, superbrain, supercontext, superdirect, superfacts, super
 from . import superday, superfiles, superjournal, superlearn, superloops, superrun
 from . import subagents as subagents_state
 from . import taskagents
-from . import accept, autorun, planconns, boardacts, boardpairs, autorun_board, boardterm, chatask, chatnew, chatsend, common, gatereview, health, intake, mdtree, task as task_ops, taskarchive, taskboard, taskdesk, taskfiles, taskhtml, taskinbox, taskinsight, taskpropose, taskpublish, tasklife, tasksub, taskreview, vslink
+from . import accept, autorun, planconns, boardacts, boardpairs, autorun_board, boardterm, chatask, chatnew, chatsend, common, gatereview, health, intake, mdtree, task as task_ops, taskarchive, taskboard, taskdesk, taskfiles, taskhtml, taskinbox, taskinsight, taskpropose, taskpublish, tasklife, tasksub, taskreview, teamview, vslink
 from . import ready as readiness
 from . import callrecord, perfreview, reachcheck
 from .common import CommandError
@@ -102,7 +102,7 @@ KNOWN_POST = frozenset((
     "/api/act", "/api/answer", "/api/archive", "/api/autorun/answers", "/api/autorun/on", "/api/autorun/stop", "/api/batch", "/api/bgstop", "/api/board", "/api/callrecord", "/api/cancel",
     "/api/chatconfig", "/api/close", "/api/compact", "/api/company", "/api/confirm", "/api/connections", "/api/copilot-account", "/api/create",
     "/api/desk", "/api/doctor-again", "/api/draft", "/api/export", "/api/extend", "/api/file", "/api/fileop", "/api/folder", "/api/gh", "/api/guardon", "/api/held", "/api/hook-ack", "/api/host", "/api/inbox",
-    "/api/intake", "/api/integrity", "/api/jobwatch", "/api/kb", "/api/language", "/api/live", "/api/machine", "/api/making", "/api/meter", "/api/pair", "/api/propose/dismiss", "/api/propose/start", "/api/queue",
+    "/api/intake", "/api/integrity", "/api/jobwatch", "/api/kb", "/api/language", "/api/live", "/api/machine", "/api/making", "/api/memory", "/api/meter", "/api/pair", "/api/propose/dismiss", "/api/propose/start", "/api/queue",
     "/api/reach", "/api/ready", "/api/reboard", "/api/reopen", "/api/report/save", "/api/resume", "/api/retake", "/api/rewind", "/api/rounds", "/api/run", "/api/send", "/api/setting",
     "/api/setup", "/api/shutdown", "/api/skill", "/api/skills", "/api/status", "/api/storage", "/api/steer", "/api/stop", "/api/subagents", "/api/super", "/api/super/ask", "/api/super/clean", "/api/super/history",
     "/api/super/history/act", "/api/think", "/api/super/learned", "/api/super/loops", "/api/super/power", "/api/super/preview", "/api/super/pulse", "/api/super/recharge", "/api/super/seen", "/api/super/send",
@@ -110,7 +110,7 @@ KNOWN_POST = frozenset((
     "/api/stream", "/api/state", "/api/notice", "/api/numbers", "/api/part", "/api/look",
 ))  # 1.9.x: the POST paths the handler answers; the meter names any other path `http POST other` (test_meter checks this list against the handler)
 READ_ONLY = frozenset((
-    "/api/board", "/api/callrecord", "/api/cancel", "/api/company", "/api/connections", "/api/copilot-account", "/api/desk", "/api/doctor-again", "/api/extend", "/api/file", "/api/folder", "/api/gh", "/api/held", "/api/kb", "/api/live", "/api/machine", "/api/meter",
+    "/api/board", "/api/callrecord", "/api/cancel", "/api/company", "/api/connections", "/api/copilot-account", "/api/desk", "/api/doctor-again", "/api/extend", "/api/file", "/api/folder", "/api/gh", "/api/held", "/api/kb", "/api/live", "/api/machine", "/api/memory", "/api/meter",
     "/api/look", "/api/notice", "/api/numbers", "/api/pair", "/api/part", "/api/reach", "/api/ready", "/api/reopen", "/api/rounds", "/api/shutdown", "/api/state", "/api/status", "/api/stream", "/api/super", "/api/super/history", "/api/super/preview",
     "/api/super/pulse", "/api/super/talk", "/api/super/seen", "/api/super/day", "/api/term",
 ))  # 1.9.x: the POST paths that change no task file, approval, queue or chat (they read, or change a setting of the person): the board calls `hub.touch()` after every other POST.
@@ -601,7 +601,7 @@ class Board:
 
     def serve_info(self, found: Dict[str, Any], refresh: int) -> Dict[str, Any]:
         """What a served page gets besides the rows: the actions, the refresh, and what the Enter screen shows without asking (the name, the release)."""
-        return {"actions": self.served, "refresh": refresh, "run_kinds": taskrun.kinds(), "folder_app": openfolder.app(), **found, "user": self.user_name(), "version": self.release(), "fresh": self.is_fresh()}
+        return {"actions": self.served, "refresh": refresh, "run_kinds": taskrun.kinds(), "folder_app": openfolder.app(), **found, "user": self.user_name(), "version": self.release(), "fresh": self.is_fresh(), "memory": bool(teamfolder.remembered(self.root))}
 
     def is_fresh(self) -> bool:
         """(1.8.32) A copy that is not set up: the Enter screen, if it is shown at all, shows only the wordmark until it goes to the wizard."""
@@ -4760,11 +4760,16 @@ def handler_for(board: Board) -> type:
                         print(say("serve.did", action="storage " + ("on " + str(found["days"]) if found["on"] else "off"), task="-"), flush=True)
                     else:
                         found = runtimeclean.settings(board.root)
-                    folder = teamfolder.remembered(board.root)
-                    why = teamfolder.read_state(board.root)["error"] if folder else ""
-                    return self.answer(200, {"result": dict(found, team_folder=folder, team_error=say("settings.team.error", why=why) if why else "")})
+                    return self.answer(200, {"result": dict(found, team=teamview.team(board.root))})
                 except ValueError:
                     return self.answer(409, {"error": say("settings.storage.days.bad", most=runtimeclean.MAX_DAYS)})
+            if path == "/api/memory":  # the Memory window: reads only. It shows what the team's tasks said, as `/api/rounds` and `/api/kb` show such text, so the same check: the paired browser only
+                if not board.paired(self.token()):
+                    return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
+                try:
+                    return self.answer(200, {"result": teamview.memory(board.root, data)})
+                except Exception as error:  # noqa: BLE001 - a refusal is shown on the page
+                    return self.answer(409, {"error": str(error)})
             if path == "/api/skill":  # one click starts a chat with a skill: the paired browser only, and the page has shown the whole message
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})

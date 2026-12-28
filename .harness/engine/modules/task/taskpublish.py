@@ -14,6 +14,7 @@ import shutil
 import threading
 import time
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, Optional, Set
 
@@ -44,7 +45,7 @@ def _turn_to(root: Path, folder: str) -> Dict[str, Any]:
     """The state for this team folder: what was sent to another one is not here."""
     def turn(found: Dict[str, Any]) -> None:
         if found["filled_for"] != folder:
-            found.update(filled_for=folder, sent={}, keys={}, error="")
+            found.update(filled_for=folder, sent={}, keys={}, error="", at="")
 
     return teamfolder.change_state(root, turn)
 
@@ -70,6 +71,7 @@ def _one(root: Path, folder: str, task: str, name: str, archived_at: str) -> Non
         def keep(now: Dict[str, Any]) -> None:
             now["keys"][ident] = key
             now["sent"][done[0]] = done[1]
+            now["at"] = datetime.now().astimezone().isoformat(timespec="seconds")
             if now["error"].startswith(f"{name}: "):  # another task's failure stays until that one is through
                 now["error"] = ""
 

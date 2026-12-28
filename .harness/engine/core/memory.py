@@ -42,7 +42,11 @@ Item = Dict[str, Any]
 
 
 class NoMemory(Exception):
-    """There is nothing to read; the text is the one line that says why."""
+    """There is nothing to read; the text is the one line that says why, `why` the word of it (`no_folder`, or as `_checked` has it)."""
+
+    def __init__(self, text: str, why: str) -> None:
+        super().__init__(text)
+        self.why = why
 
 
 def say(key: str, /, **values: Any) -> str:
@@ -86,11 +90,18 @@ def _names(value: Any) -> List[str]:
     return [text for text in (clean(one) for one in _list(value)[:LIST_VALUES]) if text]
 
 
+def _url(value: Any) -> str:
+    """A link of a source, for the board: only a web address."""
+    text = clean(value)
+    return text if re.fullmatch(r"(?i)https?://\S+", text) else ""
+
+
 def _sentence(value: Any) -> Optional[Dict[str, Any]]:
     if not isinstance(value, dict):
         return None
     found: Dict[str, Any] = {key: clean(value.get(key)) for key in ("at", "until", "state", "text")}
     found["src"] = _names([one.get("id") if isinstance(one, dict) else one for one in _list(value.get("src"))])
+    found["urls"] = {clean(one.get("id")): _url(one.get("url")) for one in _list(value.get("src"))[:LIST_VALUES] if isinstance(one, dict) and _url(one.get("url"))}
     return found
 
 
@@ -103,6 +114,7 @@ def _item(line: bytes) -> Optional[Item]:
         return None
     item: Item = {key: clean(value.get(key)) for key in ("id", "kind", "title", "state", "opened", "updated", "basis", "next", "waiting_on", "where", "last_good")}
     item.update({key: _names(value.get(key)) for key in ("domain", "who", "links")})
+    item["checked"] = value.get("checked") is True
     item["log"] = sorted(filter(None, map(_sentence, _list(value.get("log")))), key=lambda entry: stamp(entry["at"]))  # a sentence stands where its `at` puts it
     return item
 
@@ -159,7 +171,7 @@ def load(root: Path, now: Optional[datetime] = None) -> Dict[str, Any]:
     now = now or datetime.now(timezone.utc)
     folder = teamfolder.remembered(root)
     if not folder:
-        raise NoMemory(say("memory.no_folder"))
+        raise NoMemory(say("memory.no_folder"), "no_folder")
     shared, why = _checked(shared_path(folder))
     kept = _kept(root, folder)
     newest = stamp(kept[0]["published_at"]) if kept else None
@@ -169,7 +181,7 @@ def load(root: Path, now: Optional[datetime] = None) -> Dict[str, Any]:
         _keep(root, folder, shared[2])
     chosen = shared or kept
     if not chosen:
-        raise NoMemory(say("memory.none", why=say(f"memory.why.{why}")))
+        raise NoMemory(say("memory.none", why=say(f"memory.why.{why}")), why)
     lines = [line for line in chosen[1].split(b"\n") if line.strip()]
     items = [item for item in map(_item, lines) if item]
     return {"head": chosen[0], "items": items, "skipped": len(lines) - len(items), "source": "shared" if shared else "local", "why": why}
@@ -349,7 +361,7 @@ def alike(items: List[Item], name: str) -> List[str]:
 
 def head_line(memory: Dict[str, Any], now: datetime) -> str:
     head = memory["head"]
-    parts = [say("memory.head", at=clean(head.get("published_at"))[:16], by=clean(head.get("by")) or "?", count=len(memory["items"]), today=now.date().isoformat())]
+    parts = [say("memory.head", at=stamp(clean(head.get("published_at"))).astimezone(now.tzinfo).isoformat()[:16], by=clean(head.get("by")) or "?", count=len(memory["items"]), today=now.date().isoformat())]
     sources = head.get("sources") if isinstance(head.get("sources"), dict) else {}
     partly = [(clean(name), found) for name, found in sources.items() if isinstance(found, dict) and found.get("ok") is False]
     for name, found in partly[:SOURCES_SAID]:

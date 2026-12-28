@@ -291,7 +291,7 @@ class BoardTests(test_boardserve.ServeCase):
         status, _answer, _headers = self.request("POST", "/api/storage", {"do": "team", "folder": str(self.team)})
         self.assertEqual(status, 403)
         status, answer, _headers = self.request("POST", "/api/storage", {"do": "team", "folder": str(self.team)}, cookie=cookie)
-        self.assertEqual((status, answer["result"]["team_folder"], answer["result"]["team_error"]), (200, str(self.team), ""))
+        self.assertEqual((status, answer["result"]["team"]["path"], answer["result"]["team"]["state"][0]), (200, str(self.team), "working"))
         self.assertEqual(len(publisher_threads()), 1)
         self.assertTrue(until(lambda: self.card()["status"] == "open"), "the catch-up")
         self.agent_at_work()
@@ -304,7 +304,7 @@ class BoardTests(test_boardserve.ServeCase):
         taskarchive.archive(self.root, ["job1"], to=str(self.root.parent / (self.root.name + "-team") / "shelf"), apply=True)
         self.assertTrue(self.card()["archived_at"], "archive publishes by itself")
         status, answer, _headers = self.request("POST", "/api/storage", {"do": "team", "folder": ""}, cookie=cookie)
-        self.assertEqual((status, answer["result"]["team_folder"]), (200, ""))
+        self.assertEqual((status, answer["result"]["team"]["path"]), (200, ""))
         self.assertTrue(until(lambda: not publisher_threads()))
         self.assertTrue(self.card())
 

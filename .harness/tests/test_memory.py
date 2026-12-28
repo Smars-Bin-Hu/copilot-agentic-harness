@@ -200,6 +200,10 @@ class SearchTests(MemoryCase):
         self.assertIn("3 more: add words or a filter", lines[-1])
         self.assertIn("- job:load-00 [open] 2026-12-20 job:load-00 | About job:load-00.", lines)
 
+    def test_the_publish_time_is_this_computers_clock(self) -> None:
+        self.publish([RETURNS], published="2026-12-27T01:00:00Z")
+        self.assertIn("published 2026-12-27T09:00 by", memory.run_search(self.root, ["returns"], NOW)["_text"].splitlines()[0])
+
     def test_the_first_line(self) -> None:
         self.publish([RETURNS], sources={"job-server": {"through": "2026-12-25", "ok": False, "why": "x"}, "work-items": {"through": "2026-12-27", "ok": True}, "git": {"ok": False}})
         first = memory.run_search(self.root, [], NOW)["_text"].splitlines()[0]

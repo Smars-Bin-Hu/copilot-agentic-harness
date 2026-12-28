@@ -335,8 +335,8 @@ assert.strictEqual(INTENT.held("a", "resume"), true);
         with tempfile.TemporaryDirectory() as folder:
             file = Path(folder) / "table.js"
             file.write_text("const fs = require('fs'); const src = fs.readFileSync(process.argv[2] + '/actions.js', 'utf8');\n"
-                            "const make = new Function('SERVE', 'STORE', 'document', 'crypto', 'setTimeout', 'clearTimeout', 't', src.replace(/^\"use strict\";/m, '') + '\\nreturn ACTIONS;');\n"
-                            "const A = make({}, undefined, undefined, undefined, setTimeout, clearTimeout, (k) => k);\n"
+                            "const make = new Function('DATA', 'SERVE', 'STORE', 'document', 'crypto', 'setTimeout', 'clearTimeout', 't', src.replace(/^\"use strict\";/m, '') + '\\nreturn ACTIONS;');\n"
+                            "const A = make({}, {}, undefined, undefined, undefined, setTimeout, clearTimeout, (k) => k);\n"
                             "const out = {}; for (const [act, entry] of Object.entries(A.table)) out[act] = typeof entry.cls === 'function' ? {draft: ['add', 'edit', 'use', 'delete'].map((op) => [op, entry.cls({op})]), file: ['write', 'file', 'folder', 'rename', 'delete'].map((op) => [op, entry.cls({op})])}[act] : entry.cls;\n"
                             "console.log(JSON.stringify(out));\n", encoding="utf-8")
             done = subprocess.run([NODE, str(file), str(WEB)], capture_output=True, text=True, check=False)

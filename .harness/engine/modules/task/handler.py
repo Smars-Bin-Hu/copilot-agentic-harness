@@ -206,11 +206,23 @@ def language_text(ctx: Context) -> str:
     return say("rules.language")
 
 
+def memory_there(ctx: Context) -> bool:
+    from core import teamfolder  # imported late: a command that only builds the parser does not need it
+
+    if not teamfolder.remembered(ctx.root):
+        return False
+    from core import memory
+
+    return memory.available(ctx.root)
+
+
 def prompt_text(ctx: Context, asked: Optional[int] = None) -> str:
     """Injected at session start and with every user prompt. `asked`: the `[review]=n` of this prompt, if any."""
     if ctx.admin:
         return admin_rules(ctx) + "\n" + language_text(ctx)
     lines = [say("rules.session", session_id=ctx.state["session_id"]), language_text(ctx)]
+    if memory_there(ctx):
+        lines.append(say("rules.memory"))
     data = open_task(ctx)
     if data is not None:
         lines.append(task_text(ctx, keep_review(ctx, data, asked)))
@@ -245,6 +257,8 @@ def ask_text(ctx: Context, words: str) -> str:
         from . import task as task_ops  # imported late, as in `task_text`
 
         lines.append(say("rules.ask.task", task=data["task"], step=task_ops.next_step(ctx.root, data["task"], data).strip()))
+    if memory_there(ctx):
+        lines.append(say("rules.ask.memory"))
     return "\n".join(lines)
 
 

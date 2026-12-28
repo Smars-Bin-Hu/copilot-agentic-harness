@@ -77,7 +77,8 @@ class RefusedTests(SuperCase):
 
     def test_terminal_other_than_a_read_is_refused(self) -> None:
         for command in ("ls", "echo hi > a.txt", "harness task approve-plan", "harness task autorun on", "harness task allow --conn x --on", "harness task promote",
-                        "harness task list; rm -rf x", "harness task list && ls", "harness task list --watch", "harness task status --task", "harness task review start", "harness task list | cat"):
+                        "harness task list; rm -rf x", "harness task list && ls", "harness task list --watch", "harness task status --task", "harness task review start", "harness task list | cat",
+                        "harness memory", "harness memory publish", "harness memory show x > a.txt", "harness memory show x; ls", "harness memory show $(ls)", "harness memory search x --out a.txt", "harness memory show x --at 7d && ls"):
             self.assertTrue(self.refused(self.run_in(SUPER, command)), command)
 
     def test_subagent_web_and_outside_calls_are_refused(self) -> None:
@@ -91,7 +92,8 @@ class AllowedTests(SuperCase):
             self.assertFalse(self.refused(self.call(SUPER, tool, **given)), tool)
 
     def test_read_only_harness_commands_pass(self) -> None:
-        for command in ("harness task list", "harness task list --all --text", "harness task status", "harness task status --task job1", "harness task queue", "harness task autorun status", "harness task review status --task job1", "harness target list", "harness --json task list"):
+        for command in ("harness task list", "harness task list --all --text", "harness task status", "harness task status --task job1", "harness task queue", "harness task autorun status", "harness task review status --task job1", "harness target list", "harness --json task list",
+                        "harness memory search", "harness memory search daily load --state blocked --since 7d", "harness memory show 'Daily load' --at 7d", "harness memory show item:300230 --all"):
             self.assertFalse(self.refused(self.run_in(SUPER, command)), command)
 
 

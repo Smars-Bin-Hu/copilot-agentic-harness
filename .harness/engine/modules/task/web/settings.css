@@ -39,6 +39,11 @@ html.lite .st-win .st-sk{animation:none}
 .st-win .st-foot,.st-win .st-line{display:flex;align-items:center;flex-wrap:wrap;gap:14px;margin-top:18px}
 .st-win .st-saved{color:var(--good);font-size:13.5px;font-weight:600}
 .st-win .st-rule{height:1px;margin:22px 0;background:var(--line)}
+.st-win .st-team-title{display:flex;align-items:center;gap:8px;margin:0 0 8px}
+.st-win .st-team-path{display:block;margin:0 0 10px;font-size:12.5px;white-space:normal;overflow-wrap:anywhere}
+.st-win .st-team-facts{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px}
+.st-win .st-team-buttons{margin-top:14px}
+.br-toast.st-toast .br-toast-t{white-space:normal}
 .st-win .st-add{display:flex;gap:8px;align-items:center}.st-win .st-add .wz-in{flex:1;min-width:0}
 .st-win .st-short{max-width:200px}
 .st-win .st-under{margin:-4px 0 14px}

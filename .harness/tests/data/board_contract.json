@@ -104,6 +104,9 @@
   "machine.js": {
    "/api/machine": 1
   },
+  "memory.js": {
+   "/api/memory": 1
+  },
   "motion.js": {},
   "parts.js": {
    "/api/part": 1
@@ -162,7 +165,7 @@
    "/api/gh": 1,
    "/api/machine": 1,
    "/api/setup": 10,
-   "/api/storage": 2
+   "/api/storage": 3
   },
   "shell.js": {
    "/api/board": 1,
@@ -700,6 +703,7 @@
      "companytab.js",
      "desk.js",
      "dock.js",
+     "memory.js",
      "perfpage.js",
      "serve.js",
      "shell.js",
@@ -952,6 +956,11 @@
    "/api/making": {
     "callers": [
      "lobby.js"
+    ]
+   },
+   "/api/memory": {
+    "callers": [
+     "memory.js"
     ]
    },
    "/api/meter": {
@@ -1359,6 +1368,7 @@
   },
   "lobby.js": {},
   "machine.js": {},
+  "memory.js": {},
   "motion.js": {},
   "parts.js": {},
   "perf.js": {},

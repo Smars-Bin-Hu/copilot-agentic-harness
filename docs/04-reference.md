@@ -123,6 +123,8 @@ A command only a person may run needs a terminal with a keyboard and a screen, o
 | `task resume` | Goes on with a paused task: what it waited for goes on from where it stood, without the time aside. A prompt in its session resumes it by itself too. Terminal only |
 | `task offwork` / `task onwork` | The person only (in a terminal or with the board's buttons Off work / Back to work): `offwork` pauses every open task that is not at work and not under autorun, all at once, and names the ones it left; `onwork` takes back only the tasks `offwork` paused (`paused.by` is `offwork`), so a task paused by hand stays paused |
 | `task close` | The session lets go of the task, and the report is written. The folder stays where it is. Refused while steps of `TODO.md` are not ticked: tick what is done, or add `--todo-open "<why>"` (the reason goes into the history). The board page does not refuse: its dialog says how many steps are left. A person at a terminal is refused while the agent is in the middle of a turn (add `--force`). The agent never runs it (the gate refuses it, with a line that says to run `task deliver`) and never asks whether to close: a development task is closed by the board after its promote, any other by your **Accept and close** |
+| `memory search [words...]` | The team memory, the file `_memory/memory.jsonl` of the team folder: with no words one line per item, with words the best fits, 20 rows at most. Filters: `--domain`, `--kind`, `--state`, `--since <day>`, `--who`, `--on <day>`; a day is `2026-12-20` or `7d`. Items done and unchanged for 30 days come last, marked `archived`. It reads only; when the shared file is half synced, missing or older, it uses the copy kept in `.harness/runtime/team-memory/` and says so. Exit code 1 when there is nothing to show |
+| `memory show <name> [--all] [--at <day>]` | One item (by key or name), or the items of a domain or a person: how it stands, who it waits for, the next step and the last 5 sentences, each with its day and sources. `--all`: the whole timeline. `--at`: the state at the end of that day and what changed since |
 | `task deliver` | `harness task deliver [--summary "<text>" \| --summary-file <path in the task folder>] [--skipped "<env>: <why>"] [--todo-open "<why>"]` (1.7.38): the agent hands in the work of a task of any kind (a Q&A task and a promoted development task too) with a short summary and stops; the task shows **to accept**. With independent checks on, it opens the check and the task shows **to accept** once it passed. The board's **Accept and close** closes it |
 
 ## The board and VS Code
@@ -273,6 +275,7 @@ There is no key for the autorun spend limit and none for parallel autorun (`auto
 | user.json | `setup_done` | The setup wizard was confirmed. The board writes it |
 | user.json | `none` | What this copy has none of (`company-skills`, `code-standards`), so the board's setup warning leaves them out |
 | user.json | `archive_to` | The folder `task archive` moves closed tasks to when `--to` is left out. `task archive --apply --remember` writes it into `user.override.json`. A path on this computer only |
+| user.json | `team_folder` | A synced folder where a slim copy of each of your tasks is published ([Team folder](03-configure.md#team-folder)). Empty: nothing is published. Set it in Settings › This computer › Storage, which writes `user.override.json`. An existing folder outside the repository |
 | cli.json | `output.encoding` | The encoding of what the CLI prints. `auto` (the default): a terminal is left alone; when the encoding of a pipe cannot write Chinese (cp1252 on Windows), UTF-8 is printed. `utf-8`: always UTF-8. `native`: never changed, and a character that cannot be written shows as `\uXXXX` |
 | cli.json | `output.format` | Text or JSON. `auto` (the default): text on a terminal, JSON on a pipe. `json` or `text`: always. `--json` on a command line wins over it |
 | agents.json | `series` | The model series |
@@ -334,6 +337,7 @@ All in `.harness/runtime/`, not in git, and not writable by an agent (not in adm
 | `git-approvals.json` | The git commands waiting for approval and those approved |
 | `capture/` | The raw hook input and output while `capture.enabled` is on |
 | `cleanup.json` | The Storage setting (1.9.8): whether old records are deleted, after how many days (30), and what the last clean did. The board deletes `logs/<surface>/`, `super-history/`, `capture/` and old lines of `board-chats.jsonl` older than that; never `state/` or an open task's logs |
+| `teamfolder.json` | The team folder (`team_folder`): the name of your folder there, what was last published, and the last error. Without it, a new folder is made |
 
 `<surface>` is only `vscode` for now.
 

@@ -10,6 +10,7 @@
   kb stamp --path P    after a refresh: the sources count from the base branch now (only in a task's DEV/)
   kb survey / map      build the repository map (core/kbmap.py)
   kb near / split / gaps  questions on the map (core/kbgraph.py): every object and use, by script (core/kbmap.py)
+  memory search / show  what happened lately, from the team memory (core/memory.py)
   logs prune           delete session logs not written to for N days (a person decides; no hook deletes anything)
 """
 
@@ -23,7 +24,7 @@ from core.lazywork import LazyModule
 from core.paths import repo_root
 
 
-kbaudit, kbcicd, kbdomain, kbgraph, kblearn, kbmap, kbmigrate, kbshow, kbstatus, kbstd, kbsystems, kbstats, prune, stats = (LazyModule(name, __package__) for name in "core.kbaudit core.kbcicd core.kbdomain core.kbgraph core.kblearn core.kbmap core.kbmigrate core.kbshow core.kbstatus core.kbstd core.kbsystems .kbstats .prune .stats".split())
+kbaudit, kbcicd, kbdomain, kbgraph, kblearn, kbmap, kbmigrate, kbshow, kbstatus, kbstd, kbsystems, kbstats, memory, prune, stats = (LazyModule(name, __package__) for name in "core.kbaudit core.kbcicd core.kbdomain core.kbgraph core.kblearn core.kbmap core.kbmigrate core.kbshow core.kbstatus core.kbstd core.kbsystems .kbstats core.memory .prune .stats".split())
 # What the parser shows of five of them (core/kbaudit.py and core/kblearn.py hold the values; test_cli_imports compares them)
 PER_TYPE, MIN_SCORE, BATCH, BUDGET, FLOW_DEPTH, FLOW_PATHS = 5, 0.95, 20, 1500, 6, 50
 
@@ -82,6 +83,20 @@ def cmd_system(args: Any) -> Dict[str, Any]:
     try:
         return kbsystems.ask(repo_root(), args.code, args.env, Path(args.path) if args.path else None)
     except ValueError as error:  # KbError too
+        raise RuntimeError(str(error)) from None
+
+
+def cmd_memory_search(args: Any) -> Dict[str, Any]:
+    try:
+        return memory.run_search(repo_root(), args.words, domain=args.domain, kind=args.kind, state=args.state, since=args.since, who=args.who, on=args.on)
+    except ValueError as error:
+        raise RuntimeError(str(error)) from None
+
+
+def cmd_memory_show(args: Any) -> Dict[str, Any]:
+    try:
+        return memory.run_show(repo_root(), args.name, args.at, args.all)
+    except ValueError as error:
         raise RuntimeError(str(error)) from None
 
 
@@ -198,6 +213,20 @@ def register(subparsers: Any) -> None:
     tally = kb_commands.add_parser("cardcheck", help="the Reads / Writes / Calls / Called by of the cards and the Flows of architecture.md, against the map. Exit code 1 on an error")
     tally.add_argument("--path", required=True, help="the domain folder (in the knowledge base, or in a task's DEV/)")
     tally.set_defaults(handler=mapped(lambda a: kblearn.cardcheck(repo_root(), Path(a.path))))
+
+    team = subparsers.add_parser("memory", help="the team memory: what happened with a job, a ticket, a domain or a person")
+    team_commands = team.add_subparsers(dest="memory_command", required=True)
+    seek = team_commands.add_parser("search", help="with no words, one line per item; with words, the items that fit them best")
+    seek.add_argument("words", nargs="*")
+    for flag, text in (("domain", "of this domain"), ("kind", "job, intake, problem or note"), ("state", "open, in-progress, blocked or done"),
+                       ("since", "changed on or after this day (2026-12-20, or 7d)"), ("who", "about this person"), ("on", "with something said of this day")):
+        seek.add_argument("--" + flag, default="", help=text)
+    seek.set_defaults(handler=cmd_memory_search)
+    look_up = team_commands.add_parser("show", help="one item, or the items of a domain or a person")
+    look_up.add_argument("name", help="an item's key or name, then a domain, then a person")
+    look_up.add_argument("--all", action="store_true", help="the whole timeline")
+    look_up.add_argument("--at", default=None, help="the state at the end of that day (2026-12-20, or 7d), and what changed since")
+    look_up.set_defaults(handler=cmd_memory_show)
 
     logs = subparsers.add_parser("logs", help="the session logs")
     commands = logs.add_subparsers(dest="logs_command", required=True)

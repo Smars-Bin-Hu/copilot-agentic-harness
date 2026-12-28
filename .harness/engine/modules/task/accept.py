@@ -106,6 +106,9 @@ def deliver(root: Path, raw_task: str = "", summary: str = "", skipped: Optional
         links = tasklife.links_hint(root, data, still_open=True)  # a ticket the task names: the agent may offer to update it in its summary
     mark_done(root, task, "accept.status.delivered")  # the Status line says it now, so the Stop hook has no TASK.md to ask the agent for: that was one more turn for every delivery (C12 RB-N4)
     outbox.agent_left(root, task)  # a call it held and never waited on is left behind now: the task shows "to accept", not "waits for your approval" (1.7.38, C12 TB-03)
+    from . import taskpublish
+
+    taskpublish.after(root, task)
     return {"task": task, "delivered": True, "next": (completion.after_deliver(root, task) or say("accept.delivered")) + (" " + links if links else "")}
 
 

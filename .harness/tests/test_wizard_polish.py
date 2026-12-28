@@ -337,9 +337,9 @@ class SettingsLoadingTest(unittest.TestCase):
 
 
 class InlineCodeTest(unittest.TestCase):
-    """1.8.41: `code` in what the agent wrote is a violet chip in Live, Rounds and every document, in both themes; a code block keeps its own colours. The grey chip of 1.8.32 could not be seen on a work screen."""
+    """1.8.41: `code` in what the agent wrote is a teal chip (violet until 2026-12-27) in Live, Rounds and every document, in both themes; a code block keeps its own colours. The grey chip of 1.8.32 could not be seen on a work screen."""
 
-    def test_inline_code_is_a_violet_chip_and_a_block_is_not(self):
+    def test_inline_code_is_a_chip_and_a_block_is_not(self):
         tokens = (WEB / "tokens.css").read_text(encoding="utf-8")
         for theme in (r':root,html\[data-theme="light"\]\{', r'html\[data-theme="dark"\][^{]*\{'):
             block = re.search(theme + r"(.*?)\n\}", tokens, re.S).group(1)

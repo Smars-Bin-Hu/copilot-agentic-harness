@@ -39,7 +39,7 @@
 .fi .tx.md p{margin:.55em 0}.fi .tx.md ul,.fi .tx.md ol{margin:.5em 0;padding-left:1.4em}
 .fi .tx.md .md-h{font-size:14.5px;margin:.9em 0 .35em}
 .fi .tx.md .code-box{margin:.7em 0}
-/* inline `code` in what the agent wrote: a violet chip (--code-*), so a name, a path or a hash is told from the words around it; the same as `article.md code` (ui.css). 1.8.41: the grey chip of 1.8.32 was too faint to see on a work screen */
+/* inline `code` in what the agent wrote: a teal chip (--code-*), so a name, a path or a hash is told from the words around it; the same as `article.md code` (ui.css). 1.8.41: the grey chip of 1.8.32 was too faint to see on a work screen */
 .tx.md code{font-family:var(--mono);font-size:.88em;color:var(--code-ink);background:var(--code-bg);border:1px solid var(--code-line);border-radius:5px;padding:1px 5px;overflow-wrap:anywhere}
 .tx.md pre code{color:inherit;background:none;border:0;padding:0;font-size:inherit}
 /* who said it (1.9.2, U7; R1): faces, not words. The person: a round avatar at the right, a solid dark bubble. The harness: its own mark at the left, a dashed bubble with no fill, one line until it is clicked. The agent: its robot at the left,
@@ -389,9 +389,8 @@ html.lite .fi.is-run .in{background:none;-webkit-text-fill-color:currentColor}
 .me-tx{font-size:14px;line-height:1.55;color:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
 .me-box .lv-unfold{background:transparent;border-color:rgba(255,255,255,.35);color:inherit}
 .fi-pending .me-box{opacity:.75}
-/* the agent's bubble: light, the robot beside it */
-.fi-text .fb{flex:0 1 auto;max-width:min(100%,86ch);padding:7px 13px;border-radius:4px 12px 12px 12px;background:var(--bub)}
-.fi-text .tx.lv-fold::after{background:linear-gradient(transparent,var(--bub))}
+/* the agent's words: no bubble, the robot beside them; a folded one fades into the card (`.fi .tx.lv-fold::after`) */
+.fi-text .fb{flex:0 1 auto;max-width:min(100%,86ch);padding:4px 0}
 /* the harness's bubble: dashed, no fill, a little smaller, one line until it is clicked */
 .hx-bub{display:flex;align-items:center;gap:7px;max-width:100%;min-width:0;padding:4px 11px;border:1.5px dashed #b9c7ea;border-radius:12px;background:transparent;color:var(--soft);font:12.5px/1.45 var(--sans);text-align:left;cursor:pointer}
 html[data-theme="dark"] .hx-bub{border-color:#42507a}

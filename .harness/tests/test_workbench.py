@@ -114,7 +114,7 @@ class WorkbenchPaneTests(unittest.TestCase):
 
     def test_the_battery_reads_super_js_and_the_popover_recharges_by_post(self) -> None:
         script = source("workbench.js")
-        for needle in (".sa-cost .sa-cell", "MutationObserver(costChanged)", 'SERVE.post("/api/super/recharge", {amount: amountNow})', 'SERVE.call("/api/super/talk"', "RECHARGE = [25, 50]", "super.wb.batt.added", "super.wb.batt.today"):
+        for needle in (".sa-cost .sa-cell", "MutationObserver(costChanged)", 'SERVE.post("/api/super/recharge", {amount: amountNow})', 'SERVE.call("/api/super/talk"', "RECHARGE = 50;", "MAX = 200;", "super.wb.batt.added", "super.wb.batt.today"):
             self.assertIn(needle, script)
 
     def test_the_graph_gets_its_four_calls_and_its_place(self) -> None:
@@ -127,15 +127,15 @@ class WorkbenchPaneTests(unittest.TestCase):
         style = source("workbench.css")
         self.assertIn(".sp .sa-team,.sp .sa-head,.sp .sa-pet,.sp .sg-stage,.sp .sa-queue,.sp .sa-hstat{display:none!important}", style)
 
-    def test_the_menu_has_history_pop_out_and_archive_and_archive_says_why_it_is_off(self) -> None:
+    def test_the_menu_holds_what_is_asked_now_and_then_and_nothing_that_cannot_work(self) -> None:
         script = source("workbench.js")
-        for needle in ('"super.sp.history"', '"super.sp.popout"', '"super.sp.archive"', '"super.sp.archive.off"', 'role: "menu"', 'class: "sp-msep", role: "separator"'):
+        for needle in ('"super.sp.history"', '"super.sp.popout"', '"super.staff.menu"', '"super.rt.head"', "runtimeTip()", '"menuitemcheckbox"', 'role: "menu"', 'class: "sp-msep", role: "separator"'):
             self.assertIn(needle, script)
-        self.assertIn('menuItem(t("super.sp.archive"), t("super.sp.archive.off"), () => undefined, true, "bad")', script)  # F15: today's chat cannot be archived by the server yet
+        self.assertNotIn("super.sp.archive", script)  # today's chat cannot be archived by the server: no line that never works
 
-    def test_runtime_opens_from_the_chart_icon_and_its_hover_says_the_five_numbers(self) -> None:
+    def test_the_board_in_numbers_opens_from_the_menu_and_its_hover_says_the_five_numbers(self) -> None:
         script = source("workbench.js")
-        for needle in ("function openRuntime()", "function drawRuntimeTip()", '"super.rt.open"', '"super.rt.waits"', '"super.rt.longest"', '"super.rt.worked"', '"super.rt.credits"', "SERVE.dialog("):
+        for needle in ("function openRuntime()", "function runtimeTip()", '"super.rt.open"', '"super.rt.waits"', '"super.rt.longest"', '"super.rt.worked"', '"super.rt.credits"', "SERVE.dialog("):
             self.assertIn(needle, script)
 
     def test_the_pet_of_super_js_is_replaced_by_a_stand_in_that_does_nothing(self) -> None:
@@ -146,7 +146,7 @@ class WorkbenchPaneTests(unittest.TestCase):
         self.assertIn("new Proxy(own", script)
         self.assertIn("held: () => true", script)  # review 1 of the deck: "held" keeps super.js from sending it to carry items (a new item shows at once) or to patrol
         self.assertIn("if (answer && answer.ok === false) popError = String(answer.reason", script)  # a refused recharge says why
-        self.assertIn("extra + n > RECHARGE_MAX", script)
+        self.assertIn("extra + RECHARGE > RECHARGE_MAX", script)
         self.assertNotIn("requestAnimationFrame", script)
 
 

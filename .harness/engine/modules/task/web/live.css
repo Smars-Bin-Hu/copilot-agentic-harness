@@ -592,3 +592,5 @@ html[data-theme="dark"] .su-name{color:#b99ae6}
 .fc-sub svg{filter:grayscale(1);opacity:.55}
 .fc-kind{border-radius:6px;border:1px dashed var(--line2);background:var(--card);color:var(--soft)}
 .fc-kind svg{width:13px;height:13px}
+.fi-you .sn-seen{display:none}
+.fi-you:not(:has(~ .fi-you)):has(~ :is(.fi-text,.fi-think,.fi-tool,.fi-group,.fi-ask)) .sn-seen{display:inline-flex}  /* under the newest message only, once something of the agent stands after it */

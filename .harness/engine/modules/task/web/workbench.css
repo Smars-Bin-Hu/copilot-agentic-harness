@@ -1,5 +1,5 @@
 /* The Super pane (workbench.js, 1.9 front-end rework): pinned on top of the task window's rail (taskwin.js). The board's colours (tokens.css), light and dark; no blur.
-   The head: the graph of today in the middle (wbpanels.js), Follow-ups and Learned at the top left, Credits, Runtime and the menu at the top right; the chat of super.js under it. */
+   The head: the graph of today in the middle (wbpanels.js), Follow-ups and Staff at the top left (only while there is something), Today, Credits and the menu at the top right; the chat of super.js under it. */
 .sp{position:absolute;inset:0;display:flex;flex-direction:column;min-height:0;min-width:0;background:var(--bg);box-sizing:border-box}
 .sp[hidden]{display:none}
 .sp *{box-sizing:border-box}
@@ -10,13 +10,9 @@
 .sp-graph{height:150px;min-width:0}
 .sp-head.sp-wide .sp-graph{margin-top:-40px}  /* wide: the Super node rises between the two groups of marks */
 .sp-head.sp-wide .sp-hsp{min-width:90px}
-.sp-head.sp-tight .sp-hbar{flex-wrap:wrap;height:auto;min-height:40px;row-gap:0}  /* 1.9.2 (N4): a narrow pane: Follow-ups and Learned on a row, the model, the context, Credits and the menu on the next */
-.sp-head.sp-tight .sp-hl{flex:1 0 100%}
-.sp-head.sp-tight .sp-hsp{display:none}
-.sp-head.sp-tight .sp-hbar > .sa-top{margin-left:auto}
 .sp-graph .wbp-bridge{width:100%;height:100%}
 .sp-graph .wbp-closed{display:none}  /* the closed tasks are in the ⋯ menu */
-.sp-hl,.sp-hr{display:flex;align-items:center;gap:2px;min-width:0;flex:0 1 auto}
+.sp-hl,.sp-hr{display:flex;align-items:center;gap:6px;min-width:0;flex:0 1 auto}
 .sp-hr{flex:none}
 .sp-hl{overflow:hidden}
 /* a mark beside the Super node: an icon and a number, its word under it */
@@ -30,18 +26,15 @@
 .sp-ib svg{width:16px;height:16px}
 .sp-ib:hover,.sp-ib:focus-visible{background:var(--hover);color:var(--ink)}
 .sp-more{opacity:.7}
-.sp-rtdot{position:absolute;top:5px;right:5px;width:7px;height:7px;border-radius:50%;background:var(--hot-dot)}
-.sp-rtdot[hidden]{display:none}
-/* Follow-ups (superloop.js tray) as a mark: the icon and the count; Learned (supergrow.js) as it is */
-.sp-hl .sg-tray{position:relative;left:auto;top:auto;width:auto;height:auto;display:flex;align-items:center;gap:4px;border-radius:8px;padding:4px 6px;color:var(--soft)}
-.sp-hl .sg-tray:hover{background:var(--hover);color:var(--ink)}
+/* Follow-ups (superloop.js tray): a chip with the envelope and the count, only when there are some; Staff (super.js) is the same chip, only while it is on */
+.sp-hl .sg-tray{position:relative;left:auto;top:auto;width:auto;height:auto;display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line2);border-radius:8px;padding:2px 10px;color:var(--ink)}
+.sp-hl .sg-tray[hidden]{display:none}
+.sp-hl .sg-tray .sp-g svg{width:13px;height:13px}
+.sp-hl .sg-tray:hover{background:var(--hover)}
 .sp-hl .sg-letters,.sp-hl .sg-plate{display:none}
 .sp-hl .sg-n{position:static;border:0;height:auto;min-width:0;background:none;color:var(--ink);font-size:12.5px;padding:0}
 .sp-hl .sg-n.late{color:var(--hot);background:none}
-.sp-hl .sg-zero{position:static;font-size:11px;flex:none}
-.sp-head:not(.sp-roomy) .sp-hl .sg-zero{display:none}  /* 1.9.30: "No follow-ups" in full or not at all (by the width alone, as `sp-named`): between 440 and 1100 px it was cut to a few letters and lay over the switch; the envelope and its hover stay */
 .sp-hl .sg-tray{flex:none}
-.sp-hl .sg-learned{font-size:11px;padding:2px 9px}
 .sp-head>.sg-pop{top:44px;left:8px}
 /* the chat of super.js under the head: no avatar row (the graph has the robots), no own head (the rail and the menu have it), no pet, no queue (the board's list is the queue) */
 .sp .sa{flex:1 1 0;min-height:0;height:auto!important;max-width:none;width:100%;margin:0;padding:0 14px;display:flex;flex-direction:column}
@@ -56,7 +49,9 @@
 .sp .sa .sa-filter{padding-left:0;padding-right:0}
 .sp.wb-down .sp-graph{opacity:.55}
 /* the battery (Credits) */
-.wb-batt{gap:1px}
+.wb-batt{position:relative;gap:1px}
+.wb-flag{position:absolute;top:-2px;right:0;width:8px;height:8px;border-radius:50%;background:var(--hot-dot);box-shadow:0 0 0 2px var(--bg)}
+.wb-flag[hidden]{display:none}
 .wb-cell{position:relative;width:24px;height:11px;border:1.5px solid var(--soft);border-radius:3px;padding:1px;display:block}
 .wb-cell::after{content:"";position:absolute;right:-4px;top:2.5px;width:2px;height:4px;background:var(--soft);border-radius:0 1px 1px 0}
 .wb-cell i{display:block;height:100%;min-width:1px;background:var(--good-dot);border-radius:1px}
@@ -66,9 +61,12 @@
 .wb-batt:has(.low) .wb-pct,.wb-batt:has(.full) .wb-pct{color:var(--bad)}
 .wb-pop{position:fixed;z-index:166;width:320px;max-width:calc(100vw - 16px);background:var(--pop);border:1px solid var(--line2);border-radius:11px;padding:11px 13px;box-shadow:var(--glass-shadow);font-size:12.5px}
 .wb-pop[hidden]{display:none}
-.wb-pop h5{margin:0 0 6px;font:10.5px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--soft);font-weight:500}
 .wb-pa{color:var(--good);margin-top:3px}
-.wb-prow{display:flex;gap:6px;margin-top:9px}
+.wb-facts{display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 16px;margin:0;font-size:13px}
+.wb-facts dt{color:var(--soft)}
+.wb-facts dd{margin:0;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.wb-facts dd.warn{color:var(--hot)}
+.wb-prow{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .wb-rc{border:1px solid var(--line2);border-radius:8px;background:var(--raise);color:var(--ink);padding:4px 10px;cursor:pointer;font-size:12.5px}
 .wb-rc.pri{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600}
 .wb-rc:disabled{opacity:.5;cursor:default}
@@ -81,9 +79,13 @@
 .wb-bill tr.wb-bt td{border-top:1px solid var(--line2);font-weight:600}
 /* the menu (F15): verbs, a line, the dangerous one in red */
 .sp-menu{position:fixed;z-index:166;width:220px;background:var(--pop);border:1px solid var(--line2);border-radius:10px;padding:5px;box-shadow:var(--glass-shadow);display:flex;flex-direction:column}
+.sp-menu:focus{outline:none}
 .sp-mi{border:0;background:none;text-align:left;padding:7px 10px;border-radius:7px;font:inherit;font-size:13px;color:var(--ink);cursor:pointer}
 .sp-mi:hover,.sp-mi:focus-visible{background:var(--hover)}
-.sp-mi.bad{color:var(--bad)}
+.sp-mi.sp-msw{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.sp-msw i{flex:none;width:26px;height:15px;border-radius:99px;background:var(--line2);position:relative}
+.sp-msw i::after{content:"";position:absolute;top:2px;left:2px;width:11px;height:11px;border-radius:50%;background:var(--soft)}
+.sp-msw.on i{background:var(--good-dot)}.sp-msw.on i::after{left:13px;background:var(--card)}
 .sp-mi[aria-disabled="true"]{opacity:.5;cursor:default}
 .sp-msep{display:block;height:1px;background:var(--line);margin:4px 6px}
 /* the Runtime window (F13) */
@@ -95,4 +97,4 @@
 .sp-rtab.on{color:var(--ink);font-weight:600;border-bottom-color:var(--ink)}
 .sp-rtbody{flex:0 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain}
 .sp-rtfoot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px}
-@media (max-width:600px){.sp-hl .sg-learned{max-width:84px}.sp-l{display:none}.sp-graph{height:140px}}
+@media (max-width:600px){.sp-l{display:none}.sp-graph{height:140px}}

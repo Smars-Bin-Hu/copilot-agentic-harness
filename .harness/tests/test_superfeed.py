@@ -96,16 +96,18 @@ class FeedWordsTests(unittest.TestCase):
             self.assertIn(rule, css)
         self.assertIn(".sf-mark{", source("superfeed.css"))
 
-    def test_the_top_has_the_model_and_a_ring_with_the_thresholds_of_the_task_page(self) -> None:
-        # R8: grey under 50 %, amber from 50 % with the number, red over 70 %; the same ring look as the task page's (status.css `st-ring`)
-        page = source("super.js")
-        self.assertIn('svg.setAttribute("class", "st-ring" + (percent > 70 ? " bad" : percent >= 50 ? " warn" : ""));', page)
-        self.assertIn('meter && meter.percent >= 50 ? h("b", {class: meter.percent > 70 ? "bad" : "warn"}', page)
+    def test_the_head_holds_what_is_looked_at_all_day_and_the_card_of_the_battery_the_rest(self) -> None:
+        page, bench = source("super.js"), source("workbench.js")
         for key in ("super.top.model", "super.top.effort", "super.top.window", "super.top.own", "super.top.ctx", "super.top.ctx.none", "super.top.ctx.rule"):
-            self.assertIn(f'"{key}"', page)
-        self.assertIn("const topMark = sv.querySelector(\".sa-top\");", source("workbench.js"))
-        self.assertIn("bar.insertBefore(topMark, right)", source("workbench.js"))
-        self.assertIn("gap.left <= mid - NODE_ROOM && gap.right >= mid + NODE_ROOM", source("workbench.js"))  # the Super node rises only when the pane has room for the marks too
+            self.assertIn(f'"{key}"', page)  # the model and the context in words: `superView.facts()`
+        self.assertIn("superView.facts()", bench)
+        self.assertIn("right.append(batt, moreBtn);", bench)
+        self.assertIn("if (todayMark) right.prepend(todayMark);", bench)
+        self.assertIn("staffChip.hidden = stopSum !== true;", page)  # Staff: a chip only while it is on
+        self.assertIn("tray.hidden = n === 0 && !popOpen;", source("superloop.js"))  # Follow-ups: only when there are some
+        for old in ("runtimeBtn", "sa-top", "sa-mctx", "sg-learned"):
+            self.assertNotIn(old, bench)
+        self.assertIn("gap.left <= mid - NODE_ROOM && gap.right >= mid + NODE_ROOM", bench)  # the Super node rises only when the pane has room for the marks too
         self.assertNotIn("not(.sp-wide)", (WEB / "super.css").read_text(encoding="utf-8"))  # 1.9.28: nothing that changes the bar's widths may hang on `sp-wide` (it is measured from them: the two flipped each other and the head flickered)
 
     def test_the_test_is_registered(self) -> None:
@@ -128,6 +130,7 @@ class Text { constructor(text) { this.text = text; this.parentNode = null; } get
 class El {
   constructor(tag, attrs) { this.tag = tag; this.attrs = attrs || {}; this.className = this.attrs.class || ""; this.children = []; this.parentNode = null; this.hidden = false; this.style = {}; this.disabled = Boolean(this.attrs.disabled); this.listeners = {}; }
   get isConnected() { return true; }
+  get dataset() { return this.data || (this.data = {}); }
   get title() { return this.attrs.title || ""; }
   set title(v) { this.attrs.title = v; }
   get firstChild() { return this.children[0] || null; }
@@ -175,6 +178,25 @@ class FeedDrawingTests(unittest.TestCase):
             file.write_text(PRELUDE + "\n(async () => {\n" + body + "\n})().then(() => console.log('ok'), (e) => { console.error(e); process.exit(1); });\n", encoding="utf-8")
             done = subprocess.run([NODE, str(file), str(WEB), str(words)], capture_output=True, text=True, check=False)
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+
+    def test_what_it_said_on_the_way_shows_the_newest_three_as_plain_text_and_the_rest_on_a_press(self) -> None:
+        self.run_js(r"""
+globalThis.MDLITE = {flat: (text) => text.replace(/`/g, "").replace(/\s+/g, " ").trim()};
+const {SF} = boot(), node = h("div", {class: "sn-notes"});
+const lines = () => node.byClass("sn-note").map((one) => one.textContent);
+assert.strictEqual(SF.notes(node, {text: "Yes."}), node);
+assert.strictEqual(node.hidden, true);
+SF.notes(node, {text: "", open: true, notes: ["One.", "Two\n`b`.", "<img src=x>", "Four.", "", 7]});
+assert.strictEqual(node.hidden, false);
+assert.deepStrictEqual(lines(), ["Two b.", "<img src=x>", "Four."]);
+assert.strictEqual(node.all((one) => one.tag === "img").length, 0);
+assert.deepStrictEqual(node.byClass("now").map((one) => one.textContent), ["Four."]);  // at work: the last one is what it does now
+node.byClass("sn-old")[0].click();
+assert.deepStrictEqual(lines(), ["One.", "Two b.", "<img src=x>", "Four."]);
+SF.notes(node, {text: "Done.", notes: ["One.", "Two.", "Three.", "Four.", "Five."]});  // drawn again as the talk grows: it stays open
+assert.strictEqual(lines().length, 5);
+assert.strictEqual(node.byClass("now").length + node.byClass("sn-old").length, 0);
+""")
 
     def test_the_time_is_said_as_a_person_says_it_and_the_two_faces_are_drawn(self) -> None:
         # 1.9.2 (N4; R1, R4): `12:08` today, `Yesterday 21:49`, the weekday for 2 to 6 days, `24 Nov 09:10` after that, the year when it is another; the person is the account avatar (a picture when the account has one, else its initials), the Super agent its square mark

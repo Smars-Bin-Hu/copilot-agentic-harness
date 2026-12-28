@@ -1383,6 +1383,10 @@ Your company's repositories hold skills, and you have your own on your computer.
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
 
+## 2.0.38 (2026-12-27)
+
+Holds 1.9.58. Nothing else is new on this line: all that 1.9.58 brings was in 2.0.37 already. Coming from a version before 2.0.37, accept the guardrail files again after the upgrade.
+
 ## 2.0.37 (2026-12-27)
 
 Holds 1.9.57, one fix of the gate and three of Super that have no 1.x release yet. The gate's files changed: accept the guardrail files again after the upgrade.

@@ -136,11 +136,15 @@ const SUPERFEED = (function () {
 
   // The words of an action, as the proposal card says it (the keys are the card's own, written out so a search for a key finds its place).
   const NEW_ACT = {compact: "super.act.compact", retry: "super.act.retry", rename: "super.act.rename", "autorun off": "super.act.autorun.off", "task link": "super.act.link", "dismiss action": "super.act.dismiss"};
+  // A follow-up the board keeps: what it waits for. It is no action of the board, so a card of one has no button; the board sets it up itself, and one that it did not is said, for the person to ask again. Not judged yet: nothing.
+  const followed = (one) => str(one.task);
+  const notFollowed = (one) => (one.auto ? h("div", {class: "sa-actrow no"}, h("span", {class: "sa-actwhy"}, t("super.act.follow.not", {what: followed(one)}))) : null);
   function whatOf(one) {
     const task = str(one.task), action = str(one.action);
     if (one.kind === "send") return t("super.act.send.to", {task});
     if (one.kind === "reopen") return t("super.act.reopen.to", {task});
     if (one.kind === "new") return t("super.act.new", {name: str(one.name)});
+    if (one.kind === "follow") return t("super.act.follow", {what: followed(one)});
     if (action === "review set") return t("super.act.set.what", {task, n: one.n});
     if (action === "steer") return t("super.act.steer.what", {task});
     if (action === "stop") return t("super.act.stop.what", {task});
@@ -520,5 +524,5 @@ const SUPERFEED = (function () {
 
   // Other parts of the page draw the same buttons: `undoButton(cid, op, label, tip, main)`; `listen(fn)` is told after an Undo or Redo went through; `redraw()` draws every answer again.
   const listen = (fn) => { if (typeof fn === "function") undone.add(fn); };
-  return {bind, under, notes, markOf, cardTip, personAvatar, botAvatar, stampWords, stampFull, stampDue, STAMP_GAP_MS, refresh, stepRows, you, queued, rebind, unlocal, settle, quick, waiters, badge, undoButton, listen, redraw: redrawAll};
+  return {bind, under, notes, markOf, cardTip, notFollowed, personAvatar, botAvatar, stampWords, stampFull, stampDue, STAMP_GAP_MS, refresh, stepRows, you, queued, rebind, unlocal, settle, quick, waiters, badge, undoButton, listen, redraw: redrawAll};
 })();

@@ -128,6 +128,18 @@ class CloseTests(LoopCase):
         self.assertEqual(self.loops.items, [])
         self.assertEqual([one[1] for one in self.notices], ["loop-reply"])
 
+    def test_a_new_task_it_proposes_is_not_its_end(self) -> None:
+        """Seen in a walk: the task proposed the fix 7 s before it delivered, the card closed the loop, and nobody was told when it was done."""
+        self.loops.open_follow(A, "done")
+        self.sent()
+        self.clock += timedelta(seconds=30)
+        card = stopped(A, self.clock, why="propose", said="Fix the load")
+        self.check(view((A, "work"), items=[card]))
+        self.assertEqual((len(self.loops.items), self.notices), (2, []))
+        self.clock += timedelta(seconds=7)
+        self.check(view((A, "you"), items=[card, stopped(A, self.clock, why="accept", said="The cause is found.")]))
+        self.assertEqual((self.loops.items, sorted(one[1] for one in self.notices), {one[3] for one in self.notices}), ([], ["loop-done", "loop-reply"], {"The cause is found.\nThe task stopped"}))
+
     def test_a_task_that_goes_stuck_has_not_answered(self) -> None:
         """Seen in a scenario: the chat ran for more than a minute with no tool call, the queue made it a `stuck` item and the loop closed as "replied: Stuck for 31 min"."""
         self.sent()

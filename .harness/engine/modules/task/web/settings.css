@@ -39,6 +39,7 @@ html.lite .st-win .st-sk{animation:none}
 .st-win .st-foot,.st-win .st-line{display:flex;align-items:center;flex-wrap:wrap;gap:14px;margin-top:18px}
 .st-win .st-saved{color:var(--good);font-size:13.5px;font-weight:600}
 .st-win .st-rule{height:1px;margin:22px 0;background:var(--line)}
+.st-win .st-line .wz-in.st-team{flex:1 1 240px;width:auto;min-width:0}
 .st-win .st-add{display:flex;gap:8px;align-items:center}.st-win .st-add .wz-in{flex:1;min-width:0}
 .st-win .st-short{max-width:200px}
 .st-win .st-under{margin:-4px 0 14px}

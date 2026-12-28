@@ -404,8 +404,21 @@ const SETTINGS = (function () {
             ACTIONS.call("/api/storage", {do: "save", on: on.checked, days: days.value}, {act: "setup"}).then(() => read()).then((now) => { saved(); paint(now); on.checked = Boolean(now.on); days.value = String(now.days); sync(); done.textContent = "\u2713 " + t("settings.saved"); })
               .catch((error) => { said.textContent = errorText(error); said.hidden = false; }).then(() => { save.disabled = false; save.textContent = t("settings.save"); });
           });
+          const team = h("input", {type: "text", class: "wz-in st-team", value: state.team_folder || "", "aria-label": t("settings.team.label"), placeholder: t("settings.team.label")});
+          const teamInfo = h("span", {class: "sv-info", tabindex: "0", title: t("settings.team.what")}, "\u24d8");
+          const teamSaid = h("p", {class: "wz-err"}), teamDone = h("span", {class: "st-saved", role: "status"});
+          const teamShow = (words) => { teamSaid.textContent = words || ""; teamSaid.hidden = !words; };
+          teamShow(state.team_error);
+          const teamSave = h("button", {type: "button", class: "wz-btn"}, t("settings.save"));
+          teamSave.addEventListener("click", () => {
+            teamShow(""); teamDone.textContent = ""; teamSave.disabled = true; teamSave.textContent = t("waits.intent.saving");
+            ACTIONS.call("/api/storage", {do: "team", folder: team.value}, {act: "setup"}).then(() => read()).then((now) => { saved(); team.value = now.team_folder || ""; teamShow(now.team_error); teamDone.textContent = "\u2713 " + t("settings.saved"); })
+              .catch((error) => teamShow(errorText(error))).then(() => { teamSave.disabled = false; teamSave.textContent = t("settings.save"); });
+          });
           env.inside([h("p", {class: "st-sub"}, t("settings.storage.title")),
-            h("div", {class: "st-line st-store"}, on, h("span", null, t("settings.storage.before")), days, h("span", null, t("settings.storage.after")), info), last, said, h("div", {class: "st-line"}, save, done)]);
+            h("div", {class: "st-line st-store"}, on, h("span", null, t("settings.storage.before")), days, h("span", null, t("settings.storage.after")), info), last, said, h("div", {class: "st-line"}, save, done),
+            h("div", {class: "st-rule"}), h("p", {class: "st-sub"}, t("settings.team.title")),
+            h("div", {class: "st-line"}, team, teamInfo), teamSaid, h("div", {class: "st-line"}, teamSave, teamDone)]);
         });
       }
 

@@ -37,7 +37,7 @@ PATHS = ("/api/act", "/api/batch", "/api/confirm", "/api/answer", "/api/stop", "
 RAW_PATHS = ("/api/super/send", "/api/super/history/act", "/api/autorun/stop")  # these answer `{ok, why ...}` (not `{result}`) with status 200: an `ok: false` is the call's failure, and the whole answer goes in the event (`answer`) so the page's own code reads it as it always did
 QUIET_PATHS = ("/api/super/history/act",)  # a change of the chat's old days, no task: no touch of the hub
 DRAFT_OPS = ("add", "edit", "delete", "use")  # the notes the page saves from a panel (batch c: also a change of one note; the answer's list rides in the event, and a list over the cap is read again by the page); `list` is a read and stays as it was
-ONLY = {"/api/skill": ("step", ("act",), False), "/api/setup": ("step", ("save",), False), "/api/storage": ("do", ("save",), False), "/api/integrity": ("step", ("accept",), False),
+ONLY = {"/api/skill": ("step", ("act",), False), "/api/setup": ("step", ("save",), False), "/api/storage": ("do", ("save", "team"), False), "/api/integrity": ("step", ("accept",), False),
         "/api/fileop": ("op", ("write", "file", "folder", "rename", "delete"), False), "/api/run": ("op", ("stop",), False), "/api/making": ("op", ("dismiss",), False)}  # path -> (key, the values that change something, a missing key counts as the first value): the other steps and ops read, preview or wait for their answer
 # 1.9.x, step 51: the six classes of an action (one table: the page's table in actions.js says the same, a test compares them). `describe` gives the page's name of the act and its class.
 #   1 make something new  2 change my own thing  3 ask a task to change state  4 my decision  5 remove something  6 the answer is the result

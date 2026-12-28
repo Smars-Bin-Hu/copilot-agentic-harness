@@ -26,7 +26,7 @@ from core import config, copilot_events, logs, messages, render, state, tasks
 from core.paths import long_path, utc_now
 from core.registry import harness_version
 
-from . import autorun, chatrounds, chatstream, common, streamindex, task as task_ops
+from . import autorun, chatrounds, chatstream, common, streamindex, task as task_ops, taskpublish
 from .common import CommandError
 
 INDEX_MD = "ARCHIVE.md"
@@ -139,21 +139,24 @@ def archive(root: Path, names: List[str], everything: bool = False, to: str = ""
     for row, step in zip(chosen, plan):
         data = tasks.read(root, row["task"]) or {}
         source, report = root / row["task"], root / common.TASK_REPORTS_DIR / row["name"]
-        logs.keep_task_logs(root, source, data)  # 1.9.8: the hook logs of its sessions go with it
-        shutil.move(long_path(source), long_path(step["to"]))  # to another drive it is a copy: a file deeper than 260 characters on Windows moves too
-        if report.is_dir():
-            shutil.move(long_path(report), long_path(Path(step["to"]) / REPORT_FOLDER))
-        entry = {
-            "name": row["name"], "kind": data.get("kind", ""), "tier": data.get("tier", ""), "closed_at": closed_at(data), "archived_at": utc_now(),
-            "from": row["task"], "harness": harness_version(root),
-        }
-        if Path(step["to"]).name != row["name"]:
-            entry["folder"] = Path(step["to"]).name  # 1.9.15: an older task of this name is archived here already
-        entries.append(entry)
+        with taskpublish.moving(root, row["task"]) as moved:
+            logs.keep_task_logs(root, source, data)  # 1.9.8: the hook logs of its sessions go with it
+            shutil.move(long_path(source), long_path(step["to"]))  # to another drive it is a copy: a file deeper than 260 characters on Windows moves too
+            if report.is_dir():
+                shutil.move(long_path(report), long_path(Path(step["to"]) / REPORT_FOLDER))
+            entry = {
+                "name": row["name"], "kind": data.get("kind", ""), "tier": data.get("tier", ""), "closed_at": closed_at(data), "archived_at": utc_now(),
+                "from": row["task"], "harness": harness_version(root),
+            }
+            if Path(step["to"]).name != row["name"]:
+                entry["folder"] = Path(step["to"]).name  # 1.9.15: an older task of this name is archived here already
+            entries.append(entry)
+            moved(Path(step["to"]), row["name"], entry["archived_at"])
         write_index(folder, known + entries, [entry])  # after each move: a later failure leaves no task out of the index
     if keep:
         remember(root, folder)
     prune_transcripts(root, str(folder))
+    taskpublish.clean(root)
     return {"archived": [entry["name"] for entry in entries], "to": str(folder), "remembered": keep, "next": say("archive.next.done", index=str(folder / INDEX_MD))}
 
 

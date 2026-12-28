@@ -63,7 +63,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from urllib.parse import parse_qs, quote, unquote, urlparse
 from urllib.request import Request, urlopen
 
-from core import ahp, approvals, company, config, messages, netdrives, outbox, reach, registry, state, targets, tasks, toolpacks, user
+from core import ahp, approvals, company, config, messages, netdrives, outbox, reach, registry, state, targets, tasks, teamfolder, toolpacks, user
 from core import agenthost, copilotacct, filecache, ghauth, launchenv, meter, notify, pace, treewatch, watches
 from core import connhosts, updateapply, updatecheck, updatestate
 from core import connections as conn_core
@@ -92,7 +92,7 @@ from . import superact, superbrain, supercontext, superdirect, superfacts, super
 from . import superday, superfiles, superjournal, superlearn, superloops, superrun
 from . import subagents as subagents_state
 from . import taskagents
-from . import accept, autorun, planconns, boardacts, boardpairs, autorun_board, boardterm, chatask, chatnew, chatsend, common, gatereview, health, intake, mdtree, task as task_ops, taskarchive, taskboard, taskdesk, taskfiles, taskhtml, taskinbox, taskinsight, taskpropose, tasklife, tasksub, taskreview, vslink
+from . import accept, autorun, planconns, boardacts, boardpairs, autorun_board, boardterm, chatask, chatnew, chatsend, common, gatereview, health, intake, mdtree, task as task_ops, taskarchive, taskboard, taskdesk, taskfiles, taskhtml, taskinbox, taskinsight, taskpropose, taskpublish, tasklife, tasksub, taskreview, vslink
 from . import ready as readiness
 from . import callrecord, perfreview, reachcheck
 from .common import CommandError
@@ -500,6 +500,7 @@ class Board:
         self.server: Any = None
         self.hub_check: Any = None  # 1.9.x: the checker thread, only with HARNESS_HUB_COMPARE
         self.looks: Any = None  # 1.9.x: which pages look (`boardlook.Looks`), only with the hub: its timers run only while one is connected and in front
+        self.publisher: Optional[taskpublish.Service] = None  # the team folder (`start_hub`)
         self.hub: Any = None  # 1.9.x: the state hub (`start_hub`, called by `serve`); None only before that and in the tests that build a Board by hand
         self.side: Any = None  # 1.9.x: the Super queue and talk the streams share (`boardtopics.Side`), only with the hub
         self.versions = taskparts.Versions()  # 1.9.x: the version of each part of each task page (`/api/part`)
@@ -847,7 +848,8 @@ class Board:
         self.hub = new_hub(self._rows_once, self.watched, self.marks)
         self.hub.explain = self.watch_explain  # the approvals file names its tasks: only those whose entries changed are marked
         self.approvals_moved(str(approvals.path(self.root, approvals.ACTIONS)))  # the first look: a baseline to compare with
-        self.hub.on_touch = self.drop_walk  # a task the hub is told of is walked again at the next drawing
+        self.publisher = taskpublish.Service(self.root)
+        self.hub.on_touch = self.touched
         self.hub.part = self._rows_part  # 1.9.x: the tasks that are marked are built again alone when that is safe; the hub builds all otherwise
         self.looks = boardlook.Looks(on_view=getattr(self.hub, "look_again", None))  # 1.9.x: the hub's timers (the file watch, the light build, the scan) run only while a page is connected and in front
         self.hub.looking = self.looks.watching
@@ -869,6 +871,7 @@ class Board:
         listen_notices(self.hub.touch)
         self.side = boardtopics.Side(self)
         self.hub.start()
+        self.publisher.sync()
         every = None
         if os.environ.get("HARNESS_HUB_COMPARE"):  # off unless asked: no thread, no cost
             from . import statehub
@@ -882,6 +885,11 @@ class Board:
         """The name the hub holds a task's row under: the last part of its folder path (`name_of`; a row's `name` is `task.json`'s `name`, else this). `task` may be the folder path or the
         short name, with either slash. "" for anything that names no folder. A name the hub does not hold counts for every task there (`Hub.touch`), so a differing `name` is safe, only less precise."""
         return task_ops.name_of(task.replace("\\", "/")) if isinstance(task, str) and task.strip("/ ") else ""
+
+    def touched(self, name: str) -> None:
+        """The hub's `on_touch`: a task it is told of is walked again at the next drawing, and published to the team folder when its moment moved. Only marks."""
+        self.drop_walk(name)
+        self.publisher.touch(name)
 
     def drop_walk(self, name: str) -> None:
         """The hub's `on_touch`: drop the kept walk of the task it names (everything when it names none). The kept walks are found by the last part of the task's folder; a row is held
@@ -974,6 +982,8 @@ class Board:
         return {"core": "hub", "epoch": now["epoch"], "seq": now["seq"], **({"meter": True} if meter.enabled() else {})}  # `meter`: the page then measures itself (long tasks, late lines) and reports
 
     def stop_hub(self) -> None:
+        if self.publisher is not None:
+            self.publisher.stop()
         if self.hub_check is not None:
             self.hub_check.stop()
         if self.hub is not None:
@@ -4726,16 +4736,33 @@ def handler_for(board: Board) -> type:
                     return self.answer(409, {"error": str(error)})
                 except Exception as error:  # noqa: BLE001 - a refusal is shown on the page
                     return self.answer(409, {"error": str(error)})
-            if path == "/api/storage":  # 1.9.8: Settings › This computer › Storage: `{do: read}` the switch, the days and the last clean; `{do: save, on, days}` keeps them
+            if path == "/api/storage":  # 1.9.8: Settings › This computer › Storage: `{do: read}` the switch, the days, the last clean and the team folder; `{do: save, on, days}` and `{do: team, folder}` keep them
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 try:
-                    if str(data.get("do") or "read") == "save":
+                    do = str(data.get("do") or "read")
+                    if do == "team":
+                        value = str(data.get("folder") or "").strip()
+                        refused = teamfolder.refused(board.root, value)
+                        if refused:
+                            why = say("settings.team.bad.relative") if refused == "relative" else say("settings.team.bad.folder") if refused == "folder" else say("settings.team.bad.inside")
+                            return self.answer(409, {"error": why})
+                        try:
+                            teamfolder.remember(board.root, value)
+                        except ValueError as error:
+                            return self.answer(409, {"error": say("settings.team.bad.override", error=error)})
+                        if board.publisher is not None:
+                            board.publisher.sync()
+                        print(say("serve.did", action="team folder " + ("set" if value else "cleared"), task="-"), flush=True)
+                        found = runtimeclean.settings(board.root)
+                    elif do == "save":
                         found = runtimeclean.save(board.root, data.get("on"), data.get("days"))
                         print(say("serve.did", action="storage " + ("on " + str(found["days"]) if found["on"] else "off"), task="-"), flush=True)
                     else:
                         found = runtimeclean.settings(board.root)
-                    return self.answer(200, {"result": found})
+                    folder = teamfolder.remembered(board.root)
+                    why = teamfolder.read_state(board.root)["error"] if folder else ""
+                    return self.answer(200, {"result": dict(found, team_folder=folder, team_error=say("settings.team.error", why=why) if why else "")})
                 except ValueError:
                     return self.answer(409, {"error": say("settings.storage.days.bad", most=runtimeclean.MAX_DAYS)})
             if path == "/api/skill":  # one click starts a chat with a skill: the paired browser only, and the page has shown the whole message

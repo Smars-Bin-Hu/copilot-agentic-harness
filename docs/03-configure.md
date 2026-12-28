@@ -388,6 +388,17 @@ Change them in `task.override.json`; the fields are in the [Reference](04-refere
 
 The templates of the task files are in `.harness/contracts/templates/task/`, one folder per language (`en/`, `zh/`), each with `TASK.md`, `REQ.md`, `TODO.md` and `LOG.md`. They are ordinary files outside the guardrails, and you can change them to suit the team. Keep the label of the confirmation line in `REQ.md` ("User confirmed", or "用户确认" in the Chinese one): the review looks for it.
 
+## Team folder
+
+To show your team what you work on, set a folder that syncs between you (a shared drive, a OneDrive folder) in **Settings › This computer › Storage**. It is `team_folder` in `user.override.json`. Empty, the default: nothing is published.
+
+- Your copy writes only in a folder of its own there, `<your name>-<4 characters>/`: one folder for each task, and `index.json` with one row for each.
+- A task's folder holds a state card (`card.json`), `TASK.md`, `REQ.md`, `PLAN.md`, `TODO.md`, the chat (your messages, the agent's answers, the names of the tools) and the files of `DEV/`. Nothing else: not tool output, not what was read from a system, not approvals, connections or watched jobs.
+- Text is masked where it looks like a secret. A `DEV/` file with such a line, a link, and a file over 1 MB (20 MB for a task) stay on your computer; the card lists them.
+- A task is copied when a turn ends, when its state changes, when it closes and when it is archived. With the board closed, `task close`, `task deliver` and `task archive` copy it themselves; the rest follows when the board starts.
+- `transcript.keep_days` after the archive, the copy loses its detail; the card stays.
+- If the folder cannot be written, your work goes on and the settings row says why. Clearing the setting stops the copying and leaves what is there.
+
 ## Updates
 
 When the board starts, it asks the source for its release tags (`git ls-remote`, no clone) and offers a newer release on the Enter screen ([Upgrading the harness](01-quickstart.md#common-cases)). The source is in the policy `task`, key `update`; change it in `.harness/policies/task.override.json`:

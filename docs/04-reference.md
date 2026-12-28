@@ -273,6 +273,7 @@ There is no key for the autorun spend limit and none for parallel autorun (`auto
 | user.json | `setup_done` | The setup wizard was confirmed. The board writes it |
 | user.json | `none` | What this copy has none of (`company-skills`, `code-standards`), so the board's setup warning leaves them out |
 | user.json | `archive_to` | The folder `task archive` moves closed tasks to when `--to` is left out. `task archive --apply --remember` writes it into `user.override.json`. A path on this computer only |
+| user.json | `team_folder` | A synced folder where a slim copy of each of your tasks is published ([Team folder](03-configure.md#team-folder)). Empty: nothing is published. Set it in Settings › This computer › Storage, which writes `user.override.json`. An existing folder outside the repository |
 | cli.json | `output.encoding` | The encoding of what the CLI prints. `auto` (the default): a terminal is left alone; when the encoding of a pipe cannot write Chinese (cp1252 on Windows), UTF-8 is printed. `utf-8`: always UTF-8. `native`: never changed, and a character that cannot be written shows as `\uXXXX` |
 | cli.json | `output.format` | Text or JSON. `auto` (the default): text on a terminal, JSON on a pipe. `json` or `text`: always. `--json` on a command line wins over it |
 | agents.json | `series` | The model series |
@@ -334,6 +335,7 @@ All in `.harness/runtime/`, not in git, and not writable by an agent (not in adm
 | `git-approvals.json` | The git commands waiting for approval and those approved |
 | `capture/` | The raw hook input and output while `capture.enabled` is on |
 | `cleanup.json` | The Storage setting (1.9.8): whether old records are deleted, after how many days (30), and what the last clean did. The board deletes `logs/<surface>/`, `super-history/`, `capture/` and old lines of `board-chats.jsonl` older than that; never `state/` or an open task's logs |
+| `teamfolder.json` | The team folder (`team_folder`): the name of your folder there, what was last published, and the last error. Without it, a new folder is made |
 
 `<surface>` is only `vscode` for now.
 

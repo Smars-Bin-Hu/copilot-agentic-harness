@@ -562,6 +562,9 @@ def close(root: Path, raw_task: str = "", reason: str = "", todo_open: str = "",
         result["report"] = task_report.generate(root, task)["report"]
     except Exception as error:  # the task is closed; a missing report must not undo that
         result["report_error"] = f"{type(error).__name__}: {error}"
+    from . import taskpublish
+
+    taskpublish.after(root, task)  # last: the saved chat is part of the copy
     return result
 
 

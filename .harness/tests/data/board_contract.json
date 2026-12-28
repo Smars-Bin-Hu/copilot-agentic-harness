@@ -162,7 +162,7 @@
    "/api/gh": 1,
    "/api/machine": 1,
    "/api/setup": 10,
-   "/api/storage": 2
+   "/api/storage": 3
   },
   "shell.js": {
    "/api/board": 1,

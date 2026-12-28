@@ -29,7 +29,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from . import clip, connhosts, filecache, messages, netonly, pace
+from . import clip, filecache, messages, netonly, pace
 from . import systems as outside
 from .paths import utc_now
 from . import procrun
@@ -42,7 +42,7 @@ ALIAS = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 IDENTITIES = ("env", "netonly", "keyfile", "tool", "token")  # tool (1.7.13): the program keeps its own sign-in (`az login`); the harness keeps no account, only who the test answered
 SECRET_FIELDS = ("password", "token")
 IDENTITY_FIELDS = ("account", "password", "keyfile", "token")
-OWN_FIELDS = ("type", "env", "auth", "label", "about", "access", connhosts.FIELD)  # what a server of the person's own has besides the kind's fields (1.7.38: `about`, one line the agent finds it by; 1.8.51: `access`, `read-only` when its account only reads)
+OWN_FIELDS = ("type", "env", "auth", "label", "about", "access", "other_hosts")  # what a server of the person's own has besides the kind's fields (1.7.38: `about`, one line the agent finds it by; 1.8.51: `access`, `read-only` when its account only reads)
 TEST_SECONDS = 15
 TOOL_TEST_SECONDS = 60  # a program that keeps its own sign-in (`az`) is slow to start; a type may set `test.timeout` itself (1.7.19)
 VIAS = ("cli", "mcp", "drive")  # how a connection of the type is reached: a program in the terminal, or an MCP server VS Code runs (1.7.17); `drive` (winserver pack): a network drive, reached with any command through its letter
@@ -430,15 +430,19 @@ def faults(root: Path) -> List[Dict[str, str]]:
             found.append({"file": f"{POLICY}*.json", "problem": f"{type(error).__name__}: {error}"})
             return found
         company = company_connections(config.policy_or_empty(root, POLICY))
-        if any(server.get(connhosts.FIELD) for server in company.values()):  # the other addresses of a server: one that would make two servers one is a fault of the list
+        if any(server.get("other_hosts") for server in company.values()):  # the other addresses of a server: one that would make two servers one is a fault of the list
+            from . import connhosts  # here and below: loaded where it is used, most commands and hook calls need none of it (test_cli_imports)
+
             found += [{"file": f"{POLICY}*.json", "problem": f"connection {alias}: {problem}"} for alias, problem in connhosts.problems(company, types(root, guard=True))]
     return found
 
 
 def own_hosts_problem(root: Path, alias: str, own: Dict[str, Any]) -> str:
     """What is wrong with the other addresses of a connection of one's own that is about to be kept, held against every connection there is; "" when nothing is."""
-    if not own.get(connhosts.FIELD):
+    if not own.get("other_hosts"):
         return ""
+    from . import connhosts
+
     return next((problem for name, problem in connhosts.problems({**{key: item for key, item in listed(root).items() if key != alias}, alias: own}, types(root)) if name == alias), "")
 
 
@@ -630,6 +634,8 @@ def _reach(match: str, values: Dict[str, Any], others: List[str]) -> str:
     """The pattern that knows a call of a connection: its type's `match` with the connection's values, `{host}` being any address of its server."""
     if not others:
         return _fill(match, values, escape=True)
+    from . import connhosts
+
     return _fill(match, {**{key: re.escape(str(value)) for key, value in values.items()}, "host": connhosts.pattern([str(values.get("host") or ""), *others])})
 
 
@@ -697,7 +703,11 @@ def derived(root: Path, tools_policy: Dict[str, Any]) -> Dict[str, Dict[str, Any
     riding = riders(root, guard=True)
     out: Dict[str, Dict[str, Any]] = {}
     servers = listed(root)
-    others = connhosts.others(servers, known)
+    others: Dict[str, List[str]] = {}
+    if any(server.get("other_hosts") for server in servers.values()):
+        from . import connhosts
+
+        others = connhosts.others(servers, known)
     for alias, server in servers.items():
         kind = known.get(str(server.get("type")))
         if not kind or not kind.get("cli") or not kind.get("match") or type_problems(kind) or server.get("env") not in ENVS:
@@ -924,6 +934,8 @@ def window_aliases(root: Path) -> List[str]:
 
 def _at(server: Dict[str, Any], kinds: Dict[str, Dict[str, Any]], others: List[str], host: str, port: str) -> bool:
     """Is this address one of the connection's server? The first part of a full name is enough; a port, when one is given, is the connection's."""
+    from . import connhosts
+
     _type, own, own_port = connhosts.place(server, kinds)
     return bool(own) and (not port or port == own_port) and any(connhosts.same(host, name) for name in [own, *others])
 
@@ -934,6 +946,8 @@ def find(root: Path, text: str, limit: int = FIND_LIMIT, aliases: Optional[List[
     list. `{matches: [describe...], total, all, envs}`: `total` fitted, `all` connections there are. An environment word (`dev`, `ist`, `qat`, `prod`) filters (1.7.38, C12 TB-06): a connection of another
     environment is left out, even when it fits the other words; one with no environment (a ticket board) is kept when it fits another word. `envs`: the environments asked for. `aliases`: only these connections.
     A word that is an address of a listed server (its `host` or one of its `other_hosts`) leaves only the connections of that server."""
+    from . import connhosts
+
     words = list(dict.fromkeys(_WORD.findall(str(text or "").lower())))
     asked = [word for word in words if word in ENVS and word != "none"]
     servers, kinds = listed(root), types(root)

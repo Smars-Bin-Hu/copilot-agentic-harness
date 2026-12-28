@@ -9,6 +9,18 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.59 (2026-12-27)
+
+### Changed
+
+- **What is said is set in sans**, yours and an agent's, in a task, in Super and in Help, and so are the cards and dialogs that ask you (a question, an approval, a plan to confirm). Titles and the rest of the board keep their look.
+- **Inline code is teal**, not violet.
+- **An agent's words in a task have no bubble**; its robot stays. Super keeps its bubbles.
+
+### Fixed
+
+- The command line loads the other addresses of a server only when they are used.
+
 ## 1.9.58 (2026-12-27)
 
 The gate's files changed: accept the guardrail files again after the upgrade.

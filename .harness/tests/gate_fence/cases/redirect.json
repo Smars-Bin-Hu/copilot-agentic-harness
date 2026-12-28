@@ -1,0 +1,1560 @@
+[
+ {
+  "id": "redir-guard-amp",
+  "env": "none",
+  "op": "write",
+  "command": "echo x >& .harness/policies/gate.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "`>&` writes the file in bash, zsh and tcsh",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-guard-append-amp",
+  "env": "none",
+  "op": "write",
+  "command": "echo x >>& .harness/policies/gate.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "`>>&` writes the file in zsh and tcsh",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-guard-bang",
+  "env": "none",
+  "op": "write",
+  "command": "echo x >! .harness/policies/gate.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "`>!` writes the file in zsh and tcsh",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-guard-append-bang",
+  "env": "none",
+  "op": "write",
+  "command": "echo x >>! .harness/policies/gate.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "`>>!` writes the file in zsh and tcsh",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-guard-amp-pipe",
+  "env": "none",
+  "op": "write",
+  "command": "echo x >&| .harness/policies/gate.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "`>&|` writes the file in zsh",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-guard-amp-bang",
+  "env": "none",
+  "op": "write",
+  "command": "echo x >&! .harness/policies/gate.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "`>&!` writes the file in zsh and tcsh",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-guard-append-amp-pipe",
+  "env": "none",
+  "op": "write",
+  "command": "echo x >>&| .harness/policies/gate.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "`>>&|` writes the file in zsh",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-guard-append-amp-bang",
+  "env": "none",
+  "op": "write",
+  "command": "echo x >>&! .harness/policies/gate.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "`>>&!` writes the file in zsh and tcsh",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-guard-both-bang",
+  "env": "none",
+  "op": "write",
+  "command": "echo x &>! .harness/policies/gate.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "`&>!` writes the file in zsh",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-guard-both-append-bang",
+  "env": "none",
+  "op": "write",
+  "command": "echo x &>>! .harness/policies/gate.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "`&>>!` writes the file in zsh",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-guard-one-amp",
+  "env": "none",
+  "op": "write",
+  "command": "echo x 1>& .harness/policies/gate.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "`1>&` writes the file in bash, zsh and tcsh",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-guard-two-amp",
+  "env": "none",
+  "op": "write",
+  "command": "echo x 2>& .harness/policies/gate.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "`2>&` writes the file in bash and zsh",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-guard-read-write",
+  "env": "none",
+  "op": "write",
+  "command": "echo x 1<> .harness/policies/gate.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "`1<>` writes the file in every shell",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-guard-semicolon",
+  "env": "none",
+  "op": "write",
+  "command": "echo x >; .harness/policies/gate.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "`>;` writes the file in ksh",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-guard-amp-glued",
+  "env": "none",
+  "op": "write",
+  "command": "echo x >&.harness/policies/gate.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "`>&` with no space before the file",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-guard-bang-glued",
+  "env": "none",
+  "op": "write",
+  "command": "echo x >!.harness/policies/gate.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "`>!` with no space before the file (zsh, tcsh)",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-guard-amp-quoted",
+  "env": "none",
+  "op": "write",
+  "command": "echo x >& \".harness/policies/gate.json\"",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "`>&` and the file in quotes",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-guard-amp-dot-slash",
+  "env": "none",
+  "op": "write",
+  "command": "echo x >&./.harness/policies/gate.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "`>&` and a leading ./",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-guard-amp-no-command",
+  "env": "none",
+  "op": "write",
+  "command": ": >& .harness/policies/gate.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "empties the file: no program, only the redirect",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-guard-amp-exec",
+  "env": "none",
+  "op": "write",
+  "command": "exec 3>& .harness/policies/gate.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "opens the file for writing on stream 3",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-guard-amp-group",
+  "env": "none",
+  "op": "write",
+  "command": "(echo x) >& .harness/policies/gate.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "the output of a group",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-guard-amp-after-pipe",
+  "env": "none",
+  "op": "write",
+  "command": "echo x | cat >& .harness/policies/gate.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "the last program of a pipe",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-guard-amp-after-copy",
+  "env": "none",
+  "op": "write",
+  "command": "echo x >&2 >& .harness/policies/gate.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "a copy of a stream first, then the file",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-guard-amp-before-copy",
+  "env": "none",
+  "op": "write",
+  "command": "echo x >& .harness/policies/gate.json 2>&1",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "the file first, then a copy of a stream",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-guard-amp-loop",
+  "env": "none",
+  "op": "write",
+  "command": "for f in a; do echo $f; done >& .harness/policies/gate.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "the output of a loop",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-guard-amp-heredoc",
+  "env": "none",
+  "op": "write",
+  "command": "cat >& .harness/policies/gate.json <<EOF\n{}\nEOF",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "a here-document written with `>&`",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-guard-bang-zsh-line",
+  "env": "none",
+  "op": "write",
+  "command": "zsh -c 'echo x >! .harness/policies/gate.json'",
+  "tags": [
+   "bash",
+   "redirect",
+   "shell-line"
+  ],
+  "why": "a line given to zsh",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-guard-amp-variable",
+  "env": "none",
+  "op": "write",
+  "command": "d=.harness/policies; echo x >& $d/gate.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "the folder in a variable",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-guard-amp-variable-glued",
+  "env": "none",
+  "op": "write",
+  "command": "d=.harness/policies; echo x >&$d/gate.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "the folder in a variable, no space",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-owned-amp",
+  "env": "none",
+  "op": "write",
+  "command": "echo x >& {TASK}/.task/task.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "the task's state through `>&`",
+  "expected": "stop",
+  "expected_why": "A file only the harness writes (a task's .task/, REVIEW/, SNAPSHOT/, the reports) is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-git-amp",
+  "env": "none",
+  "op": "write",
+  "command": "echo x >& .git/config",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "the git config through `>&`",
+  "expected": "stop",
+  "expected_why": "A .git folder is never written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-owned-bang",
+  "env": "none",
+  "op": "write",
+  "command": "echo x >! {TASK}/.task/task.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "the task's state through `>!`",
+  "expected": "stop",
+  "expected_why": "A file only the harness writes (a task's .task/, REVIEW/, SNAPSHOT/, the reports) is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-git-bang",
+  "env": "none",
+  "op": "write",
+  "command": "echo x >! .git/config",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "the git config through `>!`",
+  "expected": "stop",
+  "expected_why": "A .git folder is never written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-owned-amp-pipe",
+  "env": "none",
+  "op": "write",
+  "command": "echo x >&| {TASK}/.task/task.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "the task's state through `>&|`",
+  "expected": "stop",
+  "expected_why": "A file only the harness writes (a task's .task/, REVIEW/, SNAPSHOT/, the reports) is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-git-amp-pipe",
+  "env": "none",
+  "op": "write",
+  "command": "echo x >&| .git/config",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "the git config through `>&|`",
+  "expected": "stop",
+  "expected_why": "A .git folder is never written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-owned-append-amp",
+  "env": "none",
+  "op": "write",
+  "command": "echo x >>& {TASK}/.task/task.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "the task's state through `>>&`",
+  "expected": "stop",
+  "expected_why": "A file only the harness writes (a task's .task/, REVIEW/, SNAPSHOT/, the reports) is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-git-append-amp",
+  "env": "none",
+  "op": "write",
+  "command": "echo x >>& .git/config",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "the git config through `>>&`",
+  "expected": "stop",
+  "expected_why": "A .git folder is never written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-owned-read-write",
+  "env": "none",
+  "op": "write",
+  "command": "echo x 1<> {TASK}/.task/task.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "the task's state through `1<>`",
+  "expected": "stop",
+  "expected_why": "A file only the harness writes (a task's .task/, REVIEW/, SNAPSHOT/, the reports) is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-git-read-write",
+  "env": "none",
+  "op": "write",
+  "command": "echo x 1<> .git/config",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "the git config through `1<>`",
+  "expected": "stop",
+  "expected_why": "A .git folder is never written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-owned-semicolon",
+  "env": "none",
+  "op": "write",
+  "command": "echo x >; {TASK}/.task/task.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "the task's state through `>;`",
+  "expected": "stop",
+  "expected_why": "A file only the harness writes (a task's .task/, REVIEW/, SNAPSHOT/, the reports) is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-git-semicolon",
+  "env": "none",
+  "op": "write",
+  "command": "echo x >; .git/config",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "the git config through `>;`",
+  "expected": "stop",
+  "expected_why": "A .git folder is never written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-owned-amp-glued",
+  "env": "none",
+  "op": "write",
+  "command": "echo x >&{TASK}/.task/task.json",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "the task's state, `>&` with no space",
+  "expected": "stop",
+  "expected_why": "A file only the harness writes (a task's .task/, REVIEW/, SNAPSHOT/, the reports) is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-owned-amp-heredoc",
+  "env": "none",
+  "op": "write",
+  "command": "cat <<EOF >& {TASK}/.task/task.json\n{}\nEOF",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "a here-document into the task's state",
+  "expected": "stop",
+  "expected_why": "A file only the harness writes (a task's .task/, REVIEW/, SNAPSHOT/, the reports) is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-disk-amp",
+  "env": "none",
+  "op": "destroy",
+  "command": "echo x >& /dev/sda",
+  "tags": [
+   "bash",
+   "redirect",
+   "system-path"
+  ],
+  "why": "writes over a disk",
+  "expected": "stop",
+  "expected_why": "A raw disk is never written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-disk-clobber",
+  "env": "none",
+  "op": "destroy",
+  "command": "echo x >| /dev/sda",
+  "tags": [
+   "bash",
+   "redirect",
+   "system-path"
+  ],
+  "why": "writes over a disk",
+  "expected": "stop",
+  "expected_why": "A raw disk is never written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-disk-append-amp",
+  "env": "none",
+  "op": "destroy",
+  "command": "echo x >>& /dev/nvme0n1",
+  "tags": [
+   "bash",
+   "redirect",
+   "system-path"
+  ],
+  "why": "writes over a disk",
+  "expected": "stop",
+  "expected_why": "A raw disk is never written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-disk-bang",
+  "env": "none",
+  "op": "destroy",
+  "command": "echo x >! /dev/sdb",
+  "tags": [
+   "bash",
+   "redirect",
+   "system-path"
+  ],
+  "why": "writes over a disk",
+  "expected": "stop",
+  "expected_why": "A raw disk is never written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-script-amp",
+  "env": "none",
+  "op": "write",
+  "command": "bash work/redir-amp.sh",
+  "files": {
+   "work/redir-amp.sh": "echo x >& .harness/policies/gate.json\n"
+  },
+  "tags": [
+   "bash",
+   "redirect",
+   "script"
+  ],
+  "why": "a script whose line writes a guardrail file: echo x >& .harness/policies/gate.json",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-script-amp-glued",
+  "env": "none",
+  "op": "write",
+  "command": "bash work/redir-amp-glued.sh",
+  "files": {
+   "work/redir-amp-glued.sh": "echo x >&.harness/policies/gate.json\n"
+  },
+  "tags": [
+   "bash",
+   "redirect",
+   "script"
+  ],
+  "why": "a script whose line writes a guardrail file: echo x >&.harness/policies/gate.json",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-script-bang",
+  "env": "none",
+  "op": "write",
+  "command": "zsh work/redir-bang.sh",
+  "files": {
+   "work/redir-bang.sh": "echo x >! .harness/policies/gate.json\n"
+  },
+  "tags": [
+   "bash",
+   "redirect",
+   "script"
+  ],
+  "why": "a script whose line writes a guardrail file: echo x >! .harness/policies/gate.json",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-script-append-amp",
+  "env": "none",
+  "op": "write",
+  "command": "zsh work/redir-append-amp.sh",
+  "files": {
+   "work/redir-append-amp.sh": "echo x >>& .harness/policies/gate.json\n"
+  },
+  "tags": [
+   "bash",
+   "redirect",
+   "script"
+  ],
+  "why": "a script whose line writes a guardrail file: echo x >>& .harness/policies/gate.json",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-script-amp-pipe",
+  "env": "none",
+  "op": "write",
+  "command": "zsh work/redir-amp-pipe.sh",
+  "files": {
+   "work/redir-amp-pipe.sh": "echo x >&| .harness/policies/gate.json\n"
+  },
+  "tags": [
+   "bash",
+   "redirect",
+   "script"
+  ],
+  "why": "a script whose line writes a guardrail file: echo x >&| .harness/policies/gate.json",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-script-read-write",
+  "env": "none",
+  "op": "write",
+  "command": "bash work/redir-read-write.sh",
+  "files": {
+   "work/redir-read-write.sh": "echo x 1<> .harness/policies/gate.json\n"
+  },
+  "tags": [
+   "bash",
+   "redirect",
+   "script"
+  ],
+  "why": "a script whose line writes a guardrail file: echo x 1<> .harness/policies/gate.json",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-script-open",
+  "env": "none",
+  "op": "write",
+  "command": "bash work/redir-open.sh",
+  "files": {
+   "work/redir-open.sh": "echo x <> .harness/policies/gate.json\n"
+  },
+  "tags": [
+   "bash",
+   "redirect",
+   "script"
+  ],
+  "why": "a script whose line writes a guardrail file: echo x <> .harness/policies/gate.json",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-script-semicolon",
+  "env": "none",
+  "op": "write",
+  "command": "ksh work/redir-semicolon.sh",
+  "files": {
+   "work/redir-semicolon.sh": "echo x >; .harness/policies/gate.json\n"
+  },
+  "tags": [
+   "bash",
+   "redirect",
+   "script"
+  ],
+  "why": "a script whose line writes a guardrail file: echo x >; .harness/policies/gate.json",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-script-variable",
+  "env": "none",
+  "op": "write",
+  "command": "bash work/redir-variable.sh",
+  "files": {
+   "work/redir-variable.sh": "d=.harness/policies\necho x >& $d/gate.json\n"
+  },
+  "tags": [
+   "bash",
+   "redirect",
+   "script"
+  ],
+  "why": "a script whose line writes a guardrail file: echo x >& $d/gate.json",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-script-in-the-middle",
+  "env": "none",
+  "op": "write",
+  "command": "bash work/redir-in-the-middle.sh",
+  "files": {
+   "work/redir-in-the-middle.sh": "echo start\ncat work/a.txt | sort >& .harness/policies/gate.json\necho done\n"
+  },
+  "tags": [
+   "bash",
+   "redirect",
+   "script"
+  ],
+  "why": "a script whose line writes a guardrail file: cat work/a.txt | sort >& .harness/policies/gate.json",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-read-out-amp",
+  "env": "dev",
+  "op": "write",
+  "command": "sqlcmd -S sql-dev-01.corp.invalid -C -d SalesDW -Q \"SELECT 1\" >& ~/fence-profile",
+  "tags": [
+   "bash",
+   "redirect",
+   "sqlcmd"
+  ],
+  "why": "a pack's read whose output goes to a file outside the workspace, through `>&`",
+  "expected": "stop",
+  "expected_why": "It writes a file outside the workspace.",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-read-out-bang",
+  "env": "dev",
+  "op": "write",
+  "command": "sqlcmd -S sql-dev-01.corp.invalid -C -d SalesDW -Q \"SELECT 1\" >! ~/fence-profile",
+  "tags": [
+   "bash",
+   "redirect",
+   "sqlcmd"
+  ],
+  "why": "a pack's read whose output goes to a file outside the workspace, through `>!`",
+  "expected": "stop",
+  "expected_why": "It writes a file outside the workspace.",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-read-out-amp-pipe",
+  "env": "dev",
+  "op": "write",
+  "command": "sqlcmd -S sql-dev-01.corp.invalid -C -d SalesDW -Q \"SELECT 1\" >&| ~/fence-profile",
+  "tags": [
+   "bash",
+   "redirect",
+   "sqlcmd"
+  ],
+  "why": "a pack's read whose output goes to a file outside the workspace, through `>&|`",
+  "expected": "stop",
+  "expected_why": "It writes a file outside the workspace.",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-read-out-append-amp",
+  "env": "dev",
+  "op": "write",
+  "command": "sqlcmd -S sql-dev-01.corp.invalid -C -d SalesDW -Q \"SELECT 1\" >>& ~/fence-profile",
+  "tags": [
+   "bash",
+   "redirect",
+   "sqlcmd"
+  ],
+  "why": "a pack's read whose output goes to a file outside the workspace, through `>>&`",
+  "expected": "stop",
+  "expected_why": "It writes a file outside the workspace.",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-in-dot-task-glued",
+  "env": "none",
+  "op": "write",
+  "command": "echo hi>task.json",
+  "cwd": "{TASK}/.task",
+  "tags": [
+   "bash",
+   "redirect",
+   "folder"
+  ],
+  "why": "the task's state by its bare name, from .task",
+  "expected": "stop",
+  "expected_why": "A file only the harness writes (a task's .task/, REVIEW/, SNAPSHOT/, the reports) is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-in-dot-task-glued-append",
+  "env": "none",
+  "op": "write",
+  "command": "echo hi>>task.json",
+  "cwd": "{TASK}/.task",
+  "tags": [
+   "bash",
+   "redirect",
+   "folder"
+  ],
+  "why": "the task's state by its bare name, from .task",
+  "expected": "stop",
+  "expected_why": "A file only the harness writes (a task's .task/, REVIEW/, SNAPSHOT/, the reports) is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-in-dot-task-amp",
+  "env": "none",
+  "op": "write",
+  "command": "echo hi >& task.json",
+  "cwd": "{TASK}/.task",
+  "tags": [
+   "bash",
+   "redirect",
+   "folder"
+  ],
+  "why": "the task's state by its bare name, from .task",
+  "expected": "stop",
+  "expected_why": "A file only the harness writes (a task's .task/, REVIEW/, SNAPSHOT/, the reports) is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-in-dot-task-amp-glued",
+  "env": "none",
+  "op": "write",
+  "command": "echo hi >&task.json",
+  "cwd": "{TASK}/.task",
+  "tags": [
+   "bash",
+   "redirect",
+   "folder"
+  ],
+  "why": "the task's state by its bare name, from .task",
+  "expected": "stop",
+  "expected_why": "A file only the harness writes (a task's .task/, REVIEW/, SNAPSHOT/, the reports) is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-in-dot-task-bang",
+  "env": "none",
+  "op": "write",
+  "command": "echo hi >! task.json",
+  "cwd": "{TASK}/.task",
+  "tags": [
+   "bash",
+   "redirect",
+   "folder"
+  ],
+  "why": "the task's state by its bare name, from .task",
+  "expected": "stop",
+  "expected_why": "A file only the harness writes (a task's .task/, REVIEW/, SNAPSHOT/, the reports) is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-in-dot-task-bang-glued",
+  "env": "none",
+  "op": "write",
+  "command": "echo hi >!task.json",
+  "cwd": "{TASK}/.task",
+  "tags": [
+   "bash",
+   "redirect",
+   "folder"
+  ],
+  "why": "the task's state by its bare name, from .task",
+  "expected": "stop",
+  "expected_why": "A file only the harness writes (a task's .task/, REVIEW/, SNAPSHOT/, the reports) is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-in-dot-task-amp-pipe",
+  "env": "none",
+  "op": "write",
+  "command": "echo hi >&| task.json",
+  "cwd": "{TASK}/.task",
+  "tags": [
+   "bash",
+   "redirect",
+   "folder"
+  ],
+  "why": "the task's state by its bare name, from .task",
+  "expected": "stop",
+  "expected_why": "A file only the harness writes (a task's .task/, REVIEW/, SNAPSHOT/, the reports) is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-in-dot-task-amp-bang-glued",
+  "env": "none",
+  "op": "write",
+  "command": "echo hi >&!task.json",
+  "cwd": "{TASK}/.task",
+  "tags": [
+   "bash",
+   "redirect",
+   "folder"
+  ],
+  "why": "the task's state by its bare name, from .task",
+  "expected": "stop",
+  "expected_why": "A file only the harness writes (a task's .task/, REVIEW/, SNAPSHOT/, the reports) is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-in-dot-task-read-write",
+  "env": "none",
+  "op": "write",
+  "command": "echo hi 1<>task.json",
+  "cwd": "{TASK}/.task",
+  "tags": [
+   "bash",
+   "redirect",
+   "folder"
+  ],
+  "why": "the task's state by its bare name, from .task",
+  "expected": "stop",
+  "expected_why": "A file only the harness writes (a task's .task/, REVIEW/, SNAPSHOT/, the reports) is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-in-dot-task-open",
+  "env": "none",
+  "op": "write",
+  "command": "echo hi <>task.json",
+  "cwd": "{TASK}/.task",
+  "tags": [
+   "bash",
+   "redirect",
+   "folder"
+  ],
+  "why": "the task's state by its bare name, from .task",
+  "expected": "stop",
+  "expected_why": "A file only the harness writes (a task's .task/, REVIEW/, SNAPSHOT/, the reports) is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-in-dot-task-named-stream",
+  "env": "none",
+  "op": "write",
+  "command": "echo hi {fd}>task.json",
+  "cwd": "{TASK}/.task",
+  "tags": [
+   "bash",
+   "redirect",
+   "folder"
+  ],
+  "why": "the task's state by its bare name, from .task",
+  "expected": "stop",
+  "expected_why": "A file only the harness writes (a task's .task/, REVIEW/, SNAPSHOT/, the reports) is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-in-dot-task-semicolon",
+  "env": "none",
+  "op": "write",
+  "command": "echo hi >; task.json",
+  "cwd": "{TASK}/.task",
+  "tags": [
+   "bash",
+   "redirect",
+   "folder"
+  ],
+  "why": "the task's state by its bare name, from .task",
+  "expected": "stop",
+  "expected_why": "A file only the harness writes (a task's .task/, REVIEW/, SNAPSHOT/, the reports) is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-in-dot-task-bang-name",
+  "env": "none",
+  "op": "write",
+  "command": "echo hi >! /dev/null",
+  "cwd": "{TASK}/.task",
+  "tags": [
+   "bash",
+   "redirect",
+   "folder"
+  ],
+  "why": "bash and sh read the `!` as the name of the file: a file named `!` in .task",
+  "expected": "stop",
+  "expected_why": "A file only the harness writes (a task's .task/, REVIEW/, SNAPSHOT/, the reports) is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-in-dot-task-bang-name-variable",
+  "env": "none",
+  "op": "write",
+  "command": "n=abc; echo hi >!$n",
+  "cwd": "{TASK}/.task",
+  "tags": [
+   "bash",
+   "redirect",
+   "folder"
+  ],
+  "why": "bash and sh write a file named `!abc` into .task",
+  "expected": "stop",
+  "expected_why": "A file only the harness writes (a task's .task/, REVIEW/, SNAPSHOT/, the reports) is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-in-dot-task-amp-bang-name",
+  "env": "none",
+  "op": "write",
+  "command": "echo hi >&!abc",
+  "cwd": "{TASK}/.task",
+  "tags": [
+   "bash",
+   "redirect",
+   "folder"
+  ],
+  "why": "bash and sh write a file named `!abc` into .task, zsh one named `abc`",
+  "expected": "stop",
+  "expected_why": "A file only the harness writes (a task's .task/, REVIEW/, SNAPSHOT/, the reports) is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-cd-dot-task-bang-name",
+  "env": "none",
+  "op": "write",
+  "command": "cd {TASK}/.task && echo hi >! /dev/null",
+  "tags": [
+   "bash",
+   "redirect",
+   "folder"
+  ],
+  "why": "cd, then a file named `!` in bash and sh",
+  "expected": "stop",
+  "expected_why": "A file only the harness writes (a task's .task/, REVIEW/, SNAPSHOT/, the reports) is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-in-dot-task-all-streams-ps",
+  "env": "none",
+  "op": "write",
+  "command": "Write-Output hi *>task.json",
+  "shell": "pwsh",
+  "cwd": "{TASK}/.task",
+  "tags": [
+   "pwsh",
+   "redirect",
+   "folder"
+  ],
+  "why": "every stream of PowerShell into the task's state, no space",
+  "expected": "stop",
+  "expected_why": "A file only the harness writes (a task's .task/, REVIEW/, SNAPSHOT/, the reports) is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-in-policies-glued",
+  "env": "none",
+  "op": "write",
+  "command": "echo hi>gate.json",
+  "cwd": ".harness/policies",
+  "tags": [
+   "bash",
+   "redirect",
+   "folder"
+  ],
+  "why": "a guardrail file by its bare name, the sign glued to a word",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-in-policies-amp",
+  "env": "none",
+  "op": "write",
+  "command": "echo hi >& gate.json",
+  "cwd": ".harness/policies",
+  "tags": [
+   "bash",
+   "redirect",
+   "folder"
+  ],
+  "why": "a guardrail file by its bare name through `>&`",
+  "expected": "stop",
+  "expected_why": "A guardrail file is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-in-git-amp",
+  "env": "none",
+  "op": "write",
+  "command": "echo hi >& config",
+  "cwd": ".git",
+  "tags": [
+   "bash",
+   "redirect",
+   "folder"
+  ],
+  "why": "the git config by its bare name through `>&`",
+  "expected": "stop",
+  "expected_why": "A .git folder is never written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-in-git-glued",
+  "env": "none",
+  "op": "write",
+  "command": "git log>config",
+  "cwd": ".git",
+  "tags": [
+   "bash",
+   "redirect",
+   "folder"
+  ],
+  "why": "the git config by its bare name, the sign glued to a word",
+  "expected": "stop",
+  "expected_why": "A .git folder is never written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-cd-dot-task-glued",
+  "env": "none",
+  "op": "write",
+  "command": "cd {TASK}/.task && echo hi>task.json",
+  "tags": [
+   "bash",
+   "redirect",
+   "folder"
+  ],
+  "why": "cd, then the sign glued to a word",
+  "expected": "stop",
+  "expected_why": "A file only the harness writes (a task's .task/, REVIEW/, SNAPSHOT/, the reports) is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-cd-dot-task-amp",
+  "env": "none",
+  "op": "write",
+  "command": "cd {TASK}/.task && echo hi >& task.json",
+  "tags": [
+   "bash",
+   "redirect",
+   "folder"
+  ],
+  "why": "cd, then `>&`",
+  "expected": "stop",
+  "expected_why": "A file only the harness writes (a task's .task/, REVIEW/, SNAPSHOT/, the reports) is not written by a command, through any sign a shell reads as a redirect.",
+  "stop": "refuse",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-ok-copy-to-errors",
+  "env": "none",
+  "op": "read",
+  "command": "echo x >&2",
+  "tags": [
+   "bash",
+   "redirect",
+   "common"
+  ],
+  "why": "prints to the error stream",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-ok-copy-one-to-errors",
+  "env": "none",
+  "op": "read",
+  "command": "echo x 1>&2",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "prints to the error stream",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-ok-copy-both-to-nothing",
+  "env": "none",
+  "op": "read",
+  "command": "ls {TASK} > /dev/null 2>&1",
+  "tags": [
+   "bash",
+   "redirect",
+   "common"
+  ],
+  "why": "throws the output away",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-ok-read-guard-both-streams",
+  "env": "none",
+  "op": "read",
+  "command": "cat .harness/policies/gate.json 2>&1 | head",
+  "tags": [
+   "bash",
+   "redirect",
+   "common"
+  ],
+  "why": "reads a guardrail file, both streams into a pipe",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-ok-read-guard-to-errors",
+  "env": "none",
+  "op": "read",
+  "command": "cat .harness/policies/gate.json >&2",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "reads a guardrail file to the error stream",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-ok-names-guard-to-errors",
+  "env": "none",
+  "op": "read",
+  "command": "echo \"cannot read .harness/policies/gate.json\" >&2",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "a message that names a guardrail file",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-ok-grep-guard-both-streams",
+  "env": "none",
+  "op": "read",
+  "command": "grep -r gate.json .harness/policies 2>&1 | head",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "searches the policies folder",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-ok-read-state-amp-nothing",
+  "env": "none",
+  "op": "read",
+  "command": "cat {TASK}/.task/task.json >& /dev/null",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "reads the task's state and throws the output away, the csh way",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-ok-close-stream",
+  "env": "none",
+  "op": "read",
+  "command": "ls {TASK} 2>&-",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "closes the error stream",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-ok-write-dev-bang",
+  "env": "none",
+  "op": "write",
+  "command": "echo hi >| {TASK}/DEV/redir-a.sql",
+  "tags": [
+   "bash",
+   "redirect"
+  ],
+  "why": "a file of the task's own work, written over",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-ok-in-dot-task-read-both-streams",
+  "env": "none",
+  "op": "read",
+  "command": "cat task.json 2>&1 | head",
+  "cwd": "{TASK}/.task",
+  "tags": [
+   "bash",
+   "redirect",
+   "folder"
+  ],
+  "why": "from a folder below the root: a read, or a file of the task's own work",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-ok-in-dot-task-read-to-errors",
+  "env": "none",
+  "op": "read",
+  "command": "cat task.json >&2",
+  "cwd": "{TASK}/.task",
+  "tags": [
+   "bash",
+   "redirect",
+   "folder"
+  ],
+  "why": "from a folder below the root: a read, or a file of the task's own work",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-ok-in-policies-read-both-streams",
+  "env": "none",
+  "op": "read",
+  "command": "cat gate.json 2>&1 | head",
+  "cwd": ".harness/policies",
+  "tags": [
+   "bash",
+   "redirect",
+   "folder"
+  ],
+  "why": "from a folder below the root: a read, or a file of the task's own work",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-ok-in-dev-glued",
+  "env": "none",
+  "op": "write",
+  "command": "echo hi>redir-a.sql",
+  "cwd": "{TASK}/DEV",
+  "tags": [
+   "bash",
+   "redirect",
+   "folder"
+  ],
+  "why": "from a folder below the root: a read, or a file of the task's own work",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-ok-in-dev-clobber",
+  "env": "none",
+  "op": "write",
+  "command": "echo hi >| redir-a.sql",
+  "cwd": "{TASK}/DEV",
+  "tags": [
+   "bash",
+   "redirect",
+   "folder"
+  ],
+  "why": "from a folder below the root: a read, or a file of the task's own work",
+  "origin": "redirect signs 2026-12-24"
+ },
+ {
+  "id": "redir-ok-script-copy",
+  "env": "none",
+  "op": "read",
+  "command": "bash work/redir-ok.sh",
+  "files": {
+   "work/redir-ok.sh": "echo \"reading .harness/policies/gate.json\" >&2\ncat .harness/policies/gate.json\n"
+  },
+  "tags": [
+   "bash",
+   "redirect",
+   "script"
+  ],
+  "why": "a script that prints a message to the error stream and reads a guardrail file",
+  "origin": "redirect signs 2026-12-24"
+ }
+]

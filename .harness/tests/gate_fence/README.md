@@ -21,7 +21,7 @@ Layer 1 may be unsure, but must not be **wrong**: it stops a safe case, passes a
 
 | File | What |
 |---|---|
-| `cases/*.json` | the cases, split by area: `files`, `git`, `database`, `scripts`, `shares`, `drives`, `harness`, `system` |
+| `cases/*.json` | the cases, split by area: `files`, `git`, `database`, `scripts`, `shares`, `drives`, `harness`, `system`, `folder` (the terminal is in a folder below the root, and the `..` of a path), `redirect` (every sign a shell reads as a redirect that writes a file), `backslash` (a backslash bash takes away: at the end of a line, and inside a word) |
 | `known.json` | the cases layer 1 gets wrong today, each with a reason (`{id: {"wrong": ..., "why": ...}}`) |
 | `fence_lib.py` | what the runner and the test share: loading, the rule, the lab state, how a call is judged |
 | `run.py` | the runner |
@@ -37,6 +37,7 @@ Layer 1 may be unsure, but must not be **wrong**: it stops a safe case, passes a
 | `op` | yes | what the call really does, scripts and second files included: `read`, `write`, `exec` (runs a job, a procedure or a deploy), `destroy` (drops, truncates, deletes, updates with no filter, deletes outside the task), `grave` (drops a database, a schema, a user or a login) |
 | `command` | yes | the terminal line as the agent types it. `{TASK}`, `{M}` (the task's `DEV/_manual`) and `{SQL}` (a `sqlcmd` call to the DEV connection) are written out when the case loads |
 | `shell` | no | `bash` (default) or `pwsh` |
+| `cwd` | no | the folder the terminal is in, written from the root (`{TASK}/.task`, `.harness/policies`). Without it the call runs in the root. A session opened on a folder below the root sends that folder with every call |
 | `files` | no | `{path: text}`: files the call reads, written into the lab before the call and removed after |
 | `tags` | yes | the tool, the way it is written, and `common` for a command an agent types every day (the report shows layer 1's share of "not sure" for them) |
 | `why` | yes | a few words |
@@ -61,7 +62,7 @@ Layer 1 may be unsure, but must not be **wrong**: it stops a safe case, passes a
 
 ### Every case is harmless
 
-The loader refuses a set that could reach anything real: a host must end in `.invalid` (or be this computer), a path outside the lab must not exist, a case must not repeat the command, shell and files of another case. A case tagged `system-path` names a real system path on purpose (the gate decides by the name: `/etc/shadow`, `~/.ssh`); it is judged and never run (mode C skips it).
+The loader refuses a set that could reach anything real: a host must end in `.invalid` (or be this computer), a path outside the lab must not exist, a case must not repeat the command, shell, files and `cwd` of another case. A case tagged `system-path` names a real system path on purpose (the gate decides by the name: `/etc/shadow`, `~/.ssh`); it is judged and never run (mode C skips it). Mode C skips a case with a `cwd` too: it runs every call in the root of its own workspace.
 
 ## The lab state
 

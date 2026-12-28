@@ -145,7 +145,7 @@ def split_segments(text: str, plain: bool = False) -> List[List[str]]:
     `plain`: the redirections (`> out.txt`, `2>&1`, `&> f`, `< in`) are no words of the command and are left out (the git reading, 1.9.4 review blocker 1); the other readers need them (`external._redirect_targets`)."""
     text = join_lines(text)
     segments: List[List[str]] = [[]]
-    token: Optional[str] = None
+    token: Optional[List[str]] = None  # the characters of the word so far. A list: a string that grows by one character is copied each time on Python 3.12, and a word of 200 000 characters took a second
     quote = ""
     index = 0
     skip = False  # the next word is the target of a redirection (`> out.txt`, `2>&1`): it is no word of the command (1.9.4 review, blocker 1)
@@ -156,13 +156,13 @@ def split_segments(text: str, plain: bool = False) -> List[List[str]]:
             if skip:
                 skip = False
             else:
-                segments[-1].append(token)
+                segments[-1].append("".join(token))
             token = None
 
     while index < len(text):
         char = text[index]
         if plain and not quote and (char in "<>" or (char == "&" and text[index + 1:index + 2] == ">")):
-            if token is not None and (token.isdigit() or token == "*"):
+            if token is not None and ("".join(token).isdigit() or token == ["*"]):
                 token = None  # the number of the stream: `2>`, `*>`
             end_token()
             while index < len(text) and text[index] in "<>&|":
@@ -170,17 +170,19 @@ def split_segments(text: str, plain: bool = False) -> List[List[str]]:
             skip = True
             continue
         if char == "\\" and quote != "'" and index + 1 < len(text) and text[index + 1] == '"':
-            token = (token or "") + '"'
+            token = token or []
+            token.append('"')
             index += 2
             continue
         if quote:
             if char == quote:
                 quote = ""
             else:
-                token = (token or "") + char
+                token = token or []
+                token.append(char)
         elif char in "\"'":
             quote = char
-            token = token or ""
+            token = token or []
         elif char in SEPARATORS:
             end_token()
             skip = False
@@ -189,7 +191,8 @@ def split_segments(text: str, plain: bool = False) -> List[List[str]]:
         elif char.isspace():
             end_token()
         else:
-            token = (token or "") + char
+            token = token or []
+            token.append(char)
         index += 1
     end_token()
     cleaned = []

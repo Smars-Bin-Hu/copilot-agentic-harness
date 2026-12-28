@@ -606,6 +606,7 @@
   "gate.chatlock.refused": "Refused: this would switch a chat to Allow all (`autoApprove`, `chat.tools.global.autoApprove`, `chat.tools.autoApprove`, `chat/configChanged`). Board chats ask the harness about each call and stay that way; only the user changes it, in their own settings. Reading or searching for these words is fine. If a call is held for no good reason, tell the user.",
   "gate.guard.root_move": "it moves, copies or links a file named like a program of Python into the root of the workspace",
   "gate.command.toolong": "Refused: this terminal command is {length} characters long, and the gate reads {limit} at most. A longer one cannot be judged in time. Put the text in a file with the editor tools and run the file, or split the command.",
+  "gate.command.toolong.moved": "Refused: with its paths written out from the folder it runs in (a `cd` in the line, or the folder the terminal is in), this terminal command is more text than the gate reads. It cannot be judged in time. Write the paths in full in place of the `cd`, write the file with the editor tools, or split the command.",
   "gate.super.refused": "Refused: the super agent only reads and talks. It does not change anything. Use the buttons on the board to act.",
   "gate.ask.refused": "Refused: this turn is a question from the person through the board. Answer it and change nothing. If work is needed, say so: the person sends a normal message.",
   "gate.terminal.denied": "This terminal command is refused: {why}. {next}",

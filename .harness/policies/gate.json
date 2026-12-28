@@ -49,7 +49,7 @@
           "en": "it writes, deletes or moves one",
           "zh": "写入、删除或移动"
         },
-        "pattern": "(?:>[>|]?\\s*|\\btee\\b(?:(?!\\btee\\b)[^;&|\\n])*\\s)[\"']?(?:[^\\s\"';&|<>]*/)?{guard}"
+        "pattern": "(?:>[>|&!;]{0,3}\\s*|\\btee\\b(?:(?!\\btee\\b)[^;&|\\n])*\\s)[\"']?(?:[^\\s\"';&|<>]*/)?{guard}"
       },
       {
         "why": {
@@ -129,7 +129,7 @@
           "en": "it formats a disk or writes to a disk device directly",
           "zh": "格式化磁盘或直接写磁盘设备"
         },
-        "pattern": "{cmd}mkfs(?:\\.\\w+)?\\b|{cmd}dd\\b[^\\n]*\\bof=/dev/|>\\s*/dev/(?:sd|nvme|disk)|{cmd}(?:format-volume|clear-disk|initialize-disk|remove-partition|diskpart)(?:\\.exe)?(?![\\w-])|{cmd}diskutil\\s+(?:erase\\w*|secureerase|zerodisk|partitiondisk|reformat|repartitiondisk)\\b"
+        "pattern": "{cmd}mkfs(?:\\.\\w+)?\\b|{cmd}dd\\b[^\\n]*\\bof=/dev/|>[>|&!;]{0,3}\\s*/dev/(?:sd|nvme|disk)|{cmd}(?:format-volume|clear-disk|initialize-disk|remove-partition|diskpart)(?:\\.exe)?(?![\\w-])|{cmd}diskutil\\s+(?:erase\\w*|secureerase|zerodisk|partitiondisk|reformat|repartitiondisk)\\b"
       },
       {
         "why": {

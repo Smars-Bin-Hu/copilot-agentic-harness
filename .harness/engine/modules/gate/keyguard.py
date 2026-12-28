@@ -477,10 +477,9 @@ def _star_only(component: str) -> bool:
 def _variants(command: str) -> Tuple[List[str], List[str]]:
     """`(paths, names)`: the command as paths are read (`/` for `\\`, quotes and escape marks taken away, lower case) and as names are read (also with the shell's backslashes taken away: `hook\\serve`). A `file:` address
     in it is read with its percent-encoding taken away too."""
-    plain = shellwords.dialect(command, "power")
     paths: List[str] = []
     names: List[str] = []
-    sources = [command] + ([plain] if plain else [])
+    sources = [command] + shellwords.dialects(command)
     if "%" in command and "file:" in command.lower():
         sources.append(unquote(command))
     for text in sources:

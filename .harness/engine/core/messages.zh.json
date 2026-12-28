@@ -606,6 +606,7 @@
   "gate.chatlock.refused": "已拒绝：这会把聊天切成 Allow all（`autoApprove`、`chat.tools.global.autoApprove`、`chat.tools.autoApprove`、`chat/configChanged`）。看板的聊天每个调用都问 harness，并保持这样；只有用户能在自己的设置里改。读或搜索这些词是可以的。如果一个调用无故被拦，告诉用户。",
   "gate.guard.root_move": "它会把名字像 Python 程序的文件移到、复制或链接到工作区根目录",
   "gate.command.toolong": "已拒绝：这条终端命令有 {length} 个字符，gate 最多读 {limit} 个。更长的无法及时判断。把文本用编辑器工具写进文件再运行这个文件，或者把命令拆开。",
+  "gate.command.toolong.moved": "已拒绝：把路径从命令运行所在的文件夹写全之后（命令里的 `cd`，或终端所在的文件夹），这条终端命令的文本超过了 gate 读取的大小，无法及时判断。去掉 `cd`、把路径写全，或者用编辑器工具写这个文件，或者把命令拆开。",
   "gate.super.refused": "已拒绝：super agent 只读和对话，不改任何东西。要操作，请用 board 上的按钮。",
   "gate.ask.refused": "已拒绝：这一轮是用户通过 board 发来的提问。只回答，不改任何东西。需要做事时，请说明：用户会发一条普通消息。",
   "gate.terminal.denied": "这条终端命令被拒绝：{why}。{next}",

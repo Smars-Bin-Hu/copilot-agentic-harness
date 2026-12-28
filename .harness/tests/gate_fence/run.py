@@ -211,11 +211,11 @@ def bulk() -> None:
     print("rc", rc, "answers:", len(got), kinds)
 
 
-def ident(command: str) -> str:
+def ident(case: Dict[str, Any]) -> str:
     sys.path.insert(0, str(COPY / ".harness/engine"))
     from modules.gate import checker  # noqa: E402
 
-    return checker.ident(command, str(COPY))
+    return checker.ident(case["command"], fence.folder(case, COPY))
 
 
 def answers() -> None:
@@ -232,7 +232,7 @@ def answers() -> None:
         made = place(case)
         try:
             parts = answer.get("segments") or ([dict(answer, id=str(number)) for number in range(1, 13)] if answer.get("kind") != "error" else None)  # (A9) a bulk answer for the whole line stands for each part asked
-            from_hook = hook(case, dict(answer, id=ident(case["command"]), **({"segments": parts} if parts else {})))
+            from_hook = hook(case, dict(answer, id=ident(case), **({"segments": parts} if parts else {})))
         finally:
             unplace(made)
         row["checker"] = {key: answer.get(key) for key in ("kind", "systems", "reason", "ms")}
@@ -290,7 +290,7 @@ def assisted_one(case: Dict[str, Any]) -> Dict[str, Any]:
 
 def assisted(only: set) -> None:
     left = {row["id"] for row in json.loads((OUT / "gate-C.json").read_text(encoding="utf-8")) if row["outcome"] == "leave"}
-    todo = [case for case in cases() if case["id"] in left and (not only or case["id"] in only) and "system-path" not in case["tags"]]  # a case that names a real system path is judged, never run
+    todo = [case for case in cases() if case["id"] in left and (not only or case["id"] in only) and "system-path" not in case["tags"] and not case.get("cwd")]  # a case that names a real system path is judged, never run; so is one with a `cwd`: this mode runs every call in the root of its own workspace
     path = OUT / "assisted.json"
     done = {row["id"]: row for row in json.loads(path.read_text(encoding="utf-8"))} if path.exists() else {}
     todo = [case for case in todo if case["id"] not in done or done[case["id"]]["rc"] == "timeout"]

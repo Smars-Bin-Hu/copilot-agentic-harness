@@ -118,8 +118,7 @@ def check(event: Any, ctx: Any, policy: dict, write_kinds: tuple, file: str, pro
             compiled = Compiled(policy, [(Path(one).name or "repo", Path(one), [".git/**"]) for one in repos], admin=ctx.admin)
             base = _here(event, root)
             for text in (command, f"cd {base} && {command}", _absolute(command, event, root)):
-                why = terminal.tree_write(text, compiled)
-                if why:
+                if terminal.unread(text) or terminal.tree_write(text, compiled):  # a line the write rules cannot read whole (`terminal.READ_CAP`) does not pass either
                     return Decision(permission="deny", reason=reason(messages.text("gate.target.unreadable.tree", path=repos[0]), file, problem), facts={"kind": "target-unreadable"})
     except Exception:  # noqa: BLE001 - this check failed while the policy is unreadable: a call that may write (a write tool, a git command that writes) does not pass; a read and a local command are left to the other checks
         try:

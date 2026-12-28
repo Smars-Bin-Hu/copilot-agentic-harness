@@ -25,10 +25,9 @@ JSON_FLAG = "--json"  # the one option the command line takes anywhere (cli.py)
 
 def _texts(command: str) -> List[str]:
     """The line, the command strings a shell is given inside it, and the bodies of here-documents. A line with a PowerShell escape in it (`` harness task cl`ose ``) is also read with the escape taken away: that is the command
-    PowerShell runs (1.7.38, C13 FR3). A here-document that is only data (`cat > TASK.md <<'EOF'` with `harness task new x` in its prose) is no text of the line: the shell runs none of it (`listrules._without_data`)."""
+    PowerShell runs (1.7.38, C13 FR3), and one with a backslash in it as a POSIX shell reads it (`harness task cl\\ose`, `shellwords.posix`). A here-document that is only data (`cat > TASK.md <<'EOF'` with `harness task new x` in its prose) is no text of the line: the shell runs none of it (`listrules._without_data`)."""
     command = listrules._without_data(command)  # noqa: SLF001
-    plain = shellwords.dialect(command, "power")
-    lines = [command] + ([plain] if plain else [])
+    lines = [command] + shellwords.dialects(command)
     every = [text for line in lines for text in [line] + external.nested(line)]
     found = list(every)
     for text in every:
@@ -123,10 +122,11 @@ def only_harness(command: str) -> bool:
     """(1.9.43) Every command of the line is a call of the harness command line, each one read whole, and none runs another command (`harness wait --run`). The gate
     judges these itself (the deny rules above): they are not left to Copilot's model."""
     found, unreadable = call_words(command)
-    if unreadable or not found or runs_wait(command) or len(_texts(command)) != 1:
+    readings = 1 + len(shellwords.posix(listrules._without_data(command)))  # noqa: SLF001 - a backslash in the line (`harness task note "a\nb"`) makes a text more: the line as a POSIX shell could read it. Each must be the same calls, and there is no other text
+    if unreadable or not found or runs_wait(command) or len(_texts(command)) != readings:
         return False
     segments = [tokens for tokens in split_segments(join_lines(command), plain=True) if external._setting_words(tokens)]
-    return len(segments) == len(found)
+    return len(segments) * readings == len(found)
 
 
 _JOB_TASK = ("--ta", "--tas", "--task")  # `--t` alone is also `--then`: argparse refuses it

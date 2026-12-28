@@ -64,7 +64,7 @@ _JSON = r'''
      "en": "it writes, deletes or moves one",
      "zh": "\u5199\u5165\u3001\u5220\u9664\u6216\u79fb\u52a8"
     },
-    "pattern": "(?:>[>|]?\\s*|\\btee\\b(?:(?!\\btee\\b)[^;&|\\n])*\\s)[\"']?(?:[^\\s\"';&|<>]*/)?{guard}"
+    "pattern": "(?:>[>|&!;]{0,3}\\s*|\\btee\\b(?:(?!\\btee\\b)[^;&|\\n])*\\s)[\"']?(?:[^\\s\"';&|<>]*/)?{guard}"
    },
    {
     "why": {
@@ -144,7 +144,7 @@ _JSON = r'''
      "en": "it formats a disk or writes to a disk device directly",
      "zh": "\u683c\u5f0f\u5316\u78c1\u76d8\u6216\u76f4\u63a5\u5199\u78c1\u76d8\u8bbe\u5907"
     },
-    "pattern": "{cmd}mkfs(?:\\.\\w+)?\\b|{cmd}dd\\b[^\\n]*\\bof=/dev/|>\\s*/dev/(?:sd|nvme|disk)|{cmd}(?:format-volume|clear-disk|initialize-disk|remove-partition|diskpart)(?:\\.exe)?(?![\\w-])|{cmd}diskutil\\s+(?:erase\\w*|secureerase|zerodisk|partitiondisk|reformat|repartitiondisk)\\b"
+    "pattern": "{cmd}mkfs(?:\\.\\w+)?\\b|{cmd}dd\\b[^\\n]*\\bof=/dev/|>[>|&!;]{0,3}\\s*/dev/(?:sd|nvme|disk)|{cmd}(?:format-volume|clear-disk|initialize-disk|remove-partition|diskpart)(?:\\.exe)?(?![\\w-])|{cmd}diskutil\\s+(?:erase\\w*|secureerase|zerodisk|partitiondisk|reformat|repartitiondisk)\\b"
    },
    {
     "why": {

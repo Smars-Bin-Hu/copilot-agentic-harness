@@ -292,10 +292,16 @@ def _is_write_mode(mode: Optional[str], assigned: Dict[str, str]) -> bool:
     return any(re.search(r"[wax+]", item) or item.lstrip().startswith((">", "+<", "|")) for item in literals)
 
 
-def _shell_writes(text: str) -> List[Tuple[str, str]]:
+def _shell_writes(text: str, again: bool = True) -> List[Tuple[str, str]]:
     """The writes of the shell commands in a text: `(the command, the words that name what it writes)`. A redirection names its file; `rm`, `mv`, `tee`, `touch`... name all their words; `cp`, `install`, `ln`... their
     destination; `sed -i` and `perl -i` their files; `git checkout` and the like what they are given; `curl -o`, `wget -O`... their file."""
     out: List[Tuple[str, str]] = []
+    for whole in shellwords.posix(text) if again else []:  # a POSIX shell takes a backslash away, and with it the new line behind it (`echo x > \` + new line + `<file>` is one command): read that way too
+        out.extend(_shell_writes(whole, False))
+    plain = shellwords.plain_redirects(text)
+    if plain != text:  # `>& x`, `>! x`, `>&| x`, `>; x`, `1<> x`: the same write as `> x`. One reading more: the lines below are read as written
+        for line in _LINES.split(plain):
+            out.extend(_redirects(line))
     for line in _LINES.split(text.replace(">|", "> ")):
         out.extend(_redirects(line))
         try:
@@ -512,8 +518,7 @@ def refusal(command: str, root: Any, cwd: str, folder: Any, policy: Dict[str, An
 
         ctx = external._Ctx(root, cwd, hold=True, folder=folder, line=command)  # noqa: SLF001
         in_guard = ""  # the guarded folder the line went into (`cd .harness/engine && ...`), as the line names it
-        plain = shellwords.dialect(command, "power")  # a PowerShell escape in the line (`` .harness/eng`ine ``): the line is read with it taken away too (1.7.38, C13 FR3)
-        texts = [command] + external.nested(command) + ([plain] + external.nested(plain) if plain else [])
+        texts = [text for line in [command] + shellwords.dialects(command) for text in [line] + external.nested(line)]  # a PowerShell escape in the line (`` .harness/eng`ine ``), a backslash at the end of a line: the line is read with each taken away too (1.7.38, C13 FR3)
         for text in list(texts):  # the line with the values it sets put in (hook speed round 3): `d=.harness; python3 -c "open('$d/runtime/x','w')"`
             texts += shellvars.expand(text)[0]
         for text in texts:
@@ -642,9 +647,8 @@ def dynamic_refusal(command: str, policy: Dict[str, Any], admin: bool = False) -
     try:
         fragments = guardrails.dynamic_fragments(policy or {}, admin)
         texts = [command] + external.nested(command)
-        plain = shellwords.dialect(command, "power")  # a PowerShell escape in the line (`` .harness/eng`ine ``): the line is read with it taken away too
-        if plain:
-            texts += [plain] + external.nested(plain)
+        for line in shellwords.dialects(command):  # a PowerShell escape in the line (`` .harness/eng`ine ``), a backslash at the end of a line: the line is read with each taken away too
+            texts += [line] + external.nested(line)
         for text in dict.fromkeys(texts):
             variants, ok = shellvars.expand(text)
             if not ok:

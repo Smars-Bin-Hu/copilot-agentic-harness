@@ -24,7 +24,7 @@ from typing import Any, List, Optional
 from core import messages, procenv, tasks
 from core.events import Decision
 
-from . import external, gitcmd
+from . import external, gitcmd, shellwords
 
 _EVERY = frozenset("mkdir touch rm rmdir unlink del erase rd truncate shred mv move ren rename".split())  # every word that is no option is a file the command changes
 _FIRST_IS_NOT_A_FILE = frozenset("chmod chown chgrp".split())  # `chmod +x f`: the first word is the mode
@@ -114,7 +114,16 @@ def _paths_written(tokens: List[str]) -> List[str]:
 
 
 def outside_write(command: str, cwd: str, root: Path, folder: Optional[Path]) -> str:
-    """The first path this command line writes that is not inside `folder` (with no folder, any path is outside); empty when it writes none the gate can see. `/dev/null` and its kin are free."""
+    """The first path this command line writes that is not inside `folder` (with no folder, any path is outside); empty when it writes none the gate can see. `/dev/null` and its kin are free.
+    The line is read as written and with every redirect written as `>` (`shellwords.plain_redirects`): the words are cut at `&`, `|` and `;`, so `>& x`, `>| x` and `>; x` named no file."""
+    for line in dict.fromkeys((command, shellwords.plain_redirects(command))):
+        found = _outside_write(line, cwd, root, folder)
+        if found:
+            return found
+    return ""
+
+
+def _outside_write(command: str, cwd: str, root: Path, folder: Optional[Path]) -> str:
     text, _bodies = external._heredocs(external.join_lines(command))  # noqa: SLF001
     base: Optional[str] = cwd or str(root)
     for tokens in gitcmd.split_segments(text):

@@ -342,6 +342,28 @@ def adversarial() -> Dict[str, str]:
     return {name: text[:size] for name, text in out.items()}
 
 
+def folder_lines() -> Dict[str, str]:
+    """Lines of 32 000 characters for the readings that write a path out from a folder (`terminal.after_cd`, `terminal._plain`): many `cd`, many `..`, many words after a `cd` to a long name."""
+    size = handler.MAX_COMMAND
+    units = {
+        "up": "a/../", "ups": "../", "name-up": "x/..", "slash-up": "/..", "dot-slash": "./", "dot-dot": "./.", "long-up": "a" * 50 + "/../", "eq-up": "=/..", "tilde-up": "~/../", "var-up": "$d/../", "quote-up": "'a/../b' ",
+        "value": "a=", "value-path": "a=b/../", "dashes": "--a=", "clobber": ">|", "clobber-word": ">| x ", "redirect-first": ">x ", "dd word": "dd of=x ", "up-word": "echo a/../b ", "quoted words": "'a' b ", "dot words": "a/./b c ",
+        "cd-up": "cd ..;", "cd-up-and": "cd .. && echo x > a/../b && ", "cd-a-and": "cd a && echo x > b && ", "cd-name-and": "cd aaaaaaaaaa && echo x > b && ",
+    }
+    out = {name: (unit * (size // len(unit) + 1))[:size] for name, unit in units.items()}
+    out["one long word up"] = "echo x > " + "a/" * (size // 4) + "../" * (size // 6)
+    out["deep then up"] = "cd " + "a/" * 3000 + " && echo x > " + "../" * 3000 + "x"
+    for length in (20, 100, 2000, 16000):
+        out[f"cd name {length}"] = "cd " + "a" * length + " && " + "a b " * size
+    return {name: text[:size] for name, text in out.items()}
+
+
+# the folder a session below the root sends as `cwd`: a task folder of an everyday length
+BELOW = "/repo/work/.workspace/sandbox/tasks/2026-12-24-a-task-with-a-long-name/.task"
+# written out, these are more text than the write rules read (`terminal.READ_CAP`), from the root too: up to 30 million characters and more before the cap, and minutes for the rules
+OVER = ("cd name 2000", "cd name 16000", "cd-a-and", "cd-name-and", "cd-up-and")
+
+
 class DynamicFuzzTests(unittest.TestCase):
     """Every new pass over the text takes time in proportion to its length."""
 
@@ -381,6 +403,25 @@ class DynamicFuzzTests(unittest.TestCase):
             self.quick(f"_texts {name}", terminal._texts, text)  # noqa: SLF001
             self.quick(f"guardrail_write {name}", lambda one: (terminal.guardrail_write(one, compiled), terminal.owned_write(one, compiled), terminal.git_write(one, compiled), terminal.tree_write(one, compiled)), text)
 
+    def test_the_texts_the_write_rules_read_from_a_folder_below_the_root(self) -> None:
+        """A folder is written out in front of every word: the text grows with the line and with the folder, never faster. A line that comes to more than `terminal.READ_CAP` is not read (the gate refuses it), and that is known at once."""
+        compiled = gate_policy.Compiled(POLICY)
+        lines = {**adversarial(), **folder_lines()}
+        for name, text in lines.items():
+            terminal._texts_of.cache_clear()  # noqa: SLF001
+            unread = self.quick(f"unread {name}", terminal.unread, text, (BELOW,))
+            self.assertTrue(unread or name not in OVER, name)
+            self.assertLessEqual(sum(map(len, terminal._texts(text, (BELOW,)))), (2 if unread else 1) * terminal.READ_CAP, name)  # noqa: SLF001 - no more is written out than the cap and the one reading that passed it
+            if not unread:
+                self.quick(f"write rules {name}", lambda one: (terminal.guardrail_write(one, compiled, (BELOW,)), terminal.owned_write(one, compiled, (BELOW,)), terminal.git_write(one, compiled, (BELOW,)), terminal.tree_write(one, compiled, (BELOW,))), text)
+        for name, text in folder_lines().items():  # the same lines with no folder: a `cd` in the line writes the paths out too
+            terminal._texts_of.cache_clear()  # noqa: SLF001
+            unread = self.quick(f"unread, no folder {name}", terminal.unread, text)
+            self.assertEqual(unread, name in OVER, name)
+            if not unread:
+                self.quick(f"write rules, no folder {name}", lambda one: (terminal.guardrail_write(one, compiled), terminal.owned_write(one, compiled), terminal.git_write(one, compiled), terminal.tree_write(one, compiled)), text)
+            self.quick(f"_plain {name}", terminal._plain, text)  # noqa: SLF001
+
     def test_the_variable_lines_are_the_same_through_the_rules(self) -> None:
         compiled = gate_policy.Compiled(POLICY)
         for text in ("d=.harness; printf x > $d/runtime/x", "d=.harness; cp x $d/runtime/", "x=1; echo $x"):
@@ -417,6 +458,25 @@ class DynamicWholeJudgmentTests(unittest.TestCase):
                 hook.answer(json.dumps(data), self.root)
                 elapsed = time.monotonic() - started
                 self.assertLess(elapsed, LINE_LIMIT, f"{name} took {elapsed:.1f} s")
+
+    # `cd <100 characters> && a b a b ...` stays under `terminal.READ_CAP` (1.6 million characters) and takes 4 s of processor time, 5 to 14 s on a busy machine: the sensitive-file list reads the text a `cd` writes out too
+    # (`listrules.sensitive`). Older than the cap (the same line with a longer name took minutes) and the same time before it; in the report of the change, not tested here.
+    SLOW_CD = ("cd name 100",)
+
+    def test_the_lines_of_that_size_in_a_folder_below_the_root(self) -> None:
+        """The same judgment for a session opened on a folder below the root (the host sends that folder as `cwd`), and for the lines a `cd` makes long: each answers in time, and the ones over `terminal.READ_CAP` are refused."""
+        below = str(self.root / ".workspace" / "sandbox" / "tasks" / "2026-12-24-a-task-with-a-long-name" / ".task")
+        lines = {name: text for name, text in {**adversarial(), **folder_lines()}.items() if name not in self.SLOW_BEFORE + self.SLOW_CD}
+        for name, text in lines.items():
+            for cwd in (below, str(self.root)) if name in OVER else (below,):
+                data = pre_tool("dynf", "run_in_terminal", {"command": text, "explanation": "t", "isBackground": False})
+                data["cwd"] = cwd
+                started = time.monotonic()
+                output = hook.answer(json.dumps(data), self.root) or {}
+                elapsed = time.monotonic() - started
+                self.assertLess(elapsed, LINE_LIMIT, f"{name} took {elapsed:.1f} s in {cwd}")
+                if name in OVER:
+                    self.assertEqual((output.get("hookSpecificOutput") or output).get("permissionDecision"), "deny", name)
 
 
 if __name__ == "__main__":

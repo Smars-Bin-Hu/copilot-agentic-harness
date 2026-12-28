@@ -132,6 +132,9 @@ def loops_text(root: Path) -> str:
         return ""
     lines = []
     for one in found[:LOOPS_LINES]:
+        if one["wait"] == "outside":
+            lines.append(f"- {_plain(one['on'], LOOP_TASK_CHARS)} ({_plain(one['connection'], LOOP_TASK_CHARS)}): watched until {one['ends'][:16].replace('T', ' ')} UTC" + (f", for {_plain(one['task'], LOOP_TASK_CHARS)}" if one["task"] else ""))
+            continue
         what = {"reply": "its reply", "done": "it to finish"}.get(one["wait"], "the time " + one["due"][:16].replace("T", " "))
         lines.append(f"- {_plain(one['task'], LOOP_TASK_CHARS)}: waits for {what}, since {one['opened'][:16].replace('T', ' ')} UTC")
     if len(found) > LOOPS_LINES:

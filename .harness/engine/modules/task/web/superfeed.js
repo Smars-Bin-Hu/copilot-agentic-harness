@@ -136,11 +136,15 @@ const SUPERFEED = (function () {
 
   // The words of an action, as the proposal card says it (the keys are the card's own, written out so a search for a key finds its place).
   const NEW_ACT = {compact: "super.act.compact", retry: "super.act.retry", rename: "super.act.rename", "autorun off": "super.act.autorun.off", "task link": "super.act.link", "dismiss action": "super.act.dismiss"};
+  // A follow-up the board keeps: what it waits for. It is no action of the board, so a card of one has no button; the board sets it up itself, and one that it did not is said, for the person to ask again. Not judged yet: nothing.
+  const followed = (one) => [str(one.thing), str(one.task)].filter(Boolean).join(" · ");
+  const notFollowed = (one) => (one.auto ? h("div", {class: "sa-actrow no"}, h("span", {class: "sa-actwhy"}, t("super.act.follow.not", {what: followed(one)}))) : null);
   function whatOf(one) {
     const task = str(one.task), action = str(one.action);
     if (one.kind === "send") return t("super.act.send.to", {task});
     if (one.kind === "reopen") return t("super.act.reopen.to", {task});
     if (one.kind === "new") return t("super.act.new", {name: str(one.name)});
+    if (one.kind === "follow") return t("super.act.follow", {what: followed(one)});
     if (action === "review set") return t("super.act.set.what", {task, n: one.n});
     if (action === "steer") return t("super.act.steer.what", {task});
     if (action === "stop") return t("super.act.stop.what", {task});
@@ -173,11 +177,19 @@ const SUPERFEED = (function () {
   function bind(given) { ctx = given || null; if (typeof SUPERLINES !== "undefined") SUPERLINES.watch(redrawAll); }
 
   // ---------- what the board did, under an answer ----------
+  // After a follow-up woke it, nobody typed anything: the sentence that is about to go to the task is shown as it is, with its Undo and the seconds left.
+  function heldQuote(one, undo, cid) {
+    const button = undoButton(cid, "undo", t("super.feed.undo"), t("super.act.send.to", {task: str(one.task)}) + "\n" + t("super.feed.held.tip"), true);
+    watch(button, undo.due, (left) => { button.textContent = left === null || left <= 0 ? t("super.feed.did.progress") : t("super.feed.undo.in", {n: left}); });
+    const sorry = failedUndo.get(cid);
+    return h("div", {class: "sf-item sf-quote"}, h("blockquote", {title: str(one.text)}, str(one.text).split("\n")[0]), h("div", null, button), sorry ? h("div", {class: "sf-err", role: "status"}, t("super.feed.undo.failed", {why: sorry.why})) : null);
+  }
   const baseName = (path) => str(path).split(/[\\/]/).pop();
-  function didRow(one, acting, at, opened) {
+  function didRow(one, acting, at, opened, quoted) {
     const did = obj(one.did), status = str(did.status), what = whatOf(one), said = str(did.said);
     let mark = "", cls = "", out = null, title = what, bar = null;
     const act = actOf(one), undo = obj(did.undo), can = str(undo.can), cid = str(did.cid);
+    if (quoted && one.kind === "send" && status === "held" && can === "cancel" && cid) return heldQuote(one, undo, cid);
     if (status === "held") {
       mark = "◷"; cls = "held";
       const archive = act === "archive", word = h("span", {class: "sf-out", title: t("super.feed.held.tip")});
@@ -311,7 +323,7 @@ const SUPERFEED = (function () {
       if (one.kind === "pick") { const node = pickNodes(message, one, at); if (node) picksOut.push(node); return; }
       if (one.kind === "routine") { const node = typeof SUPERLINES !== "undefined" ? SUPERLINES.card(one) : null; if (node) picksOut.push(node); return; }  // a routine in trial the agent named: its steps and one button
       if (one.auto === "do") {
-        const row = didRow(one, acting, at, opened);
+        const row = didRow(one, acting, at, opened, list(message.woke).length > 0);
         if (row) { if (rows.length < MAX_ROWS) rows.push(row); else more += 1; }
       }
     });
@@ -349,6 +361,8 @@ const SUPERFEED = (function () {
     const entry = {node: h("div", {class: "sf"}), slot: h("div", {class: "sf-slot"}), mark: h("div", {class: "sf-mark", hidden: ""}), message, sig: sigOf(message), rest: false};
     nodes.set(message.id, entry);
     draw(entry, message);
+    const why = typeof SUPERLINES !== "undefined" ? SUPERLINES.why(message) : null;
+    if (why) queueMicrotask(() => (entry.node.closest(".sa-bub") || entry.node).prepend(why));  // the bubble is made around this node after it is returned
     return entry.node;
   }
 
@@ -520,5 +534,5 @@ const SUPERFEED = (function () {
 
   // Other parts of the page draw the same buttons: `undoButton(cid, op, label, tip, main)`; `listen(fn)` is told after an Undo or Redo went through; `redraw()` draws every answer again.
   const listen = (fn) => { if (typeof fn === "function") undone.add(fn); };
-  return {bind, under, notes, markOf, cardTip, personAvatar, botAvatar, stampWords, stampFull, stampDue, STAMP_GAP_MS, refresh, stepRows, you, queued, rebind, unlocal, settle, quick, waiters, badge, undoButton, listen, redraw: redrawAll};
+  return {bind, under, notes, markOf, cardTip, notFollowed, personAvatar, botAvatar, stampWords, stampFull, stampDue, STAMP_GAP_MS, refresh, stepRows, you, queued, rebind, unlocal, settle, quick, waiters, badge, undoButton, listen, redraw: redrawAll};
 })();

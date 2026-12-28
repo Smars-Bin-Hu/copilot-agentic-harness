@@ -270,6 +270,17 @@ class ExitTests(UnattendedCase):
         self.assertEqual(self.run_line(line)["permissionDecision"], "allow")
         self.assertRefused(self.run_line(f"harness task open {NAME} --session-id {SESSION}"))
 
+    def test_a_task_name_in_the_wrong_place_is_told_with_the_right_call(self) -> None:
+        """Seen in a real run: the agent wrote `--name <task>`, was told to leave that option out, sent the call with no name, and that refusal was final: the task never opened."""
+        for line in (f"harness task new --name {NAME} --kind rca --session-id {SESSION}", f"harness task new --kind rca --session-id {SESSION}", "harness task new"):
+            with self.subTest(line):
+                unattended.clear(self.root, SESSION)
+                self.mark()
+                output = self.run_line(line)
+                self.assertEqual((output["permissionDecision"], REFUSED in output["permissionDecisionReason"]), ("deny", False))
+                self.assertIn(f"harness task new {NAME}", output["permissionDecisionReason"])
+                self.assertEqual(self.record()["refusals"], 1)
+
     def test_what_is_allowed_says_allow(self) -> None:
         self.mark()
         (self.root / TASK / "REQ.md").touch()

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "ado",
-  "version": "0.6.3-smars.12",
+  "version": "0.6.3-smars.13",
   "harness": "1.9.12",
   "description": "Azure DevOps through its own program `ado`: work items (read with board column and dates, history, links, attachments, saved queries; comment, update, tags, create, link, attach), pipeline runs (the stage, job and task tree, why a run failed, logs, test results, changes, who an approval waits for; queue, cancel, retry), YAML environments (deployments, approvals and checks), variable groups, agent pools, pull requests (list, show; create, update, comment, link, complete) and classic releases (definitions and their steps, why a release failed, task logs, test results; create, change one, deploy). Reads run; a write, a pipeline run or a deployment waits for the person's approval on the task page (a write goes through for the items the task is linked to when the person opened them).",
   "needs": {
@@ -14,6 +14,7 @@
     "version",
     "check",
     "me",
+    "news",
     "item",
     "items",
     "comments",
@@ -153,5 +154,108 @@
       "label": "Pull request approvers",
       "check": "ado check pr-reviewers {path}"
     }
-  ]
+  ],
+  "sources": {
+    "news": {
+      "label": "Azure DevOps",
+      "about": "Watches your tickets, pull requests and pipelines.",
+      "type": "azure-devops",
+      "own": true,
+      "command": "ado --conn {conn} --json news{names}",
+      "names_arg": "--pipeline",
+      "follow": {
+        "command": "ado --conn {conn} --json news --of {of}",
+        "of": {
+          "item": "\\d{1,12}",
+          "pr": "\\d{1,12}",
+          "run": "\\d{1,12}"
+        },
+        "names": {"item": "Ticket", "pr": "PR", "run": "Run"},
+        "look": {
+          "item": [
+            "ado --conn {conn} item {ref}",
+            "ado --conn {conn} comments {ref}"
+          ],
+          "pr": [
+            "ado --conn {conn} pr show {ref}"
+          ],
+          "run": [
+            "ado --conn {conn} run {ref}"
+          ]
+        }
+      },
+      "watch": {
+        "from": "08:00",
+        "to": "18:00",
+        "every_seconds": 900
+      },
+      "limit": 200,
+      "kinds": {
+        "assigned": {
+          "label": "Work item",
+          "follow": "item",
+          "says": "assigned to you",
+          "icon": "ticket",
+          "kind": "qa",
+          "playbooks": [
+            "ado-workitem"
+          ],
+          "ask": [
+            "ado --conn {conn} item {ref}",
+            "ado --conn {conn} comments {ref}",
+            "ado --conn {conn} links {ref}"
+          ],
+          "goal": "A work item was assigned to the person. Say what it asks for, what it touches in this repository and in the knowledge base, what is not clear in it, and a first plan."
+        },
+        "comment": {
+          "label": "Work item",
+          "follow": "item",
+          "says": "new comment",
+          "many": "{n} comments",
+          "icon": "comment",
+          "kind": "qa",
+          "playbooks": [
+            "ado-workitem"
+          ],
+          "ask": [
+            "ado --conn {conn} comments {ref}",
+            "ado --conn {conn} item {ref}"
+          ],
+          "goal": "Somebody commented on a work item of the person. Say what they ask or tell, find the facts an answer needs, and draft the answer for the person to send."
+        },
+        "pr": {
+          "label": "Pull request",
+          "follow": "pr",
+          "says": "new opinion",
+          "many": "{n} opinions",
+          "icon": "pull",
+          "kind": "qa",
+          "playbooks": [
+            "ado-pr"
+          ],
+          "ask": [
+            "ado --conn {conn} pr show {ref}"
+          ],
+          "goal": "A pull request of the person got a comment or a vote. List each open point, say for each whether it is right and what would settle it, with the file and line."
+        },
+        "run": {
+          "label": "Pipeline",
+          "says": "failed",
+          "shows": "failed on {note}",
+          "many": "failed {n} times",
+          "icon": "fail",
+          "kind": "rca",
+          "playbooks": [
+            "ado-pipeline-triage"
+          ],
+          "ask": [
+            "ado --conn {conn} run {ref}",
+            "ado --conn {conn} why {ref}",
+            "ado --conn {conn} changes {ref}"
+          ],
+          "goal": "A pipeline run failed. Find the step that failed first, the cause, and what would fix it."
+        }
+      }
+    }
+  }
 }

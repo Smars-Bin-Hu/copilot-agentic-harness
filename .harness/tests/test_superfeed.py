@@ -262,6 +262,23 @@ assert.strictEqual(like.textContent, %s);
 assert.strictEqual(like.title, "");
 """ % (json.dumps(sent), "true" if zh else "false", json.dumps(sent), json.dumps(sent), json.dumps(like), json.dumps(like)), language)
 
+    def test_a_follow_up_has_words_of_its_own_and_is_never_a_button(self) -> None:
+        """Seen in a real run: an answer with a `follow` that the page had before the board judged it was drawn as an action with no name; that threw, and the whole answer stayed away."""
+        self.run_js(r"""
+const {SF} = boot();
+const follow = {kind: "follow", wait: "done", ok: true, task: "orders-nightly-load"};
+assert.strictEqual(SF.notFollowed(follow), null);  // not judged yet
+const row = SF.notFollowed(Object.assign({auto: "card", why: "unpaired"}, follow));
+assert.strictEqual(row.textContent, "Not followed: orders-nightly-load. Ask Super again.");
+assert.strictEqual(row.all ? row.all((n) => n.tag === "button").length : 0, 0);
+assert.strictEqual(SF.notFollowed(Object.assign({}, follow, {auto: "card", wait: "outside", thing: "Ticket 300118", task: ""})).textContent, "Not followed: Ticket 300118. Ask Super again.");
+const node = SF.under({id: "f1:agent", role: "agent", text: "ok", layer: "super", proposals: [Object.assign({auto: "do", did: {status: "done", action: "follow", said: "", at: "x"}}, follow)]});
+assert.ok(node.textContent.includes("Follow orders-nightly-load"), node.textContent);
+""")
+        page = source("super.js")
+        row = page[page.index("function actRow(state, one, at)"):page.index("function actDraw(state)")]
+        self.assertLess(row.index('one.kind === "follow"'), row.index("actionButton("))
+
     def test_under_draws_the_rows_of_what_the_board_did(self) -> None:
         self.run_js(r"""
 const {SF, env} = boot();
@@ -272,10 +289,12 @@ const message = {id: "t1:agent", role: "agent", text: "ok", layer: "super", cred
   {kind: "action", action: "resume", ok: true, task: "kb-update-glossary", auto: "do", did: {status: "skipped", said: "", at: "x"}},
   {kind: "action", action: "close", ok: true, task: "report-columns-cleanup", auto: "do", did: {status: "unknown", said: "", at: "x"}},
   {kind: "action", action: "close", ok: true, task: "test-export", auto: "card", why: "new-chat"},
+  {kind: "follow", wait: "outside", on: "item:300118", thing: "Ticket 300118", ok: true, task: "orders-nightly-load", auto: "do", did: {status: "done", action: "follow", said: "", at: "x"}},
+  {kind: "follow", wait: "outside", on: "run:982", thing: "Run 982", ok: true, task: "", auto: "do", did: {status: "done", action: "follow", said: "", at: "x"}},
 ]};
 const node = SF.under(message);
 const text = node.textContent;
-for (const part of ["✓", "✗", "–", "?", "Failed: one held call waits for you", "report-2026-11-29.html", "Not pressed: an earlier step of this task did not end done", "12 more tasks were not in this report", "The full text that was sent"]) assert.ok(text.includes(part), part + " in " + text);
+for (const part of ["Follow Ticket 300118", "Follow Run 982", "✓", "✗", "–", "?", "Failed: one held call waits for you", "report-2026-11-29.html", "Not pressed: an earlier step of this task did not end done", "12 more tasks were not in this report", "The full text that was sent"]) assert.ok(text.includes(part), part + " in " + text);
 assert.strictEqual(node.byClass("sf-full").length, 1);
 assert.ok(node.byClass("sf-full")[0].textContent.includes("Goal: fix the column names."));
 assert.ok(node.byClass("sf-out").some((n) => n.title.endsWith("report-2026-11-29.html")));  // the full path on hover

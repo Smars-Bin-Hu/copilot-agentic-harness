@@ -173,8 +173,18 @@ const SUPERLINES = (function () {
     return cardNode({id: "p-" + str(one.card), card: one.card, name: one.name, task: one.task, steps: one.steps, open: true, go: {op: "routine-go", name: one.name, task: one.task, card: one.card}});
   }
 
+  // A follow-up that ended with no answer of the super agent: one amber line the board wrote.
+  function followLine(one) {
+    return h("div", {class: "sg-line loop-late"}, h("span", {class: "sg-txt"}, str(one.text)), timeSpan(str(one.at), "sg-sub"));
+  }
+  // The first lines of an answer the super agent gave after a follow-up woke it: why (`message.woke`, ready from the board). superfeed.js puts them on top of the bubble.
+  function why(message) {
+    const found = list(obj(message).woke).map(obj);
+    return found.length ? h("div", {class: "sl-why"}, found.map((one) => h("div", {title: str(one.tip)}, uiIcon(str(one.icon), 13), h("span", null, str(one.text))))) : null;
+  }
+
   // ---------- drawing and placing ----------
-  const KINDS = {edit: editLine, name: nameLine, review: reviewLine, learn: learnLine, routine: routineLine};
+  const KINDS = {edit: editLine, name: nameLine, review: reviewLine, learn: learnLine, routine: routineLine, follow: followLine};
   function make(one) {
     try { return KINDS[str(one.kind)](one); } catch (error) { return null; }
   }
@@ -273,5 +283,5 @@ const SUPERLINES = (function () {
     quickDraw();
   }
 
-  return {bind, settle, card, watch, redraw, redrawLines, quick: quickNode};
+  return {bind, settle, card, why, watch, redraw, redrawLines, quick: quickNode};
 })();

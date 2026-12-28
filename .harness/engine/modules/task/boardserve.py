@@ -4956,16 +4956,19 @@ def handler_for(board: Board) -> type:
                     except Exception:  # noqa: BLE001 - a note about the hub must not break the meter
                         pass
                 return self.answer(200, {"result": meter.snapshot(), **extra})
-            if path in ("/api/events", "/api/events/act", "/api/events/switch"):  # the event inbox: the list (a read), a person's Start or Dismiss ({id, op}), the switch ({on}) and its hours ({from, to}). The paired browser only
+            if path in ("/api/events", "/api/events/act", "/api/events/switch"):  # the event inbox: the list (a read), a person's Start or Dismiss ({id, op}), the switch ({on}) and its hours ({from, to}), with {source} those of one source. The paired browser only
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 try:
                     if path == "/api/events/act":
                         return self.answer(200, eventpage.refusal(board.eventbox.act(str(data.get("id") or ""), str(data.get("op") or ""))))
+                    source = data.get("source", "")  # "": the shared switch and hours; else those of that source
+                    if path == "/api/events/switch" and not isinstance(source, str):
+                        return self.answer(200, {"ok": False, "why": "outside"})
                     if path == "/api/events/switch" and "on" not in data and "from" in data:
-                        return self.answer(200, eventpage.refusal(board.eventbox.set_hours(data["from"], data.get("to"))))
+                        return self.answer(200, eventpage.refusal(board.eventbox.set_hours(data["from"], data.get("to"), source)))
                     if path == "/api/events/switch":
-                        return self.answer(200, eventpage.refusal(board.eventbox.switch(data["on"])) if isinstance(data.get("on"), bool) else {"ok": False, "why": "outside"})
+                        return self.answer(200, eventpage.refusal(board.eventbox.switch(data["on"], source)) if isinstance(data.get("on"), bool) else {"ok": False, "why": "outside"})
                     return self.answer(200, {"ok": True, **eventpage.full(board.eventbox)})
                 except Exception as error:  # noqa: BLE001 - the page keeps what it shows
                     return self.answer(500, {"error": str(error)})

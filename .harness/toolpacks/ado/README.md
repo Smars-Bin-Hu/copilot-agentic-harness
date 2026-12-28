@@ -4,7 +4,7 @@ The agent works with Azure DevOps through this pack's own program, `ado` (`bin/a
 
 | Reads (run) | Writes (wait for your approval) | Runs (wait for your approval, like a write) |
 |---|---|---|
-| `item`, `items`, `comments`, `history`, `links`, `attachments`, `queries`, `query`, `tags`, `types`, `states`, `fields`, `areas`, `iterations`, `me` | `comment`, `update` (`--tag`, `--untag`), `create`, `link`, `unlink`, `attach` | `queue`, `cancel`, `retry` (pipelines) |
+| `item`, `items`, `comments`, `history`, `links`, `attachments`, `queries`, `query`, `tags`, `types`, `states`, `fields`, `areas`, `iterations`, `me`, `news` | `comment`, `update` (`--tag`, `--untag`), `create`, `link`, `unlink`, `attach` | `queue`, `cancel`, `retry` (pipelines) |
 | `pipelines`, `pipeline`, `runs`, `run` (stage, job, task), `why`, `log`, `artifacts`, `tests`, `changes`, `approvals` | | `deploy` (a release) |
 | `release-defs`, `release-def`, `releases`, `release`, `release-why`, `release-diff`, `release-log`, `release-tests` | `release-set` (one release) | `release-create` |
 | `environments`, `environment`, `vargroups`, `vargroup`, `pools`, `pool` | | |
@@ -119,3 +119,4 @@ Skills: `ado-workitem`, `ado-pr`, `ado-pipeline-triage`, `ado-release`, `ado-rel
 - The cloud keeps releases on `vsrm.dev.azure.com`; with another `url` the release address is under the same server.
 - `az` is only needed for the `signin` way in.
 - The held card shows every value of a repeated option (`--tag a --tag b`, `--var`, `--field`, `--param`, `--start`): before 0.6.0 the card showed only the first.
+- Events (smars-beta): the source `ado/news` (`sources` of `toolpack.json`) lets the board look at `ado news` in the hours of its own switch on the Automation page: work items assigned to you, comments on them, comments and votes on your pull requests, failed runs you asked for. Each saved connection is watched by itself. To hear of a pipeline whoever started it, name it in `company/tools/watch.json`: `{"source": "ado/news", "connection": "<name>", "names": ["<pipeline>"]}`.

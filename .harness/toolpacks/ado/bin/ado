@@ -9,6 +9,7 @@ VS Code was started with.
 Reads    me, item, items, comments, history, links, attachments, queries, query, tags, types, states, fields, areas, iterations,
          pipelines, pipeline, runs, run, why, log, artifacts, tests, changes, approvals
          release-defs, release-def, releases, release, release-why, release-log, release-tests
+         news                                                (smars-beta, lib/ado_news.py: what concerns me now, or what happened to one item, pull request or run, as JSON)
          environments, environment, pools, pool, vargroups, vargroup (a variable's value only with --values; a secret's never)
          pr list, pr show, pr defaults, pr reviewers
 Writes   comment, update, create, link, unlink, attach     (the gate holds them; a write to an item the task is not linked to is refused)
@@ -87,6 +88,11 @@ try:
     import ado_notes  # noqa: E402 - notes on a work item at a task's milestones (smars-beta): without it, no `note`
 except (ImportError, SyntaxError):
     ado_notes = None
+
+try:
+    import ado_news  # noqa: E402 - what concerns me (smars-beta): without it, no `news`
+except (ImportError, SyntaxError):
+    ado_news = None
 
 try:
     import ado_build  # noqa: E402 - it needs ado_steps and ado_defview: without it, no yaml-check and no `pipeline --steps`
@@ -411,6 +417,11 @@ def relation_rows(ado: Ado, found: dict) -> list:
     return out
 
 
+def work_rows(ado: Ado, ids, fields: str) -> dict:
+    """Some work items by id (200 at most), one request: the answer as it is."""
+    return ado.call("GET", ado.api + "wit/workitems", {"ids": ",".join(ids), "fields": fields, "api-version": API})
+
+
 def item(ado: Ado, args) -> str:
     found = ado.call("GET", ado.api + f"wit/workitems/{args.id}", {"$expand": "relations", "api-version": API})
     if args.json:
@@ -448,7 +459,7 @@ def item_table(ado: Ado, ids, args) -> str:
     ids = [str(one) for one in ids][: args.top] if hasattr(args, "top") else [str(one) for one in ids]
     if not ids:
         return "no work item matches"
-    rows = ado.call("GET", ado.api + "wit/workitems", {"ids": ",".join(ids), "fields": LIST_FIELDS, "api-version": API}).get("value") or []
+    rows = work_rows(ado, ids, LIST_FIELDS).get("value") or []
     if args.json:
         return json.dumps(rows, indent=2)
     def cells(row):
@@ -494,8 +505,12 @@ def items(ado: Ado, args) -> str:
     return shown
 
 
+def comment_rows(ado: Ado, number, params: dict = None) -> dict:
+    return ado.call("GET", ado.api + f"wit/workItems/{number}/comments", {**(params or {}), "api-version": COMMENTS})
+
+
 def comments(ado: Ado, args) -> str:
-    found = ado.call("GET", ado.api + f"wit/workItems/{args.id}/comments", {"api-version": COMMENTS})
+    found = comment_rows(ado, args.id)
     if args.json:
         return json.dumps(found, indent=2)
     rows = found.get("comments") or []
@@ -507,8 +522,13 @@ def comments(ado: Ado, args) -> str:
     return out
 
 
+def update_rows(ado: Ado, number, skip: int = 0) -> dict:
+    """The revisions of a work item, the oldest first, 200 at a time."""
+    return ado.call("GET", ado.api + f"wit/workItems/{number}/updates", {"$top": 200, "$skip": skip or None, "api-version": API})
+
+
 def history(ado: Ado, args) -> str:
-    rows = ado.call("GET", ado.api + f"wit/workItems/{args.id}/updates", {"$top": 200, "api-version": API}).get("value") or []
+    rows = update_rows(ado, args.id).get("value") or []
     if args.json:
         return json.dumps(rows, indent=2)
     lines = []
@@ -640,9 +660,12 @@ def iterations(ado: Ado, args) -> str:
     return table([[node["path"], node["start"], node["finish"]] for node in found], ["iteration", "start", "finish"]) if found else "no iteration" + (" for today" if args.current else "")
 
 
+def signed_in(ado: Ado) -> dict:
+    return ado.call("GET", ado.org_url + "/_apis/connectionData", {}).get("authenticatedUser") or {}
+
+
 def me(ado: Ado, args) -> str:
-    found = ado.call("GET", ado.org_url + "/_apis/connectionData", {})
-    user = found.get("authenticatedUser") or {}
+    user = signed_in(ado)
     account = (user.get("properties") or {}).get("Account", {}).get("$value") or user.get("providerDisplayName", "")
     if args.short:  # the test of the connection: one word
         return re.sub(r"\s+", "_", str(account)) or "unknown"
@@ -909,8 +932,12 @@ def pipeline(ado: Ado, args) -> str:
     return "\n".join(lines)
 
 
+def build_rows(ado: Ado, params: dict) -> dict:
+    return ado.call("GET", ado.api + "build/builds", {**params, "api-version": API})
+
+
 def runs(ado: Ado, args) -> str:
-    rows = ado.call("GET", ado.api + "build/builds", {"definitions": definition(ado, args.pipeline), "$top": args.top, "queryOrder": "queueTimeDescending", "branchName": branch_ref(args.branch), "resultFilter": args.result, "api-version": API}).get("value") or []
+    rows = build_rows(ado, {"definitions": definition(ado, args.pipeline), "$top": args.top, "queryOrder": "queueTimeDescending", "branchName": branch_ref(args.branch), "resultFilter": args.result}).get("value") or []
     if args.json:
         return json.dumps(rows, indent=2)
     return table([[row.get("id"), row.get("buildNumber"), row.get("status"), row.get("result", ""), str(row.get("sourceBranch", "")).replace("refs/heads/", ""), str(row.get("sourceVersion", ""))[:8], who(row.get("requestedFor")), when(row.get("finishTime") or row.get("startTime"))] for row in rows],
@@ -1977,10 +2004,17 @@ def repo_record(ado: Ado, name: str) -> dict:
     raise Stop("say which repository with --repo <name>" + (f"; the repositories: {', '.join(str(row.get('name')) for row in rows)}" if rows else ""))
 
 
+def pr_rows(ado: Ado, repo: str, params: dict) -> dict:
+    where = f"git/repositories/{urllib.parse.quote(repo, safe='')}/pullrequests" if repo else "git/pullrequests"
+    return ado.call("GET", ado.api + where, {**params, "api-version": API})
+
+
+def pr_threads(ado: Ado, repo: str, number) -> dict:
+    return ado.call("GET", ado.api + f"git/repositories/{repo}/pullrequests/{number}/threads", {"api-version": API})
+
+
 def pr_list(ado: Ado, args) -> str:
-    params = {"searchCriteria.status": args.status, "searchCriteria.targetRefName": branch_ref(args.target), "$top": args.top, "api-version": API}
-    where = f"git/repositories/{urllib.parse.quote(args.repo, safe='')}/pullrequests" if args.repo else "git/pullrequests"
-    rows = ado.call("GET", ado.api + where, params).get("value") or []
+    rows = pr_rows(ado, args.repo, {"searchCriteria.status": args.status, "searchCriteria.targetRefName": branch_ref(args.target), "$top": args.top}).get("value") or []
     if args.json:
         return json.dumps(rows, indent=2)
     if not rows:
@@ -1993,7 +2027,7 @@ def pr_show(ado: Ado, args) -> str:
     found = pr_head(ado, args.id)
     repo = (found.get("repository") or {}).get("id", "")
     work = ado.call("GET", ado.api + f"git/repositories/{repo}/pullrequests/{args.id}/workitems", {"api-version": API}).get("value") or []
-    threads = ado.call("GET", ado.api + f"git/repositories/{repo}/pullrequests/{args.id}/threads", {"api-version": API}).get("value") or []
+    threads = pr_threads(ado, repo, args.id).get("value") or []
     if args.json:
         return json.dumps({"pullRequest": found, "workItems": work, "threads": threads}, indent=2)
     lines = [f"PR {found.get('pullRequestId')}  {found.get('title', '')}",
@@ -2165,7 +2199,7 @@ def pr(ado: Ado, args) -> str:
 
 # --- the command line ----------------------------------------------------------------------------------------------------------------------------------------
 
-PACK_VERSION = "0.6.3-smars.12"  # the same as toolpack.json
+PACK_VERSION = "0.6.3-smars.13"  # the same as toolpack.json
 
 
 def parser() -> argparse.ArgumentParser:
@@ -2410,6 +2444,8 @@ def parser() -> argparse.ArgumentParser:
     one.add_argument("--name", default="", help="a part of the name")
     one = add("vargroup", "one variable group: its variables (names; --values for the values), its key vault, its approvals and checks", "id")
     one.add_argument("--values", action="store_true", help="also the values (never a secret's)")
+    if ado_news:
+        ado_news.register(add)
     sub.add_parser("help", help="the commands by kind: ado help <kind>").add_argument("kind", nargs="?", default="")
     return top
 
@@ -2435,11 +2471,13 @@ if ado_why:
     COMMANDS.update({"why": lambda ado, args: ado_why.run_why(ado, args), "release-why": lambda ado, args: ado_why.release_why(ado, args), "release-diff": lambda ado, args: ado_why.release_diff(ado, args)})
 if ado_notes:
     COMMANDS.update({"note": lambda ado, args: ado_notes.note(ado, args), "report": lambda ado, args: ado_notes.report(ado, args)})
+if ado_news:
+    COMMANDS["news"] = lambda ado, args: ado_news.news(ado, args)
 if ado_skeleton:
     COMMANDS["release-skeleton"] = lambda ado, args: ado_skeleton.release_skeleton(ado, args)
 
 KINDS = [  # `ado --help` and `ado help <kind>`: the commands by kind, so a reader takes only the kind it needs
-    ("workitems", "work items: read, search, comment, change", ["me", "item", "items", "comments", "history", "links", "attachments", "queries", "query", "tags", "types", "states", "fields", "areas", "iterations",
+    ("workitems", "work items: read, search, comment, change", ["me", *(["news"] if ado_news else []), "item", "items", "comments", "history", "links", "attachments", "queries", "query", "tags", "types", "states", "fields", "areas", "iterations",
                                                                "comment", *(["note", "report"] if ado_notes else []), "update", "create", "link", "unlink", "attach"]),
     ("pipelines", "build and YAML pipelines: runs, why a run failed, logs, tests, changes, approvals; check a changed YAML file; queue, cancel, retry; change the steps of a classic one", ["pipelines", "pipeline", "runs", "run", "why", "log", "artifacts", "tests", "changes", "approvals", *(["yaml-check"] if ado_build else []), "queue", "cancel", "retry", *(["step-add", "step-set", "step-move", "step-remove"] if ado_steps else [])]),
     ("releases", "classic releases: definitions and their steps, releases, why one failed, task logs, tests; create, change, deploy", ["release-defs", "release-def", *(["release-steps"] if ado_defview else []), *(["release-skeleton"] if ado_skeleton else []), "releases", "release", *(["release-history"] if ado_defhistory else []), "release-why", *(["release-diff"] if ado_why else []), "release-log", "release-tests",
@@ -2591,6 +2629,8 @@ if ado_why:
     ado_why.bind(globals())
 if ado_notes:
     ado_notes.bind(globals())
+if ado_news:
+    ado_news.bind(globals())
 if ado_skeleton:
     ado_skeleton.bind(globals())
 if ado_build:

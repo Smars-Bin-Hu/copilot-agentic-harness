@@ -1350,7 +1350,10 @@ def _unattended(event: HookEvent, ctx: Context, session: str, state: str) -> Dec
             other = next((args for args in called if not harnesscmd.unattended_call(args, *own)), None)
             if lost or other is not None:  # a call of the harness that is not the run's, or that cannot be read
                 wrong, name, has = harnesscmd.extra_option(other) if other is not None and not lost else ("", "", "")
-                why = messages.text("unattended.why.option", option=wrong[:60], name=name, has=has or "-") if wrong else messages.text("unattended.why.harness", what=(lost or " ".join(other or []))[:200])
+                if other is not None and not lost and wanted and harnesscmd.nameless(other):
+                    wrong, why = "name", messages.text("unattended.why.taskname", task=wanted)
+                else:
+                    why = messages.text("unattended.why.option", option=wrong[:60], name=name, has=has or "-") if wrong else messages.text("unattended.why.harness", what=(lost or " ".join(other or []))[:200])
         elif event.tool_name in UNATTENDED_SUBAGENTS or (event.tool_kind not in UNATTENDED_KINDS and event.tool_name not in UNATTENDED_TOOLS):
             from core import toolpacks
 
@@ -1396,7 +1399,7 @@ def _unattended(event: HookEvent, ctx: Context, session: str, state: str) -> Dec
 
 
 def _refuse_unattended(event: HookEvent, ctx: Context, session: str, why: str, ask: bool = False, judged: Optional[Dict[str, Any]] = None, final: bool = True) -> Decision:
-    """The refusal of a call because nobody is at the screen, counted in the mark. `final` False: only an option was wrong, and the call may be sent again without it. A count that cannot be written changes nothing: the call is refused."""
+    """The refusal of a call because nobody is at the screen, counted in the mark. `final` False: only an option or the place of the task's name was wrong, and the call may be sent again put right. A count that cannot be written changes nothing: the call is refused."""
     record: Dict[str, Any] = {}
     try:
         what = event.command or ", ".join(event.paths) or event.tool_name

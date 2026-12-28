@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from core.messages import text as say
 
-from . import flownight, flowreport, mdtree
+from . import eventbox, eventpage, flownight, flowreport, mdtree
 
 DAYS = 7
 TICKS = 6  # at most so many hours are written on the axis
@@ -185,11 +185,20 @@ def full(box: Any) -> Dict[str, Any]:
     """The answer of `/api/flows`."""
     now = box.clock()
     out = [_flow(view, now) for view in box.page()]
-    return {"ok": True, "title": say("flows.ui.title"), "back": say("flows.ui.back"), "empty": "" if out else say("flows.ui.empty"), "empty_sub": "" if out else say("flows.ui.empty.sub"), "flows": out}
+    watches = eventpage.watch_blocks(_inbox(box))
+    none = not out and not watches
+    return {"ok": True, "title": say("flows.ui.title"), "back": say("flows.ui.back"), "empty": say("flows.ui.empty") if none else "", "empty_sub": say("flows.ui.empty.sub") if none else "", "flows": out,
+            "watches": watches, "many": len(out) + len(watches) > 1}
+
+
+def _inbox(box: Any) -> Any:
+    """The event inbox of the board the flows run on, None without one."""
+    found = getattr(getattr(box, "board", None), "eventbox", None)
+    return found if isinstance(found, eventbox.EventBox) else None
 
 
 def entry(box: Any) -> Dict[str, Any]:
-    """The dot of the button in the top bar: red when an allowed flow stopped, amber when the latest night of one had trouble and that is of today."""
+    """The dot of the button in the top bar: red when an allowed flow stopped or a watched source does not answer, amber when the latest night of one had trouble and that is of today, or an event needs the person."""
     today = datetime.fromtimestamp(box.clock()).date().isoformat()
     lines, dot = [], ""
     for name, state in sorted(box.states().items()):
@@ -202,7 +211,9 @@ def entry(box: Any) -> Dict[str, Any]:
         elif not ((state.get("days") or {}).get(today) or {"fine": True})["fine"]:
             lines.append(say("flows.ui.entry.need"))
             dot = dot or "hot"
-    return {"dot": dot, "tip": "\n".join([say("flows.ui.entry.tip"), *lines])}
+    watched = eventpage.dot(_inbox(box))
+    dot = "bad" if "bad" in (dot, watched["dot"]) else dot or watched["dot"]
+    return {"dot": dot, "tip": "\n".join([say("flows.ui.entry.tip"), *lines, *watched["lines"]])}
 
 
 def refusal(answer: Dict[str, Any]) -> Dict[str, Any]:

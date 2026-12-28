@@ -10,7 +10,7 @@ VIEW_EVERY / TALK_EVERY seconds whatever happened (a task folder changes with no
 The talk goes as changes: the scalars that differ, and for the three lists (`messages`, `asks`, `says`) `{ids, put}`: all the ids in order and the entries that are new or changed. A list whose entries have no
 unique id goes whole (an array).
 
-`flows` (2.0): the dot of the Automation button and its words (`flowpage.entry`), once when a reader joins and each time a flow moved; the page then asks `/api/flows` again.
+`flows` (2.0): the dot of the Automation button and its words (`flowpage.entry`), once when a reader joins and each time a flow or an event moved; the page then asks `/api/flows` again.
 `skillpins` (2.0): the names pinned for the `/ Skill` menu, sent as a line `{"t": "ev", "topic": "skillpins", "pins": [...]}` when they change (`skillsend.Pins.rev` moved) and once when a reader joins. From memory only: the pins file is not read here.
 
 `ready` and `ready:live`: the answer of `/api/ready` (`Ready.latest`), sent when it changed, at most every READY_GAP seconds; `ready:live` asks as the Enter screen does (`live`), so the checks are kept fresh while it is held.
@@ -376,8 +376,9 @@ class Conn:
             if rev != self.pins["rev"]:
                 self.pins["rev"] = rev
                 out.append({"t": "ev", "topic": "skillpins", "pins": names})
-        if self.flows is not None and self.board.flowbox.version != self.flows["rev"]:
-            self.flows["rev"] = self.board.flowbox.version
+        rev = (self.board.flowbox.version, getattr(getattr(self.board, "eventbox", None), "version", 0)) if self.flows is not None else None  # the page's blocks of watched sources move with the inbox
+        if self.flows is not None and rev != self.flows["rev"]:
+            self.flows["rev"] = rev
             try:
                 out.append({"t": "ev", "topic": "flows", "flows": flowpage.entry(self.board.flowbox)})
             except Exception:  # noqa: BLE001

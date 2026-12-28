@@ -43,8 +43,8 @@ EVENT <n>: start <playbook> | <reason>
 EVENT <n>: notify | <reason>
 EVENT <n>: ignore | <reason>
 start: a read-only task runs now with that playbook, with nobody watching. notify: only tell the person. ignore: only list it.
-How to choose: what the person told you wins. Else start when the job has no open event task and a slot is left: PROD before other environments, never more starts than slots left. notify when it cannot start. ignore only when the person said so.
-<playbook> is one of the names above. <reason> is at most 12 words. Use what the person told you in this chat about these jobs."""
+How to choose: what the person told you about it wins. When the person told you nothing about it, which is the usual case, start it as long as it has no open event task and a slot is left: PROD before other environments, never more starts than slots left. notify only when it cannot start. ignore only when the person said so.
+<playbook> is one of the names above. <reason> is at most 12 words. Use what the person told you in this chat about these."""
 BLOCK = """EVENT {n}
 source: {source}
 connection: {connection} ({environment})
@@ -53,6 +53,16 @@ failed at: {failed_at}
 failed step number: {step}
 failure of this job today: number {today}
 failures seen in the last 7 looks: {last7}"""
+# An object of a source with `kinds` (`what`): the kind the source declares and its number; never its name (a pipeline is named by anybody who may write there), its note or who wrote it.
+OBJECT_BLOCK = """EVENT {n}
+source: {source}
+connection: {connection} ({environment})
+kind: {kind}
+number: {ref}
+at: {at}
+playbooks for it: {playbooks}
+occurrences of this object today: {today}
+occurrences seen in the last 7 looks: {last7}"""
 
 
 def fact(value: Any) -> str:
@@ -64,13 +74,26 @@ def number(value: Any) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
+def _book(event: Dict[str, Any]) -> str:
+    """The key of the playbooks an event may use: its source, and for an object of a source with `kinds` its kind too."""
+    what = str(event.get("what") or "")
+    return str(event.get("book") or (f"{event.get('source')}:{what}" if what else event.get("source")))
+
+
 def request(events: List[Dict[str, Any]], slots_left: int, slots_day: int, playbooks: Dict[str, Dict[str, str]]) -> str:
     """The text of an `event` turn after the digest. `playbooks`: source -> {playbook: what it does}. Of an event only the named facts are read."""
-    blocks = [BLOCK.format(n=place, source=fact(one.get("label")), connection=fact(one.get("connection")), environment=fact(one.get("env")).upper(), job=fact(one.get("name")),
-                           failed_at=fact(one.get("at")), step=number(one.get("step")), today=number(one.get("today")), last7=number(one.get("last7"))) for place, one in enumerate(events, 1)]
+    blocks = []
+    for place, one in enumerate(events, 1):
+        common = {"n": place, "source": fact(one.get("label")), "connection": fact(one.get("connection")), "environment": fact(one.get("env")).upper(), "today": number(one.get("today")), "last7": number(one.get("last7"))}
+        if one.get("what"):
+            says = fact(one.get("says"))
+            blocks.append(OBJECT_BLOCK.format(kind=fact(one.get("what_label")) + (f", {says}" if says else ""), ref=fact(one.get("ref")), at=fact(one.get("at")),
+                                              playbooks=", ".join(fact(name) for name in one.get("playbooks") or []), **common))
+        else:
+            blocks.append(BLOCK.format(job=fact(one.get("name")), failed_at=fact(one.get("at")), step=number(one.get("step")), **common))
     books: Dict[str, str] = {}
     for one in events:
-        for name, note in (playbooks.get(str(one.get("source"))) or {}).items():
+        for name, note in (playbooks.get(_book(one)) or {}).items():
             books.setdefault(name, superstops.cut(str(note or ""), superstops.SENTENCE_CHARS))
     listed = "\n".join(f"- {name}: {note}" for name, note in books.items())
     return REQUEST.format(events="\n\n".join(blocks), slots_left=number(slots_left), slots_day=number(slots_day), playbooks=listed or "- none")
@@ -91,7 +114,7 @@ def read(answer: Any, events: List[Dict[str, Any]], playbooks: Dict[str, Any]) -
         reason = " ".join("".join(char if char.isprintable() else " " for char in reason).split())[:REASON_CHARS]
         choice = words[0] if words and words[0] in CHOICES else ""
         playbook = words[1] if choice == "start" and len(words) == 2 else ""
-        fits = playbook in (playbooks.get(str(one.get("source"))) or ()) if choice == "start" else len(words) == 1
+        fits = playbook in (playbooks.get(_book(one)) or ()) if choice == "start" else len(words) == 1
         if choice and fits and reason:
             out[one["id"]] = {"choice": choice, "playbook": playbook, "reason": reason}
         else:
@@ -108,7 +131,7 @@ def wants(brain: Any, rec: Dict[str, Any]) -> bool:
     if brain.events is None:
         return False
     try:
-        if unread(rec) or (brain.events_day != brain.now().date().isoformat() and sources.settings(brain.root)["on"]):  # with the switch off a board is not woken for this
+        if unread(rec) or (brain.events_day != brain.now().date().isoformat() and sources.any_on(brain.root)):  # with every switch off a board is not woken for this
             return True
         return bool(brain.power.is_on() and brain.events.waiting())
     except Exception:  # noqa: BLE001 - a helper
@@ -195,10 +218,13 @@ def _hold(brain: Any, waiting: List[Dict[str, Any]], why: str) -> None:
 
 def _send(brain: Any, rec: Dict[str, Any], events: List[Dict[str, Any]]) -> None:
     declared = sources.declared(brain.root)
-    books = {str(one.get("source")): (declared.get(str(one.get("source"))) or {}) for one in events}
-    books = {source: {name: (spec.get("playbook_notes") or {}).get(name, "") for name in spec.get("playbooks") or []} for source, spec in books.items()}
+    books = {}
+    for one in events:
+        spec = declared.get(str(one.get("source"))) or {}
+        names = one.get("playbooks") if one.get("what") else spec.get("playbooks")
+        books[_book(one)] = {name: (spec.get("playbook_notes") or {}).get(name, "") for name in names or []}
     left, per_day = brain.events.slots()
-    kept = {"events": [{"id": one["id"], "source": str(one.get("source"))} for one in events], "books": {source: list(found) for source, found in books.items()}}
+    kept = {"events": [{"id": one["id"], "source": str(one.get("source")), **({"book": _book(one)} if one.get("what") else {})} for one in events], "books": {key: list(found) for key, found in books.items()}}
     got = brain.launch(rec, KIND, request(events, left, per_day, books) + brain.lang_line(), "Events: " + ", ".join(one["id"] for one in events), extra=kept)
     if not got.get("ok"):
         why = got.get("why")

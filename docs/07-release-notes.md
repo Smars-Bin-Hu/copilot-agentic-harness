@@ -9,6 +9,30 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.58 (2026-12-27)
+
+The gate's files changed: accept the guardrail files again after the upgrade.
+
+### Added
+
+- **What Super says on the way.** The lines the agent writes before its answer stand above the answer, the newest three, and stay in the history.
+- **Sent and Seen** on your newest message, in Super and in a task's Live tab: Sent once the board handed it over, Seen once the agent has begun with it.
+
+### Changed
+
+- **The head of Super has three marks**: Today, the battery and **⋯**. Staff mode, what Super reads, what it learned, the board in numbers, history and pop out are in the menu; the model, the context, the bill and all agents are in the battery's card. Recharge is +50 only.
+
+### Fixed
+
+- **Some programs of the gate's read list can also write, delete or start another program** with certain options, such as `sort /O` on Windows. Those calls go to the checker now.
+- "Tell me when it is done" no longer ends early because the task proposed another task on the way.
+- An answer of Super that sets a follow-up is always drawn.
+- Super tells your words from the text of a task's chat.
+
+### Retired
+
+- **Archive this chat** in Super is gone; it never worked. A day goes into the history by itself.
+
 ## 1.9.57 (2026-12-25)
 
 ### Changed

@@ -11,6 +11,18 @@ The releases of the line `smars-beta` (2.x) are the last part of this page: [The
 
 To see which version you have: `harness --version`.
 
+## 1.9.59 (2026-12-27)
+
+### Changed
+
+- **What is said is set in sans**, yours and an agent's, in a task, in Super and in Help, and so are the cards and dialogs that ask you (a question, an approval, a plan to confirm). Titles and the rest of the board keep their look.
+- **Inline code is teal**, not violet.
+- **An agent's words in a task have no bubble**; its robot stays. Super keeps its bubbles.
+
+### Fixed
+
+- The command line loads the other addresses of a server only when they are used.
+
 ## 1.9.58 (2026-12-27)
 
 The gate's files changed: accept the guardrail files again after the upgrade.
@@ -1382,6 +1394,10 @@ Your company's repositories hold skills, and you have your own on your computer.
 ## The smars-beta line
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
+
+## 2.0.39 (2026-12-27)
+
+Holds 1.9.59: what is said and the cards that ask are set in sans, inline code is teal, and an agent's words in a task have no bubble. Nothing else is new on this line.
 
 ## 2.0.38 (2026-12-27)
 

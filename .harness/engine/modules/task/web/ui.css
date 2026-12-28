@@ -335,3 +335,7 @@ li.md-check{list-style:none;margin-left:-1.25em}.md-box{margin-right:.4em}
 .sn-seen[hidden]{display:none}
 .sn-seen b{font-weight:600;letter-spacing:-.18em;padding-right:.18em}
 .sn-seen.yes b{color:var(--good)}
+/* What is said, by the person and by an agent (a task, Super and its pop-out, Help), is set in the sans of the controls, Chinese and English. */
+.fi-text .tx,.rd-body,.me-tx,.rd-prompt,.sc-gb,.rd-head,.wc-q,.sa-bub,.cp-bub,.hp-q,.hp-a,.fi-text .tx :is(h1,h2,h3,h4,h5,h6),.rd-body :is(h1,h2,h3,h4,h5,h6),.me-tx :is(h1,h2,h3,h4,h5,h6),.rd-prompt :is(h1,h2,h3,h4,h5,h6),.sc-gb :is(h1,h2,h3,h4,h5,h6),.sa-bub :is(h1,h2,h3,h4,h5,h6),.cp-bub :is(h1,h2,h3,h4,h5,h6),.hp-q :is(h1,h2,h3,h4,h5,h6),.hp-a :is(h1,h2,h3,h4,h5,h6){font-family:var(--sans)}
+/* The cards and dialogs that ask the person (a question, an approval, a plan to confirm) are set in the same sans. */
+.tk-need,.lv-need,.dialog,.tk-need :is(h1,h2,h3,h4,h5,h6),.dialog :is(h1,h2,h3,h4,h5,h6),.dialog .fm-note,.dialog .fm-said,.fm-note,.fm-said,.dialog .fm-head h2{font-family:var(--sans)}

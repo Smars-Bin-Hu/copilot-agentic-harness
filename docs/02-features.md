@@ -427,7 +427,7 @@ Under the stages, **what waits for you** comes first, each button with a line on
 
 **Who said it, and when** (1.9.9). Every message has its time under it (the whole date and time on hover; nothing when the board did not see it). Each speaker has a face:
 - **You**: your round avatar on the right, a dark bubble. The first message of a task made with **New task** is yours too (only the words you wrote under it), and so is the message of **Go on in a new chat**.
-- **The agent**: its robot on the left, once for its words in a row; the words after it keep only their time. The last words of a round that ended are marked **Final reply**.
+- **The agent**: its robot on the left and its words without a bubble, once for its words in a row; the words after it keep only their time. The last words of a round that ended are marked **Final reply**.
 - **A subagent**: the robot grey and dashed, on its card.
 - **The board**: a centred grey line with a small icon of its kind (an approval's go-on, a reminder, a compaction); a click shows the whole text. When the board moves a task to a new chat by itself, its first message is the board's.
 - **The super agent**: its own light robot (white head, black visor, on a pale violet square) and a pale violet bubble, for what it sent to the task for you. The same face is the super agent's everywhere: its view, its graph, the window's rail.

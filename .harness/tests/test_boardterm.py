@@ -180,6 +180,17 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class HiddenButtonTests(unittest.TestCase):
+    """The page has no Terminal button at rest: it shows only while a run needs a way back to its window."""
+
+    def test_the_button_is_hidden_unless_a_run_needs_it(self) -> None:
+        web = taskhtml.WEB
+        script, sheet = (web / "term.js").read_text(encoding="utf-8"), (web / "dock.css").read_text(encoding="utf-8")
+        self.assertIn('class: "term-toggle", hidden: ""', script)
+        self.assertIn('ui.toggle.hidden = !(memory.running || memory.open || memory.ended === "bad");', script)
+        self.assertIn(".term-toggle[hidden],.term-toggle[hidden]+.hd-sep{display:none!important}", sheet)  # `display:grid` of the pill would show it again
+
+
 class BoardPersonTests(unittest.TestCase):
     """1.7.39: a harness command typed in the board's Terminal window is the person's. The board gives it a one-time code; the command uses it the first time it asks whether a person runs it."""
 

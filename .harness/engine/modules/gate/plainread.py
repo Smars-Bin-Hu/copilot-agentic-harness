@@ -140,9 +140,15 @@ def _long(arg: str, *names: str) -> bool:
     return len(word) > 2 and word.startswith("--") and any(name.startswith(word[2:]) for name in names)
 
 
+# a variable that makes a program on the list run another one, or another program run under its name; `GIT_PAGER=cat` and an empty value only switch the pager off
+_STEERS = re.compile(r"(?:PATH|PATHEXT|PAGER|IFS|ENV|BASH_ENV|LESS\w*|GIT_\w*|LD_\w*|DYLD_\w*|RIPGREP_\w*)=", re.IGNORECASE)
+_NO_PAGER = re.compile(r"(?:GIT_)?PAGER=(?:cat)?$")
+_SYSTEM_FOLDER = re.compile(r"(?:/usr(?:/local)?|/opt/homebrew)?/bin/[^/\\]+$")
+
+
 def _listed(words: List[str], root: Path, cwd: str) -> bool:
     while words and re.match(r"^[A-Za-z_]\w*=", words[0]):
-        if "$" in words[0]:
+        if "$" in words[0] or (_STEERS.match(words[0]) and not _NO_PAGER.match(words[0])):
             return False
         words = words[1:]
     if not words:
@@ -156,6 +162,8 @@ def _listed(words: List[str], root: Path, cwd: str) -> bool:
         if passed[:1] == ["wait"] and not any(word.startswith(("--run", "--then", "--ru", "--th")) for word in passed):
             return all(not word.startswith("-") or word in ("--approval", "--job", "--json", "--timeout") for word in passed[1:]) and "$" not in " ".join(passed)  # waiting for a person or a job runs nothing
         return harnesscmd.only_harness(" ".join(shellwords.quote(word) for word in words))
+    if re.search(r"[/\\]", words[0]) and not _SYSTEM_FOLDER.match(words[0]):  # `bin/cat`: a file of that name, not the program
+        return False
     if program == "git":
         return _git(words)
     if program == "mkdir":
@@ -174,13 +182,19 @@ def _listed(words: List[str], root: Path, cwd: str) -> bool:
     if program in ("awk", "gawk"):
         return not any(mark in " ".join(args) for mark in ("system", "|", ">", "getline")) and not any(re.match(r"-[bcCghLMnNOPrsStV]*[fiEl]", arg) or _long(arg, "file", "include", "exec", "load") for arg in args)  # (A10) `-f prog`, `-i inplace`, also behind letters that take no value (`-bf prog`)
     if program == "sort":
-        return not any(re.match(r"-[bdfgiMhnRrVcCmsuz]*o", arg) or _long(arg, "output", "compress-program") for arg in args)  # `-o out`, `-ro out`, `-oout`, `--out=x`, `--compress-program`
+        return not any(re.match(r"-[bdfgiMhnRrVcCmsuz]*o", arg) or _long(arg, "output", "compress-program") or re.match(r"/o(?:u(?:t(?:p(?:ut?)?)?)?)?$", arg, re.IGNORECASE) for arg in args)  # `-o out`, `-ro out`, `-oout`, `--out=x`, `--compress-program`; `/O out` of the Windows program
+    if program == "foreach-object":  # `foreach-object Delete` calls the method; the one block that is known is already taken out (`unblocked`)
+        return not args
+    if program == "file":  # `file -C` writes a compiled magic file
+        return not any(re.match(r"-[^-]*C", arg) or _long(arg, "compile") for arg in args)
+    if program == "compare":  # the image program writes its third file
+        return len([arg for arg in args if not arg.startswith("-")]) <= 2
     if program == "uniq":  # (A10) `uniq in out` writes out
         return len([arg for arg in args if not arg.startswith("-")]) <= 1
     if program == "tree":  # (A10) `tree -o out` writes out
         return not any(re.match(r"-[^-]*o", arg) or _long(arg, "output") for arg in args)  # its one-dash words are all letters: `-ao out` too
     if program == "rg":
-        return not any(arg.startswith("--pre") for arg in args)
+        return not any(arg.startswith(("--pre", "--hostname-bin")) for arg in args)
     if program == "date":
         return not any(re.match(r"-[uRjn]*s", arg) or _long(arg, "set") for arg in args)  # `-s`, `-us`, `-s<time>`, `--se=`
     if program in ("printenv", "env"):

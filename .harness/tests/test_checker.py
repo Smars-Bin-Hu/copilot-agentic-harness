@@ -66,6 +66,13 @@ class PlainRead(unittest.TestCase):
                      "awk -F, '{print $2}' a.csv", "awk -vx=1 '{print x}' a.csv", "gh issue list -L 5"):
             self.assertTrue(plainread.plain(line, self.ROOT, self.ROOT), line)
 
+    def test_a_program_of_the_list_that_writes_or_is_another_program(self) -> None:
+        for line in ("gci x | foreach-object Delete", "gci x | ForEach-Object -MemberName Delete", "sort /O out.txt a.txt", "sort.exe /output out.txt a.txt", "file -C -m x", "file --comp -m x", "compare a.png b.png c.png",
+                     "rg --hostname-bin ./run x", "PATH=bin ls", "PATH=bin; ls", "GIT_EXTERNAL_DIFF=./run git diff", "GIT_PAGER=./run git log", "LD_PRELOAD=./x.so ls", "bin/cat a.txt", "./ls", ".\\sort.exe a.txt", "sub/git status"):
+            self.assertFalse(plainread.plain(line, self.ROOT, self.ROOT), line)
+        for line in ("gci x | ForEach-Object { $_.Name }", "sort /opt/a.txt", "sort /out/a.txt", "file a.txt", "Compare-Object a b", "LC_ALL=C sort a.txt", "GIT_PAGER=cat git log -3", "PAGER= git log -3", "/usr/bin/grep x a.txt", "/bin/ls"):
+            self.assertTrue(plainread.plain(line, self.ROOT, self.ROOT), line)
+
 
 class Files(unittest.TestCase):
     def test_it_reads_the_script_and_what_the_script_names_one_level_more(self) -> None:

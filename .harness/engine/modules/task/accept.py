@@ -133,8 +133,8 @@ def pushed_view(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
 
 # The labels of the template in both languages, written as escapes (the engine has no Chinese text outside the tables): Status = \u72b6\u6001, Updated = \u66f4\u65b0, the full-width colon = \uff1a
-_STATUS_LINE = re.compile(r"^(\s*- \*\*(?:Status|\u72b6\u6001)\*\*\s*[:\uff1a]\s*).*$", re.MULTILINE)
-_UPDATED_LINE = re.compile(r"^(\s*- \*\*(?:Updated|\u66f4\u65b0)\*\*\s*[:\uff1a]\s*).*$", re.MULTILINE)
+_STATUS_LINE = re.compile(r"^(\s*- \*\*(?:Status|\u72b6\u6001)\*\*\s*[:\uff1a])[^\S\n]*.*$", re.MULTILINE)  # `[^\S\n]`: with an empty value `\s*` went on to the next line and that line was overwritten
+_UPDATED_LINE = re.compile(r"^(\s*- \*\*(?:Updated|\u66f4\u65b0)\*\*\s*[:\uff1a])[^\S\n]*.*$", re.MULTILINE)
 
 
 def mark_done(root: Path, task: str, key: str) -> bool:
@@ -146,10 +146,10 @@ def mark_done(root: Path, task: str, key: str) -> bool:
         path = tasks.task_dir(root, task) / tasks.TASK_FILE
         text = path.read_text(encoding="utf-8")
         today = utc_now()[:10]
-        done = _STATUS_LINE.sub(lambda found: found.group(1) + messages.text(key, date=today), text, count=1)
+        done = _STATUS_LINE.sub(lambda found: found.group(1) + " " + messages.text(key, date=today), text, count=1)
         if done == text:
             return False
-        done = _UPDATED_LINE.sub(lambda found: found.group(1) + today, done, count=1)
+        done = _UPDATED_LINE.sub(lambda found: found.group(1) + " " + today, done, count=1)
         path.write_text(done, encoding="utf-8")
         return True
     except (OSError, UnicodeDecodeError):

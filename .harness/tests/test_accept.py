@@ -493,6 +493,14 @@ class PromoteLeavesTheTaskOpenTests(AcceptCase):
         self.promoted()
         self.assertIn(messages.text("accept.status.committed", date=self.today()), self.status())
 
+    def test_an_empty_status_or_updated_line_is_filled_and_the_line_below_stays(self) -> None:
+        self.new(kind="dev")
+        path = self.task / "TASK.md"
+        path.write_text("# TASK\n\n- **Updated**:\n- **Status**:\n- **Doing now**: the load\n", encoding="utf-8")
+        self.assertTrue(accept.mark_done(self.root, TASK, "accept.status.accepted"))
+        words = messages.text("accept.status.accepted", date=self.today())
+        self.assertEqual(path.read_text(encoding="utf-8"), f"# TASK\n\n- **Updated**: {self.today()}\n- **Status**: {words}\n- **Doing now**: the load\n")
+
 
 class RulesForTheAgentTests(AcceptCase):
     def next_of(self, kind: str, **extra: str) -> str:

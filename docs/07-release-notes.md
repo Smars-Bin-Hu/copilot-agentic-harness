@@ -9,6 +9,15 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## 1.9.60 (2026-12-29)
+
+One urgent fix.
+
+### Fixed
+
+- **One confirmation of the requirement is enough.** When the agent had left the value of the "User confirmed" line empty, the date went to the line below and the board asked again and again. A task that is stuck: press Confirm once more after the upgrade. When the line cannot be filled at all, the board now says so.
+- Accepting or delivering a task with an empty **Status** or **Updated** line in `TASK.md` no longer overwrites the line below it.
+
 ## 1.9.59 (2026-12-27)
 
 ### Changed

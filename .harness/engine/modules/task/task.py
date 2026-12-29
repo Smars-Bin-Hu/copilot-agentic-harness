@@ -645,7 +645,7 @@ def approve_plan(
 
 # --- the requirement: the person confirms what REQ.md says ----------------------------------------
 
-_CONFIRM_LINE = re.compile(r"^(\s*[-*]\s*\*{0,2}(?:用户确认|user confirmed)\*{0,2}\s*[:：]\s*)(.*?)(\r?\n?)$", re.IGNORECASE)
+_CONFIRM_LINE = re.compile(r"^(\s*(?:[-*]\s*)?\*{0,2}(?:用户确认|user confirmed)\*{0,2}\s*[:：]\*{0,2}[^\S\r\n]*)(.*?)(\r?\n?)$", re.IGNORECASE)  # the blanks after the colon stop at the line's end: with an empty value `\s*` took the line break, and the date went to the line below
 _REQ_UNWRITTEN = ("<One or two paragraphs", "<一两段")  # the template's own first words: the agent has not written the requirement yet
 
 
@@ -756,14 +756,19 @@ def confirm_req(
 
 def fill_confirmation(root: Path, task: str, path: Path, text: str, data: Dict[str, Any], digest: str) -> None:
     """The harness fills the confirmation line of REQ.md and keeps what the person read (a later change is seen). Called under the task's lock."""
+    from . import taskreview  # it needs this module
+
     lines = text.splitlines(keepends=True)
     for number, line in enumerate(lines):
         found = _CONFIRM_LINE.match(line)
         if found:
             word = "已确认" if "确认" in found.group(1) else "confirmed"
-            lines[number] = f"{found.group(1)}{word} {datetime.now().strftime('%Y-%m-%d')}{found.group(3)}"
+            lines[number] = f"{found.group(1).rstrip()} {word} {datetime.now().strftime('%Y-%m-%d')}{found.group(3)}"
             break
-    path.write_text("".join(lines), encoding="utf-8")
+    filled = "".join(lines)
+    if not taskreview.confirm_line_filled(filled):  # judged as the board reads it: a confirmation it would not see is not reported as given
+        raise CommandError(say("req.missing", req=f"{task}/{tasks.REQ_FILE}"))
+    path.write_text(filled, encoding="utf-8")
     data["req"] = {"confirmed_sha256": tasks.req_digest(root, task), "confirmed_at": utc_now()}
     note(data, "confirm-req", digest[:12])
 

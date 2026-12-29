@@ -177,6 +177,31 @@ class BindingTests(TaskCase):
         self.assertFalse(taskdesk.desk(self.root, "job1", ("confirm-req",))["req_changed"])
         self.assertIsNotNone(code())
 
+    def test_one_confirmation_is_enough_however_the_line_was_left(self) -> None:
+        """Field, 2026-12-29: the agent left the value empty, the date went to the line below, and the board asked for the confirmation again and again."""
+        body = "\n\n## What to do\n\nKeep the latest row per id.\n"
+        damaged = "- **User confirmed**:\nconfirmed 2026-12-29confirmed 2026-12-29"  # what the old rule left behind
+        for line in ("- **User confirmed**:", "- **User confirmed**: ", "- **用户确认**：", "- **User confirmed:** not yet", "**User confirmed**: not yet", "User confirmed: not yet", damaged):
+            with self.subTest(line=line):
+                self.req.write_text("# REQ" + "\n\n" + line + body, encoding="utf-8")
+                self.assertEqual(task_ops.req_state(self.root, TASK), "open")
+                self.confirm_req()
+                self.assertEqual(task_ops.req_state(self.root, TASK), "confirmed")
+                text = self.req.read_text(encoding="utf-8")
+                self.assertRegex(text.splitlines()[2], r"(confirmed|已确认) \d{4}-\d{2}-\d{2}$")
+                self.assertTrue(text.endswith(body), "the blank line and the rest stay")
+                with task_ops.locked(self.root, TASK) as data:
+                    data.pop("req", None)
+
+    def test_a_confirmation_that_cannot_be_written_is_refused_not_reported_as_done(self) -> None:
+        text = "# REQ\n\n| User confirmed | not yet |\n\n## What to do\n\nKeep the latest row per id.\n"
+        self.req.write_text(text, encoding="utf-8")
+        with self.assertRaises(task_ops.CommandError) as caught:
+            self.confirm_req()
+        self.assertIn("REQ.md", str(caught.exception))
+        self.assertEqual(self.req.read_text(encoding="utf-8"), text)
+        self.assertNotIn("req", tasks.read(self.root, TASK))
+
 
 
 class RequirementFirst(TaskCase):

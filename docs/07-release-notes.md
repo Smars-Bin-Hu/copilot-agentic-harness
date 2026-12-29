@@ -11,6 +11,15 @@ The releases of the line `smars-beta` (2.x) are the last part of this page: [The
 
 To see which version you have: `harness --version`.
 
+## 1.9.60 (2026-12-29)
+
+One urgent fix.
+
+### Fixed
+
+- **One confirmation of the requirement is enough.** When the agent had left the value of the "User confirmed" line empty, the date went to the line below and the board asked again and again. A task that is stuck: press Confirm once more after the upgrade. When the line cannot be filled at all, the board now says so.
+- Accepting or delivering a task with an empty **Status** or **Updated** line in `TASK.md` no longer overwrites the line below it.
+
 ## 1.9.59 (2026-12-27)
 
 ### Changed
@@ -1394,6 +1403,10 @@ Your company's repositories hold skills, and you have your own on your computer.
 ## The smars-beta line
 
 A second release line, on the branch `smars-beta`. Each of its releases holds the 1.x release named in it, and more. Its tags are `smars-beta-<number>`; a copy of this line is offered only those ([Configure](03-configure.md#updates)), and a copy of the 1.x line never is. Newest on top.
+
+## 2.0.40 (2026-12-29)
+
+Holds 1.9.60: one confirmation of the requirement is enough, also when its line was left empty. Nothing else is new on this line.
 
 ## 2.0.39 (2026-12-27)
 

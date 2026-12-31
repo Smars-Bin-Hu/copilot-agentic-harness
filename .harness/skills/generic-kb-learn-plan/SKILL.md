@@ -55,7 +55,16 @@ The aim is a **base**, not a perfect knowledge base: every card says which commi
      - Learn now: the batches record each hidden use in `discovery/hidden-uses.jsonl`, in the form of [declared.jsonl](../../../.harness/contracts/kb/map.md#declaredjsonl); the toolkit task takes them later. Cards still name only what the map has, and an object the map does not have cannot be learned yet.
 4. **Research note (when there is one).** Keep it as it came, for `discovery/research.md`: it is a lead, never a fact. Optionally take its claims one by one ("job X loads table Y") and look for each in the map (`kb near`): found, not found, or against the map. One against the map goes into `open_questions` of `domain.yaml` with level `conflict`.
 5. **Write `PLAN.md`** of the task from [learn-plan.md](./templates/learn-plan.md): it is the learn plan. The `kb order` command goes in exactly as run: every batch runs it again.
-6. **Write `TODO.md`**, one step per line, in this order: "Make the empty domain"; one line per batch ("Batch 3: sp, 18 objects, 1420 lines: <the first ids>"); "Architecture (generic-kb-learn-synthesize)"; "Write back the domain".
+6. **Write `TODO.md`** as in [todo-steps.md](../../../.github/skills/harness-my-task/references/todo-steps.md): read it first, its form holds for every line here. The steps of a learn task, in this order (`<domain>` stands for `DEV/<kb repo>/domains/<domain>`):
+
+   ```text
+   - [ ] Make the empty domain, step 8 of generic-kb-learn-plan (PLAN §Boundaries) (files: <domain>/domain.yaml, <domain>/objects/index.jsonl, <domain>/architecture.md)
+   - [ ] Batch 1 with generic-kb-learn-batch: sp, 18 objects, 1420 lines: <the first ids> (PLAN §Batches) (files: <domain>/objects/sp.md, <domain>/objects/index.jsonl) [check]
+   - [ ] Architecture with generic-kb-learn-synthesize (PLAN §Entry points) (files: <domain>/architecture.md, <domain>/domain.yaml)
+   ```
+
+   - One step per batch, however many there are: the 5 to 15 steps of that page do not hold for a learn task.
+   - `[check]` after batch 1 (a wrong way of writing cards shows there), then after every 3 to 5 batches, and after a batch of `large` objects.
 7. **Wait for the user to approve the plan.** Change it until they say yes. Write each decision the user makes (what is shared, a boundary, the size of batches) into `LOG.md` and into the plan's "Decided" section.
 8. **After the yes, the empty domain**, in `DEV/<kb repo>/domains/<domain>/`: fetch the domain folder when the knowledge base has it; otherwise make it from the templates in `.harness/contracts/kb/templates/`:
    - `domain.yaml`: `sources` with the base commit of each repository (`harness target list`), `entry_points: []` (the entry points are learned last; synthesize fills it in), `boundaries`, `excluded`, `open_questions` (those of step 3: `id`, `object`, `level`, and `note` and `how` in single quotes, on one line).

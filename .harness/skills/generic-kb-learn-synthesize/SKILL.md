@@ -42,7 +42,7 @@ task-kind: kb
    - Not registered: do not learn it here. An open question `id: system-<name>` (small letters, `-` for other characters), `level: unknown`, `note: 'Uses the system <name>, not registered under systems/.'`. `generic-kb-system-learn` answers it later.
    - The user does not know: leave `systems` out and say so in the hand-over.
 7. **Check**: `harness kb cardcheck --path <domain folder in DEV>` until no error (it checks each flow line); `harness kb check --path <same>` until no error.
-8. **Write back the whole domain**: tick the architecture in `TODO.md`; `harness task diff`, `harness task promote --dry-run`, and the user's approval of the promote. Tell the user, in three lines, the state of the base (`harness kb status`): cards, open questions, unknowns; and that what tasks find from now on is added with `generic-capture-knowledge`. After the write-back, tick the last step, offer to close the task, run `harness kb status` and offer the step it names next (`harness-rookie-new-knowledgebase` leads the whole road).
+8. **Write back the whole domain**: tick the architecture in `TODO.md`; `harness task diff`, `harness task promote --dry-run`, and the user's approval of the promote. Tell the user, in three lines, the state of the base (`harness kb status`): cards, open questions, unknowns; and that what tasks find from now on is added with `generic-capture-knowledge`. After the write-back, offer to close the task, run `harness kb status` and offer the step it names next (`harness-rookie-new-knowledgebase` leads the whole road).
 
 ## Gotchas
 
